@@ -46,7 +46,20 @@ jobs:
             /usr/bin/codesign --force --deep --sign - "$HOME/Library/Audio/Plug-Ins/Components/$name.component"
             /usr/bin/codesign --verify --deep --strict --verbose=2 "$HOME/Library/Audio/Plug-Ins/Components/$name.component"
             /usr/bin/lipo -info "$HOME/Library/Audio/Plug-Ins/Components/$name.component/Contents/MacOS/$name"
+            /usr/bin/plutil -p "$HOME/Library/Audio/Plug-Ins/Components/$name.component/Contents/Info.plist" | tee "validation/$name-metadata.txt"
           done
+          # Disposable CI runner only: prompt the registrar to discover new AUs.
+          /usr/bin/killall -9 AudioComponentRegistrar || true
+          found=false
+          for attempt in {1..12}; do
+            /usr/bin/auval -a 2>&1 | tee validation/registered-components.txt
+            if grep -q 'Prrl' validation/registered-components.txt && grep -q 'Prmf' validation/registered-components.txt; then
+              found=true
+              break
+            fi
+            sleep 5
+          done
+          test "$found" = true
           /usr/bin/auval -v aumu Prrl Prsm 2>&1 | tee validation/PrismRoll-auval.txt
           /usr/bin/auval -v aumi Prmf Prsm 2>&1 | tee validation/PrismRoll-MIDI-FX-auval.txt
       - name: Package compiled Audio Units
