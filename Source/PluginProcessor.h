@@ -29,7 +29,13 @@ class PrismProcessor final : public juce::AudioProcessor, private juce::Timer {
 public:
     PrismProcessor();
     ~PrismProcessor() override;
-    const juce::String getName() const override { return "PrismRoll"; }
+    const juce::String getName() const override {
+#if PRISM_MIDI_FX
+        return "PrismRoll MIDI FX";
+#else
+        return "PrismRoll";
+#endif
+    }
     void prepareToPlay(double, int) override;
     void releaseResources() override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;

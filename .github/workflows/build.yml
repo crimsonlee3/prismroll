@@ -1,32 +1,78 @@
-name: Native builds
-on: [push, workflow_dispatch]
+name: macOS Audio Units
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Source/**'
+      - 'Tests/**'
+      - 'CMakeLists.txt'
+      - 'dependencies/**'
+      - 'scripts/package-macos.sh'
+      - 'docs/Mac-Installation.md'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   macos:
+    name: Universal Audio Units
     runs-on: macos-14
+    timeout-minutes: 45
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-      - run: cmake --build build --config Release --parallel 3
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Identify Apple toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          cmake --version
+      - name: Configure universal build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Compile native plugins and tests
+        run: cmake --build build --config Release --parallel 2
+      - name: Run native tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Sign and validate Audio Units
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation "$HOME/Library/Audio/Plug-Ins/Components"
+          for name in 'PrismRoll' 'PrismRoll MIDI FX'; do
+            src="$(find build -type d -name "$name.component" -print -quit)"
+            test -n "$src"
+            /usr/bin/ditto "$src" "$HOME/Library/Audio/Plug-Ins/Components/$name.component"
+            /usr/bin/codesign --force --deep --sign - "$HOME/Library/Audio/Plug-Ins/Components/$name.component"
+            /usr/bin/codesign --verify --deep --strict --verbose=2 "$HOME/Library/Audio/Plug-Ins/Components/$name.component"
+            /usr/bin/lipo -info "$HOME/Library/Audio/Plug-Ins/Components/$name.component/Contents/MacOS/$name"
+          done
+          /usr/bin/auval -v aumu Prrl Prsm 2>&1 | tee validation/PrismRoll-auval.txt
+          /usr/bin/auval -v aumi Prmf Prsm 2>&1 | tee validation/PrismRoll-MIDI-FX-auval.txt
+      - name: Package compiled Audio Units
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          bash scripts/package-macos.sh build dist
+          mkdir -p dist/validation
+          cp validation/*.txt dist/validation/
+          cp build/Testing/Temporary/LastTest.log dist/validation/native-tests.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: PrismRoll-macOS-arm64-development
+          name: PrismRoll-macOS-development
           path: |
-            build/PrismRoll_artefacts/Release/AU/
-            build/PrismRollMidi_artefacts/Release/AU/
-            build/PrismRoll_artefacts/Release/VST3/
-            build/PrismRoll_artefacts/Release/Standalone/
-  linux:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --parallel 3
-      - run: ctest --test-dir build --output-on-failure
-      - uses: actions/upload-artifact@v4
+            dist/*.zip
+            dist/validation/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
-          name: PrismRoll-Linux-development
+          name: PrismRoll-macOS-failure-logs
           path: |
-            build/PrismRoll_artefacts/Release/VST3/
-            build/PrismRoll_artefacts/Release/Standalone/
+            validation/
+            build/Testing/Temporary/
+            build/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+          retention-days: 7
