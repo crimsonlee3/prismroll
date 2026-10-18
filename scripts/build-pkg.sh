@@ -17,7 +17,7 @@ for name in 'PrismRoll' 'PrismRoll MIDI FX'; do
   component="$SOURCE/Components/$name.component"
   test -d "$component"
   /usr/bin/codesign --verify --deep --strict --verbose=2 "$component"
-  /usr/bin/lipo -verify_arch arm64 x86_64 "$component/Contents/MacOS/$name"
+  /usr/bin/lipo "$component/Contents/MacOS/$name" -verify_arch arm64 x86_64
   /usr/bin/ditto "$component" "$PAYLOAD/$name.component"
 done
 

@@ -43,7 +43,7 @@ jobs:
             dest="/Library/Audio/Plug-Ins/Components/$name.component"
             test ! -f "$dest/Previous-Install-Test.txt"
             codesign --verify --deep --strict --verbose=2 "$dest"
-            lipo -verify_arch arm64 x86_64 "$dest/Contents/MacOS/$name"
+            lipo "$dest/Contents/MacOS/$name" -verify_arch arm64 x86_64
             cmp "$src/$name.component/Contents/MacOS/$name" "$dest/Contents/MacOS/$name"
             backup="$(sudo find /Library/Audio/Plug-Ins/PrismRoll-Backups -name Previous-Install-Test.txt -path "*/$name.component/*" -print -quit)"
             test -n "$backup"
