@@ -73,8 +73,18 @@ void render(SampleEngine& engine, std::vector<float>& left, std::vector<float>& 
     engine.render(output.data(), 2, static_cast<int>(left.size()), events, snapshot, rate, bpm);
 }
 
-void testInitialDemo() {
-    Document document = makeInitialDocument();
+void testInitialDocumentAndExplicitDemo() {
+    Document initial = makeInitialDocument();
+    assert(initial.channels.size() == 1);
+    assert(initial.channels[0].name == "Sampler");
+    assert(initial.channels[0].sample && initial.channels[0].sample->rootKey == 60);
+    assert(initial.channels[0].gain <= 0.35f);
+    assert(initial.channels[0].pluginIdentifier.empty());
+    assert(initial.channels[0].pluginDescription.empty());
+    const Sequence* blank = sequence(initial, initial.channels[0].id);
+    assert(blank != nullptr && blank->notes.empty());
+
+    Document document = makeDemoDocument();
     assert(document.channels.size() == 3);
     assert(document.channels[0].sample && document.channels[0].sample->rootKey == 36);
     assert(document.channels[0].sample->left.size() == 44100U * 5U / 2U);
@@ -82,6 +92,11 @@ void testInitialDemo() {
     // external/copyrighted sample asset three times.
     assert(document.channels[0].sample == document.channels[1].sample);
     assert(document.channels[1].sample == document.channels[2].sample);
+    assert(document.channels[0].name == "Bass slide");
+    assert(document.channels[1].name == "Chords");
+    assert(document.channels[2].name == "Accent");
+    assert(std::all_of(document.channels.begin(), document.channels.end(),
+                       [](const Channel& channel) { return channel.gain <= 0.35f; }));
     const Sequence* bass = sequence(document, 1);
     assert(bass != nullptr && bass->notes.size() >= 2);
     const auto slide = std::find_if(bass->notes.begin(), bass->notes.end(),
@@ -164,6 +179,169 @@ void testLoopStopRevisionAndOverflow() {
     count = crowdedScheduler.process(*crowdedSnapshot, crowdedContext, block);
     assert(count == maxBlockEvents);
     assert(crowdedScheduler.overflowed());
+}
+
+void testAcceptRevisionDoesNotSeek() {
+    Document document = makeDocument(4.0);
+    notes(document).notes.push_back(Note { 701, 0.0, 2.0, 60, 0, 1.0f });
+    auto snapshot = compile(document);
+    Scheduler scheduler;
+    std::array<RenderEvent, 16> output {};
+    HostContext context { 0.0, 60.0, 100.0, 20, true, true };
+    assert(scheduler.process(*snapshot, context, output) == 1);
+    assert(output[0].kind == EventKind::noteOn);
+
+    Document edited = document;
+    ++edited.revision;
+    notes(edited).notes.front().velocity = 0.5f;
+    auto next = compile(edited);
+    scheduler.acceptRevision(next->revision);
+    context.beat = 0.2; // Exactly the scheduler's expected continuous beat.
+    assert(scheduler.process(*next, context, output) == 0);
+}
+
+void testLiveEditReconciliation() {
+    constexpr float sqrtHalf = 0.70710678f;
+    Document document = makeDocument(4.0);
+    notes(document).notes.push_back(Note { 700, 0.0, 2.0, 60, 0, 1.0f });
+    auto before = compile(document);
+
+    // A musical velocity edit keeps the physical voice and its source position.
+    SampleEngine engine;
+    RenderEvent on = noteEvent(EventKind::noteOn, 700);
+    std::array<RenderEvent, 1> onEvents { on };
+    std::vector<float> pre(8), preRight(8), continued(4), continuedRight(4);
+    render(engine, pre, preRight, onEvents, *before);
+    Document edited = document;
+    ++edited.revision;
+    edited.channels[0].name = "Renamed without a seek";
+    notes(edited).notes.front().velocity = 0.5f;
+    auto afterVelocity = compile(edited);
+    engine.reconcile(*before, *afterVelocity, 100.0);
+    render(engine, continued, continuedRight, {}, *afterVelocity);
+    assert(engine.activeVoiceCount() == 1);
+    // The first new output starts at source frame 8.  The edit's short ramp is
+    // advanced after that sample, preserving both continuity and no hard reset.
+    assert(std::abs(continued[0] - 8.0f * sqrtHalf) < 0.02f);
+    assert(std::abs(continued[1] - 9.0f * sqrtHalf * 0.5f) < 0.02f);
+
+    // A deleted note is gently released rather than left indefinitely active.
+    Document removed = edited;
+    ++removed.revision;
+    notes(removed).notes.clear();
+    auto afterRemoval = compile(removed);
+    engine.reconcile(*afterVelocity, *afterRemoval, 100.0);
+    std::vector<float> removalTail(4), removalTailRight(4);
+    render(engine, removalTail, removalTailRight, {}, *afterRemoval);
+    assert(engine.activeVoiceCount() == 0);
+
+    // Muting/solo suppression receives the same bounded release behavior.
+    SampleEngine mutedEngine;
+    std::vector<float> mutedPre(4), mutedPreRight(4), mutedTail(4), mutedTailRight(4);
+    render(mutedEngine, mutedPre, mutedPreRight, onEvents, *before);
+    Document muted = document;
+    ++muted.revision;
+    muted.channels[0].muted = true;
+    auto mutedSnapshot = compile(muted);
+    mutedEngine.reconcile(*before, *mutedSnapshot, 100.0);
+    render(mutedEngine, mutedTail, mutedTailRight, {}, *mutedSnapshot);
+    assert(mutedEngine.activeVoiceCount() == 0);
+
+    // Channel order is not voice identity: the stable channel ID remaps it.
+    SampleEngine reorderedEngine;
+    std::vector<float> reorderedPre(4), reorderedPreRight(4), reordered(2), reorderedRight(2);
+    render(reorderedEngine, reorderedPre, reorderedPreRight, onEvents, *before);
+    Document reorderedDocument = document;
+    Channel silent = reorderedDocument.channels.front();
+    silent.id = 11;
+    silent.gain = 0.0f;
+    reorderedDocument.channels.insert(reorderedDocument.channels.begin(), silent);
+    ++reorderedDocument.revision;
+    auto reorderedSnapshot = compile(reorderedDocument);
+    reorderedEngine.reconcile(*before, *reorderedSnapshot, 100.0);
+    render(reorderedEngine, reordered, reorderedRight, {}, *reorderedSnapshot);
+    assert(reorderedEngine.activeVoiceCount() == 1);
+    assert(reordered[0] > 3.5f * sqrtHalf); // Source frame 4 through channel ID 10, not silent ID 11.
+
+    // Preview/live IDs deliberately need not be present in pattern notes.
+    SampleEngine liveEngine;
+    RenderEvent liveOn = noteEvent(EventKind::noteOn, (Id { 1 } << 62) | 9U);
+    std::array<RenderEvent, 1> liveEvents { liveOn };
+    std::vector<float> livePre(4), livePreRight(4), livePost(2), livePostRight(2);
+    render(liveEngine, livePre, livePreRight, liveEvents, *before);
+    liveEngine.reconcile(*before, *afterVelocity, 100.0);
+    render(liveEngine, livePost, livePostRight, {}, *afterVelocity);
+    assert(liveEngine.activeVoiceCount() == 1);
+
+    // An in-flight native slide is independent from reconciliation's edit
+    // offsets: both source position and the rising resampling increment survive.
+    Document slidingDocument = document;
+    notes(slidingDocument).notes.push_back(Note { 701, 0.0, 1.0, 72, 0, 1.0f,
+                                                  0.0f, 0.0f, 0.0f, 1.0f, 1.0f, true });
+    auto slidingBefore = compile(slidingDocument);
+    Document slidingEdited = slidingDocument;
+    ++slidingEdited.revision;
+    slidingEdited.channels[0].name = "Still sliding";
+    auto slidingAfter = compile(slidingEdited);
+    SampleEngine slidingEngine;
+    RenderEvent slide = noteEvent(EventKind::slide, 701, 72);
+    slide.slideBeats = 1.0;
+    std::array<RenderEvent, 2> slideEvents { on, slide };
+    std::vector<float> slidePre(10), slidePreRight(10), slidePost(2), slidePostRight(2);
+    render(slidingEngine, slidePre, slidePreRight, slideEvents, *slidingBefore);
+    slidingEngine.reconcile(*slidingBefore, *slidingAfter, 100.0);
+    render(slidingEngine, slidePost, slidePostRight, {}, *slidingAfter);
+    assert(slidingEngine.activeVoiceCount() == 1);
+    assert(slidePost[0] > 10.0f * sqrtHalf);
+    assert(slidePost[1] - slidePost[0] > 0.74f);
+
+    // Replacement data is an ownership boundary: kill its raw-pointer voice
+    // before the old plan can retire, then render only the new snapshot.
+    SampleEngine replacementEngine;
+    std::unique_ptr<PlaybackSnapshot> oldPlan;
+    std::unique_ptr<PlaybackSnapshot> replacementPlan;
+    {
+        Document original = makeDocument(4.0);
+        notes(original).notes.push_back(Note { 800, 0.0, 2.0, 60, 0, 1.0f });
+        oldPlan = compile(original);
+        RenderEvent oldOn = noteEvent(EventKind::noteOn, 800);
+        std::array<RenderEvent, 1> oldEvents { oldOn };
+        std::vector<float> oldLeft(4), oldRight(4);
+        render(replacementEngine, oldLeft, oldRight, oldEvents, *oldPlan);
+        Document replacement = original;
+        replacement.channels[0].sample = rampSample();
+        ++replacement.revision;
+        replacementPlan = compile(replacement);
+        replacementEngine.reconcile(*oldPlan, *replacementPlan, 100.0);
+    }
+    oldPlan.reset(); // The old SampleData is now freeable; no voice may read it.
+    std::vector<float> replacementLeft(4), replacementRight(4);
+    render(replacementEngine, replacementLeft, replacementRight, {}, *replacementPlan);
+    assert(replacementEngine.activeVoiceCount() == 0);
+    assert(std::all_of(replacementLeft.begin(), replacementLeft.end(), [](float value) { return value == 0.0f; }));
+
+    // Corrupt input samples are silenced at the source, keeping output finite
+    // without applying a downstream limiter that could disguise glitches.
+    Document corrupt = makeDocument(4.0);
+    auto badSample = std::make_shared<SampleData>();
+    badSample->sampleRate = 100.0;
+    badSample->rootKey = 60;
+    badSample->left = { std::numeric_limits<float>::quiet_NaN(), 1.0f,
+                        std::numeric_limits<float>::infinity(), 1.0f };
+    badSample->right = badSample->left;
+    corrupt.channels[0].sample = badSample;
+    auto corruptSnapshot = compile(corrupt);
+    SampleEngine finiteEngine;
+    RenderEvent finiteOn = noteEvent(EventKind::noteOn, 900);
+    std::array<RenderEvent, 1> finiteEvents { finiteOn };
+    std::vector<float> finiteLeft(4), finiteRight(4);
+    render(finiteEngine, finiteLeft, finiteRight, finiteEvents, *corruptSnapshot);
+    assert(std::all_of(finiteLeft.begin(), finiteLeft.end(), [](float value) {
+        return std::isfinite(value) && std::abs(value) < 2.0f;
+    }));
+    assert(std::all_of(finiteRight.begin(), finiteRight.end(), [](float value) {
+        return std::isfinite(value) && std::abs(value) < 2.0f;
+    }));
 }
 
 void testOneShotAudioPanAndOffEligibility() {
@@ -392,9 +570,11 @@ void testBoundaryOffAndDisabledOutput() {
 } // namespace
 
 int main() {
-    testInitialDemo();
+    testInitialDocumentAndExplicitDemo();
     testCompileAndTiming();
     testLoopStopRevisionAndOverflow();
+    testAcceptRevisionDoesNotSeek();
+    testLiveEditReconciliation();
     testOneShotAudioPanAndOffEligibility();
     testSlideRulesAndResampling();
     testSelectedTransforms();

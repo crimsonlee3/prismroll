@@ -1,66 +1,58 @@
-# PrismRoll — version-one development
+# PrismRoll — 0.1.1 development build
 
-PrismRoll is a native C++20/JUCE piano-roll and Channel Rack project targeting Logic's Audio Unit format and VST3 hosts. This **0.1.0 engineering build is the start of version one, not a finished FL Studio recreation**. The full manual feature inventory remains in `docs/manual-feature-inventory.json`, with the design contract in `docs/Core-Requirements.md`.
+PrismRoll is a native C++20/JUCE piano-roll and Channel Rack targeting Logic Audio Units and VST3 hosts. FL Studio's familiar piano-roll and Rack interaction is the design target; this is **not a completed or 99%-parity FL recreation**. The independently drawn graphics do not contain Image-Line code or artwork. The full feature inventory and design contract remain in `docs/manual-feature-inventory.json` and `docs/Core-Requirements.md`.
 
-The editor uses independently authored dark piano-roll/Rack graphics, not a browser interface or copied Image-Line artwork. FL-like gestures, ghost notes, familiar default commands and audible preview are the acceptance targets. Exact visual/interaction parity still needs side-by-side testing against your FL build.
+## Mac installation
 
-## Build and test on your Mac
+Use the compiled **PrismRoll-v0.1.1-macOS-Installer.pkg**. Quit Logic, double-click the package and follow Apple's Installer wizard. No Terminal commands are needed. The package installs both Audio Units system-wide in `/Library/Audio/Plug-Ins/Components`, requesting normal administrator approval and backing up existing system-wide PrismRoll components first.
 
-Install Xcode or Apple's Command Line Tools and CMake. If you already use Homebrew, `brew install cmake ninja` supplies the build tools. This source package includes the checksum-pinned JUCE source archive; if you omit that archive, the first configuration downloads it.
+The package is not Developer ID-signed or notarized. Its plugin binaries have ad-hoc signatures; downloaded development software may require normal macOS security approval or be blocked by device policy. The installer does not disable security, delete caches, or quit Logic automatically.
 
-Extract the source archive to a normal folder. In Terminal:
+In Logic, use **AU Instruments → PrismRoll Project → PrismRoll** in an Instrument slot. For a Logic-native instrument, insert **PrismRoll MIDI FX** in the MIDI FX slot before that instrument. Use Plug-in Manager to rescan if the entries are not detected.
 
-```bash
-cd /path/to/PrismRoll
-chmod +x Build-Mac.command
-./Build-Mac.command
-```
+## First opening and controls
 
-The script builds for your Mac's current CPU architecture, runs the test targets and copies development AUs into `~/Library/Audio/Plug-Ins/Components`. It applies local ad-hoc signing; these builds are not notarized release installers. Do not replace an existing plugin with the same name without keeping a backup.
+A new instance starts with a blank pattern and one Sampler channel. A quiet original sine preview is available for note/key audition. Open **Rack** to load a sample or instrument. The optional **Load slide demo** Rack-menu action loads three sample channels and is undoable; the demo no longer occupies every new instance by default. Existing saved sessions retain their own contents.
 
-In Logic, use the Instrument slot for **PrismRoll**, or put **PrismRoll MIDI FX** before a Logic instrument when testing the track-local piano-roll/MIDI workflow. Reopen Logic and use Plug-in Manager to rescan/validate if needed. The main AU supplies a stereo main output and fifteen optional stereo output pairs; enable additional Aux strips in Logic for separate mixing.
+Click the right edge of a note to resize; the pointer changes there. Option/Alt temporarily bypasses snap and permits sub-grid lengths. The last resized length is reused for newly drawn notes. The Snap menu and toolbar use musical labels. Visible H+/H− and V+/V− controls zoom horizontally and vertically; Cmd/Ctrl-wheel changes vertical zoom and adding Shift changes horizontal zoom. Drag a velocity stem directly up/down in the bottom lane. One gesture is one undo transaction.
 
-**No Mac AU binary or Logic validation is implied by a successful Linux build.** The AU targets and Mac script require testing on your Mac. The included GitHub Actions workflow is an optional build recipe; no repository was published and no Mac CI job was run as part of this source package.
+In Local mode, type BPM and press Return; values from 20–400 are accepted. In Host mode, BPM is read-only and follows the host. Local Play does not control Logic's transport. Tools contains the transforms and slide mode. Export contains MIDI export and internal-sampler stems, not instrument loading. Dialogs are contained within the plugin editor rather than separate desktop windows.
 
-## Try the slide engine first
+## MIDI keyboard recording
 
-The initial document has three channels sharing an original generated bass one-shot, with a held bass note and a slide event. Use local playback in the standalone app, or host-follow playback in your DAW. You can replace the generated sample with your own WAV/AIFF one-shot.
+**REC arms PrismRoll's own overdub recording.** In Host mode arm it and start Logic transport; arming does not press Logic's Record button. In Local mode arming can start local transport. Incoming MIDI records into the selected Rack channel, with held notes retaining their onset channel. Notes appear after release/stop; capture includes sample-offset timing, velocity, MIDI channel/color and sustain-pedal releases. A recorded take is undoable.
 
-In the internal sampler, a slide does not start a second voice or restart the sample. It moves existing held voices in its channel/color group toward the slide target over the slide-note duration. Chords move relative to their topmost voice. Pitch, velocity and pan transitions are native voice operations. Standard note-off ends slide eligibility while one-shot audio can finish naturally.
+Incoming MIDI may come from Logic regions as well as a hardware keyboard. Recording in Logic alone writes a Logic region, not this plugin's internal notes. Recording into PrismRoll requires its own REC arm. Recording and GUI focus still need testing with the actual keyboard and Logic setup.
 
-The native engine carries Mod X/Y ramps too, but their current brightness/level mapping is **not an exact FL cutoff/resonance implementation**. The portamento flag is retained in the model; its complete voice-transition behavior is not yet implemented. Tempo changes during an already-running slide require additional parity work.
+## Samples, instruments and native slides
 
-For newly loaded samples the initial root note is MIDI 60. The generated bass demo uses root MIDI 36. The UI uses FL octave labels (MIDI 60 = C5). Proper channel root-key controls and alternative octave-display options remain part of the full target.
+The Rack's Instrument menu lists registered AU instruments by name/vendor on macOS. Browse paths start in conventional AU or VST3 locations. Only trusted compatible instrument plugins should be loaded; discovery reads the AU registry but actual child instantiation is not isolated from the host process. A failing child can still hang/crash Logic. Loading occurs outside the audio callback.
 
-## Initial implemented paths
+Logic's private built-in instruments cannot be hosted inside the Rack. Use the MIDI FX target on their Logic track. The MIDI FX UI disables internal audio-instrument hosting; that belongs to the PrismRoll instrument AU.
 
-The source contains the shared pattern/channel document, immutable playback compilation and a bounded publication/retirement bridge. The engine schedules notes at block sample offsets, loops patterns, renders polyphonic samples, and contains initial Quick Chop, Quantize, Strum, Arpeggiate and Quick Legato transforms. Transform settings and algorithms are early implementations, not the complete FL tool dialogs/preset ecosystem.
+A native slide note does not start/restart a voice. It moves held sample voices in the same Rack channel and color group toward its target over its length. Chords preserve intervals relative to their topmost voice. Note-off ends slide eligibility while one-shot audio can finish. Native slides are not ordinary MIDI and are not transmitted as equivalent slides to arbitrary third-party or Logic instruments.
 
-The native UI edits the common document, displays ghost channels and note properties, routes keyboard/note preview through the processor, and exposes configurable command mappings. Check the latest `docs/Build-Status.md` for precisely what was tested and what remains unfinished.
+Compatible live edits preserve sample position and latency history; velocity/pan edits ramp. Sample replacement and structural graph changes are not seamless crossfades. Seeking into a held note still chases from the source beginning rather than reconstructing all historical slide/sample state. Mod X/Y mappings are early native mappings, not exact FL filter behavior. Native portamento rendering remains unfinished.
 
-Shift-drag clones notes; Alt temporarily bypasses snapping. Ctrl/Cmd+B duplicates the selection (or all notes with no selection), Ctrl/Cmd+U performs immediate Quick Chop, and Ctrl/Cmd+L performs immediate Quick Legato. Alt/Option+A/U/S/Q opens the initial Arpeggiate/Chopper/Strum/Quantizer dialogs. Alt/Option+R reports that Randomizer is not implemented. P/B/C/D/E/T/Y/Z choose Draw/Paint/Slice/Delete/Select/Mute/Playback/Zoom tools; S and O select Slide and Portamento modes. The Rack's sixteen step cells represent one bar of sixteenth notes.
+## Shortcuts and mixing
 
-Hosted AU/VST3 instrument loading is implemented as a compatibility-test path. Scanning is not yet isolated in a helper process, so scan/load only trusted installed instruments and save your DAW project first. A failing child plugin can still crash or hang the host. Plugin loading, topology preparation and file operations are outside the audio callback.
+Shift-drag clones; Cmd/Ctrl+B duplicates; Cmd/Ctrl+U performs immediate Quick Chop; Cmd/Ctrl+L performs Quick Legato. Option/Alt+A/U/S/Q opens Arpeggiate/Chopper/Strum/Quantizer. P/B/C/D/E/T/Y/Z select Draw/Paint/Slice/Delete/Select/Mute/Playback/Zoom. S and O toggle slide and stored portamento modes. The sixteen Rack steps represent one bar of sixteenths. Shortcut mappings remain configurable.
 
-The processor saves patterns, native note fields, embedded sample PCM and child plugin state. Its prepared graph includes parallel latency delay lines, currently bounded to 65,536 samples. Some host/instrument lifecycle combinations remain untested.
+The instrument AU advertises the main stereo output and fifteen additional stereo pairs. Assign Rack outputs and create/enable the corresponding Logic Aux strips for separate mixing; the plugin does not create Logic tracks automatically. Inactive output buses fall back to main.
 
-## Mixing and leaving the Rack
+MIDI export writes named tracks and notes, not instrument presets. Native slide/expression loss is reported; render audio to preserve native sampler slides. Stem export currently renders internal-sampler rows only, aligned to pattern origin, at the local tempo with a tail. Hosted instruments and Logic-native instruments require Logic bounce. The MIDI FX target is a track-local editor/generator, not a finished central-Rack-to-many-receivers implementation.
 
-Route rows to separate advertised output pairs for live mixing. Unavailable outputs fall back to the main pair in this engineering build. The plugin does not create Logic Aux or instrument tracks automatically.
+## Test status and remaining work
 
-MIDI export writes named SMF tracks and ordinary note events. Native slide/expression events are retained in the project but are not silently converted into supposedly equivalent MIDI; the export status warns when these are omitted. Instrument presets are not included in a MIDI file, and VST3 state is not automatically portable to an AU instance.
+See `docs/Logic-Test-Fixes-0.1.1.md` for confirmed first-test defects and targeted regressions. Source tests cover engine/recording safety, edit continuity, velocity dragging, dialog containment, recording/document integration, state, MIDI, sampler stems and logical outputs. Mac build/test and AU validation results must be checked for the particular installer build; Linux builds do not prove AU loading in Logic.
 
-Stem export currently renders **internal-sampler rows only**, aligned at the same pattern origin with a two-second tail. It uses the displayed local tempo, not a complete host tempo map. Hosted-instrument stems need isolated offline clones and further work; Logic-native instruments must be bounced by Logic.
+Full FL tool algorithms/presets, scale/chord features, advanced channel swing/looping, envelopes/choke/stretch/slicing, automation, score/script compatibility, central receivers, comprehensive hosted-plugin support, sample-accurate historical seek reconstruction and exact visual/interaction parity remain requirements—not claimed features. Real Logic playback, audio quality, host focus and bounce still require hands-on acceptance.
 
-The MIDI FX target is currently a **track-local editor/generator**. The shared central-Rack-to-many-receivers synchronization protocol, receiver bounce readiness and cross-instance audition are not yet implemented. Do not interpret this target as a completed central receiver system.
+## Developer build
 
-## Known real-time and musical limitations
+JUCE is pinned to 8.0.12, commit `29396c22c93392d6738e021b83196283d6e4d850`, with a bundled checksum-pinned source archive. On a Mac, `Build-Mac.command` provides a source-build path for developers; end users should use the PKG instead.
 
-Adopting an edited document currently stops/rechases sounding voices. Sustained sample playback can restart when editing during playback, and middle-of-note chase starts at the beginning of the sample rather than reconstructing its exact historical source position/slide state. Those are explicit remaining acceptance failures for seamless editing and exact mid-song bounce, not features to remove from the target.
-
-Recording keyboard events into pattern data, sustain/controller capture, advanced per-channel looping/swing, choke groups, full envelopes, sample slicing/stretching, pattern event automation, scale/chord tools, score/script compatibility and the full FL tool set remain tracked requirements. GUI focus, Logic shortcut interception, AU validation, nested instrument support and offline bounce require host testing.
-
-## Linux developer build
+On Linux with CMake/Ninja and the required native GUI/audio development packages:
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -68,18 +60,6 @@ cmake --build build --parallel 3
 ctest --test-dir build --output-on-failure
 ```
 
-For engine-only tests without JUCE:
+Engine/recording-only builds use `-DPRISM_BUILD_PLUGINS=OFF`. Native UI tests use xvfb on headless Linux. A Linux plugin cannot be installed into Logic on macOS.
 
-```bash
-cmake -S . -B build-core -DPRISM_BUILD_PLUGINS=OFF
-cmake --build build-core
-ctest --test-dir build-core --output-on-failure
-```
-
-The processor/UI smoke test needs a GUI display; on headless Linux CMake uses `xvfb-run` when installed. AU builds are available only on macOS. A Linux VST3 binary cannot be loaded by Logic on a Mac.
-
-## Source and dependency notes
-
-JUCE is pinned to 8.0.12, commit `29396c22c93392d6738e021b83196283d6e4d850`. JUCE's own licensing terms apply; choose an appropriate commercial or open-source distribution path before releasing a product. No Image-Line code/assets, Stochas code or Helio code have been copied into this implementation. Those projects informed the earlier architecture research only.
-
-This project is not affiliated with or endorsed by Image-Line, Apple, or Steinberg. Its current name is a working name, not a final product-brand decision.
+JUCE licensing terms apply. Select an appropriate commercial/open-source distribution path before release. This project is not affiliated with Image-Line, Apple or Steinberg. Stochas and Helio informed earlier architecture research; no code from them was copied into this implementation.

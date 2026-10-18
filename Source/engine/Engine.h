@@ -60,7 +60,9 @@ Pattern* activePattern(Document&) noexcept;
 const Pattern* activePattern(const Document&) noexcept;
 Sequence* sequence(Document&, Id channelId) noexcept;
 const Sequence* sequence(const Document&, Id channelId) noexcept;
+// A new project starts blank; loading the supplied musical phrase is explicit.
 Document makeInitialDocument();
+Document makeDemoDocument();
 void normalize(Document&);
 
 enum class EventKind { noteOff, noteOn, slide };
@@ -88,6 +90,9 @@ struct HostContext {
 class Scheduler {
 public:
     int process(const PlaybackSnapshot&, const HostContext&, std::span<RenderEvent> output) noexcept;
+    // Adopt a semantically continuous snapshot revision without treating it as
+    // a transport seek.  The caller must reserve reset() for a real rebuild.
+    void acceptRevision(std::uint64_t) noexcept;
     void reset() noexcept;
     bool overflowed() const noexcept { return overflow; }
 private:
@@ -100,25 +105,37 @@ public:
     void render(float* const* outputs, int numOutputChannels, int frames,
                 std::span<const RenderEvent>, const PlaybackSnapshot&,
                 double sampleRate, double bpm) noexcept;
+    // Called on the audio thread while previous is still retained.  It keeps
+    // voices whose stable channel/note/sample identities survived a musical
+    // snapshot edit and makes raw sample pointers safe before previous retires.
+    void reconcile(const PlaybackSnapshot& previous, const PlaybackSnapshot& next,
+                   double sampleRate) noexcept;
     void allNotesOff() noexcept;
     int activeVoiceCount() const noexcept;
 private:
     struct Voice {
         bool active = false, releasing = false;
         int channel = 0, color = 0;
-        Id noteId = 0;
+        Id noteId = 0, channelId = 0;
         const SampleData* sample = nullptr;
         double position = 0.0, pitch = 60.0, targetPitch = 60.0, pitchDelta = 0.0;
         float velocity = 0.8f, targetVelocity = 0.8f, velocityDelta = 0.0f;
         float pan = 0.0f, targetPan = 0.0f, panDelta = 0.0f;
+        // Snapshot-edit offsets deliberately sit outside FL-style slide
+        // values, so a live pitch slide is never reset by an edit.
+        float sourceVelocity = 0.8f, velocityEdit = 0.0f, targetVelocityEdit = 0.0f, velocityEditDelta = 0.0f;
+        float sourcePan = 0.0f, panEdit = 0.0f, targetPanEdit = 0.0f, panEditDelta = 0.0f;
+        std::int32_t velocityEditRemaining = 0, panEditRemaining = 0;
         float modX = 0.5f, modY = 0.0f, targetModX = 0.5f, targetModY = 0.0f;
         float modXDelta = 0.0f, modYDelta = 0.0f;
         float filterLeft = 0.0f, filterRight = 0.0f;
         std::int64_t slideRemaining = 0;
-        float envelope = 1.0f;
+        std::int32_t attackRemaining = 0, releaseRemaining = 0;
+        float envelope = 1.0f, envelopeDelta = 0.0f;
     };
     std::array<Voice, maxVoices> voices{};
     void handle(const RenderEvent&, const PlaybackSnapshot&, double sampleRate, double bpm) noexcept;
+    static void startRelease(Voice&, int frames) noexcept;
 };
 
 void quickChop(std::vector<Note>&, std::span<const Id> selection, double grid, Id& nextId);

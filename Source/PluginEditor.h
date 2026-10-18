@@ -12,6 +12,7 @@ namespace prism {
 */
 class PrismEditor final : public juce::AudioProcessorEditor,
                           private juce::Timer,
+                          public juce::SettableTooltipClient,
                           public juce::ApplicationCommandTarget
 {
 public:
@@ -21,6 +22,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
 
@@ -53,6 +55,12 @@ private:
     std::unique_ptr<PianoRoll> roll;
     std::unique_ptr<ChannelRack> rack;
     std::unique_ptr<juce::FileChooser> chooser;
+    // Runtime-only convenience: do not turn a system plug-in folder into a session default.
+    juce::File lastInstrumentFolder;
+    // Kept as a child of this editor so plug-in-host windows can never obscure it.
+    std::unique_ptr<juce::AlertWindow> activeDialog;
+    std::function<void (int)> dialogFinished;
+    juce::TextEditor tempoEditor;
     juce::ApplicationCommandManager commandManager;
 
     Tool tool = Tool::pencil;
@@ -61,7 +69,8 @@ private:
     float zoomX = 76.0f;
     int topPitch = 84;
     int rowHeight = 17;
-    bool rackShown = true;
+    double lastEditedLength = 0.25;
+    bool rackShown = false;
     juce::String statusText;
     juce::String lastProcessorStatus;
     std::uint64_t lastRevision = 0;
@@ -82,13 +91,22 @@ private:
     void duplicateSelection();
     void selectAllNotes();
     void showChannelMenu();
+    void showRackMenu();
+    void showRackChannelMenu (int, juce::Component&);
+    void showInstrumentMenu (int, juce::Component&);
     void showSnapMenu();
+    void showToolsMenu();
+    void showExportMenu();
+    void showEmbeddedDialog (std::unique_ptr<juce::AlertWindow>, std::function<void (int)>);
+    void finishEmbeddedDialog (int);
     void showTransformDialog (Transform);
     void runTransform (Transform, double amount, float secondary = 0.0f);
     void showNoteProperties (Id);
-    void chooseFile (int channel, bool plugin);
+    void chooseFile (int channel, bool plugin, const juce::File& initialDirectory = {});
     void exportMidi();
     void renderStems();
+    void commitTempoEditor();
+    void updateTempoEditor();
     void saveKeyMappings();
     void loadKeyMappings();
     void addDefaultMappings();

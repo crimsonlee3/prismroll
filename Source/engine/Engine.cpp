@@ -10,6 +10,9 @@ namespace {
 constexpr double kMinPatternLength = 1.0e-6;
 constexpr double kEventEpsilon = 1.0e-10;
 constexpr float kPi = 3.14159265358979323846f;
+constexpr double kClickRampSeconds = 0.003;
+constexpr double kEditRampSeconds = 0.008;
+constexpr Id kLiveVoiceIdMask = Id { 1 } << 62;
 
 [[nodiscard]] bool finite(double value) noexcept { return std::isfinite(value); }
 [[nodiscard]] bool finite(float value) noexcept { return std::isfinite(value); }
@@ -20,6 +23,20 @@ constexpr float kPi = 3.14159265358979323846f;
 
 [[nodiscard]] float clampPan(float value) noexcept {
     return std::clamp(finite(value) ? value : 0.0f, -1.0f, 1.0f);
+}
+
+[[nodiscard]] int boundedRampFrames(double sampleRate, double seconds) noexcept {
+    const double rate = finite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
+    const double requested = std::ceil(rate * seconds);
+    if (!finite(requested))
+        return 256;
+    return std::clamp(static_cast<int>(requested), 1, 256);
+}
+
+[[nodiscard]] bool isLiveVoiceId(Id id) noexcept {
+    // Preview and live-audition IDs reserve bits 62/63.  They are not pattern
+    // notes, so a purely musical snapshot edit must not cull them.
+    return (id & kLiveVoiceIdMask) != 0;
 }
 
 [[nodiscard]] double positiveModulo(double value, double modulus) noexcept {
@@ -39,6 +56,25 @@ constexpr float kPi = 3.14159265358979323846f;
     case EventKind::slide: return 2;
     }
     return 3;
+}
+
+[[nodiscard]] std::shared_ptr<SampleData> makeBuiltInPreviewSample(int rootKey, float fundamental) {
+    // This is generated synthesis, not a loaded user sample or plugin state.
+    // Keep it deliberately plain and quiet so a new project has a safe audition
+    // source without implying that external sampler content is present.
+    auto sample = std::make_shared<SampleData>();
+    sample->sampleRate = 44100.0;
+    sample->rootKey = rootKey;
+    constexpr int sampleFrames = 44100 * 5 / 2;
+    sample->left.resize(sampleFrames);
+    sample->right.resize(sampleFrames);
+    for (int frame = 0; frame < sampleFrames; ++frame) {
+        const float time = static_cast<float>(frame) / 44100.0f;
+        const float value = 0.50f * std::sin(2.0f * kPi * fundamental * time) * std::exp(-1.8f * time);
+        sample->left[static_cast<std::size_t>(frame)] = value;
+        sample->right[static_cast<std::size_t>(frame)] = value;
+    }
+    return sample;
 }
 
 [[nodiscard]] bool contains(std::span<const Id> ids, Id id) noexcept {
@@ -136,43 +172,51 @@ Document makeInitialDocument() {
     document.nextId = 100;
     document.activePattern = 1;
 
-    // This is generated synthesis rather than a copied sound asset.  It gives
-    // a newly opened project an audible one-shot without an external dependency.
-    auto sample = std::make_shared<SampleData>();
-    sample->sampleRate = 44100.0;
-    sample->rootKey = 36; // C2: the default slide is visibly and audibly bass-like.
-    constexpr int sampleFrames = 44100 * 5 / 2;
-    sample->left.resize(sampleFrames);
-    sample->right.resize(sampleFrames);
-    for (int frame = 0; frame < sampleFrames; ++frame) {
-        const float time = static_cast<float>(frame) / 44100.0f;
-        const float envelope = std::exp(-1.45f * time);
-        const float fundamental = std::sin(2.0f * kPi * 65.406391f * time);
-        const float second = 0.20f * std::sin(2.0f * kPi * 130.812782f * time);
-        const float third = 0.08f * std::sin(2.0f * kPi * 196.219173f * time);
-        const float value = (fundamental + second + third) * envelope * 0.52f;
-        sample->left[static_cast<std::size_t>(frame)] = value;
-        sample->right[static_cast<std::size_t>(frame)] = value;
-    }
+    Channel sampler;
+    sampler.id = 1;
+    sampler.name = "Sampler";
+    sampler.argb = 0xff8bc887;
+    sampler.gain = 0.35f;
+    sampler.sampleMode = SampleMode::oneShot;
+    sampler.sample = makeBuiltInPreviewSample(60, 261.625565f);
+    document.channels.push_back(std::move(sampler));
+
+    Pattern pattern;
+    pattern.id = 1;
+    pattern.name = "Pattern 1";
+    pattern.length = 16.0;
+    pattern.sequences.push_back(Sequence { document.channels.front().id, {} });
+    document.patterns.push_back(std::move(pattern));
+    return document;
+}
+
+Document makeDemoDocument() {
+    Document document;
+    document.schemaVersion = 1;
+    document.revision = 1;
+    document.nextId = 100;
+    document.activePattern = 1;
+
+    auto sample = makeBuiltInPreviewSample(36, 65.406391f);
 
     Channel bass;
     bass.id = 1;
-    bass.name = "Bass Slide (Synthetic)";
+    bass.name = "Bass slide";
     bass.argb = 0xff7ba7ff;
-    bass.gain = 0.86f;
+    bass.gain = 0.35f;
     bass.sampleMode = SampleMode::oneShot;
     bass.sample = sample;
     Channel chord = bass;
     chord.id = 2;
-    chord.name = "Chord Ghosts (Synthetic)";
+    chord.name = "Chords";
     chord.argb = 0xff8bc887;
-    chord.gain = 0.48f;
+    chord.gain = 0.32f;
     chord.pan = -0.10f;
     Channel accent = bass;
     accent.id = 3;
-    accent.name = "High Accent (Synthetic)";
+    accent.name = "Accent";
     accent.argb = 0xffffb66e;
-    accent.gain = 0.38f;
+    accent.gain = 0.28f;
     accent.pan = 0.18f;
     document.channels = { bass, chord, accent };
 
@@ -312,6 +356,10 @@ std::unique_ptr<PlaybackSnapshot> compile(const Document& document) {
                 snapshot->events.push_back(off);
             }
         }
+        // Reconciliation runs in the audio callback.  Keep this independently
+        // sorted from events so it can locate a stable note ID in O(log n).
+        std::sort(snapshot->notes[channelIndex].begin(), snapshot->notes[channelIndex].end(),
+                  [](const Note& left, const Note& right) { return left.id < right.id; });
     }
 
     std::stable_sort(snapshot->events.begin(), snapshot->events.end(), [](const CompiledEvent& left, const CompiledEvent& right) {
@@ -450,6 +498,13 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
     return static_cast<int>(count);
 }
 
+void Scheduler::acceptRevision(std::uint64_t acceptedRevision) noexcept {
+    // Do not touch expectedBeat or wasPlaying: a compatible plan adoption is a
+    // document edit, not a seek.  process() will still rebuild on a genuine
+    // transport discontinuity or when this is deliberately not called.
+    revision = acceptedRevision;
+}
+
 void Scheduler::reset() noexcept {
     expectedBeat = 0.0;
     wasPlaying = false;
@@ -465,6 +520,104 @@ void SampleEngine::allNotesOff() noexcept {
 int SampleEngine::activeVoiceCount() const noexcept {
     return static_cast<int>(std::count_if(voices.begin(), voices.end(),
                                           [](const Voice& voice) { return voice.active; }));
+}
+
+void SampleEngine::startRelease(Voice& voice, int frames) noexcept {
+    if (!voice.active)
+        return;
+    voice.releasing = true;
+    voice.slideRemaining = 0;
+    voice.targetPitch = voice.pitch;
+    voice.targetVelocity = voice.velocity;
+    voice.targetPan = voice.pan;
+    voice.targetModX = voice.modX;
+    voice.targetModY = voice.modY;
+    voice.pitchDelta = 0.0;
+    voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
+    voice.velocityEditRemaining = voice.panEditRemaining = 0;
+    voice.velocityEditDelta = voice.panEditDelta = 0.0f;
+    voice.envelope = clamp01(voice.envelope);
+    voice.attackRemaining = 0;
+    voice.releaseRemaining = std::max(1, frames);
+    voice.envelopeDelta = -voice.envelope / static_cast<float>(voice.releaseRemaining);
+}
+
+void SampleEngine::reconcile(const PlaybackSnapshot& previous, const PlaybackSnapshot& next,
+                             double sampleRate) noexcept {
+    const bool hasSolo = std::any_of(next.channels.begin(), next.channels.end(),
+                                     [](const Channel& channel) { return channel.solo && !channel.muted; });
+    const int releaseFrames = boundedRampFrames(sampleRate, kClickRampSeconds);
+    const int editFrames = boundedRampFrames(sampleRate, kEditRampSeconds);
+
+    for (Voice& voice : voices) {
+        if (!voice.active)
+            continue;
+
+        // Deliberately locate both channels by their immutable ID.  Do not
+        // dereference voice.sample here: it is an unowned pointer and previous
+        // is the last snapshot guaranteed to retain it.
+        const Channel* oldChannel = nullptr;
+        for (const Channel& channel : previous.channels) {
+            if (channel.id == voice.channelId) {
+                oldChannel = &channel;
+                break;
+            }
+        }
+        const Channel* newChannel = nullptr;
+        std::size_t newChannelIndex = 0;
+        for (std::size_t index = 0; index < next.channels.size(); ++index) {
+            if (next.channels[index].id == voice.channelId) {
+                newChannel = &next.channels[index];
+                newChannelIndex = index;
+                break;
+            }
+        }
+
+        // A differing SampleData allocation cannot be rendered after the old
+        // plan is retired.  The bounded tail is intentionally not attempted:
+        // it would require retaining shared ownership in the callback.
+        if (oldChannel == nullptr || newChannel == nullptr
+            || oldChannel->sample.get() != voice.sample || newChannel->sample.get() != voice.sample
+            || newChannel->destination != Destination::sample) {
+            voice = {};
+            continue;
+        }
+
+        voice.channel = static_cast<int>(newChannelIndex); // Channel reorder is continuous.
+        const bool channelAudible = !newChannel->muted && (!hasSolo || newChannel->solo);
+        const bool isLiveVoice = isLiveVoiceId(voice.noteId);
+        const Note* nextNote = nullptr;
+        if (!isLiveVoice && newChannelIndex < next.notes.size()) {
+            const std::vector<Note>& channelNotes = next.notes[newChannelIndex];
+            const auto found = std::lower_bound(channelNotes.begin(), channelNotes.end(), voice.noteId,
+                                                [](const Note& note, Id id) { return note.id < id; });
+            if (found != channelNotes.end() && found->id == voice.noteId)
+                nextNote = &*found;
+        }
+
+        if (!channelAudible || (!isLiveVoice && (nextNote == nullptr || nextNote->slide || nextNote->muted))) {
+            // The sample is still retained by newChannel, so a short release is
+            // safe for deleted/muted/solo-suppressed pattern voices.
+            startRelease(voice, releaseFrames);
+            continue;
+        }
+        if (isLiveVoice)
+            continue;
+
+        // Preserve source position and any in-flight FL slide.  These offsets
+        // only alter the audible base-note values and are independent from the
+        // slide's own velocity/pan ramp.
+        const float nextVelocity = clamp01(nextNote->velocity);
+        const float nextPan = clampPan(nextNote->pan);
+        voice.targetVelocityEdit += nextVelocity - voice.sourceVelocity;
+        voice.sourceVelocity = nextVelocity;
+        voice.velocityEditDelta = (voice.targetVelocityEdit - voice.velocityEdit) / static_cast<float>(editFrames);
+        voice.velocityEditRemaining = editFrames;
+        voice.targetPanEdit += nextPan - voice.sourcePan;
+        voice.sourcePan = nextPan;
+        voice.panEditDelta = (voice.targetPanEdit - voice.panEdit) / static_cast<float>(editFrames);
+        voice.panEditRemaining = editFrames;
+    }
 }
 
 void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snapshot,
@@ -484,7 +637,7 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
             voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
             if (event.channel < 0 || static_cast<std::size_t>(event.channel) >= snapshot.channels.size()
                 || snapshot.channels[static_cast<std::size_t>(event.channel)].sampleMode == SampleMode::gated) {
-                voice.active = false;
+                startRelease(voice, boundedRampFrames(sampleRate, kClickRampSeconds));
             }
         }
         return;
@@ -525,18 +678,24 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
         voice.channel = event.channel;
         voice.color = event.color;
         voice.noteId = event.noteId;
+        voice.channelId = channel.id;
         voice.sample = sample;
         voice.position = 0.0;
         voice.pitch = static_cast<double>(event.pitch) + event.finePitch;
         voice.targetPitch = voice.pitch;
         voice.velocity = clamp01(event.velocity);
         voice.targetVelocity = voice.velocity;
+        voice.sourceVelocity = voice.velocity;
         voice.pan = clampPan(event.pan);
         voice.targetPan = voice.pan;
+        voice.sourcePan = voice.pan;
         voice.modX = clamp01(event.modX);
         voice.targetModX = voice.modX;
         voice.modY = clamp01(event.modY);
         voice.targetModY = voice.modY;
+        voice.attackRemaining = boundedRampFrames(sampleRate, kClickRampSeconds);
+        voice.envelope = 0.0f;
+        voice.envelopeDelta = 1.0f / static_cast<float>(voice.attackRemaining);
         *destination = voice;
         return;
     }
@@ -607,7 +766,8 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                     continue;
                 const SampleData& sample = *voice.sample;
                 const std::size_t length = std::max(sample.left.size(), sample.right.size());
-                if (length == 0 || voice.position >= static_cast<double>(length) || voice.position < 0.0) {
+                if (length == 0 || !finite(voice.position)
+                    || voice.position >= static_cast<double>(length) || voice.position < 0.0) {
                     voice.active = false;
                     continue;
                 }
@@ -615,26 +775,31 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                 const std::size_t next = std::min(index + 1, length - 1);
                 const float fraction = static_cast<float>(voice.position - static_cast<double>(index));
                 const auto at = [&](const std::vector<float>& data, std::size_t element, const std::vector<float>& fallback) noexcept {
-                    if (!data.empty())
-                        return data[std::min(element, data.size() - 1)];
-                    return fallback.empty() ? 0.0f : fallback[std::min(element, fallback.size() - 1)];
+                    const float value = !data.empty() ? data[std::min(element, data.size() - 1)]
+                        : (fallback.empty() ? 0.0f : fallback[std::min(element, fallback.size() - 1)]);
+                    return finite(value) ? value : 0.0f;
                 };
-                const float rawLeft = at(sample.left, index, sample.right)
-                    + (at(sample.left, next, sample.right) - at(sample.left, index, sample.right)) * fraction;
-                const float rawRight = at(sample.right, index, sample.left)
-                    + (at(sample.right, next, sample.left) - at(sample.right, index, sample.left)) * fraction;
+                const float left0 = at(sample.left, index, sample.right);
+                const float left1 = at(sample.left, next, sample.right);
+                const float right0 = at(sample.right, index, sample.left);
+                const float right1 = at(sample.right, next, sample.left);
+                const float rawLeft = left0 * (1.0f - fraction) + left1 * fraction;
+                const float rawRight = right0 * (1.0f - fraction) + right1 * fraction;
 
                 // modX is deliberately a modest one-pole brightness control;
                 // modY is retained/ramped and contributes a small level trim.
                 const float cutoff = 0.02f + 0.98f * clamp01(voice.modX);
                 voice.filterLeft += (rawLeft - voice.filterLeft) * cutoff;
                 voice.filterRight += (rawRight - voice.filterRight) * cutoff;
+                if (!finite(voice.filterLeft)) voice.filterLeft = 0.0f;
+                if (!finite(voice.filterRight)) voice.filterRight = 0.0f;
                 const float channelGain = (voice.channel >= 0 && static_cast<std::size_t>(voice.channel) < snapshot.channels.size())
                     ? snapshot.channels[static_cast<std::size_t>(voice.channel)].gain : 0.0f;
                 const float channelPan = (voice.channel >= 0 && static_cast<std::size_t>(voice.channel) < snapshot.channels.size())
                     ? snapshot.channels[static_cast<std::size_t>(voice.channel)].pan : 0.0f;
-                const float gain = clamp01(voice.velocity) * clamp01(channelGain) * (0.75f + 0.25f * clamp01(voice.modY));
-                const float pan = clampPan(voice.pan + channelPan);
+                const float gain = clamp01(voice.velocity + voice.velocityEdit) * clamp01(channelGain)
+                    * (0.75f + 0.25f * clamp01(voice.modY)) * clamp01(voice.envelope);
+                const float pan = clampPan(voice.pan + voice.panEdit + channelPan);
                 const float leftGain = std::sqrt(0.5f * (1.0f - pan)) * gain;
                 const float rightGain = std::sqrt(0.5f * (1.0f + pan)) * gain;
                 int pair = (voice.channel >= 0 && static_cast<std::size_t>(voice.channel) < snapshot.channels.size())
@@ -642,14 +807,31 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                 if (outputs != nullptr && (pair * 2 + 1 >= numOutputChannels
                     || outputs[pair * 2] == nullptr || outputs[pair * 2 + 1] == nullptr)) pair = 0;
                 const int leftOutput = pair * 2;
-                if (outputs != nullptr && leftOutput < numOutputChannels && outputs[leftOutput] != nullptr)
-                    outputs[leftOutput][frame] += voice.filterLeft * leftGain;
-                if (outputs != nullptr && leftOutput + 1 < numOutputChannels && outputs[leftOutput + 1] != nullptr)
-                    outputs[leftOutput + 1][frame] += voice.filterRight * rightGain;
+                const float leftSample = voice.filterLeft * leftGain;
+                const float rightSample = voice.filterRight * rightGain;
+                if (outputs != nullptr && leftOutput < numOutputChannels && outputs[leftOutput] != nullptr && finite(leftSample))
+                    outputs[leftOutput][frame] += leftSample;
+                if (outputs != nullptr && leftOutput + 1 < numOutputChannels && outputs[leftOutput + 1] != nullptr && finite(rightSample))
+                    outputs[leftOutput + 1][frame] += rightSample;
 
                 const double sourceRate = finite(sample.sampleRate) && sample.sampleRate > 0.0 ? sample.sampleRate : safeRate;
-                const double ratio = std::exp2((voice.pitch - static_cast<double>(sample.rootKey)) / 12.0) * sourceRate / safeRate;
-                voice.position += std::clamp(ratio, 0.00001, 64.0);
+                const double semitones = finite(voice.pitch) ? voice.pitch - static_cast<double>(sample.rootKey) : 0.0;
+                const double ratio = std::exp2(semitones / 12.0) * sourceRate / safeRate;
+                voice.position += finite(ratio) ? std::clamp(ratio, 0.00001, 64.0) : 1.0;
+
+                if (voice.releaseRemaining > 0) {
+                    voice.envelope = std::max(0.0f, voice.envelope + voice.envelopeDelta);
+                    if (--voice.releaseRemaining == 0) {
+                        voice = {};
+                        continue;
+                    }
+                } else if (voice.attackRemaining > 0) {
+                    voice.envelope = std::min(1.0f, voice.envelope + voice.envelopeDelta);
+                    if (--voice.attackRemaining == 0) {
+                        voice.envelope = 1.0f;
+                        voice.envelopeDelta = 0.0f;
+                    }
+                }
 
                 if (voice.slideRemaining > 0) {
                     voice.pitch += voice.pitchDelta;
@@ -667,6 +849,16 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                         voice.pitchDelta = 0.0;
                         voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
                     }
+                }
+                if (voice.velocityEditRemaining > 0) {
+                    voice.velocityEdit += voice.velocityEditDelta;
+                    if (--voice.velocityEditRemaining == 0)
+                        voice.velocityEdit = voice.targetVelocityEdit;
+                }
+                if (voice.panEditRemaining > 0) {
+                    voice.panEdit += voice.panEditDelta;
+                    if (--voice.panEditRemaining == 0)
+                        voice.panEdit = voice.targetPanEdit;
                 }
             }
         }

@@ -2,6 +2,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "engine/Engine.h"
+#include "recording/RecordingEngine.h"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -66,17 +67,23 @@ public:
     void setLocalPlaying(bool playing) noexcept { localPlaying.store(playing); }
     void setLocalTempo(double bpm) noexcept { localBpm.store(bpm); }
     double getLocalTempo() const noexcept { return localBpm.load(); }
+    double getActualTempo() const noexcept { return actualBpm.load(); }
+    void setRecording(bool armed) noexcept;
+    bool isRecording() const noexcept;
     void setFollowHost(bool follow) noexcept { followHost.store(follow); }
     bool isFollowingHost() const noexcept { return followHost.load(); }
     void audition(int pitch, bool on, float velocity = 0.8f, int channel = -1);
     void panic();
     bool loadSample(int channel, const juce::File&);
     bool loadPlugin(int channel, const juce::File&);
+    std::vector<juce::PluginDescription> getInstalledAUInstruments() const;
+    bool loadPluginDescription(int channel, const juce::PluginDescription&);
     void openInstrumentEditor(int channel);
     juce::String getStatus() const;
     bool exportMidi(const juce::File&, bool allChannels = true, int channel = -1, int repeats = 1);
     bool renderStems(const juce::File& directory, int repeats = 1);
     void addChannel();
+    void loadDemo();
     juce::ApplicationProperties& preferences() noexcept { return settings; }
 private:
     struct DelayLine {
@@ -88,6 +95,7 @@ private:
     struct RenderPlan {
         std::unique_ptr<PlaybackSnapshot> snapshot;
         std::array<std::shared_ptr<juce::AudioPluginInstance>, maxChannels> instruments;
+        Id patternId = 0;
         int latency = 0;
         std::array<DelayLine, maxChannels> childDelays;
         std::array<DelayLine, outputPairs> sampleDelays;
@@ -106,12 +114,17 @@ private:
     SpscQueue<RenderEvent, 256> preview;
     std::atomic<bool> panicRequested{false}, localPlaying{false}, followHost{true}, actualPlaying{false};
     std::atomic<int> activeChannel{0};
-    std::atomic<double> playheadBeat{0.0}, localBpm{120.0};
+    std::atomic<double> playheadBeat{0.0}, localBpm{120.0}, actualBpm{120.0};
+    RecordingEngine recorder;
+    std::array<RecordingMidiEvent, RecordingEngine::maxInputEventsPerBlock> recordingInput{};
+    std::atomic<std::uint64_t> recordingInputDrops{0};
+    std::uint64_t reportedRecordingDrops = 0;
     double localBeat = 0.0, currentSampleRate = 44100.0;
     int preparedFrames = 8192;
     juce::AudioBuffer<float> hostScratch;
     std::array<juce::MidiBuffer, maxChannels> childMidi;
     std::array<RenderEvent, maxBlockEvents> events{};
+    std::array<RenderEvent, maxBlockEvents> editOffEvents{};
     std::array<RenderEvent, 256> previewEvents{};
     juce::AudioPluginFormatManager formatManager;
     juce::AudioFormatManager audioFormats;

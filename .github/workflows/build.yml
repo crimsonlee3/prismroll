@@ -8,6 +8,7 @@ on:
       - 'CMakeLists.txt'
       - 'dependencies/**'
       - 'scripts/package-macos.sh'
+      - 'scripts/build-pkg.sh'
       - 'docs/Mac-Installation.md'
       - '.github/workflows/build.yml'
   workflow_dispatch:
@@ -67,6 +68,8 @@ jobs:
           BUILD_COMMIT: ${{ github.sha }}
         run: |
           bash scripts/package-macos.sh build dist
+          bash scripts/build-pkg.sh dist/PrismRoll-v0.1.1-macOS-development dist
+          sudo installer -pkg dist/PrismRoll-v0.1.1-macOS-Installer.pkg -target / | tee validation/pkg-install.txt
           mkdir -p dist/validation
           cp validation/*.txt dist/validation/
           cp build/Testing/Temporary/LastTest.log dist/validation/native-tests.txt
@@ -75,7 +78,10 @@ jobs:
           name: PrismRoll-macOS-development
           path: |
             dist/*.zip
+            dist/*.pkg
+            dist/*-sha256.txt
             dist/validation/
+            build/smoke-output/*.png
           if-no-files-found: error
           retention-days: 14
       - name: Preserve diagnostics on failure

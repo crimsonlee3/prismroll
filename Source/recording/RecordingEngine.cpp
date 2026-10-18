@@ -1,0 +1,275 @@
+#include "RecordingEngine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace prism {
+namespace {
+constexpr double minimumNoteLength = 1.0e-9;
+constexpr double minimumTransportTolerance = 1.0e-7;
+
+[[nodiscard]] bool finite(double value) noexcept {
+    return std::isfinite(value);
+}
+
+[[nodiscard]] float midiVelocity(float value) noexcept {
+    return std::clamp(std::isfinite(value) ? value : 0.0f, 0.0f, 1.0f);
+}
+} // namespace
+
+void RecordingEngine::setArmed(bool shouldArm) noexcept {
+    armed.store(shouldArm, std::memory_order_release);
+}
+
+bool RecordingEngine::isArmed() const noexcept {
+    return armed.load(std::memory_order_acquire);
+}
+
+bool RecordingEngine::pop(RecordedNote& result) noexcept {
+    return completedNotes.pop(result);
+}
+
+std::uint64_t RecordingEngine::droppedCount() const noexcept {
+    return dropped.load(std::memory_order_relaxed);
+}
+
+void RecordingEngine::reset() noexcept {
+    // This is deliberately not a FIFO reset.  Rewinding either SPSC cursor
+    // could race a message-thread pop and make already-published notes appear
+    // twice.  prepare/release callers use this only while the audio callback is
+    // stopped and the queued completed notes may still be drained afterwards.
+    clearHeld();
+    sustainDown.fill(false);
+    transportKnown = false;
+    previousRawStart = 0.0;
+    previousRawEnd = 0.0;
+    previousBlockSpan = 0.0;
+    previousPatternLength = 0.0;
+    lastProcessedBeat = 0.0;
+}
+
+std::size_t RecordingEngine::heldIndex(int color, int pitch) noexcept {
+    return static_cast<std::size_t>(color * 128 + pitch);
+}
+
+double RecordingEngine::wrapBeat(double beat, double patternLength) noexcept {
+    double result = std::fmod(beat, patternLength);
+    if (result < 0.0) result += patternLength;
+    // fmod can retain a value infinitesimally equal to patternLength after
+    // rounding.  A piano-roll start must always be within [0, length).
+    return result >= patternLength ? 0.0 : result;
+}
+
+bool RecordingEngine::validPatternLength(double patternLength) noexcept {
+    return finite(patternLength) && patternLength > minimumNoteLength;
+}
+
+bool RecordingEngine::looksLikePatternLoop(double previousRawStart,
+                                            double currentRawStart,
+                                            double previousSpan,
+                                            double patternLength) noexcept {
+    if (!validPatternLength(patternLength)) return false;
+    const double tolerance = std::max(minimumTransportTolerance,
+                                      std::abs(previousSpan) * 2.0 + 1.0e-5);
+    const double previousStartPhase = wrapBeat(previousRawStart, patternLength);
+    const double currentStartPhase = wrapBeat(currentRawStart, patternLength);
+
+    // A host which reports loop-relative PPQ normally transitions from a block
+    // ending at the pattern edge to one starting near zero.  A backwards seek
+    // in the middle of the pattern does not meet both conditions and is flushed
+    // instead of creating a negative or enormous duration.
+    const bool previousReachedEdge = previousStartPhase + previousSpan >= patternLength - tolerance;
+    const bool currentStartsAtEdge = currentStartPhase <= tolerance;
+    return previousReachedEdge && currentStartsAtEdge;
+}
+
+void RecordingEngine::drop(std::uint64_t amount) noexcept {
+    dropped.fetch_add(amount, std::memory_order_relaxed);
+}
+
+void RecordingEngine::clearHeld() noexcept {
+    for (auto& held : heldNotes) held = {};
+}
+
+void RecordingEngine::finishHeld(HeldNote& held, double endBeat, double patternLength) noexcept {
+    if (!held.active) return;
+    held.active = false;
+    held.releasedUnderSustain = false;
+
+    if (!validPatternLength(patternLength) || !finite(held.startBeat) || !finite(endBeat)
+        || endBeat <= held.startBeat + minimumNoteLength) {
+        return;
+    }
+
+    const double totalLength = endBeat - held.startBeat;
+    // A seek or invalid host jump should not make the audio callback emit an
+    // unbounded number of wrapped notes.  Drop this one deterministically.
+    if (totalLength > patternLength * static_cast<double>(maxSegmentsPerNote) + minimumNoteLength) {
+        drop();
+        return;
+    }
+
+    double cursor = held.startBeat;
+    std::size_t segments = 0;
+    while (cursor < endBeat - minimumNoteLength && segments < maxSegmentsPerNote) {
+        const double start = wrapBeat(cursor, patternLength);
+        double untilBoundary = patternLength - start;
+        if (untilBoundary <= minimumNoteLength) untilBoundary = patternLength;
+        const double length = std::min(endBeat - cursor, untilBoundary);
+        if (length <= minimumNoteLength || !finite(length)) {
+            drop();
+            return;
+        }
+
+        RecordedNote completed;
+        completed.channelId = held.channelId;
+        completed.note.id = 0;
+        completed.note.start = start;
+        completed.note.length = length;
+        completed.note.pitch = held.pitch;
+        completed.note.color = held.color;
+        completed.note.velocity = held.velocity;
+        completed.note.releaseVelocity = held.releaseVelocity;
+        if (!completedNotes.push(completed)) {
+            drop();
+            return;
+        }
+
+        cursor += length;
+        ++segments;
+    }
+
+    if (cursor < endBeat - minimumNoteLength) drop();
+}
+
+void RecordingEngine::flushHeld(double endBeat, double patternLength) noexcept {
+    for (auto& held : heldNotes) finishHeld(held, endBeat, patternLength);
+}
+
+void RecordingEngine::process(const HostContext& context, Id channelId, double patternLength,
+                              std::span<const RecordingMidiEvent> events) noexcept {
+    const bool validContext = context.positionValid && context.playing
+        && validPatternLength(patternLength) && finite(context.beat)
+        && finite(context.bpm) && context.bpm >= 0.0
+        && finite(context.sampleRate) && context.sampleRate > 0.0;
+    const bool shouldCapture = isArmed() && validContext;
+
+    // Stopping or disarming must finish notes at the end of the last audio
+    // block actually processed, rather than at an arbitrary stopped playhead.
+    if (!shouldCapture) {
+        if (transportKnown) flushHeld(lastProcessedBeat, previousPatternLength);
+        else clearHeld();
+        sustainDown.fill(false);
+        transportKnown = false;
+        return;
+    }
+
+    const int frames = std::max(0, context.frames);
+    const double blockSpan = static_cast<double>(frames) * context.bpm
+        / (60.0 * context.sampleRate);
+    if (!finite(blockSpan) || blockSpan < 0.0) {
+        if (transportKnown) flushHeld(lastProcessedBeat, previousPatternLength);
+        else clearHeld();
+        sustainDown.fill(false);
+        transportKnown = false;
+        return;
+    }
+
+    double blockStart = context.beat;
+    if (transportKnown) {
+        const bool patternChanged = std::abs(patternLength - previousPatternLength) > minimumTransportTolerance;
+        const double rawGap = context.beat - previousRawEnd;
+        const double gapTolerance = std::max(minimumTransportTolerance,
+                                             std::max(blockSpan, previousBlockSpan) * 0.05 + 1.0e-5);
+        if (patternChanged || std::abs(rawGap) > gapTolerance) {
+            if (!patternChanged && rawGap < 0.0
+                && looksLikePatternLoop(previousRawStart, context.beat,
+                                        previousBlockSpan, patternLength)) {
+                // Advance by the loop-relative phase gap, preserving a held
+                // note across a host loop whose PPQ returned to zero.
+                double loopAdvance = std::fmod(rawGap, patternLength);
+                if (loopAdvance < 0.0) loopAdvance += patternLength;
+                blockStart = lastProcessedBeat + loopAdvance;
+            } else {
+                // A seek (including a giant forward jump) cannot safely imply
+                // note duration.  Retain only the portion already processed.
+                flushHeld(lastProcessedBeat, previousPatternLength);
+                sustainDown.fill(false);
+                blockStart = context.beat;
+            }
+        } else {
+            // Keep a continuous internal timeline while avoiding cumulative
+            // drift from hosts with tiny PPQ rounding differences.
+            blockStart = lastProcessedBeat + rawGap;
+        }
+    }
+
+    const std::size_t eventCount = std::min(events.size(), maxInputEventsPerBlock);
+    if (events.size() > eventCount) drop(static_cast<std::uint64_t>(events.size() - eventCount));
+
+    for (std::size_t eventIndex = 0; eventIndex < eventCount; ++eventIndex) {
+        const auto& event = events[eventIndex];
+        if (event.sampleOffset < 0 || event.sampleOffset > frames
+            || event.color < 0 || event.color >= 16) {
+            drop();
+            continue;
+        }
+        const double eventBeat = blockStart + static_cast<double>(event.sampleOffset) * context.bpm
+            / (60.0 * context.sampleRate);
+        if (!finite(eventBeat)) {
+            drop();
+            continue;
+        }
+
+        if (event.kind == RecordingMidiKind::sustainOn) {
+            sustainDown[static_cast<std::size_t>(event.color)] = true;
+            continue;
+        }
+        if (event.kind == RecordingMidiKind::sustainOff) {
+            sustainDown[static_cast<std::size_t>(event.color)] = false;
+            const int color = event.color;
+            for (int pitch = 0; pitch < 128; ++pitch) {
+                auto& held = heldNotes[heldIndex(color, pitch)];
+                if (held.active && held.releasedUnderSustain) finishHeld(held, eventBeat, patternLength);
+            }
+            continue;
+        }
+
+        if (event.pitch < 0 || event.pitch >= 128) {
+            drop();
+            continue;
+        }
+        auto& held = heldNotes[heldIndex(event.color, event.pitch)];
+        if (event.kind == RecordingMidiKind::noteOn) {
+            // Repeated note-ons for the same MIDI channel/pitch close the old
+            // voice first, even if CC64 was down, then begin a new stable row.
+            finishHeld(held, eventBeat, patternLength);
+            held.active = true;
+            held.releasedUnderSustain = false;
+            held.channelId = channelId;
+            held.startBeat = eventBeat;
+            held.pitch = event.pitch;
+            held.color = event.color;
+            held.velocity = midiVelocity(event.velocity);
+            held.releaseVelocity = 0.0f;
+        } else { // noteOff
+            if (!held.active) continue;
+            held.releaseVelocity = midiVelocity(event.velocity);
+            if (sustainDown[static_cast<std::size_t>(event.color)]) {
+                held.releasedUnderSustain = true;
+            } else {
+                finishHeld(held, eventBeat, patternLength);
+            }
+        }
+    }
+
+    transportKnown = true;
+    previousRawStart = context.beat;
+    previousRawEnd = context.beat + blockSpan;
+    previousBlockSpan = blockSpan;
+    previousPatternLength = patternLength;
+    lastProcessedBeat = blockStart + blockSpan;
+}
+
+} // namespace prism
