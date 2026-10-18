@@ -1,0 +1,10 @@
+Internal ctest changing into directory: /home/ubuntu/fl-roll-plugin/build-native
+Test project /home/ubuntu/fl-roll-plugin/build-native
+    Start 1: prism_engine_tests
+1/2 Test #1: prism_engine_tests ...............   Passed    0.01 sec
+    Start 2: prism_processor_smoke
+2/2 Test #2: prism_processor_smoke ............   Passed    1.85 sec
+
+[0;32m100% tests passed[0;0m, 0 tests failed[0;0m out of 2
+
+Total Test time (real) =   1.87 sec

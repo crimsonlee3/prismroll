@@ -1,0 +1,816 @@
+#include "Engine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+
+namespace prism {
+namespace {
+constexpr double kMinPatternLength = 1.0e-6;
+constexpr double kEventEpsilon = 1.0e-10;
+constexpr float kPi = 3.14159265358979323846f;
+
+[[nodiscard]] bool finite(double value) noexcept { return std::isfinite(value); }
+[[nodiscard]] bool finite(float value) noexcept { return std::isfinite(value); }
+
+[[nodiscard]] float clamp01(float value) noexcept {
+    return std::clamp(finite(value) ? value : 0.0f, 0.0f, 1.0f);
+}
+
+[[nodiscard]] float clampPan(float value) noexcept {
+    return std::clamp(finite(value) ? value : 0.0f, -1.0f, 1.0f);
+}
+
+[[nodiscard]] double positiveModulo(double value, double modulus) noexcept {
+    if (!(modulus > 0.0) || !finite(value))
+        return 0.0;
+    double result = std::fmod(value, modulus);
+    if (result < 0.0)
+        result += modulus;
+    // Avoid exposing a second representation of the loop boundary.
+    return result >= modulus - kEventEpsilon ? 0.0 : result;
+}
+
+[[nodiscard]] int eventOrder(EventKind kind) noexcept {
+    switch (kind) {
+    case EventKind::noteOff: return 0;
+    case EventKind::noteOn: return 1;
+    case EventKind::slide: return 2;
+    }
+    return 3;
+}
+
+[[nodiscard]] bool contains(std::span<const Id> ids, Id id) noexcept {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+}
+
+[[nodiscard]] Id nextStableId(Id& nextId) noexcept {
+    if (nextId == 0)
+        nextId = 1;
+    const Id result = nextId;
+    if (nextId != std::numeric_limits<Id>::max())
+        ++nextId;
+    return result;
+}
+
+[[nodiscard]] RenderEvent eventFor(const Note& note, EventKind kind, int channel) noexcept {
+    RenderEvent result;
+    result.kind = kind;
+    result.channel = channel;
+    result.pitch = note.pitch;
+    result.color = note.color;
+    result.noteId = note.id;
+    result.velocity = note.velocity;
+    result.pan = note.pan;
+    result.finePitch = note.finePitch;
+    result.modX = note.modX;
+    result.modY = note.modY;
+    result.slideBeats = note.length;
+    return result;
+}
+
+[[nodiscard]] double usablePatternLength(double length) noexcept {
+    return finite(length) && length > kMinPatternLength ? length : 16.0;
+}
+
+void sortEvents(std::span<RenderEvent> events) noexcept {
+    // The maximum is deliberately tiny (4096), and insertion sort needs no
+    // scratch allocation in the realtime callback.
+    for (std::size_t i = 1; i < events.size(); ++i) {
+        const RenderEvent value = events[i];
+        std::size_t j = i;
+        while (j > 0) {
+            const RenderEvent& previous = events[j - 1];
+            const bool later = previous.sampleOffset > value.sampleOffset
+                || (previous.sampleOffset == value.sampleOffset
+                    && (eventOrder(previous.kind) > eventOrder(value.kind)
+                        || (eventOrder(previous.kind) == eventOrder(value.kind)
+                            && (previous.channel > value.channel
+                                || (previous.channel == value.channel
+                                    && previous.noteId > value.noteId)))));
+            if (!later)
+                break;
+            events[j] = previous;
+            --j;
+        }
+        events[j] = value;
+    }
+}
+} // namespace
+
+Pattern* activePattern(Document& document) noexcept {
+    const auto found = std::find_if(document.patterns.begin(), document.patterns.end(),
+                                    [&document](const Pattern& pattern) { return pattern.id == document.activePattern; });
+    return found == document.patterns.end() ? nullptr : &*found;
+}
+
+const Pattern* activePattern(const Document& document) noexcept {
+    const auto found = std::find_if(document.patterns.begin(), document.patterns.end(),
+                                    [&document](const Pattern& pattern) { return pattern.id == document.activePattern; });
+    return found == document.patterns.end() ? nullptr : &*found;
+}
+
+Sequence* sequence(Document& document, Id channelId) noexcept {
+    Pattern* pattern = activePattern(document);
+    if (pattern == nullptr)
+        return nullptr;
+    const auto found = std::find_if(pattern->sequences.begin(), pattern->sequences.end(),
+                                    [channelId](const Sequence& item) { return item.channelId == channelId; });
+    return found == pattern->sequences.end() ? nullptr : &*found;
+}
+
+const Sequence* sequence(const Document& document, Id channelId) noexcept {
+    const Pattern* pattern = activePattern(document);
+    if (pattern == nullptr)
+        return nullptr;
+    const auto found = std::find_if(pattern->sequences.begin(), pattern->sequences.end(),
+                                    [channelId](const Sequence& item) { return item.channelId == channelId; });
+    return found == pattern->sequences.end() ? nullptr : &*found;
+}
+
+Document makeInitialDocument() {
+    Document document;
+    document.schemaVersion = 1;
+    document.revision = 1;
+    document.nextId = 100;
+    document.activePattern = 1;
+
+    // This is generated synthesis rather than a copied sound asset.  It gives
+    // a newly opened project an audible one-shot without an external dependency.
+    auto sample = std::make_shared<SampleData>();
+    sample->sampleRate = 44100.0;
+    sample->rootKey = 36; // C2: the default slide is visibly and audibly bass-like.
+    constexpr int sampleFrames = 44100 * 5 / 2;
+    sample->left.resize(sampleFrames);
+    sample->right.resize(sampleFrames);
+    for (int frame = 0; frame < sampleFrames; ++frame) {
+        const float time = static_cast<float>(frame) / 44100.0f;
+        const float envelope = std::exp(-1.45f * time);
+        const float fundamental = std::sin(2.0f * kPi * 65.406391f * time);
+        const float second = 0.20f * std::sin(2.0f * kPi * 130.812782f * time);
+        const float third = 0.08f * std::sin(2.0f * kPi * 196.219173f * time);
+        const float value = (fundamental + second + third) * envelope * 0.52f;
+        sample->left[static_cast<std::size_t>(frame)] = value;
+        sample->right[static_cast<std::size_t>(frame)] = value;
+    }
+
+    Channel bass;
+    bass.id = 1;
+    bass.name = "Bass Slide (Synthetic)";
+    bass.argb = 0xff7ba7ff;
+    bass.gain = 0.86f;
+    bass.sampleMode = SampleMode::oneShot;
+    bass.sample = sample;
+    Channel chord = bass;
+    chord.id = 2;
+    chord.name = "Chord Ghosts (Synthetic)";
+    chord.argb = 0xff8bc887;
+    chord.gain = 0.48f;
+    chord.pan = -0.10f;
+    Channel accent = bass;
+    accent.id = 3;
+    accent.name = "High Accent (Synthetic)";
+    accent.argb = 0xffffb66e;
+    accent.gain = 0.38f;
+    accent.pan = 0.18f;
+    document.channels = { bass, chord, accent };
+
+    Pattern pattern;
+    pattern.id = 1;
+    pattern.name = "Pattern 1";
+    pattern.length = 16.0;
+    Sequence bassNotes;
+    bassNotes.channelId = bass.id;
+    bassNotes.notes = {
+        Note { 10, 0.0, 3.5, 36, 0, 0.90f, 0.0f, -0.08f, 0.0f, 0.55f, 0.10f },
+        // Slide notes are intentionally silent by themselves: this one pulls
+        // the held bass up from C2 to G2 over two beats.
+        Note { 11, 1.0, 2.0, 43, 0, 0.70f, 0.0f, 0.12f, 0.0f, 0.82f, 0.42f, true },
+        Note { 12, 4.0, 1.5, 34, 0, 0.82f, 0.0f, -0.14f, 0.0f, 0.46f, 0.15f },
+    };
+    Sequence chordNotes;
+    chordNotes.channelId = chord.id;
+    chordNotes.notes = {
+        Note { 20, 0.0, 1.5, 48, 1, 0.52f },
+        Note { 21, 0.0, 1.5, 52, 1, 0.48f },
+        Note { 22, 0.0, 1.5, 55, 1, 0.46f },
+        Note { 23, 4.0, 1.0, 50, 1, 0.50f },
+        Note { 24, 4.0, 1.0, 53, 1, 0.45f },
+    };
+    Sequence accentNotes;
+    accentNotes.channelId = accent.id;
+    accentNotes.notes = {
+        Note { 30, 2.5, 0.5, 60, 2, 0.42f, 0.0f, 0.20f },
+        Note { 31, 5.5, 0.5, 62, 2, 0.40f, 0.0f, 0.25f },
+    };
+    pattern.sequences = { std::move(bassNotes), std::move(chordNotes), std::move(accentNotes) };
+    document.patterns.push_back(std::move(pattern));
+    return document;
+}
+
+void normalize(Document& document) {
+    document.schemaVersion = std::max(1, document.schemaVersion);
+    if (document.revision == 0)
+        document.revision = 1;
+
+    if (document.patterns.empty()) {
+        Pattern pattern;
+        pattern.id = document.activePattern != 0 ? document.activePattern : 1;
+        document.patterns.push_back(std::move(pattern));
+    }
+    if (activePattern(document) == nullptr)
+        document.activePattern = document.patterns.front().id;
+
+    Id largestId = document.nextId > 0 ? document.nextId - 1 : 0;
+    for (Channel& channel : document.channels) {
+        largestId = std::max(largestId, channel.id);
+        channel.gain = clamp01(channel.gain);
+        channel.pan = clampPan(channel.pan);
+        channel.outputPair = std::clamp(channel.outputPair, 0, outputPairs - 1);
+    }
+
+    for (Pattern& pattern : document.patterns) {
+        largestId = std::max(largestId, pattern.id);
+        pattern.length = usablePatternLength(pattern.length);
+        for (Sequence& item : pattern.sequences) {
+            largestId = std::max(largestId, item.channelId);
+            for (Note& note : item.notes) {
+                largestId = std::max(largestId, note.id);
+                note.start = positiveModulo(note.start, pattern.length);
+                const double remaining = std::max(0.0, pattern.length - note.start);
+                note.length = finite(note.length) ? std::clamp(note.length, 0.0, remaining) : 0.0;
+                note.pitch = std::clamp(note.pitch, 0, 127);
+                note.velocity = clamp01(note.velocity);
+                note.releaseVelocity = clamp01(note.releaseVelocity);
+                note.pan = clampPan(note.pan);
+                note.finePitch = finite(note.finePitch) ? std::clamp(note.finePitch, -48.0f, 48.0f) : 0.0f;
+                note.modX = clamp01(note.modX);
+                note.modY = clamp01(note.modY);
+            }
+        }
+    }
+    if (largestId != std::numeric_limits<Id>::max() && document.nextId <= largestId)
+        document.nextId = largestId + 1;
+}
+
+std::unique_ptr<PlaybackSnapshot> compile(const Document& document) {
+    auto snapshot = std::make_unique<PlaybackSnapshot>();
+    snapshot->revision = document.revision;
+    snapshot->channels = document.channels;
+
+    const Pattern* pattern = activePattern(document);
+    snapshot->patternLength = pattern == nullptr ? 16.0 : usablePatternLength(pattern->length);
+    snapshot->notes.resize(snapshot->channels.size());
+    if (pattern == nullptr)
+        return snapshot;
+
+    const bool hasSolo = std::any_of(snapshot->channels.begin(), snapshot->channels.end(),
+                                     [](const Channel& channel) { return channel.solo && !channel.muted; });
+    for (std::size_t channelIndex = 0; channelIndex < snapshot->channels.size(); ++channelIndex) {
+        const Channel& channel = snapshot->channels[channelIndex];
+        const Sequence* source = nullptr;
+        const auto found = std::find_if(pattern->sequences.begin(), pattern->sequences.end(),
+                                        [&channel](const Sequence& item) { return item.channelId == channel.id; });
+        if (found != pattern->sequences.end())
+            source = &*found;
+        if (source == nullptr)
+            continue;
+
+        const bool audible = !channel.muted && (!hasSolo || channel.solo);
+        for (const Note& original : source->notes) {
+            Note note = original;
+            note.start = positiveModulo(note.start, snapshot->patternLength);
+            const double remaining = std::max(0.0, snapshot->patternLength - note.start);
+            note.length = finite(note.length) ? std::clamp(note.length, 0.0, remaining) : 0.0;
+            note.pitch = std::clamp(note.pitch, 0, 127);
+            note.velocity = clamp01(note.velocity);
+            note.pan = clampPan(note.pan);
+            note.finePitch = finite(note.finePitch) ? std::clamp(note.finePitch, -48.0f, 48.0f) : 0.0f;
+            note.modX = clamp01(note.modX);
+            note.modY = clamp01(note.modY);
+            snapshot->notes[channelIndex].push_back(note);
+            if (!audible || note.muted)
+                continue;
+
+            if (note.slide) {
+                CompiledEvent event;
+                event.beat = note.start;
+                event.event = eventFor(note, EventKind::slide, static_cast<int>(channelIndex));
+                snapshot->events.push_back(event);
+            } else {
+                CompiledEvent on;
+                on.beat = note.start;
+                on.event = eventFor(note, EventKind::noteOn, static_cast<int>(channelIndex));
+                snapshot->events.push_back(on);
+
+                CompiledEvent off;
+                // An exact pattern-end off remains at patternLength.  The
+                // scheduler maps it to the next loop boundary, before new ons.
+                off.beat = note.start + note.length;
+                off.event = eventFor(note, EventKind::noteOff, static_cast<int>(channelIndex));
+                snapshot->events.push_back(off);
+            }
+        }
+    }
+
+    std::stable_sort(snapshot->events.begin(), snapshot->events.end(), [](const CompiledEvent& left, const CompiledEvent& right) {
+        if (left.beat != right.beat)
+            return left.beat < right.beat;
+        const int leftOrder = eventOrder(left.event.kind);
+        const int rightOrder = eventOrder(right.event.kind);
+        if (leftOrder != rightOrder)
+            return leftOrder < rightOrder;
+        if (left.event.channel != right.event.channel)
+            return left.event.channel < right.event.channel;
+        return left.event.noteId < right.event.noteId;
+    });
+    return snapshot;
+}
+
+int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& context,
+                       std::span<RenderEvent> output) noexcept {
+    overflow = false;
+    const std::size_t capacity = std::min<std::size_t>(output.size(), maxBlockEvents);
+    std::size_t count = 0;
+    const auto emit = [&](RenderEvent event) -> bool {
+        if (count >= capacity) {
+            overflow = true;
+            return false;
+        }
+        output[count++] = event;
+        return true;
+    };
+    const auto emitAllOffs = [&]() -> bool {
+        for (std::size_t channel = 0; channel < snapshot.notes.size(); ++channel) {
+            for (const Note& note : snapshot.notes[channel]) {
+                if (note.slide || note.muted)
+                    continue;
+                RenderEvent event = eventFor(note, EventKind::noteOff, static_cast<int>(channel));
+                event.sampleOffset = 0;
+                if (!emit(event))
+                    return false;
+            }
+        }
+        return true;
+    };
+
+    const double patternLength = usablePatternLength(snapshot.patternLength);
+    const double requestedBeat = finite(context.beat) ? context.beat : expectedBeat;
+
+    if (!context.playing) {
+        if (wasPlaying)
+            (void) emitAllOffs();
+        wasPlaying = false;
+        expectedBeat = requestedBeat;
+        revision = snapshot.revision;
+        sortEvents(output.first(count));
+        return static_cast<int>(count);
+    }
+
+    const double safeBpm = finite(context.bpm) && context.bpm > 0.0 ? context.bpm : 120.0;
+    const double safeRate = finite(context.sampleRate) && context.sampleRate > 0.0 ? context.sampleRate : 44100.0;
+    const int frames = std::max(0, context.frames);
+    const double blockBeats = static_cast<double>(frames) * safeBpm / (60.0 * safeRate);
+
+    double startBeat = requestedBeat;
+    bool discontinuity = !wasPlaying || revision != snapshot.revision || !context.positionValid;
+    if (wasPlaying && context.positionValid && revision == snapshot.revision) {
+        if (std::abs(requestedBeat - expectedBeat) > 1.0e-7) {
+            // Some hosts report a pattern-relative beat that wraps to zero. In
+            // that case retain an unwrapped internal transport for loop timing.
+            if (std::abs(positiveModulo(requestedBeat, patternLength)
+                         - positiveModulo(expectedBeat, patternLength)) < 1.0e-7) {
+                startBeat = expectedBeat;
+            } else {
+                discontinuity = true;
+            }
+        }
+    }
+    if (!context.positionValid)
+        startBeat = expectedBeat;
+
+    if (discontinuity && wasPlaying) {
+        // Current-note offs make a document revision/seek safe for this engine;
+        // a newly chased onset below rebuilds the audible state without callback
+        // allocation. Removed historical note IDs cannot be represented by the
+        // public snapshot interface and are cleared by SampleEngine::allNotesOff
+        // at transport-level rebuilds when a host elects to call it.
+        (void) emitAllOffs();
+    }
+
+    if (discontinuity) {
+        const double phase = positiveModulo(startBeat, patternLength);
+        const bool hasSolo = std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
+                                        [](const Channel& c) { return c.solo && !c.muted; });
+        for (std::size_t channel = 0; channel < snapshot.notes.size() && !overflow; ++channel) {
+            if (channel >= snapshot.channels.size() || snapshot.channels[channel].muted
+                || (hasSolo && !snapshot.channels[channel].solo)) continue;
+            for (const Note& note : snapshot.notes[channel]) {
+                if (note.slide || note.muted || note.length <= 0.0)
+                    continue;
+                const double end = note.start + note.length;
+                if (phase > note.start + kEventEpsilon && phase < end - kEventEpsilon) {
+                    RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel));
+                    event.sampleOffset = 0;
+                    if (!emit(event))
+                        break;
+                }
+            }
+        }
+    }
+
+    if (!overflow && frames > 0 && blockBeats > 0.0) {
+        const double endBeat = startBeat + blockBeats;
+        const double framesPerBeat = 60.0 * safeRate / safeBpm;
+        // Include previous-cycle offs whose beat equals patternLength.
+        const auto firstLoop = static_cast<long long>(std::floor(startBeat / patternLength)) - 1;
+        const auto lastLoop = static_cast<long long>(std::floor((endBeat - kEventEpsilon) / patternLength));
+        // Normally this is one or two iterations.  If a deliberately enormous
+        // block spans many loops we stop precisely at the fixed event capacity.
+        for (long long loop = firstLoop; loop <= lastLoop && !overflow; ++loop) {
+            const double loopStart = static_cast<double>(loop) * patternLength;
+            for (const CompiledEvent& compiled : snapshot.events) {
+                const double eventBeat = loopStart + compiled.beat;
+                if (eventBeat < startBeat - kEventEpsilon || eventBeat >= endBeat - kEventEpsilon)
+                    continue;
+                RenderEvent event = compiled.event;
+                const double eventFrame = (eventBeat - startBeat) * framesPerBeat;
+                event.sampleOffset = std::clamp(static_cast<int>(std::floor(eventFrame + 1.0e-8)), 0, frames - 1);
+                if (!emit(event))
+                    break;
+            }
+        }
+    }
+
+    wasPlaying = true;
+    revision = snapshot.revision;
+    expectedBeat = startBeat + blockBeats;
+    sortEvents(output.first(count));
+    return static_cast<int>(count);
+}
+
+void Scheduler::reset() noexcept {
+    expectedBeat = 0.0;
+    wasPlaying = false;
+    overflow = false;
+    revision = 0;
+}
+
+void SampleEngine::allNotesOff() noexcept {
+    for (Voice& voice : voices)
+        voice = {};
+}
+
+int SampleEngine::activeVoiceCount() const noexcept {
+    return static_cast<int>(std::count_if(voices.begin(), voices.end(),
+                                          [](const Voice& voice) { return voice.active; }));
+}
+
+void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snapshot,
+                          double sampleRate, double bpm) noexcept {
+    if (event.kind == EventKind::noteOff) {
+        for (Voice& voice : voices) {
+            if (!voice.active || voice.channel != event.channel || voice.noteId != event.noteId)
+                continue;
+            voice.releasing = true; // One-shots remain audible, but cannot slide.
+            voice.slideRemaining = 0;
+            voice.targetPitch = voice.pitch;
+            voice.targetVelocity = voice.velocity;
+            voice.targetPan = voice.pan;
+            voice.targetModX = voice.modX;
+            voice.targetModY = voice.modY;
+            voice.pitchDelta = 0.0;
+            voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
+            if (event.channel < 0 || static_cast<std::size_t>(event.channel) >= snapshot.channels.size()
+                || snapshot.channels[static_cast<std::size_t>(event.channel)].sampleMode == SampleMode::gated) {
+                voice.active = false;
+            }
+        }
+        return;
+    }
+
+    if (event.kind == EventKind::noteOn) {
+        if (event.channel < 0 || static_cast<std::size_t>(event.channel) >= snapshot.channels.size())
+            return;
+        const Channel& channel = snapshot.channels[static_cast<std::size_t>(event.channel)];
+        if (channel.destination != Destination::sample || channel.muted || !channel.sample)
+            return;
+        const SampleData* sample = channel.sample.get();
+        if (sample->left.empty() && sample->right.empty())
+            return;
+
+        Voice* destination = nullptr;
+        for (Voice& voice : voices) {
+            if (!voice.active) {
+                destination = &voice;
+                break;
+            }
+        }
+        // Prefer a released one-shot if all slots are occupied. This is a
+        // deterministic, click-free-in-practice voice-steal policy for v0.1.
+        if (destination == nullptr) {
+            for (Voice& voice : voices) {
+                if (voice.releasing) {
+                    destination = &voice;
+                    break;
+                }
+            }
+        }
+        if (destination == nullptr)
+            destination = &voices.front();
+
+        Voice voice;
+        voice.active = true;
+        voice.channel = event.channel;
+        voice.color = event.color;
+        voice.noteId = event.noteId;
+        voice.sample = sample;
+        voice.position = 0.0;
+        voice.pitch = static_cast<double>(event.pitch) + event.finePitch;
+        voice.targetPitch = voice.pitch;
+        voice.velocity = clamp01(event.velocity);
+        voice.targetVelocity = voice.velocity;
+        voice.pan = clampPan(event.pan);
+        voice.targetPan = voice.pan;
+        voice.modX = clamp01(event.modX);
+        voice.targetModX = voice.modX;
+        voice.modY = clamp01(event.modY);
+        voice.targetModY = voice.modY;
+        *destination = voice;
+        return;
+    }
+
+    // FL-style slides do not make a note. They apply only to currently held,
+    // non-releasing voices in the same channel and note-color group.
+    if (event.channel < 0 || static_cast<std::size_t>(event.channel) >= snapshot.channels.size())
+        return;
+    double topPitch = -std::numeric_limits<double>::infinity();
+    bool found = false;
+    for (const Voice& voice : voices) {
+        if (voice.active && !voice.releasing && voice.channel == event.channel && voice.color == event.color) {
+            topPitch = std::max(topPitch, voice.pitch);
+            found = true;
+        }
+    }
+    if (!found)
+        return;
+
+    const double safeRate = finite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
+    const double safeBpm = finite(bpm) && bpm > 0.0 ? bpm : 120.0;
+    const double seconds = std::max(0.0, event.slideBeats) * 60.0 / safeBpm;
+    const double framesDouble = seconds * safeRate;
+    const std::int64_t duration = framesDouble >= static_cast<double>(std::numeric_limits<std::int64_t>::max())
+        ? std::numeric_limits<std::int64_t>::max()
+        : static_cast<std::int64_t>(std::llround(framesDouble));
+    const double interval = static_cast<double>(event.pitch) + event.finePitch - topPitch;
+
+    for (Voice& voice : voices) {
+        if (!voice.active || voice.releasing || voice.channel != event.channel || voice.color != event.color)
+            continue;
+        voice.targetPitch = voice.pitch + interval;
+        voice.targetVelocity = clamp01(event.velocity);
+        voice.targetPan = clampPan(event.pan);
+        voice.targetModX = clamp01(event.modX);
+        voice.targetModY = clamp01(event.modY);
+        if (duration <= 0) {
+            voice.pitch = voice.targetPitch;
+            voice.velocity = voice.targetVelocity;
+            voice.pan = voice.targetPan;
+            voice.modX = voice.targetModX;
+            voice.modY = voice.targetModY;
+            voice.slideRemaining = 0;
+            voice.pitchDelta = 0.0;
+            voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
+        } else {
+            voice.slideRemaining = duration;
+            voice.pitchDelta = (voice.targetPitch - voice.pitch) / static_cast<double>(duration);
+            voice.velocityDelta = (voice.targetVelocity - voice.velocity) / static_cast<float>(duration);
+            voice.panDelta = (voice.targetPan - voice.pan) / static_cast<float>(duration);
+            voice.modXDelta = (voice.targetModX - voice.modX) / static_cast<float>(duration);
+            voice.modYDelta = (voice.targetModY - voice.modY) / static_cast<float>(duration);
+        }
+    }
+}
+
+void SampleEngine::render(float* const* outputs, int numOutputChannels, int frames,
+                          std::span<const RenderEvent> events, const PlaybackSnapshot& snapshot,
+                          double sampleRate, double bpm) noexcept {
+    if (frames <= 0)
+        return;
+    const double safeRate = finite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
+
+    const auto renderRange = [&](int begin, int end) {
+        for (int frame = begin; frame < end; ++frame) {
+            for (Voice& voice : voices) {
+                if (!voice.active || voice.sample == nullptr)
+                    continue;
+                const SampleData& sample = *voice.sample;
+                const std::size_t length = std::max(sample.left.size(), sample.right.size());
+                if (length == 0 || voice.position >= static_cast<double>(length) || voice.position < 0.0) {
+                    voice.active = false;
+                    continue;
+                }
+                const std::size_t index = static_cast<std::size_t>(voice.position);
+                const std::size_t next = std::min(index + 1, length - 1);
+                const float fraction = static_cast<float>(voice.position - static_cast<double>(index));
+                const auto at = [&](const std::vector<float>& data, std::size_t element, const std::vector<float>& fallback) noexcept {
+                    if (!data.empty())
+                        return data[std::min(element, data.size() - 1)];
+                    return fallback.empty() ? 0.0f : fallback[std::min(element, fallback.size() - 1)];
+                };
+                const float rawLeft = at(sample.left, index, sample.right)
+                    + (at(sample.left, next, sample.right) - at(sample.left, index, sample.right)) * fraction;
+                const float rawRight = at(sample.right, index, sample.left)
+                    + (at(sample.right, next, sample.left) - at(sample.right, index, sample.left)) * fraction;
+
+                // modX is deliberately a modest one-pole brightness control;
+                // modY is retained/ramped and contributes a small level trim.
+                const float cutoff = 0.02f + 0.98f * clamp01(voice.modX);
+                voice.filterLeft += (rawLeft - voice.filterLeft) * cutoff;
+                voice.filterRight += (rawRight - voice.filterRight) * cutoff;
+                const float channelGain = (voice.channel >= 0 && static_cast<std::size_t>(voice.channel) < snapshot.channels.size())
+                    ? snapshot.channels[static_cast<std::size_t>(voice.channel)].gain : 0.0f;
+                const float channelPan = (voice.channel >= 0 && static_cast<std::size_t>(voice.channel) < snapshot.channels.size())
+                    ? snapshot.channels[static_cast<std::size_t>(voice.channel)].pan : 0.0f;
+                const float gain = clamp01(voice.velocity) * clamp01(channelGain) * (0.75f + 0.25f * clamp01(voice.modY));
+                const float pan = clampPan(voice.pan + channelPan);
+                const float leftGain = std::sqrt(0.5f * (1.0f - pan)) * gain;
+                const float rightGain = std::sqrt(0.5f * (1.0f + pan)) * gain;
+                int pair = (voice.channel >= 0 && static_cast<std::size_t>(voice.channel) < snapshot.channels.size())
+                    ? std::clamp(snapshot.channels[static_cast<std::size_t>(voice.channel)].outputPair, 0, outputPairs - 1) : 0;
+                if (outputs != nullptr && (pair * 2 + 1 >= numOutputChannels
+                    || outputs[pair * 2] == nullptr || outputs[pair * 2 + 1] == nullptr)) pair = 0;
+                const int leftOutput = pair * 2;
+                if (outputs != nullptr && leftOutput < numOutputChannels && outputs[leftOutput] != nullptr)
+                    outputs[leftOutput][frame] += voice.filterLeft * leftGain;
+                if (outputs != nullptr && leftOutput + 1 < numOutputChannels && outputs[leftOutput + 1] != nullptr)
+                    outputs[leftOutput + 1][frame] += voice.filterRight * rightGain;
+
+                const double sourceRate = finite(sample.sampleRate) && sample.sampleRate > 0.0 ? sample.sampleRate : safeRate;
+                const double ratio = std::exp2((voice.pitch - static_cast<double>(sample.rootKey)) / 12.0) * sourceRate / safeRate;
+                voice.position += std::clamp(ratio, 0.00001, 64.0);
+
+                if (voice.slideRemaining > 0) {
+                    voice.pitch += voice.pitchDelta;
+                    voice.velocity += voice.velocityDelta;
+                    voice.pan += voice.panDelta;
+                    voice.modX += voice.modXDelta;
+                    voice.modY += voice.modYDelta;
+                    --voice.slideRemaining;
+                    if (voice.slideRemaining == 0) {
+                        voice.pitch = voice.targetPitch;
+                        voice.velocity = voice.targetVelocity;
+                        voice.pan = voice.targetPan;
+                        voice.modX = voice.targetModX;
+                        voice.modY = voice.targetModY;
+                        voice.pitchDelta = 0.0;
+                        voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
+                    }
+                }
+            }
+        }
+    };
+
+    int rendered = 0;
+    std::size_t eventIndex = 0;
+    while (eventIndex < events.size()) {
+        int offset = std::clamp(events[eventIndex].sampleOffset, 0, frames);
+        if (offset < rendered)
+            offset = rendered;
+        renderRange(rendered, offset);
+        while (eventIndex < events.size() && std::clamp(events[eventIndex].sampleOffset, 0, frames) <= offset) {
+            handle(events[eventIndex], snapshot, safeRate, bpm);
+            ++eventIndex;
+        }
+        rendered = offset;
+    }
+    renderRange(rendered, frames);
+}
+
+void quickChop(std::vector<Note>& notes, std::span<const Id> selection, double grid, Id& nextId) {
+    if (!(finite(grid) && grid > 0.0) || selection.empty())
+        return;
+    std::vector<Note> result;
+    result.reserve(notes.size());
+    for (const Note& note : notes) {
+        if (!contains(selection, note.id) || note.length <= grid || note.slide) {
+            result.push_back(note);
+            continue;
+        }
+        double offset = 0.0;
+        bool first = true;
+        while (offset < note.length - kEventEpsilon) {
+            Note piece = note;
+            piece.id = first ? note.id : nextStableId(nextId);
+            piece.start = note.start + offset;
+            piece.length = std::min(grid, note.length - offset);
+            result.push_back(piece);
+            offset += grid;
+            first = false;
+        }
+    }
+    notes = std::move(result);
+}
+
+void quantize(std::vector<Note>& notes, std::span<const Id> selection, double grid, float strength) {
+    if (!(finite(grid) && grid > 0.0) || selection.empty())
+        return;
+    const double amount = std::clamp(static_cast<double>(strength), 0.0, 1.0);
+    for (Note& note : notes) {
+        if (!contains(selection, note.id))
+            continue;
+        const double targetStart = std::round(note.start / grid) * grid;
+        const double targetEnd = std::round((note.start + note.length) / grid) * grid;
+        note.start += (targetStart - note.start) * amount;
+        const double end = note.start + note.length;
+        note.length = std::max(0.0, note.length + (targetEnd - end) * amount);
+    }
+}
+
+void strum(std::vector<Note>& notes, std::span<const Id> selection, double spacing, float velocitySlope) {
+    if (!finite(spacing) || selection.empty())
+        return;
+    std::vector<std::size_t> indexes;
+    indexes.reserve(notes.size());
+    for (std::size_t index = 0; index < notes.size(); ++index) {
+        if (contains(selection, notes[index].id))
+            indexes.push_back(index);
+    }
+    std::stable_sort(indexes.begin(), indexes.end(), [&notes](std::size_t left, std::size_t right) {
+        if (notes[left].pitch != notes[right].pitch)
+            return notes[left].pitch < notes[right].pitch;
+        if (notes[left].start != notes[right].start)
+            return notes[left].start < notes[right].start;
+        return notes[left].id < notes[right].id;
+    });
+    for (std::size_t order = 0; order < indexes.size(); ++order) {
+        Note& note = notes[indexes[order]];
+        note.start += spacing * static_cast<double>(order);
+        note.velocity = clamp01(note.velocity + velocitySlope * static_cast<float>(order));
+    }
+}
+
+void arpeggiate(std::vector<Note>& notes, std::span<const Id> selection, double grid, Id& nextId) {
+    if (!(finite(grid) && grid > 0.0) || selection.empty())
+        return;
+    std::vector<Note> chosen;
+    std::vector<Note> untouched;
+    chosen.reserve(notes.size());
+    untouched.reserve(notes.size());
+    for (const Note& note : notes) {
+        (contains(selection, note.id) ? chosen : untouched).push_back(note);
+    }
+    if (chosen.empty())
+        return;
+    std::stable_sort(chosen.begin(), chosen.end(), [](const Note& left, const Note& right) {
+        if (left.pitch != right.pitch)
+            return left.pitch < right.pitch;
+        if (left.start != right.start)
+            return left.start < right.start;
+        return left.id < right.id;
+    });
+    double first = chosen.front().start;
+    double last = first;
+    for (const Note& note : chosen) {
+        first = std::min(first, note.start);
+        last = std::max(last, note.start + std::max(note.length, grid));
+    }
+    last = std::max(last, first + grid * static_cast<double>(chosen.size()));
+
+    std::vector<bool> used(chosen.size(), false);
+    std::vector<Note> generated;
+    for (double start = first, step = 0; start < last - kEventEpsilon; start += grid, ++step) {
+        const std::size_t sourceIndex = static_cast<std::size_t>(static_cast<long long>(step) % static_cast<long long>(chosen.size()));
+        Note note = chosen[sourceIndex];
+        note.start = start;
+        note.length = std::min(grid, last - start);
+        note.id = used[sourceIndex] ? nextStableId(nextId) : note.id;
+        used[sourceIndex] = true;
+        generated.push_back(note);
+    }
+    untouched.insert(untouched.end(), generated.begin(), generated.end());
+    notes = std::move(untouched);
+}
+
+void quickLegato(std::vector<Note>& notes, std::span<const Id> selection) {
+    if (selection.empty())
+        return;
+    std::vector<std::size_t> indexes;
+    for (std::size_t index = 0; index < notes.size(); ++index) {
+        if (contains(selection, notes[index].id))
+            indexes.push_back(index);
+    }
+    std::stable_sort(indexes.begin(), indexes.end(), [&notes](std::size_t left, std::size_t right) {
+        if (notes[left].start != notes[right].start)
+            return notes[left].start < notes[right].start;
+        return notes[left].id < notes[right].id;
+    });
+    for (std::size_t index = 0; index + 1 < indexes.size(); ++index) {
+        Note& note = notes[indexes[index]];
+        const double nextStart = notes[indexes[index + 1]].start;
+        if (nextStart > note.start)
+            note.length = nextStart - note.start;
+    }
+}
+} // namespace prism

@@ -1,0 +1,884 @@
+{
+  "build": "0.1.0 engineering build toward version one",
+  "feature_count": 125,
+  "mac_logic_validation": "not_run_in_linux_sandbox",
+  "full_fl_parity": false,
+  "central_receiver_sync": "not_implemented",
+  "features": [
+    {
+      "id": "PR-001",
+      "title": "Pitch-time grid and note glyphs",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-002",
+      "title": "Editing tool set and local context menu",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-003",
+      "title": "Draw notes, reposition during creation, and set default length",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-004",
+      "title": "Paint repeated notes and monophonic mode",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-005",
+      "title": "Delete, mute, and drum-sequencer Paint gestures",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-006",
+      "title": "Point, range, and pitch-range selection",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-007",
+      "title": "Move notes, axis locks, and nudge",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-008",
+      "title": "Resize note end or start",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-009",
+      "title": "Copy, paste, duplicate, and empty-selection delete behavior",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-010",
+      "title": "Slice and glue adjacent notes",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-011",
+      "title": "Local snap modes and grid alignment",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-012",
+      "title": "Global snap, input quantize, and default note length",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-013",
+      "title": "Play-selected, scrub, and playback preview options",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-014",
+      "title": "Preview keyboard audition, pitch-range selection, and zoom anchor",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-015",
+      "title": "Horizontal/vertical zoom, scroll, pan, and centering",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-016",
+      "title": "Show, navigate, and edit ghost notes",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-017",
+      "title": "Background waveform alignment guide",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-018",
+      "title": "Selection grouping and note color groups",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-019",
+      "title": "Target channel selector and auto-locate",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-020",
+      "title": "Grid, scale highlighting, note appearance, and scroll previews",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-021",
+      "title": "Keyboard styles, labels, and custom key names",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-022",
+      "title": "Lower editor pane and splitter controls",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-023",
+      "title": "Piano roll maximize, detach, and multi-monitor behavior",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-024",
+      "title": "Keyboard shortcuts and configurable click-and-hold behavior",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "FL-default key mappings and remapping UI are initial. Modifier gestures and host focus need reference tests."
+    },
+    {
+      "id": "PR-025",
+      "title": "Quick quantize",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-026",
+      "title": "Quick quantize start times",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-027",
+      "title": "Quantizer dialog",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-028",
+      "title": "Quick legato",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-029",
+      "title": "Articulate dialog",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-030",
+      "title": "Quick chop",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-031",
+      "title": "Chopper dialog",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Initial numeric chopper settings, not full FL score-template Chopper parity."
+    },
+    {
+      "id": "PR-032",
+      "title": "Arpeggiate",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Initial arpeggiation transform, not full FL specialized score-preset behavior."
+    },
+    {
+      "id": "PR-033",
+      "title": "Strum",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-034",
+      "title": "Flam",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-035",
+      "title": "Claw machine",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-036",
+      "title": "Limit",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-037",
+      "title": "Flip",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-038",
+      "title": "Randomizer",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-039",
+      "title": "Scale Levels",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-040",
+      "title": "LFO",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-041",
+      "title": "Stretch/compress selected notes (gesture)",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-042",
+      "title": "Scale root, shading, edited-note snapping, and incoming MIDI snapping",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-043",
+      "title": "Automatic and preset chord/scale/percussion stamps",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-044",
+      "title": "Progression generation, analysis, scale, and existing-note policies",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-045",
+      "title": "Chord viewer, typed sequences, progression/rhythm presets, and MIDI chord learning",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-046",
+      "title": "Arp, Chop, Humanize, and Baseline patterns",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-047",
+      "title": "Progression, chord, arpeggiation, and mirroring stages",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-048",
+      "title": "Levels, articulation, groove, range fitting, and processing controls",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-049",
+      "title": "Python script menu, note/marker API, and custom script controls",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-050",
+      "title": "Open/save score presets and drag/drop score transfer",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-051",
+      "title": "Piano-roll MIDI import, export, and inter-application clipboard",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "SMF export implemented; MIDI import/clipboard/drop completion remains."
+    },
+    {
+      "id": "PR-052",
+      "title": "Score-sheet PDF export",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-053",
+      "title": "Inspect and edit individual note properties",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-054",
+      "title": "Velocity",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-055",
+      "title": "Release velocity",
+      "status": "model_only_or_destination_constrained",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-056",
+      "title": "Note panning",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-057",
+      "title": "Filter cutoff / Mod X and resonance / Mod Y",
+      "status": "model_only_or_destination_constrained",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-058",
+      "title": "Fine pitch offset",
+      "status": "model_only_or_destination_constrained",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-059",
+      "title": "Target selection and integrated property/event lane",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-060",
+      "title": "Editing collisions, shared values and reset gestures",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-061",
+      "title": "Mouse-wheel note-property adjustment",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-062",
+      "title": "Incoming MIDI channel through and color recording",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-063",
+      "title": "Map note colors to MIDI output channels",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-064",
+      "title": "Slide event geometry and timing",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Native pitch/sample slide implementation with headless tests; tempo-change and source-position chase remain."
+    },
+    {
+      "id": "PR-065",
+      "title": "Chord slide reference and color isolation",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Native chord-top and color-group slide behavior unit-tested; side-by-side FL parity pending."
+    },
+    {
+      "id": "PR-066",
+      "title": "Slide-note expression transfer",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Velocity/pan and Mod X/Y targets ramp; current Mod X/Y synthesis is not FL filter/resonance parity."
+    },
+    {
+      "id": "PR-067",
+      "title": "Portamento destination-note flag",
+      "status": "model_only_or_destination_constrained",
+      "fl_reference_parity": "not_verified",
+      "notes": "Portamento flag preserved, complete transition renderer not implemented."
+    },
+    {
+      "id": "PR-068",
+      "title": "Global channel portamento, mono mode and slide time",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-069",
+      "title": "Separate pattern-bound automation in lower lane",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-070",
+      "title": "Draw, paint, erase, interpolate and select event data",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "PR-071",
+      "title": "Range editing and event-data commands",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-001",
+      "title": "Shared channel rack with per-pattern channel content",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-002",
+      "title": "Channel row anatomy and adaptive rack height",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-003",
+      "title": "Piano Roll mini-preview",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-004",
+      "title": "Channel selector, multi-selection and target channel",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-005",
+      "title": "Mute, solo and group mute/solo",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-006",
+      "title": "Per-channel pan and volume knobs",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-007",
+      "title": "Mixer Track selector and free-track routing",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Logical parent audio buses, not automated host mixer-track creation."
+    },
+    {
+      "id": "CR-008",
+      "title": "Add, insert, load and replace a channel",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Sample and trusted AU/VST3 loading; isolated scanning and broad compatibility pending."
+    },
+    {
+      "id": "CR-009",
+      "title": "Clone channel semantics and delete",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-010",
+      "title": "Reorder and sort channels",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-011",
+      "title": "Rename, recolor and assign channel icon",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-012",
+      "title": "Channel Filter groups",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-013",
+      "title": "Pattern selector and pattern organization",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-014",
+      "title": "Pattern length follows channel data or explicit setting",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-015",
+      "title": "Step grid activation, erase and step unit",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-016",
+      "title": "Channel step/score cut, copy and paste",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-017",
+      "title": "Regular fill, advanced fill and rotation",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-018",
+      "title": "Independent channel looping and advanced loop points",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-019",
+      "title": "Global and per-channel swing",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-020",
+      "title": "Graph Editor per-step properties",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-021",
+      "title": "Step events shown and edited in Piano Roll",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-022",
+      "title": "Step input without transport recording",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-023",
+      "title": "Live MIDI recording to selected pattern/channel",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-024",
+      "title": "Controller lock, MIDI channels and generated-note capture",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-025",
+      "title": "Rack layout, compact channels and follow behavior",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-026",
+      "title": "Mute removed steps and channel-operation menu scope",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-027",
+      "title": "Loop Starter integration",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-028",
+      "title": "Separate Channel Rack keyboard editor is not current documented mode",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-029",
+      "title": "Channel Rack keyboard shortcuts and group/pattern navigation",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-030",
+      "title": "Root key, fine tuning and main-pitch response",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Root key model/resampling; full channel root/fine-pitch controls pending."
+    },
+    {
+      "id": "CR-031",
+      "title": "Playable key region",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-032",
+      "title": "Separate MIDI ports, note channels and expressive event forwarding",
+      "status": "model_only_or_destination_constrained",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-033",
+      "title": "External MIDI output routing concept",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-034",
+      "title": "Maximum polyphony and voice stealing",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-035",
+      "title": "Cut groups and choke behavior",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-036",
+      "title": "Per-channel gate and full-porta override",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-037",
+      "title": "Per-channel timing shift",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-038",
+      "title": "Real-time arpeggiator",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-039",
+      "title": "Note-event echo/delay",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-040",
+      "title": "Velocity and keyboard tracking",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-041",
+      "title": "Instrument envelopes, LFOs and sampler filter",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-042",
+      "title": "Single-sample channel triggering and source handling",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-043",
+      "title": "Sample start offset, loop points and declicking",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-044",
+      "title": "Sampler time-stretch and pitch handling",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "CR-045",
+      "title": "Layer channel child routing and selection modes",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-001",
+      "title": "Shared channel/pattern canonical data model",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-002",
+      "title": "Separate editing focus, selected channel, and live-MIDI destination",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-003",
+      "title": "Capability-negotiated instrument and host dispatch",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-004",
+      "title": "Persistence, undo, and interchange boundaries",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Initial state/undo and export implementation; full interchange ecosystem and child-state migration pending."
+    },
+    {
+      "id": "INT-005",
+      "title": "Visual and gesture acceptance baseline",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-006",
+      "title": "Version-pinned reference and regression protocol",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-007",
+      "title": "Explicit scope boundary: no hidden full-DAW commitment",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-008",
+      "title": "Priority sequence without feature removal",
+      "status": "initial_partial_implementation",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    },
+    {
+      "id": "INT-009",
+      "title": "Architectural questions requiring a host-specific answer",
+      "status": "planned_not_implemented",
+      "fl_reference_parity": "not_verified",
+      "notes": "Exact scope and pending details remain in the source manual inventory."
+    }
+  ]
+}

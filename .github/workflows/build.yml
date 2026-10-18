@@ -1,0 +1,32 @@
+name: Native builds
+on: [push, workflow_dispatch]
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+      - run: cmake --build build --config Release --parallel 3
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrismRoll-macOS-arm64-development
+          path: |
+            build/PrismRoll_artefacts/Release/AU/
+            build/PrismRollMidi_artefacts/Release/AU/
+            build/PrismRoll_artefacts/Release/VST3/
+            build/PrismRoll_artefacts/Release/Standalone/
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 3
+      - run: ctest --test-dir build --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrismRoll-Linux-development
+          path: |
+            build/PrismRoll_artefacts/Release/VST3/
+            build/PrismRoll_artefacts/Release/Standalone/

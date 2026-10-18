@@ -1,0 +1,129 @@
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "engine/Engine.h"
+#include <atomic>
+#include <functional>
+#include <mutex>
+
+namespace prism {
+template<class T, std::size_t Capacity> class SpscQueue {
+public:
+    bool push(const T& value) noexcept {
+        auto w = write.load(std::memory_order_relaxed);
+        auto n = (w + 1) % Capacity;
+        if (n == read.load(std::memory_order_acquire)) return false;
+        data[w] = value; write.store(n, std::memory_order_release); return true;
+    }
+    bool pop(T& value) noexcept {
+        auto r = read.load(std::memory_order_relaxed);
+        if (r == write.load(std::memory_order_acquire)) return false;
+        value = data[r]; read.store((r + 1) % Capacity, std::memory_order_release); return true;
+    }
+    bool hasSpace() const noexcept { return (write.load(std::memory_order_relaxed)+1)%Capacity != read.load(std::memory_order_acquire); }
+private:
+    std::array<T, Capacity> data{};
+    std::atomic<std::size_t> read{0}, write{0};
+};
+class PrismProcessor final : public juce::AudioProcessor, private juce::Timer {
+public:
+    PrismProcessor();
+    ~PrismProcessor() override;
+    const juce::String getName() const override { return "PrismRoll"; }
+    void prepareToPlay(double, int) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported(const BusesLayout&) const override;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override;
+    bool isMidiEffect() const override;
+    double getTailLengthSeconds() const override { return 2.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return "Default"; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*, int) override;
+
+    Document getDocument() const;
+    void edit(const std::function<void(Document&)>& operation, bool checkpoint = true);
+    void beginTransaction();
+    void undo();
+    void redo();
+    void setActiveChannel(int index) noexcept;
+    int getActiveChannel() const noexcept { return activeChannel.load(); }
+    double getPlayheadBeat() const noexcept { return playheadBeat.load(); }
+    bool isPlaying() const noexcept { return actualPlaying.load(); }
+    void setLocalPlaying(bool playing) noexcept { localPlaying.store(playing); }
+    void setLocalTempo(double bpm) noexcept { localBpm.store(bpm); }
+    double getLocalTempo() const noexcept { return localBpm.load(); }
+    void setFollowHost(bool follow) noexcept { followHost.store(follow); }
+    bool isFollowingHost() const noexcept { return followHost.load(); }
+    void audition(int pitch, bool on, float velocity = 0.8f, int channel = -1);
+    void panic();
+    bool loadSample(int channel, const juce::File&);
+    bool loadPlugin(int channel, const juce::File&);
+    void openInstrumentEditor(int channel);
+    juce::String getStatus() const;
+    bool exportMidi(const juce::File&, bool allChannels = true, int channel = -1, int repeats = 1);
+    bool renderStems(const juce::File& directory, int repeats = 1);
+    void addChannel();
+    juce::ApplicationProperties& preferences() noexcept { return settings; }
+private:
+    struct DelayLine {
+        int samples = 0, position = 0;
+        std::vector<float> left, right;
+        void prepare(int delay);
+        void step(float& l, float& r) noexcept;
+    };
+    struct RenderPlan {
+        std::unique_ptr<PlaybackSnapshot> snapshot;
+        std::array<std::shared_ptr<juce::AudioPluginInstance>, maxChannels> instruments;
+        int latency = 0;
+        std::array<DelayLine, maxChannels> childDelays;
+        std::array<DelayLine, outputPairs> sampleDelays;
+    };
+    mutable std::mutex documentMutex;
+    Document document;
+    std::uint64_t publicationRevision = 1;
+    std::vector<Document> undoHistory, redoHistory;
+    std::array<std::shared_ptr<juce::AudioPluginInstance>, maxChannels> instruments;
+    SpscQueue<RenderPlan*, 8> incoming;
+    SpscQueue<RenderPlan*, 16> retired;
+    std::unique_ptr<RenderPlan> pending;
+    RenderPlan* current = nullptr;
+    Scheduler scheduler;
+    SampleEngine sampler;
+    SpscQueue<RenderEvent, 256> preview;
+    std::atomic<bool> panicRequested{false}, localPlaying{false}, followHost{true}, actualPlaying{false};
+    std::atomic<int> activeChannel{0};
+    std::atomic<double> playheadBeat{0.0}, localBpm{120.0};
+    double localBeat = 0.0, currentSampleRate = 44100.0;
+    int preparedFrames = 8192;
+    juce::AudioBuffer<float> hostScratch;
+    std::array<juce::MidiBuffer, maxChannels> childMidi;
+    std::array<RenderEvent, maxBlockEvents> events{};
+    std::array<RenderEvent, 256> previewEvents{};
+    juce::AudioPluginFormatManager formatManager;
+    juce::AudioFormatManager audioFormats;
+    juce::ApplicationProperties settings;
+    juce::String status;
+    std::vector<std::unique_ptr<juce::DocumentWindow>> instrumentWindows;
+    std::shared_ptr<int> lifetime = std::make_shared<int>(0);
+    class ForwardPlayhead final : public juce::AudioPlayHead {
+    public:
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+        juce::Optional<PositionInfo> position;
+    } childPlayhead;
+    void timerCallback() override;
+    void publishLocked();
+    void sendAllNotesOffToChildren() noexcept;
+    bool requestPlugin(int channel, const juce::PluginDescription&);
+    void setStatus(const juce::String&);
+    static BusesProperties makeBuses();
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PrismProcessor)
+};
+}

@@ -1,0 +1,404 @@
+#include "../Source/engine/Engine.h"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <numeric>
+#include <vector>
+
+using namespace prism;
+
+namespace {
+constexpr double eps = 1.0e-5;
+
+std::shared_ptr<SampleData> rampSample(int frames = 4096, double rate = 100.0) {
+    auto data = std::make_shared<SampleData>();
+    data->sampleRate = rate;
+    data->rootKey = 60;
+    data->left.resize(static_cast<std::size_t>(frames));
+    data->right.resize(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        data->left[static_cast<std::size_t>(i)] = static_cast<float>(i);
+        data->right[static_cast<std::size_t>(i)] = static_cast<float>(i);
+    }
+    return data;
+}
+
+Document makeDocument(double length = 4.0) {
+    Document document;
+    document.revision = 7;
+    document.nextId = 1000;
+    document.activePattern = 1;
+    Channel channel;
+    channel.id = 10;
+    channel.gain = 1.0f;
+    channel.pan = 0.0f;
+    channel.sampleMode = SampleMode::oneShot;
+    channel.sample = rampSample();
+    document.channels.push_back(channel);
+    Pattern pattern;
+    pattern.id = 1;
+    pattern.length = length;
+    Sequence sequence;
+    sequence.channelId = 10;
+    pattern.sequences.push_back(sequence);
+    document.patterns.push_back(pattern);
+    return document;
+}
+
+Sequence& notes(Document& document) { return document.patterns.front().sequences.front(); }
+
+RenderEvent noteEvent(EventKind kind, Id id, int pitch = 60, int color = 0) {
+    RenderEvent event;
+    event.kind = kind;
+    event.channel = 0;
+    event.noteId = id;
+    event.pitch = pitch;
+    event.color = color;
+    event.velocity = 1.0f;
+    event.pan = 0.0f;
+    event.modX = 1.0f;
+    event.modY = 1.0f;
+    return event;
+}
+
+void render(SampleEngine& engine, std::vector<float>& left, std::vector<float>& right,
+            std::span<const RenderEvent> events, const PlaybackSnapshot& snapshot,
+            double rate = 100.0, double bpm = 60.0) {
+    std::array<float*, 2> output { left.data(), right.data() };
+    engine.render(output.data(), 2, static_cast<int>(left.size()), events, snapshot, rate, bpm);
+}
+
+void testInitialDemo() {
+    Document document = makeInitialDocument();
+    assert(document.channels.size() == 3);
+    assert(document.channels[0].sample && document.channels[0].sample->rootKey == 36);
+    assert(document.channels[0].sample->left.size() == 44100U * 5U / 2U);
+    // The three demo channels share generated data, rather than embedding an
+    // external/copyrighted sample asset three times.
+    assert(document.channels[0].sample == document.channels[1].sample);
+    assert(document.channels[1].sample == document.channels[2].sample);
+    const Sequence* bass = sequence(document, 1);
+    assert(bass != nullptr && bass->notes.size() >= 2);
+    const auto slide = std::find_if(bass->notes.begin(), bass->notes.end(),
+                                    [](const Note& note) { return note.slide; });
+    assert(slide != bass->notes.end());
+    assert(slide->start == 1.0 && slide->length == 2.0 && slide->pitch == 43 && slide->color == 0);
+    assert(std::any_of(bass->notes.begin(), bass->notes.end(), [slide](const Note& note) {
+        return !note.slide && note.color == slide->color && note.start < slide->start
+            && note.start + note.length > slide->start;
+    }));
+}
+
+void testCompileAndTiming() {
+    Document document = makeDocument();
+    notes(document).notes.push_back(Note { 101, 0.5, 0.25, 60, 0, 1.0f });
+    auto snapshot = compile(document);
+    assert(snapshot->events.size() == 2);
+    assert(snapshot->events[0].event.kind == EventKind::noteOn);
+    assert(snapshot->events[1].event.kind == EventKind::noteOff);
+
+    Scheduler scheduler;
+    std::array<RenderEvent, 16> output {};
+    HostContext context { 0.0, 60.0, 100.0, 100, true, true }; // exactly one beat
+    const int count = scheduler.process(*snapshot, context, output);
+    assert(count == 2);
+    assert(output[0].kind == EventKind::noteOn && output[0].sampleOffset == 50);
+    assert(output[1].kind == EventKind::noteOff && output[1].sampleOffset == 75);
+
+    // End events are exclusive: across contiguous split blocks the on lands at
+    // the start of its block and the off at the following block's zero.
+    scheduler.reset();
+    context.beat = 0.0;
+    context.frames = 50;
+    assert(scheduler.process(*snapshot, context, output) == 0);
+    context.beat = 0.5;
+    context.frames = 25;
+    assert(scheduler.process(*snapshot, context, output) == 1);
+    assert(output[0].kind == EventKind::noteOn && output[0].sampleOffset == 0);
+    context.beat = 0.75;
+    assert(scheduler.process(*snapshot, context, output) == 1);
+    assert(output[0].kind == EventKind::noteOff && output[0].sampleOffset == 0);
+}
+
+void testLoopStopRevisionAndOverflow() {
+    Document document = makeDocument(1.0);
+    notes(document).notes.push_back(Note { 1, 0.1, 0.2, 60, 0, 1.0f });
+    auto snapshot = compile(document);
+    Scheduler scheduler;
+    std::array<RenderEvent, 32> output {};
+    HostContext context { 0.8, 60.0, 100.0, 40, true, true };
+    int count = scheduler.process(*snapshot, context, output);
+    assert(count == 1 && output[0].kind == EventKind::noteOn && output[0].sampleOffset == 30);
+
+    // Stopping produces explicit cleanup offs, including one-shots.
+    context.playing = false;
+    context.frames = 0;
+    count = scheduler.process(*snapshot, context, output);
+    assert(count == 1 && output[0].kind == EventKind::noteOff && output[0].noteId == 1);
+
+    // A snapshot revision change at a sustained position off/chases deterministically.
+    context.playing = true;
+    context.beat = 0.15;
+    context.frames = 1;
+    (void) scheduler.process(*snapshot, context, output);
+    auto revised = compile(document);
+    revised->revision = snapshot->revision + 1;
+    context.beat = 0.16;
+    count = scheduler.process(*revised, context, output);
+    assert(count >= 2);
+    assert(output[0].kind == EventKind::noteOff);
+    assert(output[1].kind == EventKind::noteOn);
+
+    Document crowded = makeDocument(4.0);
+    for (int i = 0; i < 5000; ++i)
+        notes(crowded).notes.push_back(Note { static_cast<Id>(i + 1), 0.0, 1.0, 60, 0, 1.0f });
+    auto crowdedSnapshot = compile(crowded);
+    Scheduler crowdedScheduler;
+    std::array<RenderEvent, maxBlockEvents> block {};
+    HostContext crowdedContext { 0.0, 60.0, 100.0, 1, true, true };
+    count = crowdedScheduler.process(*crowdedSnapshot, crowdedContext, block);
+    assert(count == maxBlockEvents);
+    assert(crowdedScheduler.overflowed());
+}
+
+void testOneShotAudioPanAndOffEligibility() {
+    Document document = makeDocument();
+    auto snapshot = compile(document);
+    SampleEngine engine;
+    std::vector<float> left(16), right(16);
+    RenderEvent on = noteEvent(EventKind::noteOn, 1, 60, 0);
+    on.pan = 1.0f;
+    std::array<RenderEvent, 1> events { on };
+    render(engine, left, right, events, *snapshot);
+    const float leftEnergy = std::accumulate(left.begin(), left.end(), 0.0f,
+        [](float total, float value) { return total + std::abs(value); });
+    const float rightEnergy = std::accumulate(right.begin(), right.end(), 0.0f,
+        [](float total, float value) { return total + std::abs(value); });
+    assert(rightEnergy > 0.0f);
+    assert(rightEnergy > leftEnergy * 100.0f);
+
+    std::fill(left.begin(), left.end(), 0.0f);
+    std::fill(right.begin(), right.end(), 0.0f);
+    RenderEvent off = noteEvent(EventKind::noteOff, 1);
+    std::array<RenderEvent, 1> offEvents { off };
+    render(engine, left, right, offEvents, *snapshot);
+    // A one-shot keeps sounding after its note end, but slides can no longer
+    // target it (checked in the subsequent isolation test).
+    assert(engine.activeVoiceCount() == 1);
+    assert(std::any_of(right.begin(), right.end(), [](float value) { return std::abs(value) > 0.0f; }));
+}
+
+void testSlideRulesAndResampling() {
+    Document document = makeDocument();
+    auto snapshot = compile(document);
+
+    // A lone slide is silent and never creates a voice.
+    SampleEngine lone;
+    std::vector<float> left(8), right(8);
+    RenderEvent slide = noteEvent(EventKind::slide, 900, 72, 1);
+    slide.slideBeats = 1.0;
+    std::array<RenderEvent, 1> loneEvents { slide };
+    render(lone, left, right, loneEvents, *snapshot);
+    assert(lone.activeVoiceCount() == 0);
+    assert(std::all_of(left.begin(), left.end(), [](float value) { return value == 0.0f; }));
+
+    // Two held chord voices slide by the interval from the chord top (64) to
+    // 72. Their resampling ratios are 2^(8/12) and 2, not two copies of 2.
+    SampleEngine chord;
+    std::fill(left.begin(), left.end(), 0.0f);
+    std::fill(right.begin(), right.end(), 0.0f);
+    RenderEvent first = noteEvent(EventKind::noteOn, 1, 60, 1);
+    RenderEvent second = noteEvent(EventKind::noteOn, 2, 64, 1);
+    RenderEvent instant = noteEvent(EventKind::slide, 3, 72, 1);
+    instant.slideBeats = 0.0;
+    std::array<RenderEvent, 3> chordEvents { first, second, instant };
+    render(chord, left, right, chordEvents, *snapshot);
+    const float expected = static_cast<float>((std::exp2(8.0 / 12.0) + 2.0) * std::sqrt(0.5));
+    assert(std::abs(left[1] - expected) < 0.02f);
+    assert(chord.activeVoiceCount() == 2); // slide did not restart either voice
+
+    // Color isolation: a group-2 held note ignores group-1 slide data.
+    SampleEngine isolated;
+    std::fill(left.begin(), left.end(), 0.0f);
+    std::fill(right.begin(), right.end(), 0.0f);
+    RenderEvent groupTwo = noteEvent(EventKind::noteOn, 4, 60, 2);
+    RenderEvent wrongGroup = noteEvent(EventKind::slide, 5, 96, 1);
+    wrongGroup.slideBeats = 0.0;
+    std::array<RenderEvent, 2> isolationEvents { groupTwo, wrongGroup };
+    render(isolated, left, right, isolationEvents, *snapshot);
+    assert(std::abs(left[1] - std::sqrt(0.5f)) < 0.02f);
+
+    // Channel isolation is independent of color isolation.
+    Document dualDocument = makeDocument();
+    Channel secondChannel = dualDocument.channels.front();
+    secondChannel.id = 11;
+    dualDocument.channels.push_back(secondChannel);
+    dualDocument.patterns.front().sequences.push_back(Sequence { 11, {} });
+    auto dualSnapshot = compile(dualDocument);
+    SampleEngine otherChannel;
+    std::fill(left.begin(), left.end(), 0.0f);
+    std::fill(right.begin(), right.end(), 0.0f);
+    RenderEvent channelZero = noteEvent(EventKind::noteOn, 6, 60, 1);
+    RenderEvent channelOneSlide = noteEvent(EventKind::slide, 7, 96, 1);
+    channelOneSlide.channel = 1;
+    channelOneSlide.slideBeats = 0.0;
+    std::array<RenderEvent, 2> channelIsolationEvents { channelZero, channelOneSlide };
+    render(otherChannel, left, right, channelIsolationEvents, *dualSnapshot);
+    assert(std::abs(left[1] - std::sqrt(0.5f)) < 0.02f);
+
+    // Slide property values ramp along with pitch. At the end of a one-beat
+    // velocity slide, identical resampling has approximately the target half
+    // gain; a pan slide has moved overwhelmingly to the right output.
+    SampleEngine velocityRamp;
+    SampleEngine velocityControl;
+    std::vector<float> targetLeft(100), targetRight(100), controlLeft(100), controlRight(100);
+    RenderEvent velocityOn = noteEvent(EventKind::noteOn, 8, 60, 3);
+    RenderEvent velocitySlide = noteEvent(EventKind::slide, 9, 60, 3);
+    velocitySlide.velocity = 0.5f;
+    velocitySlide.slideBeats = 1.0;
+    std::array<RenderEvent, 2> velocityEvents { velocityOn, velocitySlide };
+    std::array<RenderEvent, 1> controlEvents { velocityOn };
+    render(velocityRamp, targetLeft, targetRight, velocityEvents, *snapshot);
+    render(velocityControl, controlLeft, controlRight, controlEvents, *snapshot);
+    const float velocityRatio = targetLeft.back() / controlLeft.back();
+    assert(velocityRatio > 0.48f && velocityRatio < 0.53f);
+
+    SampleEngine panRamp;
+    std::vector<float> panLeft(100), panRight(100);
+    RenderEvent panOn = noteEvent(EventKind::noteOn, 10, 60, 5);
+    panOn.pan = -1.0f;
+    RenderEvent panSlide = noteEvent(EventKind::slide, 11, 60, 5);
+    panSlide.pan = 1.0f;
+    panSlide.slideBeats = 1.0;
+    std::array<RenderEvent, 2> panEvents { panOn, panSlide };
+    render(panRamp, panLeft, panRight, panEvents, *snapshot);
+    assert(panRight.back() > panLeft.back() * 5.0f);
+
+    // A slide processed in a later render block updates the existing voice in
+    // place. Its first sample therefore continues at source position 10 rather
+    // than restarting at source position zero.
+    SampleEngine continuity;
+    std::vector<float> before(10), beforeRight(10), continued(2), continuedRight(2);
+    RenderEvent continuityOn = noteEvent(EventKind::noteOn, 12, 60, 6);
+    std::array<RenderEvent, 1> continuityOnEvents { continuityOn };
+    render(continuity, before, beforeRight, continuityOnEvents, *snapshot);
+    RenderEvent continuitySlide = noteEvent(EventKind::slide, 13, 60, 6);
+    continuitySlide.slideBeats = 1.0;
+    std::array<RenderEvent, 1> continuitySlideEvents { continuitySlide };
+    render(continuity, continued, continuedRight, continuitySlideEvents, *snapshot);
+    assert(continuity.activeVoiceCount() == 1);
+    assert(std::abs(continued[0] - 10.0f * std::sqrt(0.5f)) < 0.02f);
+
+    // A positive-duration slide ramps rather than jumping: its later ramp
+    // increment is much larger than its earliest increment. An off truncates
+    // eligibility while retaining the one-shot voice.
+    SampleEngine ramp;
+    std::vector<float> pre(20), preRight(20);
+    RenderEvent rampOn = noteEvent(EventKind::noteOn, 20, 60, 4);
+    RenderEvent rampSlide = noteEvent(EventKind::slide, 21, 72, 4);
+    rampSlide.slideBeats = 1.0; // 100 frames at 60 bpm / 100 Hz
+    std::array<RenderEvent, 2> rampEvents { rampOn, rampSlide };
+    render(ramp, pre, preRight, rampEvents, *snapshot);
+    const float early = pre[2] - pre[1];
+    const float late = pre[19] - pre[18];
+    assert(late > early);
+    RenderEvent rampOff = noteEvent(EventKind::noteOff, 20, 60, 4);
+    std::vector<float> after(4), afterRight(4);
+    std::array<RenderEvent, 1> offEvents { rampOff };
+    render(ramp, after, afterRight, offEvents, *snapshot);
+    assert(ramp.activeVoiceCount() == 1);
+    // A slide after ordinary note end cannot affect the still-audible one-shot.
+    RenderEvent ignored = noteEvent(EventKind::slide, 22, 110, 4);
+    ignored.slideBeats = 0.0;
+    std::fill(after.begin(), after.end(), 0.0f);
+    std::fill(afterRight.begin(), afterRight.end(), 0.0f);
+    std::array<RenderEvent, 1> ignoredEvents { ignored };
+    render(ramp, after, afterRight, ignoredEvents, *snapshot);
+    assert(ramp.activeVoiceCount() == 1);
+}
+
+void testSelectedTransforms() {
+    std::vector<Note> source {
+        Note { 1, 0.13, 1.0, 60, 0, 0.5f },
+        Note { 2, 0.25, 0.5, 64, 0, 0.6f },
+        Note { 3, 1.0, 0.25, 67, 0, 0.7f },
+    };
+    const std::array<Id, 1> onlyFirst { 1 };
+    Id nextId = 100;
+    quickChop(source, onlyFirst, 0.25, nextId);
+    assert(source.size() == 6);
+    assert(source[0].id == 1 && std::abs(source[0].length - 0.25) < eps);
+    assert(source[4].id == 2 && source[4].start == 0.25); // unselected unchanged
+    assert(source[1].id == 100 && source[3].id == 102);
+
+    std::vector<Note> quantized {
+        Note { 10, 0.13, 0.31, 60, 0, 0.5f },
+        Note { 11, 0.17, 0.41, 64, 0, 0.6f },
+    };
+    const std::array<Id, 1> selection { 10 };
+    quantize(quantized, selection, 0.25, 1.0f);
+    assert(std::abs(quantized[0].start - 0.25) < eps);
+    assert(std::abs(quantized[1].start - 0.17) < eps);
+
+    std::vector<Note> chord {
+        Note { 20, 0.0, 1.0, 67, 0, 0.5f },
+        Note { 21, 0.0, 1.0, 60, 0, 0.5f },
+        Note { 22, 0.0, 1.0, 64, 0, 0.5f },
+        Note { 23, 0.0, 1.0, 80, 0, 0.5f },
+    };
+    const std::array<Id, 3> chordSelection { 20, 21, 22 };
+    strum(chord, chordSelection, 0.1, 0.1f);
+    assert(std::abs(chord[1].start - 0.0) < eps); // lowest pitch first
+    assert(std::abs(chord[2].start - 0.1) < eps);
+    assert(std::abs(chord[0].start - 0.2) < eps);
+    assert(chord[3].start == 0.0); // unselected untouched
+
+    Id arpId = 200;
+    arpeggiate(chord, chordSelection, 0.25, arpId);
+    assert(std::any_of(chord.begin(), chord.end(), [](const Note& note) { return note.id == 23; }));
+    assert(std::any_of(chord.begin(), chord.end(), [](const Note& note) { return note.id >= 200; }));
+
+    std::vector<Note> melody {
+        Note { 30, 0.0, 0.1, 60 }, Note { 31, 0.5, 0.1, 62 }, Note { 32, 1.0, 0.1, 64 },
+    };
+    const std::array<Id, 2> legatoSelection { 30, 31 };
+    quickLegato(melody, legatoSelection);
+    assert(std::abs(melody[0].length - 0.5) < eps);
+    assert(std::abs(melody[2].length - 0.1) < eps);
+}
+
+void testBoundaryOffAndDisabledOutput() {
+    auto document = makeDocument(1.0);
+    notes(document).notes.push_back(Note { 501, 0.0, 1.0, 60, 0, 1.0f });
+    auto snapshot = compile(document);
+    Scheduler scheduler; std::array<RenderEvent, 16> output{};
+    scheduler.process(*snapshot, HostContext{0, 60, 100, 100, true, true}, output);
+    const int count = scheduler.process(*snapshot, HostContext{1, 60, 100, 20, true, true}, output);
+    assert(count >= 2 && output[0].kind == EventKind::noteOff && output[0].sampleOffset == 0);
+    assert(output[1].kind == EventKind::noteOn && output[1].sampleOffset == 0);
+    document.channels[0].outputPair = 3;
+    snapshot = compile(document);
+    std::array<float, 8> l{}, r{};
+    std::array<float*, outputPairs * 2> pointers{}; pointers[0] = l.data(); pointers[1] = r.data();
+    auto event = noteEvent(EventKind::noteOn, 502);
+    SampleEngine engine; engine.render(pointers.data(), outputPairs * 2, 8, std::span<const RenderEvent>(&event, 1), *snapshot, 100, 60);
+    assert(std::accumulate(l.begin(), l.end(), 0.0f) > 0.0f);
+}
+} // namespace
+
+int main() {
+    testInitialDemo();
+    testCompileAndTiming();
+    testLoopStopRevisionAndOverflow();
+    testOneShotAudioPanAndOffEligibility();
+    testSlideRulesAndResampling();
+    testSelectedTransforms();
+    testBoundaryOffAndDisabledOutput();
+    std::cout << "EngineTests: all assertions passed\n";
+    return 0;
+}
