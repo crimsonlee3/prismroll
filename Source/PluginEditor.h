@@ -19,10 +19,15 @@ public:
     explicit PrismEditor (PrismProcessor&);
     ~PrismEditor() override;
 
+    // Exposed so host-side command tests and integrations can invoke the active-row rename.
+    static constexpr juce::CommandID renameChannelCommand = 0x505220;
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void visibilityChanged() override;
+    void focusLost (FocusChangeType) override;
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
 
@@ -44,7 +49,8 @@ private:
         toolMute, toolAudition, toolZoom, toolSlide, toolPortamento,
         selectAll, copyNotes, pasteNotes, undoEdit, redoEdit, zoomIn, zoomOut,
         toggleRack, transformChop, transformQuantise, transformStrum,
-        transformArpeggiate, transformLegato, randomiseUnavailable, quickChopCommand, duplicateNotes
+        transformArpeggiate, transformLegato, randomiseUnavailable, quickChopCommand, duplicateNotes,
+        renameChannel = renameChannelCommand
     };
 
     PrismProcessor& processor;
@@ -57,6 +63,8 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     // Runtime-only convenience: do not turn a system plug-in folder into a session default.
     juce::File lastInstrumentFolder;
+    // Per-user sample location, intentionally separate from an instrument bundle folder.
+    juce::File lastSampleDirectory;
     // Kept as a child of this editor so plug-in-host windows can never obscure it.
     std::unique_ptr<juce::AlertWindow> activeDialog;
     std::function<void (int)> dialogFinished;
@@ -93,6 +101,7 @@ private:
     void showChannelMenu();
     void showRackMenu();
     void showRackChannelMenu (int, juce::Component&);
+    void showRenameChannelDialog (int);
     void showInstrumentMenu (int, juce::Component&);
     void showSnapMenu();
     void showToolsMenu();

@@ -86,6 +86,7 @@ public:
     void loadDemo();
     juce::ApplicationProperties& preferences() noexcept { return settings; }
 private:
+    friend struct ProcessorTestAccess;
     struct DelayLine {
         int samples = 0, position = 0;
         std::vector<float> left, right;
@@ -120,6 +121,12 @@ private:
     std::atomic<std::uint64_t> recordingInputDrops{0};
     std::uint64_t reportedRecordingDrops = 0;
     double localBeat = 0.0, currentSampleRate = 44100.0;
+    bool hostClockPrimed = false, previousHostPlaying = false;
+    juce::int64 expectedHostSample = 0;
+    double expectedHostBeat = 0.0;
+    struct HeldMidiKey { Id channelId = 0; bool keyDown = false; };
+    std::array<HeldMidiKey, 16 * 128> heldMidiKeys{};
+    std::array<bool, 16> sustainDown{};
     int preparedFrames = 8192;
     juce::AudioBuffer<float> hostScratch;
     std::array<juce::MidiBuffer, maxChannels> childMidi;

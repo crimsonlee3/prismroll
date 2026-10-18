@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <string>
 
 namespace prism {
 namespace {
@@ -22,6 +23,8 @@ const juce::Colour lime { 0xff79be67 };
 const juce::Colour limeDark { 0xff487a42 };
 const juce::Colour orange { 0xffe8a64c };
 const juce::Colour ghost { 0xff9aa1a6 };
+const juce::Colour stepRed { 0xffc76058 };
+constexpr auto lastSampleDirectorySetting = "PrismRollLastSampleDirectoryV01";
 
 bool blackKey (int pitch)
 {
@@ -73,6 +76,21 @@ juce::File defaultAuBrowseFolder()
         .getChildFile ("Library/Audio/Plug-Ins/Components");
 }
 
+juce::File defaultSampleBrowseFolder()
+{
+    const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    const auto music = home.getChildFile ("Music");
+    const auto samples = music.getChildFile ("Samples");
+    if (samples.isDirectory()) return samples;
+    if (music.isDirectory()) return music;
+    return home;
+}
+
+juce::String externalUtf8 (const std::string& text)
+{
+    return juce::String::fromUTF8 (text.c_str());
+}
+
 juce::Colour noteColour (const Note& note)
 {
     static const juce::Colour palette[] = { lime, juce::Colour (0xff78abcf), juce::Colour (0xffc278a9),
@@ -94,13 +112,12 @@ Sequence* sequenceForChannel (Document& doc, int channelIndex)
 
 struct DialogValues
 {
-    juce::String amount, second, velocity, pan;
+    juce::String amount, second, velocity, pan, channelName;
     int colour = 1, slide = 1, portamento = 1;
 };
 
-// enterModalState deletes the modal component before its callback.  This small
-// subclass snapshots dialog controls during destruction, making async callbacks
-// independent of the dialog's lifetime.
+// finishEmbeddedDialog explicitly captures values while the editor still owns
+// this child. Destructor capture is only a teardown safety net.
 class CapturingAlert final : public juce::AlertWindow
 {
 public:
@@ -115,6 +132,7 @@ public:
         if (auto* e = getTextEditor ("second")) values->second = e->getText();
         if (auto* e = getTextEditor ("velocity")) values->velocity = e->getText();
         if (auto* e = getTextEditor ("pan")) values->pan = e->getText();
+        if (auto* e = getTextEditor ("channelName")) values->channelName = e->getText();
         if (auto* c = getComboBoxComponent ("colour")) values->colour = c->getSelectedId();
         if (auto* c = getComboBoxComponent ("slide")) values->slide = c->getSelectedId();
         if (auto* c = getComboBoxComponent ("portamento")) values->portamento = c->getSelectedId();
@@ -655,7 +673,7 @@ private:
         g.setFont (juce::Font (11.0f));
         g.drawText ("PIANO ROLL", r.removeFromLeft (92), juce::Justification::centredLeft);
         g.setColour (orange.withAlpha (0.9f));
-        g.drawText ("Tool: " + PrismEditor::toolName (owner.tool) + "   •   Alt: free movement   •   Cmd/Ctrl: clone", r, juce::Justification::centredLeft);
+        g.drawText ("Tool: " + PrismEditor::toolName (owner.tool) + " | Alt: free movement | Cmd/Ctrl: clone", r, juce::Justification::centredLeft);
     }
 
     void paintGrid (juce::Graphics& g, juce::Rectangle<int> grid, juce::Rectangle<int>)
@@ -841,14 +859,21 @@ public:
         g.setColour (panel);
         g.fillRect (header);
         g.setColour (juce::Colours::white.withAlpha (0.78f));
-        g.setFont (juce::Font (10.0f));
-        g.drawText ("CHANNEL RACK", 8, 0, 98, 22, juce::Justification::centredLeft);
+        g.setFont (juce::Font (9.0f));
+        g.drawText ("CHANNEL RACK", 8, 0, 98, 11, juce::Justification::centredLeft);
         g.setColour (lime.withAlpha (0.9f));
-        g.drawFittedText ("+ ADD", 104, 3, 48, 16, juce::Justification::centred, 1);
+        g.drawFittedText ("+ ADD", 104, 0, 48, 11, juce::Justification::centred, 1);
         g.setColour (juce::Colours::white.withAlpha (0.48f));
-        g.drawFittedText ("MENU", 156, 3, 42, 16, juce::Justification::centred, 1);
-        g.drawText ("PAN  VOL  OUT  S  I       16 STEPS • 4 groups • 1 bar",
-                    190, 1, std::max (0, getWidth() - 198), 20, juce::Justification::centredLeft);
+        g.drawFittedText ("MENU", 156, 0, 42, 11, juce::Justification::centred, 1);
+        g.setFont (juce::Font (7.5f));
+        g.drawFittedText ("NAME", 30, 11, 156, 10, juce::Justification::centredLeft, 1);
+        g.drawFittedText ("PAN", 190, 11, 26, 10, juce::Justification::centred, 1);
+        g.drawFittedText ("VOL", 220, 11, 26, 10, juce::Justification::centred, 1);
+        g.drawFittedText ("OUT", 250, 11, 32, 10, juce::Justification::centred, 1);
+        g.drawFittedText ("SMP", 286, 11, 19, 10, juce::Justification::centred, 1);
+        g.drawFittedText ("INS", 308, 11, 19, 10, juce::Justification::centred, 1);
+        g.drawFittedText ("16 STEPS / 4 groups / 1 bar", 338, 11, std::max (0, getWidth() - 338), 10,
+                          juce::Justification::centredLeft, 1);
         g.setColour (juce::Colours::black.withAlpha (0.55f));
         g.drawLine (0.0f, 21.5f, (float) getWidth(), 21.5f);
 
@@ -892,6 +917,17 @@ public:
         if (x >= 286 && x < 305) { owner.chooseFile (index, false); return; }
         if (x >= 308 && x < 327) { owner.showInstrumentMenu (index, *this); return; }
         if (x >= stepsStart()) { toggleStep (index, stepAtX (x)); return; }
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& event) override
+    {
+        const auto p = event.getPosition();
+        if (p.y < 22) return;
+        const int index = offset + (p.y - 22) / rowHeight();
+        if (! juce::isPositiveAndBelow (index, (int) owner.document.channels.size())) return;
+        const int rowY = 22 + (index - offset) * rowHeight();
+        if (juce::Rectangle<int> (30, rowY + 5, 156, 18).contains (p))
+            owner.showRenameChannelDialog (index);
     }
 
     void mouseDrag (const juce::MouseEvent& event) override
@@ -973,7 +1009,7 @@ private:
         g.fillRect (33, y + 8, 5, 12);
         g.setColour (juce::Colours::white.withAlpha (0.82f));
         g.setFont (juce::Font (10.0f));
-        g.drawText (juce::String (ch.name), name.reduced (12, 0), juce::Justification::centredLeft, true);
+        g.drawText (externalUtf8 (ch.name), name.reduced (12, 0), juce::Justification::centredLeft, true);
         knob (g, { 190, y + 4, 26, 20 }, ch.pan, true, "P");
         knob (g, { 220, y + 4, 26, 20 }, ch.gain, false, "V");
         button (g, { 250, y + 6, 32, 16 }, juce::String (ch.outputPair + 1), false, juce::Colour (0xff90999e));
@@ -991,7 +1027,7 @@ private:
                 const auto step = group * 4 + inGroup;
                 const bool present = s != nullptr && std::any_of (s->notes.begin(), s->notes.end(), [step] (const Note& n) { return std::abs (n.start - step * 0.25) < 0.02; });
                 auto r = juce::Rectangle<int> (groupX + inGroup * stepWidth() + 1, y + 8, stepWidth() - 2, 12);
-                g.setColour (present ? juce::Colour (ch.argb).brighter (0.08f) : juce::Colour (0xff394044));
+                g.setColour (present ? stepRed : juce::Colour (0xff394044));
                 g.fillRoundedRectangle (r.toFloat(), 2.0f);
                 g.setColour (juce::Colours::black.withAlpha (0.65f));
                 g.drawRoundedRectangle (r.toFloat(), 2.0f, 1.0f);
@@ -1080,6 +1116,11 @@ PrismEditor::PrismEditor (PrismProcessor& p)
 {
     document = processor.getDocument();
     lastRevision = document.revision;
+    if (auto* props = processor.preferences().getUserSettings())
+    {
+        const juce::File rememberedFolder { props->getValue (lastSampleDirectorySetting) };
+        if (rememberedFolder.isDirectory()) lastSampleDirectory = rememberedFolder;
+    }
     roll = std::make_unique<PianoRoll> (*this);
     rack = std::make_unique<ChannelRack> (*this);
     addAndMakeVisible (*roll);
@@ -1152,6 +1193,49 @@ void PrismEditor::paint (juce::Graphics& g)
         g.drawFittedText (text, r.reduced (3, 0), juce::Justification::centred, 1);
     };
 
+    auto drawZoomControl = [&] (juce::Rectangle<int> r, bool horizontal, bool zoomIn)
+    {
+        drawTopButton (r, {});
+        const auto cx = (float) r.getX() + 9.0f;
+        const auto cy = (float) r.getY() + 8.0f;
+        g.setColour (juce::Colours::white.withAlpha (0.76f));
+        g.drawEllipse (cx - 3.4f, cy - 3.4f, 6.8f, 6.8f, 1.0f);
+        g.drawLine (cx + 2.4f, cy + 2.4f, cx + 5.2f, cy + 5.2f, 1.0f);
+        g.drawLine (cx - 1.8f, cy, cx + 1.8f, cy, 1.0f);
+        if (zoomIn) g.drawLine (cx, cy - 1.8f, cx, cy + 1.8f, 1.0f);
+
+        juce::Path axis;
+        if (horizontal)
+        {
+            const auto y = (float) r.getBottom() - 3.5f;
+            axis.startNewSubPath ((float) r.getX() + 3.0f, y);
+            axis.lineTo ((float) r.getRight() - 3.0f, y);
+            axis.startNewSubPath ((float) r.getX() + 3.0f, y);
+            axis.lineTo ((float) r.getX() + 5.5f, y - 2.0f);
+            axis.startNewSubPath ((float) r.getX() + 3.0f, y);
+            axis.lineTo ((float) r.getX() + 5.5f, y + 2.0f);
+            axis.startNewSubPath ((float) r.getRight() - 3.0f, y);
+            axis.lineTo ((float) r.getRight() - 5.5f, y - 2.0f);
+            axis.startNewSubPath ((float) r.getRight() - 3.0f, y);
+            axis.lineTo ((float) r.getRight() - 5.5f, y + 2.0f);
+        }
+        else
+        {
+            const auto x = (float) r.getRight() - 3.5f;
+            axis.startNewSubPath (x, (float) r.getY() + 3.0f);
+            axis.lineTo (x, (float) r.getBottom() - 3.0f);
+            axis.startNewSubPath (x, (float) r.getY() + 3.0f);
+            axis.lineTo (x - 2.0f, (float) r.getY() + 5.5f);
+            axis.startNewSubPath (x, (float) r.getY() + 3.0f);
+            axis.lineTo (x + 2.0f, (float) r.getY() + 5.5f);
+            axis.startNewSubPath (x, (float) r.getBottom() - 3.0f);
+            axis.lineTo (x - 2.0f, (float) r.getBottom() - 5.5f);
+            axis.startNewSubPath (x, (float) r.getBottom() - 3.0f);
+            axis.lineTo (x + 2.0f, (float) r.getBottom() - 5.5f);
+        }
+        g.strokePath (axis, juce::PathStrokeType (1.0f));
+    };
+
     g.setColour (lime);
     g.setFont (juce::Font (13.0f, juce::Font::bold));
     g.drawText ("PRISM", 8, 0, 58, toolbarHeight, juce::Justification::centredLeft);
@@ -1161,7 +1245,7 @@ void PrismEditor::paint (juce::Graphics& g)
     drawTopButton ({ 105, 6, 48, 20 }, rackShown ? "RACK" : "RACK+", rackShown);
 
     const auto channelName = juce::isPositiveAndBelow (activeChannel(), (int) document.channels.size())
-        ? juce::String (document.channels[(size_t) activeChannel()].name) : juce::String ("Channel");
+        ? externalUtf8 (document.channels[(size_t) activeChannel()].name) : juce::String ("Channel");
     drawTopButton ({ 160, 6, 150, 20 }, "CH " + juce::String (activeChannel() + 1) + "  " + channelName);
     drawTopButton ({ 316, 6, 92, 20 }, "SNAP " + snapLabel (snapBeats));
     drawTopButton ({ 414, 6, 32, 20 }, processor.isPlaying() ? "STOP" : "PLAY", processor.isPlaying());
@@ -1171,10 +1255,10 @@ void PrismEditor::paint (juce::Graphics& g)
     g.setFont (juce::Font (9.0f));
     g.drawText (processor.isFollowingHost() ? "HOST BPM" : "BPM", 565, 0, 31, toolbarHeight, juce::Justification::centred);
     drawTopButton ({ 654, 6, 56, 20 }, "TOOLS");
-    drawTopButton ({ 716, 6, 25, 20 }, "H−");
-    drawTopButton ({ 744, 6, 25, 20 }, "H+");
-    drawTopButton ({ 772, 6, 25, 20 }, "V−");
-    drawTopButton ({ 800, 6, 25, 20 }, "V+");
+    drawZoomControl ({ 716, 6, 25, 20 }, true, false);
+    drawZoomControl ({ 744, 6, 25, 20 }, true, true);
+    drawZoomControl ({ 772, 6, 25, 20 }, false, false);
+    drawZoomControl ({ 800, 6, 25, 20 }, false, true);
     drawTopButton ({ 831, 6, 64, 20 }, "EXPORT");
 
     auto footer = getLocalBounds().removeFromBottom (footerHeight);
@@ -1183,7 +1267,8 @@ void PrismEditor::paint (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (0.55f));
     g.setFont (juce::Font (10.0f));
     const auto status = statusText.isNotEmpty() ? statusText : processor.getStatus();
-    g.drawText (status + "   |   Tools: P B C D E T Y Z • S slide • O porta • Alt free • Cmd/Ctrl-wheel vertical zoom", footer.reduced (7, 0), juce::Justification::centredLeft, true);
+    g.drawText (status + " | Tools: P B C D E T Y Z | S slide | O porta | Alt free | Cmd/Ctrl-wheel vertical zoom",
+                footer.reduced (7, 0), juce::Justification::centredLeft, true);
 
     if (activeDialog != nullptr)
         g.fillAll (juce::Colours::black.withAlpha (0.38f));
@@ -1252,6 +1337,17 @@ void PrismEditor::mouseMove (const juce::MouseEvent& event)
         setTooltip ({ });
 }
 
+void PrismEditor::visibilityChanged()
+{
+    if (! isVisible()) releasePreviewKeys();
+}
+
+void PrismEditor::focusLost (FocusChangeType)
+{
+    // Only release editor auditions. Transport and pattern playback are untouched.
+    releasePreviewKeys();
+}
+
 void PrismEditor::timerCallback()
 {
     auto latest = processor.getDocument();
@@ -1277,7 +1373,7 @@ void PrismEditor::setActiveChannel (int index)
     releasePreviewKeys();
     processor.setActiveChannel (index);
     selected.clear();
-    setStatus ("Editing channel " + juce::String (index + 1) + ": " + juce::String (document.channels[(size_t) index].name));
+    setStatus ("Editing channel " + juce::String (index + 1) + ": " + externalUtf8 (document.channels[(size_t) index].name));
     rack->repaint();
     roll->repaint();
     repaint();
@@ -1386,7 +1482,7 @@ void PrismEditor::showChannelMenu()
 {
     juce::PopupMenu menu;
     for (int i = 0; i < (int) document.channels.size(); ++i)
-        menu.addItem (i + 1, juce::String (i + 1) + "  " + juce::String (document.channels[(size_t) i].name), true, i == activeChannel());
+        menu.addItem (i + 1, juce::String (i + 1) + "  " + externalUtf8 (document.channels[(size_t) i].name), true, i == activeChannel());
     juce::Component::SafePointer<PrismEditor> safeThis (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safeThis] (int result)
     {
@@ -1415,10 +1511,11 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
     if (! juce::isPositiveAndBelow (channel, (int) document.channels.size())) return;
     const bool canHostInstrument = ! processor.isMidiEffect();
     juce::PopupMenu menu;
-    menu.addItem (1, "Select " + juce::String (document.channels[(size_t) channel].name));
+    menu.addItem (1, "Select " + externalUtf8 (document.channels[(size_t) channel].name));
+    menu.addItem (6, "Rename...");
     menu.addSeparator();
-    menu.addItem (2, "Load Sample…");
-    menu.addItem (3, "Load Instrument…", canHostInstrument);
+    menu.addItem (2, "Load Sample...");
+    menu.addItem (3, "Load Instrument...", canHostInstrument);
     menu.addItem (4, "Open Instrument Editor", canHostInstrument);
     if (! canHostInstrument)
     {
@@ -1431,9 +1528,37 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
         if (auto* self = safeThis.getComponent())
         {
             if (result == 1) self->setActiveChannel (channel);
+            else if (result == 6) self->showRenameChannelDialog (channel);
             else if (result == 2) self->chooseFile (channel, false);
             else if (result == 3) self->showInstrumentMenu (channel, *self);
             else if (result == 4) self->processor.openInstrumentEditor (channel);
+        }
+    });
+}
+
+void PrismEditor::showRenameChannelDialog (int channel)
+{
+    if (! juce::isPositiveAndBelow (channel, (int) document.channels.size())) return;
+
+    auto values = std::make_shared<DialogValues>();
+    values->channelName = externalUtf8 (document.channels[(size_t) channel].name);
+    auto alert = std::make_unique<CapturingAlert> ("Rename Channel", values);
+    alert->addTextEditor ("channelName", values->channelName, "Channel name");
+    alert->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PrismEditor> safeThis (this);
+    showEmbeddedDialog (std::move (alert), [safeThis, values, channel] (int result)
+    {
+        if (auto* self = safeThis.getComponent(); self != nullptr && result == 1)
+        {
+            const auto name = values->channelName.trim();
+            if (name.isEmpty()) { self->setStatus ("Channel name cannot be empty"); return; }
+            self->mutate ([channel, name] (Document& doc)
+            {
+                if (juce::isPositiveAndBelow (channel, (int) doc.channels.size()))
+                    doc.channels[(size_t) channel].name = name.toStdString();
+            });
+            self->setStatus ("Renamed channel " + juce::String (channel + 1) + " to " + name);
         }
     });
 }
@@ -1467,14 +1592,14 @@ void PrismEditor::showInstrumentMenu (int channel, juce::Component& target)
             auto label = description.name.trim();
             if (label.isEmpty()) label = description.fileOrIdentifier;
             const auto vendor = description.manufacturerName.trim();
-            if (vendor.isNotEmpty()) label << " — " << vendor;
+            if (vendor.isNotEmpty()) label << " - " << vendor;
             menu.addItem (catalogBase + i, label);
         }
     }
 
     juce::PopupMenu browse;
-    browse.addItem (1, "Browse VST3…");
-    browse.addItem (2, "Browse Audio Unit component…");
+    browse.addItem (1, "Browse VST3...");
+    browse.addItem (2, "Browse Audio Unit component...");
     menu.addSeparator();
     menu.addSubMenu ("Browse Instrument File", browse);
 
@@ -1531,13 +1656,13 @@ void PrismEditor::showToolsMenu()
     menu.addItem (9, "Slide notes  (S)", true, tool == Tool::slide);
     menu.addItem (10, "Portamento notes  (O)", true, tool == Tool::portamento);
     menu.addSeparator();
-    menu.addItem (24, "Arpeggiate…  (Alt-A)");
-    menu.addItem (20, "Chopper…  (Alt-U)");
+    menu.addItem (24, "Arpeggiate...  (Alt-A)");
+    menu.addItem (20, "Chopper...  (Alt-U)");
     menu.addItem (21, "Quick chop  (Cmd/Ctrl-U)");
     menu.addItem (25, "Legato  (Cmd/Ctrl-L)");
     menu.addSeparator();
-    menu.addItem (22, "Quantise…");
-    menu.addItem (23, "Strum…");
+    menu.addItem (22, "Quantise...");
+    menu.addItem (23, "Strum...");
     juce::Component::SafePointer<PrismEditor> safeThis (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safeThis] (int result)
     {
@@ -1572,9 +1697,9 @@ void PrismEditor::showToolsMenu()
 void PrismEditor::showExportMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem (1, "Export MIDI File…");
+    menu.addItem (1, "Export MIDI File...");
     menu.addSeparator();
-    menu.addItem (2, "Render Audio Stems to Folder…");
+    menu.addItem (2, "Render Audio Stems to Folder...");
     juce::Component::SafePointer<PrismEditor> safeThis (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safeThis] (int result)
     {
@@ -1745,8 +1870,11 @@ void PrismEditor::showNoteProperties (Id id)
 void PrismEditor::chooseFile (int channel, bool plugin, const juce::File& initialDirectory)
 {
     const auto title = plugin ? "Load Instrument" : "Load Sample";
-    const auto initialFolder = plugin && lastInstrumentFolder.isDirectory() ? lastInstrumentFolder : initialDirectory;
-    chooser = std::make_unique<juce::FileChooser> (title, initialFolder, plugin ? "*.vst3;*.component" : "*.wav;*.aif;*.aiff;*.flac;*.mp3");
+    const auto initialFolder = plugin
+        ? (lastInstrumentFolder.isDirectory() ? lastInstrumentFolder : initialDirectory)
+        : (lastSampleDirectory.isDirectory() ? lastSampleDirectory : defaultSampleBrowseFolder());
+    chooser = std::make_unique<juce::FileChooser> (title, initialFolder,
+                                                    plugin ? "*.vst3;*.component" : "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg");
     juce::Component::SafePointer<PrismEditor> safeThis (this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [safeThis, channel, plugin] (const juce::FileChooser& picker)
@@ -1764,6 +1892,18 @@ void PrismEditor::chooseFile (int channel, bool plugin, const juce::File& initia
             else
             {
                 self->processor.loadSample (channel, file);
+                const auto parent = file.getParentDirectory();
+                // loadSample has no result value; a chosen existing file is the completed
+                // load request. Cancellations and non-files never replace the remembered folder.
+                if (file.existsAsFile() && parent.isDirectory())
+                {
+                    self->lastSampleDirectory = parent;
+                    if (auto* props = self->processor.preferences().getUserSettings())
+                    {
+                        props->setValue (lastSampleDirectorySetting, parent.getFullPathName());
+                        props->saveIfNeeded();
+                    }
+                }
             }
             self->setStatus (self->processor.getStatus());
         }
@@ -1900,7 +2040,8 @@ void PrismEditor::getAllCommands (juce::Array<juce::CommandID>& commands)
 {
     const Command all[] = { toolPencil, toolPaint, toolSlice, toolDelete, toolSelect, toolMute, toolAudition, toolZoom, toolSlide, toolPortamento,
                             selectAll, copyNotes, pasteNotes, undoEdit, redoEdit, zoomIn, zoomOut, toggleRack,
-                            transformChop, transformQuantise, transformStrum, transformArpeggiate, transformLegato, randomiseUnavailable, quickChopCommand, duplicateNotes };
+                            transformChop, transformQuantise, transformStrum, transformArpeggiate, transformLegato, randomiseUnavailable, quickChopCommand, duplicateNotes,
+                            renameChannel };
     commands.addArray (all, (int) std::size (all));
 }
 
@@ -1934,6 +2075,7 @@ void PrismEditor::getCommandInfo (juce::CommandID command, juce::ApplicationComm
         case transformChop: set ("Chopper", "Chop selected notes (numeric grid dialog)", "Transforms"); break;
         case quickChopCommand: set ("Quick chop", "Chop immediately using the current snap", "Transforms"); break;
         case duplicateNotes: set ("Duplicate", "Duplicate selected notes immediately after the selection", "Piano roll"); break;
+        case renameChannel: set ("Rename channel", "Rename the active channel in an editor-owned dialog", "Channel rack"); break;
         case transformQuantise: set ("Quantise", "Quantise selected notes (numeric grid dialog)", "Transforms"); break;
         case transformStrum: set ("Strum", "Strum selected notes (numeric spacing dialog)", "Transforms"); break;
         case transformArpeggiate: set ("Arpeggiate", "Arpeggiate selected notes (numeric grid dialog)", "Transforms"); break;
@@ -1967,6 +2109,7 @@ bool PrismEditor::perform (const InvocationInfo& info)
         case toggleRack: rackShown = ! rackShown; resized(); break;
         case quickChopCommand: runTransform (Transform::chop, snapBeats > 0.0 ? snapBeats : lastEditedLength); return true;
         case duplicateNotes: duplicateSelection(); return true;
+        case renameChannel: showRenameChannelDialog (activeChannel()); return true;
         case transformChop: showTransformDialog (Transform::chop); return true;
         case transformQuantise: showTransformDialog (Transform::quantise); return true;
         case transformStrum: showTransformDialog (Transform::strum); return true;

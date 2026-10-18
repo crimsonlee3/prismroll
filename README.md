@@ -1,10 +1,10 @@
-# PrismRoll — 0.1.1 development build
+# PrismRoll — 0.1.2 development build
 
 PrismRoll is a native C++20/JUCE piano-roll and Channel Rack targeting Logic Audio Units and VST3 hosts. FL Studio's familiar piano-roll and Rack interaction is the design target; this is **not a completed or 99%-parity FL recreation**. The independently drawn graphics do not contain Image-Line code or artwork. The full feature inventory and design contract remain in `docs/manual-feature-inventory.json` and `docs/Core-Requirements.md`.
 
 ## Mac installation
 
-Use the compiled **PrismRoll-v0.1.1-macOS-Installer.pkg**. Quit Logic, double-click the package and follow Apple's Installer wizard. No Terminal commands are needed. The package installs both Audio Units system-wide in `/Library/Audio/Plug-Ins/Components`, requesting normal administrator approval and backing up existing system-wide PrismRoll components first.
+Use the compiled **PrismRoll-v0.1.2-macOS-Installer.pkg**. Quit Logic, double-click the package and follow Apple's Installer wizard. No Terminal commands are needed. The package installs both Audio Units system-wide in `/Library/Audio/Plug-Ins/Components`, requesting normal administrator approval and backing up existing system-wide PrismRoll components first.
 
 The package is not Developer ID-signed or notarized. Its plugin binaries have ad-hoc signatures; downloaded development software may require normal macOS security approval or be blocked by device policy. The installer does not disable security, delete caches, or quit Logic automatically.
 
@@ -14,7 +14,7 @@ In Logic, use **AU Instruments → PrismRoll Project → PrismRoll** in an Instr
 
 A new instance starts with a blank pattern and one Sampler channel. A quiet original sine preview is available for note/key audition. Open **Rack** to load a sample or instrument. The optional **Load slide demo** Rack-menu action loads three sample channels and is undoable; the demo no longer occupies every new instance by default. Existing saved sessions retain their own contents.
 
-Click the right edge of a note to resize; the pointer changes there. Option/Alt temporarily bypasses snap and permits sub-grid lengths. The last resized length is reused for newly drawn notes. The Snap menu and toolbar use musical labels. Visible H+/H− and V+/V− controls zoom horizontally and vertically; Cmd/Ctrl-wheel changes vertical zoom and adding Shift changes horizontal zoom. Drag a velocity stem directly up/down in the bottom lane. One gesture is one undo transaction.
+Click the right edge of a note to resize; the pointer changes there. Option/Alt temporarily bypasses snap and permits sub-grid lengths. The last resized length is reused for newly drawn notes. Channel names can be renamed from the context menu or by double-clicking, and Rack header labels align with their controls. The Snap menu and toolbar use musical labels. Visible H+/H− and V+/V− controls zoom horizontally and vertically; Cmd/Ctrl-wheel changes vertical zoom and adding Shift changes horizontal zoom. Drag a velocity stem directly up/down in the bottom lane. One gesture is one undo transaction.
 
 In Local mode, type BPM and press Return; values from 20–400 are accepted. In Host mode, BPM is read-only and follows the host. Local Play does not control Logic's transport. Tools contains the transforms and slide mode. Export contains MIDI export and internal-sampler stems, not instrument loading. Dialogs are contained within the plugin editor rather than separate desktop windows.
 
@@ -32,7 +32,7 @@ Logic's private built-in instruments cannot be hosted inside the Rack. Use the M
 
 A native slide note does not start/restart a voice. It moves held sample voices in the same Rack channel and color group toward its target over its length. Chords preserve intervals relative to their topmost voice. Note-off ends slide eligibility while one-shot audio can finish. Native slides are not ordinary MIDI and are not transmitted as equivalent slides to arbitrary third-party or Logic instruments.
 
-Compatible live edits preserve sample position and latency history; velocity/pan edits ramp. Sample replacement and structural graph changes are not seamless crossfades. Seeking into a held note still chases from the source beginning rather than reconstructing all historical slide/sample state. Mod X/Y mappings are early native mappings, not exact FL filter behavior. Native portamento rendering remains unfinished.
+Host playback conditions rounded musical-position readings against a continuous sample timeline where available and clears stale voices on real scheduling rebuilds. Mouse/key releases work independently of scheduled drum one-shot tails. Compatible live edits preserve sample position and latency history; velocity/pan edits ramp. Sample replacement and structural graph changes are not seamless crossfades. Seeking into a held note still chases from the source beginning rather than reconstructing all historical slide/sample state. Mod X/Y mappings are early native mappings, not exact FL filter behavior. Native portamento rendering remains unfinished.
 
 ## Shortcuts and mixing
 
@@ -44,7 +44,7 @@ MIDI export writes named tracks and notes, not instrument presets. Native slide/
 
 ## Test status and remaining work
 
-See `docs/Logic-Test-Fixes-0.1.1.md` for confirmed first-test defects and targeted regressions. Source tests cover engine/recording safety, edit continuity, velocity dragging, dialog containment, recording/document integration, state, MIDI, sampler stems and logical outputs. Mac build/test and AU validation results must be checked for the particular installer build; Linux builds do not prove AU loading in Logic.
+See `docs/Logic-Test-Fixes-0.1.2.md` for confirmed first-test defects and targeted regressions. Source tests cover engine/recording safety, edit continuity, velocity dragging, dialog containment, recording/document integration, state, MIDI, sampler stems and logical outputs. The added audio-routing suite checks sequenced source PCM, timing jitter, graph freshness, hosted chord note-ons, editor reopening, keyboard/pedal release and rename. Mac build/test and AU validation results must be checked for the particular installer build; Linux builds do not prove AU loading in Logic.
 
 Full FL tool algorithms/presets, scale/chord features, advanced channel swing/looping, envelopes/choke/stretch/slicing, automation, score/script compatibility, central receivers, comprehensive hosted-plugin support, sample-accurate historical seek reconstruction and exact visual/interaction parity remain requirements—not claimed features. Real Logic playback, audio quality, host focus and bounce still require hands-on acceptance.
 

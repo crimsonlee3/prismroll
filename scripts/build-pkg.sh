@@ -82,13 +82,13 @@ with open(path,'wb') as f: plistlib.dump(bundles,f)
 PY
 
 /usr/bin/pkgbuild --root "$PAYLOAD" --component-plist "$WORK/components.plist" \
-  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.1 \
+  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.2 \
   --install-location /Library/Audio/Plug-Ins/Components --ownership recommended \
   "$WORK/PrismRoll-AudioUnits.pkg"
 
 cat > "$RESOURCES/welcome.html" <<'HTML'
 <!doctype html><html><head><meta charset="utf-8"><style>body{font:14px -apple-system,sans-serif;padding:10px;color:#222}h1{font-size:24px}</style></head><body>
-<h1>PrismRoll 0.1.1</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
+<h1>PrismRoll 0.1.2</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
 <p>This installer includes <b>PrismRoll</b> (instrument) and <b>PrismRoll MIDI FX</b>. Both support Apple Silicon and Intel Macs.</p>
 <p><b>Quit Logic Pro before continuing.</b> macOS will request an administrator password or Touch ID to install the Audio Units for all users.</p>
 <p>This is a development build, not a completed FL Studio recreation. The plugin binaries passed Apple's AU validator on the Mac build server.</p>
@@ -100,7 +100,7 @@ cat > "$RESOURCES/readme.html" <<'HTML'
 <p>Both Audio Units are installed in <b>/Library/Audio/Plug-Ins/Components</b>. Existing system-wide PrismRoll components are backed up before replacement in <b>/Library/Audio/Plug-Ins/PrismRoll-Backups</b>.</p>
 <p>This installer does not automatically quit Logic, delete plugin caches, change Gatekeeper, or disable any macOS security setting.</p>
 <h2>Development signing</h2><p>The Audio Unit binaries are ad-hoc signed. This package is not Developer ID-signed or notarized. macOS may display a security prompt or block installation. Use only the normal macOS approval interface if you choose to allow it.</p>
-<h2>Testing</h2><p>Use a new Logic test project first. Native sampler slide notes are implemented; FL feature parity, central receivers, keyboard recording and seamless mid-note editing are still in development. MIDI FX transmits ordinary notes, not native sampler slides.</p>
+<h2>Testing</h2><p>Use a new Logic test project first. Native sampler slide notes are implemented; Keyboard recording is included. FL feature parity, central receivers, comprehensive host compatibility and historical mid-note seek reconstruction remain in development. MIDI FX transmits ordinary notes, not native sampler slides.</p>
 </body></html>
 HTML
 cat > "$RESOURCES/conclusion.html" <<'HTML'
@@ -115,7 +115,7 @@ HTML
 cat > "$WORK/Distribution.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>PrismRoll 0.1.1 — Audio Units</title>
+  <title>PrismRoll 0.1.2 — Audio Units</title>
   <welcome file="welcome.html" mime-type="text/html"/>
   <readme file="readme.html" mime-type="text/html"/>
   <conclusion file="conclusion.html" mime-type="text/html"/>
@@ -126,11 +126,11 @@ cat > "$WORK/Distribution.xml" <<'XML'
   <choice id="audio-units" visible="false" enabled="false" selected="true" title="PrismRoll Audio Units">
     <pkg-ref id="im.prismroll.audio-units.pkg"/>
   </choice>
-  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.1" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
+  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.2" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
 </installer-gui-script>
 XML
 
-FINAL="$OUTPUT/PrismRoll-v0.1.1-macOS-Installer.pkg"
+FINAL="$OUTPUT/PrismRoll-v0.1.2-macOS-Installer.pkg"
 /usr/bin/productbuild --distribution "$WORK/Distribution.xml" --resources "$RESOURCES" \
   --package-path "$WORK" "$FINAL"
 /usr/sbin/installer -showChoicesXML -pkg "$FINAL" -target / > "$OUTPUT/installer-choices.xml"

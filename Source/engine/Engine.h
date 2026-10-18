@@ -72,6 +72,7 @@ struct RenderEvent {
     Id noteId = 0;
     float velocity = 0.8f, pan = 0.0f, finePitch = 0.0f, modX = 0.5f, modY = 0.0f;
     double slideBeats = 0.0;
+    std::uint32_t sourceOrder = 0;
 };
 struct CompiledEvent { double beat = 0.0; RenderEvent event; };
 struct PlaybackSnapshot {
@@ -95,9 +96,14 @@ public:
     void acceptRevision(std::uint64_t) noexcept;
     void reset() noexcept;
     bool overflowed() const noexcept { return overflow; }
+    // True only for the most recent process() call when the scheduled state was
+    // rebuilt (start, unaccepted revision, or genuine transport seek). Consumers
+    // should clear physical/sample voices before applying the returned chase-ons.
+    // Small host PPQ rounding error deliberately leaves this false.
+    bool discontinuityDetected() const noexcept { return discontinuity; }
 private:
     double expectedBeat = 0.0;
-    bool wasPlaying = false, overflow = false;
+    bool wasPlaying = false, overflow = false, discontinuity = false;
     std::uint64_t revision = 0;
 };
 class SampleEngine {

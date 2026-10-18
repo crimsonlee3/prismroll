@@ -62,7 +62,7 @@ RenderEvent noteEvent(EventKind kind, Id id, int pitch = 60, int color = 0) {
     event.velocity = 1.0f;
     event.pan = 0.0f;
     event.modX = 1.0f;
-    event.modY = 1.0f;
+    event.modY = 0.0f;
     return event;
 }
 
@@ -344,6 +344,171 @@ void testLiveEditReconciliation() {
     }));
 }
 
+std::shared_ptr<SampleData> knownClapPcm() {
+    // Deliberately non-sinusoidal, deterministic source data. This models a
+    // decoded clap transient without relying on a copyrighted external asset.
+    auto data = std::make_shared<SampleData>();
+    data->sampleRate = 100.0;
+    data->rootKey = 60; // C5 in the plug-in's piano-roll octave convention.
+    data->left = { 0.125f, -0.75f, 0.50f, 0.875f, -0.25f, 0.375f, 0.0625f, -0.125f };
+    data->right = data->left;
+    return data;
+}
+
+void testLoadedPcmSequenceAndIndependentChordVoices() {
+    constexpr float sqrtHalf = 0.70710678f;
+    Document document = makeDocument(8.0);
+    document.channels[0].sample = knownClapPcm();
+    notes(document).notes.push_back(Note { 401, 0.0, 1.0, 60, 0, 1.0f });
+    auto snapshot = compile(document);
+
+    // A row note and the corresponding hand-held event must feed the same raw
+    // loaded PCM path. At root key 60 the first fully attacked samples are the
+    // source's consecutive samples, with no default one-pole coloration.
+    Scheduler scheduler;
+    std::array<RenderEvent, 16> scheduledEvents {};
+    const int used = scheduler.process(*snapshot, HostContext { 0.0, 60.0, 100.0, 6, true, true }, scheduledEvents);
+    assert(used == 1 && scheduledEvents[0].kind == EventKind::noteOn && scheduledEvents[0].noteId == 401);
+    SampleEngine sequenced;
+    SampleEngine handheld;
+    std::vector<float> sequenceLeft(6), sequenceRight(6), handLeft(6), handRight(6);
+    render(sequenced, sequenceLeft, sequenceRight, std::span<const RenderEvent>(scheduledEvents.data(), static_cast<std::size_t>(used)), *snapshot);
+    RenderEvent handOn = noteEvent(EventKind::noteOn, 401, 60);
+    handOn.modX = 0.5f;
+    std::array<RenderEvent, 1> handEvents { handOn };
+    render(handheld, handLeft, handRight, handEvents, *snapshot);
+    for (std::size_t frame = 0; frame < sequenceLeft.size(); ++frame) {
+        assert(std::abs(sequenceLeft[frame] - handLeft[frame]) < 1.0e-6f);
+        assert(std::abs(sequenceRight[frame] - handRight[frame]) < 1.0e-6f);
+    }
+    const auto& pcm = *document.channels[0].sample;
+    assert(std::abs(sequenceLeft[1] - pcm.left[1] * sqrtHalf) < 1.0e-6f);
+    assert(std::abs(sequenceLeft[2] - pcm.left[2] * sqrtHalf) < 1.0e-6f);
+
+    // An octave at the same root follows the actual sample-rate resampling
+    // ratio (two source frames per output frame), rather than a shared voice or
+    // an internally generated sine source.
+    SampleEngine octave;
+    RenderEvent octaveOn = noteEvent(EventKind::noteOn, 402, 72);
+    octaveOn.modX = 0.5f;
+    std::array<RenderEvent, 1> octaveEvents { octaveOn };
+    std::vector<float> octaveLeft(3), octaveRight(3);
+    render(octave, octaveLeft, octaveRight, octaveEvents, *snapshot);
+    assert(std::abs(octaveLeft[1] - pcm.left[2] * sqrtHalf) < 1.0e-6f);
+
+    // Simultaneous A/E/A events have three physical voices. The two A voices
+    // advance at 2^(9/12), independently of the E at 2^(4/12); none shares the
+    // other voice's pitch or start state.
+    Document chordDocument = makeDocument(8.0);
+    chordDocument.channels[0].sample = rampSample();
+    notes(chordDocument).notes = {
+        Note { 501, 0.0, 1.0, 69, 0, 1.0f }, // A
+        Note { 502, 0.0, 1.0, 64, 0, 1.0f }, // E
+        Note { 503, 0.0, 1.0, 69, 0, 1.0f }, // A
+    };
+    auto chordSnapshot = compile(chordDocument);
+    Scheduler chordScheduler;
+    std::array<RenderEvent, 16> chordEvents {};
+    const int chordUsed = chordScheduler.process(*chordSnapshot, HostContext { 0.0, 60.0, 100.0, 4, true, true }, chordEvents);
+    assert(chordUsed == 3);
+    SampleEngine chord;
+    std::vector<float> chordLeft(4), chordRight(4);
+    render(chord, chordLeft, chordRight,
+           std::span<const RenderEvent>(chordEvents.data(), static_cast<std::size_t>(chordUsed)), *chordSnapshot);
+    assert(chord.activeVoiceCount() == 3);
+    // By frame two the two A voices have advanced faster than E. The expected
+    // PCM sum includes the engine's intentional linear interpolation.
+    const float aPosition = 2.0f * static_cast<float>(std::exp2(9.0 / 12.0));
+    const float ePosition = 2.0f * static_cast<float>(std::exp2(4.0 / 12.0));
+    assert(std::abs(chordLeft[2] - (2.0f * aPosition + ePosition) * sqrtHalf) < 0.02f);
+}
+
+void testSchedulerPpqJitterSeekAndRepeatedStableOnsets() {
+    Document document = makeDocument(4.0);
+    notes(document).notes.push_back(Note { 601, 0.0, 3.0, 60, 0, 1.0f });
+    auto snapshot = compile(document);
+
+    // PPQ rounded by less than one sample must not repeatedly emit cleanup
+    // offs/chase-ons. Exercise the common 44.1/48 kHz and 64/128/256 setups.
+    for (const double rate : std::array<double, 2> { 44100.0, 48000.0 }) {
+        for (const int frames : std::array<int, 3> { 64, 128, 256 }) {
+            Scheduler scheduler;
+            std::array<RenderEvent, 16> output {};
+            const double beatsPerSample = 120.0 / (60.0 * rate);
+            const double blockBeats = static_cast<double>(frames) * beatsPerSample;
+            double expected = 0.0;
+            for (int block = 0; block < 32; ++block) {
+                const double rounding = block == 0 ? 0.0 : (block & 1 ? 0.49 : -0.49) * beatsPerSample;
+                const int count = scheduler.process(*snapshot,
+                    HostContext { expected + rounding, 120.0, rate, frames, true, true }, output);
+                if (block == 0) {
+                    assert(count == 1 && output[0].kind == EventKind::noteOn);
+                    assert(scheduler.discontinuityDetected());
+                } else {
+                    assert(count == 0);
+                    assert(!scheduler.discontinuityDetected());
+                }
+                expected += blockBeats;
+            }
+        }
+    }
+
+    Scheduler seekScheduler;
+    std::array<RenderEvent, 16> seekEvents {};
+    assert(seekScheduler.process(*snapshot, HostContext { 0.0, 120.0, 48000.0, 128, true, true }, seekEvents) == 1);
+    // Two beats is thousands of samples from the predicted PPQ and is a real
+    // seek. Its cleanup off and chased onset make the state rebuild explicit.
+    const int seekCount = seekScheduler.process(*snapshot, HostContext { 2.0, 120.0, 48000.0, 128, true, true }, seekEvents);
+    assert(seekScheduler.discontinuityDetected());
+    assert(seekCount >= 2 && seekEvents[0].kind == EventKind::noteOff && seekEvents[1].kind == EventKind::noteOn);
+
+    // A forward jump that happens to land at the same pattern phase is still a
+    // seek, not a pattern-relative host wrap or PPQ rounding artifact.
+    Scheduler wholePatternSeek;
+    (void) wholePatternSeek.process(*snapshot, HostContext { 0.0, 120.0, 48000.0, 128, true, true }, seekEvents);
+    const double predicted = 128.0 * 120.0 / (60.0 * 48000.0);
+    (void) wholePatternSeek.process(*snapshot,
+        HostContext { predicted + snapshot->patternLength, 120.0, 48000.0, 128, true, true }, seekEvents);
+    assert(wholePatternSeek.discontinuityDetected());
+
+    // Even if a consumer does not yet use discontinuityDetected() to panic
+    // before chase-ons, matching stable-ID retriggers retire their old one-shot
+    // instances. Repeated genuine rebuilds therefore cannot fill 128 slots.
+    SampleEngine engine;
+    Scheduler repeatedScheduler;
+    std::array<RenderEvent, 16> repeatedEvents {};
+    std::vector<float> left(64), right(64);
+    int repeated = repeatedScheduler.process(*snapshot, HostContext { 0.0, 120.0, 44100.0, 64, true, true }, repeatedEvents);
+    render(engine, left, right, std::span<const RenderEvent>(repeatedEvents.data(), static_cast<std::size_t>(repeated)), *snapshot, 44100.0, 120.0);
+    for (int attempt = 0; attempt < 256; ++attempt) {
+        std::fill(left.begin(), left.end(), 0.0f);
+        std::fill(right.begin(), right.end(), 0.0f);
+        repeated = repeatedScheduler.process(*snapshot, HostContext { 0.5, 120.0, 44100.0, 64, true, true }, repeatedEvents);
+        assert(repeatedScheduler.discontinuityDetected());
+        render(engine, left, right, std::span<const RenderEvent>(repeatedEvents.data(), static_cast<std::size_t>(repeated)), *snapshot, 44100.0, 120.0);
+        assert(engine.activeVoiceCount() < 8);
+    }
+}
+
+void testLivePreviewOneShotOffReleasesBothReservedIdBits() {
+    Document document = makeDocument();
+    auto snapshot = compile(document);
+    for (const Id liveId : std::array<Id, 2> { (Id { 1 } << 62) | 17U, (Id { 1 } << 63) | 23U }) {
+        SampleEngine engine;
+        std::vector<float> before(4), beforeRight(4), released(1), releasedRight(1);
+        RenderEvent on = noteEvent(EventKind::noteOn, liveId);
+        std::array<RenderEvent, 1> onEvents { on };
+        render(engine, before, beforeRight, onEvents, *snapshot);
+        assert(engine.activeVoiceCount() == 1);
+        RenderEvent off = noteEvent(EventKind::noteOff, liveId);
+        std::array<RenderEvent, 1> offEvents { off };
+        render(engine, released, releasedRight, offEvents, *snapshot);
+        // At the test rate, the bounded click ramp is one frame. A normal
+        // sequenced one-shot remains covered by testOneShotAudioPanAndOffEligibility.
+        assert(engine.activeVoiceCount() == 0);
+    }
+}
+
 void testOneShotAudioPanAndOffEligibility() {
     Document document = makeDocument();
     auto snapshot = compile(document);
@@ -575,6 +740,9 @@ int main() {
     testLoopStopRevisionAndOverflow();
     testAcceptRevisionDoesNotSeek();
     testLiveEditReconciliation();
+    testLoadedPcmSequenceAndIndependentChordVoices();
+    testSchedulerPpqJitterSeekAndRepeatedStableOnsets();
+    testLivePreviewOneShotOffReleasesBothReservedIdBits();
     testOneShotAudioPanAndOffEligibility();
     testSlideRulesAndResampling();
     testSelectedTransforms();

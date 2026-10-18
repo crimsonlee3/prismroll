@@ -12,7 +12,14 @@ constexpr double kEventEpsilon = 1.0e-10;
 constexpr float kPi = 3.14159265358979323846f;
 constexpr double kClickRampSeconds = 0.003;
 constexpr double kEditRampSeconds = 0.008;
-constexpr Id kLiveVoiceIdMask = Id { 1 } << 62;
+// The processor reserves either high bit for external MIDI/live audition IDs.
+// Pattern-note IDs never use these bits, so they remain reconcile-able by their
+// stable document IDs.
+constexpr Id kLiveVoiceIdMask = (Id { 1 } << 62) | (Id { 1 } << 63);
+// Hosts commonly round PPQ to a handful of decimal places. A few sample
+// periods absorbs that rounding while staying far below an audio block, so a
+// real seek still rebuilds deterministic state.
+constexpr double kTransportJitterSamples = 4.0;
 
 [[nodiscard]] bool finite(double value) noexcept { return std::isfinite(value); }
 [[nodiscard]] bool finite(float value) noexcept { return std::isfinite(value); }
@@ -47,6 +54,13 @@ constexpr Id kLiveVoiceIdMask = Id { 1 } << 62;
         result += modulus;
     // Avoid exposing a second representation of the loop boundary.
     return result >= modulus - kEventEpsilon ? 0.0 : result;
+}
+
+[[nodiscard]] double circularBeatDistance(double left, double right, double period) noexcept {
+    if (!(period > 0.0) || !finite(left) || !finite(right))
+        return std::numeric_limits<double>::infinity();
+    const double difference = std::abs(positiveModulo(left, period) - positiveModulo(right, period));
+    return std::min(difference, std::abs(period - difference));
 }
 
 [[nodiscard]] int eventOrder(EventKind kind) noexcept {
@@ -379,6 +393,7 @@ std::unique_ptr<PlaybackSnapshot> compile(const Document& document) {
 int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& context,
                        std::span<RenderEvent> output) noexcept {
     overflow = false;
+    discontinuity = false;
     const std::size_t capacity = std::min<std::size_t>(output.size(), maxBlockEvents);
     std::size_t count = 0;
     const auto emit = [&](RenderEvent event) -> bool {
@@ -420,25 +435,33 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
     const double safeRate = finite(context.sampleRate) && context.sampleRate > 0.0 ? context.sampleRate : 44100.0;
     const int frames = std::max(0, context.frames);
     const double blockBeats = static_cast<double>(frames) * safeBpm / (60.0 * safeRate);
+    const double transportTolerance = std::max(1.0e-9,
+        kTransportJitterSamples * safeBpm / (60.0 * safeRate));
 
     double startBeat = requestedBeat;
-    bool discontinuity = !wasPlaying || revision != snapshot.revision || !context.positionValid;
+    bool rebuild = !wasPlaying || revision != snapshot.revision;
     if (wasPlaying && context.positionValid && revision == snapshot.revision) {
-        if (std::abs(requestedBeat - expectedBeat) > 1.0e-7) {
-            // Some hosts report a pattern-relative beat that wraps to zero. In
-            // that case retain an unwrapped internal transport for loop timing.
-            if (std::abs(positiveModulo(requestedBeat, patternLength)
-                         - positiveModulo(expectedBeat, patternLength)) < 1.0e-7) {
-                startBeat = expectedBeat;
-            } else {
-                discontinuity = true;
-            }
+        const double directDistance = std::abs(requestedBeat - expectedBeat);
+        const double phaseDistance = circularBeatDistance(requestedBeat, expectedBeat, patternLength);
+        const bool patternRelativeWrap = requestedBeat < expectedBeat && phaseDistance <= transportTolerance;
+        if (directDistance <= transportTolerance || patternRelativeWrap) {
+            // Keep a rolling, unwrapped timebase rather than following host PPQ
+            // rounding (or a backwards pattern-relative loop value) into event
+            // jitter. A forward whole-pattern jump is instead a real seek.
+            startBeat = expectedBeat;
+        } else {
+            rebuild = true;
         }
     }
-    if (!context.positionValid)
+    if (!context.positionValid) {
+        // Missing position is not itself a seek. Continuing the rolling phase
+        // avoids an off/chase cycle on every callback from hosts that briefly
+        // omit PPQ during playback.
         startBeat = expectedBeat;
+    }
 
-    if (discontinuity && wasPlaying) {
+    discontinuity = rebuild;
+    if (rebuild && wasPlaying) {
         // Current-note offs make a document revision/seek safe for this engine;
         // a newly chased onset below rebuilds the audible state without callback
         // allocation. Removed historical note IDs cannot be represented by the
@@ -447,7 +470,7 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
         (void) emitAllOffs();
     }
 
-    if (discontinuity) {
+    if (rebuild) {
         const double phase = positiveModulo(startBeat, patternLength);
         const bool hasSolo = std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
                                         [](const Channel& c) { return c.solo && !c.muted; });
@@ -509,6 +532,7 @@ void Scheduler::reset() noexcept {
     expectedBeat = 0.0;
     wasPlaying = false;
     overflow = false;
+    discontinuity = false;
     revision = 0;
 }
 
@@ -623,6 +647,9 @@ void SampleEngine::reconcile(const PlaybackSnapshot& previous, const PlaybackSna
 void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snapshot,
                           double sampleRate, double bpm) noexcept {
     if (event.kind == EventKind::noteOff) {
+        const bool gatedOrUnknownChannel = event.channel < 0
+            || static_cast<std::size_t>(event.channel) >= snapshot.channels.size()
+            || snapshot.channels[static_cast<std::size_t>(event.channel)].sampleMode == SampleMode::gated;
         for (Voice& voice : voices) {
             if (!voice.active || voice.channel != event.channel || voice.noteId != event.noteId)
                 continue;
@@ -635,8 +662,11 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
             voice.targetModY = voice.modY;
             voice.pitchDelta = 0.0;
             voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
-            if (event.channel < 0 || static_cast<std::size_t>(event.channel) >= snapshot.channels.size()
-                || snapshot.channels[static_cast<std::size_t>(event.channel)].sampleMode == SampleMode::gated) {
+            // A sequenced one-shot's note end deliberately only removes it
+            // from slide eligibility, preserving its natural drum tail. Live
+            // keyboard/mouse preview is held-note behaviour even on that row,
+            // and must therefore receive a bounded release.
+            if (isLiveVoiceId(event.noteId) || gatedOrUnknownChannel) {
                 startRelease(voice, boundedRampFrames(sampleRate, kClickRampSeconds));
             }
         }
@@ -652,6 +682,20 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
         const SampleData* sample = channel.sample.get();
         if (sample->left.empty() && sample->right.empty())
             return;
+
+        // A chase/retrigger must not layer unbounded one-shot copies that share
+        // one stable ID. Keep the old instance only as a short click-free tail;
+        // the new onset below always owns the active identity going forward.
+        const int releaseFrames = boundedRampFrames(sampleRate, kClickRampSeconds);
+        for (Voice& voice : voices) {
+            // Pattern one-shot offs set releasing only to remove slide
+            // eligibility (releaseRemaining remains zero). Fade that natural
+            // tail once, but never restart the fade of an older duplicate on
+            // every subsequent seek/retrigger.
+            if (voice.active && voice.channel == event.channel && voice.noteId == event.noteId
+                && (!voice.releasing || voice.releaseRemaining == 0))
+                startRelease(voice, releaseFrames);
+        }
 
         Voice* destination = nullptr;
         for (Voice& voice : voices) {
@@ -786,9 +830,12 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                 const float rawLeft = left0 * (1.0f - fraction) + left1 * fraction;
                 const float rawRight = right0 * (1.0f - fraction) + right1 * fraction;
 
-                // modX is deliberately a modest one-pole brightness control;
-                // modY is retained/ramped and contributes a small level trim.
-                const float cutoff = 0.02f + 0.98f * clamp01(voice.modX);
+                // The document defaults (modX=0.5, modY=0) are transparent:
+                // loaded PCM must remain PCM rather than acquiring an implicit
+                // one-pole colour or level cut. Lower modX intentionally asks
+                // for low-pass modulation; values at/above the neutral midpoint
+                // bypass it. modY remains a small upward level modulation.
+                const float cutoff = clamp01(2.0f * voice.modX);
                 voice.filterLeft += (rawLeft - voice.filterLeft) * cutoff;
                 voice.filterRight += (rawRight - voice.filterRight) * cutoff;
                 if (!finite(voice.filterLeft)) voice.filterLeft = 0.0f;
@@ -798,7 +845,7 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                 const float channelPan = (voice.channel >= 0 && static_cast<std::size_t>(voice.channel) < snapshot.channels.size())
                     ? snapshot.channels[static_cast<std::size_t>(voice.channel)].pan : 0.0f;
                 const float gain = clamp01(voice.velocity + voice.velocityEdit) * clamp01(channelGain)
-                    * (0.75f + 0.25f * clamp01(voice.modY)) * clamp01(voice.envelope);
+                    * (1.0f + 0.25f * clamp01(voice.modY)) * clamp01(voice.envelope);
                 const float pan = clampPan(voice.pan + voice.panEdit + channelPan);
                 const float leftGain = std::sqrt(0.5f * (1.0f - pan)) * gain;
                 const float rightGain = std::sqrt(0.5f * (1.0f + pan)) * gain;
