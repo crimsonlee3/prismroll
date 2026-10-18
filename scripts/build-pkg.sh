@@ -1,0 +1,142 @@
+#!/bin/bash
+# Native macOS installer for already validated PrismRoll Audio Units.
+# Packaging approach references Surge's public installer and Apple's pkgbuild/productbuild.
+set -euo pipefail
+[[ $# -eq 2 ]] || { echo "Usage: build-pkg.sh <compiled-package-folder> <output-folder>" >&2; exit 2; }
+[[ "$(uname -s)" == Darwin ]] || { echo "Run this builder on macOS." >&2; exit 1; }
+SOURCE="$(cd "$1" && pwd -P)"
+mkdir -p "$2"
+OUTPUT="$(cd "$2" && pwd -P)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/prismroll-pkg.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+PAYLOAD="$WORK/payload"
+SCRIPTS="$WORK/scripts"
+RESOURCES="$WORK/resources"
+mkdir -p "$PAYLOAD" "$SCRIPTS" "$RESOURCES"
+for name in 'PrismRoll' 'PrismRoll MIDI FX'; do
+  component="$SOURCE/Components/$name.component"
+  test -d "$component"
+  /usr/bin/codesign --verify --deep --strict --verbose=2 "$component"
+  /usr/bin/lipo -verify_arch arm64 x86_64 "$component/Contents/MacOS/$name"
+  /usr/bin/ditto "$component" "$PAYLOAD/$name.component"
+done
+
+cat > "$SCRIPTS/preinstall" <<'PREINSTALL'
+#!/bin/bash
+set -euo pipefail
+# Installer runs this with elevated privileges; only touch these known system paths.
+TARGET="${3:-/}"
+[[ "$TARGET" == / ]] || { echo "PrismRoll must be installed on the current startup disk." >&2; exit 1; }
+if /usr/bin/pgrep -x 'Logic Pro' >/dev/null 2>&1; then
+  echo "Please quit Logic Pro, then run the PrismRoll installer again. No app was closed automatically." >&2
+  exit 1
+fi
+COMPONENTS='/Library/Audio/Plug-Ins/Components'
+BACKUPS='/Library/Audio/Plug-Ins/PrismRoll-Backups'
+for path in /Library /Library/Audio /Library/Audio/Plug-Ins "$COMPONENTS" "$BACKUPS"; do
+  [[ ! -L "$path" ]] || { echo "Refusing to install through a symbolic link: $path" >&2; exit 1; }
+done
+BACKUP=''
+for name in 'PrismRoll.component' 'PrismRoll MIDI FX.component'; do
+  old="$COMPONENTS/$name"
+  [[ ! -L "$old" ]] || { echo "Refusing to replace a symbolic-link component: $old" >&2; exit 1; }
+  if [[ -e "$old" ]]; then
+    [[ -d "$old" ]] || { echo "An unexpected file occupies $old" >&2; exit 1; }
+    if [[ -z "$BACKUP" ]]; then
+      /bin/mkdir -p "$BACKUPS"
+      /usr/sbin/chown root:wheel "$BACKUPS"
+      /bin/chmod 755 "$BACKUPS"
+      BACKUP="$(/usr/bin/mktemp -d "$BACKUPS/Before-$(/bin/date +%Y%m%d-%H%M%S).XXXXXX")"
+      /bin/chmod 700 "$BACKUP"
+    fi
+    /usr/bin/ditto "$old" "$BACKUP/$name"
+    echo "Previous component backed up: $BACKUP/$name"
+  fi
+done
+# Replacement is left to Apple's package engine. Do not delete original bundles here.
+PREINSTALL
+
+cat > "$SCRIPTS/postinstall" <<'POSTINSTALL'
+#!/bin/bash
+set -euo pipefail
+for name in 'PrismRoll.component' 'PrismRoll MIDI FX.component'; do
+  /usr/bin/codesign --verify --deep --strict --verbose=2 "/Library/Audio/Plug-Ins/Components/$name"
+done
+# No app quitting, cache deletion, registrar resets or security policy changes.
+exit 0
+POSTINSTALL
+chmod 755 "$SCRIPTS/preinstall" "$SCRIPTS/postinstall"
+
+/usr/bin/pkgbuild --analyze --root "$PAYLOAD" "$WORK/components.plist"
+python3 - "$WORK/components.plist" <<'PY'
+import plistlib,sys
+path=sys.argv[1]
+with open(path,'rb') as f: bundles=plistlib.load(f)
+assert len(bundles)==2, 'Expected exactly two AU bundles'
+for bundle in bundles:
+    bundle['BundleIsRelocatable']=False
+    bundle['BundleIsVersionChecked']=False
+    bundle['BundleHasStrictIdentifier']=True
+    bundle['BundleOverwriteAction']='upgrade'
+with open(path,'wb') as f: plistlib.dump(bundles,f)
+PY
+
+/usr/bin/pkgbuild --root "$PAYLOAD" --component-plist "$WORK/components.plist" \
+  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.0 \
+  --install-location /Library/Audio/Plug-Ins/Components --ownership recommended \
+  "$WORK/PrismRoll-AudioUnits.pkg"
+
+cat > "$RESOURCES/welcome.html" <<'HTML'
+<!doctype html><html><head><meta charset="utf-8"><style>body{font:14px -apple-system,sans-serif;padding:10px;color:#222}h1{font-size:24px}</style></head><body>
+<h1>PrismRoll 0.1.0</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
+<p>This installer includes <b>PrismRoll</b> (instrument) and <b>PrismRoll MIDI FX</b>. Both support Apple Silicon and Intel Macs.</p>
+<p><b>Quit Logic Pro before continuing.</b> macOS will request an administrator password or Touch ID to install the Audio Units for all users.</p>
+<p>This is a development build, not a completed FL Studio recreation. The plugin binaries passed Apple's AU validator on the Mac build server.</p>
+</body></html>
+HTML
+cat > "$RESOURCES/readme.html" <<'HTML'
+<!doctype html><html><head><meta charset="utf-8"><style>body{font:13px -apple-system,sans-serif;padding:10px;color:#222}h2{font-size:19px}</style></head><body>
+<h2>What this installer changes</h2>
+<p>Both Audio Units are installed in <b>/Library/Audio/Plug-Ins/Components</b>. Existing system-wide PrismRoll components are backed up before replacement in <b>/Library/Audio/Plug-Ins/PrismRoll-Backups</b>.</p>
+<p>This installer does not automatically quit Logic, delete plugin caches, change Gatekeeper, or disable any macOS security setting.</p>
+<h2>Development signing</h2><p>The Audio Unit binaries are ad-hoc signed. This package is not Developer ID-signed or notarized. macOS may display a security prompt or block installation. Use only the normal macOS approval interface if you choose to allow it.</p>
+<h2>Testing</h2><p>Use a new Logic test project first. Native sampler slide notes are implemented; FL feature parity, central receivers, keyboard recording and seamless mid-note editing are still in development. MIDI FX transmits ordinary notes, not native sampler slides.</p>
+</body></html>
+HTML
+cat > "$RESOURCES/conclusion.html" <<'HTML'
+<!doctype html><html><head><meta charset="utf-8"><style>body{font:14px -apple-system,sans-serif;padding:10px;color:#222}</style></head><body>
+<h1>Ready for Logic testing</h1><p>Open Logic Pro and create a Software Instrument track.</p>
+<p>Choose <b>AU Instruments → PrismRoll Project → PrismRoll</b> in the Instrument slot to try the sample and slide-note demo.</p>
+<p>To drive a Logic instrument, put <b>PrismRoll MIDI FX</b> in its MIDI FX slot.</p>
+<p>If the entries do not appear, open <b>Logic Pro → Settings → Plug-in Manager</b> and rescan PrismRoll Project. A restart may be needed for macOS to discover newly installed Audio Units.</p>
+</body></html>
+HTML
+
+cat > "$WORK/Distribution.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>PrismRoll 0.1.0 — Audio Units</title>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <readme file="readme.html" mime-type="text/html"/>
+  <conclusion file="conclusion.html" mime-type="text/html"/>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64" rootVolumeOnly="true"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>
+  <choices-outline><line choice="audio-units"/></choices-outline>
+  <choice id="audio-units" visible="false" enabled="false" selected="true" title="PrismRoll Audio Units">
+    <pkg-ref id="im.prismroll.audio-units.pkg"/>
+  </choice>
+  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.0" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
+</installer-gui-script>
+XML
+
+FINAL="$OUTPUT/PrismRoll-v0.1.0-macOS-Installer.pkg"
+/usr/bin/productbuild --distribution "$WORK/Distribution.xml" --resources "$RESOURCES" \
+  --package-path "$WORK" "$FINAL"
+/usr/sbin/installer -showChoicesXML -pkg "$FINAL" -target / > "$OUTPUT/installer-choices.xml"
+/usr/sbin/pkgutil --expand "$FINAL" "$WORK/expanded"
+test -f "$WORK/expanded/Distribution"
+test -f "$WORK/expanded/PrismRoll-AudioUnits.pkg/PackageInfo"
+/usr/bin/shasum -a 256 "$FINAL" > "$OUTPUT/installer-sha256.txt"
+echo "Native Installer package created: $FINAL"
+echo "Signing status: unsigned PKG; included plugin binaries retain verified ad-hoc signatures. Not notarized."

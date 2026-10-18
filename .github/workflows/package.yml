@@ -1,0 +1,83 @@
+name: macOS PKG installer
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/build-pkg.sh'
+      - '.github/workflows/package.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    name: Package and test native Installer
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the successful universal AU build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 39113441220 --repo "${{ github.repository }}" --name PrismRoll-macOS-development --dir compiled
+          grep -q 'AU VALIDATION SUCCEEDED' compiled/validation/PrismRoll-auval.txt
+          grep -q 'AU VALIDATION SUCCEEDED' compiled/validation/PrismRoll-MIDI-FX-auval.txt
+          ditto -x -k compiled/PrismRoll-v0.1.0-macOS-development.zip compiled/extracted
+      - name: Build the double-click PKG installer
+        run: bash scripts/build-pkg.sh compiled/extracted/PrismRoll-v0.1.0-macOS-development dist
+      - name: Install, verify upgrades and validate on disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/validation
+          src=compiled/extracted/PrismRoll-v0.1.0-macOS-development/Components
+          # Seed old copies on this disposable runner to exercise upgrade backups.
+          sudo mkdir -p /Library/Audio/Plug-Ins/Components
+          for name in 'PrismRoll' 'PrismRoll MIDI FX'; do
+            sudo ditto "$src/$name.component" "/Library/Audio/Plug-Ins/Components/$name.component"
+            echo 'Previous installation backup test' | sudo tee "/Library/Audio/Plug-Ins/Components/$name.component/Previous-Install-Test.txt" >/dev/null
+          done
+          sudo installer -pkg dist/PrismRoll-v0.1.0-macOS-Installer.pkg -target / 2>&1 | tee dist/validation/pkg-install.txt
+          for name in 'PrismRoll' 'PrismRoll MIDI FX'; do
+            dest="/Library/Audio/Plug-Ins/Components/$name.component"
+            test ! -f "$dest/Previous-Install-Test.txt"
+            codesign --verify --deep --strict --verbose=2 "$dest"
+            lipo -verify_arch arm64 x86_64 "$dest/Contents/MacOS/$name"
+            cmp "$src/$name.component/Contents/MacOS/$name" "$dest/Contents/MacOS/$name"
+            backup="$(sudo find /Library/Audio/Plug-Ins/PrismRoll-Backups -name Previous-Install-Test.txt -path "*/$name.component/*" -print -quit)"
+            test -n "$backup"
+            echo "Verified original backup and new install: $name" | tee -a dist/validation/pkg-install.txt
+          done
+          killall -9 AudioComponentRegistrar || true
+          found=false
+          for attempt in {1..12}; do
+            auval -a > dist/validation/registered-components.txt 2>&1
+            if grep -q Prrl dist/validation/registered-components.txt && grep -q Prmf dist/validation/registered-components.txt; then
+              found=true
+              break
+            fi
+            sleep 5
+          done
+          test "$found" = true
+          auval -v aumu Prrl Prsm 2>&1 | tee dist/validation/PrismRoll-auval.txt
+          auval -v aumi Prmf Prsm 2>&1 | tee dist/validation/PrismRoll-MIDI-FX-auval.txt
+      - name: Preserve compiled installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrismRoll-macOS-PKG
+          path: |
+            dist/*.pkg
+            dist/*.xml
+            dist/*.txt
+            dist/validation/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrismRoll-PKG-failure-logs
+          path: dist/
+          if-no-files-found: ignore
+          retention-days: 7
