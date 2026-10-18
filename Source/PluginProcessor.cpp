@@ -8,6 +8,7 @@ namespace prism {
 namespace {
 constexpr Id liveFlag = Id{1} << 63;
 constexpr Id previewFlag = Id{1} << 62;
+constexpr Id typingFlag = Id{1} << 61;
 Id liveId(int channel, int color, int pitch) { return liveFlag | static_cast<Id>((channel + 1) * 16 * 128 + color * 128 + pitch); }
 Id previewId(int channel, int pitch) { return previewFlag | static_cast<Id>((channel + 1) * 128 + pitch); }
 juce::var noteToVar(const Note& n) {
@@ -49,18 +50,39 @@ juce::MidiMessage midiEvent(const RenderEvent& event) {
 class InstrumentWindow final : public juce::DocumentWindow {
 public:
     explicit InstrumentWindow(std::shared_ptr<juce::AudioPluginInstance> instance)
-        : DocumentWindow(instance->getName(), juce::Colour(0xff303438), allButtons), owner(std::move(instance)) {
-        setUsingNativeTitleBar(true);
-        juce::AudioProcessorEditor* editor = owner->hasEditor() ? owner->createEditorIfNeeded() : nullptr;
-        if (!editor) editor = new juce::GenericAudioProcessorEditor(*owner);
-        setContentOwned(editor, true); setResizable(editor->isResizable(), false);
-        centreWithSize(getWidth(), getHeight()); setVisible(true);
+        : DocumentWindow(instance->getName(), juce::Colour(0xff303438), closeButton, false), owner(std::move(instance)) {
+        setUsingNativeTitleBar(false);
     }
-    ~InstrumentWindow() override { clearContentComponent(); }
-    void closeButtonPressed() override { setVisible(false); }
+    ~InstrumentWindow() override { destroyEditor(); }
+    void closeButtonPressed() override {
+        setVisible(false);
+        destroyEditor();
+    }
     juce::AudioPluginInstance* hostedInstance() const noexcept { return owner.get(); }
-    void reopen() { setMinimised(false); setVisible(true); toFront(true); }
+    bool reopen(juce::Component& parent) {
+        if (getParentComponent() != &parent) { destroyEditor(); parent.addChildComponent(this); }
+        if (!getContentComponent() && !recreateEditor()) return false;
+        auto available = parent.getLocalBounds().reduced(12).withTrimmedTop(28);
+        setBounds(available.withSizeKeepingCentre(std::min(available.getWidth(), preferredWidth), std::min(available.getHeight(), preferredHeight)));
+        setVisible(true); toFront(true); grabKeyboardFocus(); return true;
+    }
 private:
+    void destroyEditor() {
+        if (auto* viewport = dynamic_cast<juce::Viewport*>(getContentComponent()))
+            if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*>(viewport->getViewedComponent())) owner->editorBeingDeleted(editor);
+        clearContentComponent();
+    }
+    bool recreateEditor() {
+        if (!owner->hasEditor() || owner->getActiveEditor()) return false;
+        auto* editor = owner->createEditorIfNeeded();
+        if (!editor) return false;
+        preferredWidth = editor->getWidth() + 10; preferredHeight = editor->getHeight() + 35;
+        auto* viewport = new juce::Viewport();
+        viewport->setViewedComponent(editor, true); viewport->setScrollBarsShown(true, true);
+        setContentOwned(viewport, false); setResizable(true, true);
+        return true;
+    }
+    int preferredWidth = 430, preferredHeight = 340;
     std::shared_ptr<juce::AudioPluginInstance> owner;
 };
 }
@@ -133,6 +155,8 @@ void PrismProcessor::prepareToPlay(double sampleRate, int expectedFrames) {
     hostClockPrimed = false; previousHostPlaying = false;
     heldMidiKeys.fill({}); sustainDown.fill(false);
     hostScratch.setSize(16, preparedFrames); hostScratch.clear();
+    sourceMidi.ensureSize(262144);
+    recordingWasArmed = false; recordingElapsedBeats = 0.0; recordCountInRemaining.store(0.0);
     for (auto& midi : childMidi) midi.ensureSize(262144);
     for (auto& child : instruments) if (child) { child->setPlayHead(&childPlayhead); child->setRateAndBufferSizeDetails(sampleRate, expectedFrames); child->prepareToPlay(sampleRate, expectedFrames); }
     sampler.allNotesOff(); scheduler.reset(); recorder.reset(); localBeat = 0.0;
@@ -145,7 +169,14 @@ void PrismProcessor::releaseResources() {
 }
 void PrismProcessor::publishLocked() {
     normalize(document); document.revision = ++publicationRevision;
-    auto plan = std::make_unique<RenderPlan>(); plan->snapshot = compile(document); plan->instruments = instruments;
+    auto plan = std::make_unique<RenderPlan>();
+    if (recorder.isArmed() && !stagedRecordingNotes.empty()) {
+        auto playback = document;
+        for (auto& pattern : playback.patterns) for (auto& seq : pattern.sequences)
+            std::erase_if(seq.notes, [this](const auto& note) { return stagedRecordingNotes.contains(note.id); });
+        plan->snapshot = compile(playback);
+    } else plan->snapshot = compile(document);
+    plan->instruments = instruments;
     plan->patternId = document.activePattern;
     for (const auto& child : plan->instruments) if (child) plan->latency = std::max(plan->latency, std::clamp(child->getLatencySamples(), 0, 65536));
     for (int i = 0; i < maxChannels; ++i) plan->childDelays[static_cast<std::size_t>(i)].prepare(plan->latency - (plan->instruments[static_cast<std::size_t>(i)] ? std::clamp(plan->instruments[static_cast<std::size_t>(i)]->getLatencySamples(), 0, 65536) : 0));
@@ -169,14 +200,17 @@ void PrismProcessor::timerCallback() {
     RecordedNote completed;
     for (std::size_t i = 0; i < RecordingEngine::completedNoteCapacity && recorder.pop(completed); ++i) recorded.push_back(completed);
     if (!recorded.empty()) {
-        edit([&recorded](Document& d) {
+        edit([this, &recorded](Document& d) {
             for (const auto& capture : recorded) if (auto* seq = sequence(d, capture.channelId)) {
                 auto note = capture.note;
                 note.id = d.nextId++;
+                if (recorder.isArmed()) stagedRecordingNotes.insert(note.id);
                 seq->notes.push_back(note);
             }
         }, false);
-        setStatus("Recorded " + juce::String(static_cast<int>(recorded.size())) + " note(s) into the selected Rack channel - overdub.");
+        setStatus("Captured " + juce::String(static_cast<int>(recorded.size())) + " note(s). MIDI input: "
+            + (getMidiInputChannel() == 0 ? juce::String("All channels") : "channel " + juce::String(getMidiInputChannel()))
+            + (recorder.isArmed() ? ". New take notes replay after REC is turned off." : ". Take complete."));
     }
     const auto drops = recorder.droppedCount() + recordingInputDrops.load();
     if (drops != reportedRecordingDrops) {
@@ -199,16 +233,25 @@ void PrismProcessor::undo() { std::lock_guard lock(documentMutex); if (undoHisto
 void PrismProcessor::redo() { std::lock_guard lock(documentMutex); if (redoHistory.empty()) return; undoHistory.push_back(document); document = std::move(redoHistory.back()); redoHistory.pop_back(); publishLocked(); }
 void PrismProcessor::setActiveChannel(int index) noexcept { activeChannel.store(std::clamp(index, 0, maxChannels - 1)); }
 void PrismProcessor::setRecording(bool armed) noexcept {
-    if (armed && !recorder.isArmed()) beginTransaction();
+    if (armed == recorder.isArmed()) return;
+    if (armed) {
+        timerCallback(); // Drain the preceding take before its undo checkpoint.
+        beginTransaction();
+        std::lock_guard lock(documentMutex); stagedRecordingNotes.clear();
+    }
     recorder.setArmed(armed);
+    if (!armed) {
+        std::lock_guard lock(documentMutex); stagedRecordingNotes.clear(); publishLocked();
+        recordCountInRemaining.store(0.0);
+    }
 }
 bool PrismProcessor::isRecording() const noexcept { return recorder.isArmed(); }
 void PrismProcessor::setStatus(const juce::String& text) { std::lock_guard lock(documentMutex); status = text; }
 juce::String PrismProcessor::getStatus() const { std::lock_guard lock(documentMutex); return status; }
-void PrismProcessor::audition(int pitch, bool on, float velocity, int channel) {
+void PrismProcessor::audition(int pitch, bool on, float velocity, int channel, bool recordable) {
     if (channel < 0) channel = activeChannel.load();
     RenderEvent e; e.channel = channel; e.pitch = std::clamp(pitch, 0, 127); e.kind = on ? EventKind::noteOn : EventKind::noteOff;
-    e.noteId = previewId(channel, e.pitch); e.velocity = velocity;
+    e.noteId = previewId(channel, e.pitch) | (recordable ? typingFlag : Id{0}); e.velocity = velocity;
     if (!preview.push(e)) { panicRequested.store(true); setStatus("Audition queue was full; panic requested."); }
 }
 void PrismProcessor::panic() { panicRequested.store(true); }
@@ -314,6 +357,31 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     childPlayhead.position = position;
     if (useHost) childPlayhead.position->setPpqPosition(beat);
     if (!useHost) { juce::AudioPlayHead::PositionInfo fallback; fallback.setPpqPosition(beat); fallback.setBpm(bpm); fallback.setIsPlaying(playing); childPlayhead.position = fallback; }
+    // Immutable ingress: MIDI FX output appended below must never become input
+    // to a later chunk or to the recorder in this callback.
+    sourceMidi.clear();
+    int sourceBytes = 0;
+    const int inputChannel = midiInputChannel.load();
+    for (const auto metadata : midi) {
+        const auto message = metadata.getMessage();
+        if (inputChannel != 0 && message.getChannel() != 0 && message.getChannel() != inputChannel) continue;
+        if (metadata.samplePosition < 0 || metadata.samplePosition >= frames) continue;
+        sourceBytes += message.getRawDataSize() + 8;
+        if (sourceBytes > 262000) { recordingInputDrops.fetch_add(1); continue; }
+        sourceMidi.addEvent(message, metadata.samplePosition);
+    }
+#if PRISM_MIDI_FX
+    midi.clear();
+    if (inputMonitoring.load()) midi.addEvents(sourceMidi, 0, frames, 0);
+#endif
+    const bool armed = recorder.isArmed();
+    if (!armed) { recordingWasArmed = false; recordingElapsedBeats = 0.0; recordCountInRemaining.store(0.0); }
+    else if (playing && !recordingWasArmed) {
+        recordingWasArmed = true;
+        recordingElapsedBeats = 0.0;
+        const double nextBar = std::ceil((beat - 1.0e-8) / 4.0) * 4.0;
+        recordingCountInTarget = recordCountInBars.load() > 0 ? std::max(0.0, nextBar - beat) + recordCountInBars.load() * 4.0 : 0.0;
+    }
     const bool explicitPanic = panicRequested.exchange(false);
     const bool doPanic = rebuildPlayback || stopped || explicitPanic;
     int previewCount = 0; RenderEvent auditionEvent;
@@ -325,11 +393,15 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         for (auto& child : childMidi) child.clear();
         if (base == 0 && (doPanic || editOverflow)) sendAllNotesOffToChildren();
         HostContext context{beat + static_cast<double>(base) * bpm / (60.0 * currentSampleRate), bpm, currentSampleRate, count, playing, true};
+        const double framesPerBeat = 60.0 * currentSampleRate / bpm;
+        const double remaining = armed && recordingWasArmed ? std::max(0.0, recordingCountInTarget - recordingElapsedBeats) : recordCountInBars.load() * 4.0;
+        const int captureGate = armed && remaining > 0.0 ? static_cast<int>(std::min(static_cast<double>(count), std::ceil(remaining * framesPerBeat - 1.0e-8))) : 0;
         std::size_t recordCount = 0;
-        if (recorder.isArmed()) for (const auto metadata : midi) {
+        if (armed) for (const auto metadata : sourceMidi) {
             if (metadata.samplePosition < base || metadata.samplePosition >= base + count) continue;
+            if (metadata.samplePosition - base < captureGate) continue;
             const auto message = metadata.getMessage();
-            if (!message.isNoteOnOrOff() && !message.isControllerOfType(64)) continue;
+            if (!message.isNoteOnOrOff() && !message.isControllerOfType(64) && !message.isAllNotesOff() && !message.isAllSoundOff() && !message.isControllerOfType(121)) continue;
             if (recordCount == recordingInput.size()) { recordingInputDrops.fetch_add(1); continue; }
             auto& capture = recordingInput[recordCount++];
             capture.color = message.getChannel() - 1;
@@ -337,10 +409,29 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
             capture.pitch = message.isNoteOnOrOff() ? message.getNoteNumber() : 0;
             capture.velocity = message.isNoteOnOrOff() ? message.getFloatVelocity() : 0.0f;
             capture.kind = message.isNoteOn() ? RecordingMidiKind::noteOn : message.isNoteOff() ? RecordingMidiKind::noteOff
+                : message.isAllNotesOff() || message.isAllSoundOff() ? RecordingMidiKind::allNotesOff
+                : message.isControllerOfType(121) ? RecordingMidiKind::sustainOff
                 : message.getControllerValue() >= 64 ? RecordingMidiKind::sustainOn : RecordingMidiKind::sustainOff;
         }
-        recorder.process(context, rowCount > 0 ? snapshot.channels[static_cast<std::size_t>(selected)].id : 0,
+        if (armed && base == 0 && captureGate == 0) for (int i = 0; i < previewCount && recordCount < recordingInput.size(); ++i) {
+            const auto& event = previewEvents[static_cast<std::size_t>(i)];
+            if ((event.noteId & typingFlag) == 0 || (event.channel != selected && event.kind == EventKind::noteOn)) continue;
+            auto& capture = recordingInput[recordCount++];
+            capture = {event.kind == EventKind::noteOn ? RecordingMidiKind::noteOn : RecordingMidiKind::noteOff, event.pitch, event.velocity, 0, 0};
+        }
+        // Stable insertion into a fixed array: incoming MIDI is already sorted;
+        // only a few optional typing events can need moving to sample zero.
+        for (std::size_t i = 1; i < recordCount; ++i) {
+            const auto value = recordingInput[i]; auto j = i;
+            while (j > 0 && recordingInput[j - 1].sampleOffset > value.sampleOffset) { recordingInput[j] = recordingInput[j - 1]; --j; }
+            recordingInput[j] = value;
+        }
+        auto recordingContext = context;
+        if (captureGate == count) recordingContext.playing = false;
+        recorder.process(recordingContext, rowCount > 0 ? snapshot.channels[static_cast<std::size_t>(selected)].id : 0,
             snapshot.patternLength, std::span<const RecordingMidiEvent>(recordingInput.data(), recordCount));
+        if (armed && playing) recordingElapsedBeats += static_cast<double>(count) / framesPerBeat;
+        recordCountInRemaining.store(armed ? std::max(0.0, remaining - (playing ? static_cast<double>(count) / framesPerBeat : 0.0)) : 0.0);
         const int prefix = base == 0 && !editOverflow ? editOffCount : 0;
         for (int i = 0; i < prefix; ++i) events[static_cast<std::size_t>(i)] = editOffEvents[static_cast<std::size_t>(i)];
         int used = prefix + scheduler.process(snapshot, context, std::span<RenderEvent>(events.data() + prefix, events.size() - static_cast<std::size_t>(prefix)));
@@ -361,7 +452,7 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
             }
             held = {};
         };
-        for (const auto metadata : midi) {
+        if (inputMonitoring.load()) for (const auto metadata : sourceMidi) {
             if (metadata.samplePosition < base || metadata.samplePosition >= base + count) continue;
             const auto message = metadata.getMessage();
             const int offset = metadata.samplePosition - base;
@@ -389,7 +480,7 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
                 if (row >= 0 && row < rowCount) childMidi[static_cast<std::size_t>(row)].addEvent(message, offset);
                 continue;
             }
-            if (message.isControllerOfType(64) || message.isAllNotesOff() || message.isAllSoundOff()) {
+            if (message.isControllerOfType(64) || message.isControllerOfType(121) || message.isAllNotesOff() || message.isAllSoundOff()) {
                 const int color = std::clamp(message.getChannel() - 1, 0, 15);
                 std::array<bool, maxChannels> receivers{};
                 if (selected < rowCount) receivers[static_cast<std::size_t>(selected)] = true;
@@ -397,7 +488,8 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
                     auto& held = heldMidiKeys[static_cast<std::size_t>(color * 128 + pitch)];
                     const int row = rowForId(held.channelId);
                     if (row >= 0) receivers[static_cast<std::size_t>(row)] = true;
-                    if (!message.isControllerOfType(64) || (message.getControllerValue() < 64 && !held.keyDown)) releaseKey(held, color, pitch, offset);
+                    if (message.isAllNotesOff() || message.isAllSoundOff()
+                        || ((!message.isControllerOfType(64) || message.getControllerValue() < 64) && !held.keyDown)) releaseKey(held, color, pitch, offset);
                 }
                 sustainDown[static_cast<std::size_t>(color)] = message.isControllerOfType(64) && message.getControllerValue() >= 64;
                 for (int row = 0; row < rowCount; ++row) if (receivers[static_cast<std::size_t>(row)]) childMidi[static_cast<std::size_t>(row)].addEvent(message, offset);
@@ -524,10 +616,12 @@ void PrismProcessor::openInstrumentEditor(int channel) {
     std::shared_ptr<juce::AudioPluginInstance> owner;
     { std::lock_guard lock(documentMutex); if (channel >= 0 && channel < maxChannels) owner = instruments[static_cast<std::size_t>(channel)]; }
     if (!owner) { setStatus("No hosted instrument is loaded in this channel."); return; }
+    auto* parent = getActiveEditor();
+    if (!parent) { setStatus("Instrument is loaded. Open PrismRoll, then choose Show plugin window."); return; }
     for (const auto& window : instrumentWindows)
         if (auto* hosted = dynamic_cast<InstrumentWindow*>(window.get()); hosted && hosted->hostedInstance() == owner.get()) {
-            hosted->reopen();
-            setStatus("Opened " + owner->getName());
+            setStatus(hosted->reopen(*parent) ? "Opened plugin window inside PrismRoll: " + owner->getName()
+                : owner->getName() + " could not create its native editor. No generic editor was substituted.");
             return;
         }
     if (auto* active = owner->getActiveEditor()) {
@@ -536,9 +630,12 @@ void PrismProcessor::openInstrumentEditor(int channel) {
         setStatus("Opened existing " + owner->getName() + " editor.");
         return;
     }
-    instrumentWindows.push_back(std::make_unique<InstrumentWindow>(owner));
-    setStatus("Opened " + owner->getName());
+    auto window = std::make_unique<InstrumentWindow>(owner);
+    if (!window->reopen(*parent)) { setStatus(owner->getName() + " has no available native plugin editor."); return; }
+    instrumentWindows.push_back(std::move(window));
+    setStatus("Opened plugin window inside PrismRoll: " + owner->getName());
 }
+void PrismProcessor::closeInstrumentEditors() { instrumentWindows.clear(); }
 bool PrismProcessor::loadPluginDescription(int channel, const juce::PluginDescription& description) {
 #if PRISM_MIDI_FX
     juce::ignoreUnused(channel, description);
@@ -579,11 +676,12 @@ void PrismProcessor::getStateInformation(juce::MemoryBlock& destination) {
     auto* root = new juce::DynamicObject;
     root->setProperty("schema", 1); root->setProperty("session", juce::String(document.sessionId)); root->setProperty("nextId", static_cast<juce::int64>(document.nextId));
     root->setProperty("activePattern", static_cast<juce::int64>(document.activePattern)); root->setProperty("activeChannel", activeChannel.load()); root->setProperty("localBpm", localBpm.load()); root->setProperty("followHost", followHost.load());
+    root->setProperty("midiInputChannel", midiInputChannel.load()); root->setProperty("inputMonitoring", inputMonitoring.load()); root->setProperty("recordCountInBars", recordCountInBars.load());
     juce::Array<juce::var> channelArray;
     for (std::size_t index = 0; index < document.channels.size(); ++index) {
         auto& c = document.channels[index]; auto* o = new juce::DynamicObject;
         o->setProperty("id", static_cast<juce::int64>(c.id)); o->setProperty("name", juce::String(c.name)); o->setProperty("argb", static_cast<juce::int64>(c.argb));
-        o->setProperty("destination", static_cast<int>(c.destination)); o->setProperty("mute", c.muted); o->setProperty("solo", c.solo); o->setProperty("gain", c.gain); o->setProperty("pan", c.pan); o->setProperty("outputPair", c.outputPair); o->setProperty("sampleMode", static_cast<int>(c.sampleMode));
+        o->setProperty("destination", static_cast<int>(c.destination)); o->setProperty("mute", c.muted); o->setProperty("solo", c.solo); o->setProperty("gain", c.gain); o->setProperty("pan", c.pan); o->setProperty("outputPair", c.outputPair); o->setProperty("sampleMode", static_cast<int>(c.sampleMode)); o->setProperty("portamentoSeconds", c.portamentoSeconds);
         if (c.sample) { o->setProperty("samplePath", juce::String(c.sample->sourcePath)); o->setProperty("sample", encodeSample(*c.sample)); }
         o->setProperty("plugin", juce::String(c.pluginIdentifier));
         o->setProperty("pluginDescription", juce::String(c.pluginDescription));
@@ -609,7 +707,7 @@ void PrismProcessor::setStateInformation(const void* data, int size) {
     if (auto* channels = root["channels"].getArray()) for (const auto& value : *channels) {
         if (restored.channels.size() >= static_cast<std::size_t>(maxChannels)) break;
         Channel c; c.id = static_cast<Id>(static_cast<juce::int64>(value["id"])); c.name = value["name"].toString().toStdString(); c.argb = static_cast<std::uint32_t>(static_cast<juce::int64>(value["argb"]));
-        c.destination = static_cast<Destination>(std::clamp(static_cast<int>(value["destination"]), 0, 2)); c.muted = value["mute"]; c.solo = value["solo"]; c.gain = value["gain"]; c.pan = value["pan"]; c.outputPair = value["outputPair"]; c.sampleMode = static_cast<SampleMode>(std::clamp(static_cast<int>(value["sampleMode"]), 0, 1));
+        c.destination = static_cast<Destination>(std::clamp(static_cast<int>(value["destination"]), 0, 2)); c.muted = value["mute"]; c.solo = value["solo"]; c.gain = value["gain"]; c.pan = value["pan"]; c.outputPair = value["outputPair"]; c.sampleMode = static_cast<SampleMode>(std::clamp(static_cast<int>(value["sampleMode"]), 0, 1)); c.portamentoSeconds = value.hasProperty("portamentoSeconds") ? std::clamp(static_cast<double>(value["portamentoSeconds"]), 0.001, 2.0) : 0.1;
         c.sample = decodeSample(value["sample"].toString(), value["samplePath"].toString()); c.pluginIdentifier = value["plugin"].toString().toStdString();
         c.pluginDescription = value["pluginDescription"].toString().toStdString();
         juce::MemoryBlock state; state.fromBase64Encoding(value["pluginState"].toString()); const auto* begin = static_cast<const std::uint8_t*>(state.getData()); if (state.getSize()) c.pluginState.assign(begin, begin + state.getSize());
@@ -621,8 +719,12 @@ void PrismProcessor::setStateInformation(const void* data, int size) {
         restored.patterns.push_back(std::move(p)); if (restored.patterns.size() >= 128) break;
     }
     normalize(restored);
-    { std::lock_guard lock(documentMutex); document = std::move(restored); undoHistory.clear(); redoHistory.clear(); instruments.fill({}); publishLocked(); }
+    recorder.setArmed(false);
+    { std::lock_guard lock(documentMutex); document = std::move(restored); stagedRecordingNotes.clear(); undoHistory.clear(); redoHistory.clear(); instruments.fill({}); publishLocked(); }
     activeChannel.store(std::clamp(static_cast<int>(root["activeChannel"]), 0, std::max(0, static_cast<int>(document.channels.size()) - 1))); localBpm.store(std::clamp(static_cast<double>(root["localBpm"]), 20.0, 400.0)); followHost.store(static_cast<bool>(root["followHost"])); panicRequested.store(true);
+    midiInputChannel.store(root.hasProperty("midiInputChannel") ? std::clamp(static_cast<int>(root["midiInputChannel"]), 0, 16) : 1);
+    inputMonitoring.store(root.hasProperty("inputMonitoring") ? static_cast<bool>(root["inputMonitoring"]) : true);
+    recordCountInBars.store(root.hasProperty("recordCountInBars") ? std::clamp(static_cast<int>(root["recordCountInBars"]), 0, 2) : 0);
     std::weak_ptr<int> alive = lifetime;
     juce::MessageManager::callAsync([this, alive] { if (alive.expired()) return; const auto d = getDocument();
         for (int i = 0; i < static_cast<int>(d.channels.size()); ++i) { const auto& c = d.channels[static_cast<std::size_t>(i)];
@@ -636,12 +738,14 @@ void PrismProcessor::setStateInformation(const void* data, int size) {
     });
 }
 
-bool PrismProcessor::exportMidi(const juce::File& file, bool allChannels, int chosen, int repeats) {
+bool PrismProcessor::exportMidi(const juce::File& file, bool allChannels, int chosen, int repeats, bool includeTempo) {
     const auto d = getDocument(); const auto* pattern = activePattern(d); if (!pattern) return false;
     if (chosen < 0) chosen = activeChannel.load(); repeats = std::clamp(repeats, 1, 256);
     juce::MidiFile result; result.setTicksPerQuarterNote(9600); juce::MidiMessageSequence conductor;
-    auto tempo = juce::MidiMessage::tempoMetaEvent(static_cast<int>(60000000.0 / localBpm.load())); tempo.setTimeStamp(0); conductor.addEvent(tempo);
-    auto meter = juce::MidiMessage::timeSignatureMetaEvent(4, 4); meter.setTimeStamp(0); conductor.addEvent(meter); result.addTrack(conductor);
+    if (includeTempo) {
+        auto tempo = juce::MidiMessage::tempoMetaEvent(static_cast<int>(60000000.0 / actualBpm.load())); tempo.setTimeStamp(0); conductor.addEvent(tempo);
+        auto meter = juce::MidiMessage::timeSignatureMetaEvent(4, 4); meter.setTimeStamp(0); conductor.addEvent(meter); result.addTrack(conductor);
+    }
     bool lossy = false;
     for (int row = 0; row < static_cast<int>(d.channels.size()); ++row) {
         if (!allChannels && row != chosen) continue;
@@ -658,11 +762,29 @@ bool PrismProcessor::exportMidi(const juce::File& file, bool allChannels, int ch
     }
     juce::TemporaryFile temporary(file);
     std::unique_ptr<juce::FileOutputStream> out(temporary.getFile().createOutputStream());
-    if (!out || !result.writeTo(*out, 1)) { setStatus("MIDI export failed."); return false; }
+    if (!out || !result.writeTo(*out, result.getNumTracks() == 1 ? 0 : 1)) { setStatus("MIDI export failed."); return false; }
     out->flush();
     out.reset();
     if (!temporary.overwriteTargetFileWithTemporary()) { setStatus("Cannot replace MIDI export file."); return false; }
     setStatus(lossy ? "Exported MIDI: native slides/expression omitted; use audio stems to preserve sampler slides." : "Exported named MIDI tracks; instruments and presets are not included."); return true;
+}
+juce::File PrismProcessor::createMidiDragFile(int channel, bool allChannels) {
+    if (channel < 0) channel = activeChannel.load();
+    const auto d = getDocument(); const auto* pattern = activePattern(d);
+    if (!pattern || channel < 0 || channel >= static_cast<int>(d.channels.size())) return {};
+    bool hasNotes = false;
+    for (std::size_t row = 0; row < d.channels.size(); ++row) if (allChannels || static_cast<int>(row) == channel)
+        if (const auto* seq = sequence(d, d.channels[row].id)) for (const auto& note : seq->notes) if (!note.slide && !note.muted) hasNotes = true;
+    if (!hasNotes) { setStatus("No ordinary notes to drag. Native sampler slides require audio export."); return {}; }
+    const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("PrismRoll-MIDI-Drag");
+    if (!directory.createDirectory()) { setStatus("Cannot prepare MIDI drag cache."); return {}; }
+    for (const auto& old : directory.findChildFiles(juce::File::findFiles, false, "prismroll-*.mid"))
+        if (old.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::days(1)) old.deleteFile();
+    const auto file = directory.getChildFile("prismroll-" + juce::Uuid().toString() + ".mid");
+    if (!exportMidi(file, allChannels, channel, 1, false)) return {};
+    // Retain through asynchronous host imports; old cache files expire on a
+    // later drag, not immediately when the OS drag completion callback fires.
+    return file;
 }
 bool PrismProcessor::renderStems(const juce::File& directory, int repeats) {
     const auto original = getDocument(); const auto* p = activePattern(original); if (!p) return false;

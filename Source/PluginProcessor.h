@@ -6,6 +6,7 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <set>
 
 namespace prism {
 template<class T, std::size_t Capacity> class SpscQueue {
@@ -70,17 +71,29 @@ public:
     double getActualTempo() const noexcept { return actualBpm.load(); }
     void setRecording(bool armed) noexcept;
     bool isRecording() const noexcept;
+    void setMidiInputChannel(int channel) noexcept { if (midiInputChannel.exchange(std::clamp(channel, 0, 16)) != std::clamp(channel, 0, 16)) panicRequested.store(true); }
+    int getMidiInputChannel() const noexcept { return midiInputChannel.load(); }
+    void setInputMonitoring(bool enabled) noexcept { if (inputMonitoring.exchange(enabled) != enabled) panicRequested.store(true); }
+    bool isInputMonitoring() const noexcept { return inputMonitoring.load(); }
+    void setRecordCountInBars(int bars) noexcept { recordCountInBars.store(std::clamp(bars, 0, 2)); }
+    int getRecordCountInBars() const noexcept { return recordCountInBars.load(); }
+    double getRecordCountInRemainingBeats() const noexcept { return recordCountInRemaining.load(); }
     void setFollowHost(bool follow) noexcept { followHost.store(follow); }
     bool isFollowingHost() const noexcept { return followHost.load(); }
-    void audition(int pitch, bool on, float velocity = 0.8f, int channel = -1);
+    void audition(int pitch, bool on, float velocity = 0.8f, int channel = -1, bool recordable = false);
     void panic();
     bool loadSample(int channel, const juce::File&);
     bool loadPlugin(int channel, const juce::File&);
     std::vector<juce::PluginDescription> getInstalledAUInstruments() const;
     bool loadPluginDescription(int channel, const juce::PluginDescription&);
     void openInstrumentEditor(int channel);
+    void closeInstrumentEditors();
     juce::String getStatus() const;
-    bool exportMidi(const juce::File&, bool allChannels = true, int channel = -1, int repeats = 1);
+    bool exportMidi(const juce::File&, bool allChannels = true, int channel = -1, int repeats = 1, bool includeTempo = true);
+    juce::File createMidiDragFile(int channel = -1, bool allChannels = false);
+    bool importMidi(const juce::File&, int channel = -1);
+    bool saveScore(const juce::File&, int channel = -1);
+    bool loadScore(const juce::File&, int channel = -1);
     bool renderStems(const juce::File& directory, int repeats = 1);
     void addChannel();
     void loadDemo();
@@ -106,6 +119,7 @@ private:
     std::uint64_t publicationRevision = 1;
     std::vector<Document> undoHistory, redoHistory;
     std::array<std::shared_ptr<juce::AudioPluginInstance>, maxChannels> instruments;
+    std::set<Id> stagedRecordingNotes;
     SpscQueue<RenderPlan*, 8> incoming;
     SpscQueue<RenderPlan*, 16> retired;
     std::unique_ptr<RenderPlan> pending;
@@ -117,6 +131,12 @@ private:
     std::atomic<int> activeChannel{0};
     std::atomic<double> playheadBeat{0.0}, localBpm{120.0}, actualBpm{120.0};
     RecordingEngine recorder;
+    std::atomic<int> midiInputChannel{1}, recordCountInBars{0};
+    std::atomic<bool> inputMonitoring{true};
+    std::atomic<double> recordCountInRemaining{0.0};
+    bool recordingWasArmed = false;
+    double recordingElapsedBeats = 0.0;
+    double recordingCountInTarget = 0.0;
     std::array<RecordingMidiEvent, RecordingEngine::maxInputEventsPerBlock> recordingInput{};
     std::atomic<std::uint64_t> recordingInputDrops{0};
     std::uint64_t reportedRecordingDrops = 0;
@@ -129,6 +149,7 @@ private:
     std::array<bool, 16> sustainDown{};
     int preparedFrames = 8192;
     juce::AudioBuffer<float> hostScratch;
+    juce::MidiBuffer sourceMidi;
     std::array<juce::MidiBuffer, maxChannels> childMidi;
     std::array<RenderEvent, maxBlockEvents> events{};
     std::array<RenderEvent, maxBlockEvents> editOffEvents{};

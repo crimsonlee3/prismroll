@@ -68,8 +68,8 @@ jobs:
           BUILD_COMMIT: ${{ github.sha }}
         run: |
           bash scripts/package-macos.sh build dist
-          bash scripts/build-pkg.sh dist/PrismRoll-v0.1.2-macOS-development dist
-          sudo installer -pkg dist/PrismRoll-v0.1.2-macOS-Installer.pkg -target / | tee validation/pkg-install.txt
+          bash scripts/build-pkg.sh dist/PrismRoll-v0.1.3-macOS-development dist
+          sudo installer -pkg dist/PrismRoll-v0.1.3-macOS-Installer.pkg -target / | tee validation/pkg-install.txt
           mkdir -p dist/validation
           cp validation/*.txt dist/validation/
           cp build/Testing/Temporary/LastTest.log dist/validation/native-tests.txt

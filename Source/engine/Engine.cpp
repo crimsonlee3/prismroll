@@ -12,6 +12,8 @@ constexpr double kEventEpsilon = 1.0e-10;
 constexpr float kPi = 3.14159265358979323846f;
 constexpr double kClickRampSeconds = 0.003;
 constexpr double kEditRampSeconds = 0.008;
+constexpr double kMinPortamentoSeconds = 0.001;
+constexpr double kMaxPortamentoSeconds = 2.0;
 // The processor reserves either high bit for external MIDI/live audition IDs.
 // Pattern-note IDs never use these bits, so they remain reconcile-able by their
 // stable document IDs.
@@ -32,12 +34,24 @@ constexpr double kTransportJitterSamples = 4.0;
     return std::clamp(finite(value) ? value : 0.0f, -1.0f, 1.0f);
 }
 
+[[nodiscard]] double normalizedPortamentoSeconds(double value) noexcept {
+    return std::clamp(finite(value) ? value : 0.1, kMinPortamentoSeconds, kMaxPortamentoSeconds);
+}
+
 [[nodiscard]] int boundedRampFrames(double sampleRate, double seconds) noexcept {
     const double rate = finite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
     const double requested = std::ceil(rate * seconds);
     if (!finite(requested))
         return 256;
     return std::clamp(static_cast<int>(requested), 1, 256);
+}
+
+[[nodiscard]] std::int64_t portamentoFrames(double sampleRate, double seconds) noexcept {
+    const double rate = finite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
+    const double requested = std::ceil(rate * normalizedPortamentoSeconds(seconds));
+    if (!finite(requested) || requested >= static_cast<double>(std::numeric_limits<std::int64_t>::max()))
+        return std::numeric_limits<std::int64_t>::max();
+    return std::max<std::int64_t>(1, static_cast<std::int64_t>(requested));
 }
 
 [[nodiscard]] bool isLiveVoiceId(Id id) noexcept {
@@ -117,6 +131,7 @@ constexpr double kTransportJitterSamples = 4.0;
     result.modX = note.modX;
     result.modY = note.modY;
     result.slideBeats = note.length;
+    result.portamento = note.portamento;
     return result;
 }
 
@@ -286,6 +301,7 @@ void normalize(Document& document) {
         channel.gain = clamp01(channel.gain);
         channel.pan = clampPan(channel.pan);
         channel.outputPair = std::clamp(channel.outputPair, 0, outputPairs - 1);
+        channel.portamentoSeconds = normalizedPortamentoSeconds(channel.portamentoSeconds);
     }
 
     for (Pattern& pattern : document.patterns) {
@@ -316,6 +332,11 @@ std::unique_ptr<PlaybackSnapshot> compile(const Document& document) {
     auto snapshot = std::make_unique<PlaybackSnapshot>();
     snapshot->revision = document.revision;
     snapshot->channels = document.channels;
+
+    // compile() is also reached by callers before a document-level normalize.
+    // Preserve the authored model, but make the realtime plan deterministic.
+    for (Channel& channel : snapshot->channels)
+        channel.portamentoSeconds = normalizedPortamentoSeconds(channel.portamentoSeconds);
 
     const Pattern* pattern = activePattern(document);
     snapshot->patternLength = pattern == nullptr ? 16.0 : usablePatternLength(pattern->length);
@@ -539,6 +560,7 @@ void Scheduler::reset() noexcept {
 void SampleEngine::allNotesOff() noexcept {
     for (Voice& voice : voices)
         voice = {};
+    audioState = {};
 }
 
 int SampleEngine::activeVoiceCount() const noexcept {
@@ -572,6 +594,27 @@ void SampleEngine::reconcile(const PlaybackSnapshot& previous, const PlaybackSna
                                      [](const Channel& channel) { return channel.solo && !channel.muted; });
     const int releaseFrames = boundedRampFrames(sampleRate, kClickRampSeconds);
     const int editFrames = boundedRampFrames(sampleRate, kEditRampSeconds);
+
+    // A cached prior pitch is meaningful only while this physical rack row
+    // still identifies the same sample source.  Keep it across a compatible UI
+    // edit (including an in-flight glide), but never carry it into a different
+    // channel/sample after a row change.
+    for (int row = 0; row < maxChannels; ++row) {
+        const Channel* oldChannel = static_cast<std::size_t>(row) < previous.channels.size()
+            ? &previous.channels[static_cast<std::size_t>(row)] : nullptr;
+        const Channel* newChannel = static_cast<std::size_t>(row) < next.channels.size()
+            ? &next.channels[static_cast<std::size_t>(row)] : nullptr;
+        if (oldChannel == nullptr || newChannel == nullptr
+            || oldChannel->id != newChannel->id
+            || oldChannel->destination != newChannel->destination
+            || normalizedPortamentoSeconds(oldChannel->portamentoSeconds)
+                != normalizedPortamentoSeconds(newChannel->portamentoSeconds)
+            || oldChannel->sample.get() != newChannel->sample.get()
+            || (oldChannel->sample && newChannel->sample
+                && (oldChannel->sample->sourcePath != newChannel->sample->sourcePath
+                    || oldChannel->sample->rootKey != newChannel->sample->rootKey)))
+            audioState.lastPitch[static_cast<std::size_t>(row)] = {};
+    }
 
     for (Voice& voice : voices) {
         if (!voice.active)
@@ -669,6 +712,14 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
             if (isLiveVoiceId(event.noteId) || gatedOrUnknownChannel) {
                 startRelease(voice, boundedRampFrames(sampleRate, kClickRampSeconds));
             }
+            if (voice.channel >= 0 && voice.channel < maxChannels
+                && voice.color >= 0 && voice.color < maxChannels && finite(voice.pitch)) {
+                LastPitch& cached = audioState.lastPitch[static_cast<std::size_t>(voice.channel)]
+                                                           [static_cast<std::size_t>(voice.color)];
+                if (cached.valid && cached.channelId == voice.channelId && cached.sample == voice.sample
+                    && cached.noteId == voice.noteId)
+                    cached.pitch = voice.pitch;
+            }
         }
         return;
     }
@@ -717,6 +768,35 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
         if (destination == nullptr)
             destination = &voices.front();
 
+        // Portamento is not a silent FL slide-controller event.  A flagged
+        // note still starts its own sample/envelope voice; only that new
+        // voice's resampling pitch moves from the prior row/colour reference.
+        const double targetPitch = static_cast<double>(event.pitch) + event.finePitch;
+        const bool cacheableGroup = event.channel >= 0 && event.channel < maxChannels
+            && event.color >= 0 && event.color < maxChannels;
+        LastPitch* previousPitch = nullptr;
+        if (cacheableGroup) {
+            LastPitch& cached = audioState.lastPitch[static_cast<std::size_t>(event.channel)]
+                                                       [static_cast<std::size_t>(event.color)];
+            if (cached.valid && cached.channelId == channel.id && cached.sample == sample
+                && finite(cached.pitch))
+                previousPitch = &cached;
+        }
+        double startPitch = targetPitch;
+        if (previousPitch != nullptr && event.portamento) {
+            // A prior FL slide or portamento may still be moving.  Its live
+            // voice supplies the actual current reference; cache.pitch is the
+            // retained endpoint after that voice has ended.
+            startPitch = previousPitch->pitch;
+            for (const Voice& candidate : voices) {
+                if (candidate.active && candidate.channel == event.channel && candidate.color == event.color
+                    && candidate.noteId == previousPitch->noteId && finite(candidate.pitch)) {
+                    startPitch = candidate.pitch;
+                    break;
+                }
+            }
+        }
+
         Voice voice;
         voice.active = true;
         voice.channel = event.channel;
@@ -725,8 +805,8 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
         voice.channelId = channel.id;
         voice.sample = sample;
         voice.position = 0.0;
-        voice.pitch = static_cast<double>(event.pitch) + event.finePitch;
-        voice.targetPitch = voice.pitch;
+        voice.pitch = startPitch;
+        voice.targetPitch = targetPitch;
         voice.velocity = clamp01(event.velocity);
         voice.targetVelocity = voice.velocity;
         voice.sourceVelocity = voice.velocity;
@@ -740,7 +820,29 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
         voice.attackRemaining = boundedRampFrames(sampleRate, kClickRampSeconds);
         voice.envelope = 0.0f;
         voice.envelopeDelta = 1.0f / static_cast<float>(voice.attackRemaining);
+        if (previousPitch != nullptr && event.portamento) {
+            voice.slideRemaining = portamentoFrames(sampleRate, channel.portamentoSeconds);
+            voice.pitchDelta = (voice.targetPitch - voice.pitch) / static_cast<double>(voice.slideRemaining);
+            // The shared ramp metadata intentionally leaves every non-pitch
+            // property neutral: portamento does not borrow FL slide controls.
+            voice.velocityDelta = voice.panDelta = voice.modXDelta = voice.modYDelta = 0.0f;
+        }
         *destination = voice;
+        if (cacheableGroup) {
+            LastPitch& cached = audioState.lastPitch[static_cast<std::size_t>(event.channel)]
+                                                       [static_cast<std::size_t>(event.color)];
+            cached.valid = true;
+            cached.channelId = channel.id;
+            cached.noteId = event.noteId;
+            cached.sample = sample;
+            // The target is the musical pitch of the most recently played
+            // note, even while its individual voice is still gliding there.
+            // Same-offset portamento chord events are intentionally processed
+            // in event order, so later notes in that group see the prior
+            // event's target. This is a bounded FL-like starting point, not a
+            // global mono/legato or per-chord voice-matching rule.
+            cached.pitch = targetPitch;
+        }
         return;
     }
 
@@ -802,6 +904,16 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
     if (frames <= 0)
         return;
     const double safeRate = finite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
+    const auto retainCompletedPitch = [this](const Voice& voice) noexcept {
+        if (voice.channel < 0 || voice.channel >= maxChannels
+            || voice.color < 0 || voice.color >= maxChannels || !finite(voice.pitch))
+            return;
+        LastPitch& cached = audioState.lastPitch[static_cast<std::size_t>(voice.channel)]
+                                                   [static_cast<std::size_t>(voice.color)];
+        if (cached.valid && cached.channelId == voice.channelId && cached.sample == voice.sample
+            && cached.noteId == voice.noteId)
+            cached.pitch = voice.pitch;
+    };
 
     const auto renderRange = [&](int begin, int end) {
         for (int frame = begin; frame < end; ++frame) {
@@ -812,6 +924,7 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                 const std::size_t length = std::max(sample.left.size(), sample.right.size());
                 if (length == 0 || !finite(voice.position)
                     || voice.position >= static_cast<double>(length) || voice.position < 0.0) {
+                    retainCompletedPitch(voice);
                     voice.active = false;
                     continue;
                 }
@@ -869,6 +982,7 @@ void SampleEngine::render(float* const* outputs, int numOutputChannels, int fram
                 if (voice.releaseRemaining > 0) {
                     voice.envelope = std::max(0.0f, voice.envelope + voice.envelopeDelta);
                     if (--voice.releaseRemaining == 0) {
+                        retainCompletedPitch(voice);
                         voice = {};
                         continue;
                     }

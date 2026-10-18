@@ -12,6 +12,38 @@
 
 using namespace prism;
 
+namespace prism {
+class TestEngineAccess {
+public:
+    static double pitchFor(const SampleEngine& engine, Id noteId) {
+        for (const auto& voice : engine.voices) {
+            if (voice.active && voice.noteId == noteId)
+                return voice.pitch;
+        }
+        assert(false && "expected active voice");
+        return 0.0;
+    }
+
+    static double targetPitchFor(const SampleEngine& engine, Id noteId) {
+        for (const auto& voice : engine.voices) {
+            if (voice.active && voice.noteId == noteId)
+                return voice.targetPitch;
+        }
+        assert(false && "expected active voice");
+        return 0.0;
+    }
+
+    static std::int64_t rampFramesFor(const SampleEngine& engine, Id noteId) {
+        for (const auto& voice : engine.voices) {
+            if (voice.active && voice.noteId == noteId)
+                return voice.slideRemaining;
+        }
+        assert(false && "expected active voice");
+        return 0;
+    }
+};
+} // namespace prism
+
 namespace {
 constexpr double eps = 1.0e-5;
 
@@ -665,6 +697,145 @@ void testSlideRulesAndResampling() {
     assert(ramp.activeVoiceCount() == 1);
 }
 
+void testPortamentoNewVoicePitchRamps() {
+    // Adding the flag last preserves old aggregate RenderEvent initialization,
+    // including its sourceOrder field.
+    const RenderEvent legacy { EventKind::slide, 7, 3, 65, 2, 99, 0.75f, -0.25f,
+                               0.1f, 0.6f, 0.2f, 1.5, 42 };
+    assert(legacy.sourceOrder == 42 && !legacy.portamento);
+
+    Document bounds = makeDocument();
+    bounds.channels[0].portamentoSeconds = -4.0;
+    normalize(bounds);
+    assert(std::abs(bounds.channels[0].portamentoSeconds - 0.001) < eps);
+    bounds.channels[0].portamentoSeconds = 8.0;
+    normalize(bounds);
+    assert(std::abs(bounds.channels[0].portamentoSeconds - 2.0) < eps);
+    bounds.channels[0].portamentoSeconds = 8.0; // compile also protects unnormalised callers.
+    auto boundedPlan = compile(bounds);
+    assert(std::abs(boundedPlan->channels[0].portamentoSeconds - 2.0) < eps);
+
+    Document document = makeDocument();
+    document.channels[0].portamentoSeconds = 0.05; // five frames at the test rate.
+    Note flagged { 101, 1.0, 1.0, 72, 1, 1.0f };
+    flagged.portamento = true;
+    notes(document).notes.push_back(flagged);
+    auto snapshot = compile(document);
+    assert(snapshot->events.size() == 2);
+    assert(snapshot->events[0].event.portamento);
+    assert(snapshot->events[0].event.sourceOrder == 0);
+    assert(snapshot->events[1].event.portamento); // eventFor also serves the matching off/chase path.
+
+    SampleEngine engine;
+    std::vector<float> left(1), right(1);
+    RenderEvent first = noteEvent(EventKind::noteOn, 100, 60, 1);
+    first.finePitch = 0.25f;
+    std::array<RenderEvent, 1> firstEvents { first };
+    render(engine, left, right, firstEvents, *snapshot);
+    assert(std::abs(TestEngineAccess::pitchFor(engine, 100) - 60.25) < eps);
+
+    RenderEvent porta = noteEvent(EventKind::noteOn, 101, 72, 1);
+    porta.portamento = true;
+    std::array<RenderEvent, 1> portaEvents { porta };
+    render(engine, left, right, portaEvents, *snapshot);
+    // The original voice remains independently audible; this is intentionally
+    // not a global mono/legato allocator.
+    assert(engine.activeVoiceCount() == 2);
+    assert(std::abs(TestEngineAccess::targetPitchFor(engine, 101) - 72.0) < eps);
+    assert(std::abs(TestEngineAccess::pitchFor(engine, 101) - (60.25 + (72.0 - 60.25) / 5.0)) < eps);
+    assert(TestEngineAccess::rampFramesFor(engine, 101) == 4);
+
+    // Compatible live edits preserve an in-flight portamento rather than
+    // restarting it, just like an existing FL-style slide.
+    Document edited = document;
+    ++edited.revision;
+    edited.channels[0].name = "Compatible glide edit";
+    auto revised = compile(edited);
+    const double beforeEditPitch = TestEngineAccess::pitchFor(engine, 101);
+    const std::int64_t beforeEditFrames = TestEngineAccess::rampFramesFor(engine, 101);
+    engine.reconcile(*snapshot, *revised, 100.0);
+    assert(std::abs(TestEngineAccess::pitchFor(engine, 101) - beforeEditPitch) < eps);
+    assert(TestEngineAccess::rampFramesFor(engine, 101) == beforeEditFrames);
+
+    std::vector<float> tail(4), tailRight(4);
+    render(engine, tail, tailRight, {}, *revised);
+    assert(std::abs(TestEngineAccess::pitchFor(engine, 101) - 72.0) < eps);
+    assert(TestEngineAccess::rampFramesFor(engine, 101) == 0);
+
+    // A live FL slide changes the current source voice pitch. The following
+    // portamento uses that actual pitch, not the stale note-on target cache.
+    SampleEngine movingReference;
+    RenderEvent moving = noteEvent(EventKind::noteOn, 110, 60, 2);
+    RenderEvent nativeSlide = noteEvent(EventKind::slide, 111, 72, 2);
+    nativeSlide.slideBeats = 1.0; // 100 frames at the test tempo/rate.
+    std::array<RenderEvent, 2> movingEvents { moving, nativeSlide };
+    std::vector<float> movingOut(10), movingRight(10);
+    render(movingReference, movingOut, movingRight, movingEvents, *snapshot);
+    const double activeReference = TestEngineAccess::pitchFor(movingReference, 110);
+    RenderEvent fromMoving = noteEvent(EventKind::noteOn, 112, 84, 2);
+    fromMoving.portamento = true;
+    std::array<RenderEvent, 1> fromMovingEvents { fromMoving };
+    std::vector<float> oneFrame(1), oneFrameRight(1);
+    render(movingReference, oneFrame, oneFrameRight, fromMovingEvents, *snapshot);
+    assert(std::abs(TestEngineAccess::pitchFor(movingReference, 112)
+                    - (activeReference + (84.0 - activeReference) / 5.0)) < eps);
+
+    // Native FL slides remain the higher-priority controller event when both
+    // occur at an onset: it updates the new independent voice and the older
+    // matching voice rather than leaving the portamento ramp in place.
+    SampleEngine nativeOverrides;
+    RenderEvent nativeBase = noteEvent(EventKind::noteOn, 115, 60, 7);
+    std::array<RenderEvent, 1> nativeBaseEvents { nativeBase };
+    render(nativeOverrides, oneFrame, oneFrameRight, nativeBaseEvents, *snapshot);
+    RenderEvent overriddenPorta = noteEvent(EventKind::noteOn, 116, 72, 7);
+    overriddenPorta.portamento = true;
+    RenderEvent overrideSlide = noteEvent(EventKind::slide, 117, 84, 7);
+    overrideSlide.slideBeats = 0.02; // two frames: replaces the five-frame glide.
+    std::array<RenderEvent, 2> overrideEvents { overriddenPorta, overrideSlide };
+    render(nativeOverrides, oneFrame, oneFrameRight, overrideEvents, *snapshot);
+    assert(std::abs(TestEngineAccess::targetPitchFor(nativeOverrides, 116) - 84.0) < eps);
+    assert(TestEngineAccess::rampFramesFor(nativeOverrides, 116) == 1);
+
+    // No prior pitch is shared across colour groups, channel rows, or an
+    // explicit panic. Those notes start at their own target pitch.
+    SampleEngine colorIsolated;
+    RenderEvent colorSource = noteEvent(EventKind::noteOn, 120, 60, 3);
+    std::array<RenderEvent, 1> colorSourceEvents { colorSource };
+    render(colorIsolated, oneFrame, oneFrameRight, colorSourceEvents, *snapshot);
+    RenderEvent otherColor = noteEvent(EventKind::noteOn, 121, 72, 4);
+    otherColor.portamento = true;
+    std::array<RenderEvent, 1> otherColorEvents { otherColor };
+    render(colorIsolated, oneFrame, oneFrameRight, otherColorEvents, *snapshot);
+    assert(std::abs(TestEngineAccess::pitchFor(colorIsolated, 121) - 72.0) < eps);
+    assert(TestEngineAccess::rampFramesFor(colorIsolated, 121) == 0);
+    colorIsolated.allNotesOff();
+    RenderEvent afterPanic = noteEvent(EventKind::noteOn, 122, 67, 3);
+    afterPanic.portamento = true;
+    std::array<RenderEvent, 1> afterPanicEvents { afterPanic };
+    render(colorIsolated, oneFrame, oneFrameRight, afterPanicEvents, *snapshot);
+    assert(std::abs(TestEngineAccess::pitchFor(colorIsolated, 122) - 67.0) < eps);
+    assert(TestEngineAccess::rampFramesFor(colorIsolated, 122) == 0);
+
+    Document dual = makeDocument();
+    dual.channels[0].portamentoSeconds = 0.05;
+    Channel second = dual.channels[0];
+    second.id = 11;
+    dual.channels.push_back(second);
+    dual.patterns.front().sequences.push_back(Sequence { second.id, {} });
+    auto dualSnapshot = compile(dual);
+    SampleEngine channelIsolated;
+    RenderEvent rowZero = noteEvent(EventKind::noteOn, 130, 60, 5);
+    std::array<RenderEvent, 1> rowZeroEvents { rowZero };
+    render(channelIsolated, oneFrame, oneFrameRight, rowZeroEvents, *dualSnapshot);
+    RenderEvent rowOne = noteEvent(EventKind::noteOn, 131, 72, 5);
+    rowOne.channel = 1;
+    rowOne.portamento = true;
+    std::array<RenderEvent, 1> rowOneEvents { rowOne };
+    render(channelIsolated, oneFrame, oneFrameRight, rowOneEvents, *dualSnapshot);
+    assert(std::abs(TestEngineAccess::pitchFor(channelIsolated, 131) - 72.0) < eps);
+    assert(TestEngineAccess::rampFramesFor(channelIsolated, 131) == 0);
+}
+
 void testSelectedTransforms() {
     std::vector<Note> source {
         Note { 1, 0.13, 1.0, 60, 0, 0.5f },
@@ -745,6 +916,7 @@ int main() {
     testLivePreviewOneShotOffReleasesBothReservedIdBits();
     testOneShotAudioPanAndOffEligibility();
     testSlideRulesAndResampling();
+    testPortamentoNewVoicePitchRamps();
     testSelectedTransforms();
     testBoundaryOffAndDisabledOutput();
     std::cout << "EngineTests: all assertions passed\n";

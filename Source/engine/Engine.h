@@ -40,6 +40,9 @@ struct Channel {
     float gain = 0.8f, pan = 0.0f;
     int outputPair = 0;
     SampleMode sampleMode = SampleMode::oneShot;
+    // FL-style portamento is a new-note pitch transition.  It is independent
+    // from a note's timeline length and is deliberately bounded on load.
+    double portamentoSeconds = 0.1;
     std::shared_ptr<const SampleData> sample;
     std::string pluginIdentifier;
     std::vector<std::uint8_t> pluginState;
@@ -73,6 +76,9 @@ struct RenderEvent {
     float velocity = 0.8f, pan = 0.0f, finePitch = 0.0f, modX = 0.5f, modY = 0.0f;
     double slideBeats = 0.0;
     std::uint32_t sourceOrder = 0;
+    // Kept last so existing aggregate initialization, including sourceOrder,
+    // remains source-compatible.
+    bool portamento = false;
 };
 struct CompiledEvent { double beat = 0.0; RenderEvent event; };
 struct PlaybackSnapshot {
@@ -119,6 +125,18 @@ public:
     void allNotesOff() noexcept;
     int activeVoiceCount() const noexcept;
 private:
+    struct LastPitch {
+        bool valid = false;
+        Id channelId = 0;
+        Id noteId = 0;
+        const SampleData* sample = nullptr;
+        double pitch = 60.0;
+    };
+    // This remains allocation-free in render/handle.  Portamento uses a rack
+    // row and colour group, rather than a global last-note or mono allocator.
+    struct AudioThreadState {
+        std::array<std::array<LastPitch, maxChannels>, maxChannels> lastPitch {};
+    };
     struct Voice {
         bool active = false, releasing = false;
         int channel = 0, color = 0;
@@ -140,8 +158,10 @@ private:
         float envelope = 1.0f, envelopeDelta = 0.0f;
     };
     std::array<Voice, maxVoices> voices{};
+    AudioThreadState audioState {};
     void handle(const RenderEvent&, const PlaybackSnapshot&, double sampleRate, double bpm) noexcept;
     static void startRelease(Voice&, int frames) noexcept;
+    friend class TestEngineAccess;
 };
 
 void quickChop(std::vector<Note>&, std::span<const Id> selection, double grid, Id& nextId);

@@ -16,7 +16,9 @@ enum class RecordingMidiKind : std::uint8_t {
     noteOn,
     noteOff,
     sustainOn,
-    sustainOff
+    sustainOff,
+    // Processor translates filtered CC120/CC123 to this color-scoped event.
+    allNotesOff
 };
 
 struct RecordingMidiEvent {
@@ -68,7 +70,10 @@ public:
         Capture a block for the currently selected rack channel.  channelId is
         captured on note-on, rather than note-off, so a later rack selection
         change cannot move a held note to another row.  patternLength is in
-        beats and completed notes are split at pattern boundaries.
+        beats and completed notes are split at pattern boundaries. Adjacent,
+        otherwise identical note-on or note-off events at the same sample
+        offset in this one input span are treated as duplicate delivery; other
+        re-attacks are retained exactly as supplied.
     */
     void process(const HostContext& context, Id channelId, double patternLength,
                  std::span<const RecordingMidiEvent> events) noexcept;

@@ -135,19 +135,24 @@ static void testHostedChordAndEditors() {
     juce::AudioBuffer<float> b(2, 64); juce::MidiBuffer midi; p->processBlock(b, midi); p->setLocalPlaying(true); p->processBlock(b, midi);
     for (int pitch : { 57, 64, 69 }) check(child->held[0][static_cast<std::size_t>(pitch)], "Hosted instrument did not receive every chord note");
     check(child->totalOnsets == 3, "Chord onsets were duplicated");
+    std::unique_ptr<juce::AudioProcessorEditor> mainEditor(p->createEditorIfNeeded());
     p->openInstrumentEditor(0); check(child->getActiveEditor() != nullptr, "Instrument editor not created");
     check(prism::ProcessorTestAccess::windows(*p) == 1, "Wrong initial editor window count");
-    auto* window = prism::ProcessorTestAccess::window(*p, 0); window->closeButtonPressed(); check(!window->isVisible(), "Instrument editor did not close");
+    auto* window = prism::ProcessorTestAccess::window(*p, 0);
+    check(!window->isOnDesktop() && window->getParentComponent() == mainEditor.get(), "Hosted editor escaped the Logic-owned PrismRoll view");
+    window->closeButtonPressed(); check(!window->isVisible() && child->getActiveEditor() == nullptr, "Instrument editor did not close and release its native view");
     p->openInstrumentEditor(0); check(window->isVisible(), "Closed instrument editor did not reopen");
-    p->openInstrumentEditor(0); check(child->editorsCreated == 1 && prism::ProcessorTestAccess::windows(*p) == 1, "Reopen created a duplicate active editor");
+    p->openInstrumentEditor(0); check(child->editorsCreated == 2 && prism::ProcessorTestAccess::windows(*p) == 1, "Reopen failed to recreate the native editor or created a duplicate window");
     p->setLocalPlaying(false); p->processBlock(b, midi);
     for (int pitch : { 57, 64, 69 }) check(!child->held[0][static_cast<std::size_t>(pitch)], "Hosted chord hung after transport stop");
     p->releaseResources();
+    p->editorBeingDeleted(mainEditor.get()); mainEditor.reset();
 }
 static void testKeyboardRowRelease() {
     auto p = std::make_unique<prism::PrismProcessor>(); p->addChannel();
     auto first = std::make_shared<ProbeInstrument>(), second = std::make_shared<ProbeInstrument>();
     prism::ProcessorTestAccess::install(*p, 0, first); prism::ProcessorTestAccess::install(*p, 1, second);
+    p->setMidiInputChannel(0);
     p->setFollowHost(false); p->prepareToPlay(48000, 64);
     juce::AudioBuffer<float> b(2, 64); juce::MidiBuffer midi; p->processBlock(b, midi);
     p->setActiveChannel(0); midi.addEvent(juce::MidiMessage::noteOn(2, 69, 0.8f), 0); p->processBlock(b, midi);

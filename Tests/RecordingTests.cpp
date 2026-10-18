@@ -106,6 +106,55 @@ void testHostLoopSplitsAtPatternBoundary() {
     assert(same(notes[1].note.length, 0.5));
 }
 
+void testHeldNoteSurvivesMultipleLoopRelativeWraps() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+    const std::array on{midi(RecordingMidiKind::noteOn, 103, 0.9f, 6, 0)};
+    process(recorder, 3.5, 50, true, 31, on, 4.0); // Ends at the loop edge.
+
+    // The host reports PPQ relative to the pattern on every iteration. The
+    // physical key remains down for one and a half further pattern lengths.
+    process(recorder, 0.0, 100, true, 31, {}, 4.0);
+    process(recorder, 1.0, 100, true, 31, {}, 4.0);
+    process(recorder, 2.0, 100, true, 31, {}, 4.0);
+    process(recorder, 3.0, 100, true, 31, {}, 4.0);
+    process(recorder, 0.0, 100, true, 31, {}, 4.0);
+    const std::array off{midi(RecordingMidiKind::noteOff, 103, 0.2f, 6, 50)};
+    process(recorder, 1.0, 100, true, 31, off, 4.0);
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 3);
+    assert(same(notes[0].note.start, 3.5) && same(notes[0].note.length, 0.5));
+    assert(same(notes[1].note.start, 0.0) && same(notes[1].note.length, 4.0));
+    assert(same(notes[2].note.start, 0.0) && same(notes[2].note.length, 1.5));
+    for (const auto& captured : notes) {
+        assert(captured.note.pitch == 103 && captured.note.color == 6);
+        assert(captured.channelId == 31);
+    }
+}
+
+void testDenseCallbacksTolerateSmallPpqJitter() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+    const std::array on{midi(RecordingMidiKind::noteOn, 88, 0.6f, 2)};
+    process(recorder, 0.0, 1, true, 44, on);
+
+    // One sample is 0.01 beat in this fixture. The host's reported PPQ moves
+    // by tiny rounding noise while callback density is high.
+    for (int block = 1; block < 100; ++block) {
+        const double jitter = (block & 1) == 0 ? 2.0e-7 : -2.0e-7;
+        process(recorder, static_cast<double>(block) * 0.01 + jitter, 1, true, 44);
+    }
+    const std::array off{midi(RecordingMidiKind::noteOff, 88, 0.4f, 2)};
+    process(recorder, 1.0, 1, true, 44, off);
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 1);
+    assert(notes[0].note.pitch == 88 && notes[0].note.color == 2);
+    assert(std::abs(notes[0].note.start) < 1.0e-8);
+    assert(std::abs(notes[0].note.length - 1.0) < 1.0e-6);
+}
+
 void testStopAndDisarmFlushAtLastProcessedBeat() {
     RecordingEngine recorder;
     recorder.setArmed(true);
@@ -155,6 +204,72 @@ void testRepeatedPitchAndSustain() {
     assert(std::abs(notes[0].note.releaseVelocity - 0.25f) < 1.0e-6f);
 }
 
+void testDuplicateInputIsNarrowlyIdempotentButFingerRollsRemain() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+    const std::array first{midi(RecordingMidiKind::noteOn, 69, 0.25f, 7)};
+    process(recorder, 0.0, 100, true, 50, first, 16.0);
+
+    // The two exact adjacent note-ons describe one duplicated input event,
+    // not two physical attacks. A distinct-color event must never merge.
+    const std::array duplicated{midi(RecordingMidiKind::noteOn, 69, 0.7f, 7, 25),
+                                midi(RecordingMidiKind::noteOn, 69, 0.7f, 7, 25),
+                                midi(RecordingMidiKind::noteOn, 69, 0.7f, 8, 25)};
+    process(recorder, 1.0, 100, true, 50, duplicated, 16.0);
+    const std::array release{midi(RecordingMidiKind::noteOff, 69, 0.1f, 7, 25),
+                             midi(RecordingMidiKind::noteOff, 69, 0.1f, 7, 25),
+                             midi(RecordingMidiKind::noteOff, 69, 0.1f, 8, 25)};
+    process(recorder, 2.0, 100, true, 50, release, 16.0);
+    auto notes = drain(recorder);
+    assert(notes.size() == 3);
+    assert(notes[0].note.color == 7 && same(notes[0].note.start, 0.0)
+           && same(notes[0].note.length, 1.25));
+    assert(notes[1].note.color == 7 && same(notes[1].note.start, 1.25)
+           && same(notes[1].note.length, 1.0));
+    assert(notes[2].note.color == 8 && same(notes[2].note.start, 1.25)
+           && same(notes[2].note.length, 1.0));
+
+    // A one-sample-separated re-attack is intentional and must remain two
+    // recorded notes; no tolerance-based timing de-duplication is allowed.
+    const std::array roll{midi(RecordingMidiKind::noteOn, 69, 0.4f, 7, 10),
+                          midi(RecordingMidiKind::noteOn, 69, 0.8f, 7, 11)};
+    process(recorder, 3.0, 100, true, 50, roll, 16.0);
+    const std::array rollOff{midi(RecordingMidiKind::noteOff, 69, 0.0f, 7, 30)};
+    process(recorder, 4.0, 100, true, 50, rollOff, 16.0);
+    notes = drain(recorder);
+    assert(notes.size() == 2);
+    assert(same(notes[0].note.start, 3.1) && same(notes[0].note.length, 0.01));
+    assert(same(notes[1].note.start, 3.11) && same(notes[1].note.length, 1.19));
+    assert(std::abs(notes[0].note.velocity - 0.4f) < 1.0e-6f);
+    assert(std::abs(notes[1].note.velocity - 0.8f) < 1.0e-6f);
+}
+
+void testAllNotesOffIsColorScopedAndClosesSustainedNotes() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+    const std::array on{midi(RecordingMidiKind::sustainOn, 0, 0.0f, 5, 0),
+                        midi(RecordingMidiKind::noteOn, 74, 0.6f, 5, 10),
+                        midi(RecordingMidiKind::noteOn, 74, 0.6f, 6, 10)};
+    process(recorder, 0.0, 100, true, 77, on, 16.0);
+
+    // The processor translates filtered CC120/CC123 to allNotesOff. The
+    // matching color has no normal note-off and is still terminated despite
+    // its sustain pedal being down; the same pitch on another color survives.
+    const std::array allOff{midi(RecordingMidiKind::allNotesOff, 0, 0.0f, 5, 25)};
+    process(recorder, 1.0, 100, true, 77, allOff, 16.0);
+    const std::array otherColorOff{midi(RecordingMidiKind::noteOff, 74, 0.2f, 6, 25)};
+    process(recorder, 2.0, 100, true, 77, otherColorOff, 16.0);
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 2);
+    assert(notes[0].note.pitch == 74 && notes[0].note.color == 5);
+    assert(same(notes[0].note.start, 0.1) && same(notes[0].note.length, 1.15));
+    assert(std::abs(notes[0].note.releaseVelocity) < 1.0e-6f);
+    assert(notes[1].note.pitch == 74 && notes[1].note.color == 6);
+    assert(same(notes[1].note.start, 0.1) && same(notes[1].note.length, 2.15));
+    assert(std::abs(notes[1].note.releaseVelocity - 0.2f) < 1.0e-6f);
+}
+
 void testBoundedOverflowIsFinite() {
     RecordingEngine recorder;
     recorder.setArmed(true);
@@ -177,8 +292,12 @@ int main() {
     testChordsKeepNoteOnSelectedRow();
     testDisarmedNeverCaptures();
     testHostLoopSplitsAtPatternBoundary();
+    testHeldNoteSurvivesMultipleLoopRelativeWraps();
+    testDenseCallbacksTolerateSmallPpqJitter();
     testStopAndDisarmFlushAtLastProcessedBeat();
     testRepeatedPitchAndSustain();
+    testDuplicateInputIsNarrowlyIdempotentButFingerRollsRemain();
+    testAllNotesOffIsColorScopedAndClosesSustainedNotes();
     testBoundedOverflowIsFinite();
     std::cout << "Recording tests passed\n";
 }

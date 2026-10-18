@@ -16,6 +16,21 @@ constexpr double minimumTransportTolerance = 1.0e-7;
 [[nodiscard]] float midiVelocity(float value) noexcept {
     return std::clamp(std::isfinite(value) ? value : 0.0f, 0.0f, 1.0f);
 }
+
+// This intentionally has no timing tolerance. It protects against a source
+// accidentally placing the same note-on/off into one MidiBuffer twice, without
+// turning a legitimate finger roll (including one only a sample later) into a
+// single onset. Callers retain channel identity in color, so channels cannot
+// be coalesced here either.
+[[nodiscard]] bool sameNoteEvent(const RecordingMidiEvent& left,
+                                 const RecordingMidiEvent& right) noexcept {
+    return (left.kind == RecordingMidiKind::noteOn || left.kind == RecordingMidiKind::noteOff)
+        && left.kind == right.kind
+        && left.pitch == right.pitch
+        && left.velocity == right.velocity
+        && left.color == right.color
+        && left.sampleOffset == right.sampleOffset;
+}
 } // namespace
 
 void RecordingEngine::setArmed(bool shouldArm) noexcept {
@@ -235,13 +250,29 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
             }
             continue;
         }
+        if (event.kind == RecordingMidiKind::allNotesOff) {
+            // CC120/CC123 are terminal for this input MIDI channel even when
+            // sustain was down. Release velocity is unavailable for a CC, so
+            // preserve the held note's existing zero/default value.
+            sustainDown[static_cast<std::size_t>(event.color)] = false;
+            const int color = event.color;
+            for (int pitch = 0; pitch < 128; ++pitch) {
+                finishHeld(heldNotes[heldIndex(color, pitch)], eventBeat, patternLength);
+            }
+            continue;
+        }
 
         if (event.pitch < 0 || event.pitch >= 128) {
             drop();
             continue;
         }
         auto& held = heldNotes[heldIndex(event.color, event.pitch)];
+        if (eventIndex != 0 && sameNoteEvent(events[eventIndex - 1], event)) continue;
         if (event.kind == RecordingMidiKind::noteOn) {
+            // Limit idempotence to two adjacent, exactly equal note-on events
+            // in this block. Do not search the whole block: a note-off or any
+            // other intervening MIDI message can make an equal later note-on a
+            // deliberate re-articulation at the same sample.
             // Repeated note-ons for the same MIDI channel/pitch close the old
             // voice first, even if CC64 was down, then begin a new stable row.
             finishHeld(held, eventBeat, patternLength);
