@@ -366,13 +366,19 @@ private final class ExperimentalRun {
     }
 }
 
-private struct ExperimentalStageError: LocalizedError {
+/// Shared only by the opt-in experimental receivers. It deliberately carries a
+/// user-visible bounded-stage failure rather than an AX error code that a caller
+/// could use to retry against an arbitrary target.
+struct ExperimentalStageError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
 
-private struct ExperimentalTrackHeader: Equatable {
+/// Immutable AX identity for a captured Logic track header. It is shared with
+/// the AU receiver so its later operations can remain constrained to the one
+/// header added during this run.
+struct ExperimentalTrackHeader: Equatable {
     let element: AXUIElement
     /// The AX object, not a mutable display label, is the track identity. The
     /// hash is retained for diagnostics/bounded set membership; equality still
@@ -395,7 +401,9 @@ private struct ExperimentalTrackHeader: Equatable {
     }
 }
 
-private struct ExperimentalMIDIDropTarget {
+/// Bounded, fresh-lane destination retained only while an explicit native MIDI
+/// drag is in progress. The AU receiver may reuse this same proof mechanism.
+struct ExperimentalMIDIDropTarget {
     let point: CGPoint
     let header: ExperimentalTrackHeader
     let expectedRegionName: String
@@ -403,7 +411,8 @@ private struct ExperimentalMIDIDropTarget {
     let preDropRegionHashes: Set<CFHashCode>
 }
 
-private struct ExperimentalAXNode {
+/// Minimal AX snapshot shared by the two opt-in experimental receivers.
+struct ExperimentalAXNode {
     let element: AXUIElement
     let role: String
     let title: String?
@@ -506,7 +515,10 @@ private enum ExperimentalCapturedShapeSelfTest {
 /// Runtime discovery is intentionally local, finite, and fail-closed. It uses
 /// the same field names as `LogicInspector`'s JSON (`elementDescription`,
 /// `textValue`, and `numericValue`) rather than a debug dictionary rendering.
-private final class ExperimentalAXRuntime {
+/// Runtime discovery is shared by the two opt-in experimental receivers only.
+/// Its public-to-module methods remain finite, foreground-gated, and
+/// fail-closed; no general AX scripting surface is exposed.
+final class ExperimentalAXRuntime {
     let processID: pid_t
     private let application: AXUIElement
     private let perElementTimeout: Float = 0.20
@@ -635,6 +647,68 @@ private final class ExperimentalAXRuntime {
         // AXPress now opens the just inserted editor. It is deliberately not
         // used to choose the instrument, where it may open an existing plug-in.
         try press(insertedSlot)
+    }
+
+    /// Installs an already registry-validated component only by its complete,
+    /// captured Logic hierarchy. There is deliberately no "first Audio Unit",
+    /// prefix, or first Stereo fallback: every menu level must expose one exact
+    /// label, and every alias is derived from the registered component name.
+    func selectAudioUnitStereo(forSelectedTrackNamed name: String,
+                               identity: ExperimentalAUMenuIdentity) throws -> ExperimentalAXNode {
+        let strip = try selectedInspectorChannelStrip(named: name)
+        let audioPlugIn = try unique(in: try descendants(of: strip.element, depth: 4), description: "selected Inspector audio plug-in menu") {
+            $0.role == "AXButton" && $0.elementDescription == "audio plug-in" &&
+            $0.actions.contains(kAXShowMenuAction as String) && $0.actions.contains(kAXPressAction as String)
+        }
+        try showMenu(audioPlugIn)
+        try pressVisibleMenuItem(exactlyOneOf: ["Audio Units"], description: "Audio Units root menu")
+        try pressVisibleMenuItem(exactlyOneOf: [identity.manufacturerMenuTitle], description: "Audio Units manufacturer \(identity.manufacturerMenuTitle)")
+        try pressVisibleMenuItem(exactlyOneOf: identity.pluginMenuTitles, description: "registered Audio Unit \(identity.pluginMenuTitles.joined(separator: " / "))")
+        try pressVisibleMenuItem(exactlyOneOf: ["Stereo"], description: "Audio Unit Stereo variant")
+
+        let insertedSlot = try wait(timeout: 2.5, label: "fresh selected Audio Unit insert slot") {
+            let refreshed = try self.selectedInspectorChannelStrip(named: name)
+            return try self.unique(in: try self.descendants(of: refreshed.element, depth: 4), description: "fresh selected audio plug-in slot") {
+                $0.role == "AXButton" && $0.elementDescription == "audio plug-in" && $0.actions.contains(kAXPressAction as String)
+            }
+        }
+        try press(insertedSlot)
+        return try waitForExactPluginEditor(namedOneOf: identity.editorTitles, timeout: 3.0)
+    }
+
+    /// Loads a native `.aupreset` only through the plug-in host's Settings
+    /// popup. File-panel selection is dispatch evidence, not sound-state proof;
+    /// the Bool reports only whether the Settings control later showed the exact
+    /// expected native preset label.
+    func loadNativeAUPreset(from presetURL: URL, presetName: String?,
+                            inVerifiedEditor editor: ExperimentalAXNode) throws -> Bool {
+        let source = presetURL.standardizedFileURL
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard source.isFileURL, source.pathExtension.lowercased() == "aupreset",
+              values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw ExperimentalStageError("The validated native preset must be an existing non-symlink .aupreset.")
+        }
+
+        let settings = try settingsPopup(in: editor)
+        try showMenuOrPress(settings)
+        try pressVisibleMenuItem(exactlyOneOf: ["Load Setting…", "Load Setting...", "Load…", "Load..."],
+                                 description: "Settings Load Setting command")
+        _ = try waitForVerifiedOpenPanel(timeout: 2.5)
+        try useGoToFolderInVerifiedOpenPanel(path: source.deletingLastPathComponent().path)
+        let panel = try waitForVerifiedOpenPanel(timeout: 2.0)
+        let filename = try fileNameField(in: panel)
+        try setValueAndRequireReadback(filename, to: source.lastPathComponent)
+        try pressUnique(in: panel, title: "Open", role: "AXButton")
+
+        // The panel closing means the host accepted the native dialog action;
+        // it does not prove that the plug-in restored the sound state.
+        _ = try wait(timeout: 2.5, label: "native Settings file panel dismissal") { () throws -> Bool? in
+            try self.currentVerifiedOpenPanel() == nil ? true : nil
+        }
+        guard let presetName = presetName?.trimmingCharacters(in: .whitespacesAndNewlines), !presetName.isEmpty else {
+            return false
+        }
+        return settingsPopupShowsExactPreset(settings, expectedName: presetName)
     }
 
     func waitForNewTracksSheet(timeout: TimeInterval) throws -> ExperimentalAXNode {
@@ -869,6 +943,143 @@ private final class ExperimentalAXRuntime {
 
     private func pressVisibleMenuItem(named name: String) throws {
         try press(waitForVisibleMenuItem(named: name, timeout: 1.5))
+    }
+
+    private func pressVisibleMenuItem(exactlyOneOf names: [String], description: String) throws {
+        let accepted = Set(names.filter { !$0.isEmpty })
+        guard !accepted.isEmpty, accepted.count == names.count else {
+            throw ExperimentalStageError("The receiver's exact \(description) labels are empty or duplicate.")
+        }
+        let item = try wait(timeout: 1.8, label: description) {
+            let menus = try self.allNodes().filter { $0.role == "AXMenu" }
+            guard !menus.isEmpty else { return nil }
+            let candidates = try menus.flatMap { try self.descendants(of: $0.element, depth: 5, includeRoot: true) }
+                .filter { $0.role == "AXMenuItem" && accepted.contains($0.title ?? "") && $0.actions.contains(kAXPressAction as String) }
+            guard candidates.count <= 1 else {
+                throw ExperimentalStageError("Required \(description) is ambiguous (\(candidates.count) exact visible choices); no menu fallback is permitted.")
+            }
+            return candidates.first
+        }
+        try press(item)
+    }
+
+    private func waitForExactPluginEditor(namedOneOf names: [String], timeout: TimeInterval) throws -> ExperimentalAXNode {
+        let accepted = Set(names.filter { !$0.isEmpty })
+        guard !accepted.isEmpty, accepted.count == names.count else {
+            throw ExperimentalStageError("The registry-derived Audio Unit editor identity is empty or ambiguous.")
+        }
+        return try wait(timeout: timeout, label: "visible exact Audio Unit editor") {
+            let matches = try self.allNodes().filter { $0.role == "AXWindow" && accepted.contains($0.title ?? "") }
+            guard matches.count <= 1 else {
+                throw ExperimentalStageError("More than one visible Audio Unit editor has the exact registered title; preserving the new track without loading a preset.")
+            }
+            return matches.first
+        }
+    }
+
+    private func settingsPopup(in editor: ExperimentalAXNode) throws -> ExperimentalAXNode {
+        let labels: Set<String> = ["Settings", "Setting"]
+        return try unique(in: try descendants(of: editor.element, depth: 6), description: "verified plug-in Settings popup") { node in
+            guard (node.role == "AXPopUpButton" || node.role == "AXButton"),
+                  node.actions.contains(kAXPressAction as String) else { return false }
+            let exactLabel = [node.title, node.elementDescription].compactMap { $0 }.contains { labels.contains($0) }
+            return exactLabel && (node.actions.contains(kAXShowMenuAction as String) || node.actions.contains(kAXPressAction as String))
+        }
+    }
+
+    private func showMenuOrPress(_ node: ExperimentalAXNode) throws {
+        if node.actions.contains(kAXShowMenuAction as String) {
+            try showMenu(node)
+        } else {
+            try press(node)
+        }
+    }
+
+    /// Open panels are recognized from their own finite subtree, not merely an
+    /// `Open` button elsewhere in Logic. The sheet form takes precedence over a
+    /// window form so an app-owned panel is not double-counted through AX.
+    private func currentVerifiedOpenPanel() throws -> ExperimentalAXNode? {
+        let all = try allNodes()
+        let sheets = try all.filter { $0.role == "AXSheet" && (try self.isVerifiedOpenPanel($0)) }
+        if !sheets.isEmpty {
+            guard sheets.count == 1 else { throw ExperimentalStageError("More than one verified native Open sheet is visible.") }
+            return sheets[0]
+        }
+        let windows = try all.filter { $0.role == "AXWindow" && (try self.isVerifiedOpenPanel($0)) }
+        guard windows.count <= 1 else { throw ExperimentalStageError("More than one verified native Open window is visible.") }
+        return windows.first
+    }
+
+    private func waitForVerifiedOpenPanel(timeout: TimeInterval) throws -> ExperimentalAXNode {
+        try wait(timeout: timeout, label: "native Settings Open panel") { try self.currentVerifiedOpenPanel() }
+    }
+
+    private func isVerifiedOpenPanel(_ panel: ExperimentalAXNode) throws -> Bool {
+        let scope = try descendants(of: panel.element, depth: 6, includeRoot: true)
+        let openButtons = scope.filter { $0.role == "AXButton" && $0.title == "Open" && $0.actions.contains(kAXPressAction as String) }
+        let cancelButtons = scope.filter { $0.role == "AXButton" && $0.title == "Cancel" && $0.actions.contains(kAXPressAction as String) }
+        let textFields = scope.filter { $0.role == "AXTextField" && $0.valueIsSettable }
+        return openButtons.count == 1 && cancelButtons.count == 1 && !textFields.isEmpty
+    }
+
+    private func useGoToFolderInVerifiedOpenPanel(path: String) throws {
+        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else {
+            throw ExperimentalStageError("The exact preset directory no longer exists; native Settings loading was not attempted.")
+        }
+        _ = try waitForVerifiedOpenPanel(timeout: 0.2)
+        try requireForeground()
+        if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
+        guard CGPreflightPostEventAccess(), let source = CGEventSource(stateID: .hidSystemState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: 5, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 5, keyDown: false) else {
+            throw ExperimentalStageError("macOS did not grant Accessibility input permission for the verified native Open panel; no path keystroke was posted.")
+        }
+        down.flags = [.maskCommand, .maskShift]
+        up.flags = [.maskCommand, .maskShift]
+        down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
+
+        let goSheet = try waitForGoToFolderSheet(timeout: 1.5)
+        let pathField = try unique(in: try descendants(of: goSheet.element, depth: 5), description: "Go to Folder exact path field") {
+            $0.role == "AXTextField" && $0.valueIsSettable
+        }
+        try setValueAndRequireReadback(pathField, to: path)
+        try pressUnique(in: goSheet, title: "Go", role: "AXButton")
+        _ = try waitForVerifiedOpenPanel(timeout: 1.5)
+    }
+
+    private func waitForGoToFolderSheet(timeout: TimeInterval) throws -> ExperimentalAXNode {
+        try wait(timeout: timeout, label: "native Go to Folder sheet") {
+            let matches = try self.allNodes().filter { sheet in
+                guard sheet.role == "AXSheet" else { return false }
+                let contents = try self.descendants(of: sheet.element, depth: 4, includeRoot: true)
+                let hasExactPrompt = contents.contains { candidate in
+                    [candidate.title, candidate.textValue, candidate.elementDescription].compactMap { $0 }.contains("Go to the folder:")
+                }
+                return hasExactPrompt && contents.contains { $0.role == "AXButton" && $0.title == "Go" && $0.actions.contains(kAXPressAction as String) }
+            }
+            guard matches.count <= 1 else { throw ExperimentalStageError("The native Go to Folder sheet is ambiguous.") }
+            return matches.first
+        }
+    }
+
+    private func fileNameField(in panel: ExperimentalAXNode) throws -> ExperimentalAXNode {
+        let labels: Set<String> = ["File name:", "File name"]
+        return try unique(in: try descendants(of: panel.element, depth: 6), description: "native Open-panel File name field") { node in
+            guard node.role == "AXTextField" && node.valueIsSettable else { return false }
+            return [node.title, node.elementDescription].compactMap { $0 }.contains { labels.contains($0) }
+        }
+    }
+
+    private func setValueAndRequireReadback(_ node: ExperimentalAXNode, to value: String) throws {
+        try setValue(node, to: value)
+        guard try self.node(for: node.element).textValue == value else {
+            throw ExperimentalStageError("Native file-panel text field did not read back the exact requested value.")
+        }
+    }
+
+    private func settingsPopupShowsExactPreset(_ settings: ExperimentalAXNode, expectedName: String) -> Bool {
+        guard let refreshed = try? node(for: settings.element) else { return false }
+        return [refreshed.title, refreshed.textValue, refreshed.elementDescription].compactMap { $0 }.contains(expectedName)
     }
 
     func press(_ node: ExperimentalAXNode) throws {

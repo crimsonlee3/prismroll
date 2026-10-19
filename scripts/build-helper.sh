@@ -17,7 +17,7 @@ for arch in arm64 x86_64; do
   /usr/bin/xcrun swiftc -O -swift-version 5 -module-name PrismRollLogicTransfer \
     -sdk "$SDK" -target "$arch-apple-macosx11.0" \
     "${SOURCES[@]}" -o "$WORK/helper-$arch" \
-    -framework AppKit -framework ApplicationServices -framework AVFoundation -framework CryptoKit -framework Vision
+    -framework AppKit -framework ApplicationServices -framework AVFoundation -framework CryptoKit -framework Vision -framework AudioToolbox
  done
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 /usr/bin/lipo -create "$WORK/helper-arm64" "$WORK/helper-x86_64" -output "$APP/Contents/MacOS/PrismRollLogicTransfer"

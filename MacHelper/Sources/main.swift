@@ -12,6 +12,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var diagnosticAcknowledgement: NSButton!
     private var loadedTransfer: ValidatedTransfer?
     private var loadedPlanV2: ValidatedTransferPlanV2?
+    private var loadedAUTransfer: ValidatedAUInstrumentTransfer?
+    private var auDragPayload: AUInstrumentDragPayload?
+    private var auDragView: AUInstrumentDragView!
+    private var auCreateButton: NSButton!
+    private let auReceiver = ExperimentalAUInstrumentReceiver()
     private var createTrackButton: NSButton!
     private var dragView: TransferDragView!
     private var sharedDragPayload: TransferDragPayload?
@@ -37,7 +42,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
         loadBundle(URL(fileURLWithPath: filename))
-        return loadedTransfer != nil || loadedPlanV2 != nil
+        return loadedTransfer != nil || loadedPlanV2 != nil || loadedAUTransfer != nil
     }
 
     private func buildWindow() {
@@ -68,7 +73,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let heading = NSTextField(labelWithString: "PrismRoll Logic Transfer")
         heading.font = NSFont.systemFont(ofSize: 24, weight: .semibold)
         container.addArrangedSubview(heading)
-        let subheading = NSTextField(wrappingLabelWithString: "One validated sample + MIDI package, two routes: guided file drags and an explicit experimental automatic receiver. Automatic transfer is unverified in real Logic and must be tried only in an Untitled blank test project.")
+        let subheading = NSTextField(wrappingLabelWithString: "Samples or same-Audio-Unit presets with MIDI. Keep guided sample dragging, or test matching AU setup and preset restore followed by MIDI dragging. Experimental Logic actions require an Untitled blank test project.")
         subheading.textColor = .secondaryLabelColor
         subheading.maximumNumberOfLines = 3
         container.addArrangedSubview(subheading)
@@ -101,6 +106,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         experimentalButton.isEnabled = false
         experimentalButton.toolTip = "Executes native Logic UI operations and both file drags; stops at any missing or unverified stage. No automatic save, deletion or project closure."
         container.addArrangedSubview(experimentalButton)
+        auCreateButton = button(title: "1. Create matching AU + restore captured preset", action: #selector(createAUInstrument(_:)))
+        auCreateButton.isHidden = true
+        auCreateButton.isEnabled = false
+        auCreateButton.toolTip = "Adds one new test track, selects the exact installed AU, then loads its captured native preset. Drag MIDI as step 2; verify the resulting sound."
+        container.addArrangedSubview(auCreateButton)
+        auDragView = AUInstrumentDragView()
+        auDragView.isHidden = true
+        auDragView.onStatus = { [weak self] message in self?.statusView.string = message }
+        container.addArrangedSubview(auDragView)
+
 
 
         let dragGuideTitle = NSTextField(labelWithString: "Guided fallback — same sample and MIDI")
@@ -145,6 +160,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             previewLabel.widthAnchor.constraint(equalTo: container.widthAnchor),
             dragGuide.widthAnchor.constraint(equalTo: container.widthAnchor),
             dragView.widthAnchor.constraint(equalTo: container.widthAnchor),
+            auDragView.widthAnchor.constraint(equalTo: container.widthAnchor),
             warningView.widthAnchor.constraint(equalTo: container.widthAnchor),
             statusView.widthAnchor.constraint(equalTo: container.widthAnchor)
         ])
@@ -185,11 +201,38 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private func loadBundle(_ url: URL) {
         if experimentalRunning { statusView.string = "Wait for the active automatic transfer before replacing the payload."; return }
         sharedDragPayload = nil
+        loadedAUTransfer = nil
+        auDragPayload = nil
+        auCreateButton.isHidden = true
+        auDragView.isHidden = true
+        dragView.isHidden = false
+        experimentalButton.isHidden = false
+        createTrackButton.isHidden = false
+        auDragView.clear(reason: "Load a matching AU transfer.")
         loadedPlanV2 = nil
         loadedTransfer = nil
         createTrackButton.isEnabled = false
         dragView.clear(reason: "Load and strictly validate a local transfer bundle to enable native file drags.")
         do {
+            if try isAUTransferManifest(url) {
+                let transfer = try AUInstrumentTransferValidator().load(directoryOrManifest: url)
+                let payload = try AUInstrumentDragPayload.materialize(from: transfer)
+                loadedAUTransfer = payload.transfer
+                auDragPayload = payload
+                auDragView.configure(with: payload)
+                auDragView.isHidden = false
+                auCreateButton.isHidden = false
+                dragView.isHidden = true
+                experimentalButton.isHidden = true
+                createTrackButton.isHidden = true
+                refreshExperimentalButton()
+                previewLabel.stringValue = "Source: \(transfer.manifest.channel.name) • same installed AU: \(transfer.installedName)\nCaptured preset: \(transfer.presetName ?? "Unnamed native preset") • \(transfer.midiSummary.noteCount) sounding-pitch MIDI notes"
+                warningView.string = transfer.displayWarnings.joined(separator: "\n") + "\nTwo-step AU path: create the matching instrument and restore its preset, then drag MIDI to the new track. Native preset-file dragging does not create a Logic track. A matching library must remain installed. Rack gain/pan/output routing are not automatically reproduced; verify those independently."
+                statusView.string = transfer.isNativeDragEligible
+                    ? "Validated exact installed AU identity and copied preset/MIDI hashes. No Logic track has changed. Enable the experimental action in an Untitled test project for step 1; MIDI dragging is step 2. The manual preset-load fallback remains available."
+                    : "Transfer disabled: " + transfer.nativeDragDisabledReason
+                return
+            }
             if let header = try? QuickSamplerTransferPlanV2.quickReadHeader(at: url), header.schemaVersion == 2 {
                 let plan = try QuickSamplerPlanValidatorV2().load(directoryOrManifest: url)
                 loadedPlanV2 = plan
@@ -214,11 +257,54 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             loadedTransfer = nil
             loadedPlanV2 = nil
+            loadedAUTransfer = nil
+            auDragPayload = nil
             sharedDragPayload = nil
+            auCreateButton.isHidden = true
+            auDragView.clear(reason: "The selected AU bundle was rejected.")
             refreshExperimentalButton()
             dragView.clear(reason: "Disabled because the selected bundle was rejected.")
             previewLabel.stringValue = "No valid transfer loaded."
             statusView.string = "Bundle rejected: \(error.localizedDescription)"
+        }
+    }
+
+    private func isAUTransferManifest(_ url: URL) throws -> Bool {
+        guard url.isFileURL else { throw TransferError.invalidManifest("A local transfer file is required") }
+        var isDirectory: ObjCBool = false
+        let path = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        guard path else { throw TransferError.invalidManifest("Transfer path is missing") }
+        let manifest = isDirectory.boolValue ? url.appendingPathComponent("manifest.json") : url
+        let attributes = try FileManager.default.attributesOfItem(atPath: manifest.path)
+        guard let bytes = attributes[.size] as? NSNumber, bytes.intValue <= 1_048_576 else {
+            throw TransferError.invalidManifest("Manifest is oversized")
+        }
+        let data = try Data(contentsOf: manifest, options: .mappedIfSafe)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return json?["format"] as? String == AUInstrumentTransferManifest.requiredFormat
+    }
+
+    @objc private func createAUInstrument(_ sender: Any?) {
+        guard !experimentalRunning, experimentalAcknowledgement.state == .on,
+              let transfer = loadedAUTransfer, let payload = auDragPayload,
+              transfer.isNativeDragEligible else { return }
+        experimentalRunning = true
+        refreshExperimentalButton()
+        auDragView.clear(reason: "Instrument setup is running; MIDI dragging returns when it finishes.")
+        statusView.string = "Creating one new AU track and loading its captured preset in an Untitled Logic test project. Leave the mouse and keyboard idle. Missing or ambiguous controls stop the transfer; no existing track is overwritten or deleted."
+        auReceiver.createInstrumentAndLoadPreset(transfer: transfer, presenting: window) { [weak self] result in
+            guard let self else { return }
+            self.experimentalRunning = false
+            self.auDragView.configure(with: payload)
+            self.refreshExperimentalButton()
+            switch result {
+            case .success(let outcome):
+                self.statusView.string = "AU receiver: \(outcome.state.rawValue)\nTrack: \(outcome.createdTrackName ?? "Unverified")\nStages: \(outcome.completedStages.map(\.rawValue).joined(separator: " → "))\n\(outcome.diagnostics.joined(separator: "\n"))\nStep 2: drag MIDI onto that exact new track. Verify the instrument, chosen preset and sound; a settings-label readback alone is not an audio test."
+            case .failure(let error):
+                if let failure = error as? AUInstrumentTransferFailure {
+                    self.statusView.string = "AU setup stopped: \(failure.message)\nStages: \(failure.result.completedStages.map(\.rawValue).joined(separator: " → "))\n\(failure.result.diagnostics.joined(separator: "\n"))\nAny partial new track remains for manual inspection. You can use the manual captured-preset and MIDI fallback."
+                } else { self.statusView.string = "AU setup stopped: \(error.localizedDescription)" }
+            }
         }
     }
 
@@ -277,6 +363,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func checkTransfer(_ sender: Any?) {
         createTrackButton.isEnabled = false
+        if let transfer = loadedAUTransfer {
+            do {
+                _ = try AUInstrumentTransferValidator().load(directoryOrManifest: transfer.directory)
+                statusView.string = "Exact installed AU and preset/MIDI assets passed revalidation. No Logic actions occurred. Enable the experimental setup action for step 1, or manually load the captured preset, then drag MIDI."
+            } catch { statusView.string = "AU revalidation failed: \(error.localizedDescription)" }
+            return
+        }
         let adapter = ProfiledLogicAdapter.shipping()
         if let plan = loadedPlanV2 {
             do {
@@ -318,6 +411,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshExperimentalButton() {
         experimentalButton.isEnabled = !experimentalRunning && loadedPlanV2 != nil
             && sharedDragPayload?.isDragEnabled == true && experimentalAcknowledgement.state == .on
+        auCreateButton.isEnabled = !experimentalRunning && loadedAUTransfer?.isNativeDragEligible == true
+            && auDragPayload != nil && experimentalAcknowledgement.state == .on
     }
     @objc private func experimentalPermissionChanged(_ sender: Any?) { refreshExperimentalButton() }
     @objc private func runExperimentalTransfer(_ sender: Any?) {
@@ -392,6 +487,8 @@ private func runHeadlessArguments() -> Bool {
         do {
             try TransferDragPayload.runStaticPayloadSelfTest()
             try ExperimentalQuickSamplerReceiver.runStaticSelfTests()
+            try AUInstrumentTransferValidator.runSelfTests()
+            try ExperimentalAUInstrumentReceiver.runStaticSelfTests()
             print("DRAG PAYLOAD SELF-TEST PASS: static durable path and mode payload validation")
             Darwin.exit(0)
         } catch {
@@ -403,11 +500,32 @@ private func runHeadlessArguments() -> Bool {
         do {
             try TransferDragPayload.runStaticPayloadSelfTest()
             try QuickSamplerVisualControls.runStaticSelfTests()
+            try AUInstrumentTransferValidator.runSelfTests()
+            try ExperimentalAUInstrumentReceiver.runStaticSelfTests()
         } catch {
             fputs("DRAG PAYLOAD SELF-TEST FAIL: \(error.localizedDescription)\n", stderr)
             Darwin.exit(1)
         }
         Darwin.exit(SelfTestRunner.run())
+    }
+    if arguments.count == 2 && (arguments[0] == "--validate-au" || arguments[0] == "--validate-au-fixture") {
+        do {
+            let url = URL(fileURLWithPath: arguments[1])
+            let transfer: ValidatedAUInstrumentTransfer
+            if arguments[0] == "--validate-au-fixture" {
+                transfer = try AUInstrumentTransferValidator.validateFixtureForHeadlessTest(directoryOrManifest: url)
+            } else {
+                transfer = try AUInstrumentTransferValidator().load(directoryOrManifest: url)
+            }
+            let report: [String: Any] = ["status": "validated-not-created", "token": transfer.manifest.token,
+                "installedAU": transfer.installedName, "noteCount": transfer.midiSummary.noteCount,
+                "unsupportedFeatures": transfer.manifest.unsupportedFeatures, "logicTrackCreated": false]
+            print(String(decoding: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]), as: UTF8.self))
+            Darwin.exit(0)
+        } catch {
+            fputs("AU VALIDATION FAIL: \(error.localizedDescription)\n", stderr)
+            Darwin.exit(1)
+        }
     }
     if arguments.count == 2 && arguments[0] == "--validate-plan-v2" {
         do {
