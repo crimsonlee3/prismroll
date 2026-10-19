@@ -3433,9 +3433,10 @@ void PrismEditor::showChannelPitchDialog (int channel)
     values->amount = juce::String (current.transposeSemitones);
     values->second = rootNames[(size_t) juce::jlimit (0, 11, current.scaleRoot)];
     auto alert = std::make_unique<CapturingAlert> ("Channel Pitch Settings", values);
-    auto transpose = std::make_unique<PitchTransposeField> (values);
-    transpose->setName ("Transpose (-24 to +24 st; drag vertically or double-click to type)");
-    alert->addCustomComponent (transpose.release());
+    auto transpose = std::make_shared<PitchTransposeField> (values);
+    transpose->setName ("Transpose (semitones)");
+    transpose->setTooltip ("Drag vertically: -24 to +24 semitones. Double-click to type a signed value.");
+    alert->addCustomComponent (transpose.get());
     alert->addTextEditor ("second", values->second, "White-key target root C through B");
     alert->addTextBlock ("Off is the default. Major/Natural minor maps only C-major white keys; black keys are ignored.");
     alert->addButton ("Apply Off", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -3444,8 +3445,11 @@ void PrismEditor::showChannelPitchDialog (int channel)
     alert->addButton ("Natural minor", 4);
     alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     juce::Component::SafePointer<PrismEditor> safeThis (this);
-    showEmbeddedDialog (std::move (alert), [safeThis, values, channel] (int result)
+    showEmbeddedDialog (std::move (alert), [safeThis, values, channel, transpose] (int result)
     {
+        // AlertWindow does not own custom components. Keep this field alive
+        // until the parent detaches it and this completion callback finishes.
+        juce::ignoreUnused (transpose);
         if (auto* self = safeThis.getComponent(); self != nullptr && result != 0)
         {
             if (result == 2)

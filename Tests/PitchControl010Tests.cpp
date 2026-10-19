@@ -83,7 +83,9 @@ static void testPitchFieldAndDialogLayout (const juce::File& output)
     check (processor->getDocument().channels[0].transposeSemitones == 7,
            "Dragging pitch control changed the document before Apply");
 
+    juce::Component::SafePointer<juce::Label> canceledField (field);
     prism::EditorTestAccess::finishDialog (editor, 0);
+    check (canceledField == nullptr, "Closing pitch settings leaked its custom numeric field");
     check (processor->getDocument().channels[0].transposeSemitones == 7,
            "Cancelling pitch settings changed the document");
 
