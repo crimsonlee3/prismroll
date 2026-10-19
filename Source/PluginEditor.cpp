@@ -892,7 +892,15 @@ public:
             owner.setActiveChannel (*other);
     }
 
-    void refreshToolCursor() { updateToolCursor (getMouseXYRelative()); }
+    void refreshToolCursor() {
+        const auto point = getMouseXYRelative();
+        if (getLocalBounds().contains (point))
+            updateToolCursor (point);
+        else {
+            owner.setTooltip ({});
+            setMouseCursor (cursorForTool (owner.tool));
+        }
+    }
     static juce::MouseCursor cursorForTool(Tool value) {
         static const std::array<juce::MouseCursor, 10> cursors = [] {
             std::array<juce::MouseCursor, 10> result;

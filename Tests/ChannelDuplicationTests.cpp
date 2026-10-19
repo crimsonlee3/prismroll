@@ -8,9 +8,14 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
-static void check(bool value, const char* message) {
+#if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
+
+static void check(bool value, const std::string& message) {
     if (!value)
         throw std::runtime_error(message);
 }
@@ -158,59 +163,138 @@ static bool samePayload(const prism::Note& left, const prism::Note& right) {
         && left.slide == right.slide && left.portamento == right.portamento && left.muted == right.muted;
 }
 
-class HostedDuplicationDispatch final : private juce::Timer {
-public:
-    HostedDuplicationDispatch(prism::PrismProcessor& owner, FakeFactoryState& factoryState)
-        : processor(owner), factory(factoryState), startedAt(juce::Time::getMillisecondCounter()) {}
+enum class AsyncPumpResult { completed, timedOut, dispatchStopped };
 
-    bool run() {
-        startTimer(5);
-        juce::MessageManager::getInstance()->runDispatchLoop();
-        return completed && failureWasAtomic && !timedOut;
+static const char* asyncPumpResultText(AsyncPumpResult result) {
+    switch (result) {
+        case AsyncPumpResult::completed:       return "completed";
+        case AsyncPumpResult::timedOut:        return "timed out";
+        case AsyncPumpResult::dispatchStopped: return "dispatch loop was stopped";
+    }
+    return "unknown";
+}
+
+template <typename Predicate>
+static AsyncPumpResult pumpMessagesUntil(Predicate&& complete, int timeoutMilliseconds) {
+#if JUCE_MAC
+    auto* messages = juce::MessageManager::getInstance();
+    const auto deadline = juce::Time::currentTimeMillis() + timeoutMilliseconds;
+    while (!complete()) {
+        if (messages->hasStopMessageBeenSent())
+            return AsyncPumpResult::dispatchStopped;
+
+        const auto millisecondsRemaining = deadline - juce::Time::currentTimeMillis();
+        if (millisecondsRemaining <= 0)
+            return AsyncPumpResult::timedOut;
+
+        // Keep this local, bounded native pump independent of JUCE's optional
+        // modal-loop API. In particular, do not start or stop NSApp: stopping
+        // its dispatch loop leaves JUCE's quit flag set for a later request.
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    }
+    return AsyncPumpResult::completed;
+#else
+    juce::ignoreUnused(timeoutMilliseconds);
+    return complete() ? AsyncPumpResult::completed : AsyncPumpResult::timedOut;
+#endif
+}
+
+static std::string hostedDuplicateDiagnostic(const char* phase,
+                                             const prism::PrismProcessor& processor,
+                                             AsyncPumpResult pumpResult) {
+    const auto document = processor.getDocument();
+    const auto* messages = juce::MessageManager::getInstance();
+    return std::string(phase) + " [pump=" + asyncPumpResultText(pumpResult)
+        + ", stop-message=" + (messages->hasStopMessageBeenSent() ? "true" : "false")
+        + ", rows=" + std::to_string(document.channels.size())
+        + ", actual getStatus=\"" + processor.getStatus().toStdString() + "\"]";
+}
+
+#if !JUCE_MAC
+class HostedDuplicateDriver final : private juce::Timer {
+public:
+    HostedDuplicateDriver(prism::PrismProcessor& target, const std::shared_ptr<FakeFactoryState>& factoryState)
+        : processor(target), factory(factoryState), messages(juce::MessageManager::getInstance()) {}
+
+    void run() {
+        factory->failCreation = true;
+        check(processor.duplicateChannel(0), "Hosted failure request should queue asynchronously");
+        phaseStarted = juce::Time::currentTimeMillis();
+        startTimer(1);
+        messages->runDispatchLoop();
+        stopTimer();
+
+        if (!finished)
+            failure = hostedDuplicateDiagnostic("Hosted dispatch loop returned before completing both requests",
+                                                processor, AsyncPumpResult::dispatchStopped);
+        check(failure.empty(), failure);
     }
 
 private:
-    void timerCallback() override {
-        const auto elapsed = juce::Time::getMillisecondCounter() - startedAt;
-        if (elapsed > 2000) {
-            timedOut = true;
-            finish();
-            return;
-        }
+    enum class Phase { waitingForFailure, waitingForRetry };
 
-        if (!successQueued) {
-            if (!processor.getStatus().contains("Channel duplication failed"))
-                return;
-            failureWasAtomic = processor.getDocument().channels.size() == 1;
-            factory.failCreation = false;
-            if (!processor.duplicateChannel(0)) {
-                timedOut = true;
-                finish();
-                return;
-            }
-            successQueued = true;
+    void fail(const std::string& message) {
+        if (finished)
             return;
-        }
-
-        if (processor.getDocument().channels.size() == 2) {
-            completed = true;
-            finish();
-        }
+        failure = message;
+        finish();
     }
 
     void finish() {
+        if (finished)
+            return;
+        finished = true;
         stopTimer();
-        juce::MessageManager::getInstance()->stopDispatchLoop();
+        // This is the only full dispatch loop used on non-macOS. Stop it only
+        // after the failed creation and its retry have both been observed.
+        messages->stopDispatchLoop();
+    }
+
+    void timerCallback() override {
+        try {
+            const auto elapsed = juce::Time::currentTimeMillis() - phaseStarted;
+            if (elapsed >= 2000) {
+                const auto phaseName = phase == Phase::waitingForFailure
+                    ? "Hosted failure callback timed out in Timer dispatch loop"
+                    : "Hosted retry callback timed out in Timer dispatch loop";
+                fail(hostedDuplicateDiagnostic(phaseName, processor, AsyncPumpResult::timedOut));
+                return;
+            }
+
+            if (phase == Phase::waitingForFailure) {
+                const auto status = processor.getStatus();
+                if (!status.contains("Channel duplication failed"))
+                    return;
+
+                check(status.contains("Channel duplication failed: Fake hosted-instantiation failure"),
+                      "Hosted failure lost its factory diagnostic [actual getStatus=\"" + status.toStdString() + "\"]");
+                const auto afterFailure = processor.getDocument();
+                check(afterFailure.channels.size() == 1 && prism::ProcessorTestAccess::child(processor, 1) == nullptr,
+                      hostedDuplicateDiagnostic("Hosted failure was not atomic", processor, AsyncPumpResult::completed));
+
+                factory->failCreation = false;
+                check(processor.duplicateChannel(0), "Hosted retry should queue asynchronously");
+                phase = Phase::waitingForRetry;
+                phaseStarted = juce::Time::currentTimeMillis();
+                return;
+            }
+
+            if (processor.getDocument().channels.size() == 2)
+                finish();
+        } catch (const std::exception& error) {
+            fail(std::string("Hosted Timer dispatch assertion failed: ") + error.what());
+        }
     }
 
     prism::PrismProcessor& processor;
-    FakeFactoryState& factory;
-    juce::uint32 startedAt = 0;
-    bool successQueued = false;
-    bool completed = false;
-    bool failureWasAtomic = false;
-    bool timedOut = false;
+    std::shared_ptr<FakeFactoryState> factory;
+    juce::MessageManager* messages;
+    Phase phase = Phase::waitingForFailure;
+    juce::int64 phaseStarted = 0;
+    bool finished = false;
+    std::string failure;
 };
+#endif
 
 static void testSampleDuplicateCopiesAllPatternsAndPreservesUndo() {
     prism::PrismProcessor processor;
@@ -315,29 +399,57 @@ static void testHostedDuplicateOwnsAnIndependentRuntimeAndFailsAtomically() {
     source->state = { 'l', 'i', 'v', 'e', '-', 's', 't', 'a', 't', 'e' };
     prism::ProcessorTestAccess::installHosted(processor, source);
 
-    // First make the format fail. A timer sees that failure on the message
-    // thread, verifies no row appeared, then retries successfully in the same
-    // portable (non-modal) JUCE dispatch loop.
+    // First make the format fail and observe that callback before queueing the
+    // retry. The Linux/Windows driver uses one full dispatch loop for both
+    // phases; macOS instead uses a bounded CFRunLoop pump and never stops NSApp.
+#if JUCE_MAC
     factory->failCreation = true;
     check(processor.duplicateChannel(0), "Hosted failure request should queue asynchronously");
-    HostedDuplicationDispatch dispatch(processor, *factory);
-    check(dispatch.run(), "Hosted failure was not atomic or the successful retry did not commit");
+    const auto failedRequest = pumpMessagesUntil([&processor] {
+        return processor.getStatus().contains("Channel duplication failed");
+    }, 2000);
+    check(failedRequest == AsyncPumpResult::completed,
+          hostedDuplicateDiagnostic("Hosted failure callback did not arrive", processor, failedRequest));
+
+    const auto failedStatus = processor.getStatus();
+    check(failedStatus.contains("Channel duplication failed: Fake hosted-instantiation failure"),
+          "Hosted failure lost its factory diagnostic [actual getStatus=\"" + failedStatus.toStdString() + "\"]");
+    const auto afterFailure = processor.getDocument();
+    check(afterFailure.channels.size() == 1 && prism::ProcessorTestAccess::child(processor, 1) == nullptr,
+          hostedDuplicateDiagnostic("Hosted failure was not atomic", processor, failedRequest));
+
+    factory->failCreation = false;
+    check(processor.duplicateChannel(0), "Hosted retry should queue asynchronously");
+    const auto successfulRequest = pumpMessagesUntil([&processor] {
+        return processor.getDocument().channels.size() == 2;
+    }, 2000);
+    check(successfulRequest == AsyncPumpResult::completed,
+          hostedDuplicateDiagnostic("Hosted retry did not commit", processor, successfulRequest));
+#else
+    HostedDuplicateDriver(processor, factory).run();
+#endif
 
     const auto duplicated = processor.getDocument();
     auto* copy = dynamic_cast<FakeInstrument*>(prism::ProcessorTestAccess::child(processor, 1));
-    check(copy != nullptr && copy != source.get() && copy->serial != source->serial,
+    check(duplicated.channels.size() == 2 && copy != nullptr && copy != source.get() && copy->serial != source->serial,
           "Hosted duplicate shared the source plug-in runtime");
     check(copy->restores == 1 && copy->state == source->state, "Hosted duplicate did not restore current source state");
     check(duplicated.channels[1].pluginState == source->state, "Duplicated document did not retain the captured plug-in state");
 
+    const auto capturedState = copy->state;
+    check(copy->state.data() != source->state.data(), "Hosted duplicate shared mutable plug-in state storage with its source");
     source->state = { 'm', 'u', 't', 'a', 't', 'e', 'd' };
-    check(copy->state != source->state, "Hosted duplicate retained mutable state ownership with its source");
+    check(copy->state == capturedState && copy->state != source->state,
+          "Hosted duplicate retained mutable state ownership with its source");
 
     processor.undo();
     check(processor.getDocument().channels.size() == 1 && prism::ProcessorTestAccess::child(processor, 1) == nullptr,
           "Undo did not remove the independent hosted owner");
     processor.redo();
-    check(processor.getDocument().channels.size() == 2 && prism::ProcessorTestAccess::child(processor, 1) == copy,
+    const auto redone = processor.getDocument();
+    check(redone.channels.size() == 2 && redone.channels[1].id == duplicated.channels[1].id
+              && redone.channels[1].pluginState == capturedState
+              && prism::ProcessorTestAccess::child(processor, 1) == copy,
           "Redo did not retain the independent hosted runtime owner");
     processor.releaseResources();
 }
