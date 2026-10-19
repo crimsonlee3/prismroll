@@ -63,9 +63,10 @@ enum AUAssetLocation013SelfTests {
         try requireRejected((preset: presetLink, midi: localMIDI), directory: escapedRoot,
                             "preset symlink whose canonical location escapes root")
 
-        try? fileManager.removeItem(at: presetLink)
+        try fileManager.removeItem(at: presetLink)
         let localPreset = try writePlainFile(named: "instrument.aupreset", in: escapedRoot)
         let midiLink = escapedRoot.appendingPathComponent("notes.mid", isDirectory: false)
+        try fileManager.removeItem(at: localMIDI)
         try fileManager.createSymbolicLink(at: midiLink, withDestinationURL: escapedTargetAssets.midi)
         try requireRejected((preset: localPreset, midi: midiLink), directory: escapedRoot,
                             "MIDI symlink whose canonical location escapes root")
