@@ -10,16 +10,16 @@ This plan is deliberately strict about evidence. A bundle that contains metadata
 
 ## Scope guardrails
 
-- **This handoff change adds only this document.** Do not alter `CMakeLists.txt`, existing documentation, packaging, or build artifacts while preparing/reviewing this plan.
-- Implement transfer additions in the existing source/test entrypoints where possible. If a new compiled native source file or CMake target becomes unavoidable, stop and request a separate build-system review; do not silently edit CMake.
-- Do **not** build, package, install, launch Logic, request Accessibility, or claim Mac verification from this Linux workspace.
-- Do **not** use a server, browser automation, external research, folder watcher, daemon, launch agent, background Automation, global event tap, blind keystrokes, or coordinate clicking.
+- This is an implementation task. Modify source, tests, CMake registrations, packaging and documentation as needed in small reviewed commits; preserve existing behavior and validate each milestone.
+- Reuse existing source/test entrypoints where appropriate. Add focused native modules/test targets when required and keep build-system changes explicit and tested.
+- Build and test in the available environment. Use a Mac for Swift/AU/PKG checks and an authorized real Logic session for host fixtures. Do not claim Mac/Logic verification from Linux-only tests.
+- The runtime helper stays local and user-invoked: no server, watcher, daemon, hidden automation, global event tap, blind keystrokes or unverified coordinate clicking. Development research/build tools are allowed within the current session authorization.
 - Every action that can mutate Logic must begin from an explicit in-app user action. Accessibility is requested only after that action, with a clear explanation. The local helper must remain useful for validation when permission is denied.
 - Preserve the existing **FL-style visual language, shortcuts, original assets, and Mac/Logic focus**. Transfer UI is an additive export/handoff surface; it must not redesign the piano roll, replace original artwork, or regress existing keyboard behavior.
 
 ## P0 prerequisite — real FL gesture hard gate
 
-**Do not begin or advertise transfer UX work as a substitute for these defects.** The newly reported FL direction overrides any stale Acustica-related context: **do not introduce Acustica content, assets, terminology, or speculative fixes.** The parent team is adding the detailed blocking-bug record; this section is only the transfer-plan gate and assigns no piano-roll/tool implementation in this task.
+**Do not begin or advertise transfer UX work as a substitute for these defects.** The newly reported FL direction overrides any stale Acustica-related context: **do not introduce Acustica content, assets, terminology, or speculative fixes.** Read `Codex-Blocking-Tool-Bugs.md`; implement and test the tool fixes alongside the transfer work.
 
 Before transfer milestones can be presented as release-ready, exercise the actual `PianoRoll` mouse/focus lifecycle—`mouseDown`, `mouseDrag`, `mouseUp`, `paint`, cursor update, focus loss, and leave/re-enter—not only toolbar icons, menu state, or rendering/unit tests. A real-gesture fixture must prove:
 
@@ -29,11 +29,11 @@ Before transfer milestones can be presented as release-ready, exercise the actua
 - Mute/on-off works on real notes; audition/playback-tool behavior is verified by actual interaction and audible/result state.
 - Zoom is not accepted as evidence of tool correctness merely because it is partly working, and selection-grabber success does not waive the failures above.
 
-No icons-only acceptance and no speculative “claim/fix” language is acceptable. Record the input gesture, visible preview, resulting note/mute state, cursor state, and expected/observed playback for each case. This is a **P0 release hard gate before transfer claims**, not an instruction to expand the present transfer-document task into tool-code work.
+No icons-only acceptance and no speculative “claim/fix” language is acceptable. Record the input gesture, visible preview, resulting note/mute state, cursor state, and expected/observed playback for each case. This is a **P0 release hard gate before transfer claims** and includes actual tool implementation, not documentation alone.
 
 ## Truthful current status
 
-The repository is source version `0.1.6` (`CMakeLists.txt`) and contains the full new source. The top-level README still describes a compiled `0.1.5` installer as the stable user-facing baseline. This workspace contains **no discovered `.pkg` or `.zip` artifact** and provides **no evidence of an installed/verified 0.1.6 helper on a real Mac or in Logic**. Treat v0.16 as supplied source, not verified release behavior.
+The supplied source is `0.1.6` development. All 18 Linux native suites passed; the separate universal Mac 0.1.6 helper passed compilation/self-tests and C++ fixture validation. The ZIP includes the last fully validated 0.1.5 AU/PKG baseline and the compiled calibration helper in separate directories. The full 0.1.6 AU/PKG and automatic Logic receiver are unverified. `Codex-Current-State.md` and its evidence are authoritative.
 
 | Area | Present implementation | What it is **not** |
 |---|---|---|
@@ -72,7 +72,7 @@ All three routes must produce a receipt stating the source, destination, exact s
 
 ## Codex handoff package: read order and files to include
 
-When creating the source ZIP for Codex, include this document and the following source-of-truth files. Exclude build directories, `native_deps`, `.git`, temporary transfer bundles, local Diagnostics, installed apps, credentials, and unverified package artifacts. The ZIP should be source-only and should include a revision/commit identifier and SHA-256 manifest produced by the release owner.
+When creating the source ZIP for Codex, include this document and the following source-of-truth files. Exclude build directories, `native_deps`, `.git`, temporary transfer bundles, local Diagnostics, installed apps, credentials, and unverified package artifacts. The source tree stays clean; the complete ZIP separately includes the verified baseline PKG, calibration helper and optional Git bundle, with explicit versions, checksums and limits.
 
 1. `docs/Codex-Transfer-Implementation-Plan.md` — this implementation contract.
 2. `docs/Logic-Instrument-and-Notes-Transfer-Architecture.md` — governing architecture.
@@ -89,7 +89,7 @@ When creating the source ZIP for Codex, include this document and the following 
 
 - Start by preserving current v1 Quick Sampler validation and all existing tests.
 - Make a schema version bump rather than silently changing v1 behavior. Keep v1 readable as a **validation-only/calibration** payload until it is retired by an explicit compatibility decision.
-- Add tests to currently registered test files/self-test pathways unless approval is given to edit CMake.
+- Add meaningful tests to existing or new test targets, register them in CMake/CI, and run the supported suites; no separate approval is needed for routine build/test edits.
 - Do not widen the helper's filesystem authority. It receives only user-opened/user-dropped local bundles, stages per-run data only where required, and never scans the disk.
 - Do not add cloud APIs, browser calls, network transport, logging uploads, or automatic diagnostics submission.
 
@@ -225,7 +225,7 @@ Portable `createMidiDragFileForChannels` remains the all-row **notes-only** fall
 - Existing `QuickSamplerTransferTests.cpp`, `ChannelTransferTests.cpp`, `QuickSamplerHandoffTests.cpp`, and helper `--self-test` remain green on their supported platforms.
 - v1 validation accepts only fixed copied assets and rejects hash, path, symlink, WAV, MIDI, and malformed-manifest tampering as it does now.
 - Product copy says “notes only” for drag and “validation/calibration” for current helper.
-- No CMake/doc/packaging change is bundled with this plan stage.
+- Record the tested baseline and required build/test changes; subsequent stages must implement, build and package the actual functionality.
 
 ### Stage 1 — typed v2 plans and local preflight
 
@@ -334,7 +334,7 @@ Measure observed Logic Undo behavior in the disposable fixture and report it acc
 8. **No safe one-rack multi-channel host-MIDI map exists:** current source MIDI notes are directed to the selected row; `createMidiDragFileForChannels` produces a multi-track notes file but does not establish Logic destination mapping to an outer PrismRoll rack.
 9. **Channel mix/routing is not executable in the helper:** v1 records sample gain/pan and current generic native sidecar records gain/pan/output pair, but no profile-calibrated Logic mixer/output application or read-back exists. `outputPair` is not in the v1 Quick Sampler contract.
 10. **No real-host acceptance evidence:** Swift self-tests use `FakeAdapter`; C++ tests validate files and warnings. Neither proves AU load, track creation, region placement, output route, or audio in Logic.
-11. **No verified v0.16 installation/package evidence in this workspace:** helper packaging scripts exist, but no inspected installed 0.16 app/PKG or real Logic fixture is available. Keep the stable v0.15 package claim separate from source v0.16 development work.
+11. **Full 0.1.6 AU/PKG and real Logic are not verified:** the separate universal helper compile/self-test is verified, but it does not establish AU installation or a real receiver. Keep the included 0.1.5 baseline installer separate from 0.1.6 source and helper evidence.
 12. **Native drag remains unproven:** no matrix result supports direct `.aupreset`, `.cst`, or patch drag as an instrument-plus-MIDI transfer protocol.
 
 ## Definition of done
@@ -360,3 +360,7 @@ Also resolve `Codex-Count-In-Sync-Bug.md` (4/8-beat count-in must phase-align wi
 ## Non-portable note attributes: additional hard boundary
 
 `nativeSequencerEnabled=false` prevents double playback for an instrument-only fallback, but it also means ordinary Logic MIDI cannot replay private native slide/portamento/expression flags. Separate this from the same-VST3 preset fallback: implement verified bend/MPE conversion, reject exact transfer of unsupported notes, or offer a clearly labeled native-pattern/sound-preserving destination with only non-sounding or explicitly scoped Logic region content. Never label an SMF plus a private sidecar as fully editable native slide notes in Logic.
+
+## New per-channel pitch requirement
+
+Follow `Codex-Channel-Transpose-and-Scale-Mapping.md`: add per-row transpose and optional white-key scale mapping, persist raw source notes, release the actual held destination, and bake or restore the transform exactly once during transfers. This is newly requested and not yet implemented in the handoff snapshot.

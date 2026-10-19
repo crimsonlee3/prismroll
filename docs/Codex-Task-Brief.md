@@ -67,3 +67,7 @@ The instrument-only PrismRoll fallback with its native sequencer disabled is app
 ## Quick Sampler Optimized request
 
 The original attached feedback specifically asks for Quick Sampler **Optimized** when transferring a drum sample. Current sample-schema v1 accepts only Original import to preserve tuning, loudness and duration; that is a first-stage constraint, not permission to omit the requested option. Add a proved Original/Optimized choice in a versioned contract/UI. Document and test how Optimized changes tuning/gain/length and therefore root mapping, note pitch and audible comparison. Do not advertise Optimized as sound-identical without testing, or silently change the user's authored notes. The original verbatim attachment is included as `User-Feedback-Original.txt`.
+
+## New per-channel pitch feature
+
+Implement a Logic-inspector-like **per-Rack-channel transpose** control for keyboard input, audition and sequence playback without rewriting authored notes. Keep it separate from selected-note octave/semitone editing, tuning frequency, audio sample rate and sample root. The user's white-key-to-B-minor example also needs optional degree-based scale mapping: chromatic C-major-to-B transposition alone produces B major. Follow `Codex-Channel-Transpose-and-Scale-Mapping.md` for signal-flow, held-key/pedal safety, serialization and transfer/export tests. This is newly requested, not present in the current installed plug-in.
