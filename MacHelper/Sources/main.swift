@@ -26,30 +26,103 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let experimentalReceiver = ExperimentalQuickSamplerReceiver()
     private var diagnostic: LogicDiagnostic?
 
+    private var uiReady = false
+    private var pendingDocuments: [(URL, String)] = []
+    private var documentOpenReceipts: [[String: Any]] = []
+    private let documentOpenTestReportURL: URL? = {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--document-open-test-report"),
+              args.indices.contains(index + 1), args[index + 1].hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: args[index + 1])
+    }()
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // AppKit may deliver open-file events before DidFinishLaunching.
+        // Initialize controls now, but queue loading until launch completes.
+        if window == nil { buildWindow() }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        buildWindow()
-        if let path = CommandLine.arguments.dropFirst().drop(while: { $0 != "--bundle" }).dropFirst().first {
-            loadBundle(URL(fileURLWithPath: path))
+        if window == nil { buildWindow() }
+        uiReady = true
+        let queued = pendingDocuments
+        pendingDocuments.removeAll()
+        if queued.isEmpty,
+           let path = CommandLine.arguments.dropFirst().drop(while: { $0 != "--bundle" }).dropFirst().first {
+            processDocument(URL(fileURLWithPath: path), event: "commandLine")
+        } else {
+            for (url, event) in queued { processDocument(url, event: event) }
         }
+        writeDocumentOpenTestReport()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
-        loadBundle(url)
-        window.makeKeyAndOrderFront(nil)
-        application.activate(ignoringOtherApps: true)
+        for url in urls.prefix(8) { _ = receiveDocument(url, event: "openURLs") }
+    }
+
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        var accepted = !filenames.isEmpty
+        for filename in filenames.prefix(8) {
+            accepted = receiveDocument(URL(fileURLWithPath: filename), event: "openFiles") && accepted
+        }
+        sender.reply(toOpenOrPrint: accepted ? .success : .failure)
     }
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        loadBundle(URL(fileURLWithPath: filename))
-        return loadedTransfer != nil || loadedPlanV2 != nil || loadedAUTransfer != nil
+        // True acknowledges handling the document, not approval of its payload.
+        // Secure validation failures are displayed in this app, not hidden by a
+        // generic Finder 'cannot open document' alert.
+        receiveDocument(URL(fileURLWithPath: filename), event: "openFile")
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if window == nil { buildWindow() }
+        window.makeKeyAndOrderFront(nil)
+        sender.activate(ignoringOtherApps: true)
+        return true
+    }
+
+    @discardableResult private func receiveDocument(_ url: URL, event: String) -> Bool {
+        guard url.isFileURL else { return false }
+        if !uiReady {
+            if pendingDocuments.count < 8 { pendingDocuments.append((url, event)) }
+        } else {
+            processDocument(url, event: event)
+        }
+        return true
+    }
+
+    private func processDocument(_ url: URL, event: String) {
+        let validated = loadBundle(url)
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        if documentOpenTestReportURL != nil {
+            documentOpenReceipts.append(["path": url.path, "event": event,
+                                         "validated": validated, "status": statusView.string])
+            if documentOpenReceipts.count > 32 { documentOpenReceipts.removeFirst() }
+            writeDocumentOpenTestReport()
+        }
+    }
+
+    private func writeDocumentOpenTestReport() {
+        // Explicit headless/Launch Services test instrumentation only. No output
+        // path is read from the untrusted payload; production launches write none.
+        guard let reportURL = documentOpenTestReportURL else { return }
+        let report: [String: Any] = ["pid": Int(ProcessInfo.processInfo.processIdentifier),
+                                    "appVersion": "0.1.11", "uiReady": uiReady,
+                                    "opened": documentOpenReceipts]
+        do {
+            let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+            try data.write(to: reportURL, options: .atomic)
+        } catch { NSLog("PrismRoll document-open test receipt failed: %@", error.localizedDescription) }
     }
 
     private func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 840),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "PrismRoll Logic Transfer"
+        window.title = "PrismRoll Logic Transfer — 0.1.11"
+        window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 660, height: 650)
         window.center()
         window.appearance = NSAppearance(named: .darkAqua)
@@ -198,8 +271,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func loadBundle(_ url: URL) {
-        if experimentalRunning { statusView.string = "Wait for the active automatic transfer before replacing the payload."; return }
+    @discardableResult private func loadBundle(_ url: URL) -> Bool {
+        if experimentalRunning { statusView.string = "Wait for the active automatic transfer before replacing the payload."; return false }
         sharedDragPayload = nil
         loadedAUTransfer = nil
         auDragPayload = nil
@@ -231,7 +304,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 statusView.string = transfer.isNativeDragEligible
                     ? "Validated exact installed AU identity and copied preset/MIDI hashes. No Logic track has changed. Enable the experimental action in an Untitled test project for step 1; MIDI dragging is step 2. The manual preset-load fallback remains available."
                     : "Transfer disabled: " + transfer.nativeDragDisabledReason
-                return
+                return true
             }
             if let header = try? QuickSamplerTransferPlanV2.quickReadHeader(at: url), header.schemaVersion == 2 {
                 let plan = try QuickSamplerPlanValidatorV2().load(directoryOrManifest: url)
@@ -243,7 +316,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 warningView.string = dragSafetyWarning(warnings: plan.plan.warnings + gate.blockers,
                                                        unsupportedFeatures: plan.unsupportedFeatures)
                 statusView.string = "Validated V2 sample + MIDI plan locally; no Logic track has been changed. \(dragStage)\n\(manualDragStage(rootKey: plan.plan.sample.rootKey, mode: plan.plan.sample.playbackMode))"
-                return
+                return true
             }
             let transfer = try BundleValidator().load(directoryOrManifest: url)
             loadedTransfer = transfer
@@ -254,6 +327,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             warningView.string = dragSafetyWarning(warnings: p.warnings + p.mappingRequirements,
                                                    unsupportedFeatures: p.unsupportedFeatures)
             statusView.string = "Bundle validated locally. \(dragStage)\n\(manualDragStage(rootKey: p.sample.rootKey, mode: p.sample.playbackMode))\nClick “Check transfer” for the planned, non-mutating Logic receiver preflight."
+            return true
         } catch {
             loadedTransfer = nil
             loadedPlanV2 = nil
@@ -266,6 +340,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             dragView.clear(reason: "Disabled because the selected bundle was rejected.")
             previewLabel.stringValue = "No valid transfer loaded."
             statusView.string = "Bundle rejected: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -559,5 +634,13 @@ if !runHeadlessArguments() {
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.regular)
-    app.run()
+    let menu = NSMenu()
+    let item = NSMenuItem()
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "Quit PrismRoll Logic Transfer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    item.submenu = appMenu
+    menu.addItem(item)
+    app.mainMenu = menu
+    // NSApplication's delegate reference does not provide lifetime ownership.
+    withExtendedLifetime(delegate) { app.run() }
 }

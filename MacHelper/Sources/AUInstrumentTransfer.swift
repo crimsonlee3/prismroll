@@ -9,7 +9,8 @@ import AudioUnit
 struct AUInstrumentTransferManifest: Codable, Equatable {
     static let requiredFormat = "prismroll-au-instrument-transfer"
     static let requiredSchemaVersion = 1
-    static let requiredSourceVersion = "0.1.10"
+    static let requiredSourceVersion = "0.1.11"
+    static let supportedSourceVersions: Set<String> = ["0.1.10", "0.1.11"]
     static let requiredPluginFormat = "AudioUnit"
     static let requiredMIDIPitchPolicy = "sounding-pitch-baked-once"
 
@@ -331,7 +332,7 @@ struct AUInstrumentTransferValidator {
         guard manifest.format == AUInstrumentTransferManifest.requiredFormat,
               manifest.schemaVersion == AUInstrumentTransferManifest.requiredSchemaVersion,
               UUID.validated(manifest.token) != nil,
-              manifest.sourcePrismRollVersion == AUInstrumentTransferManifest.requiredSourceVersion,
+              AUInstrumentTransferManifest.supportedSourceVersions.contains(manifest.sourcePrismRollVersion),
               manifest.plugin.format == AUInstrumentTransferManifest.requiredPluginFormat,
               manifest.midiPitchPolicy == AUInstrumentTransferManifest.requiredMIDIPitchPolicy else {
             throw TransferError.invalidManifest("AU instrument transfer schema/version/format/pitch policy is not supported")
