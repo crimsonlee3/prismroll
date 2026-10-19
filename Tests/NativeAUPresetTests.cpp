@@ -95,17 +95,21 @@ juce::MemoryBlock tamperTypeIdentity (const juce::MemoryBlock& original)
     CFRelease (input);
     if (readError != nullptr) CFRelease (readError);
     check (plist != nullptr && CFGetTypeID (plist) == CFDictionaryGetTypeID(), "Captured ClassInfo is not mutable dictionary plist");
+    const auto mutablePlist = CFDictionaryCreateMutableCopy (kCFAllocatorDefault, 0,
+                                                              static_cast<CFDictionaryRef> (plist));
+    CFRelease (plist);
+    check (mutablePlist != nullptr, "Cannot make mutable ClassInfo tamper copy");
 
     const std::int32_t tampered = 0x01020304;
     const auto number = CFNumberCreate (kCFAllocatorDefault, kCFNumberSInt32Type, &tampered);
     check (number != nullptr, "Cannot make tampered identity number");
-    CFDictionarySetValue (static_cast<CFMutableDictionaryRef> (plist), CFSTR ("type"), number);
+    CFDictionarySetValue (mutablePlist, CFSTR ("type"), number);
     CFRelease (number);
 
     CFErrorRef writeError = nullptr;
-    const auto output = CFPropertyListCreateData (kCFAllocatorDefault, plist,
+    const auto output = CFPropertyListCreateData (kCFAllocatorDefault, mutablePlist,
                                                   kCFPropertyListBinaryFormat_v1_0, 0, &writeError);
-    CFRelease (plist);
+    CFRelease (mutablePlist);
     if (writeError != nullptr) CFRelease (writeError);
     check (output != nullptr, "Cannot serialize identity-tampered ClassInfo");
 
