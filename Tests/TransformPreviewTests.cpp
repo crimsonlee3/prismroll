@@ -5,7 +5,7 @@
 static void check(bool value, const char* text) { if (!value) throw std::runtime_error(text); }
 namespace prism {
 struct EditorTestAccess {
-    static void defaults(PrismEditor& e) { e.shortcutProfile = PrismEditor::ShortcutProfile::flStudio; e.addDefaultMappings(); }
+    static void defaults(PrismEditor& e) { e.shortcutProfile = PrismEditor::ShortcutProfile::flStudio; e.typingKeyboardToPiano = false; e.addDefaultMappings(); }
     static bool previewing(const PrismEditor& e) { return e.transformPreviewActive; }
     static std::size_t shownCount(const PrismEditor& e) { return e.activeSequence()->notes.size(); }
     static double shownStart(const PrismEditor& e) { return e.activeSequence()->notes.front().start; }
