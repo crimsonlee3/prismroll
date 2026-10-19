@@ -128,5 +128,15 @@ enum TransferError: Error, LocalizedError, Equatable {
 }
 
 extension UUID {
-    static func validated(_ string: String) -> UUID? { return UUID(uuidString: string) }
+    static func validated(_ string: String) -> UUID? {
+        if string.utf8.count == 32 && string.utf8.allSatisfy({
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }) {
+            let characters = Array(string)
+            let boundaries = [0, 8, 12, 16, 20, 32]
+            let dashed = (0..<5).map { String(characters[boundaries[$0]..<boundaries[$0 + 1]]) }.joined(separator: "-")
+            return UUID(uuidString: dashed)
+        }
+        return UUID(uuidString: string)
+    }
 }

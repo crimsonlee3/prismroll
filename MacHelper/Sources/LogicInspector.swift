@@ -26,7 +26,7 @@ struct AXDiagnosticNode: Codable {
     let childCount: Int?
 }
 
-struct LogicDiagnostic: Codable {
+struct LogicDiagnostic: Encodable {
     let schema = "prismroll-logic-ax-diagnostic"
     let version = 1
     let profile: LogicProfile
@@ -36,7 +36,7 @@ struct LogicDiagnostic: Codable {
     let warnings: [String]
 }
 
-struct CaptureLimits: Codable {
+struct CaptureLimits: Encodable {
     let maxNodes: Int = 6_000
     let maxDepth: Int = 18
     let timeBudgetSeconds: Double = 4.0

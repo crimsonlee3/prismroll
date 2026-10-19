@@ -11,6 +11,7 @@ struct SelfTestRunner {
             let valid = try makeBundle(root: root, midiEndTick: 38_400, exact: true, mappingRequirements: [])
             let transfer = try BundleValidator().load(directoryOrManifest: valid)
             try require(transfer.midiSummary.noteCount == 1 && transfer.midiSummary.endTick == 38_400, "valid MIDI summary differs")
+            try require(UUID.validated("3d134199fd5f42288dbdfce88c36312f") != nil, "JUCE compact token was rejected")
             try testCalibrationGatedBundle(root: root)
             try testTamper(root: root)
             try testInvalidMIDI(root: root)
@@ -30,10 +31,11 @@ struct SelfTestRunner {
     }
 
     private static func testTamper(root: URL) throws {
-        let directory = try makeBundle(root: root, midiEndTick: 38_400, exact: true, mappingRequirements: [])
+        let directory = try makeBundle(root: root, midiEndTick: 38_400, exact: true, mappingRequirements: []);
         let sample = directory.appendingPathComponent("sample.wav")
         var tampered = try Data(contentsOf: sample)
-        tampered.append(0)
+        guard !tampered.isEmpty else { throw TestFailure("test WAV unexpectedly empty") }
+        tampered[tampered.index(before: tampered.endIndex)] ^= 1
         try tampered.write(to: sample)
         do { _ = try BundleValidator().load(directoryOrManifest: directory); throw TestFailure("tampered sample was accepted") }
         catch TransferError.checksumMismatch { }
