@@ -63,3 +63,7 @@ Implement and test, do not return only a proposal. Keep a feature branch and cle
 ## Native-expression transfer nuance
 
 The instrument-only PrismRoll fallback with its native sequencer disabled is appropriate for portable MIDI driving the same VST3/AU or sampler with supported settings. It does NOT recreate private FL-native slide/portamento control notes merely because the sidecar contains their flags. For non-portable notes, implement and prove a bounded pitch-bend/MPE conversion where compatible, or offer a separately labeled sound-preserving native-pattern fallback (edit those attributes in PrismRoll; avoid also sounding the duplicated Logic MIDI). Do not claim exact private-note editing in Logic without an actual representation and test. This distinction applies to multi-row exports and offline bounce too.
+
+## Quick Sampler Optimized request
+
+The original attached feedback specifically asks for Quick Sampler **Optimized** when transferring a drum sample. Current sample-schema v1 accepts only Original import to preserve tuning, loudness and duration; that is a first-stage constraint, not permission to omit the requested option. Add a proved Original/Optimized choice in a versioned contract/UI. Document and test how Optimized changes tuning/gain/length and therefore root mapping, note pitch and audible comparison. Do not advertise Optimized as sound-identical without testing, or silently change the user's authored notes. The original verbatim attachment is included as `User-Feedback-Original.txt`.
