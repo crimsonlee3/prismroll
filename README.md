@@ -1,10 +1,10 @@
-# PrismRoll — 0.1.3 development build
+# PrismRoll — 0.1.4 development build
 
 PrismRoll is a native C++20/JUCE piano-roll and Channel Rack targeting Logic Audio Units and VST3 hosts. FL Studio's familiar piano-roll and Rack interaction is the design target; this is **not a completed or 99%-parity FL recreation**. The independently drawn graphics do not contain Image-Line code or artwork. The full feature inventory and design contract remain in `docs/manual-feature-inventory.json` and `docs/Core-Requirements.md`.
 
 ## Mac installation
 
-Use the compiled **PrismRoll-v0.1.3-macOS-Installer.pkg**. Quit Logic, double-click the package and follow Apple's Installer wizard. No Terminal commands are needed. The package installs both Audio Units system-wide in `/Library/Audio/Plug-Ins/Components`, requesting normal administrator approval and backing up existing system-wide PrismRoll components first.
+Use the compiled **PrismRoll-v0.1.4-macOS-Installer.pkg**. Quit Logic, double-click the package and follow Apple's Installer wizard. No Terminal commands are needed. The package installs both Audio Units system-wide in `/Library/Audio/Plug-Ins/Components`, requesting normal administrator approval and backing up existing system-wide PrismRoll components first.
 
 The package is not Developer ID-signed or notarized. Its plugin binaries have ad-hoc signatures; downloaded development software may require normal macOS security approval or be blocked by device policy. The installer does not disable security, delete caches, or quit Logic automatically.
 
@@ -14,13 +14,13 @@ In Logic, use **AU Instruments → PrismRoll Project → PrismRoll** in an Instr
 
 A new instance starts with a blank pattern and one Sampler channel. A quiet original sine preview is available for note/key audition. Open **Rack** to load a sample or instrument. The optional **Load slide demo** Rack-menu action loads three sample channels and is undoable; the demo no longer occupies every new instance by default. Existing saved sessions retain their own contents.
 
-Click the right edge of a note to resize; the pointer changes there. Option/Alt temporarily bypasses snap and permits sub-grid lengths. The last resized length is reused for newly drawn notes. Channel names can be renamed from the context menu or by double-clicking, and Rack header labels align with their controls. The Snap menu and toolbar use musical labels. Visible plus/minus zoom glyphs zoom horizontally and vertically; Cmd/Ctrl-wheel changes vertical zoom and adding Shift changes horizontal zoom. Drag a velocity stem directly up/down in the bottom lane. One gesture is one undo transaction.
+Click the right edge of a note to resize; the pointer changes there. Option/Alt temporarily bypasses snap and permits sub-grid lengths. The last resized length is reused for newly drawn notes. Channel names can be renamed from the context menu or by double-clicking, and Rack header labels align with their controls. The Snap menu and toolbar use musical labels. Horizontal plus/minus controls fit whole 1/2/4/8/16-bar spans; first opening shows four complete bars excluding the keyboard. Vertical plus/minus glyphs change pitch-row zoom; Cmd/Ctrl-wheel changes vertical zoom and adding Shift changes horizontal zoom. Hold left-click and sweep across the velocity lane to paint crossed notes; Shift retains selected-group stem adjustment. Existing-note previews use the stored note velocity. One gesture is one undo transaction.
 
 In Local mode, type BPM and press Return; values from 20–400 are accepted. In Host mode, BPM is read-only and follows the host. Local Play does not control Logic's transport. The piano-roll root menu groups File/Edit/Tools/View/Helpers/Select/Options. Visible Undo, Redo and Quantize controls accompany the tools. Export contains MIDI export and internal-sampler stems, not instrument loading. Dialogs are contained within the plugin editor rather than separate desktop windows.
 
 ## MIDI keyboard recording
 
-**REC arms PrismRoll's own overdub recording.** In Host mode arm it and start Logic transport; arming does not press Logic's Record button. In Local mode arming can start local transport. Incoming MIDI records into the selected Rack channel, with held notes retaining their onset channel. Notes appear after release/stop; capture includes sample-offset timing, velocity, MIDI channel/color and sustain-pedal releases. A recorded take is undoable as one transaction. COUNT selects Off/4/8 beats using Logic's metronome. New take notes stay out of pattern replay until REC is turned off. MIDI input defaults to channel 1; Options can choose another channel or All.
+**REC arms PrismRoll's own overdub recording.** In Host mode arm it and start Logic transport; arming does not press Logic's Record button. In Local mode arming can start local transport. Incoming MIDI records into the selected Rack channel, with held notes retaining their onset channel. Notes appear after release/stop; capture includes sample-offset timing, velocity, MIDI channel/color and sustain-pedal releases. A recorded take is undoable as one transaction. COUNT selects Off/4/8 quarter beats. With the Rack AU, COUNT 4 → REC → Logic Play emits four internal audio-only clicks, holds the pattern, and begins capture at pattern beat zero. Turn off Logic's audible click if using the internal one. MIDI FX has no audio output and uses Logic's metronome with its visual pre-count. Logic's own playhead keeps advancing; this does not implement DAW-wide pre-roll. New take notes stay out of pattern replay until REC is turned off. MIDI input defaults to channel 1; Options can choose another channel or All.
 
 Incoming MIDI may come from Logic regions as well as a hardware keyboard. Recording in Logic alone writes a Logic region, not this plugin's internal notes. Recording into PrismRoll requires its own REC arm. Use Logic Play/cycle and metronome with PrismRoll REC, leaving Logic Record off to avoid duplicate recording/playback. Recording and GUI focus still need testing with the actual keyboard and Logic setup.
 
@@ -44,7 +44,7 @@ DRAG MIDI creates a temporary current-channel note file and uses an OS drag stra
 
 ## Test status and remaining work
 
-See `docs/Logic-Test-Fixes-0.1.3.md` for current Logic test feedback and targeted regressions. Source tests cover engine/recording safety, edit continuity, velocity dragging, dialog containment, recording/document integration, state, MIDI, sampler stems and logical outputs. The added audio-routing suite checks sequenced source PCM, timing jitter, graph freshness, hosted chord note-ons, editor reopening, keyboard/pedal release and rename. Mac build/test and AU validation results must be checked for the particular installer build; Linux builds do not prove AU loading in Logic.
+See `docs/Logic-Test-Fixes-0.1.4.md` for current Logic test feedback and targeted regressions. Source tests cover engine/recording safety, edit continuity, velocity dragging, dialog containment, recording/document integration, state, MIDI, sampler stems and logical outputs. The added audio-routing suite checks sequenced source PCM, timing jitter, graph freshness, hosted chord note-ons, editor reopening, keyboard/pedal release and rename. Mac build/test and AU validation results must be checked for the particular installer build; Linux builds do not prove AU loading in Logic.
 
 Full FL tool algorithms/presets, scale/chord features, advanced channel swing/looping, envelopes/choke/stretch/slicing, automation, score/script compatibility, central receivers, comprehensive hosted-plugin support, sample-accurate historical seek reconstruction and exact visual/interaction parity remain requirements—not claimed features. Real Logic playback, audio quality, host focus and bounce still require hands-on acceptance.
 
@@ -63,3 +63,7 @@ ctest --test-dir build --output-on-failure
 Engine/recording-only builds use `-DPRISM_BUILD_PLUGINS=OFF`. Native UI tests use xvfb on headless Linux. A Linux plugin cannot be installed into Logic on macOS.
 
 JUCE licensing terms apply. Select an appropriate commercial/open-source distribution path before release. This project is not affiliated with Image-Line, Apple or Steinberg. Stochas and Helio informed earlier architecture research; no code from them was copied into this implementation.
+
+## Version 0.1.4 local workflow
+
+Drag supported audio files from Finder or a compatible Logic Files file drag onto an existing Rack row to replace its sample, or onto +ADD/empty Rack space to create a new sample row. The Rack uses a subtly warmer surface and a contrasted +ADD control. Transposition uses FL-style Shift+Up/Down for semitones and Ctrl/Cmd+Up/Down for octaves; the optional Logic-style profile uses Option+Up/Down and Shift+Option+Up/Down. Tool grid controls use musical straight/triplet divisions instead of raw decimal beat values. See docs/Logic-Test-Fixes-0.1.4.md for actual acceptance results and limitations.

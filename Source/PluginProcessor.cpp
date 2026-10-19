@@ -157,6 +157,15 @@ void PrismProcessor::prepareToPlay(double sampleRate, int expectedFrames) {
     hostScratch.setSize(16, preparedFrames); hostScratch.clear();
     sourceMidi.ensureSize(262144);
     recordingWasArmed = false; recordingElapsedBeats = 0.0; recordCountInRemaining.store(0.0);
+    patternClockOffsetActive = false; patternClockBeat = 0.0;
+    countClickLength = std::clamp(static_cast<int>(std::ceil(sampleRate * 0.018)), 1, static_cast<int>(countClickStrong.size()));
+    countClickPosition = countClickLength;
+    for (int i = 0; i < countClickLength; ++i) {
+        const double t = static_cast<double>(i) / sampleRate;
+        const double envelope = std::exp(-t / 0.004) * std::min(1.0, t / 0.0005) * (1.0 - static_cast<double>(i) / countClickLength);
+        countClickStrong[static_cast<std::size_t>(i)] = static_cast<float>(0.18 * envelope * std::sin(2.0 * juce::MathConstants<double>::pi * 1320.0 * t));
+        countClickWeak[static_cast<std::size_t>(i)] = static_cast<float>(0.15 * envelope * std::sin(2.0 * juce::MathConstants<double>::pi * 880.0 * t));
+    }
     for (auto& midi : childMidi) midi.ensureSize(262144);
     for (auto& child : instruments) if (child) { child->setPlayHead(&childPlayhead); child->setRateAndBufferSizeDetails(sampleRate, expectedFrames); child->prepareToPlay(sampleRate, expectedFrames); }
     sampler.allNotesOff(); scheduler.reset(); recorder.reset(); localBeat = 0.0;
@@ -164,6 +173,7 @@ void PrismProcessor::prepareToPlay(double sampleRate, int expectedFrames) {
 void PrismProcessor::releaseResources() {
     sampler.allNotesOff(); scheduler.reset(); recorder.reset();
     hostClockPrimed = false; previousHostPlaying = false;
+    patternClockOffsetActive = false; recordingWasArmed = false; countClickPosition = countClickLength;
     heldMidiKeys.fill({}); sustainDown.fill(false);
     for (auto& child : instruments) if (child) child->releaseResources();
 }
@@ -238,6 +248,7 @@ void PrismProcessor::setRecording(bool armed) noexcept {
         timerCallback(); // Drain the preceding take before its undo checkpoint.
         beginTransaction();
         std::lock_guard lock(documentMutex); stagedRecordingNotes.clear();
+        recordCountInRemaining.store(recordCountInBars.load() * 4.0);
     }
     recorder.setArmed(armed);
     if (!armed) {
@@ -341,12 +352,30 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     double beat = useHost ? *position->getPpqPosition() : localBeat;
     const double bpm = useHost ? position->getBpm().orFallback(120.0) : localBpm.load();
     actualBpm.store(bpm);
+    double meter = 4.0;
+    if (useHost && position->getTimeSignature().hasValue()) {
+        const auto signature = *position->getTimeSignature();
+        if (signature.numerator > 0 && signature.denominator > 0) meter = signature.numerator * 4.0 / signature.denominator;
+    }
+    beatsPerBar.store(meter);
     const bool playing = useHost ? position->getIsPlaying() : localPlaying.load();
     const int frames = audio.getNumSamples();
+    bool countTimelineSeek = false;
+    if (patternClockOffsetActive && useHost && playing && hostClockPrimed && previousHostPlaying) {
+        const double gap = beat - expectedHostBeat;
+        const double tolerance = std::max(0.01, static_cast<double>(frames) * bpm / (1200.0 * currentSampleRate));
+        bool cycleWrap = false;
+        if (position->getIsLooping() && position->getLoopPoints().hasValue()) {
+            const auto loop = *position->getLoopPoints();
+            const double length = loop.ppqEnd - loop.ppqStart;
+            cycleWrap = length > 0.0 && std::abs(gap + length) <= tolerance;
+        }
+        countTimelineSeek = !cycleWrap && std::abs(gap) > tolerance;
+    }
     if (useHost && position->getTimeInSamples().hasValue()) {
         const auto sampleTime = *position->getTimeInSamples();
         const double plausibleDrift = std::max(0.25, static_cast<double>(frames) * bpm / (15.0 * currentSampleRate));
-        if (hostClockPrimed && previousHostPlaying && playing && sampleTime == expectedHostSample
+        if (!countTimelineSeek && hostClockPrimed && previousHostPlaying && playing && sampleTime == expectedHostSample
             && std::abs(beat - expectedHostBeat) < plausibleDrift) beat = expectedHostBeat;
         expectedHostSample = sampleTime + frames;
         expectedHostBeat = beat + (playing ? static_cast<double>(frames) * bpm / (60.0 * currentSampleRate) : 0.0);
@@ -375,15 +404,31 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     if (inputMonitoring.load()) midi.addEvents(sourceMidi, 0, frames, 0);
 #endif
     const bool armed = recorder.isArmed();
-    if (!armed) { recordingWasArmed = false; recordingElapsedBeats = 0.0; recordCountInRemaining.store(0.0); }
+    bool countStarted = false;
+    if (countTimelineSeek) {
+        if (patternClockBeat < 0.0) recordingWasArmed = false;
+        patternClockOffsetActive = false; countClickPosition = countClickLength;
+        scheduler.reset(); countStarted = true;
+    }
+    if (!playing) {
+        patternClockOffsetActive = false; patternClockBeat = 0.0; countClickPosition = countClickLength;
+        recordingWasArmed = false; recordingElapsedBeats = 0.0;
+    }
+    if (!armed) {
+        if (patternClockOffsetActive && patternClockBeat < 0.0) { patternClockOffsetActive = false; countClickPosition = countClickLength; }
+        recordingWasArmed = false; recordingElapsedBeats = 0.0; recordCountInRemaining.store(0.0);
+    }
     else if (playing && !recordingWasArmed) {
         recordingWasArmed = true;
         recordingElapsedBeats = 0.0;
-        const double nextBar = std::ceil((beat - 1.0e-8) / 4.0) * 4.0;
-        recordingCountInTarget = recordCountInBars.load() > 0 ? std::max(0.0, nextBar - beat) + recordCountInBars.load() * 4.0 : 0.0;
+        recordingCountInTarget = recordCountInBars.load() * 4.0;
+        if (recordingCountInTarget > 0.0) {
+            patternClockOffsetActive = true; patternClockBeat = -recordingCountInTarget;
+            countClickPosition = countClickLength; scheduler.reset(); countStarted = true;
+        }
     }
     const bool explicitPanic = panicRequested.exchange(false);
-    const bool doPanic = rebuildPlayback || stopped || explicitPanic;
+    const bool doPanic = rebuildPlayback || stopped || explicitPanic || countStarted;
     int previewCount = 0; RenderEvent auditionEvent;
     while (previewCount < static_cast<int>(previewEvents.size()) && preview.pop(auditionEvent)) previewEvents[static_cast<std::size_t>(previewCount++)] = auditionEvent;
     if (doPanic) sampler.allNotesOff();
@@ -392,10 +437,20 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         const int count = std::min(preparedFrames, frames - base);
         for (auto& child : childMidi) child.clear();
         if (base == 0 && (doPanic || editOverflow)) sendAllNotesOffToChildren();
-        HostContext context{beat + static_cast<double>(base) * bpm / (60.0 * currentSampleRate), bpm, currentSampleRate, count, playing, true};
+        HostContext context{patternClockOffsetActive ? patternClockBeat : beat + static_cast<double>(base) * bpm / (60.0 * currentSampleRate), bpm, currentSampleRate, count, playing, true};
         const double framesPerBeat = 60.0 * currentSampleRate / bpm;
         const double remaining = armed && recordingWasArmed ? std::max(0.0, recordingCountInTarget - recordingElapsedBeats) : recordCountInBars.load() * 4.0;
-        const int captureGate = armed && remaining > 0.0 ? static_cast<int>(std::min(static_cast<double>(count), std::ceil(remaining * framesPerBeat - 1.0e-8))) : 0;
+        const int captureGate = armed && remaining > 0.0 ? static_cast<int>(std::min(static_cast<double>(count), std::ceil(remaining * framesPerBeat - 1.0e-7))) : 0;
+        std::array<int, 8> clickOffsets{}; std::array<bool, 8> clickAccents{}; int clickCount = 0;
+        if (armed && playing && recordCountInClickEnabled.load() && recordingElapsedBeats < recordingCountInTarget - 1.0e-8) {
+            for (double mark = std::ceil(recordingElapsedBeats - 1.0e-8); mark < recordingCountInTarget && clickCount < 8; mark += 1.0) {
+                const auto offset = static_cast<int>(std::llround((mark - recordingElapsedBeats) * framesPerBeat));
+                if (offset >= count) break;
+                if (offset < 0) continue;
+                clickOffsets[static_cast<std::size_t>(clickCount)] = offset;
+                clickAccents[static_cast<std::size_t>(clickCount++)] = static_cast<int>(mark) % 4 == 0;
+            }
+        }
         std::size_t recordCount = 0;
         if (armed) for (const auto metadata : sourceMidi) {
             if (metadata.samplePosition < base || metadata.samplePosition >= base + count) continue;
@@ -427,6 +482,11 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
             recordingInput[j] = value;
         }
         auto recordingContext = context;
+        if (captureGate > 0) {
+            recordingContext.beat += static_cast<double>(captureGate) / framesPerBeat;
+            recordingContext.frames -= captureGate;
+            for (std::size_t i = 0; i < recordCount; ++i) recordingInput[i].sampleOffset -= captureGate;
+        }
         if (captureGate == count) recordingContext.playing = false;
         recorder.process(recordingContext, rowCount > 0 ? snapshot.channels[static_cast<std::size_t>(selected)].id : 0,
             snapshot.patternLength, std::span<const RecordingMidiEvent>(recordingInput.data(), recordCount));
@@ -434,7 +494,12 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         recordCountInRemaining.store(armed ? std::max(0.0, remaining - (playing ? static_cast<double>(count) / framesPerBeat : 0.0)) : 0.0);
         const int prefix = base == 0 && !editOverflow ? editOffCount : 0;
         for (int i = 0; i < prefix; ++i) events[static_cast<std::size_t>(i)] = editOffEvents[static_cast<std::size_t>(i)];
-        int used = prefix + scheduler.process(snapshot, context, std::span<RenderEvent>(events.data() + prefix, events.size() - static_cast<std::size_t>(prefix)));
+        auto schedulingContext = context;
+        schedulingContext.beat += static_cast<double>(captureGate) / framesPerBeat;
+        schedulingContext.frames -= captureGate;
+        if (captureGate == count) schedulingContext.playing = false;
+        int used = prefix + scheduler.process(snapshot, schedulingContext, std::span<RenderEvent>(events.data() + prefix, events.size() - static_cast<std::size_t>(prefix)));
+        for (int i = prefix; i < used; ++i) events[static_cast<std::size_t>(i)].sampleOffset += captureGate;
         const bool schedulingReset = scheduler.discontinuityDetected();
         if (schedulingReset) {
             sampler.allNotesOff();
@@ -560,13 +625,30 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
                 l[frame] += sl * gainL; r[frame] += sr * gainR;
             }
         }
+        // The pre-count is audio-only, added after Rack rendering. It never
+        // enters MIDI ingress, child instruments, score capture or stem export.
+        if (playing && armed && recordCountInClickEnabled.load() && outputs[0] && outputs[1]) {
+            int nextClick = 0;
+            for (int frame = 0; frame < count; ++frame) {
+                if (nextClick < clickCount && frame == clickOffsets[static_cast<std::size_t>(nextClick)]) {
+                    countClickPosition = 0; countClickAccent = clickAccents[static_cast<std::size_t>(nextClick++)];
+                }
+                if (countClickPosition < countClickLength) {
+                    const auto value = (countClickAccent ? countClickStrong : countClickWeak)[static_cast<std::size_t>(countClickPosition++)];
+                    outputs[0][frame] += value; outputs[1][frame] += value;
+                }
+            }
+        } else countClickPosition = countClickLength;
 #endif
+        if (playing && patternClockOffsetActive) patternClockBeat += static_cast<double>(count) / framesPerBeat;
     }
 #if !PRISM_MIDI_FX
     midi.clear();
 #endif
     if (!useHost && playing) localBeat += static_cast<double>(frames) * bpm / (60.0 * currentSampleRate);
-    playheadBeat.store(snapshot.patternLength > 0 ? std::fmod(beat, snapshot.patternLength) : beat);
+    const double displayBeat = patternClockOffsetActive ? std::max(0.0, patternClockBeat) : beat;
+    const double phase = snapshot.patternLength > 0 ? std::fmod(displayBeat, snapshot.patternLength) : displayBeat;
+    playheadBeat.store(phase < 0.0 ? phase + snapshot.patternLength : phase);
 }
 
 bool PrismProcessor::loadSample(int channel, const juce::File& file) {
@@ -677,6 +759,7 @@ void PrismProcessor::getStateInformation(juce::MemoryBlock& destination) {
     root->setProperty("schema", 1); root->setProperty("session", juce::String(document.sessionId)); root->setProperty("nextId", static_cast<juce::int64>(document.nextId));
     root->setProperty("activePattern", static_cast<juce::int64>(document.activePattern)); root->setProperty("activeChannel", activeChannel.load()); root->setProperty("localBpm", localBpm.load()); root->setProperty("followHost", followHost.load());
     root->setProperty("midiInputChannel", midiInputChannel.load()); root->setProperty("inputMonitoring", inputMonitoring.load()); root->setProperty("recordCountInBars", recordCountInBars.load());
+    root->setProperty("recordCountInClickEnabled", recordCountInClickEnabled.load());
     juce::Array<juce::var> channelArray;
     for (std::size_t index = 0; index < document.channels.size(); ++index) {
         auto& c = document.channels[index]; auto* o = new juce::DynamicObject;
@@ -725,6 +808,7 @@ void PrismProcessor::setStateInformation(const void* data, int size) {
     midiInputChannel.store(root.hasProperty("midiInputChannel") ? std::clamp(static_cast<int>(root["midiInputChannel"]), 0, 16) : 1);
     inputMonitoring.store(root.hasProperty("inputMonitoring") ? static_cast<bool>(root["inputMonitoring"]) : true);
     recordCountInBars.store(root.hasProperty("recordCountInBars") ? std::clamp(static_cast<int>(root["recordCountInBars"]), 0, 2) : 0);
+    recordCountInClickEnabled.store(root.hasProperty("recordCountInClickEnabled") ? static_cast<bool>(root["recordCountInClickEnabled"]) : true);
     std::weak_ptr<int> alive = lifetime;
     juce::MessageManager::callAsync([this, alive] { if (alive.expired()) return; const auto d = getDocument();
         for (int i = 0; i < static_cast<int>(d.channels.size()); ++i) { const auto& c = d.channels[static_cast<std::size_t>(i)];

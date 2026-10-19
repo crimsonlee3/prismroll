@@ -1,6 +1,6 @@
-# Install PrismRoll 0.1.3 on macOS
+# Install PrismRoll 0.1.4 on macOS
 
-Use **PrismRoll-v0.1.3-macOS-Installer.pkg** for normal installation. Quit Logic, double-click the package and follow Apple's Installer wizard. macOS requests administrator approval. You do not need Terminal commands, CMake, JUCE or Xcode to install the compiled package.
+Use **PrismRoll-v0.1.4-macOS-Installer.pkg** for normal installation. Quit Logic, double-click the package and follow Apple's Installer wizard. macOS requests administrator approval. You do not need Terminal commands, CMake, JUCE or Xcode to install the compiled package.
 
 The package installs `PrismRoll.component` and `PrismRoll MIDI FX.component` into `/Library/Audio/Plug-Ins/Components` for all users. Existing system-wide copies are backed up in `/Library/Audio/Plug-Ins/PrismRoll-Backups` before replacement. The installer does not modify Logic projects, remove per-user copies, quit apps automatically, delete plugin caches or change security settings.
 

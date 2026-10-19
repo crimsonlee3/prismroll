@@ -4,6 +4,12 @@
 #include <cmath>
 #include <stdexcept>
 
+namespace prism {
+struct EditorTestAccess {
+    static juce::Point<float> edge(const PrismEditor& e, const Note& n, float y) { return {static_cast<float>(58.0 + (n.start + n.length - e.viewBeat) * e.zoomX - 2.0), y}; }
+};
+}
+
 static void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -213,7 +219,7 @@ int main(int argc, char** argv) {
         canvas->mouseUp(click);
         const auto createdDocument = previewProcessor.getDocument();
         const auto created = prism::sequence(createdDocument, createdDocument.channels[0].id)->notes.back();
-        const juce::Point<float> edge(static_cast<float>(58.0 + (created.start + created.length) * 76.0 - 2.0), 120.0f);
+        const auto edge = prism::EditorTestAccess::edge(*nativeEditor, created, 120.0f);
         const juce::Point<float> shorter(edge.x - 10.0f, edge.y);
         const int resizeMods = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier;
         canvas->mouseDown(mouse(edge, edge, false, resizeMods));

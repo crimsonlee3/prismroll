@@ -13,7 +13,8 @@ namespace prism {
 class PrismEditor final : public juce::AudioProcessorEditor,
                           private juce::Timer,
                           public juce::SettableTooltipClient,
-                          public juce::ApplicationCommandTarget
+                          public juce::ApplicationCommandTarget,
+                          public juce::FileDragAndDropTarget
 {
 public:
     explicit PrismEditor (PrismProcessor&);
@@ -33,6 +34,14 @@ public:
     // Kept appended to the existing command range so saved key mappings remain stable.
     static constexpr juce::CommandID stretchHalfCommand = 0x505229;
     static constexpr juce::CommandID stretchDoubleCommand = 0x50522a;
+    // Stable, callable note-edit commands. They operate on the selection, or the
+    // active channel's complete sequence when nothing is selected.
+    static constexpr juce::CommandID transposeSemitoneUpCommand = 0x50522b;
+    static constexpr juce::CommandID transposeSemitoneDownCommand = 0x50522c;
+    static constexpr juce::CommandID transposeOctaveUpCommand = 0x50522d;
+    static constexpr juce::CommandID transposeOctaveDownCommand = 0x50522e;
+    static constexpr juce::CommandID shiftNotesLeftCommand = 0x50522f;
+    static constexpr juce::CommandID shiftNotesRightCommand = 0x505230;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -44,6 +53,13 @@ public:
     void focusLost (FocusChangeType) override;
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
+    // Root delegation makes native Finder/Logic Files drops testable and lets the
+    // visible rack own the row-specific handling/hover geometry.
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int x, int y) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
 
     // ApplicationCommandTarget: mappings are persisted in ApplicationProperties.
     void getAllCommands (juce::Array<juce::CommandID>&) override;
@@ -59,6 +75,7 @@ private:
     // FL-style single-key tools, Shift-drag cloning and Alt snap bypass.
     enum class Tool { pencil, paint, slice, deleteNotes, select, mute, audition, zoom, slide, portamento };
     enum class Transform { chop, quantise, strum, arpeggiate, legato };
+    enum class ShortcutProfile { flStudio, logic };
     enum Command : juce::CommandID {
         toolPencil = 0x505200, toolPaint, toolSlice, toolDelete, toolSelect,
         toolMute, toolAudition, toolZoom, toolSlide, toolPortamento,
@@ -70,7 +87,10 @@ private:
         invertSelection = invertSelectionCommand, toggleTypingKeyboard = toggleTypingKeyboardCommand,
         toggleGhostNotes = toggleGhostNotesCommand, resetKeyMappings = resetKeyMappingsCommand,
         quickQuantiseCommand = quickQuantiseCommandID,
-        stretchHalf = stretchHalfCommand, stretchDouble = stretchDoubleCommand
+        stretchHalf = stretchHalfCommand, stretchDouble = stretchDoubleCommand,
+        transposeSemitoneUp = transposeSemitoneUpCommand, transposeSemitoneDown = transposeSemitoneDownCommand,
+        transposeOctaveUp = transposeOctaveUpCommand, transposeOctaveDown = transposeOctaveDownCommand,
+        shiftNotesLeft = shiftNotesLeftCommand, shiftNotesRight = shiftNotesRightCommand
     };
 
     PrismProcessor& processor;
@@ -97,6 +117,11 @@ private:
     double snapBeats = 0.25;
     double viewBeat = 0.0;
     float zoomX = 76.0f;
+    // Fit presets always fill the grid (not the piano keyboard); wheel/tool zoom
+    // deliberately leaves this mode so a fine user zoom is never timer-reset.
+    int horizontalZoomBars = 4;
+    bool horizontalZoomIsFit = true;
+    double lastBeatsPerBar = 4.0;
     int topPitch = 84;
     int rowHeight = 17;
     double lastEditedLength = 0.25;
@@ -105,6 +130,7 @@ private:
     bool ghostNotesVisible = true;
     bool noteLabelsVisible = true;
     bool altDragCopies = true;
+    ShortcutProfile shortcutProfile = ShortcutProfile::flStudio;
     // The native file drag must begin from mouseDrag, never from a click.
     bool midiDragPress = false;
     bool midiDragStarted = false;
@@ -151,6 +177,7 @@ private:
     void finishEmbeddedDialog (int);
     void showTransformDialog (Transform);
     void runTransform (Transform, double amount, float secondary = 0.0f);
+    void transposeOrShiftNotes (int semitones, double beatDelta);
     void showNoteProperties (Id);
     void chooseFile (int channel, bool plugin, const juce::File& initialDirectory = {});
     void exportMidi();
@@ -162,9 +189,14 @@ private:
     void showStretchDialog();
     void commitTempoEditor();
     void updateTempoEditor();
+    double beatsPerBar() const;
+    void refitHorizontalZoom();
+    void setHorizontalZoomBars (int bars);
     void saveKeyMappings();
     void loadKeyMappings();
     void addDefaultMappings();
+    void setShortcutProfile (ShortcutProfile);
+    juce::String shortcutProfileName() const;
     static void externalMidiDragFinished();
     bool dispatchConfiguredCommand (const juce::KeyPress&);
     bool textEditorHasFocus() const;

@@ -26,6 +26,52 @@ const juce::Colour ghost { 0xff9aa1a6 };
 const juce::Colour stepRed { 0xffc76058 };
 constexpr auto lastSampleDirectorySetting = "PrismRollLastSampleDirectoryV01";
 constexpr auto altDragCopySetting = "PrismRollAltDragCopyV013";
+constexpr auto shortcutProfileSetting = "PrismRollShortcutProfileV02";
+constexpr auto shortcutSchemaSetting = "PrismRollShortcutSchemaV02";
+constexpr int shortcutSchemaVersion = 4;
+
+template <typename Processor>
+double processorBeatsPerBar (const Processor& p)
+{
+    // The processor getter is arriving alongside this editor work. This keeps
+    // the editor source-compatible during that handoff while calling it whenever
+    // it is publicly available.
+    if constexpr (requires (const Processor& candidate) { candidate.getBeatsPerBar(); })
+    {
+        const auto beats = static_cast<double> (p.getBeatsPerBar());
+        if (std::isfinite (beats) && beats > 0.0) return beats;
+    }
+    return 4.0;
+}
+
+template <typename Processor>
+bool recordCountInClickEnabled (const Processor& p)
+{
+    if constexpr (requires (const Processor& candidate) { candidate.getRecordCountInClickEnabled(); })
+        return p.getRecordCountInClickEnabled();
+    return false;
+}
+
+template <typename Processor>
+void setRecordCountInClickEnabled (Processor& p, bool enabled)
+{
+    if constexpr (requires (Processor& candidate) { candidate.setRecordCountInClickEnabled (true); })
+        p.setRecordCountInClickEnabled (enabled);
+    else
+        juce::ignoreUnused (p, enabled);
+}
+
+enum class RackDropKind { none, audio, plugin };
+
+RackDropKind rackDropKind (const juce::String& path)
+{
+    const auto extension = juce::File (path).getFileExtension().toLowerCase();
+    if (extension == ".vst3" || extension == ".component") return RackDropKind::plugin;
+    static constexpr const char* audioExtensions[] = { ".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", ".caf" };
+    for (const auto* candidate : audioExtensions)
+        if (extension == candidate) return RackDropKind::audio;
+    return RackDropKind::none;
+}
 
 bool blackKey (int pitch)
 {
@@ -115,6 +161,98 @@ struct DialogValues
 {
     juce::String amount, second, velocity, pan, channelName;
     int colour = 1, slide = 1, portamento = 1;
+};
+
+struct MusicalRate
+{
+    const char* label;
+    double beats;
+};
+
+// Exact musical rates, never a percentage-derived approximation. These labels
+// correspond to quarter-note beats, so the value passed to the engine is stable.
+static constexpr MusicalRate musicalRates[] = {
+    { "1/32 note  (1/8 beat)", 0.125 },
+    { "1/16 note  (1/4 beat)", 0.25 },
+    { "1/8 note  (1/2 beat)", 0.5 },
+    { "1/4 note  (1 beat)", 1.0 },
+    { "1/2 note  (2 beats)", 2.0 },
+    { "1 bar  (4 beats)", 4.0 },
+    { "1/32-note triplet  (1/12 beat)", 1.0 / 12.0 },
+    { "1/16-note triplet  (1/6 beat)", 1.0 / 6.0 },
+    { "1/8-note triplet  (1/3 beat)", 1.0 / 3.0 },
+    { "1/4-note triplet  (2/3 beat)", 2.0 / 3.0 },
+    { "1/2-note triplet  (4/3 beats)", 4.0 / 3.0 }
+};
+
+class MusicalGridControls final : public juce::Component
+{
+public:
+    MusicalGridControls (bool showStrengthIn, double initialBeats)
+        : showStrength (showStrengthIn)
+    {
+        divisionLabel.setText ("Musical grid", juce::dontSendNotification);
+        addAndMakeVisible (divisionLabel);
+        int nearest = 0;
+        for (int i = 1; i < (int) std::size (musicalRates); ++i)
+            if (std::abs (musicalRates[(size_t) i].beats - initialBeats)
+                < std::abs (musicalRates[(size_t) nearest].beats - initialBeats)) nearest = i;
+        division.setRange (0.0, (double) std::size (musicalRates) - 1.0, 1.0);
+        division.setSliderStyle (juce::Slider::LinearHorizontal);
+        division.setTextBoxStyle (juce::Slider::TextBoxRight, false, 160, 20);
+        division.textFromValueFunction = [] (double value)
+        {
+            const auto index = juce::jlimit (0, (int) std::size (musicalRates) - 1, (int) std::round (value));
+            return juce::String (musicalRates[(size_t) index].label);
+        };
+        division.setValue (nearest, juce::dontSendNotification);
+        division.setTooltip ("Choose an exact straight or triplet musical division.");
+        addAndMakeVisible (division);
+
+        if (showStrength)
+        {
+            strength.setRange (0.0, 100.0, 1.0);
+            strength.setValue (100.0, juce::dontSendNotification);
+            strength.setSliderStyle (juce::Slider::LinearHorizontal);
+            strength.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
+            strength.onValueChange = [this] { updateStrengthText(); };
+            addAndMakeVisible (strengthLabel);
+            addAndMakeVisible (strength);
+            updateStrengthText();
+        }
+        setSize (338, showStrength ? 82 : 48);
+    }
+
+    double gridBeats() const
+    {
+        const auto index = juce::jlimit (0, (int) std::size (musicalRates) - 1, (int) std::round (division.getValue()));
+        return musicalRates[(size_t) index].beats;
+    }
+
+    float strengthNormalised() const { return (float) (strength.getValue() / 100.0); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds();
+        divisionLabel.setBounds (area.removeFromTop (18));
+        division.setBounds (area.removeFromTop (25));
+        if (showStrength)
+        {
+            strengthLabel.setBounds (area.removeFromTop (18));
+            strength.setBounds (area.removeFromTop (24));
+        }
+    }
+
+private:
+    void updateStrengthText()
+    {
+        strengthLabel.setText ("Quantize strength: " + juce::String ((int) std::round (strength.getValue())) + "%",
+                               juce::dontSendNotification);
+    }
+
+    bool showStrength = false;
+    juce::Label divisionLabel, strengthLabel;
+    juce::Slider division, strength;
 };
 
 // finishEmbeddedDialog explicitly captures values while the editor still owns
@@ -217,7 +355,27 @@ public:
 
         if (velocityArea().contains (p) && p.x >= keyboardWidth)
         {
-            if (auto hit = noteAt (p, true))
+            // Normal lane drags paint any crossed velocity stem, including when
+            // the press begins in blank space. Shift retains the former selected
+            // group-stem adjustment for precise relative edits.
+            if (! event.mods.isShiftDown())
+            {
+                // A velocity-lane press on a stem is also an audition gesture.
+                // Use the stored velocity rather than a generic preview level.
+                if (auto hit = noteAt (p, true))
+                    if (const auto* note = findNote (*hit))
+                    {
+                        mousePitch = note->pitch;
+                        owner.auditionOn (mousePitch, note->velocity);
+                        dragPreview = true;
+                    }
+                dragKind = DragKind::velocityPaint;
+                lastVelocityPoint = p;
+                velocityPainted.clear();
+                paintVelocitySwept (p, p);
+                repaint();
+            }
+            else if (auto hit = noteAt (p, true))
             {
                 if (! owner.selected.contains (*hit))
                 {
@@ -234,11 +392,6 @@ public:
         }
 
         if (! grid.contains (p)) return;
-        if (auto stretchHandle = visibleSelectionStretchHandle(); stretchHandle.has_value() && stretchHandle->contains (p))
-        {
-            beginStretchDrag();
-            return;
-        }
         const auto hit = noteAt (p, false);
         if (event.mods.isRightButtonDown())
         {
@@ -257,6 +410,13 @@ public:
             marqueeToggle = event.mods.isShiftDown();
             if (! marqueeToggle) owner.selected.clear();
             dragKind = DragKind::marquee;
+            return;
+        }
+
+        // Modifier selection and right erase take precedence over this handle.
+        if (auto stretchHandle = visibleSelectionStretchHandle(); stretchHandle.has_value() && stretchHandle->contains (p))
+        {
+            beginStretchDrag();
             return;
         }
 
@@ -299,6 +459,7 @@ public:
             if (owner.tool == Tool::zoom)
             {
                 owner.zoomX = juce::jlimit (24.0f, 220.0f, owner.zoomX * (event.mods.isShiftDown() ? 0.84f : 1.18f));
+                owner.horizontalZoomIsFit = false;
                 repaint();
                 return;
             }
@@ -423,7 +584,8 @@ public:
 
         if (dragKind == DragKind::marquee)
         {
-            marquee = juce::Rectangle<int>::leftTopRightBottom (mouseStart.x, mouseStart.y, p.x, p.y);
+            marquee = juce::Rectangle<int>::leftTopRightBottom (std::min (mouseStart.x, p.x), std::min (mouseStart.y, p.y),
+                                                                 std::max (mouseStart.x, p.x) + 1, std::max (mouseStart.y, p.y) + 1);
             updateMarqueeSelection();
             repaint();
             return;
@@ -440,6 +602,14 @@ public:
         if (dragKind == DragKind::velocity)
         {
             updateVelocity (normalisedVelocity (p));
+            repaint();
+            return;
+        }
+
+        if (dragKind == DragKind::velocityPaint)
+        {
+            paintVelocitySwept (lastVelocityPoint, p);
+            lastVelocityPoint = p;
             repaint();
             return;
         }
@@ -494,7 +664,7 @@ public:
             owner.lastEditedLength = std::max (minimum, base.front().length + deltaBeat);
         if (dragKind == DragKind::move && ! base.empty()) {
             const int next = juce::jlimit (0, 127, base.front().pitch + deltaPitch);
-            if (next != mousePitch) { owner.auditionOff (mousePitch); mousePitch = next; owner.auditionOn (mousePitch); }
+            if (next != mousePitch) { owner.auditionOff (mousePitch); mousePitch = next; owner.auditionOn (mousePitch, base.front().velocity); }
         }
         repaint();
     }
@@ -505,6 +675,8 @@ public:
         dragPreview = false;
         if (dragKind == DragKind::move || dragKind == DragKind::resize || dragKind == DragKind::velocity)
             owner.setStatus ("Edited " + juce::String ((int) dragIds.size()) + " note" + ((dragIds.size() == 1) ? "" : "s"));
+        else if (dragKind == DragKind::velocityPaint)
+            owner.setStatus ("Painted velocity on " + juce::String ((int) velocityPainted.size()) + " note" + (velocityPainted.size() == 1 ? "" : "s"));
         else if (dragKind == DragKind::stretch)
             owner.setStatus ("Stretched " + juce::String ((int) dragIds.size()) + " selected notes");
         else if (dragKind == DragKind::erase && ! erasedIds.empty())
@@ -512,6 +684,7 @@ public:
         dragKind = DragKind::none;
         gestureTransactionStarted = false;
         erasedIds.clear();
+        velocityPainted.clear();
         marquee = {};
         repaint();
     }
@@ -552,9 +725,15 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
     {
         const auto mods = juce::ModifierKeys::getCurrentModifiers();
-        if (mods.isCommandDown() && mods.isShiftDown())
+        // JUCE's command modifier is Ctrl on some hosts, but native Linux test
+        // and embedding paths can still report Ctrl explicitly.
+        const bool commandOrControl = mods.isCommandDown() || mods.isCtrlDown();
+        if (commandOrControl && mods.isShiftDown())
+        {
             owner.zoomX = juce::jlimit (24.0f, 220.0f, owner.zoomX * (wheel.deltaY > 0 ? 1.12f : 0.89f));
-        else if (mods.isCommandDown())
+            owner.horizontalZoomIsFit = false;
+        }
+        else if (commandOrControl)
             owner.rowHeight = juce::jlimit (8, 32, owner.rowHeight + (wheel.deltaY > 0 ? 1 : -1));
         else if (mods.isShiftDown())
             owner.viewBeat = std::max (0.0, owner.viewBeat - wheel.deltaY * 3.0);
@@ -564,7 +743,7 @@ public:
     }
 
 private:
-    enum class DragKind { none, keyboard, audition, move, resize, stretch, marquee, velocity, erase };
+    enum class DragKind { none, keyboard, audition, move, resize, stretch, marquee, velocity, velocityPaint, erase };
     PrismEditor& owner;
     DragKind dragKind = DragKind::none;
     juce::Point<int> mouseStart;
@@ -577,7 +756,9 @@ private:
     bool gestureTransactionStarted = false;
     float velocityStart = 0.8f;
     juce::Point<int> lastErasePoint;
+    juce::Point<int> lastVelocityPoint;
     std::set<Id> erasedIds;
+    std::set<Id> velocityPainted;
     std::set<Id> marqueeBase;
     bool marqueeToggle = false;
     double stretchAnchorStart = 0.0;
@@ -710,6 +891,42 @@ private:
                 for (size_t i = 0; i < ids.size(); ++i)
                     if (auto it = std::find_if (s->notes.begin(), s->notes.end(), [id = ids[i]] (const Note& n) { return n.id == id; }); it != s->notes.end())
                         it->velocity = juce::jlimit (0.01f, 1.0f, base[i].velocity + delta);
+        }, false);
+    }
+
+    void paintVelocitySwept (juce::Point<int> from, juce::Point<int> to)
+    {
+        const auto* sequence = owner.activeSequence();
+        if (sequence == nullptr) return;
+
+        const auto left = std::min (from.x, to.x) - 6;
+        const auto right = std::max (from.x, to.x) + 6;
+        const auto dx = to.x - from.x;
+        std::vector<std::pair<Id, float>> updates;
+        updates.reserve (sequence->notes.size());
+
+        for (const auto& note : sequence->notes)
+        {
+            const auto stemX = beatToX (note.start);
+            if (stemX < left || stemX > right) continue;
+            const auto t = dx == 0 ? 1.0 : juce::jlimit (0.0, 1.0, (double) (stemX - from.x) / (double) dx);
+            const auto interpolatedY = (int) std::round ((double) from.y + ((double) to.y - from.y) * t);
+            const auto target = normalisedVelocity ({ stemX, interpolatedY });
+            if (std::abs (target - note.velocity) > 0.00001f)
+            {
+                updates.emplace_back (note.id, target);
+                velocityPainted.insert (note.id);
+            }
+        }
+        if (updates.empty()) return;
+
+        beginGestureTransaction();
+        owner.mutate ([this, updates] (Document& doc)
+        {
+            if (auto* s = sequenceForChannel (doc, owner.activeChannel()))
+                for (const auto& [id, velocity] : updates)
+                    if (auto it = std::find_if (s->notes.begin(), s->notes.end(), [id] (const Note& n) { return n.id == id; }); it != s->notes.end())
+                        it->velocity = velocity;
         }, false);
     }
 
@@ -899,17 +1116,24 @@ private:
         for (double beat = start; beat <= end; beat += gridStep)
         {
             const auto x = beatToX (beat);
-            const auto rounded = (int) std::round (beat * 4.0);
-            const bool bar = (rounded % 16) == 0;
-            const bool quarter = (rounded % 4) == 0;
-            g.setColour (bar ? juce::Colour (0xff596166) : (quarter ? juce::Colour (0xff41484d) : juce::Colour (0xff2d3337)));
+            const bool quarter = std::abs (beat - std::round (beat)) < 0.0001;
+            g.setColour (quarter ? juce::Colour (0xff41484d) : juce::Colour (0xff2d3337));
             g.drawLine ((float) x + 0.5f, (float) grid.getY(), (float) x + 0.5f, (float) grid.getBottom());
-            if (bar)
-            {
-                g.setColour (juce::Colours::white.withAlpha (0.35f));
-                g.setFont (juce::Font (10.0f));
-                g.drawText (juce::String ((int) beat / 4 + 1), x + 3, rollHeaderHeight + 1, 30, 12, juce::Justification::left);
-            }
+        }
+
+        // Draw bar boundaries independently of the edit snap: 3/4, 5/4, etc.
+        // must remain visible even when the current snap does not land on a bar.
+        const auto beatsPerBar = owner.beatsPerBar();
+        const auto firstBar = std::max (0, (int) std::floor (owner.viewBeat / beatsPerBar));
+        const auto lastBar = (int) std::ceil ((owner.viewBeat + (double) grid.getWidth() / owner.zoomX) / beatsPerBar);
+        for (int bar = firstBar; bar <= lastBar; ++bar)
+        {
+            const auto x = beatToX ((double) bar * beatsPerBar);
+            g.setColour (juce::Colour (0xff596166));
+            g.drawLine ((float) x + 0.5f, (float) grid.getY(), (float) x + 0.5f, (float) grid.getBottom());
+            g.setColour (juce::Colours::white.withAlpha (0.42f));
+            g.setFont (juce::Font (10.0f));
+            g.drawText (juce::String (bar + 1), x + 3, rollHeaderHeight + 1, 30, 12, juce::Justification::left);
         }
     }
 
@@ -1063,22 +1287,125 @@ private:
     }
 };
 
-class PrismEditor::ChannelRack final : public juce::Component
+class PrismEditor::ChannelRack final : public juce::Component,
+                                       public juce::FileDragAndDropTarget
 {
 public:
     explicit ChannelRack (PrismEditor& ownerIn) : owner (ownerIn) {}
 
+    bool isInterestedInFileDrag (const juce::StringArray& files) override
+    {
+        // MIDI FX only forwards MIDI. It has no audio engine or hosted-instrument
+        // output, so accepting media here would create a misleading silent row.
+        if (owner.processor.isMidiEffect()) return false;
+        return std::any_of (files.begin(), files.end(), [] (const juce::String& path) { return rackDropKind (path) != RackDropKind::none; });
+    }
+
+    void fileDragEnter (const juce::StringArray&, int x, int y) override { setDropHover (x, y); }
+    void fileDragMove (const juce::StringArray&, int x, int y) override { setDropHover (x, y); }
+    void fileDragExit (const juce::StringArray&) override
+    {
+        fileDropActive = false;
+        dropRow = -1;
+        dropCreatesRows = false;
+        repaint();
+    }
+
+    void filesDropped (const juce::StringArray& files, int x, int y) override
+    {
+        if (owner.processor.isMidiEffect())
+        {
+            fileDragExit (files);
+            owner.setStatus ("Audio and plugin file drops are unavailable in PrismRoll MIDI FX; load the target in Logic's Instrument slot");
+            return;
+        }
+        const auto initialTarget = rowAtPoint (x, y);
+        if (initialTarget == -2)
+        {
+            fileDragExit (files);
+            owner.setStatus ("Drop audio onto a rack row, +ADD, or empty rack space");
+            return;
+        }
+        int target = initialTarget;
+        int loaded = 0, added = 0, unsupportedPlugins = 0;
+        bool first = true;
+        int firstLoadedChannel = -1;
+
+        for (const auto& path : files)
+        {
+            const auto kind = rackDropKind (path);
+            if (kind == RackDropKind::none) continue;
+            if (kind == RackDropKind::plugin && owner.processor.isMidiEffect())
+            {
+                ++unsupportedPlugins;
+                continue;
+            }
+
+            // A row drop replaces that row with its first file. Additional files,
+            // and every file dropped on +ADD/blank space, receive new rows.
+            if (target < 0 || ! first)
+            {
+                owner.processor.addChannel();
+                owner.document = owner.processor.getDocument();
+                owner.lastRevision = owner.document.revision;
+                target = (int) owner.document.channels.size() - 1;
+                ++added;
+            }
+
+            const juce::File file (path);
+            const bool accepted = kind == RackDropKind::plugin ? owner.processor.loadPlugin (target, file)
+                                                               : owner.processor.loadSample (target, file);
+            if (accepted)
+            {
+                ++loaded;
+                if (firstLoadedChannel < 0) firstLoadedChannel = target;
+                if (kind == RackDropKind::audio)
+                {
+                    const auto parent = file.getParentDirectory();
+                    if (parent.isDirectory())
+                    {
+                        owner.lastSampleDirectory = parent;
+                        if (auto* props = owner.processor.preferences().getUserSettings())
+                        {
+                            props->setValue (lastSampleDirectorySetting, parent.getFullPathName());
+                            props->saveIfNeeded();
+                        }
+                    }
+                }
+            }
+            first = false;
+        }
+
+        fileDragExit (files);
+        owner.document = owner.processor.getDocument();
+        owner.lastRevision = owner.document.revision;
+        if (firstLoadedChannel >= 0) owner.setActiveChannel (firstLoadedChannel);
+        if (loaded > 0)
+            owner.setStatus ("Dropped " + juce::String (loaded) + " file" + (loaded == 1 ? "" : "s")
+                             + (added > 0 ? "; added " + juce::String (added) + " rack row" + (added == 1 ? "" : "s") : ""));
+        else if (unsupportedPlugins > 0)
+            owner.setStatus ("Plugin-file drops are unavailable in PrismRoll MIDI FX; load the target in Logic's Instrument slot");
+        else
+            owner.setStatus ("Could not load dropped file");
+        repaint();
+    }
+
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff1c2023));
+        g.fillAll (juce::Colour (0xff282524));
         auto header = getLocalBounds().removeFromTop (22);
-        g.setColour (panel);
+        g.setColour (juce::Colour (0xff34302d));
         g.fillRect (header);
         g.setColour (juce::Colours::white.withAlpha (0.78f));
         g.setFont (juce::Font (9.0f));
         g.drawText ("CHANNEL RACK", 8, 0, 98, 11, juce::Justification::centredLeft);
-        g.setColour (lime.withAlpha (0.9f));
-        g.drawFittedText ("+ ADD", 104, 0, 48, 11, juce::Justification::centred, 1);
+        const auto addButton = juce::Rectangle<int> (102, 1, 52, 14);
+        g.setColour ((fileDropActive && dropCreatesRows) ? lime.brighter (0.20f) : lime);
+        g.fillRoundedRectangle (addButton.toFloat(), 2.0f);
+        g.setColour (lime.brighter (0.36f));
+        g.drawRoundedRectangle (addButton.toFloat(), 2.0f, 1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.86f));
+        g.drawFittedText ("+ ADD", addButton, juce::Justification::centred, 1);
         g.setColour (juce::Colours::white.withAlpha (0.48f));
         g.drawFittedText ("MENU", 156, 0, 42, 11, juce::Justification::centred, 1);
         g.setFont (juce::Font (7.5f));
@@ -1099,6 +1426,17 @@ public:
             const int index = offset + visible;
             if (! juce::isPositiveAndBelow (index, (int) owner.document.channels.size())) break;
             paintRow (g, index, 22 + visible * rowHeight());
+        }
+        if (fileDropActive && dropCreatesRows)
+        {
+            const auto emptyY = 22 + std::max (0, (int) owner.document.channels.size() - offset) * rowHeight();
+            auto dropArea = juce::Rectangle<int> (4, juce::jlimit (22, getHeight() - 22, emptyY), std::max (0, getWidth() - 8), 20);
+            g.setColour (lime.withAlpha (0.13f));
+            g.fillRoundedRectangle (dropArea.toFloat(), 3.0f);
+            g.setColour (lime.withAlpha (0.84f));
+            g.drawRoundedRectangle (dropArea.toFloat(), 3.0f, 1.0f);
+            g.setFont (juce::Font (9.0f));
+            g.drawFittedText ("DROP TO ADD RACK ROW", dropArea, juce::Justification::centred, 1);
         }
     }
 
@@ -1185,12 +1523,31 @@ private:
     int offset = 0;
     int knobChannel = -1, knobStartY = 0;
     bool knobGain = true, knobTransactionStarted = false;
+    bool fileDropActive = false, dropCreatesRows = false;
+    int dropRow = -1;
     float knobStartValue = 0.0f, knobLastValue = 0.0f;
 
     static constexpr int rowHeight() { return 28; }
     static constexpr int stepsStart() { return 338; }
     static constexpr int stepWidth() { return 15; }
     static constexpr int groupWidth() { return 4 * stepWidth() + 4; }
+
+    int rowAtPoint (int x, int y) const
+    {
+        if (y < 22) return (x >= 102 && x < 154) ? -1 : -2;
+        const auto index = offset + (y - 22) / rowHeight();
+        return juce::isPositiveAndBelow (index, (int) owner.document.channels.size()) ? index : -1;
+    }
+
+    void setDropHover (int x, int y)
+    {
+        const auto target = rowAtPoint (x, y);
+        fileDropActive = target != -2;
+        dropCreatesRows = target == -1;
+        dropRow = target >= 0 ? target : -1;
+        repaint();
+    }
+
     int stepAtX (int x) const
     {
         const auto relative = x - stepsStart();
@@ -1203,8 +1560,14 @@ private:
         const auto& ch = owner.document.channels[(size_t) index];
         const bool active = index == owner.activeChannel();
         auto row = juce::Rectangle<int> (0, y, getWidth(), rowHeight());
-        g.setColour (active ? juce::Colour (0xff343a3d) : juce::Colour (0xff24282b));
+        const bool dropTarget = fileDropActive && dropRow == index;
+        g.setColour (dropTarget ? juce::Colour (0xff40513d) : (active ? juce::Colour (0xff3b3834) : juce::Colour (0xff2c2927)));
         g.fillRect (row);
+        if (dropTarget)
+        {
+            g.setColour (lime.withAlpha (0.92f));
+            g.drawRect (row.reduced (1), 1);
+        }
         g.setColour (active ? lime : juce::Colour (0xff121416));
         g.fillRect (row.removeFromLeft (4));
         g.setColour (juce::Colours::black.withAlpha (0.65f));
@@ -1337,6 +1700,8 @@ PrismEditor::PrismEditor (PrismProcessor& p)
         const juce::File rememberedFolder { props->getValue (lastSampleDirectorySetting) };
         if (rememberedFolder.isDirectory()) lastSampleDirectory = rememberedFolder;
         altDragCopies = props->getBoolValue (altDragCopySetting, true);
+        shortcutProfile = props->getValue (shortcutProfileSetting, "FL Studio").equalsIgnoreCase ("Logic")
+                            ? ShortcutProfile::logic : ShortcutProfile::flStudio;
     }
     roll = std::make_unique<PianoRoll> (*this);
     rack = std::make_unique<ChannelRack> (*this);
@@ -1349,8 +1714,10 @@ PrismEditor::PrismEditor (PrismProcessor& p)
     tempoEditor.onFocusLost = [this] { commitTempoEditor(); };
     addAndMakeVisible (tempoEditor);
     setWantsKeyboardFocus (true);
+    lastBeatsPerBar = beatsPerBar();
     setSize (1150, 780);
-    // Fit the first pattern (including ghost lanes), so the slide phrase is visible.
+    // Fit the first pattern vertically; horizontal fitting is always exactly four
+    // bars on first open and is calculated after the roll has its final bounds.
     int lowest = 127, highest = 0;
     if (const auto* pattern = activePattern (document)) for (const auto& seq : pattern->sequences) for (const auto& n : seq.notes) {
         lowest = std::min (lowest, n.pitch); highest = std::max (highest, n.pitch);
@@ -1363,6 +1730,9 @@ PrismEditor::PrismEditor (PrismProcessor& p)
     }
     lastProcessorStatus = processor.getStatus();
     updateTempoEditor();
+    // setSize() normally reaches resized(), but apply the startup four-bar fit
+    // explicitly after final roll bounds and initial vertical fitting are known.
+    refitHorizontalZoom();
 
     commandManager.registerAllCommandsForTarget (this);
     commandManager.setFirstCommandTarget (this);
@@ -1469,7 +1839,13 @@ void PrismEditor::paint (juce::Graphics& g)
     drawTopButton ({ 414, 6, 32, 20 }, processor.isPlaying() ? "STOP" : "PLAY", processor.isPlaying());
     drawTopButton ({ 452, 6, 41, 20 }, "REC", processor.isRecording(), juce::Colour (0xffd75a50));
     const auto countIn = processor.getRecordCountInBars();
-    drawTopButton ({ 497, 6, 50, 20 }, "COUNT " + juce::String (countIn == 0 ? 0 : countIn * 4), countIn != 0, juce::Colour (0xffd75a50));
+    const auto countRemaining = processor.getRecordCountInRemainingBeats();
+    // Count-in is the processor's legacy quarter-note 4/8-beat count, not a
+    // time-signature-relative number of displayed bars.
+    const auto countLabel = countIn == 0 ? juce::String ("COUNT 0")
+        : (processor.isRecording() ? (countRemaining > 0.01 ? "COUNT " + juce::String ((int) std::ceil (countRemaining)) : "COUNT READY")
+                                   : "COUNT " + juce::String (countIn * 4));
+    drawTopButton ({ 497, 6, 50, 20 }, countLabel, countIn != 0, juce::Colour (0xffd75a50));
     drawTopButton ({ 551, 6, 54, 20 }, processor.isFollowingHost() ? "HOST" : "LOCAL", ! processor.isFollowingHost());
     g.setColour (juce::Colours::white.withAlpha (0.65f));
     g.setFont (juce::Font (9.0f));
@@ -1514,12 +1890,50 @@ void PrismEditor::resized()
     rack->setVisible (rackShown);
     rack->setBounds (area.removeFromTop (rackHeight));
     roll->setBounds (area);
+    if (horizontalZoomIsFit) refitHorizontalZoom();
     tempoEditor.setBounds (640, 7, 56, 18);
     if (activeDialog != nullptr)
     {
         const auto available = getLocalBounds().reduced (24);
         activeDialog->setBounds (available.withSizeKeepingCentre (std::min (440, std::max (280, available.getWidth())),
                                                                    std::min (330, std::max (150, available.getHeight()))));
+    }
+}
+
+bool PrismEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return rack != nullptr && rack->isInterestedInFileDrag (files);
+}
+
+void PrismEditor::fileDragEnter (const juce::StringArray& files, int x, int y)
+{
+    if (rack != nullptr)
+    {
+        const auto point = rack->getLocalPoint (this, juce::Point<int> (x, y));
+        rack->fileDragEnter (files, point.x, point.y);
+    }
+}
+
+void PrismEditor::fileDragMove (const juce::StringArray& files, int x, int y)
+{
+    if (rack != nullptr)
+    {
+        const auto point = rack->getLocalPoint (this, juce::Point<int> (x, y));
+        rack->fileDragMove (files, point.x, point.y);
+    }
+}
+
+void PrismEditor::fileDragExit (const juce::StringArray& files)
+{
+    if (rack != nullptr) rack->fileDragExit (files);
+}
+
+void PrismEditor::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    if (rack != nullptr)
+    {
+        const auto point = rack->getLocalPoint (this, juce::Point<int> (x, y));
+        rack->filesDropped (files, point.x, point.y);
     }
 }
 
@@ -1559,8 +1973,8 @@ void PrismEditor::mouseDown (const juce::MouseEvent& event)
     if (x >= 551 && x < 605) { processor.setFollowHost (! processor.isFollowingHost()); setStatus (processor.isFollowingHost() ? "Following host transport" : "Local transport mode"); repaint(); return; }
     if (x >= 609 && x < 696 && ! processor.isFollowingHost()) { tempoEditor.grabKeyboardFocus(); tempoEditor.selectAll(); return; }
     if (x >= 702 && x < 754) { showToolsMenu(); return; }
-    if (x >= 760 && x < 781) { zoomX = juce::jlimit (24.0f, 220.0f, zoomX * 0.84f); roll->repaint(); return; }
-    if (x >= 785 && x < 806) { zoomX = juce::jlimit (24.0f, 220.0f, zoomX * 1.18f); roll->repaint(); return; }
+    if (x >= 760 && x < 781) { setHorizontalZoomBars (horizontalZoomBars * 2); return; }
+    if (x >= 785 && x < 806) { setHorizontalZoomBars (horizontalZoomBars / 2); return; }
     if (x >= 810 && x < 831) { rowHeight = juce::jlimit (8, 32, rowHeight - 1); roll->repaint(); return; }
     if (x >= 835 && x < 856) { rowHeight = juce::jlimit (8, 32, rowHeight + 1); roll->repaint(); return; }
     if (x >= 862 && x < 917) { showExportMenu(); return; }
@@ -1605,7 +2019,8 @@ void PrismEditor::mouseMove (const juce::MouseEvent& event)
                         ? "Arm PrismRoll recording. Start Logic transport to record; this never toggles Logic's Record button."
                         : "Arm PrismRoll recording and start the local transport.");
     else if (p.y < toolbarHeight && p.x >= 497 && p.x < 547)
-        setTooltip ("Record count-in: click to cycle Off, 4 beats, 8 beats.");
+        setTooltip (processor.getRecordCountInBars() == 0 ? "Record count-in: click to cycle Off, one bar, two bars."
+                                                          : "Record count-in: " + juce::String (processor.getRecordCountInRemainingBeats(), 1) + " beats remaining; click to change.");
     else if (p.y < toolbarHeight && p.x >= 1050 && p.x < 1144)
         setTooltip ("Drag this handle into the host to copy the active channel as a MIDI file.");
     else
@@ -1625,6 +2040,13 @@ void PrismEditor::focusLost (FocusChangeType)
 
 void PrismEditor::timerCallback()
 {
+    const auto currentBeatsPerBar = beatsPerBar();
+    if (std::abs (currentBeatsPerBar - lastBeatsPerBar) > 0.0001)
+    {
+        lastBeatsPerBar = currentBeatsPerBar;
+        if (horizontalZoomIsFit) refitHorizontalZoom();
+        setStatus ("Time signature changed: " + juce::String (currentBeatsPerBar, 3) + " beats per bar");
+    }
     auto latest = processor.getDocument();
     if (latest.revision != lastRevision)
     {
@@ -2046,10 +2468,13 @@ void PrismEditor::showViewMenu()
 
 void PrismEditor::showHelpersMenu()
 {
-    juce::PopupMenu menu;
+    juce::PopupMenu menu, shortcutProfiles;
     menu.addItem (1, "Typing keyboard to piano", true, typingKeyboardToPiano);
     menu.addItem (2, "Reset keyboard mappings...");
     menu.addItem (4, "Configure shortcuts...");
+    shortcutProfiles.addItem (5, "FL Studio", true, shortcutProfile == ShortcutProfile::flStudio);
+    shortcutProfiles.addItem (6, "Logic", true, shortcutProfile == ShortcutProfile::logic);
+    menu.addSubMenu ("Shortcut preset", shortcutProfiles);
     menu.addSeparator();
     menu.addItem (3, "No waveform helper loaded", false);
     juce::Component::SafePointer<PrismEditor> safeThis (this);
@@ -2060,6 +2485,8 @@ void PrismEditor::showHelpersMenu()
             if (result == 1) self->perform (InvocationInfo (toggleTypingKeyboard));
             else if (result == 2) self->showResetKeyMappingsDialog();
             else if (result == 4) self->showKeyMappingDialog();
+            else if (result == 5) self->setShortcutProfile (ShortcutProfile::flStudio);
+            else if (result == 6) self->setShortcutProfile (ShortcutProfile::logic);
         }
     });
 }
@@ -2082,18 +2509,22 @@ void PrismEditor::showSelectMenu()
 
 void PrismEditor::showOptionsMenu()
 {
-    juce::PopupMenu menu, channels, countIn;
+    juce::PopupMenu menu, channels, countIn, shortcutProfiles;
     channels.addItem (100, "All channels", true, processor.getMidiInputChannel() == 0);
     for (int channel = 1; channel <= 16; ++channel)
         channels.addItem (100 + channel, "Channel " + juce::String (channel), true, processor.getMidiInputChannel() == channel);
     countIn.addItem (200, "COUNT 0 (Off)", true, processor.getRecordCountInBars() == 0);
-    countIn.addItem (201, "COUNT 4 (4 beats)", true, processor.getRecordCountInBars() == 1);
-    countIn.addItem (202, "COUNT 8 (8 beats)", true, processor.getRecordCountInBars() == 2);
+    countIn.addItem (201, "COUNT 1 bar (4 beats)", true, processor.getRecordCountInBars() == 1);
+    countIn.addItem (202, "COUNT 2 bars (8 beats)", true, processor.getRecordCountInBars() == 2);
+    shortcutProfiles.addItem (300, "FL Studio", true, shortcutProfile == ShortcutProfile::flStudio);
+    shortcutProfiles.addItem (301, "Logic", true, shortcutProfile == ShortcutProfile::logic);
     menu.addSubMenu ("MIDI input channel", channels);
     menu.addItem (1, "Input monitoring", true, processor.isInputMonitoring());
     menu.addSubMenu ("Record count-in", countIn);
+    if (! processor.isMidiEffect()) menu.addItem (3, "Count-in click", true, recordCountInClickEnabled (processor));
     menu.addSeparator();
     menu.addItem (2, "Alt-drag copy (note body)", true, altDragCopies);
+    menu.addSubMenu ("Shortcut preset", shortcutProfiles);
     juce::Component::SafePointer<PrismEditor> safeThis (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (getScreenBounds().withTrimmedLeft (0).withWidth (100).withHeight (toolbarHeight)), [safeThis] (int result)
     {
@@ -2117,6 +2548,11 @@ void PrismEditor::showOptionsMenu()
                 self->setStatus (result == 200 ? "Record count-in off"
                                                : "Record count-in: " + juce::String ((result - 200) * 4) + " beats");
             }
+            else if (result == 3)
+            {
+                setRecordCountInClickEnabled (self->processor, ! recordCountInClickEnabled (self->processor));
+                self->setStatus (recordCountInClickEnabled (self->processor) ? "Count-in click enabled" : "Count-in click disabled");
+            }
             else if (result == 2)
             {
                 self->altDragCopies = ! self->altDragCopies;
@@ -2127,6 +2563,8 @@ void PrismEditor::showOptionsMenu()
                 }
                 self->setStatus (self->altDragCopies ? "Alt-drag copy enabled for note bodies" : "Alt-drag copy disabled");
             }
+            else if (result == 300) self->setShortcutProfile (ShortcutProfile::flStudio);
+            else if (result == 301) self->setShortcutProfile (ShortcutProfile::logic);
         }
     });
 }
@@ -2246,6 +2684,31 @@ void PrismEditor::updateTempoEditor()
     }
 }
 
+double PrismEditor::beatsPerBar() const
+{
+    return processorBeatsPerBar (processor);
+}
+
+void PrismEditor::refitHorizontalZoom()
+{
+    if (roll == nullptr) return;
+    const auto gridWidth = std::max (1, roll->getWidth() - keyboardWidth);
+    zoomX = std::max (4.0f, (float) gridWidth / (float) (horizontalZoomBars * beatsPerBar()));
+    roll->repaint();
+}
+
+void PrismEditor::setHorizontalZoomBars (int requestedBars)
+{
+    static constexpr int presets[] = { 1, 2, 4, 8, 16 };
+    int closest = presets[0];
+    for (const auto candidate : presets)
+        if (std::abs (candidate - requestedBars) < std::abs (closest - requestedBars)) closest = candidate;
+    horizontalZoomBars = closest;
+    horizontalZoomIsFit = true;
+    refitHorizontalZoom();
+    setStatus ("Horizontal zoom: " + juce::String (horizontalZoomBars) + " bar" + (horizontalZoomBars == 1 ? "" : "s") + " to fill grid");
+}
+
 void PrismEditor::showEmbeddedDialog (std::unique_ptr<juce::AlertWindow> dialog, std::function<void (int)> finished)
 {
     // Only one in-editor modal is meaningful.  Unlike an OS/desktop alert, this
@@ -2285,6 +2748,24 @@ void PrismEditor::finishEmbeddedDialog (int result)
 void PrismEditor::showTransformDialog (Transform transform)
 {
     if (activeSequence() == nullptr || activeSequence()->notes.empty()) { setStatus ("No notes to " + transformName (transform).toLowerCase()); return; }
+    if (transform == Transform::chop || transform == Transform::quantise)
+    {
+        auto controls = std::make_shared<MusicalGridControls> (transform == Transform::quantise, snapBeats);
+        auto alert = std::make_unique<juce::AlertWindow> (transformName (transform), "Select an exact straight or triplet musical rate.", juce::MessageBoxIconType::NoIcon);
+        // AlertWindow does not own custom components. The completion lambda does,
+        // so controls remain valid through finishEmbeddedDialog's value read.
+        alert->addCustomComponent (controls.get());
+        alert->addButton ("Apply", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<PrismEditor> safeThis (this);
+        showEmbeddedDialog (std::move (alert), [safeThis, controls, transform] (int result)
+        {
+            if (auto* self = safeThis.getComponent(); self != nullptr && result == 1)
+                self->runTransform (transform, controls->gridBeats(), transform == Transform::quantise ? controls->strengthNormalised() : 0.0f);
+        });
+        return;
+    }
+
     auto values = std::make_shared<DialogValues>();
     auto alert = std::make_unique<CapturingAlert> (transformName (transform), values);
     if (transform != Transform::legato)
@@ -2563,6 +3044,81 @@ void PrismEditor::stretchSelection (double factor)
     roll->repaint();
 }
 
+void PrismEditor::transposeOrShiftNotes (int semitones, double beatDelta)
+{
+    const auto* source = activeSequence();
+    if (source == nullptr || source->notes.empty())
+    {
+        setStatus ("No notes to edit");
+        return;
+    }
+
+    // An empty selection intentionally means the active channel's whole score.
+    // A non-empty selection with stale IDs has no target; do not unexpectedly
+    // change every note in that situation.
+    std::vector<Note> targets;
+    targets.reserve (source->notes.size());
+    for (const auto& note : source->notes)
+        if (selected.empty() || selected.contains (note.id)) targets.push_back (note);
+    if (targets.empty())
+    {
+        setStatus ("No selected notes to edit");
+        return;
+    }
+
+    int lowPitch = targets.front().pitch;
+    int highPitch = targets.front().pitch;
+    double earliestStart = targets.front().start;
+    double latestEnd = targets.front().start + targets.front().length;
+    std::vector<Id> ids;
+    ids.reserve (targets.size());
+    for (const auto& note : targets)
+    {
+        ids.push_back (note.id);
+        lowPitch = std::min (lowPitch, note.pitch);
+        highPitch = std::max (highPitch, note.pitch);
+        earliestStart = std::min (earliestStart, note.start);
+        latestEnd = std::max (latestEnd, note.start + note.length);
+    }
+
+    // Clamp the requested *group* interval once. Clamping notes individually
+    // would collapse chord intervals at MIDI 0/127 or beat zero.
+    const int appliedSemitones = juce::jlimit (-lowPitch, 127 - highPitch, semitones);
+    const double appliedBeatDelta = std::max (-earliestStart, beatDelta);
+    if (appliedSemitones == 0 && std::abs (appliedBeatDelta) < 0.0000001)
+    {
+        setStatus ("Notes are already at the edit boundary");
+        return;
+    }
+
+    const auto shiftedEnd = latestEnd + appliedBeatDelta;
+    mutate ([this, ids, appliedSemitones, appliedBeatDelta, shiftedEnd] (Document& doc)
+    {
+        // Rightward moves remain an authored time shift, rather than wrapping at
+        // the current pattern edge during Document::normalize().
+        if (appliedBeatDelta > 0.0)
+            if (auto* pattern = activePattern (doc))
+                pattern->length = std::max (pattern->length, std::ceil (shiftedEnd / 4.0) * 4.0);
+
+        if (auto* target = activeSequence (doc))
+            for (const auto id : ids)
+                if (auto it = std::find_if (target->notes.begin(), target->notes.end(), [id] (const Note& note) { return note.id == id; }); it != target->notes.end())
+                {
+                    it->pitch += appliedSemitones;
+                    it->start += appliedBeatDelta;
+                }
+    });
+
+    const auto count = juce::String ((int) targets.size()) + " note" + (targets.size() == 1 ? "" : "s");
+    if (appliedSemitones != 0 && std::abs (appliedBeatDelta) > 0.0000001)
+        setStatus ("Transposed and shifted " + count);
+    else if (appliedSemitones != 0)
+        setStatus ("Transposed " + count + " by " + juce::String (appliedSemitones) + " semitone" + (std::abs (appliedSemitones) == 1 ? "" : "s"));
+    else
+        setStatus ("Shifted " + count + " by " + juce::String (appliedBeatDelta, 3) + " beats");
+    roll->repaint();
+}
+
 void PrismEditor::addDefaultMappings()
 {
     auto* mappings = commandManager.getKeyMappings();
@@ -2583,16 +3139,51 @@ void PrismEditor::addDefaultMappings()
         if (alt) flags |= juce::ModifierKeys::altModifier;
         add (command, modified (character, juce::ModifierKeys (flags)));
     };
-    add (toolPencil, juce::KeyPress ('p'));
-    add (toolPaint, juce::KeyPress ('b'));
-    add (toolSlice, juce::KeyPress ('c'));
-    add (toolDelete, juce::KeyPress ('d'));
-    add (toolSelect, juce::KeyPress ('e'));
-    add (toolMute, juce::KeyPress ('t'));
-    add (toolAudition, juce::KeyPress ('y'));
-    add (toolZoom, juce::KeyPress ('z'));
-    add (toolSlide, juce::KeyPress ('s'));
-    add (toolPortamento, juce::KeyPress ('o'));
+    auto arrow = [&] (Command command, int keyCode, int flags)
+    {
+        add (command, juce::KeyPress (keyCode, juce::ModifierKeys (flags), 0));
+    };
+
+    if (shortcutProfile == ShortcutProfile::flStudio)
+    {
+        add (toolPencil, juce::KeyPress ('p'));
+        add (toolPaint, juce::KeyPress ('b'));
+        add (toolSlice, juce::KeyPress ('c'));
+        add (toolDelete, juce::KeyPress ('d'));
+        add (toolSelect, juce::KeyPress ('e'));
+        add (toolMute, juce::KeyPress ('t'));
+        add (toolAudition, juce::KeyPress ('y'));
+        add (toolZoom, juce::KeyPress ('z'));
+        add (toolSlide, juce::KeyPress ('s'));
+        add (toolPortamento, juce::KeyPress ('o'));
+        add (transformArpeggiate, modified ('a', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
+        add (transformChop, modified ('u', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
+        add (transformQuantise, modified ('q', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
+        add (transformStrum, modified ('s', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
+        add (randomiseUnavailable, modified ('r', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
+
+        // Verified FL piano-roll defaults. Deliberately do not take Ctrl-left/right:
+        // FL reserves those for time selection rather than moving notes.
+        arrow (transposeSemitoneUp, juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier);
+        arrow (transposeSemitoneDown, juce::KeyPress::downKey, juce::ModifierKeys::shiftModifier);
+        for (const auto modifier : { juce::ModifierKeys::ctrlModifier, juce::ModifierKeys::commandModifier })
+        {
+            arrow (transposeOctaveUp, juce::KeyPress::upKey, modifier);
+            arrow (transposeOctaveDown, juce::KeyPress::downKey, modifier);
+        }
+    }
+    else
+    {
+        // This is intentionally a small Logic-style preset, not a reproduction of
+        // Logic's global key-command system. Option is Alt in JUCE's modifier API.
+        arrow (transposeSemitoneUp, juce::KeyPress::upKey, juce::ModifierKeys::altModifier);
+        arrow (transposeSemitoneDown, juce::KeyPress::downKey, juce::ModifierKeys::altModifier);
+        arrow (transposeOctaveUp, juce::KeyPress::upKey, juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier);
+        arrow (transposeOctaveDown, juce::KeyPress::downKey, juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier);
+    }
+
+    arrow (shiftNotesLeft, juce::KeyPress::leftKey, juce::ModifierKeys::shiftModifier);
+    arrow (shiftNotesRight, juce::KeyPress::rightKey, juce::ModifierKeys::shiftModifier);
     add (deleteNotes, juce::KeyPress (juce::KeyPress::deleteKey));
     add (deleteNotes, juce::KeyPress (juce::KeyPress::backspaceKey));
     commandAlias (selectNone, 'd');
@@ -2608,35 +3199,36 @@ void PrismEditor::addDefaultMappings()
     commandAlias (duplicateNotes, 'b');
     commandAlias (zoomIn, '+');
     commandAlias (zoomOut, '-');
-    add (transformArpeggiate, modified ('a', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
-    add (transformChop, modified ('u', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
     commandAlias (quickChopCommand, 'u');
     add (quickQuantiseCommand, modified ('q', juce::ModifierKeys (juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier)));
     add (quickQuantiseCommand, modified ('q', juce::ModifierKeys (juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier)));
-    add (transformQuantise, modified ('q', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
-    add (transformStrum, modified ('s', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
     commandAlias (transformLegato, 'l');
-    add (randomiseUnavailable, modified ('r', juce::ModifierKeys (juce::ModifierKeys::altModifier)));
 }
 
 void PrismEditor::loadKeyMappings()
 {
-    if (auto* props = processor.preferences().getUserSettings()) {
+    if (auto* props = processor.preferences().getUserSettings())
+    {
         auto* mappings = commandManager.getKeyMappings();
         std::vector<std::pair<juce::CommandID, juce::KeyPress>> defaults;
         juce::Array<juce::CommandID> commands; getAllCommands (commands);
         for (auto id : commands) for (const auto& key : mappings->getKeyPressesAssignedToCommand (id)) defaults.emplace_back (id, key);
-        if (auto xml = props->getXmlValue ("PrismRollEditorKeyMappingsV01")) mappings->restoreFromXml (*xml);
-        if (props->getIntValue ("PrismRollShortcutSchema", 0) < 3) {
-            for (const auto& [id, key] : defaults) {
-                const bool newCommand = id >= cutNotesCommand;
-#if JUCE_MAC
-                const bool controlAlias = key.getModifiers().isCtrlDown();
-#else
-                const bool controlAlias = false;
-#endif
-                if ((newCommand || controlAlias) && mappings->findCommandForKeyPress (key) == 0) mappings->addKeyPress (id, key);
-            }
+        const auto mappingKey = shortcutProfile == ShortcutProfile::flStudio ? "PrismRollEditorKeyMappingsFLV02"
+                                                                              : "PrismRollEditorKeyMappingsLogicV02";
+        bool restored = false;
+        if (auto xml = props->getXmlValue (mappingKey)) { mappings->restoreFromXml (*xml); restored = true; }
+        // Migrate pre-profile custom mappings into the FL profile only. Logic gets
+        // its own defaults rather than inheriting a conflicting FL command set.
+        if (! restored && shortcutProfile == ShortcutProfile::flStudio)
+            if (auto legacy = props->getXmlValue ("PrismRollEditorKeyMappingsV01")) { mappings->restoreFromXml (*legacy); restored = true; }
+
+        if (props->getIntValue (shortcutSchemaSetting, 0) < shortcutSchemaVersion)
+        {
+            // Version migration adds only genuinely missing defaults. Existing
+            // custom assignments and key collisions remain untouched.
+            for (const auto& [id, key] : defaults)
+                if (mappings->getKeyPressesAssignedToCommand (id).isEmpty() && mappings->findCommandForKeyPress (key) == 0)
+                    mappings->addKeyPress (id, key);
             saveKeyMappings();
         }
     }
@@ -2647,10 +3239,32 @@ void PrismEditor::saveKeyMappings()
     if (auto* props = processor.preferences().getUserSettings())
     {
         if (auto xml = commandManager.getKeyMappings()->createXml (true))
-            props->setValue ("PrismRollEditorKeyMappingsV01", xml.get());
-        props->setValue ("PrismRollShortcutSchema", 3);
+            props->setValue (shortcutProfile == ShortcutProfile::flStudio ? "PrismRollEditorKeyMappingsFLV02"
+                                                                           : "PrismRollEditorKeyMappingsLogicV02", xml.get());
+        props->setValue (shortcutProfileSetting, shortcutProfileName());
+        props->setValue (shortcutSchemaSetting, shortcutSchemaVersion);
         props->saveIfNeeded();
     }
+}
+
+juce::String PrismEditor::shortcutProfileName() const
+{
+    return shortcutProfile == ShortcutProfile::flStudio ? "FL Studio" : "Logic";
+}
+
+void PrismEditor::setShortcutProfile (ShortcutProfile profile)
+{
+    if (shortcutProfile == profile) return;
+    saveKeyMappings(); // preserve the current profile's custom bindings first.
+    shortcutProfile = profile;
+    addDefaultMappings();
+    loadKeyMappings();
+    if (auto* props = processor.preferences().getUserSettings())
+    {
+        props->setValue (shortcutProfileSetting, shortcutProfileName());
+        props->saveIfNeeded();
+    }
+    setStatus (shortcutProfileName() + " shortcut preset selected");
 }
 
 bool PrismEditor::textEditorHasFocus() const
@@ -2748,7 +3362,9 @@ void PrismEditor::getAllCommands (juce::Array<juce::CommandID>& commands)
                             selectAll, copyNotes, pasteNotes, undoEdit, redoEdit, zoomIn, zoomOut, toggleRack,
                             transformChop, transformQuantise, transformStrum, transformArpeggiate, transformLegato, randomiseUnavailable, quickChopCommand, duplicateNotes,
                             renameChannel, cutNotes, deleteNotes, selectNone, invertSelection, toggleTypingKeyboard,
-                            toggleGhostNotes, resetKeyMappings, quickQuantiseCommand, stretchHalf, stretchDouble };
+                            toggleGhostNotes, resetKeyMappings, quickQuantiseCommand, stretchHalf, stretchDouble,
+                            transposeSemitoneUp, transposeSemitoneDown, transposeOctaveUp, transposeOctaveDown,
+                            shiftNotesLeft, shiftNotesRight };
     commands.addArray (all, (int) std::size (all));
 }
 
@@ -2791,6 +3407,12 @@ void PrismEditor::getCommandInfo (juce::CommandID command, juce::ApplicationComm
         case quickQuantiseCommand: set ("Quick quantize", "Quantise immediately using the current snap", "Transforms"); break;
         case stretchHalf: set ("Stretch selection to half duration", "Scale selected notes from their left edge to half duration", "Transforms"); break;
         case stretchDouble: set ("Stretch selection to twice duration", "Scale selected notes from their left edge to twice duration", "Transforms"); break;
+        case transposeSemitoneUp: set ("Transpose up one semitone", "Transpose selected notes, or all active-channel notes, up one semitone"); break;
+        case transposeSemitoneDown: set ("Transpose down one semitone", "Transpose selected notes, or all active-channel notes, down one semitone"); break;
+        case transposeOctaveUp: set ("Transpose up one octave", "Transpose selected notes, or all active-channel notes, up 12 semitones"); break;
+        case transposeOctaveDown: set ("Transpose down one octave", "Transpose selected notes, or all active-channel notes, down 12 semitones"); break;
+        case shiftNotesLeft: set ("Shift notes left", "Shift selected notes, or all active-channel notes, left by the current snap"); break;
+        case shiftNotesRight: set ("Shift notes right", "Shift selected notes, or all active-channel notes, right by the current snap"); break;
         case transformStrum: set ("Strum", "Strum selected notes (numeric spacing dialog)", "Transforms"); break;
         case transformArpeggiate: set ("Arpeggiate", "Arpeggiate selected notes (numeric grid dialog)", "Transforms"); break;
         case transformLegato: set ("Quick legato", "Legato selected notes", "Transforms"); break;
@@ -2832,6 +3454,12 @@ bool PrismEditor::perform (const InvocationInfo& info)
         case quickQuantiseCommand: runTransform (Transform::quantise, snapBeats > 0.0 ? snapBeats : lastEditedLength, 1.0f); return true;
         case stretchHalf: stretchSelection (0.5); return true;
         case stretchDouble: stretchSelection (2.0); return true;
+        case transposeSemitoneUp: transposeOrShiftNotes (1, 0.0); return true;
+        case transposeSemitoneDown: transposeOrShiftNotes (-1, 0.0); return true;
+        case transposeOctaveUp: transposeOrShiftNotes (12, 0.0); return true;
+        case transposeOctaveDown: transposeOrShiftNotes (-12, 0.0); return true;
+        case shiftNotesLeft: transposeOrShiftNotes (0, -(snapBeats > 0.0 ? snapBeats : 0.25)); return true;
+        case shiftNotesRight: transposeOrShiftNotes (0, snapBeats > 0.0 ? snapBeats : 0.25); return true;
         case duplicateNotes: duplicateSelection(); return true;
         case renameChannel: showRenameChannelDialog (activeChannel()); return true;
         case transformChop: showTransformDialog (Transform::chop); return true;

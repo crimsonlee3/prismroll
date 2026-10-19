@@ -78,6 +78,9 @@ public:
     void setRecordCountInBars(int bars) noexcept { recordCountInBars.store(std::clamp(bars, 0, 2)); }
     int getRecordCountInBars() const noexcept { return recordCountInBars.load(); }
     double getRecordCountInRemainingBeats() const noexcept { return recordCountInRemaining.load(); }
+    void setRecordCountInClickEnabled(bool enabled) noexcept { recordCountInClickEnabled.store(enabled); }
+    bool getRecordCountInClickEnabled() const noexcept { return recordCountInClickEnabled.load(); }
+    double getBeatsPerBar() const noexcept { return beatsPerBar.load(); }
     void setFollowHost(bool follow) noexcept { followHost.store(follow); }
     bool isFollowingHost() const noexcept { return followHost.load(); }
     void audition(int pitch, bool on, float velocity = 0.8f, int channel = -1, bool recordable = false);
@@ -133,10 +136,17 @@ private:
     RecordingEngine recorder;
     std::atomic<int> midiInputChannel{1}, recordCountInBars{0};
     std::atomic<bool> inputMonitoring{true};
+    std::atomic<bool> recordCountInClickEnabled{true};
+    std::atomic<double> beatsPerBar{4.0};
     std::atomic<double> recordCountInRemaining{0.0};
     bool recordingWasArmed = false;
     double recordingElapsedBeats = 0.0;
     double recordingCountInTarget = 0.0;
+    bool patternClockOffsetActive = false;
+    double patternClockBeat = 0.0;
+    std::array<float, 8192> countClickStrong{}, countClickWeak{};
+    int countClickLength = 0, countClickPosition = 0;
+    bool countClickAccent = false;
     std::array<RecordingMidiEvent, RecordingEngine::maxInputEventsPerBlock> recordingInput{};
     std::atomic<std::uint64_t> recordingInputDrops{0};
     std::uint64_t reportedRecordingDrops = 0;
