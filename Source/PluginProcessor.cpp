@@ -1,6 +1,10 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "transfer/ChannelTransfer.h"
+#include <juce_cryptography/juce_cryptography.h>
+#if JUCE_MAC
+#include "transfer/NativeAUPreset.h"
+#endif
 #include "timing/CountInPhase.h"
 #include <algorithm>
 #include <cmath>
@@ -1187,12 +1191,54 @@ juce::File PrismProcessor::createChannelTransferBundle(int channel) {
     { std::lock_guard lock(documentMutex); d = document; if (channel >= 0 && channel < maxChannels) child = instruments[static_cast<std::size_t>(channel)]; }
     if (channel < 0 || channel >= static_cast<int>(d.channels.size())) return {};
     juce::MemoryBlock state;
-    if (child) child->getStateInformation(state);
+    juce::PluginDescription description;
+#if JUCE_MAC
+    transfer::NativeAUPresetResult nativeCapture;
+#endif
+    if (isRecording()) { setStatus("Stop recording before capturing a complete instrument transfer."); return {}; }
+    if (child) {
+        child->fillInPluginDescription(description);
+#if JUCE_MAC
+        if (description.pluginFormatName == "AudioUnit") {
+            transfer::NativeAUPresetCaptureOptions options;
+            options.userInitiated = true;
+            options.userPresetName = juce::String::fromUTF8(d.channels[static_cast<std::size_t>(channel)].name.c_str()) + " - PrismRoll transfer";
+            nativeCapture = transfer::captureNativeAUPreset(*child, description, options);
+            if (!nativeCapture.succeeded() || !nativeCapture.canBeSavedAsStandaloneCustomPreset) {
+                setStatus("Cannot capture this AU's matching native preset: " + nativeCapture.message); return {};
+            }
+            state = nativeCapture.nativePlistBytes;
+        } else
+#endif
+        child->getStateInformation(state);
+    }
     const auto audio = d.channels[static_cast<std::size_t>(channel)].destination == Destination::sample ? createSampleDragFile(channel) : juce::File{};
     const auto directory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("PrismRoll/Channel Transfers");
-    const auto result = transfer::writeChannelTransferBundle(d, channel, state, directory, nullptr, {}, audio);
+    const auto result = transfer::writeChannelTransferBundle(d, channel, state, directory, child ? &description : nullptr, {}, audio);
     if (!result.ok) { setStatus("Channel transfer preparation failed: " + result.error); return {}; }
-    setStatus("Prepared instrument/sample + notes payload. Automatic Logic track creation is not enabled in this build.");
+#if JUCE_MAC
+    if (child && description.pluginFormatName == "AudioUnit") {
+        if (!result.auPresetFile.existsAsFile()) { setStatus("Native AU capture succeeded but preset validation failed; no receiver transfer is ready."); return {}; }
+        auto* evidence = new juce::DynamicObject();
+        juce::var root(evidence);
+        evidence->setProperty("format", "prismroll-live-native-au-capture");
+        evidence->setProperty("schemaVersion", 1);
+        evidence->setProperty("typeUInt32", static_cast<juce::int64>(nativeCapture.identity.type));
+        evidence->setProperty("subtypeUInt32", static_cast<juce::int64>(nativeCapture.identity.subtype));
+        evidence->setProperty("manufacturerUInt32", static_cast<juce::int64>(nativeCapture.identity.manufacturer));
+        evidence->setProperty("nativeClassInfoAsset", "childState.bin");
+        evidence->setProperty("nativeClassInfoSHA256", nativeCapture.nativePlistSHA256);
+        evidence->setProperty("aupresetAsset", "child-au.aupreset");
+        evidence->setProperty("aupresetSHA256", juce::SHA256(result.auPresetFile).toHexString());
+        evidence->setProperty("standaloneCustomPreset", nativeCapture.canBeSavedAsStandaloneCustomPreset);
+        evidence->setProperty("sourcePresetRetagged", nativeCapture.presentPresetWasRetagged);
+        evidence->setProperty("logicTrackCreated", false);
+        if (!result.directory.getChildFile("native-au-capture.json").replaceWithText(juce::JSON::toString(root, true))) {
+            setStatus("Native AU was captured but evidence write failed; this transfer is not ready."); return {};
+        }
+    }
+#endif
+    setStatus("Prepared exact same-AU state or same-format sample/VST3 + notes payload. A verified Logic receiver profile is still required to create matching tracks.");
     return result.directory;
 }
 bool PrismProcessor::renderStems(const juce::File& directory, int repeats) {

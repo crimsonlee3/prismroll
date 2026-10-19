@@ -58,3 +58,7 @@ Read `docs/Codex-Channel-Transpose-and-Scale-Mapping.md` and `docs/Logic-Test-Fi
 ## Latest implementation branch
 
 `manus/fixes-0.1.7` follows the frozen `codex-handoff-0.1.6` snapshot. It adds functional Paint/Slice/Mute/Audition gestures, cut-line preview, persistent component cursors, exact note-length reuse, adaptive multi-bar Rack steps and host-phase count-in. `Codex-Blocking-Tool-Bugs.md` and `Codex-Count-In-Sync-Bug.md` preserve the original reports; consult `Codex-Current-State.md` for newer evidence and any remaining host defects. Native mouse/MIDI tests are not a substitute for Logic focus, metronome, commercial presets or true automatic receiver testing.
+
+## Active receiver continuation
+
+This source snapshot may be on `manus/receiver-0.1.8`. Native AU capture and the profile-backed sample receiver action backend are now implemented; reuse `Source/transfer/NativeAUPreset.*`, `QuickSamplerTransferV2.*`, and `MacHelper/Sources/{AXReceiverProfile,AXReceiverDriver,ProfiledLogicAdapter,TransferPlanV2}.swift` rather than restarting them. Actual shipping profile admission stays closed until the real Logic fixture is captured and verified. Continue that binding/testing, then direct AU track/preset/MIDI, then VST3/selected-row/native-drag routes. Studio One follows real Logic acceptance and the user's workflow test period.

@@ -1,0 +1,42 @@
+name: Logic Receiver Backend Check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  receiver:
+    runs-on: macos-15
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native AU capture and sample plan tests
+        run: cmake -S . -B build-receiver -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_ARCHITECTURES='arm64;x86_64'
+      - name: Compile native receiver prerequisites
+        run: cmake --build build-receiver --target prism_native_au_preset_tests prism_quick_sampler_v2_tests --parallel 2
+      - name: Test live Apple DLS AU and sample-v2 plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build-receiver --output-on-failure -R 'prism_(native_au_preset|quick_sampler_v2)_tests' 2>&1 | tee receiver-native-tests.txt
+      - name: Build universal helper and run non-mutating safety tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PRISM_QUICK_SAMPLER_FIXTURE="$GITHUB_WORKSPACE/Tests/fixtures/quick-sampler-bundle"
+          bash scripts/build-helper.sh build-helper-receiver 2>&1 | tee receiver-helper-tests.txt
+          fixture="$(tr -d '\r\n' < build-receiver/quick-sampler-v2-output/fixture-path.txt)"
+          'build-helper-receiver/PrismRoll Logic Transfer.app/Contents/MacOS/PrismRollLogicTransfer' --validate-plan-v2 "$fixture" | tee receiver-cpp-swift-v2.txt
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent 'build-helper-receiver/PrismRoll Logic Transfer.app' PrismRoll-Receiver-Calibration-Helper.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PrismRoll-Receiver-Backend-Validation
+          path: |
+            receiver-native-tests.txt
+            receiver-helper-tests.txt
+            receiver-cpp-swift-v2.txt
+            PrismRoll-Receiver-Calibration-Helper.zip
+            build-receiver/Testing/Temporary/
+          if-no-files-found: warn
+          retention-days: 14

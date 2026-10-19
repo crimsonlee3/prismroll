@@ -107,6 +107,7 @@ public:
     juce::File createSampleDragFile(int channel = -1);
     juce::File createChannelTransferBundle(int channel = -1);
     juce::File prepareQuickSamplerTransfer(int channel = -1);
+    juce::File prepareQuickSamplerTransferV2(int channel = -1);
     bool sendSampleToLogicHelper(int channel = -1);
     bool importMidi(const juce::File&, int channel = -1);
     bool saveScore(const juce::File&, int channel = -1);

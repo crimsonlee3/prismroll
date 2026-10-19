@@ -16,6 +16,7 @@ struct SelfTestRunner {
             try testTamper(root: root)
             try testInvalidMIDI(root: root)
             try testTransaction(transfer)
+            try ReceiverProfileSelfTests.run(transfer: transfer)
             print("SELF-TEST PASS: secure bundle validation, PCM WAV, SMF parser, token transaction protocol")
             return 0
         } catch {

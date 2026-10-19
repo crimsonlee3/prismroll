@@ -11,6 +11,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var saveDiagnosticButton: NSButton!
     private var diagnosticAcknowledgement: NSButton!
     private var loadedTransfer: ValidatedTransfer?
+    private var loadedPlanV2: ValidatedTransferPlanV2?
+    private var createTrackButton: NSButton!
     private var diagnostic: LogicDiagnostic?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -29,7 +31,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
         loadBundle(URL(fileURLWithPath: filename))
-        return loadedTransfer != nil
+        return loadedTransfer != nil || loadedPlanV2 != nil
     }
 
     private func buildWindow() {
@@ -76,10 +78,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         buttons.addArrangedSubview(button(title: "Inspect Logic", action: #selector(inspectLogic(_:))))
         container.addArrangedSubview(buttons)
 
-        let disabled = button(title: "Create Quick Sampler track", action: nil)
-        disabled.isEnabled = false
-        disabled.toolTip = "Disabled: automatic track creation is not enabled until this exact Logic profile has a tested AX fixture."
-        container.addArrangedSubview(disabled)
+        createTrackButton = button(title: "Create matching Quick Sampler + MIDI track", action: #selector(createMatchingTrack(_:)))
+        createTrackButton.isEnabled = false
+        createTrackButton.toolTip = "Requires a compiled, digest-approved profile for this exact Logic/macOS/language build."
+        container.addArrangedSubview(createTrackButton)
 
         let warningsTitle = NSTextField(labelWithString: "Read-only warnings")
         warningsTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
@@ -147,7 +149,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func loadBundle(_ url: URL) {
+        loadedPlanV2 = nil
+        loadedTransfer = nil
+        createTrackButton.isEnabled = false
         do {
+            if let header = try? QuickSamplerTransferPlanV2.quickReadHeader(at: url), header.schemaVersion == 2 {
+                let plan = try QuickSamplerPlanValidatorV2().load(directoryOrManifest: url)
+                loadedPlanV2 = plan
+                previewLabel.stringValue = "Source: \(plan.plan.channel.name) • schema 2\nCopied PCM + \(plan.midiSummary.noteCount) sounding-pitch MIDI notes. Source pitch is baked once."
+                let gate = plan.preflight(afterApproving: nil)
+                warningView.string = (plan.plan.warnings + gate.blockers).joined(separator: "\n")
+                statusView.string = "Validated sample + MIDI plan locally. Check transfer tests admission; no Logic track has been changed."
+                return
+            }
             let transfer = try BundleValidator().load(directoryOrManifest: url)
             loadedTransfer = transfer
             let p = transfer.payload
@@ -162,12 +176,43 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func checkTransfer(_ sender: Any?) {
+        createTrackButton.isEnabled = false
+        let adapter = ProfiledLogicAdapter.shipping()
+        if let plan = loadedPlanV2 {
+            do {
+                let approved = try adapter.prepareApprovedV2(plan)
+                switch adapter.calibrationGate(for: approved) {
+                case .verifiedFixture(let name):
+                    createTrackButton.isEnabled = true
+                    statusView.string = "Profile approved: \(name). Create will add one new matching Quick Sampler track and MIDI; existing tracks are never overwritten."
+                case .requiresCalibration(let reason): statusView.string = "Receiver not enabled: \(reason). Use Inspect Logic to capture the missing fixture."
+                }
+            } catch { statusView.string = "Receiver not enabled: \(error.localizedDescription). Validation is not track creation. Use Inspect Logic for calibration." }
+            return
+        }
         guard let transfer = loadedTransfer else {
             statusView.string = "Open a valid local transfer bundle first."
             return
         }
-        let transaction = TransferTransaction(adapter: CalibrationOnlyLogicAdapter())
+        let transaction = TransferTransaction(adapter: adapter)
         statusView.string = TransferPreflightReport(transfer, gate: transaction.preflight(transfer)).text
+    }
+
+    @objc private func createMatchingTrack(_ sender: Any?) {
+        guard createTrackButton.isEnabled else { return }
+        createTrackButton.isEnabled = false
+        do {
+            let adapter = ProfiledLogicAdapter.shipping()
+            let transfer: ValidatedTransfer
+            if let plan = loadedPlanV2 { transfer = try adapter.prepareApprovedV2(plan) }
+            else if let legacy = loadedTransfer { transfer = legacy }
+            else { return }
+            let transaction = TransferTransaction(adapter: adapter)
+            let receipt = try transaction.run(transfer)
+            statusView.string = receipt.summary + "\nToken: " + receipt.token
+        } catch {
+            statusView.string = "Transfer stopped: \(error.localizedDescription). No automatic save or deletion was performed; inspect any partial new token track manually."
+        }
     }
 
     @objc private func requestAccessibility(_ sender: Any?) {
@@ -218,6 +263,20 @@ private func runHeadlessArguments() -> Bool {
     let arguments = Array(CommandLine.arguments.dropFirst())
     if arguments == ["--self-test"] {
         Darwin.exit(SelfTestRunner.run())
+    }
+    if arguments.count == 2 && arguments[0] == "--validate-plan-v2" {
+        do {
+            let plan = try QuickSamplerPlanValidatorV2().load(directoryOrManifest: URL(fileURLWithPath: arguments[1]))
+            let report: [String: Any] = ["status": "validated-not-automated", "schemaVersion": 2,
+                "token": plan.plan.token, "noteCount": plan.midiSummary.noteCount,
+                "unsupportedFeatures": plan.unsupportedFeatures,
+                "calibrationRequirements": plan.calibrationRequirements.map(\.rawValue),
+                "logicTrackCreated": false]
+            let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            print(String(decoding: data, as: UTF8.self)); Darwin.exit(0)
+        } catch {
+            printValidationJSON(.failure(error)); Darwin.exit(1)
+        }
     }
     if arguments.count == 2 && arguments[0] == "--validate" {
         do {

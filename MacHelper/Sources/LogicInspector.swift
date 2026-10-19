@@ -15,6 +15,7 @@ struct LogicProfile: Codable, Equatable {
 
 struct AXDiagnosticNode: Codable {
     let depth: Int
+    let structuralPath: [Int]
     let role: String?
     let subrole: String?
     let title: String?
@@ -24,11 +25,12 @@ struct AXDiagnosticNode: Codable {
     let numericValue: Double?
     let textValue: String?
     let childCount: Int?
+    let valueIsSettable: Bool?
 }
 
 struct LogicDiagnostic: Encodable {
     let schema = "prismroll-logic-ax-diagnostic"
-    let version = 1
+    let version = 2
     let profile: LogicProfile
     let accessibilityTrusted: Bool
     let captureLimits: CaptureLimits
@@ -91,25 +93,32 @@ struct LogicInspector {
         let profile = currentProfile()
         let root = AXUIElementCreateApplication(app.processIdentifier)
         let deadline = Date().addingTimeInterval(limits.timeBudgetSeconds)
-        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var queue: [(AXUIElement, Int, [Int])] = [(root, 0, [])]
         var nodes: [AXDiagnosticNode] = []
         var warnings: [String] = []
 
         while !queue.isEmpty && nodes.count < limits.maxNodes && Date() < deadline {
-            let (element, depth) = queue.removeFirst()
+            let (element, depth, path) = queue.removeFirst()
             AXUIElementSetMessagingTimeout(element, limits.perElementTimeoutSeconds)
-            let node = capture(element, depth: depth, deadline: deadline)
+            let node = capture(element, depth: depth, path: path, deadline: deadline)
             nodes.append(node)
             guard depth < limits.maxDepth, Date() < deadline else { continue }
             let children = copyArrayAttribute(element, kAXChildrenAttribute as CFString, deadline: deadline) ?? []
-            for child in children.reversed() { queue.insert((child, depth + 1), at: 0) }
+            var ordered = Array(children.enumerated())
+            if depth == 0 {
+                // Keep original structural indices, but inspect windows before
+                // the application's potentially huge menu tree.
+                let ranks = children.map { copyStringAttribute($0, kAXRoleAttribute as CFString, deadline: deadline) == "AXWindow" ? 0 : 1 }
+                ordered.sort { ranks[$0.offset] == ranks[$1.offset] ? $0.offset < $1.offset : ranks[$0.offset] < ranks[$1.offset] }
+            }
+            for (index, child) in ordered.reversed() { queue.insert((child, depth + 1, path + [index]), at: 0) }
         }
         if nodes.count >= limits.maxNodes { warnings.append("Capture stopped at the 6000-node safety limit.") }
         if Date() >= deadline { warnings.append("Capture stopped at the 4-second safety budget.") }
         return LogicDiagnostic(profile: profile, accessibilityTrusted: true, captureLimits: limits, nodes: nodes, warnings: warnings)
     }
 
-    private func capture(_ element: AXUIElement, depth: Int, deadline: Date) -> AXDiagnosticNode {
+    private func capture(_ element: AXUIElement, depth: Int, path: [Int], deadline: Date) -> AXDiagnosticNode {
         let role = copyStringAttribute(element, kAXRoleAttribute as CFString, deadline: deadline)
         let subrole = copyStringAttribute(element, kAXSubroleAttribute as CFString, deadline: deadline)
         let title = copyStringAttribute(element, kAXTitleAttribute as CFString, deadline: deadline)
@@ -117,11 +126,14 @@ struct LogicInspector {
         let identifier = copyStringAttribute(element, kAXIdentifierAttribute as CFString, deadline: deadline)
         let textValue = copyStringAttribute(element, kAXValueAttribute as CFString, deadline: deadline)
         let numericValue = copyNumberAttribute(element, kAXValueAttribute as CFString, deadline: deadline)
-        return AXDiagnosticNode(depth: depth, role: sanitize(role), subrole: sanitize(subrole), title: sanitize(title),
+        var settable = DarwinBoolean(false)
+        let settableValue: Bool? = Date() < deadline && AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success ? settable.boolValue : nil
+        return AXDiagnosticNode(depth: depth, structuralPath: path, role: sanitize(role), subrole: sanitize(subrole), title: sanitize(title),
                                 elementDescription: sanitize(description), identifier: sanitize(identifier),
                                 actions: copyActionNames(element, deadline: deadline).map { sanitize($0) ?? "" }.filter { !$0.isEmpty },
                                 numericValue: numericValue, textValue: sanitize(textValue),
-                                childCount: copyArrayAttribute(element, kAXChildrenAttribute as CFString, deadline: deadline)?.count)
+                                childCount: copyArrayAttribute(element, kAXChildrenAttribute as CFString, deadline: deadline)?.count,
+                                valueIsSettable: settableValue)
     }
 
     private func copyStringAttribute(_ element: AXUIElement, _ attribute: CFString, deadline: Date) -> String? {
