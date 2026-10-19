@@ -82,14 +82,71 @@ with open(path,'wb') as f: plistlib.dump(bundles,f)
 PY
 
 /usr/bin/pkgbuild --root "$PAYLOAD" --component-plist "$WORK/components.plist" \
-  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.5 \
+  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.6 \
   --install-location /Library/Audio/Plug-Ins/Components --ownership recommended \
   "$WORK/PrismRoll-AudioUnits.pkg"
 
+HELPER="$SOURCE/Applications/PrismRoll Logic Transfer.app"
+test -d "$HELPER"
+/usr/bin/codesign --verify --deep --strict --verbose=2 "$HELPER"
+/usr/bin/lipo "$HELPER/Contents/MacOS/PrismRollLogicTransfer" -verify_arch arm64 x86_64
+HELPER_PAYLOAD="$WORK/helper-payload"
+HELPER_SCRIPTS="$WORK/helper-scripts"
+mkdir -p "$HELPER_PAYLOAD" "$HELPER_SCRIPTS"
+/usr/bin/ditto "$HELPER" "$HELPER_PAYLOAD/PrismRoll Logic Transfer.app"
+cat > "$HELPER_SCRIPTS/preinstall" <<'HELPERPRE'
+#!/bin/bash
+set -euo pipefail
+[[ "${3:-/}" == / ]] || exit 1
+[[ ! -L /Applications ]] || { echo 'Refusing a symbolic-link Applications directory.' >&2; exit 1; }
+if /usr/bin/pgrep -x 'Logic Pro' >/dev/null 2>&1; then
+  echo 'Please quit Logic Pro before installing PrismRoll.' >&2; exit 1
+fi
+OLD='/Applications/PrismRoll Logic Transfer.app'
+[[ ! -L "$OLD" ]] || { echo 'Refusing to replace a symbolic-link helper.' >&2; exit 1; }
+if [[ -e "$OLD" ]]; then
+  [[ -d "$OLD" ]] || exit 1
+  ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$OLD/Contents/Info.plist")"
+  [[ "$ID" == im.prismroll.logic-transfer ]] || { echo 'An unrelated app occupies the companion path.' >&2; exit 1; }
+  BASE='/Library/Application Support/PrismRoll/Helper Backups'
+  for path in '/Library/Application Support' '/Library/Application Support/PrismRoll' "$BASE"; do
+    [[ ! -L "$path" ]] || exit 1
+  done
+  /bin/mkdir -p "$BASE"
+  /usr/sbin/chown root:wheel "$BASE"
+  /bin/chmod 700 "$BASE"
+  BACKUP="$(/usr/bin/mktemp -d "$BASE/Before-$(/bin/date +%Y%m%d-%H%M%S).XXXXXX")"
+  /usr/bin/ditto "$OLD" "$BACKUP/PrismRoll Logic Transfer.app"
+fi
+HELPERPRE
+cat > "$HELPER_SCRIPTS/postinstall" <<'HELPERPOST'
+#!/bin/bash
+set -euo pipefail
+/usr/bin/codesign --verify --deep --strict --verbose=2 '/Applications/PrismRoll Logic Transfer.app'
+# Do not request TCC permissions, open Logic or launch the helper from Installer.
+HELPERPOST
+chmod 755 "$HELPER_SCRIPTS/preinstall" "$HELPER_SCRIPTS/postinstall"
+/usr/bin/pkgbuild --analyze --root "$HELPER_PAYLOAD" "$WORK/helper-components.plist"
+python3 - "$WORK/helper-components.plist" <<'HELPERPLIST'
+import plistlib,sys
+p=sys.argv[1]
+with open(p,'rb') as f: entries=plistlib.load(f)
+assert len(entries)==1
+for e in entries:
+    e['BundleIsRelocatable']=False
+    e['BundleIsVersionChecked']=False
+    e['BundleHasStrictIdentifier']=True
+    e['BundleOverwriteAction']='upgrade'
+with open(p,'wb') as f: plistlib.dump(entries,f)
+HELPERPLIST
+/usr/bin/pkgbuild --root "$HELPER_PAYLOAD" --component-plist "$WORK/helper-components.plist" \
+  --scripts "$HELPER_SCRIPTS" --identifier im.prismroll.logic-transfer.pkg --version 0.1.6 \
+  --install-location /Applications --ownership recommended "$WORK/PrismRoll-Logic-Transfer.pkg"
+
 cat > "$RESOURCES/welcome.html" <<'HTML'
 <!doctype html><html><head><meta charset="utf-8"><style>body{font:14px -apple-system,sans-serif;padding:10px;color:#222}h1{font-size:24px}</style></head><body>
-<h1>PrismRoll 0.1.5</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
-<p>This installer includes <b>PrismRoll</b> (instrument) and <b>PrismRoll MIDI FX</b>. Both support Apple Silicon and Intel Macs.</p>
+<h1>PrismRoll 0.1.6</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
+<p>This installer includes <b>PrismRoll</b> (instrument) and <b>PrismRoll MIDI FX</b>. Both support Apple Silicon and Intel Macs. A separate <b>PrismRoll Logic Transfer</b> calibration app is installed in Applications.</p>
 <p><b>Quit Logic Pro before continuing.</b> macOS will request an administrator password or Touch ID to install the Audio Units for all users.</p>
 <p>This is a development build, not a completed FL Studio recreation. The plugin binaries passed Apple's AU validator on the Mac build server.</p>
 </body></html>
@@ -99,6 +156,7 @@ cat > "$RESOURCES/readme.html" <<'HTML'
 <h2>What this installer changes</h2>
 <p>Both Audio Units are installed in <b>/Library/Audio/Plug-Ins/Components</b>. Existing system-wide PrismRoll components are backed up before replacement in <b>/Library/Audio/Plug-Ins/PrismRoll-Backups</b>.</p>
 <p>This installer does not automatically quit Logic, delete plugin caches, change Gatekeeper, or disable any macOS security setting.</p>
+<h2>Quick Sampler companion</h2><p>Right-click a loaded sample channel and choose Send sample + MIDI to Logic helper. This first companion validates the copied sample/MIDI and can inspect Logic after you grant Accessibility permission. <b>Automatic Quick Sampler track creation is not yet enabled.</b> The helper only saves a local diagnostic when asked; it does not change Logic projects or install a background service.</p>
 <h2>Development signing</h2><p>The Audio Unit binaries are ad-hoc signed. This package is not Developer ID-signed or notarized. macOS may display a security prompt or block installation. Use only the normal macOS approval interface if you choose to allow it.</p>
 <h2>Testing</h2><p>Use a new Logic test project first. Select COUNT 4, arm PrismRoll REC, then press Logic Play. The Rack AU emits four audio-only clicks before pattern playback and capture begin at pattern bar one. Turn Logic's click off when using PrismRoll's click to avoid doubling; the audio-less MIDI FX version uses Logic's audible click. Leave Logic Record off for this workflow. This update also includes sample-file drops, four-bar zoom fit, semitone/octave shortcuts and swept velocity editing. Hosted editors stay inside PrismRoll. FL feature parity, central receivers and comprehensive host compatibility remain in development. MIDI FX transmits ordinary notes, not native sampler slides.</p>
 </body></html>
@@ -115,28 +173,33 @@ HTML
 cat > "$WORK/Distribution.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>PrismRoll 0.1.5 — Audio Units</title>
+  <title>PrismRoll 0.1.6 — Audio Units</title>
   <welcome file="welcome.html" mime-type="text/html"/>
   <readme file="readme.html" mime-type="text/html"/>
   <conclusion file="conclusion.html" mime-type="text/html"/>
   <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64" rootVolumeOnly="true"/>
   <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
   <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>
-  <choices-outline><line choice="audio-units"/></choices-outline>
+  <choices-outline><line choice="logic-transfer"/><line choice="audio-units"/></choices-outline>
+  <choice id="logic-transfer" visible="false" enabled="false" selected="true" title="PrismRoll Logic Transfer">
+    <pkg-ref id="im.prismroll.logic-transfer.pkg"/>
+  </choice>
   <choice id="audio-units" visible="false" enabled="false" selected="true" title="PrismRoll Audio Units">
     <pkg-ref id="im.prismroll.audio-units.pkg"/>
   </choice>
-  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.5" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
+  <pkg-ref id="im.prismroll.logic-transfer.pkg" version="0.1.6" onConclusion="none">PrismRoll-Logic-Transfer.pkg</pkg-ref>
+  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.6" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
 </installer-gui-script>
 XML
 
-FINAL="$OUTPUT/PrismRoll-v0.1.5-macOS-Installer.pkg"
+FINAL="$OUTPUT/PrismRoll-v0.1.6-macOS-Installer.pkg"
 /usr/bin/productbuild --distribution "$WORK/Distribution.xml" --resources "$RESOURCES" \
   --package-path "$WORK" "$FINAL"
 /usr/sbin/installer -showChoicesXML -pkg "$FINAL" -target / > "$OUTPUT/installer-choices.xml"
 /usr/sbin/pkgutil --expand "$FINAL" "$WORK/expanded"
 test -f "$WORK/expanded/Distribution"
 test -f "$WORK/expanded/PrismRoll-AudioUnits.pkg/PackageInfo"
+test -f "$WORK/expanded/PrismRoll-Logic-Transfer.pkg/PackageInfo"
 /usr/bin/shasum -a 256 "$FINAL" > "$OUTPUT/installer-sha256.txt"
 echo "Native Installer package created: $FINAL"
 echo "Signing status: unsigned PKG; included plugin binaries retain verified ad-hoc signatures. Not notarized."

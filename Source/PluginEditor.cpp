@@ -2760,6 +2760,17 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
     menu.addItem (7, "Sampler portamento time...", canHostInstrument && document.channels[(size_t) channel].destination == Destination::sample);
     if (canHostInstrument && document.channels[(size_t) channel].destination == Destination::sample)
         menu.addItem (10, "Cut itself", true, document.channels[(size_t) channel].cutItself);
+    if (document.channels[(size_t) channel].destination == Destination::sample)
+    {
+        const auto& sample = document.channels[(size_t) channel].sample;
+#if JUCE_MAC
+        const bool helperEnabled = sample != nullptr && !sample->isPreviewTone;
+#else
+        juce::ignoreUnused(sample);
+        const bool helperEnabled = false;
+#endif
+        menu.addItem (12, "Send sample + MIDI to Logic helper...", helperEnabled);
+    }
     menu.addSeparator();
     menu.addItem (8, "Fill each step (" + juce::String (rackBars) + " rack bars)");
     menu.addItem (9, "Fill every 2 steps / eighth notes (" + juce::String (rackBars) + " rack bars)");
@@ -2790,6 +2801,7 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
             else if (result == 7) self->showPortamentoTimeDialog (channel);
             else if (result == 8) self->fillRackSteps (channel, 1);
             else if (result == 9) self->fillRackSteps (channel, 2);
+            else if (result == 12) self->processor.sendSampleToLogicHelper (channel);
             else if (result == 10) {
                 self->mutate ([channel] (Document& d) {
                     if (juce::isPositiveAndBelow (channel, (int) d.channels.size())) d.channels[(size_t) channel].cutItself = !d.channels[(size_t) channel].cutItself;

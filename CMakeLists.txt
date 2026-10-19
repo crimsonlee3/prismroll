@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PrismRoll VERSION 0.1.5 LANGUAGES C CXX)
+project(PrismRoll VERSION 0.1.6 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -63,12 +63,12 @@ if(PRISM_BUILD_PLUGINS)
     IS_MIDI_EFFECT FALSE EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${RACK_FORMATS})
-  set(PRISM_SOURCES Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ScoreFiles.cpp Source/transfer/ChannelTransfer.cpp)
+  set(PRISM_SOURCES Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ScoreFiles.cpp Source/transfer/ChannelTransfer.cpp Source/transfer/QuickSamplerTransfer.cpp Source/QuickSamplerHandoff.cpp)
   if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)
     set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
-    list(APPEND PRISM_SOURCES Source/MacPluginCatalog.mm)
+    list(APPEND PRISM_SOURCES Source/MacPluginCatalog.mm Source/MacQuickSamplerHandoff.mm)
     set_target_properties(PrismRoll PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
   endif()
   target_sources(PrismRoll PRIVATE ${PRISM_SOURCES})
@@ -76,7 +76,7 @@ if(PRISM_BUILD_PLUGINS)
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}>
     PRISM_MIDI_FX=0)
-  target_link_libraries(PrismRoll PRIVATE prism_engine juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra
+  target_link_libraries(PrismRoll PRIVATE prism_engine juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_cryptography
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
   if(PRISM_BUILD_TESTS)
     add_executable(prism_processor_smoke Tests/ProcessorSmoke.cpp)
@@ -138,6 +138,8 @@ if(PRISM_BUILD_PLUGINS)
       add_prism_followup_test(prism_channel_delete_tests Tests/ChannelDeleteTests.cpp ${CMAKE_BINARY_DIR}/channel-delete-output)
     endif()
     add_prism_followup_test(prism_channel_transfer_tests Tests/ChannelTransferTests.cpp ${CMAKE_BINARY_DIR}/channel-transfer-output)
+    add_prism_followup_test(prism_quick_sampler_transfer_tests Tests/QuickSamplerTransferTests.cpp ${CMAKE_BINARY_DIR}/quick-sampler-transfer-output)
+    add_prism_followup_test(prism_quick_sampler_handoff_tests Tests/QuickSamplerHandoffTests.cpp ${CMAKE_BINARY_DIR}/quick-sampler-handoff-output)
     add_prism_followup_test(prism_hosted_lifecycle_tests Tests/HostedLifecycleTests.cpp ${CMAKE_BINARY_DIR}/hosted-lifecycle-output)
     add_prism_followup_test(prism_transform_preview_tests Tests/TransformPreviewTests.cpp ${CMAKE_BINARY_DIR}/transform-preview-output)
     if(EXISTS "${CMAKE_SOURCE_DIR}/Tests/LoopUiTests.cpp")
@@ -158,7 +160,7 @@ if(PRISM_BUILD_PLUGINS)
     target_compile_definitions(PrismRollMidi PUBLIC
       JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
       JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_VST3=1 PRISM_MIDI_FX=1)
-    target_link_libraries(PrismRollMidi PRIVATE prism_engine juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra
+    target_link_libraries(PrismRollMidi PRIVATE prism_engine juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_cryptography
       PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     if(PRISM_BUILD_TESTS)
       add_executable(prism_midi_fx_routing_tests Tests/MidiFxRoutingTests.cpp)

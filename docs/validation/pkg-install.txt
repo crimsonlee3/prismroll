@@ -1,0 +1,3 @@
+installer: Package name is PrismRoll 0.1.5 — Audio Units
+installer: Installing at base path /
+installer: The install was successful.

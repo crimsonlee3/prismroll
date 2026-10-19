@@ -1,0 +1,28 @@
+{
+  "AudioComponents" => [
+    0 => {
+      "description" => "Native piano roll and sample/instrument rack"
+      "factoryFunction" => "PrismRollAUFactory"
+      "manufacturer" => "Prsm"
+      "name" => "PrismRoll Project: PrismRoll"
+      "resourceUsage" => {
+        "network.client" => 1
+        "temporary-exception.files.all.read-write" => 1
+      }
+      "subtype" => "Prrl"
+      "type" => "aumu"
+      "version" => 261
+    }
+  ]
+  "CFBundleDisplayName" => "PrismRoll"
+  "CFBundleExecutable" => "PrismRoll"
+  "CFBundleIconFile" => ""
+  "CFBundleIdentifier" => "im.prismroll.rack"
+  "CFBundleName" => "PrismRoll"
+  "CFBundlePackageType" => "BNDL"
+  "CFBundleShortVersionString" => "0.1.5"
+  "CFBundleSignature" => "????"
+  "CFBundleVersion" => "0.1.5"
+  "NSHighResolutionCapable" => 1
+  "NSHumanReadableCopyright" => ""
+}

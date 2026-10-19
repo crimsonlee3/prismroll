@@ -1,0 +1,275 @@
+Start testing: Oct 19 01:55 UTC
+----------------------------------------------------------
+1/17 Testing: prism_engine_tests
+1/17 Test: prism_engine_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_engine_tests"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_engine_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+EngineTests: all assertions passed
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"prism_engine_tests" end time: Oct 19 01:55 UTC
+"prism_engine_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/17 Testing: prism_recording_tests
+2/17 Test: prism_recording_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_recording_tests"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_recording_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+Recording tests passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"prism_recording_tests" end time: Oct 19 01:55 UTC
+"prism_recording_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/17 Testing: prism_processor_smoke
+3/17 Test: prism_processor_smoke
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_processor_smoke" "/Users/runner/work/prismroll/prismroll/build/smoke-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_processor_smoke" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+ProcessorSmoke: continuous edits, playback, state, MIDI, stems, sparse outputs, native UI, velocity, owned dialogs, keyboard recording, and audition passed
+<end of output>
+Test time =   0.64 sec
+----------------------------------------------------------
+Test Passed.
+"prism_processor_smoke" end time: Oct 19 01:55 UTC
+"prism_processor_smoke" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/17 Testing: prism_audio_routing_tests
+4/17 Test: prism_audio_routing_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_audio_routing_tests" "/Users/runner/work/prismroll/prismroll/build/audio-test-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_audio_routing_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+AudioRoutingTests: source PCM, PPQ jitter, real seek, snapshot freshness, chord MIDI, editor reopen, keyboard release, sustain, and rename passed
+<end of output>
+Test time =   0.28 sec
+----------------------------------------------------------
+Test Passed.
+"prism_audio_routing_tests" end time: Oct 19 01:55 UTC
+"prism_audio_routing_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/17 Testing: prism_editor_workflow_tests
+5/17 Test: prism_editor_workflow_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_editor_workflow_tests" "/Users/runner/work/prismroll/prismroll/build/workflow-test-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_editor_workflow_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+EditorWorkflowTests: local shortcuts, cut/paste, undo, sweep erase, Alt copy, group stretch, quantize, four-beat count-in, MIDI input filter, staged recording, native scores, MIDI drag/import, and default-off typing passed
+<end of output>
+Test time =   0.09 sec
+----------------------------------------------------------
+Test Passed.
+"prism_editor_workflow_tests" end time: Oct 19 01:55 UTC
+"prism_editor_workflow_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/17 Testing: prism_precount_tests
+6/17 Test: prism_precount_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_precount_tests"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_precount_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+PreCountTests: stopped REC, 16-beat count-in clicks/gating, nonzero PPQ, exact sample gates, BPM 100, rearm, and 3/4 metadata passed
+<end of output>
+Test time =   0.21 sec
+----------------------------------------------------------
+Test Passed.
+"prism_precount_tests" end time: Oct 19 01:55 UTC
+"prism_precount_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/17 Testing: prism_velocity_tests
+7/17 Test: prism_velocity_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_velocity_tests"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_velocity_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+VelocityTests: native sample gain, hosted MIDI onset velocities and edited-note audition passed
+<end of output>
+Test time =   0.10 sec
+----------------------------------------------------------
+Test Passed.
+"prism_velocity_tests" end time: Oct 19 01:55 UTC
+"prism_velocity_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/17 Testing: prism_workflow014_tests
+8/17 Test: prism_workflow014_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_workflow014_tests" "/Users/runner/work/prismroll/prismroll/build/workflow014-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_workflow014_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+Workflow014Tests: full-bar fits, FL/Logic transposition, four-way marquee, velocity sweep, external WAV drops and musical controls passed
+<end of output>
+Test time =   0.14 sec
+----------------------------------------------------------
+Test Passed.
+"prism_workflow014_tests" end time: Oct 19 01:55 UTC
+"prism_workflow014_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+9/17 Testing: prism_loop_timing_tests
+9/17 Test: prism_loop_timing_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_loop_timing_tests" "/Users/runner/work/prismroll/prismroll/build/loop-timing-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_loop_timing_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+LoopTimingTests: host/custom/pattern loops, PPQ rounding, nonzero origins, and count-in pickup passed
+<end of output>
+Test time =   0.97 sec
+----------------------------------------------------------
+Test Passed.
+"prism_loop_timing_tests" end time: Oct 19 01:55 UTC
+"prism_loop_timing_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+10/17 Testing: prism_transfer_files_tests
+10/17 Test: prism_transfer_files_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_transfer_files_tests" "/Users/runner/work/prismroll/prismroll/build/transfer-files-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_transfer_files_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+TransferFilesTests: selected named MIDI tracks, original/embedded sample dragging, unchanged source PCM, self-cut defaults and state recall passed
+<end of output>
+Test time =   0.03 sec
+----------------------------------------------------------
+Test Passed.
+"prism_transfer_files_tests" end time: Oct 19 01:55 UTC
+"prism_transfer_files_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+11/17 Testing: prism_tool_icon_tests
+11/17 Test: prism_tool_icon_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_tool_icon_tests" "/Users/runner/work/prismroll/prismroll/build/tool-icons-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_tool_icon_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+ToolIconTests: header vector-icon clicks, tooltips, active names, and FL P/B/C/D/E/T/Y/Z shortcuts passed
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"prism_tool_icon_tests" end time: Oct 19 01:55 UTC
+"prism_tool_icon_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+12/17 Testing: prism_channel_delete_tests
+12/17 Test: prism_channel_delete_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_channel_delete_tests" "/Users/runner/work/prismroll/prismroll/build/channel-delete-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_channel_delete_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+ChannelDeleteTests: per-pattern deletion, stable neighboring owners, runtime-aware Undo/Redo and empty Rack passed
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"prism_channel_delete_tests" end time: Oct 19 01:55 UTC
+"prism_channel_delete_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+13/17 Testing: prism_channel_transfer_tests
+13/17 Test: prism_channel_transfer_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_channel_transfer_tests" "/Users/runner/work/prismroll/prismroll/build/channel-transfer-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_channel_transfer_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+ChannelTransferTests: versioned sample/AU/VST3 bundles, native note sidecars, validation and path safety passed
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"prism_channel_transfer_tests" end time: Oct 19 01:55 UTC
+"prism_channel_transfer_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+14/17 Testing: prism_hosted_lifecycle_tests
+14/17 Test: prism_hosted_lifecycle_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_hosted_lifecycle_tests" "/Users/runner/work/prismroll/prismroll/build/hosted-lifecycle-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_hosted_lifecycle_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+HostedLifecycleTests: fresh/restore state, disabled main-bus negotiation, paused MIDI rendering, mono routing, and suspension reporting passed
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"prism_hosted_lifecycle_tests" end time: Oct 19 01:55 UTC
+"prism_hosted_lifecycle_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+15/17 Testing: prism_transform_preview_tests
+15/17 Test: prism_transform_preview_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_transform_preview_tests" "/Users/runner/work/prismroll/prismroll/build/transform-preview-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_transform_preview_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+TransformPreviewTests: visible non-cumulative chop/quantize, Cancel, one-undo Apply, take protection, Option/Command U and tool cursors passed
+<end of output>
+Test time =   0.16 sec
+----------------------------------------------------------
+Test Passed.
+"prism_transform_preview_tests" end time: Oct 19 01:55 UTC
+"prism_transform_preview_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+16/17 Testing: prism_loop_ui_tests
+16/17 Test: prism_loop_ui_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_loop_ui_tests" "/Users/runner/work/prismroll/prismroll/build/loop-ui-output"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_loop_ui_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+LoopUiTests: native loop fields, selected-loop score preservation, JUCE horizontal scroll pan, and 8-bar rack fill passed
+<end of output>
+Test time =   0.13 sec
+----------------------------------------------------------
+Test Passed.
+"prism_loop_ui_tests" end time: Oct 19 01:55 UTC
+"prism_loop_ui_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+17/17 Testing: prism_midi_fx_routing_tests
+17/17 Test: prism_midi_fx_routing_tests
+Command: "/Users/runner/work/prismroll/prismroll/build/prism_midi_fx_routing_tests"
+Directory: /Users/runner/work/prismroll/prismroll/build
+"prism_midi_fx_routing_tests" start time: Oct 19 01:55 UTC
+Output:
+----------------------------------------------------------
+MidiFxRoutingTests: single-pass keyboard monitoring, immutable multi-chunk ingress, source-only recording, MIDI channel filtering and monitoring off passed
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"prism_midi_fx_routing_tests" end time: Oct 19 01:55 UTC
+"prism_midi_fx_routing_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Oct 19 01:55 UTC

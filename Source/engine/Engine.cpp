@@ -91,6 +91,7 @@ constexpr double kTransportJitterSamples = 4.0;
     // Keep it deliberately plain and quiet so a new project has a safe audition
     // source without implying that external sampler content is present.
     auto sample = std::make_shared<SampleData>();
+    sample->isPreviewTone = true;
     sample->sampleRate = 44100.0;
     sample->rootKey = rootKey;
     constexpr int sampleFrames = 44100 * 5 / 2;

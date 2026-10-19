@@ -22,6 +22,7 @@ struct SampleData {
     double sampleRate = 44100.0;
     int rootKey = 60;
     std::string sourcePath;
+    bool isPreviewTone = false;
 };
 struct Note {
     Id id = 0;

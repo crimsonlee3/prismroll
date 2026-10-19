@@ -83,3 +83,7 @@ Option/Alt+U opens the Chopper with a live, non-cumulative note preview; Command
 Right-click a Rack row and choose Delete channel to remove it and its sequences. Undo/Redo preserve neighboring row mappings and the original runtime instrument owner. Fresh instrument replacements no longer inherit a previous plugin’s state; matching project recall is a separate path, with output-bus negotiation and prepared block capacity checked before playback.
 
 Automatic Logic instrument-plus-MIDI track creation is still not enabled: this build adds a typed, state-preserving transfer payload foundation, not a proven Logic receiver. Existing direct MIDI and source-sample dragging remain available.
+
+## Quick Sampler receiver milestone 0.1.6
+
+A separate sample-plus-MIDI package copies the loaded in-memory PCM into durable bundle storage and includes hashes, root/mode requirements and pattern duration. The Rack's **Send sample + MIDI to Logic helper...** entry opens the installed companion. Its first build validates packages and captures bounded, read-only Logic Accessibility fixtures; real automatic Quick Sampler track creation is still disabled pending target-build calibration. The companion is installed through the normal PKG in Applications. It has no watcher, network service or automatic permission grant. See `docs/Mac-Installation.md` for calibration steps.

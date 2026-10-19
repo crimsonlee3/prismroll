@@ -1,0 +1,31 @@
+name: Logic Helper Handoff Check
+on:
+  push:
+    branches: [codex-handoff-0.1.6]
+    paths:
+      - 'MacHelper/**'
+      - 'scripts/build-helper.sh'
+      - 'Tests/fixtures/quick-sampler-bundle/**'
+      - '.github/workflows/helper-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  helper:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Universal helper, self-tests and C++ fixture validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PRISM_QUICK_SAMPLER_FIXTURE="$GITHUB_WORKSPACE/Tests/fixtures/quick-sampler-bundle"
+          bash scripts/build-helper.sh build-helper 2>&1 | tee helper-validation.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PrismRoll-Logic-Helper-Handoff
+          path: |
+            helper-validation.txt
+            build-helper/PrismRoll Logic Transfer.app/
+          retention-days: 7

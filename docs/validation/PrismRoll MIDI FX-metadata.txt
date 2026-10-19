@@ -1,0 +1,28 @@
+{
+  "AudioComponents" => [
+    0 => {
+      "description" => "PrismRoll MIDI FX"
+      "factoryFunction" => "PrismRoll_MIDI_FXAUFactory"
+      "manufacturer" => "Prsm"
+      "name" => "PrismRoll Project: PrismRoll MIDI FX"
+      "resourceUsage" => {
+        "network.client" => 1
+        "temporary-exception.files.all.read-write" => 1
+      }
+      "subtype" => "Prmf"
+      "type" => "aumi"
+      "version" => 261
+    }
+  ]
+  "CFBundleDisplayName" => "PrismRoll MIDI FX"
+  "CFBundleExecutable" => "PrismRoll MIDI FX"
+  "CFBundleIconFile" => ""
+  "CFBundleIdentifier" => "im.prismroll.midifx"
+  "CFBundleName" => "PrismRoll MIDI FX"
+  "CFBundlePackageType" => "BNDL"
+  "CFBundleShortVersionString" => "0.1.5"
+  "CFBundleSignature" => "????"
+  "CFBundleVersion" => "0.1.5"
+  "NSHighResolutionCapable" => 1
+  "NSHumanReadableCopyright" => ""
+}

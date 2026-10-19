@@ -33,12 +33,12 @@ juce::String encodeSample(const SampleData& s) {
     for (int i = 0; i < count; ++i) { out.writeFloat(s.left[static_cast<std::size_t>(i)]); out.writeFloat(s.right.empty() ? s.left[static_cast<std::size_t>(i)] : s.right[static_cast<std::size_t>(i)]); }
     return out.getMemoryBlock().toBase64Encoding();
 }
-std::shared_ptr<const SampleData> decodeSample(const juce::String& encoded, const juce::String& path) {
+std::shared_ptr<const SampleData> decodeSample(const juce::String& encoded, const juce::String& path, bool isPreviewTone = false) {
     juce::MemoryBlock block; if (!block.fromBase64Encoding(encoded) || block.getSize() < 16) return {};
     juce::MemoryInputStream in(block, false);
     int count = in.readInt(); double rate = in.readDouble(); int root = in.readInt();
     if (count <= 0 || count > 12000000 || rate < 8000 || rate > 384000 || static_cast<std::size_t>(count) * 8 + 16 > block.getSize()) return {};
-    auto sample = std::make_shared<SampleData>(); sample->sampleRate = rate; sample->rootKey = std::clamp(root, 0, 127); sample->sourcePath = path.toStdString();
+    auto sample = std::make_shared<SampleData>(); sample->sampleRate = rate; sample->rootKey = std::clamp(root, 0, 127); sample->sourcePath = path.toStdString(); sample->isPreviewTone = isPreviewTone;
     sample->left.resize(static_cast<std::size_t>(count)); sample->right.resize(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) { sample->left[static_cast<std::size_t>(i)] = in.readFloat(); sample->right[static_cast<std::size_t>(i)] = in.readFloat(); }
     return sample;
@@ -925,7 +925,7 @@ void PrismProcessor::getStateInformation(juce::MemoryBlock& destination) {
         auto& c = document.channels[index]; auto* o = new juce::DynamicObject;
         o->setProperty("id", static_cast<juce::int64>(c.id)); o->setProperty("name", juce::String(c.name)); o->setProperty("argb", static_cast<juce::int64>(c.argb));
         o->setProperty("destination", static_cast<int>(c.destination)); o->setProperty("mute", c.muted); o->setProperty("solo", c.solo); o->setProperty("gain", c.gain); o->setProperty("pan", c.pan); o->setProperty("outputPair", c.outputPair); o->setProperty("sampleMode", static_cast<int>(c.sampleMode)); o->setProperty("portamentoSeconds", c.portamentoSeconds); o->setProperty("cutItself", c.cutItself);
-        if (c.sample) { o->setProperty("samplePath", juce::String(c.sample->sourcePath)); o->setProperty("sample", encodeSample(*c.sample)); }
+        if (c.sample) { o->setProperty("samplePath", juce::String(c.sample->sourcePath)); o->setProperty("sample", encodeSample(*c.sample)); o->setProperty("sampleIsPreviewTone", c.sample->isPreviewTone); }
         o->setProperty("plugin", juce::String(c.pluginIdentifier));
         o->setProperty("pluginDescription", juce::String(c.pluginDescription));
         if (instruments[index]) { juce::MemoryBlock state; instruments[index]->getStateInformation(state); o->setProperty("pluginState", state.toBase64Encoding()); }
@@ -953,7 +953,7 @@ void PrismProcessor::setStateInformation(const void* data, int size) {
         Channel c; c.id = static_cast<Id>(static_cast<juce::int64>(value["id"])); c.name = value["name"].toString().toStdString(); c.argb = static_cast<std::uint32_t>(static_cast<juce::int64>(value["argb"]));
         c.destination = static_cast<Destination>(std::clamp(static_cast<int>(value["destination"]), 0, 2)); c.muted = value["mute"]; c.solo = value["solo"]; c.gain = value["gain"]; c.pan = value["pan"]; c.outputPair = value["outputPair"]; c.sampleMode = static_cast<SampleMode>(std::clamp(static_cast<int>(value["sampleMode"]), 0, 1)); c.portamentoSeconds = value.hasProperty("portamentoSeconds") ? std::clamp(static_cast<double>(value["portamentoSeconds"]), 0.001, 2.0) : 0.1;
         c.cutItself = value.hasProperty("cutItself") ? static_cast<bool>(value["cutItself"]) : false;
-        c.sample = decodeSample(value["sample"].toString(), value["samplePath"].toString()); c.pluginIdentifier = value["plugin"].toString().toStdString();
+        c.sample = decodeSample(value["sample"].toString(), value["samplePath"].toString(), static_cast<bool>(value["sampleIsPreviewTone"])); c.pluginIdentifier = value["plugin"].toString().toStdString();
         c.pluginDescription = value["pluginDescription"].toString().toStdString();
         juce::MemoryBlock state; state.fromBase64Encoding(value["pluginState"].toString()); const auto* begin = static_cast<const std::uint8_t*>(state.getData()); if (state.getSize()) c.pluginState.assign(begin, begin + state.getSize());
         restored.channels.push_back(std::move(c));
