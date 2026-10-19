@@ -52,27 +52,29 @@ struct AXReceiverPathComponent: Codable, Equatable {
     let role: String
     let stableIdentifier: String?
     let exactTitle: String?
+    let exactDescription: String?
     let subrole: String?
     let expectedActions: [String]
     let maximumDirectChildren: Int
 
-    init(role: String, stableIdentifier: String? = nil, exactTitle: String? = nil,
+    init(role: String, stableIdentifier: String? = nil, exactTitle: String? = nil, exactDescription: String? = nil,
          subrole: String? = nil, expectedActions: [String] = [],
          maximumDirectChildren: Int = 256) {
         self.role = role
         self.stableIdentifier = stableIdentifier
         self.exactTitle = exactTitle
+        self.exactDescription = exactDescription
         self.subrole = subrole
         self.expectedActions = expectedActions
         self.maximumDirectChildren = maximumDirectChildren
     }
 
-    fileprivate func validate(_ label: String) throws {
+    func validate(_ label: String) throws {
         guard !role.isEmpty, maximumDirectChildren > 0, maximumDirectChildren <= 4_096 else {
             throw ReceiverProfileFailure.invalidProfile("\(label) has an invalid role or child bound.")
         }
-        guard stableIdentifier?.isEmpty == false || exactTitle?.isEmpty == false || subrole?.isEmpty == false else {
-            throw ReceiverProfileFailure.invalidProfile("\(label) must anchor role with a stable identifier, exact title, or subrole.")
+        guard stableIdentifier?.isEmpty == false || exactTitle?.isEmpty == false || exactDescription?.isEmpty == false || subrole?.isEmpty == false else {
+            throw ReceiverProfileFailure.invalidProfile("\(label) must anchor role with a stable identifier, exact title/description, or subrole.")
         }
         guard Set(expectedActions).count == expectedActions.count else {
             throw ReceiverProfileFailure.invalidProfile("\(label) repeats an expected AX action.")
@@ -93,7 +95,7 @@ struct AXReceiverSelector: Codable, Equatable {
         self.valueMustBeSettable = valueMustBeSettable
     }
 
-    fileprivate func validate() throws {
+    func validate() throws {
         guard !name.isEmpty, !path.isEmpty, path.count <= 24 else {
             throw ReceiverProfileFailure.invalidProfile("Selector \(name) has an empty or unbounded path.")
         }
@@ -108,24 +110,26 @@ struct AXReceiverNodeRule: Codable, Equatable {
     let role: String
     let stableIdentifier: String?
     let exactTitle: String?
+    let exactDescription: String?
     let subrole: String?
     let expectedActions: [String]
     let valueMustBeSettable: Bool
 
-    init(role: String, stableIdentifier: String? = nil, exactTitle: String? = nil,
+    init(role: String, stableIdentifier: String? = nil, exactTitle: String? = nil, exactDescription: String? = nil,
          subrole: String? = nil, expectedActions: [String] = [],
          valueMustBeSettable: Bool = false) {
         self.role = role
         self.stableIdentifier = stableIdentifier
         self.exactTitle = exactTitle
+        self.exactDescription = exactDescription
         self.subrole = subrole
         self.expectedActions = expectedActions
         self.valueMustBeSettable = valueMustBeSettable
     }
 
-    fileprivate func validate(_ label: String) throws {
+    func validate(_ label: String) throws {
         guard !role.isEmpty,
-              stableIdentifier?.isEmpty == false || exactTitle?.isEmpty == false || subrole?.isEmpty == false else {
+              stableIdentifier?.isEmpty == false || exactTitle?.isEmpty == false || exactDescription?.isEmpty == false || subrole?.isEmpty == false else {
             throw ReceiverProfileFailure.invalidProfile("\(label) is not uniquely anchored.")
         }
         guard Set(expectedActions).count == expectedActions.count else {
@@ -143,7 +147,7 @@ struct AXReceiverTiming: Codable, Equatable {
         self.pollMilliseconds = pollMilliseconds
     }
 
-    fileprivate func validate() throws {
+    func validate() throws {
         guard (50...10_000).contains(maximumWaitMilliseconds),
               (10...500).contains(pollMilliseconds), pollMilliseconds <= maximumWaitMilliseconds else {
             throw ReceiverProfileFailure.invalidProfile("AX timing must be finite and bounded.")
@@ -172,7 +176,7 @@ struct AXReceiverReadback: Codable, Equatable {
         self.numericTolerance = numericTolerance
     }
 
-    fileprivate func validate(_ label: String) throws {
+    func validate(_ label: String) throws {
         try selector.validate()
         let count = [expectedString != nil, expectedNumber != nil, expectedBoolean != nil].filter { $0 }.count
         guard count == 1 else {
@@ -198,7 +202,7 @@ struct AXReceiverStringControl: Codable, Equatable {
         self.calibrationIdentifier = calibrationIdentifier
     }
 
-    fileprivate func validate(_ label: String, requiresCalibration: Bool = false) throws {
+    func validate(_ label: String, requiresCalibration: Bool = false) throws {
         try selector.validate()
         guard selector.valueMustBeSettable else {
             throw ReceiverProfileFailure.invalidProfile("\(label) must require AXValue settable.")
@@ -211,22 +215,43 @@ struct AXReceiverStringControl: Codable, Equatable {
     }
 }
 
+enum AXReceiverNumericRepresentation: String, Codable {
+    case number
+    case integerText
+}
+
 struct AXReceiverNumberControl: Codable, Equatable {
     let selector: AXReceiverSelector
     let readbackAttribute: AXReceiverAttribute
     let numericTolerance: Double
     let calibrationIdentifier: String
+    let valueRepresentation: AXReceiverNumericRepresentation
 
     init(selector: AXReceiverSelector, readbackAttribute: AXReceiverAttribute = .value,
-         numericTolerance: Double = 0, calibrationIdentifier: String) {
+         numericTolerance: Double = 0, calibrationIdentifier: String,
+         valueRepresentation: AXReceiverNumericRepresentation = .number) {
         self.selector = selector
         self.readbackAttribute = readbackAttribute
         self.numericTolerance = numericTolerance
         self.calibrationIdentifier = calibrationIdentifier
+        self.valueRepresentation = valueRepresentation
     }
 
-    fileprivate func validate(_ label: String) throws {
+    func integerText(for value: Double) throws -> String {
+        guard valueRepresentation == .integerText, value.isFinite,
+              value.rounded() == value, abs(value) <= 9_007_199_254_740_991 else {
+            throw ReceiverProfileFailure.invalidProfile("Integer-text control needs a finite exact integer.")
+        }
+        return String(Int64(value))
+    }
+
+    func validate(_ label: String) throws {
         try selector.validate()
+        if valueRepresentation == .integerText {
+            guard selector.path.last?.role == "AXTextField", numericTolerance == 0 else {
+                throw ReceiverProfileFailure.invalidProfile("Integer-text control must be an exact text-field read-back.")
+            }
+        }
         guard selector.valueMustBeSettable, numericTolerance >= 0, numericTolerance <= 1,
               !calibrationIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ReceiverProfileFailure.invalidProfile("\(label) is not a calibrated, settable numeric control.")
@@ -242,7 +267,7 @@ struct AXReceiverFileImportAction: Codable, Equatable {
     let confirm: AXReceiverSelector
     let requiredBasename: String
 
-    fileprivate func validate(_ label: String) throws {
+    func validate(_ label: String) throws {
         try openPanel.validate()
         try pathField.validate("\(label) path field")
         try confirm.validate()
@@ -263,7 +288,7 @@ struct AXReceiverTrackInventory: Codable, Equatable {
     let renameReadbackAttribute: AXReceiverAttribute
     let maximumRenameDepth: Int
 
-    fileprivate func validate() throws {
+    func validate() throws {
         try container.validate()
         try header.validate("track header matcher")
         try renameControl.validate("track rename matcher")
@@ -283,7 +308,7 @@ struct AXReceiverCreateTrackActions: Codable, Equatable {
     let trackCount: AXReceiverNumberControl
     let create: AXReceiverSelector
 
-    fileprivate func validate() throws {
+    func validate() throws {
         try openNewTrackDialog.validate()
         try softwareInstrumentChoice.validate()
         try trackCount.validate("new-track count")
@@ -304,7 +329,7 @@ struct AXReceiverMIDIRegionVerification: Codable, Equatable {
     let positionAttribute: AXReceiverAttribute
     let expectedPosition: String
 
-    fileprivate func validate() throws {
+    func validate() throws {
         try container.validate()
         try region.validate("MIDI region matcher")
         guard (1...1_024).contains(maximumRegions), (1...12).contains(maximumRegionDepth),
@@ -326,7 +351,7 @@ struct AXReceiverCommonActions: Codable, Equatable {
     let midiImport: AXReceiverFileImportAction
     let midiRegionVerification: AXReceiverMIDIRegionVerification
 
-    fileprivate func validate() throws {
+    func validate() throws {
         try projectIdentity.validate()
         try transportStopped.validate("transport stopped read-back")
         for (index, item) in requiredSafeState.enumerated() {
@@ -353,7 +378,7 @@ struct AXQuickSamplerActions: Codable, Equatable {
     let gain: AXReceiverNumberControl
     let pan: AXReceiverNumberControl
 
-    fileprivate func validate() throws {
+    func validate() throws {
         try selectQuickSampler.validate()
         try instrumentReadback.validate("Quick Sampler instrument read-back")
         try sampleImport.validate("Quick Sampler sample import")

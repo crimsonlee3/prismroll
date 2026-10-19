@@ -145,6 +145,14 @@ final class NativeAXReceiverDriver: AXReceiverDriving {
     func setNumber(_ control: AXReceiverNumberControl, value: Double) throws {
         guard value.isFinite else { throw AXReceiverDriverFailure.invalidSelector("Refusing a non-finite AX numeric value.") }
         let element = try resolve(control.selector)
+        if control.valueRepresentation == .integerText {
+            let text = try control.integerText(for: value)
+            try setValue(element, selector: control.selector, value: text as NSString)
+            guard try stringValue(element, attribute: control.readbackAttribute) == text else {
+                throw AXReceiverDriverFailure.readbackFailed("Integer-text read-back failed for \(control.selector.name).")
+            }
+            return
+        }
         try setValue(element, selector: control.selector, value: NSNumber(value: value))
         let observed = try numberValue(element, attribute: control.readbackAttribute)
         guard abs(observed - value) <= control.numericTolerance else {
@@ -189,7 +197,7 @@ final class NativeAXReceiverDriver: AXReceiverDriving {
         guard inventory.renameControl.valueMustBeSettable else {
             throw AXReceiverDriverFailure.valueNotSettable("Profile did not mark the fresh-track rename control as settable.")
         }
-        guard AXUIElementIsAttributeSettable(editor, kAXValueAttribute as CFString) else {
+        guard isAttributeSettable(editor, kAXValueAttribute as CFString) else {
             throw AXReceiverDriverFailure.valueNotSettable("Fresh-track rename control is not AXValue-settable.")
         }
         let result = AXUIElementSetAttributeValue(editor, kAXValueAttribute as CFString, newName as NSString)
@@ -243,6 +251,8 @@ final class NativeAXReceiverDriver: AXReceiverDriving {
            optionalStringValue(element, attribute: .identifier) != identifier { return false }
         if let title = component.exactTitle,
            optionalStringValue(element, attribute: .title) != title { return false }
+        if let description = component.exactDescription,
+           optionalStringValue(element, attribute: .description) != description { return false }
         if let subrole = component.subrole,
            try rawStringValue(element, attribute: kAXSubroleAttribute as CFString) != subrole { return false }
         let actualActions = try actionNames(element)
@@ -255,6 +265,8 @@ final class NativeAXReceiverDriver: AXReceiverDriving {
            optionalStringValue(element, attribute: .identifier) != identifier { return false }
         if let title = rule.exactTitle,
            optionalStringValue(element, attribute: .title) != title { return false }
+        if let description = rule.exactDescription,
+           optionalStringValue(element, attribute: .description) != description { return false }
         if let subrole = rule.subrole,
            try rawStringValue(element, attribute: kAXSubroleAttribute as CFString) != subrole { return false }
         let actualActions = try actionNames(element)
@@ -315,11 +327,16 @@ final class NativeAXReceiverDriver: AXReceiverDriving {
         return children
     }
 
+    private func isAttributeSettable(_ element: AXUIElement, _ attribute: CFString) -> Bool {
+        var settable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, attribute, &settable) == .success && settable.boolValue
+    }
+
     private func setValue(_ element: AXUIElement, selector: AXReceiverSelector, value: AnyObject) throws {
         guard selector.valueMustBeSettable else {
             throw AXReceiverDriverFailure.valueNotSettable("Profile did not allow AXValue writing for \(selector.name).")
         }
-        guard AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString) else {
+        guard isAttributeSettable(element, kAXValueAttribute as CFString) else {
             throw AXReceiverDriverFailure.valueNotSettable("\(selector.name) is not AXValue-settable.")
         }
         let result = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value)

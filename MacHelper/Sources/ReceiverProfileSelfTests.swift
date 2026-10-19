@@ -27,7 +27,7 @@ final class ReceiverProfileSelfTests {
     private static func missingAccessibilityMakesZeroMutations(_ transfer: ValidatedTransfer) throws {
         let driver = PureFakeAXReceiverDriver(transfer: transfer, accessibilityTrusted: false)
         let profile = fixtureProfile()
-        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: fixtureLogicProfile)
+        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
         try require(driver.mutations.isEmpty, "missing Accessibility permission attempted an AX mutation")
     }
@@ -36,7 +36,7 @@ final class ReceiverProfileSelfTests {
         let driver = PureFakeAXReceiverDriver(transfer: transfer)
         let profile = fixtureProfile()
         let policy = AXReceiverProfileApprovalPolicy(profiles: [profile], approvedFixtureSHA256: [])
-        let adapter = ProfiledLogicAdapter(driver: driver, approvals: policy, logicProfileProvider: fixtureLogicProfile)
+        let adapter = ProfiledLogicAdapter(driver: driver, approvals: policy, logicProfileProvider: { fixtureLogicProfile() })
         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
         try require(driver.mutations.isEmpty, "unapproved fixture attempted an AX mutation")
     }
@@ -44,7 +44,7 @@ final class ReceiverProfileSelfTests {
     private static func ambiguousSelectorMakesZeroMutations(_ transfer: ValidatedTransfer) throws {
         let driver = PureFakeAXReceiverDriver(transfer: transfer, ambiguousSelectorNames: ["projectIdentity"])
         let profile = fixtureProfile()
-        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: fixtureLogicProfile)
+        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
         try require(driver.mutations.isEmpty, "ambiguous selector attempted an AX mutation")
     }
@@ -52,7 +52,7 @@ final class ReceiverProfileSelfTests {
     private static func wrongNewTokenCannotReachSampleWrite(_ transfer: ValidatedTransfer) throws {
         let driver = PureFakeAXReceiverDriver(transfer: transfer, renameUsesWrongToken: true)
         let profile = fixtureProfile()
-        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: fixtureLogicProfile)
+        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
         try require(!driver.mutations.contains("sample.open") && !driver.mutations.contains("sample.path"),
                     "a wrong newly created token reached the sample-writing stage")
@@ -62,7 +62,7 @@ final class ReceiverProfileSelfTests {
     private static func existingSelectedTrackCannotBeRenamed(_ transfer: ValidatedTransfer) throws {
         let driver = PureFakeAXReceiverDriver(transfer: transfer, leavesExistingTrackSelected: true)
         let profile = fixtureProfile()
-        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: fixtureLogicProfile)
+        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
         try require(!driver.mutations.contains("track.rename"), "receiver tried to rename an existing selected track")
         try require(!driver.mutations.contains("sample.open"), "old selected track reached a later mutation")
@@ -71,7 +71,7 @@ final class ReceiverProfileSelfTests {
     private static func failedReadbackLeavesFreshTrackAndNeverDeletes(_ transfer: ValidatedTransfer) throws {
         let driver = PureFakeAXReceiverDriver(transfer: transfer, failStringControls: ["samplePath"])
         let profile = fixtureProfile()
-        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: fixtureLogicProfile)
+        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
         try require(driver.tracksForAssertions.count == 2, "read-back failure did not leave exactly the newly created track for inspection")
         try require(driver.tracksForAssertions.contains(where: { $0.displayName.range(of: transfer.payload.token, options: [.caseInsensitive, .literal]) != nil }),
@@ -82,7 +82,7 @@ final class ReceiverProfileSelfTests {
     private static func calibratedSamplePlanUsesAllStagesInOrder(_ transfer: ValidatedTransfer) throws {
         let driver = PureFakeAXReceiverDriver(transfer: transfer)
         let profile = fixtureProfile()
-        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: fixtureLogicProfile)
+        let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
         let receipt = try TransferTransaction(adapter: adapter).run(transfer)
         try require(receipt.token == transfer.payload.token && receipt.noteCount == transfer.midiSummary.noteCount,
                     "profiled receipt lost the token or note count")
