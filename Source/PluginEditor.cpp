@@ -542,6 +542,33 @@ public:
             return;
         }
 
+        // Paint is a brush, never the pencil's move/resize fallback.  A note
+        // under the brush is useful as a length template, but is not itself
+        // moved or duplicated when the press begins there.
+        if (owner.tool == Tool::paint)
+        {
+            if (hit.has_value())
+                if (const auto* templateNote = findNote (*hit)) owner.lastEditedLength = templateNote->length;
+            paintedBrushPositions.clear();
+            lastPaintPoint = p;
+            dragKind = DragKind::paint;
+            paintAt (p, event.mods.isAltDown());
+            repaint();
+            return;
+        }
+
+        // Slice owns every press in the grid, including empty space.  It only
+        // draws a provisional line until mouse-up, so it can never fall through
+        // into pencil insertion.
+        if (owner.tool == Tool::slice)
+        {
+            sliceStart = sliceEnd = p;
+            sliceAltBypass = event.mods.isAltDown();
+            dragKind = DragKind::slice;
+            repaint();
+            return;
+        }
+
         if (hit.has_value())
         {
             const auto id = *hit;
@@ -558,23 +585,16 @@ public:
 
             if (owner.tool == Tool::mute)
             {
-                owner.mutate ([id, this] (Document& doc)
-                {
-                    if (auto* s = sequenceForChannel (doc, owner.activeChannel()))
-                        if (auto it = std::find_if (s->notes.begin(), s->notes.end(), [id] (const Note& n) { return n.id == id; }); it != s->notes.end())
-                            it->muted = ! it->muted;
-                });
+                mutedIds.clear();
+                lastMutePoint = p;
+                dragKind = DragKind::mute;
+                toggleMutedNotes ({ id });
                 return;
             }
 
             if (owner.tool == Tool::audition)
             {
-                if (const auto* n = findNote (id))
-                {
-                    mousePitch = n->pitch;
-                    owner.auditionOn (mousePitch, n->velocity);
-                    dragKind = DragKind::audition;
-                }
+                beginAudition (id);
                 return;
             }
 
@@ -583,33 +603,6 @@ public:
                 owner.zoomX = juce::jlimit (24.0f, 220.0f, owner.zoomX * (event.mods.isShiftDown() ? 0.84f : 1.18f));
                 owner.horizontalZoomIsFit = false;
                 repaint();
-                return;
-            }
-
-            if (owner.tool == Tool::slice)
-            {
-                const auto* n = findNote (id);
-                const auto cut = snappedBeat (xToBeat (p.x), event.mods.isAltDown());
-                if (n != nullptr && cut > n->start + 0.02 && cut < n->start + n->length - 0.02)
-                {
-                    Id newId = 0;
-                    owner.mutate ([id, cut, this, &newId] (Document& doc)
-                    {
-                        if (auto* s = sequenceForChannel (doc, owner.activeChannel()))
-                            if (auto it = std::find_if (s->notes.begin(), s->notes.end(), [id] (const Note& note) { return note.id == id; }); it != s->notes.end())
-                            {
-                                auto tail = *it;
-                                tail.id = doc.nextId++;
-                                tail.start = cut;
-                                tail.length = (it->start + it->length) - cut;
-                                it->length = cut - it->start;
-                                newId = tail.id;
-                                s->notes.push_back (tail);
-                            }
-                    });
-                    owner.selected = { id, newId };
-                    owner.setStatus ("Sliced note");
-                }
                 return;
             }
 
@@ -633,6 +626,9 @@ public:
                 cloneCapturedNotes();
 
             if (const auto* clicked = findNote (id)) {
+                // A template click deliberately keeps sub-snap lengths.  Snap
+                // affects new-note placement, not the source duration.
+                owner.lastEditedLength = clicked->length;
                 mousePitch = clicked->pitch;
                 owner.auditionOn (mousePitch, clicked->velocity);
                 dragPreview = true;
@@ -640,6 +636,18 @@ public:
 
             dragKind = resizing ? DragKind::resize : DragKind::move;
             repaint();
+            return;
+        }
+
+        // These tools are intentionally non-creating in blank space.  Audition
+        // still enters its drag state so a sweep started in empty space can
+        // sound a crossed note, but it never authors one.
+        if (owner.tool == Tool::deleteNotes || owner.tool == Tool::mute || owner.tool == Tool::zoom)
+            return;
+        if (owner.tool == Tool::audition)
+        {
+            auditionedId.reset();
+            dragKind = DragKind::audition;
             return;
         }
 
@@ -701,6 +709,37 @@ public:
                 mousePitch = next;
                 owner.auditionOn (mousePitch);
             }
+            return;
+        }
+
+        if (dragKind == DragKind::paint)
+        {
+            paintSwept (lastPaintPoint, p, event.mods.isAltDown());
+            lastPaintPoint = p;
+            repaint();
+            return;
+        }
+
+        if (dragKind == DragKind::slice)
+        {
+            sliceEnd = p;
+            sliceAltBypass = event.mods.isAltDown();
+            repaint();
+            return;
+        }
+
+        if (dragKind == DragKind::mute)
+        {
+            toggleMutedSwept (lastMutePoint, p);
+            lastMutePoint = p;
+            repaint();
+            return;
+        }
+
+        if (dragKind == DragKind::audition)
+        {
+            if (const auto hit = noteAt (p, false)) beginAudition (*hit);
+            else endAudition();
             return;
         }
 
@@ -791,12 +830,25 @@ public:
         repaint();
     }
 
-    void mouseUp (const juce::MouseEvent&) override
+    void mouseUp (const juce::MouseEvent& event) override
     {
-        if (dragPreview || dragKind == DragKind::keyboard || dragKind == DragKind::audition) owner.auditionOff (mousePitch);
+        if (dragKind == DragKind::slice)
+        {
+            sliceEnd = event.getPosition();
+            sliceAltBypass = event.mods.isAltDown();
+            commitSlice();
+        }
+        if (dragKind == DragKind::audition) endAudition();
+        if (dragPreview || dragKind == DragKind::keyboard) owner.auditionOff (mousePitch);
         dragPreview = false;
         if (dragKind == DragKind::move || dragKind == DragKind::resize || dragKind == DragKind::velocity)
             owner.setStatus ("Edited " + juce::String ((int) dragIds.size()) + " note" + ((dragIds.size() == 1) ? "" : "s"));
+        else if (dragKind == DragKind::paint)
+            owner.setStatus ("Painted " + juce::String ((int) paintedBrushPositions.size()) + " snapped position" + (paintedBrushPositions.size() == 1 ? "" : "s"));
+        else if (dragKind == DragKind::slice && ! slicedIds.empty())
+            owner.setStatus ("Sliced " + juce::String ((int) slicedIds.size()) + " note" + (slicedIds.size() == 1 ? "" : "s"));
+        else if (dragKind == DragKind::mute && ! mutedIds.empty())
+            owner.setStatus ("Toggled mute on " + juce::String ((int) mutedIds.size()) + " note" + (mutedIds.size() == 1 ? "" : "s"));
         else if (dragKind == DragKind::velocityPaint)
             owner.setStatus ("Painted velocity on " + juce::String ((int) velocityPainted.size()) + " note" + (velocityPainted.size() == 1 ? "" : "s"));
         else if (dragKind == DragKind::stretch)
@@ -806,10 +858,27 @@ public:
         dragKind = DragKind::none;
         gestureTransactionStarted = false;
         erasedIds.clear();
+        mutedIds.clear();
+        slicedIds.clear();
+        paintedBrushPositions.clear();
         velocityPainted.clear();
         marquee = {};
         repaint();
     }
+
+    void mouseEnter (const juce::MouseEvent& event) override
+    {
+        updateToolCursor (event.getPosition());
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        // Leaving an audition sweep must not leave a host/preview voice held.
+        if (dragKind == DragKind::audition) endAudition();
+    }
+
+    void focusGained (FocusChangeType) override { refreshToolCursor(); }
+    void visibilityChanged() override { if (isVisible()) refreshToolCursor(); }
 
     void mouseDoubleClick (const juce::MouseEvent& event) override
     {
@@ -823,7 +892,7 @@ public:
             owner.setActiveChannel (*other);
     }
 
-    void refreshToolCursor() { setMouseCursor(cursorForTool(owner.tool)); }
+    void refreshToolCursor() { updateToolCursor (getMouseXYRelative()); }
     static juce::MouseCursor cursorForTool(Tool value) {
         static const std::array<juce::MouseCursor, 10> cursors = [] {
             std::array<juce::MouseCursor, 10> result;
@@ -841,35 +910,7 @@ public:
 
     void mouseMove (const juce::MouseEvent& event) override
     {
-        const auto p = event.getPosition();
-        if (p.y < rollHeaderHeight)
-        {
-            if (const auto index = toolStripIndexAt (p); index >= 0)
-                owner.setTooltip (headerToolTooltip (toolForStripIndex (index)));
-            else
-                owner.setTooltip ({ });
-            setMouseCursor (toolStripIndexAt(p) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-            return;
-        }
-        owner.setTooltip ({ });
-        const bool canResize = owner.tool == Tool::pencil || owner.tool == Tool::paint || owner.tool == Tool::slide || owner.tool == Tool::portamento;
-        if (!canResize) { refreshToolCursor(); return; }
-        if (auto handle = visibleSelectionStretchHandle(); handle.has_value() && handle->contains (p))
-        {
-            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
-            return;
-        }
-        if (auto hit = noteAt (p, false))
-        {
-            if (const auto* note = findNote (*hit))
-            {
-                const auto r = noteRectangle (*note, gridArea());
-                setMouseCursor (p.x >= r.getRight() - 6 ? juce::MouseCursor::LeftRightResizeCursor
-                                                        : cursorForTool(owner.tool));
-                return;
-            }
-        }
-        refreshToolCursor();
+        updateToolCursor (event.getPosition());
     }
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
@@ -894,7 +935,7 @@ public:
     }
 
 private:
-    enum class DragKind { none, keyboard, audition, move, resize, stretch, marquee, velocity, velocityPaint, erase };
+    enum class DragKind { none, keyboard, audition, paint, slice, mute, move, resize, stretch, marquee, velocity, velocityPaint, erase };
     PrismEditor& owner;
     DragKind dragKind = DragKind::none;
     juce::Point<int> mouseStart;
@@ -907,10 +948,23 @@ private:
     bool gestureTransactionStarted = false;
     float velocityStart = 0.8f;
     juce::Point<int> lastErasePoint;
+    juce::Point<int> lastPaintPoint;
+    juce::Point<int> lastMutePoint;
     juce::Point<int> lastVelocityPoint;
     std::set<Id> erasedIds;
+    std::set<Id> mutedIds;
+    std::set<Id> slicedIds;
+    // Quantised tick + row is stable across slow, fast, and overlapping brush
+    // callbacks.  It is deliberately gesture-local so a later brush can edit
+    // the same musical position.
+    std::set<std::pair<long long, int>> paintedBrushPositions;
     std::set<Id> velocityPainted;
     std::set<Id> marqueeBase;
+    std::optional<Id> auditionedId;
+    int auditionPitch = 60;
+    float auditionVelocity = 0.8f;
+    juce::Point<int> sliceStart, sliceEnd;
+    bool sliceAltBypass = false;
     bool marqueeToggle = false;
     double stretchAnchorStart = 0.0;
     double stretchOriginalEnd = 0.0;
@@ -1132,6 +1186,215 @@ private:
     {
         const auto oneTick = 1.0 / ticksPerQuarter;
         return bypassSnap || owner.snapBeats <= 0.0 ? oneTick : std::max (oneTick, owner.snapBeats);
+    }
+
+    void updateToolCursor (juce::Point<int> p)
+    {
+        if (p.y < rollHeaderHeight)
+        {
+            if (const auto index = toolStripIndexAt (p); index >= 0)
+                owner.setTooltip (headerToolTooltip (toolForStripIndex (index)));
+            else
+                owner.setTooltip ({ });
+            setMouseCursor (toolStripIndexAt (p) >= 0 ? juce::MouseCursor::PointingHandCursor
+                                                       : juce::MouseCursor::NormalCursor);
+            return;
+        }
+
+        owner.setTooltip ({ });
+        const bool canResize = owner.tool == Tool::pencil || owner.tool == Tool::paint
+                            || owner.tool == Tool::slide || owner.tool == Tool::portamento;
+        if (canResize)
+        {
+            if (auto handle = visibleSelectionStretchHandle(); handle.has_value() && handle->contains (p))
+            {
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                return;
+            }
+            if (auto hit = noteAt (p, false))
+                if (const auto* note = findNote (*hit))
+                {
+                    const auto r = noteRectangle (*note, gridArea());
+                    setMouseCursor (p.x >= r.getRight() - 6 ? juce::MouseCursor::LeftRightResizeCursor
+                                                            : cursorForTool (owner.tool));
+                    return;
+                }
+        }
+        setMouseCursor (cursorForTool (owner.tool));
+    }
+
+    void paintAt (juce::Point<int> p, bool bypassSnap)
+    {
+        if (! gridArea().contains (p)) return;
+        const auto start = std::max (0.0, snappedBeat (xToBeat (p.x), bypassSnap));
+        const auto pitch = yToPitch (p.y);
+        const auto key = std::pair { (long long) std::llround (start * ticksPerQuarter), pitch };
+        if (! paintedBrushPositions.insert (key).second) return;
+
+        // Never stack a second painted note at an occupied snapped cell.  This
+        // includes an ordinary template note under the initial brush press.
+        if (const auto* sequence = owner.activeSequence())
+            if (std::any_of (sequence->notes.begin(), sequence->notes.end(), [start, pitch] (const Note& n)
+                { return n.pitch == pitch && std::abs (n.start - start) < 0.5 / ticksPerQuarter; })) return;
+
+        const auto length = std::max (1.0 / ticksPerQuarter, owner.lastEditedLength);
+        beginGestureTransaction();
+        owner.mutate ([this, start, length, pitch] (Document& doc)
+        {
+            if (auto* sequence = sequenceForChannel (doc, owner.activeChannel()))
+            {
+                Note note;
+                note.id = doc.nextId++;
+                note.start = start;
+                note.length = length;
+                note.pitch = pitch;
+                note.velocity = 0.8f;
+                sequence->notes.push_back (note);
+            }
+        }, false);
+    }
+
+    void paintSwept (juce::Point<int> from, juce::Point<int> to, bool bypassSnap)
+    {
+        const auto gridStep = owner.snapBeats > 0.0 ? owner.snapBeats : 0.25;
+        const auto xStep = std::max (1.0, gridStep * owner.zoomX);
+        const auto yStep = std::max (1, owner.rowHeight);
+        const auto count = std::max (1, (int) std::ceil (std::max (std::abs (to.x - from.x) / xStep,
+                                                                     std::abs (to.y - from.y) / (double) yStep)));
+        for (int i = 1; i <= count; ++i)
+        {
+            const auto t = (double) i / (double) count;
+            paintAt ({ (int) std::lround (from.x + (to.x - from.x) * t),
+                      (int) std::lround (from.y + (to.y - from.y) * t) }, bypassSnap);
+        }
+    }
+
+    void toggleMutedNotes (const std::vector<Id>& hits)
+    {
+        std::vector<Id> fresh;
+        fresh.reserve (hits.size());
+        for (const auto id : hits)
+            if (mutedIds.insert (id).second) fresh.push_back (id);
+        if (fresh.empty()) return;
+
+        beginGestureTransaction();
+        owner.mutate ([this, fresh] (Document& doc)
+        {
+            if (auto* sequence = sequenceForChannel (doc, owner.activeChannel()))
+                for (const auto id : fresh)
+                    if (auto note = std::find_if (sequence->notes.begin(), sequence->notes.end(), [id] (const Note& n) { return n.id == id; }); note != sequence->notes.end())
+                        note->muted = ! note->muted;
+        }, false);
+    }
+
+    void toggleMutedSwept (juce::Point<int> from, juce::Point<int> to)
+    {
+        const auto* sequence = owner.activeSequence();
+        if (sequence == nullptr) return;
+        const juce::Line<float> segment (from.toFloat(), to.toFloat());
+        std::vector<Id> hits;
+        for (const auto& note : sequence->notes)
+        {
+            if (mutedIds.contains (note.id)) continue;
+            const auto r = noteRectangle (note, gridArea()).toFloat();
+            const bool crosses = r.contains (from.toFloat()) || r.contains (to.toFloat())
+                || segment.intersects ({ r.getTopLeft(), r.getTopRight() })
+                || segment.intersects ({ r.getTopRight(), r.getBottomRight() })
+                || segment.intersects ({ r.getBottomRight(), r.getBottomLeft() })
+                || segment.intersects ({ r.getBottomLeft(), r.getTopLeft() });
+            if (crosses) hits.push_back (note.id);
+        }
+        toggleMutedNotes (hits);
+    }
+
+    void beginAudition (Id id)
+    {
+        if (auditionedId.has_value() && *auditionedId == id) return;
+        endAudition();
+        if (const auto* note = findNote (id))
+        {
+            auditionedId = id;
+            auditionPitch = note->pitch;
+            auditionVelocity = note->velocity;
+            owner.auditionOn (auditionPitch, auditionVelocity);
+        }
+        dragKind = DragKind::audition;
+    }
+
+    void endAudition()
+    {
+        if (! auditionedId.has_value()) return;
+        owner.auditionOff (auditionPitch);
+        auditionedId.reset();
+    }
+
+    void commitSlice()
+    {
+        const auto* sequence = owner.activeSequence();
+        if (sequence == nullptr) return;
+
+        juce::Point<double> from { (double) sliceStart.x, (double) sliceStart.y };
+        juce::Point<double> to { (double) sliceEnd.x, (double) sliceEnd.y };
+        const auto grid = gridArea();
+        if (std::hypot (to.x - from.x, to.y - from.y) < 2.0)
+        {
+            // A click is the familiar vertical cut line.  A drag retains the
+            // exact start-to-end gesture visible while the button is held.
+            from = { (double) sliceStart.x, (double) grid.getY() };
+            to = { (double) sliceStart.x, (double) grid.getBottom() };
+        }
+
+        struct Cut { Id id; double beat; };
+        std::vector<Cut> cuts;
+        const auto dx = to.x - from.x;
+        const auto dy = to.y - from.y;
+        for (const auto& note : sequence->notes)
+        {
+            const auto bounds = noteRectangle (note, grid);
+            double low = 0.0, high = 1.0;
+            const auto clip = [&] (double p, double q)
+            {
+                if (std::abs (p) < 1.0e-9) return q >= 0.0;
+                const auto t = q / p;
+                if (p < 0.0) { if (t > high) return false; low = std::max (low, t); }
+                else         { if (t < low) return false; high = std::min (high, t); }
+                return true;
+            };
+            if (! clip (-dx, from.x - bounds.getX()) || ! clip (dx, bounds.getRight() - from.x)
+                || ! clip (-dy, from.y - bounds.getY()) || ! clip (dy, bounds.getBottom() - from.y) || low > high) continue;
+
+            const auto x = from.x + dx * ((low + high) * 0.5);
+            const auto cut = snappedBeat (xToBeat ((int) std::lround (x)), sliceAltBypass);
+            const auto tick = 1.0 / ticksPerQuarter;
+            if (cut > note.start + tick && cut < note.start + note.length - tick)
+                cuts.push_back ({ note.id, cut });
+        }
+        if (cuts.empty()) return;
+
+        std::vector<Id> tails;
+        beginGestureTransaction();
+        owner.mutate ([this, cuts, &tails] (Document& doc)
+        {
+            if (auto* notes = sequenceForChannel (doc, owner.activeChannel()))
+                for (const auto& cut : cuts)
+                    if (auto it = std::find_if (notes->notes.begin(), notes->notes.end(), [&] (const Note& n) { return n.id == cut.id; }); it != notes->notes.end())
+                    {
+                        // Copying the complete source note deliberately retains
+                        // velocity, colour, native slide, portamento and mute
+                        // flags. Only the two timeline spans and the new ID vary.
+                        auto tail = *it;
+                        tail.id = doc.nextId++;
+                        tail.start = cut.beat;
+                        tail.length = (it->start + it->length) - cut.beat;
+                        it->length = cut.beat - it->start;
+                        tails.push_back (tail.id);
+                        notes->notes.push_back (tail);
+                    }
+        }, false);
+        for (const auto& cut : cuts) slicedIds.insert (cut.id);
+        owner.selected.clear();
+        for (const auto& cut : cuts) owner.selected.insert (cut.id);
+        for (const auto id : tails) owner.selected.insert (id);
     }
 
     std::optional<juce::Rectangle<int>> visibleSelectionStretchHandle() const
@@ -1601,6 +1864,7 @@ private:
                 if (! r.intersects (grid)) continue;
                 const bool isSelected = owner.selected.contains (n.id);
                 auto c = noteColour (n);
+                if (n.muted) c = c.interpolatedWith (juce::Colour (0xff596066), 0.72f);
                 g.setColour (isSelected ? c.brighter (0.20f) : c);
                 g.fillRect (r);
                 g.setColour (isSelected ? orange : c.darker (0.55f));
@@ -1622,6 +1886,15 @@ private:
                     triangle.closeSubPath();
                     g.setColour (orange);
                     g.fillPath (triangle);
+                }
+                if (n.muted)
+                {
+                    g.setColour (juce::Colours::black.withAlpha (0.72f));
+                    g.drawLine ((float) r.getX() + 2.0f, (float) r.getBottom() - 2.0f,
+                                (float) r.getRight() - 2.0f, (float) r.getY() + 2.0f, 1.5f);
+                    g.setColour (juce::Colours::white.withAlpha (0.68f));
+                    g.setFont (juce::Font (8.0f, juce::Font::bold));
+                    g.drawText ("M", r.reduced (2, 0), juce::Justification::centredRight);
                 }
             }
         }
@@ -1646,6 +1919,21 @@ private:
             g.fillRect (marquee);
             g.setColour (orange.withAlpha (0.95f));
             g.drawRect (marquee, 1);
+        }
+
+        if (dragKind == DragKind::slice)
+        {
+            auto from = sliceStart.toFloat();
+            auto to = sliceEnd.toFloat();
+            if (from.getDistanceFrom (to) < 2.0f)
+            {
+                from = { (float) sliceStart.x, (float) grid.getY() };
+                to = { (float) sliceStart.x, (float) grid.getBottom() };
+            }
+            g.setColour (orange.withAlpha (0.20f));
+            g.drawLine (from.x, from.y, to.x, to.y, 4.0f);
+            g.setColour (orange.withAlpha (0.96f));
+            g.drawLine (from.x, from.y, to.x, to.y, 1.2f);
         }
     }
 
@@ -1826,8 +2114,14 @@ public:
         }
         button (g, rackPageBackButton(), "<", false, lime);
         button (g, rackPageNextButton(), ">", false, lime);
+        const auto visibleSteps = visibleStepCount();
+        const auto firstStep = firstVisibleStep();
+        const auto firstBar = firstStep / 16 + 1;
+        const auto lastBar = (firstStep + visibleSteps - 1) / 16 + 1;
         g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawFittedText ("BAR " + juce::String (owner.rackStepPage + 1) + "/" + juce::String (owner.rackBars),
+        g.drawFittedText ((visibleSteps >= owner.rackStepCount() ? "ALL " : "BARS ")
+                              + juce::String (firstBar) + (firstBar == lastBar ? "" : "-" + juce::String (lastBar))
+                              + "/" + juce::String (owner.rackBars),
                           rackPageLabelBounds(), juce::Justification::centred, 1);
         g.setFont (juce::Font (7.5f));
         g.drawFittedText ("NAME", 30, 11, 156, 10, juce::Justification::centredLeft, 1);
@@ -1836,7 +2130,9 @@ public:
         g.drawFittedText ("OUT", 250, 11, 32, 10, juce::Justification::centred, 1);
         g.drawFittedText ("SMP", 286, 11, 19, 10, juce::Justification::centred, 1);
         g.drawFittedText ("INS", 308, 11, 19, 10, juce::Justification::centred, 1);
-        g.drawFittedText ("16 STEPS / 4 groups / page " + juce::String (owner.rackStepPage + 1) + " of " + juce::String (owner.rackBars) + " bars",
+        g.drawFittedText (juce::String (visibleSteps) + " STEPS / 4-step groups / "
+                          + juce::String (firstBar) + (firstBar == lastBar ? "" : "-" + juce::String (lastBar))
+                          + " of " + juce::String (owner.rackBars) + " bars",
                           338, 11, std::max (0, getWidth() - 338), 10, juce::Justification::centredLeft, 1);
         g.setColour (juce::Colours::black.withAlpha (0.55f));
         g.drawLine (0.0f, 21.5f, (float) getWidth(), 21.5f);
@@ -1868,8 +2164,8 @@ public:
         {
             if (p.x >= 104 && p.x < 152) { owner.processor.addChannel(); owner.setStatus ("Added channel"); }
             else if (auto bars = rackLengthAt (p); bars > 0) owner.setRackBars (bars);
-            else if (rackPageBackButton().contains (p)) owner.setRackStepPage (owner.rackStepPage - 1);
-            else if (rackPageNextButton().contains (p)) owner.setRackStepPage (owner.rackStepPage + 1);
+            else if (rackPageBackButton().contains (p)) owner.setRackStepPage (owner.rackStepPage - pageAdvanceBars());
+            else if (rackPageNextButton().contains (p)) owner.setRackStepPage (owner.rackStepPage + pageAdvanceBars());
             else owner.showRackMenu();
             return;
         }
@@ -1966,8 +2262,33 @@ private:
 
     static constexpr int rowHeight() { return 28; }
     static constexpr int stepsStart() { return 338; }
-    static constexpr int stepWidth() { return 15; }
-    static constexpr int groupWidth() { return 4 * stepWidth() + 4; }
+    static constexpr int minimumStepPitch() { return 6; }
+
+    int visibleStepCount() const
+    {
+        const auto available = std::max (0, getWidth() - stepsStart());
+        const auto requested = owner.rackStepCount();
+        // Maintain full 4-step groups and at least a six-pixel hit pitch. At
+        // the normal 1150px editor width this fits all eight bars; narrower
+        // racks expose a multi-bar page window rather than reverting to one bar.
+        const auto capacity = std::max (16, (available / minimumStepPitch() / 16) * 16);
+        return std::min (requested, capacity);
+    }
+
+    int firstVisibleStep() const
+    {
+        const auto visible = visibleStepCount();
+        const auto maximum = std::max (0, owner.rackStepCount() - visible);
+        return std::min (owner.rackStepPage * 16, maximum / 16 * 16);
+    }
+
+    int pageAdvanceBars() const { return std::max (1, visibleStepCount() / 16); }
+
+    int stepX (int visibleStep) const
+    {
+        const auto available = std::max (0, getWidth() - stepsStart());
+        return stepsStart() + (int) std::lround ((double) visibleStep * available / std::max (1, visibleStepCount()));
+    }
 
     static juce::Rectangle<int> rackLengthButton (int bars)
     {
@@ -2001,10 +2322,10 @@ private:
 
     int stepAtX (int x) const
     {
-        const auto relative = x - stepsStart();
-        const auto group = relative / groupWidth();
-        const auto inPage = juce::jlimit (0, 15, group * 4 + std::min (3, (relative % groupWidth()) / stepWidth()));
-        return owner.rackStepPage * 16 + inPage;
+        const auto visible = visibleStepCount();
+        const auto available = std::max (1, getWidth() - stepsStart());
+        const auto inWindow = juce::jlimit (0, visible - 1, (x - stepsStart()) * visible / available);
+        return firstVisibleStep() + inWindow;
     }
 
     void paintRow (juce::Graphics& g, int index, int y)
@@ -2049,22 +2370,33 @@ private:
         button (g, { 308, y + 6, 19, 16 }, "I", false, juce::Colour (0xffa389bd));
 
         const auto* s = sequenceForChannel (owner.document, index);
-        for (int group = 0; group < 4; ++group)
+        const auto visible = visibleStepCount();
+        const auto first = firstVisibleStep();
+        for (int groupStart = 0; groupStart < visible; groupStart += 4)
         {
-            const auto groupX = stepsStart() + group * groupWidth();
+            const auto group = groupStart / 4;
+            const auto groupX = stepX (groupStart);
+            const auto groupRight = stepX (std::min (visible, groupStart + 4));
             g.setColour ((group & 1) ? juce::Colour (0xff212629) : juce::Colour (0xff191d20));
-            g.fillRoundedRectangle ((float) groupX, (float) y + 5.0f, (float) groupWidth() - 2.0f, 18.0f, 3.0f);
+            g.fillRoundedRectangle ((float) groupX, (float) y + 5.0f, (float) std::max (1, groupRight - groupX), 18.0f, 2.0f);
             for (int inGroup = 0; inGroup < 4; ++inGroup)
             {
-                const auto step = owner.rackStepPage * 16 + group * 4 + inGroup;
+                const auto inWindow = groupStart + inGroup;
+                if (inWindow >= visible) break;
+                const auto step = first + inWindow;
                 const auto beat = (double) step * owner.rackStepBeats();
                 const bool present = s != nullptr && std::any_of (s->notes.begin(), s->notes.end(), [beat] (const Note& n) { return std::abs (n.start - beat) < 0.02; });
-                auto r = juce::Rectangle<int> (groupX + inGroup * stepWidth() + 1, y + 8, stepWidth() - 2, 12);
+                const auto left = stepX (inWindow);
+                const auto right = stepX (inWindow + 1);
+                auto r = juce::Rectangle<int> (left, y + 8, std::max (1, right - left), 12);
                 g.setColour (present ? stepRed : juce::Colour (0xff394044));
                 g.fillRoundedRectangle (r.toFloat(), 2.0f);
                 g.setColour (juce::Colours::black.withAlpha (0.65f));
                 g.drawRoundedRectangle (r.toFloat(), 2.0f, 1.0f);
             }
+            // Retain FL's four-step grouping even when cells shrink to fit.
+            g.setColour (juce::Colours::black.withAlpha (0.70f));
+            g.drawLine ((float) groupRight - 0.5f, (float) y + 5.0f, (float) groupRight - 0.5f, (float) y + 23.0f, 1.0f);
         }
     }
 
@@ -2552,6 +2884,12 @@ void PrismEditor::mouseMove (const juce::MouseEvent& event)
 void PrismEditor::visibilityChanged()
 {
     if (! isVisible()) releasePreviewKeys();
+    else if (roll != nullptr) roll->refreshToolCursor();
+}
+
+void PrismEditor::focusGained (FocusChangeType)
+{
+    if (roll != nullptr) roll->refreshToolCursor();
 }
 
 void PrismEditor::focusLost (FocusChangeType)
@@ -2752,6 +3090,7 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
     juce::PopupMenu menu;
     menu.addItem (1, "Select " + externalUtf8 (document.channels[(size_t) channel].name));
     menu.addItem (6, "Rename...");
+    menu.addItem (13, "Pitch settings...  (" + juce::String (document.channels[(size_t) channel].transposeSemitones) + " st)");
     menu.addItem (11, "Delete channel");
     menu.addSeparator();
     menu.addItem (2, "Load Sample...");
@@ -2786,6 +3125,7 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
         {
             if (result == 1) self->setActiveChannel (channel);
             else if (result == 6) self->showRenameChannelDialog (channel);
+            else if (result == 13) self->showChannelPitchDialog (channel);
             else if (result == 11) {
                 self->releasePreviewKeys();
                 if (self->processor.removeChannel(channel)) {
@@ -2835,6 +3175,91 @@ void PrismEditor::showRenameChannelDialog (int channel)
                     doc.channels[(size_t) channel].name = name.toStdString();
             });
             self->setStatus ("Renamed channel " + juce::String (channel + 1) + " to " + name);
+        }
+    });
+}
+
+void PrismEditor::showChannelPitchDialog (int channel)
+{
+    if (! juce::isPositiveAndBelow (channel, (int) document.channels.size())) return;
+    static constexpr std::array<const char*, 12> rootNames { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const auto& current = document.channels[(size_t) channel];
+    auto values = std::make_shared<DialogValues>();
+    values->amount = juce::String (current.transposeSemitones);
+    values->second = rootNames[(size_t) juce::jlimit (0, 11, current.scaleRoot)];
+    auto alert = std::make_unique<CapturingAlert> ("Channel Pitch Settings", values);
+    alert->addTextEditor ("amount", values->amount, "Transpose (-24 to +24 semitones; integer st)");
+    alert->addTextEditor ("second", values->second, "White-key target root C through B");
+    alert->addTextBlock ("Off is the default. Major/Natural minor maps only C-major white keys; black keys are ignored.");
+    alert->addButton ("Apply Off", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    alert->addButton ("Reset 0", 2);
+    alert->addButton ("Major", 3);
+    alert->addButton ("Natural minor", 4);
+    alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PrismEditor> safeThis (this);
+    showEmbeddedDialog (std::move (alert), [safeThis, values, channel] (int result)
+    {
+        if (auto* self = safeThis.getComponent(); self != nullptr && result != 0)
+        {
+            if (result == 2)
+            {
+                self->mutate ([channel] (Document& doc)
+                {
+                    if (juce::isPositiveAndBelow (channel, (int) doc.channels.size()))
+                    {
+                        auto& target = doc.channels[(size_t) channel];
+                        target.transposeSemitones = 0;
+                        target.scaleMapping = off;
+                        target.scaleRoot = 0;
+                    }
+                });
+                self->setStatus ("Channel pitch reset: 0 st; white-key mapping Off");
+                return;
+            }
+
+            const auto text = values->amount.trim();
+            const auto semitones = text.getIntValue();
+            if (text.isEmpty() || ! text.containsOnly ("+-0123456789") || semitones < -24 || semitones > 24)
+            {
+                self->setStatus ("Transpose must be an integer from -24 to +24 st");
+                return;
+            }
+
+            int root = 0;
+            ScaleMapping mapping = off;
+            if (result == 3 || result == 4)
+            {
+                auto rootText = values->second.trim().toUpperCase();
+                if (rootText == "DB") rootText = "C#";
+                else if (rootText == "EB") rootText = "D#";
+                else if (rootText == "GB") rootText = "F#";
+                else if (rootText == "AB") rootText = "G#";
+                else if (rootText == "BB") rootText = "A#";
+                bool matched = false;
+                for (int i = 0; i < (int) rootNames.size(); ++i)
+                    if (rootText == rootNames[(size_t) i]) { root = i; matched = true; break; }
+                if (! matched)
+                {
+                    self->setStatus ("White-key root must be C, C#, D, D#, E, F, F#, G, G#, A, A#, or B");
+                    return;
+                }
+                mapping = result == 3 ? major : naturalMinor;
+            }
+
+            self->mutate ([channel, semitones, mapping, root] (Document& doc)
+            {
+                if (juce::isPositiveAndBelow (channel, (int) doc.channels.size()))
+                {
+                    auto& target = doc.channels[(size_t) channel];
+                    target.transposeSemitones = semitones;
+                    target.scaleMapping = mapping;
+                    target.scaleRoot = root;
+                }
+            });
+            const auto signedSt = (semitones > 0 ? "+" : "") + juce::String (semitones) + " st";
+            const auto scale = mapping == off ? "Off" : (juce::String (rootNames[(size_t) root]) + " " + (mapping == major ? "Major" : "Natural minor"));
+            self->setStatus ("Channel pitch: " + signedSt + "; white-key mapping " + scale
+                             + (mapping == off ? "" : " (black keys ignored; source notes remain raw)"));
         }
     });
 }

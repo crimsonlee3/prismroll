@@ -38,6 +38,40 @@ constexpr double kTransportJitterSamples = 4.0;
     return std::clamp(finite(value) ? value : 0.1, kMinPortamentoSeconds, kMaxPortamentoSeconds);
 }
 
+[[nodiscard]] ScaleMapping normalizedScaleMapping(ScaleMapping mapping) noexcept {
+    switch (mapping) {
+    case off:
+    case major:
+    case naturalMinor:
+        return mapping;
+    }
+    return off;
+}
+
+[[nodiscard]] int normalizedTransposeSemitones(int value) noexcept {
+    return std::clamp(value, -24, 24);
+}
+
+[[nodiscard]] int normalizedScaleRoot(int value) noexcept {
+    return std::clamp(value, 0, 11);
+}
+
+void normalizeChannelPitchTransform(Channel& channel) noexcept {
+    channel.transposeSemitones = normalizedTransposeSemitones(channel.transposeSemitones);
+    channel.scaleMapping = normalizedScaleMapping(channel.scaleMapping);
+    channel.scaleRoot = normalizedScaleRoot(channel.scaleRoot);
+}
+
+[[nodiscard]] bool channelPitchTransformChanged(const Channel& left, const Channel& right) noexcept {
+    if (normalizedTransposeSemitones(left.transposeSemitones)
+            != normalizedTransposeSemitones(right.transposeSemitones))
+        return true;
+    const ScaleMapping leftMapping = normalizedScaleMapping(left.scaleMapping);
+    const ScaleMapping rightMapping = normalizedScaleMapping(right.scaleMapping);
+    return leftMapping != rightMapping
+        || (leftMapping != off && normalizedScaleRoot(left.scaleRoot) != normalizedScaleRoot(right.scaleRoot));
+}
+
 [[nodiscard]] int boundedRampFrames(double sampleRate, double seconds) noexcept {
     const double rate = finite(sampleRate) && sampleRate > 0.0 ? sampleRate : 44100.0;
     const double requested = std::ceil(rate * seconds);
@@ -119,11 +153,11 @@ constexpr double kTransportJitterSamples = 4.0;
     return result;
 }
 
-[[nodiscard]] RenderEvent eventFor(const Note& note, EventKind kind, int channel) noexcept {
+[[nodiscard]] RenderEvent eventFor(const Note& note, EventKind kind, int channel, const Channel& channelData) noexcept {
     RenderEvent result;
     result.kind = kind;
     result.channel = channel;
-    result.pitch = note.pitch;
+    result.pitch = channelPitch(channelData, note.pitch);
     result.color = note.color;
     result.noteId = note.id;
     result.velocity = note.velocity;
@@ -164,6 +198,39 @@ void sortEvents(std::span<RenderEvent> events) noexcept {
     }
 }
 } // namespace
+
+int channelPitch(const Channel& channel, int sourcePitch) noexcept {
+    if (sourcePitch < 0 || sourcePitch > 127)
+        return -1;
+
+    const int transpose = normalizedTransposeSemitones(channel.transposeSemitones);
+    const ScaleMapping mapping = normalizedScaleMapping(channel.scaleMapping);
+    int target = sourcePitch;
+    if (mapping != off) {
+        // Mapping deliberately accepts only C-major white keys. Black keys are
+        // ignored rather than quantized, passed through, or collided with a
+        // neighbouring scale degree.
+        static constexpr std::array<int, 12> whiteDegree {
+            0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6,
+        };
+        static constexpr std::array<int, 7> majorIntervals { 0, 2, 4, 5, 7, 9, 11 };
+        static constexpr std::array<int, 7> naturalMinorIntervals { 0, 2, 3, 5, 7, 8, 10 };
+        const int pitchClass = sourcePitch % 12;
+        const int degree = whiteDegree[static_cast<std::size_t>(pitchClass)];
+        if (degree < 0)
+            return -1;
+
+        const int root = normalizedScaleRoot(channel.scaleRoot);
+        // Keep the selected root in the nearest register to the C-based source
+        // shape: F# and below move upward from C, G through B move downward.
+        const int rootRegisterOffset = root <= 6 ? root : root - 12;
+        const std::array<int, 7>& intervals = mapping == naturalMinor
+            ? naturalMinorIntervals : majorIntervals;
+        target = sourcePitch - pitchClass + rootRegisterOffset + intervals[static_cast<std::size_t>(degree)];
+    }
+    target += transpose;
+    return target >= 0 && target <= 127 ? target : -1;
+}
 
 Pattern* activePattern(Document& document) noexcept {
     const auto found = std::find_if(document.patterns.begin(), document.patterns.end(),
@@ -303,6 +370,7 @@ void normalize(Document& document) {
         channel.pan = clampPan(channel.pan);
         channel.outputPair = std::clamp(channel.outputPair, 0, outputPairs - 1);
         channel.portamentoSeconds = normalizedPortamentoSeconds(channel.portamentoSeconds);
+        normalizeChannelPitchTransform(channel);
     }
 
     for (Pattern& pattern : document.patterns) {
@@ -335,9 +403,12 @@ std::unique_ptr<PlaybackSnapshot> compile(const Document& document) {
     snapshot->channels = document.channels;
 
     // compile() is also reached by callers before a document-level normalize.
-    // Preserve the authored model, but make the realtime plan deterministic.
-    for (Channel& channel : snapshot->channels)
+    // Preserve the authored model, including raw note pitches, but make the
+    // realtime channel plan deterministic.
+    for (Channel& channel : snapshot->channels) {
         channel.portamentoSeconds = normalizedPortamentoSeconds(channel.portamentoSeconds);
+        normalizeChannelPitchTransform(channel);
+    }
 
     const Pattern* pattern = activePattern(document);
     snapshot->patternLength = pattern == nullptr ? 16.0 : usablePatternLength(pattern->length);
@@ -376,20 +447,23 @@ std::unique_ptr<PlaybackSnapshot> compile(const Document& document) {
             if (note.slide) {
                 CompiledEvent event;
                 event.beat = note.start;
-                event.event = eventFor(note, EventKind::slide, static_cast<int>(channelIndex));
-                snapshot->events.push_back(event);
+                event.event = eventFor(note, EventKind::slide, static_cast<int>(channelIndex), channel);
+                if (event.event.pitch >= 0)
+                    snapshot->events.push_back(event);
             } else {
                 CompiledEvent on;
                 on.beat = note.start;
-                on.event = eventFor(note, EventKind::noteOn, static_cast<int>(channelIndex));
-                snapshot->events.push_back(on);
+                on.event = eventFor(note, EventKind::noteOn, static_cast<int>(channelIndex), channel);
+                if (on.event.pitch >= 0)
+                    snapshot->events.push_back(on);
 
                 CompiledEvent off;
                 // An exact pattern-end off remains at patternLength.  The
                 // scheduler maps it to the next loop boundary, before new ons.
                 off.beat = note.start + note.length;
-                off.event = eventFor(note, EventKind::noteOff, static_cast<int>(channelIndex));
-                snapshot->events.push_back(off);
+                off.event = eventFor(note, EventKind::noteOff, static_cast<int>(channelIndex), channel);
+                if (off.event.pitch >= 0)
+                    snapshot->events.push_back(off);
             }
         }
         // Reconciliation runs in the audio callback.  Keep this independently
@@ -428,10 +502,15 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
     };
     const auto emitAllOffs = [&]() -> bool {
         for (std::size_t channel = 0; channel < snapshot.notes.size(); ++channel) {
+            if (channel >= snapshot.channels.size())
+                continue;
             for (const Note& note : snapshot.notes[channel]) {
                 if (note.slide || note.muted)
                     continue;
-                RenderEvent event = eventFor(note, EventKind::noteOff, static_cast<int>(channel));
+                RenderEvent event = eventFor(note, EventKind::noteOff, static_cast<int>(channel),
+                                             snapshot.channels[channel]);
+                if (event.pitch < 0)
+                    continue;
                 event.sampleOffset = 0;
                 if (!emit(event))
                     return false;
@@ -508,7 +587,10 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
                         continue;
                     const double end = note.start + note.length;
                     if (phase > note.start + kEventEpsilon && phase < end - kEventEpsilon) {
-                        RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel));
+                        RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel),
+                                                     snapshot.channels[channel]);
+                        if (event.pitch < 0)
+                            continue;
                         event.sampleOffset = 0;
                         if (!emit(event))
                             break;
@@ -638,7 +720,10 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
                 const double noteStart = note.start + copy * patternLength;
                 const double noteEnd = noteStart + note.length;
                 if (noteStart < sourcePosition - kEventEpsilon && noteEnd > sourcePosition + kEventEpsilon) {
-                    RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel));
+                    RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel),
+                                                 snapshot.channels[channel]);
+                    if (event.pitch < 0)
+                        continue;
                     setSampleOffset(event, eventBeat);
                     if (!emit(event))
                         return false;
@@ -663,7 +748,10 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
             for (const Note& note : snapshot.notes[channel]) {
                 if (note.slide || note.muted || note.length <= 0.0 || !heldAcrossWindowEnd(note))
                     continue;
-                RenderEvent event = eventFor(note, EventKind::noteOff, static_cast<int>(channel));
+                RenderEvent event = eventFor(note, EventKind::noteOff, static_cast<int>(channel),
+                                             snapshot.channels[channel]);
+                if (event.pitch < 0)
+                    continue;
                 event.forceRelease = true;
                 setSampleOffset(event, eventBeat);
                 if (!emit(event))
@@ -833,6 +921,8 @@ void SampleEngine::reconcile(const PlaybackSnapshot& previous, const PlaybackSna
             ? &previous.channels[static_cast<std::size_t>(row)] : nullptr;
         const Channel* newChannel = static_cast<std::size_t>(row) < next.channels.size()
             ? &next.channels[static_cast<std::size_t>(row)] : nullptr;
+        const bool transformChanged = oldChannel != nullptr && newChannel != nullptr
+            && oldChannel->id == newChannel->id && channelPitchTransformChanged(*oldChannel, *newChannel);
         if (oldChannel == nullptr || newChannel == nullptr
             || oldChannel->id != newChannel->id
             || oldChannel->destination != newChannel->destination
@@ -841,7 +931,8 @@ void SampleEngine::reconcile(const PlaybackSnapshot& previous, const PlaybackSna
             || oldChannel->sample.get() != newChannel->sample.get()
             || (oldChannel->sample && newChannel->sample
                 && (oldChannel->sample->sourcePath != newChannel->sample->sourcePath
-                    || oldChannel->sample->rootKey != newChannel->sample->rootKey)))
+                    || oldChannel->sample->rootKey != newChannel->sample->rootKey))
+            || transformChanged)
             audioState.lastPitch[static_cast<std::size_t>(row)] = {};
     }
 
@@ -880,6 +971,14 @@ void SampleEngine::reconcile(const PlaybackSnapshot& previous, const PlaybackSna
         }
 
         voice.channel = static_cast<int>(newChannelIndex); // Channel reorder is continuous.
+        if (channelPitchTransformChanged(*oldChannel, *newChannel)) {
+            // The row's source notes remain raw in PlaybackSnapshot::notes, so
+            // a transform edit cannot retarget an in-flight voice safely. Fade
+            // both pattern and live identities on this row; another row stays
+            // continuous and the cleared LastPitch cannot seed a new glide.
+            startRelease(voice, releaseFrames);
+            continue;
+        }
         const bool channelAudible = !newChannel->muted && (!hasSolo || newChannel->solo);
         const bool isLiveVoice = isLiveVoiceId(voice.noteId);
         const Note* nextNote = nullptr;

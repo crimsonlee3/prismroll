@@ -53,4 +53,8 @@ Do not push, publish releases, broaden repository visibility, grant third partie
 
 ## Additional user feature — per-channel pitch
 
-Read `docs/Codex-Channel-Transpose-and-Scale-Mapping.md`: implement a per-channel transpose control and optional white-key target-scale mapping. This is distinct from note-edit shortcuts, sample root and tuning/sample rate. Preserve held-note destinations, raw recorded pitches and exactly-once export/destination transformation. The requirement is queued; the supplied source does not implement it yet.
+Read `docs/Codex-Channel-Transpose-and-Scale-Mapping.md` and `docs/Logic-Test-Fixes-0.1.7.md`. The 0.1.7 source now implements per-channel transpose and optional white-key Major/Natural-minor mapping, separate from note-edit shortcuts and sample root/tuning/sample rate. Keep the implementation and its engine/runtime tests; do not start it from scratch. Verify it in real Logic and preserve held-note destinations, raw recorded pitches and exactly-once export/destination transformation.
+
+## Latest implementation branch
+
+`manus/fixes-0.1.7` follows the frozen `codex-handoff-0.1.6` snapshot. It adds functional Paint/Slice/Mute/Audition gestures, cut-line preview, persistent component cursors, exact note-length reuse, adaptive multi-bar Rack steps and host-phase count-in. `Codex-Blocking-Tool-Bugs.md` and `Codex-Count-In-Sync-Bug.md` preserve the original reports; consult `Codex-Current-State.md` for newer evidence and any remaining host defects. Native mouse/MIDI tests are not a substitute for Logic focus, metronome, commercial presets or true automatic receiver testing.

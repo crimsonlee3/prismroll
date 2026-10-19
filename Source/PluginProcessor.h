@@ -181,8 +181,12 @@ private:
     std::atomic<bool> effectiveLoopEnabled{true};
     struct EarlyRecordKey { bool held = false; float velocity = 0.0f; double beat = 0.0; };
     std::array<EarlyRecordKey, 16 * 128> earlyRecordKeys{};
-    struct HeldMidiKey { Id channelId = 0; bool keyDown = false; };
+    struct HeldMidiKey { Id channelId = 0; bool keyDown = false; int outputPitch = -1; };
     std::array<HeldMidiKey, 16 * 128> heldMidiKeys{};
+    struct HeldPreview { Id channelId = 0; int outputPitch = -1; };
+    std::array<HeldPreview, 2 * maxChannels * 128> heldPreviews{};
+    std::array<std::array<std::array<std::uint16_t, 128>, 16>, maxChannels> heldOutputCounts{};
+    double recordingFirstHostBeat = 0.0;
     std::array<bool, 16> sustainDown{};
     int preparedFrames = 8192;
     juce::AudioBuffer<float> hostScratch;
@@ -215,6 +219,9 @@ private:
     bool configureHostedInstance(juce::AudioPluginInstance&, const std::vector<std::uint8_t>* restoreState, juce::String& detail);
     bool commitHostedInstance(int channel, Id expectedId, std::uint64_t expectedLoadGeneration,
                               const juce::PluginDescription&, std::shared_ptr<juce::AudioPluginInstance>, PluginLoadMode);
+    void clearHeldVoices() noexcept;
+    void changeHeldOutputCount(int row, int color, int pitch, bool on) noexcept;
+    bool outputPitchIsHeld(int row, int color, int pitch) const noexcept;
     void setStatus(const juce::String&);
     static BusesProperties makeBuses();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PrismProcessor)

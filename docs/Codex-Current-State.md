@@ -4,11 +4,19 @@
 
 **Last validated compiled Mac build:** PrismRoll 0.1.5, source commit `6464e6c343e972528a095994ca27dbe5ad909c34`. The included development PKG passed universal arm64/x86_64 binary checks, the 17-suite macOS native test run, Apple AU validation of Instrument (`aumu Prrl Prsm`) and MIDI FX (`aumi Prmf Prsm`), and installation on a disposable Mac runner. It is a tested development baseline, not a bug-free final product: the user reports tool and count-in synchronization defects in live Logic.
 
-**Latest source:** 0.1.6 development snapshot. It includes the complete existing plug-in plus the new sample-only transfer writer, processor/menu launch path, Swift/AppKit companion and packaging changes. The full Linux source builds after replacing a runtime reference to undefined `JUCE_MAC` with a platform guard. All **18 Linux native regression suites passed**. Logs are in `docs/validation/Native-Tests-0.1.6-Linux.txt`.
+**Latest source:** 0.1.7 on `manus/fixes-0.1.7`, extending the separately frozen 0.1.6 handoff snapshot. It includes the complete existing plug-in plus the new sample-only transfer writer, processor/menu launch path, Swift/AppKit companion and packaging changes. The full Linux source builds after replacing a runtime reference to undefined `JUCE_MAC` with a platform guard. All **18 Linux native regression suites passed**. Logs are in `docs/validation/Native-Tests-0.1.6-Linux.txt`.
 
-The companion passed a separate universal Mac compile, headless self-test and real C++ fixture validation; this does not validate Logic automation. Its evidence is recorded separately in `docs/validation/Helper-Mac-Verification.md`. The entire 0.1.6 AU instrument/MIDI FX and combined installer have **not** been validated on a Mac/Logic session. Do not treat the 0.1.5 PKG as a 0.1.6 package or declare the automatic receiver complete.
+The companion passed a separate universal Mac compile, headless self-test and real C++ fixture validation; this does not validate Logic automation. Its evidence is recorded separately in `docs/validation/Helper-Mac-Verification.md`. The latest complete 0.1.7 AU/MIDI FX/helper/PKG check is pending at this edit; its final status will be recorded below. Do not treat the 0.1.5 PKG as a 0.1.6 package or declare the automatic receiver complete.
 
 **Actual Logic automatic import:** not implemented/verified. `CalibrationOnlyLogicAdapter` intentionally refuses mutation. Fake-adapter state-machine tests, bundle validation and source compilation do not establish track creation or sound restoration.
+
+## 0.1.7 implementation added here
+
+Per-channel transpose and white-key Major/Natural-minor mapping are implemented across compiled sequence events, live keyboard and GUI preview. Recording keeps source pitches; notes-only MIDI export bakes sounding pitches once. Old sample-helper v1 refuses nondefault pitch rather than exporting the wrong key. Source transform metadata is retained in generic prototype sidecars.
+
+Actual Paint, Slice/cut-line, Mute/Audition, template duration and adaptive visible Rack cells have dedicated real-mouse tests. Component-level cursor entry/focus refresh is implemented, but Logic host focus remains a local acceptance gate. A headless phase utility and real processor tests cover count alignment, variable tempo/buffers and latency-aligned audio-only clicks. The last-frame count test was corrected to inspect the frame before and at the target—not to expect positive remaining time after a block that already ends on that boundary.
+
+These are native implementation additions, not proof of an automatic receiver or commercial instrument/preset support. Preserve the original user reports and retest in Logic.
 
 ## Blocking user reports arriving during handoff
 

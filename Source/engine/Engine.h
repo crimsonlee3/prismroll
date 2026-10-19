@@ -32,6 +32,9 @@ struct Note {
     float finePitch = 0.0f, modX = 0.5f, modY = 0.0f;
     bool slide = false, portamento = false, muted = false;
 };
+// The source piano roll remains chromatic. These modes only affect the
+// sounding pitch of events emitted for an individual channel.
+enum ScaleMapping { off = 0, major = 1, naturalMinor = 2 };
 struct Channel {
     Id id = 0;
     std::string name = "Sampler";
@@ -49,7 +52,17 @@ struct Channel {
     std::vector<std::uint8_t> pluginState;
     std::string pluginDescription;
     bool cutItself = false;
+    // Kept at the end to preserve legacy aggregate initializers. Values are
+    // normalized on document load/compile; the public mapper also defends
+    // direct callers against malformed state.
+    int transposeSemitones = 0;
+    ScaleMapping scaleMapping = off;
+    int scaleRoot = 0;
 };
+// Maps one raw authored/source MIDI pitch to this channel's sounding MIDI
+// pitch. A result of -1 means the key is intentionally unplayable (strict
+// white-key mapping) or the result would be outside the MIDI range.
+int channelPitch(const Channel&, int sourcePitch) noexcept;
 struct Sequence { Id channelId = 0; std::vector<Note> notes; };
 struct Pattern { Id id = 1; std::string name = "Pattern 1"; double length = 16.0; std::vector<Sequence> sequences; };
 struct Document {
@@ -85,6 +98,10 @@ struct RenderEvent {
     // rather than merely ending its FL-style slide eligibility.  It remains
     // last so legacy aggregate initializers retain their meaning.
     bool forceRelease = false;
+    // The processor may already have routed this event to a hosted/receiver
+    // MIDI destination while it remains present for the native sampler path.
+    // Appended to preserve all existing aggregate initializer ordering.
+    bool midiAlreadyRouted = false;
 };
 struct CompiledEvent { double beat = 0.0; RenderEvent event; };
 struct PlaybackSnapshot {

@@ -51,6 +51,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void visibilityChanged() override;
+    void focusGained (FocusChangeType) override;
     void focusLost (FocusChangeType) override;
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
@@ -137,8 +138,8 @@ private:
     int rowHeight = 17;
     double lastEditedLength = 0.25;
     bool rackShown = false;
-    // Independent of piano-roll viewBeat/zoom: the rack always paints one
-    // economical 16-sixteenth page, with 1/2/4/8 bar display lengths.
+    // Independent of piano-roll viewBeat/zoom: adaptive multi-bar cells fit
+    // legible 1/2/4/8-bar windows; paging is retained for narrower widths.
     int rackBars = 1;
     int rackStepPage = 0;
     bool typingKeyboardToPiano = false; // Explicit FL-style opt-in; default is off.
@@ -176,6 +177,7 @@ private:
     void showRackMenu();
     void showRackChannelMenu (int, juce::Component&);
     void showRenameChannelDialog (int);
+    void showChannelPitchDialog (int);
     void showPortamentoTimeDialog (int);
     void showInstrumentMenu (int, juce::Component&);
     void showLoopMenu (juce::Component&);

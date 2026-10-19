@@ -87,3 +87,11 @@ Automatic Logic instrument-plus-MIDI track creation is still not enabled: this b
 ## Quick Sampler receiver milestone 0.1.6
 
 A separate sample-plus-MIDI package copies the loaded in-memory PCM into durable bundle storage and includes hashes, root/mode requirements and pattern duration. The Rack's **Send sample + MIDI to Logic helper...** entry opens the installed companion. Its first build validates packages and captures bounded, read-only Logic Accessibility fixtures; real automatic Quick Sampler track creation is still disabled pending target-build calibration. The companion is installed through the normal PKG in Applications. It has no watcher, network service or automatic permission grant. See `docs/Mac-Installation.md` for calibration steps.
+
+## 0.1.7 editor and channel-pitch fixes
+
+Right-click a Rack row and choose **Pitch settings...** for integer-semitone transpose (-24 to +24) and optional white-key Major/Natural-minor mapping. Example: target B Natural minor with transpose zero maps a C-based white-key shape into B minor. Ordinary transpose alone changes the key, not major into minor. Mapping Off is the compatibility default; mapped mode ignores black keys explicitly. This does not change sample rate or the instrument's tuning reference. Authored/captured notes remain raw; channel pitch is applied once on playback, and ordinary MIDI drag exports sounding pitches.
+
+Paint now sweeps a snapped brush using the last note duration. Slice shows its line and splits intersected notes on release, without drawing into blank space. Mute is a one-toggle-per-gesture sweep; Audition changes preview notes as you cross them. Clicking a template note preserves even sub-snap duration for the next pencil/paint note. Rack 2/4-bar settings expose the full expanded cells; 8 bars fit when the window is wide enough, with navigation retained on narrower widths.
+
+The pre-count aligns to host quarter-note phase on each start, including a fractional initial lead when armed mid-beat, and its audio click shares Rack latency alignment. COUNT 4/8 means beats, not bars. Real Logic focus and DAW metronome/hardware timing still require local testing. Automatic Quick Sampler or third-party track creation remains unfinished; the calibration helper is not that receiver.

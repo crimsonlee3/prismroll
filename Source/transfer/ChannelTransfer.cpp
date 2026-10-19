@@ -88,6 +88,10 @@ juce::var nativeNotesJson (const Document& document, const Channel& channel) {
     state->setProperty ("gain", finiteCopy (channel.gain, 0.8f)); state->setProperty ("pan", finiteCopy (channel.pan, 0.0f));
     state->setProperty ("portamentoSeconds", std::max (0.0, finiteCopy (channel.portamentoSeconds, 0.0)));
     state->setProperty ("cutItself", channel.cutItself);
+    state->setProperty ("transposeSemitones", channel.transposeSemitones);
+    state->setProperty ("scaleMapping", static_cast<int> (channel.scaleMapping));
+    state->setProperty ("scaleRoot", channel.scaleRoot);
+    state->setProperty ("midiPitchPolicy", "raw-authored-reapply-source-transform-once");
     if (channel.sample != nullptr) {
         state->setProperty ("sampleRoot", channel.sample->rootKey);
         state->setProperty ("sampleRate", finiteCopy (channel.sample->sampleRate, 44100.0));

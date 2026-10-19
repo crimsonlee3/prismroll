@@ -25,6 +25,22 @@ int main() {
         midi.addEvent(juce::MidiMessage::noteOn(1, 80, 0.8f), 100);
         p->processBlock(audio, midi);
         for (const auto packet : midi) check(!packet.getMessage().isNoteOn() || packet.getMessage().getNoteNumber() != 80, "Input monitoring off still forwards the live key");
-        p->releaseResources(); std::cout << "MidiFxRoutingTests: single-pass keyboard monitoring, immutable multi-chunk ingress, source-only recording, MIDI channel filtering and monitoring off passed\n"; return 0;
+        p->setInputMonitoring(true); p->setLocalPlaying(false);
+        p->edit([](prism::Document& d) { d.channels[0].transposeSemitones = 2; prism::sequence(d, d.channels[0].id)->notes.clear(); });
+        midi.clear(); p->processBlock(audio, midi); midi.clear();
+        midi.addEvent(juce::MidiMessage::noteOn(1, 69, 0.8f), 100);
+        p->processBlock(audio, midi);
+        int mapped = 0, raw = 0;
+        for (const auto packet : midi) if (packet.getMessage().isNoteOn()) {
+            if (packet.getMessage().getNoteNumber() == 71) ++mapped;
+            if (packet.getMessage().getNoteNumber() == 69) ++raw;
+        }
+        check(mapped == 1 && raw == 0, "MIDI FX forwarded raw or double-transposed live notes");
+        p->edit([](prism::Document& d) { d.channels[0].transposeSemitones = -12; });
+        midi.clear(); p->processBlock(audio, midi);
+        bool released = false;
+        for (const auto packet : midi) if (packet.getMessage().isNoteOff() && packet.getMessage().getNoteNumber() == 71) released = true;
+        check(released, "MIDI FX transpose change failed to release the original output pitch");
+        p->releaseResources(); std::cout << "MidiFxRoutingTests: single-pass keyboard monitoring, immutable multi-chunk ingress, source-only recording, MIDI channel filtering, monitoring off and channel transpose passed\n"; return 0;
     } catch (const std::exception& e) { std::cerr << "MidiFxRoutingTests FAILED: " << e.what() << '\n'; return 1; }
 }

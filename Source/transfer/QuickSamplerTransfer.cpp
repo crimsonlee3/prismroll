@@ -123,6 +123,10 @@ bool buildPlan (const Document& snapshot, int channelIndex, ExportPlan& plan, ju
         error = "Channel contains values outside the supported document range";
         return false;
     }
+    if (channel.transposeSemitones != 0 || channel.scaleMapping != ScaleMapping::off) {
+        error = "Channel transpose/scale mapping requires the future transfer-v2 receiver. Use sounding-pitch MIDI plus the source sample for manual transfer.";
+        return false;
+    }
 
     const auto& sample = *channel.sample;
     if (sample.isPreviewTone) {

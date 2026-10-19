@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "transfer/ChannelTransfer.h"
+#include "timing/CountInPhase.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -12,6 +13,9 @@ constexpr Id previewFlag = Id{1} << 62;
 constexpr Id typingFlag = Id{1} << 61;
 Id liveId(int channel, int color, int pitch) { return liveFlag | static_cast<Id>((channel + 1) * 16 * 128 + color * 128 + pitch); }
 Id previewId(int channel, int pitch) { return previewFlag | static_cast<Id>((channel + 1) * 128 + pitch); }
+bool samePitchSettings(const Channel& a, const Channel& b) noexcept {
+    return a.transposeSemitones == b.transposeSemitones && a.scaleMapping == b.scaleMapping && a.scaleRoot == b.scaleRoot;
+}
 juce::var noteToVar(const Note& n) {
     auto* o = new juce::DynamicObject;
     o->setProperty("id", static_cast<juce::int64>(n.id)); o->setProperty("start", n.start); o->setProperty("length", n.length);
@@ -154,7 +158,7 @@ bool PrismProcessor::isMidiEffect() const {
 void PrismProcessor::prepareToPlay(double sampleRate, int expectedFrames) {
     currentSampleRate = sampleRate; preparedFrames = std::max(8192, expectedFrames);
     hostClockPrimed = false; previousHostPlaying = false;
-    heldMidiKeys.fill({}); sustainDown.fill(false);
+    clearHeldVoices(); sustainDown.fill(false);
     hostScratch.setSize(16, preparedFrames); hostScratch.clear();
     sourceMidi.ensureSize(262144);
     recordingWasArmed = false; recordingElapsedBeats = 0.0; recordCountInRemaining.store(0.0);
@@ -175,7 +179,7 @@ void PrismProcessor::releaseResources() {
     sampler.allNotesOff(); scheduler.reset(); recorder.reset();
     hostClockPrimed = false; previousHostPlaying = false;
     patternClockOffsetActive = false; recordingWasArmed = false; countClickPosition = countClickLength;
-    heldMidiKeys.fill({}); sustainDown.fill(false);
+    clearHeldVoices(); sustainDown.fill(false);
     for (auto& child : instruments) if (child) child->releaseResources();
 }
 void PrismProcessor::publishLocked() {
@@ -272,6 +276,25 @@ void PrismProcessor::audition(int pitch, bool on, float velocity, int channel, b
     e.noteId = previewId(channel, e.pitch) | (recordable ? typingFlag : Id{0}); e.velocity = velocity;
     if (!preview.push(e)) { panicRequested.store(true); setStatus("Audition queue was full; panic requested."); }
 }
+void PrismProcessor::clearHeldVoices() noexcept {
+    heldMidiKeys.fill({}); heldPreviews.fill({}); heldOutputCounts = {};
+}
+void PrismProcessor::changeHeldOutputCount(int row, int color, int pitch, bool on) noexcept {
+    if (row < 0 || row >= maxChannels || color < 0 || color >= 16 || pitch < 0 || pitch >= 128) return;
+    auto& value = heldOutputCounts[static_cast<std::size_t>(row)][static_cast<std::size_t>(color)][static_cast<std::size_t>(pitch)];
+    if (on) { if (value != std::numeric_limits<std::uint16_t>::max()) ++value; }
+    else if (value > 0) --value;
+}
+bool PrismProcessor::outputPitchIsHeld(int row, int color, int pitch) const noexcept {
+    if (row < 0 || row >= maxChannels || color < 0 || color >= 16 || pitch < 0 || pitch >= 128) return false;
+#if PRISM_MIDI_FX
+    // All rack rows of one MIDI FX feed the same downstream Logic instrument.
+    for (const auto& counts : heldOutputCounts) if (counts[static_cast<std::size_t>(color)][static_cast<std::size_t>(pitch)] > 0) return true;
+    return false;
+#else
+    return heldOutputCounts[static_cast<std::size_t>(row)][static_cast<std::size_t>(color)][static_cast<std::size_t>(pitch)] > 0;
+#endif
+}
 void PrismProcessor::panic() { panicRequested.store(true); }
 void PrismProcessor::sendAllNotesOffToChildren() noexcept {
     for (auto& midi : childMidi) for (int ch = 1; ch <= 16; ++ch) {
@@ -288,6 +311,7 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     bool rebuildPlayback = false;
     bool editOverflow = false;
     int editOffCount = 0;
+    std::array<bool, maxChannels> changedPitchRows{};
     RenderPlan* ready = nullptr;
     // The publication queue is bounded. Adopt all available plans before any
     // audio is rendered instead of playing stale gesture revisions per block.
@@ -312,6 +336,31 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
             for (std::size_t row = 0; row < current->snapshot->channels.size(); ++row) {
                 const auto& oldChannel = current->snapshot->channels[row];
                 const auto& nextChannel = ready->snapshot->channels[row];
+                const bool pitchChanged = !samePitchSettings(oldChannel, nextChannel);
+                if (pitchChanged) {
+                    changedPitchRows[row] = true;
+                    for (std::size_t keyIndex = 0; keyIndex < heldMidiKeys.size(); ++keyIndex) {
+                        auto& held = heldMidiKeys[keyIndex];
+                        if (held.channelId != oldChannel.id) continue;
+                        const int color = static_cast<int>(keyIndex / 128), sourcePitch = static_cast<int>(keyIndex % 128);
+                        if (held.outputPitch >= 0 && editOffCount < maxBlockEvents) {
+                            RenderEvent off; off.kind = EventKind::noteOff; off.channel = static_cast<int>(row); off.color = color;
+                            off.pitch = held.outputPitch; off.noteId = liveId(static_cast<int>(row), color, sourcePitch); off.forceRelease = true;
+                            editOffEvents[static_cast<std::size_t>(editOffCount++)] = off;
+                        } else if (held.outputPitch >= 0) editOverflow = true;
+                        changeHeldOutputCount(static_cast<int>(row), color, held.outputPitch, false); held = {};
+                    }
+                    for (int type = 0; type < 2; ++type) for (int pitch = 0; pitch < 128; ++pitch) {
+                        auto& held = heldPreviews[static_cast<std::size_t>(type * maxChannels * 128 + static_cast<int>(row) * 128 + pitch)];
+                        if (held.channelId != oldChannel.id) continue;
+                        if (held.outputPitch >= 0 && editOffCount < maxBlockEvents) {
+                            RenderEvent off; off.kind = EventKind::noteOff; off.channel = static_cast<int>(row); off.pitch = held.outputPitch;
+                            off.noteId = previewId(static_cast<int>(row), pitch) | (type == 1 ? typingFlag : Id{0}); off.forceRelease = true;
+                            editOffEvents[static_cast<std::size_t>(editOffCount++)] = off;
+                        } else if (held.outputPitch >= 0) editOverflow = true;
+                        changeHeldOutputCount(static_cast<int>(row), 0, held.outputPitch, false); held = {};
+                    }
+                }
                 if (oldChannel.muted || (oldSolo && !oldChannel.solo)) continue;
 #if !PRISM_MIDI_FX
                 if (oldChannel.destination != Destination::hosted) continue;
@@ -320,14 +369,15 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
                 for (const auto& oldNote : current->snapshot->notes[row]) {
                     if (oldNote.slide || oldNote.muted) continue;
                     const auto found = std::lower_bound(nextNotes.begin(), nextNotes.end(), oldNote.id, [](const auto& n, Id id) { return n.id < id; });
-                    if (!nextChannel.muted && (!nextSolo || nextChannel.solo)
+                    if (!pitchChanged && !nextChannel.muted && (!nextSolo || nextChannel.solo)
                         && found != nextNotes.end() && found->id == oldNote.id && !found->muted && !found->slide
                         && found->pitch == oldNote.pitch && found->color == oldNote.color
                         && found->start == oldNote.start && found->length == oldNote.length) continue;
                     if (editOffCount == maxBlockEvents) { editOverflow = true; break; }
                     auto& off = editOffEvents[static_cast<std::size_t>(editOffCount++)];
                     off = {}; off.kind = EventKind::noteOff; off.channel = static_cast<int>(row);
-                    off.pitch = oldNote.pitch; off.color = oldNote.color; off.noteId = oldNote.id;
+                    off.pitch = channelPitch(oldChannel, oldNote.pitch); off.color = oldNote.color; off.noteId = oldNote.id;
+                    if (off.pitch < 0) --editOffCount;
                 }
                 if (editOverflow) break;
             }
@@ -461,10 +511,12 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     }
     else if (playing && !recordingWasArmed) {
         recordingWasArmed = true;
-        recordingElapsedBeats = 0.0;
         recordingCountInTarget = recordCountInBars.load() * 4.0;
+        const auto phaseStart = timing::alignCountInStart(beat, useHost && validHost, 60.0 * currentSampleRate / bpm);
+        recordingElapsedBeats = recordingCountInTarget > 0.0 ? phaseStart.elapsedBeats : 0.0;
+        recordingFirstHostBeat = phaseStart.firstHostBeat;
         if (recordingCountInTarget > 0.0) {
-            patternClockOffsetActive = true; patternClockBeat = -recordingCountInTarget;
+            patternClockOffsetActive = true; patternClockBeat = recordingElapsedBeats - recordingCountInTarget;
             countClickPosition = countClickLength; earlyRecordKeys.fill({}); scheduler.reset(); countStarted = true;
         }
     }
@@ -473,11 +525,16 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     int previewCount = 0; RenderEvent auditionEvent;
     while (previewCount < static_cast<int>(previewEvents.size()) && preview.pop(auditionEvent)) previewEvents[static_cast<std::size_t>(previewCount++)] = auditionEvent;
     if (doPanic) sampler.allNotesOff();
-    if (doPanic) { heldMidiKeys.fill({}); sustainDown.fill(false); }
+    if (doPanic) { clearHeldVoices(); sustainDown.fill(false); }
     for (int base = 0; base < frames; base += preparedFrames) {
         const int count = std::min(preparedFrames, frames - base);
         for (auto& child : childMidi) child.clear();
         if (base == 0 && (doPanic || editOverflow)) sendAllNotesOffToChildren();
+        if (base == 0) for (int row = 0; row < rowCount; ++row) if (changedPitchRows[static_cast<std::size_t>(row)])
+            for (int color = 0; color < 16; ++color) {
+                childMidi[static_cast<std::size_t>(row)].addEvent(juce::MidiMessage::controllerEvent(color + 1, 64, 0), 0);
+                childMidi[static_cast<std::size_t>(row)].addEvent(juce::MidiMessage::controllerEvent(color + 1, 66, 0), 0);
+            }
         HostContext context{patternClockOffsetActive ? scoreLoopStart + patternClockBeat : scoreBeat + static_cast<double>(base) * bpm / (60.0 * currentSampleRate), bpm, currentSampleRate, count, playing, true};
         context.loopEnabled = mode != LoopMode::pattern; context.loopStart = scoreLoopStart; context.loopEnd = scoreLoopEnd;
         const double framesPerBeat = 60.0 * currentSampleRate / bpm;
@@ -485,12 +542,12 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         const int captureGate = armed && remaining > 0.0 ? static_cast<int>(std::min(static_cast<double>(count), std::ceil(remaining * framesPerBeat - 1.0e-7))) : 0;
         std::array<int, 8> clickOffsets{}; std::array<bool, 8> clickAccents{}; int clickCount = 0;
         if (armed && playing && recordCountInClickEnabled.load() && recordingElapsedBeats < recordingCountInTarget - 1.0e-8) {
-            for (double mark = std::ceil(recordingElapsedBeats - 1.0e-8); mark < recordingCountInTarget && clickCount < 8; mark += 1.0) {
+            for (double mark = std::max(0.0, std::ceil(recordingElapsedBeats - 1.0e-8)); mark < recordingCountInTarget && clickCount < 8; mark += 1.0) {
                 const auto offset = static_cast<int>(std::llround((mark - recordingElapsedBeats) * framesPerBeat));
                 if (offset >= count) break;
                 if (offset < 0) continue;
                 clickOffsets[static_cast<std::size_t>(clickCount)] = offset;
-                clickAccents[static_cast<std::size_t>(clickCount++)] = static_cast<int>(mark) % 4 == 0;
+                clickAccents[static_cast<std::size_t>(clickCount++)] = timing::countInAccent(recordingFirstHostBeat + mark, meter);
             }
         }
         // Keep only keys held within 60 ms of the capture boundary. Earlier
@@ -558,9 +615,16 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         recorder.process(recordingContext, rowCount > 0 ? snapshot.channels[static_cast<std::size_t>(selected)].id : 0,
             snapshot.patternLength, std::span<const RecordingMidiEvent>(recordingInput.data(), recordCount));
         if (armed && playing) recordingElapsedBeats += static_cast<double>(count) / framesPerBeat;
-        recordCountInRemaining.store(armed ? std::max(0.0, remaining - (playing ? static_cast<double>(count) / framesPerBeat : 0.0)) : 0.0);
+        recordCountInRemaining.store(armed ? std::min(recordingCountInTarget, std::max(0.0, remaining - (playing ? static_cast<double>(count) / framesPerBeat : 0.0))) : 0.0);
         const int prefix = base == 0 && !editOverflow ? editOffCount : 0;
-        for (int i = 0; i < prefix; ++i) events[static_cast<std::size_t>(i)] = editOffEvents[static_cast<std::size_t>(i)];
+        for (int i = 0; i < prefix; ++i) {
+            auto off = editOffEvents[static_cast<std::size_t>(i)];
+            if (off.channel >= 0 && off.channel < rowCount && off.pitch >= 0
+                && (off.forceRelease || !outputPitchIsHeld(off.channel, off.color, off.pitch)))
+                childMidi[static_cast<std::size_t>(off.channel)].addEvent(midiEvent(off), 0);
+            off.midiAlreadyRouted = true;
+            events[static_cast<std::size_t>(i)] = off;
+        }
         auto schedulingContext = context;
         schedulingContext.beat += static_cast<double>(captureGate) / framesPerBeat;
         schedulingContext.frames -= captureGate;
@@ -569,14 +633,34 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         for (int i = prefix; i < used; ++i) events[static_cast<std::size_t>(i)].sampleOffset += captureGate;
         const bool schedulingReset = scheduler.discontinuityDetected();
         if (schedulingReset) sampler.releasePatternVoices(currentSampleRate);
-        for (int i = 0; i < previewCount && base == 0 && used < maxBlockEvents; ++i) { auto e = previewEvents[static_cast<std::size_t>(i)]; e.sampleOffset = 0; events[static_cast<std::size_t>(used++)] = e; }
+        for (int i = 0; i < previewCount && base == 0 && used < maxBlockEvents; ++i) {
+            auto e = previewEvents[static_cast<std::size_t>(i)];
+            if (e.channel < 0 || e.channel >= rowCount) continue;
+            const int sourcePitch = std::clamp(e.pitch, 0, 127), type = (e.noteId & typingFlag) != 0 ? 1 : 0;
+            auto& held = heldPreviews[static_cast<std::size_t>(type * maxChannels * 128 + e.channel * 128 + sourcePitch)];
+            if (e.kind == EventKind::noteOn) {
+                if (held.outputPitch >= 0 && used + 1 < maxBlockEvents) {
+                    auto off = e; off.kind = EventKind::noteOff; off.pitch = held.outputPitch; off.sampleOffset = 0;
+                    changeHeldOutputCount(e.channel, 0, held.outputPitch, false); events[static_cast<std::size_t>(used++)] = off;
+                }
+                const int target = channelPitch(snapshot.channels[static_cast<std::size_t>(e.channel)], sourcePitch);
+                held = {}; if (target < 0) continue;
+                held = {snapshot.channels[static_cast<std::size_t>(e.channel)].id, target}; e.pitch = target;
+                changeHeldOutputCount(e.channel, 0, target, true);
+            } else {
+                if (held.outputPitch < 0) continue;
+                e.pitch = held.outputPitch; changeHeldOutputCount(e.channel, 0, held.outputPitch, false); held = {};
+            }
+            e.sampleOffset = 0; events[static_cast<std::size_t>(used++)] = e;
+        }
         const auto rowForId = [&](Id id) { for (int row = 0; row < rowCount; ++row) if (snapshot.channels[static_cast<std::size_t>(row)].id == id) return row; return -1; };
         const auto releaseKey = [&](HeldMidiKey& held, int color, int pitch, int offset) {
             const int row = rowForId(held.channelId);
             if (row >= 0 && used < maxBlockEvents) {
-                RenderEvent off; off.kind = EventKind::noteOff; off.channel = row; off.pitch = pitch; off.color = color;
+                RenderEvent off; off.kind = EventKind::noteOff; off.channel = row; off.pitch = held.outputPitch; off.color = color;
                 off.noteId = liveId(row, color, pitch); off.sampleOffset = offset;
-                events[static_cast<std::size_t>(used++)] = off;
+                if (off.pitch >= 0) events[static_cast<std::size_t>(used++)] = off;
+                changeHeldOutputCount(row, color, held.outputPitch, false);
             }
             held = {};
         };
@@ -590,22 +674,31 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
                 int row = message.isNoteOn() ? selected : rowForId(held.channelId);
                 if (message.isNoteOn()) {
                     if (held.channelId != 0) {
-                        const int oldRow = rowForId(held.channelId);
-                        if (oldRow >= 0) childMidi[static_cast<std::size_t>(oldRow)].addEvent(juce::MidiMessage::noteOff(color + 1, pitch), offset);
+                        const int oldRow = rowForId(held.channelId), oldPitch = held.outputPitch;
                         releaseKey(held, color, pitch, offset);
+                        if (oldRow >= 0 && oldPitch >= 0 && !outputPitchIsHeld(oldRow, color, oldPitch))
+                            childMidi[static_cast<std::size_t>(oldRow)].addEvent(juce::MidiMessage::noteOff(color + 1, oldPitch), offset);
                     }
-                    if (row >= 0 && row < rowCount && used < maxBlockEvents) {
+                    const int target = row >= 0 && row < rowCount ? channelPitch(snapshot.channels[static_cast<std::size_t>(row)], pitch) : -1;
+                    if (target >= 0 && used < maxBlockEvents) {
                         if (sustainDown[static_cast<std::size_t>(color)]) childMidi[static_cast<std::size_t>(row)].addEvent(juce::MidiMessage::controllerEvent(color + 1, 64, 127), offset);
-                        held.channelId = snapshot.channels[static_cast<std::size_t>(row)].id; held.keyDown = true;
-                        RenderEvent on; on.kind = EventKind::noteOn; on.channel = row; on.pitch = pitch; on.color = color;
+                        held = {snapshot.channels[static_cast<std::size_t>(row)].id, true, target};
+                        changeHeldOutputCount(row, color, target, true);
+                        RenderEvent on; on.kind = EventKind::noteOn; on.channel = row; on.pitch = target; on.color = color;
                         on.velocity = message.getFloatVelocity(); on.noteId = liveId(row, color, pitch); on.sampleOffset = offset;
                         events[static_cast<std::size_t>(used++)] = on;
+                        auto mapped = message; mapped.setNoteNumber(target); childMidi[static_cast<std::size_t>(row)].addEvent(mapped, offset);
                     }
                 } else {
+                    const int target = held.outputPitch;
                     held.keyDown = false;
                     if (!sustainDown[static_cast<std::size_t>(color)]) releaseKey(held, color, pitch, offset);
+                    // Under sustain, MIDI receives the physical release now and
+                    // the native sampler keeps its voice until pedal-up.
+                    if (row >= 0 && target >= 0 && (sustainDown[static_cast<std::size_t>(color)] || !outputPitchIsHeld(row, color, target))) {
+                        auto mapped = message; mapped.setNoteNumber(target); childMidi[static_cast<std::size_t>(row)].addEvent(mapped, offset);
+                    }
                 }
-                if (row >= 0 && row < rowCount) childMidi[static_cast<std::size_t>(row)].addEvent(message, offset);
                 continue;
             }
             if (message.isControllerOfType(64) || message.isControllerOfType(121) || message.isAllNotesOff() || message.isAllSoundOff()) {
@@ -641,9 +734,13 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         }
         for (int i = 0; i < used; ++i) {
             const auto& e = events[static_cast<std::size_t>(i)];
-            if (e.channel != selected || e.kind == EventKind::slide || (e.noteId & liveFlag)) continue;
+            if (e.midiAlreadyRouted || (e.channel != selected && !e.forceRelease) || e.kind == EventKind::slide || ((e.noteId & liveFlag) && !e.forceRelease)) continue;
+            if (e.kind == EventKind::noteOff && !e.forceRelease && outputPitchIsHeld(e.channel, e.color, e.pitch)) continue;
             midi.addEvent(midiEvent(e), base + e.sampleOffset);
         }
+        // Only mapped immutable ingress reaches Logic, exactly once. It must
+        // never be appended raw after the mapped events or re-recorded.
+        for (int row = 0; row < rowCount; ++row) midi.addEvents(childMidi[static_cast<std::size_t>(row)], 0, count, base);
 #else
         std::array<float*, outputPairs * 2> outputs{};
         const int actualOutputs = std::min(outputPairs * 2, audio.getNumChannels());
@@ -656,6 +753,20 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
             outputs[static_cast<std::size_t>(pair * 2 + 1)] = audio.getWritePointer(packedIndex + 1, base);
         }
         sampler.render(outputs.data(), outputPairs * 2, count, std::span<const RenderEvent>(events.data(), static_cast<std::size_t>(used)), snapshot, currentSampleRate, bpm);
+        // Audio-only count click shares the sampler's latency alignment. Logic
+        // can therefore compensate the reported Rack latency consistently.
+        if (playing && armed && recordCountInClickEnabled.load() && outputs[0] && outputs[1]) {
+            int nextClick = 0;
+            for (int frame = 0; frame < count; ++frame) {
+                if (nextClick < clickCount && frame == clickOffsets[static_cast<std::size_t>(nextClick)]) {
+                    countClickPosition = 0; countClickAccent = clickAccents[static_cast<std::size_t>(nextClick++)];
+                }
+                if (countClickPosition < countClickLength) {
+                    const auto value = (countClickAccent ? countClickStrong : countClickWeak)[static_cast<std::size_t>(countClickPosition++)];
+                    outputs[0][frame] += value; outputs[1][frame] += value;
+                }
+            }
+        } else countClickPosition = countClickLength;
         for (int out = 0; out + 1 < outputPairs * 2; out += 2) {
             if (!outputs[static_cast<std::size_t>(out)] || !outputs[static_cast<std::size_t>(out + 1)]) continue;
             auto& delay = current->sampleDelays[static_cast<std::size_t>(out / 2)];
@@ -663,9 +774,8 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         }
         for (int i = 0; i < used; ++i) {
             const auto& e = events[static_cast<std::size_t>(i)];
-            if (e.channel >= 0 && e.channel < rowCount && e.kind != EventKind::slide && !(e.noteId & liveFlag)) {
-                const auto& held = heldMidiKeys[static_cast<std::size_t>(std::clamp(e.color, 0, 15) * 128 + std::clamp(e.pitch, 0, 127))];
-                if (e.kind == EventKind::noteOff && held.channelId == snapshot.channels[static_cast<std::size_t>(e.channel)].id && (held.keyDown || sustainDown[static_cast<std::size_t>(std::clamp(e.color, 0, 15))])) continue;
+            if (!e.midiAlreadyRouted && e.channel >= 0 && e.channel < rowCount && e.kind != EventKind::slide && (!(e.noteId & liveFlag) || e.forceRelease)) {
+                if (e.kind == EventKind::noteOff && !e.forceRelease && outputPitchIsHeld(e.channel, e.color, e.pitch)) continue;
                 childMidi[static_cast<std::size_t>(e.channel)].addEvent(midiEvent(e), e.sampleOffset);
             }
         }
@@ -692,27 +802,11 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
                 l[frame] += sl * gainL; r[frame] += sr * gainR;
             }
         }
-        // The pre-count is audio-only, added after Rack rendering. It never
-        // enters MIDI ingress, child instruments, score capture or stem export.
-        if (playing && armed && recordCountInClickEnabled.load() && outputs[0] && outputs[1]) {
-            int nextClick = 0;
-            for (int frame = 0; frame < count; ++frame) {
-                if (nextClick < clickCount && frame == clickOffsets[static_cast<std::size_t>(nextClick)]) {
-                    countClickPosition = 0; countClickAccent = clickAccents[static_cast<std::size_t>(nextClick++)];
-                }
-                if (countClickPosition < countClickLength) {
-                    const auto value = (countClickAccent ? countClickStrong : countClickWeak)[static_cast<std::size_t>(countClickPosition++)];
-                    outputs[0][frame] += value; outputs[1][frame] += value;
-                }
-            }
-        } else countClickPosition = countClickLength;
 #endif
         if (playing && patternClockOffsetActive) patternClockBeat += static_cast<double>(count) / framesPerBeat;
     }
 #if !PRISM_MIDI_FX
     midi.clear();
-#else
-    if (inputMonitoring.load()) midi.addEvents(sourceMidi, 0, frames, 0);
 #endif
     if (!useHost && playing) localBeat += static_cast<double>(frames) * bpm / (60.0 * currentSampleRate);
     const double displayBeat = patternClockOffsetActive ? scoreLoopStart + std::max(0.0, patternClockBeat) : scoreBeat;
@@ -925,6 +1019,7 @@ void PrismProcessor::getStateInformation(juce::MemoryBlock& destination) {
         auto& c = document.channels[index]; auto* o = new juce::DynamicObject;
         o->setProperty("id", static_cast<juce::int64>(c.id)); o->setProperty("name", juce::String(c.name)); o->setProperty("argb", static_cast<juce::int64>(c.argb));
         o->setProperty("destination", static_cast<int>(c.destination)); o->setProperty("mute", c.muted); o->setProperty("solo", c.solo); o->setProperty("gain", c.gain); o->setProperty("pan", c.pan); o->setProperty("outputPair", c.outputPair); o->setProperty("sampleMode", static_cast<int>(c.sampleMode)); o->setProperty("portamentoSeconds", c.portamentoSeconds); o->setProperty("cutItself", c.cutItself);
+        o->setProperty("transposeSemitones", c.transposeSemitones); o->setProperty("scaleMapping", static_cast<int>(c.scaleMapping)); o->setProperty("scaleRoot", c.scaleRoot);
         if (c.sample) { o->setProperty("samplePath", juce::String(c.sample->sourcePath)); o->setProperty("sample", encodeSample(*c.sample)); o->setProperty("sampleIsPreviewTone", c.sample->isPreviewTone); }
         o->setProperty("plugin", juce::String(c.pluginIdentifier));
         o->setProperty("pluginDescription", juce::String(c.pluginDescription));
@@ -953,6 +1048,9 @@ void PrismProcessor::setStateInformation(const void* data, int size) {
         Channel c; c.id = static_cast<Id>(static_cast<juce::int64>(value["id"])); c.name = value["name"].toString().toStdString(); c.argb = static_cast<std::uint32_t>(static_cast<juce::int64>(value["argb"]));
         c.destination = static_cast<Destination>(std::clamp(static_cast<int>(value["destination"]), 0, 2)); c.muted = value["mute"]; c.solo = value["solo"]; c.gain = value["gain"]; c.pan = value["pan"]; c.outputPair = value["outputPair"]; c.sampleMode = static_cast<SampleMode>(std::clamp(static_cast<int>(value["sampleMode"]), 0, 1)); c.portamentoSeconds = value.hasProperty("portamentoSeconds") ? std::clamp(static_cast<double>(value["portamentoSeconds"]), 0.001, 2.0) : 0.1;
         c.cutItself = value.hasProperty("cutItself") ? static_cast<bool>(value["cutItself"]) : false;
+        c.transposeSemitones = value.hasProperty("transposeSemitones") ? std::clamp(static_cast<int>(value["transposeSemitones"]), -24, 24) : 0;
+        c.scaleMapping = static_cast<ScaleMapping>(value.hasProperty("scaleMapping") ? std::clamp(static_cast<int>(value["scaleMapping"]), 0, 2) : 0);
+        c.scaleRoot = value.hasProperty("scaleRoot") ? std::clamp(static_cast<int>(value["scaleRoot"]), 0, 11) : 0;
         c.sample = decodeSample(value["sample"].toString(), value["samplePath"].toString(), static_cast<bool>(value["sampleIsPreviewTone"])); c.pluginIdentifier = value["plugin"].toString().toStdString();
         c.pluginDescription = value["pluginDescription"].toString().toStdString();
         juce::MemoryBlock state; state.fromBase64Encoding(value["pluginState"].toString()); const auto* begin = static_cast<const std::uint8_t*>(state.getData()); if (state.getSize()) c.pluginState.assign(begin, begin + state.getSize());
@@ -1003,10 +1101,12 @@ bool PrismProcessor::exportMidi(const juce::File& file, bool allChannels, int ch
         juce::MidiMessageSequence track; auto name = juce::MidiMessage::textMetaEvent(3, d.channels[static_cast<std::size_t>(row)].name); track.addEvent(name);
         for (int repeat = 0; repeat < repeats; ++repeat) for (const auto& note : seq->notes) {
             if (note.muted) continue;
+            const int pitch = channelPitch(d.channels[static_cast<std::size_t>(row)], note.pitch);
+            if (pitch < 0) continue;
             if (note.slide) { lossy = true; continue; }
             if (note.portamento || note.finePitch != 0 || note.pan != 0 || note.modX != 0.5f || note.modY != 0) lossy = true;
-            auto on = juce::MidiMessage::noteOn(std::clamp(note.color + 1, 1, 16), note.pitch, note.velocity); on.setTimeStamp((repeat * pattern->length + note.start) * ticksPerQuarter); track.addEvent(on);
-            auto off = juce::MidiMessage::noteOff(std::clamp(note.color + 1, 1, 16), note.pitch, note.releaseVelocity); off.setTimeStamp((repeat * pattern->length + note.start + note.length) * ticksPerQuarter); track.addEvent(off);
+            auto on = juce::MidiMessage::noteOn(std::clamp(note.color + 1, 1, 16), pitch, note.velocity); on.setTimeStamp((repeat * pattern->length + note.start) * ticksPerQuarter); track.addEvent(on);
+            auto off = juce::MidiMessage::noteOff(std::clamp(note.color + 1, 1, 16), pitch, note.releaseVelocity); off.setTimeStamp((repeat * pattern->length + note.start + note.length) * ticksPerQuarter); track.addEvent(off);
         }
         track.updateMatchedPairs(); result.addTrack(track);
     }
@@ -1016,7 +1116,7 @@ bool PrismProcessor::exportMidi(const juce::File& file, bool allChannels, int ch
     out->flush();
     out.reset();
     if (!temporary.overwriteTargetFileWithTemporary()) { setStatus("Cannot replace MIDI export file."); return false; }
-    setStatus(lossy ? "Exported MIDI: native slides/expression omitted; use audio stems to preserve sampler slides." : "Exported named MIDI tracks; instruments and presets are not included."); return true;
+    setStatus(lossy ? "Exported MIDI: native slides/expression omitted; use audio stems to preserve sampler slides." : "Exported sounding-pitch MIDI (channel transpose/mapping baked once); instruments and presets are not included. Destination pitch settings should be zero/off."); return true;
 }
 juce::File PrismProcessor::createMidiDragFile(int channel, bool allChannels) {
     if (channel < 0) channel = activeChannel.load();
@@ -1024,7 +1124,7 @@ juce::File PrismProcessor::createMidiDragFile(int channel, bool allChannels) {
     if (!pattern || channel < 0 || channel >= static_cast<int>(d.channels.size())) return {};
     bool hasNotes = false;
     for (std::size_t row = 0; row < d.channels.size(); ++row) if (allChannels || static_cast<int>(row) == channel)
-        if (const auto* seq = sequence(d, d.channels[row].id)) for (const auto& note : seq->notes) if (!note.slide && !note.muted) hasNotes = true;
+        if (const auto* seq = sequence(d, d.channels[row].id)) for (const auto& note : seq->notes) if (!note.slide && !note.muted && channelPitch(d.channels[row], note.pitch) >= 0) hasNotes = true;
     if (!hasNotes) { setStatus("No ordinary notes to drag. Native sampler slides require audio export."); return {}; }
     const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("PrismRoll-MIDI-Drag");
     if (!directory.createDirectory()) { setStatus("Cannot prepare MIDI drag cache."); return {}; }
@@ -1042,7 +1142,7 @@ juce::File PrismProcessor::createMidiDragFileForChannels(const std::vector<int>&
     for (int row : channels) if (row >= 0 && row < static_cast<int>(d.channels.size())
         && std::find(chosen.begin(), chosen.end(), row) == chosen.end()) {
         if (const auto* seq = sequence(d, d.channels[static_cast<std::size_t>(row)].id))
-            if (std::any_of(seq->notes.begin(), seq->notes.end(), [](const auto& n) { return !n.slide && !n.muted; })) chosen.push_back(row);
+            if (std::any_of(seq->notes.begin(), seq->notes.end(), [&d, row](const auto& n) { return !n.slide && !n.muted && channelPitch(d.channels[static_cast<std::size_t>(row)], n.pitch) >= 0; })) chosen.push_back(row);
     }
     if (chosen.empty()) { setStatus("No ordinary notes in the selected Rack channels."); return {}; }
     const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("PrismRoll-MIDI-Drag");

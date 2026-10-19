@@ -82,7 +82,7 @@ with open(path,'wb') as f: plistlib.dump(bundles,f)
 PY
 
 /usr/bin/pkgbuild --root "$PAYLOAD" --component-plist "$WORK/components.plist" \
-  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.6 \
+  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.7 \
   --install-location /Library/Audio/Plug-Ins/Components --ownership recommended \
   "$WORK/PrismRoll-AudioUnits.pkg"
 
@@ -140,12 +140,12 @@ for e in entries:
 with open(p,'wb') as f: plistlib.dump(entries,f)
 HELPERPLIST
 /usr/bin/pkgbuild --root "$HELPER_PAYLOAD" --component-plist "$WORK/helper-components.plist" \
-  --scripts "$HELPER_SCRIPTS" --identifier im.prismroll.logic-transfer.pkg --version 0.1.6 \
+  --scripts "$HELPER_SCRIPTS" --identifier im.prismroll.logic-transfer.pkg --version 0.1.7 \
   --install-location /Applications --ownership recommended "$WORK/PrismRoll-Logic-Transfer.pkg"
 
 cat > "$RESOURCES/welcome.html" <<'HTML'
 <!doctype html><html><head><meta charset="utf-8"><style>body{font:14px -apple-system,sans-serif;padding:10px;color:#222}h1{font-size:24px}</style></head><body>
-<h1>PrismRoll 0.1.6</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
+<h1>PrismRoll 0.1.7</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
 <p>This installer includes <b>PrismRoll</b> (instrument) and <b>PrismRoll MIDI FX</b>. Both support Apple Silicon and Intel Macs. A separate <b>PrismRoll Logic Transfer</b> calibration app is installed in Applications.</p>
 <p><b>Quit Logic Pro before continuing.</b> macOS will request an administrator password or Touch ID to install the Audio Units for all users.</p>
 <p>This is a development build, not a completed FL Studio recreation. The plugin binaries passed Apple's AU validator on the Mac build server.</p>
@@ -158,7 +158,7 @@ cat > "$RESOURCES/readme.html" <<'HTML'
 <p>This installer does not automatically quit Logic, delete plugin caches, change Gatekeeper, or disable any macOS security setting.</p>
 <h2>Quick Sampler companion</h2><p>Right-click a loaded sample channel and choose Send sample + MIDI to Logic helper. This first companion validates the copied sample/MIDI and can inspect Logic after you grant Accessibility permission. <b>Automatic Quick Sampler track creation is not yet enabled.</b> The helper only saves a local diagnostic when asked; it does not change Logic projects or install a background service.</p>
 <h2>Development signing</h2><p>The Audio Unit binaries are ad-hoc signed. This package is not Developer ID-signed or notarized. macOS may display a security prompt or block installation. Use only the normal macOS approval interface if you choose to allow it.</p>
-<h2>Testing</h2><p>Use a new Logic test project first. Select COUNT 4, arm PrismRoll REC, then press Logic Play. The Rack AU emits four audio-only clicks before pattern playback and capture begin at pattern bar one. Turn Logic's click off when using PrismRoll's click to avoid doubling; the audio-less MIDI FX version uses Logic's audible click. Leave Logic Record off for this workflow. This update also includes sample-file drops, four-bar zoom fit, semitone/octave shortcuts and swept velocity editing. Hosted editors stay inside PrismRoll. FL feature parity, central receivers and comprehensive host compatibility remain in development. MIDI FX transmits ordinary notes, not native sampler slides.</p>
+<h2>Testing</h2><p>Use a new Logic test project first. Select COUNT 4, arm PrismRoll REC, then press Logic Play. The Rack AU emits four audio-only clicks before pattern playback and capture begin at pattern bar one. Turn Logic's click off when using PrismRoll's click to avoid doubling; the audio-less MIDI FX version uses Logic's audible click. Leave Logic Record off for this workflow. This update adds per-channel transpose and optional white-key scale mapping, actual paint/slice/mute gestures, reused note lengths, expanded visible Rack steps and host-beat-phase count-in. Notes-only MIDI bakes sounding pitches once; automatic matching instrument/Quick Sampler track creation is still not implemented. Hosted editors stay inside PrismRoll. FL feature parity, central receivers and comprehensive host compatibility remain in development. MIDI FX transmits ordinary notes, not native sampler slides.</p>
 </body></html>
 HTML
 cat > "$RESOURCES/conclusion.html" <<'HTML'
@@ -173,7 +173,7 @@ HTML
 cat > "$WORK/Distribution.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>PrismRoll 0.1.6 — Audio Units</title>
+  <title>PrismRoll 0.1.7 — Audio Units</title>
   <welcome file="welcome.html" mime-type="text/html"/>
   <readme file="readme.html" mime-type="text/html"/>
   <conclusion file="conclusion.html" mime-type="text/html"/>
@@ -187,12 +187,12 @@ cat > "$WORK/Distribution.xml" <<'XML'
   <choice id="audio-units" visible="false" enabled="false" selected="true" title="PrismRoll Audio Units">
     <pkg-ref id="im.prismroll.audio-units.pkg"/>
   </choice>
-  <pkg-ref id="im.prismroll.logic-transfer.pkg" version="0.1.6" onConclusion="none">PrismRoll-Logic-Transfer.pkg</pkg-ref>
-  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.6" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
+  <pkg-ref id="im.prismroll.logic-transfer.pkg" version="0.1.7" onConclusion="none">PrismRoll-Logic-Transfer.pkg</pkg-ref>
+  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.7" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
 </installer-gui-script>
 XML
 
-FINAL="$OUTPUT/PrismRoll-v0.1.6-macOS-Installer.pkg"
+FINAL="$OUTPUT/PrismRoll-v0.1.7-macOS-Installer.pkg"
 /usr/bin/productbuild --distribution "$WORK/Distribution.xml" --resources "$RESOURCES" \
   --package-path "$WORK" "$FINAL"
 /usr/sbin/installer -showChoicesXML -pkg "$FINAL" -target / > "$OUTPUT/installer-choices.xml"
