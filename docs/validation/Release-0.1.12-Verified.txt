@@ -1,0 +1,12 @@
+PASS: installer SHA-256 2ddad15df7d9c64bd4fa8dc7013ad9d410749dd51b63ac0769c65790ea42d672
+PASS: actual PKG distribution and both install components are 0.1.12; unsigned installer
+PASS: PrismRoll universal arm64 + x86_64
+PASS: PrismRoll MIDI FX universal arm64 + x86_64
+PASS: Logic Transfer companion universal arm64 + x86_64
+PASS: pkg-install.txt
+PASS: PrismRoll-auval.txt
+PASS: PrismRoll-MIDI-FX-auval.txt
+PASS: build-helper-validation.txt
+PASS: au-cpp-swift-fixture.txt
+PASS: 36 native macOS tests; octave requirement=True
+ACCEPTED: /home/ubuntu/prismroll-macos-ci/39259075204/artifact/dist/PrismRoll-v0.1.12-macOS-Installer.pkg

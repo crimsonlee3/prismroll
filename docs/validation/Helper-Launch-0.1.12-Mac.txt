@@ -1,0 +1,135 @@
+Compiling Logic Transfer helper for arm64
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ExperimentalAUInstrumentReceiver.swift:256:23: warning: value 'renamed' was defined but never used; consider replacing with boolean test
+254 |             try runtime.rename(header: only, to: tokenName)
+255 |             let renamed = try runtime.trackHeaders().first(where: { $0 == only && $0.currentName == tokenName })
+256 |             guard let renamed else { throw ExperimentalStageError("The fresh token-tagged track did not read back after rename.") }
+    |                       `- warning: value 'renamed' was defined but never used; consider replacing with boolean test
+257 |             tokenTrackName = tokenName
+258 |             stages.append(.freshTokenTrackVerifiedAndNamed)
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:23:71: warning: result of call to 'run' is unused
+ 21 |         let wrong = fixtureLogicProfile(version: "unapproved-test-version")
+ 22 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { wrong })
+ 23 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 24 |         try require(driver.mutations.isEmpty, "wrong Logic version attempted an AX mutation")
+ 25 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:31:71: warning: result of call to 'run' is unused
+ 29 |         let profile = fixtureProfile()
+ 30 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 31 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 32 |         try require(driver.mutations.isEmpty, "missing Accessibility permission attempted an AX mutation")
+ 33 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:40:71: warning: result of call to 'run' is unused
+ 38 |         let policy = AXReceiverProfileApprovalPolicy(profiles: [profile], approvedFixtureSHA256: [])
+ 39 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: policy, logicProfileProvider: { fixtureLogicProfile() })
+ 40 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 41 |         try require(driver.mutations.isEmpty, "unapproved fixture attempted an AX mutation")
+ 42 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:48:71: warning: result of call to 'run' is unused
+ 46 |         let profile = fixtureProfile()
+ 47 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 48 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 49 |         try require(driver.mutations.isEmpty, "ambiguous selector attempted an AX mutation")
+ 50 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:56:71: warning: result of call to 'run' is unused
+ 54 |         let profile = fixtureProfile()
+ 55 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 56 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 57 |         try require(!driver.mutations.contains("sample.open") && !driver.mutations.contains("sample.path"),
+ 58 |                     "a wrong newly created token reached the sample-writing stage")
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:66:71: warning: result of call to 'run' is unused
+ 64 |         let profile = fixtureProfile()
+ 65 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 66 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 67 |         try require(!driver.mutations.contains("track.rename"), "receiver tried to rename an existing selected track")
+ 68 |         try require(!driver.mutations.contains("sample.open"), "old selected track reached a later mutation")
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:75:71: warning: result of call to 'run' is unused
+ 73 |         let profile = fixtureProfile()
+ 74 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 75 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 76 |         try require(driver.tracksForAssertions.count == 2, "read-back failure did not leave exactly the newly created track for inspection")
+ 77 |         try require(driver.tracksForAssertions.contains(where: { $0.displayName.range(of: transfer.payload.token, options: [.caseInsensitive, .literal]) != nil }),
+Compiling Logic Transfer helper for x86_64
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ExperimentalAUInstrumentReceiver.swift:256:23: warning: value 'renamed' was defined but never used; consider replacing with boolean test
+254 |             try runtime.rename(header: only, to: tokenName)
+255 |             let renamed = try runtime.trackHeaders().first(where: { $0 == only && $0.currentName == tokenName })
+256 |             guard let renamed else { throw ExperimentalStageError("The fresh token-tagged track did not read back after rename.") }
+    |                       `- warning: value 'renamed' was defined but never used; consider replacing with boolean test
+257 |             tokenTrackName = tokenName
+258 |             stages.append(.freshTokenTrackVerifiedAndNamed)
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:23:71: warning: result of call to 'run' is unused
+ 21 |         let wrong = fixtureLogicProfile(version: "unapproved-test-version")
+ 22 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { wrong })
+ 23 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 24 |         try require(driver.mutations.isEmpty, "wrong Logic version attempted an AX mutation")
+ 25 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:31:71: warning: result of call to 'run' is unused
+ 29 |         let profile = fixtureProfile()
+ 30 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 31 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 32 |         try require(driver.mutations.isEmpty, "missing Accessibility permission attempted an AX mutation")
+ 33 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:40:71: warning: result of call to 'run' is unused
+ 38 |         let policy = AXReceiverProfileApprovalPolicy(profiles: [profile], approvedFixtureSHA256: [])
+ 39 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: policy, logicProfileProvider: { fixtureLogicProfile() })
+ 40 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 41 |         try require(driver.mutations.isEmpty, "unapproved fixture attempted an AX mutation")
+ 42 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:48:71: warning: result of call to 'run' is unused
+ 46 |         let profile = fixtureProfile()
+ 47 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 48 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 49 |         try require(driver.mutations.isEmpty, "ambiguous selector attempted an AX mutation")
+ 50 |     }
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:56:71: warning: result of call to 'run' is unused
+ 54 |         let profile = fixtureProfile()
+ 55 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 56 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 57 |         try require(!driver.mutations.contains("sample.open") && !driver.mutations.contains("sample.path"),
+ 58 |                     "a wrong newly created token reached the sample-writing stage")
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:66:71: warning: result of call to 'run' is unused
+ 64 |         let profile = fixtureProfile()
+ 65 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 66 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 67 |         try require(!driver.mutations.contains("track.rename"), "receiver tried to rename an existing selected track")
+ 68 |         try require(!driver.mutations.contains("sample.open"), "old selected track reached a later mutation")
+
+/Users/runner/work/prismroll/prismroll/MacHelper/Sources/ReceiverProfileSelfTests.swift:75:71: warning: result of call to 'run' is unused
+ 73 |         let profile = fixtureProfile()
+ 74 |         let adapter = ProfiledLogicAdapter(driver: driver, approvals: approval(for: profile), logicProfileProvider: { fixtureLogicProfile() })
+ 75 |         try expectFailure { try TransferTransaction(adapter: adapter).run(transfer) }
+    |                                                                       `- warning: result of call to 'run' is unused
+ 76 |         try require(driver.tracksForAssertions.count == 2, "read-back failure did not leave exactly the newly created track for inspection")
+ 77 |         try require(driver.tracksForAssertions.contains(where: { $0.displayName.range(of: transfer.payload.token, options: [.caseInsensitive, .literal]) != nil }),
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app/Contents/Info.plist: OK
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app: replacing existing signature
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app: valid on disk
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app: satisfies its Designated Requirement
+SELF-TEST PASS: secure bundle validation, PCM WAV, SMF parser, token transaction protocol
+DRAG PAYLOAD SELF-TEST PASS: static durable path and mode payload validation
+{"blockers":["exporter marked exactTransferSupported=false","gainPanControlCalibration"],"calibrationRequired":true,"exactTransferEligible":false,"noteCount":2,"ok":true,"patternLengthBeats":16,"sample":"sample.wav","source":"Quick Sampler • Immutable PCM"}
+Built shared transfer companion: /Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app
+PASS: Launch Services delivered accepted cold/warm secure manifests and a recorded rejected manifest to test-created helper PID 1961.
