@@ -30,9 +30,9 @@ enum AUAssetLocation013SelfTests {
         try require(!oldPresetParent.hasPrefix(oldRoot + "/") && !oldMIDIParent.hasPrefix(oldRoot + "/"),
                     "regression fixture did not reproduce old parent-prefix rejection")
 
-        let siblingPrefixRoot = temporaryRoot.appendingPathComponent("bundle-other", isDirectory: true)
+        let siblingPrefixRoot = temporaryRoot.appendingPathComponent(directRoot.lastPathComponent + "-other", isDirectory: true)
         let siblingPrefixAssets = try makePlainAssets(in: siblingPrefixRoot)
-        try requireRejected(siblingPrefixAssets, directory: directRoot, "sibling prefix bundle-other")
+        try requireRejected(siblingPrefixAssets, directory: directRoot, "lookalike sibling with selected-root prefix")
 
         let outsideRoot = temporaryRoot.appendingPathComponent("outside", isDirectory: true)
         let outsideAssets = try makePlainAssets(in: outsideRoot)
