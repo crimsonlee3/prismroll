@@ -36,7 +36,7 @@ bool PrismProcessor::sendSampleToLogicHelper(int channel) {
 #if JUCE_MAC
     const juce::File app("/Applications/PrismRoll Logic Transfer.app");
     if (!app.isDirectory()) {
-        setStatus("Install the matching 0.1.8 development PKG to add the PrismRoll Logic Transfer companion in Applications.");
+        setStatus("Install the matching 0.1.9 development PKG to add the PrismRoll Logic Transfer companion in Applications.");
         return false;
     }
     auto manifest = prepareQuickSamplerTransferV2(channel);

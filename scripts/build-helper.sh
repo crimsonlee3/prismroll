@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the user-invoked macOS companion. No services or automatic Logic control.
+# Build the user-invoked macOS companion. No services; automatic control runs only after an explicit experimental UI action.
 set -euo pipefail
 [[ "$(uname -s)" == Darwin ]] || { echo 'Build this app on macOS.' >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -17,7 +17,7 @@ for arch in arm64 x86_64; do
   /usr/bin/xcrun swiftc -O -swift-version 5 -module-name PrismRollLogicTransfer \
     -sdk "$SDK" -target "$arch-apple-macosx11.0" \
     "${SOURCES[@]}" -o "$WORK/helper-$arch" \
-    -framework AppKit -framework ApplicationServices -framework AVFoundation -framework CryptoKit
+    -framework AppKit -framework ApplicationServices -framework AVFoundation -framework CryptoKit -framework Vision
  done
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 /usr/bin/lipo -create "$WORK/helper-arm64" "$WORK/helper-x86_64" -output "$APP/Contents/MacOS/PrismRollLogicTransfer"
@@ -28,7 +28,8 @@ chmod 755 "$APP/Contents/MacOS/PrismRollLogicTransfer"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP"
 /usr/bin/lipo "$APP/Contents/MacOS/PrismRollLogicTransfer" -verify_arch arm64 x86_64
 "$APP/Contents/MacOS/PrismRollLogicTransfer" --self-test
+"$APP/Contents/MacOS/PrismRollLogicTransfer" --drag-payload-self-test
 if [[ -n "${PRISM_QUICK_SAMPLER_FIXTURE:-}" ]]; then
   "$APP/Contents/MacOS/PrismRollLogicTransfer" --validate "$PRISM_QUICK_SAMPLER_FIXTURE"
 fi
-printf 'Built calibration companion: %s\n' "$APP"
+printf 'Built shared transfer companion: %s\n' "$APP"

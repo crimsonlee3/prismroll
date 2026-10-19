@@ -178,6 +178,7 @@ private:
     void showRackChannelMenu (int, juce::Component&);
     void showRenameChannelDialog (int);
     void showChannelPitchDialog (int);
+    void showSampleRootDialog (int);
     void showPortamentoTimeDialog (int);
     void showInstrumentMenu (int, juce::Component&);
     void showLoopMenu (juce::Component&);

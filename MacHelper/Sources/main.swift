@@ -13,6 +13,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var loadedTransfer: ValidatedTransfer?
     private var loadedPlanV2: ValidatedTransferPlanV2?
     private var createTrackButton: NSButton!
+    private var dragView: TransferDragView!
+    private var sharedDragPayload: TransferDragPayload?
+    private var experimentalButton: NSButton!
+    private var experimentalAcknowledgement: NSButton!
+    private var experimentalRunning = false
+    private let experimentalReceiver = ExperimentalQuickSamplerReceiver()
     private var diagnostic: LogicDiagnostic?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -35,11 +41,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func buildWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 600),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 840),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "PrismRoll Logic Transfer"
-        window.minSize = NSSize(width: 620, height: 500)
+        window.minSize = NSSize(width: 660, height: 650)
         window.center()
         window.appearance = NSAppearance(named: .darkAqua)
 
@@ -50,13 +56,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         container.translatesAutoresizingMaskIntoConstraints = false
         container.edgeInsets = NSEdgeInsets(top: 22, left: 24, bottom: 22, right: 24)
         let rootView = NSView()
-        window.contentView = rootView
+        rootView.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = rootView
+        window.contentView = scroll
+        rootView.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
         rootView.addSubview(container)
 
         let heading = NSTextField(labelWithString: "PrismRoll Logic Transfer")
         heading.font = NSFont.systemFont(ofSize: 24, weight: .semibold)
         container.addArrangedSubview(heading)
-        let subheading = NSTextField(wrappingLabelWithString: "A local, on-demand helper. This first milestone validates transfer bundles and captures a read-only Logic Accessibility fixture; it does not automate Logic.")
+        let subheading = NSTextField(wrappingLabelWithString: "One validated sample + MIDI package, two routes: guided file drags and an explicit experimental automatic receiver. Automatic transfer is unverified in real Logic and must be tried only in an Untitled blank test project.")
         subheading.textColor = .secondaryLabelColor
         subheading.maximumNumberOfLines = 3
         container.addArrangedSubview(subheading)
@@ -82,19 +94,39 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         createTrackButton.isEnabled = false
         createTrackButton.toolTip = "Requires a compiled, digest-approved profile for this exact Logic/macOS/language build."
         container.addArrangedSubview(createTrackButton)
+        experimentalAcknowledgement = NSButton(checkboxWithTitle: "Enable experimental automatic transfer — Untitled blank test project only", target: self, action: #selector(experimentalPermissionChanged(_:)))
+        experimentalAcknowledgement.state = .off
+        container.addArrangedSubview(experimentalAcknowledgement)
+        experimentalButton = button(title: "Experimental: create Quick Sampler + MIDI automatically", action: #selector(runExperimentalTransfer(_:)))
+        experimentalButton.isEnabled = false
+        experimentalButton.toolTip = "Executes native Logic UI operations and both file drags; stops at any missing or unverified stage. No automatic save, deletion or project closure."
+        container.addArrangedSubview(experimentalButton)
 
-        let warningsTitle = NSTextField(labelWithString: "Read-only warnings")
+
+        let dragGuideTitle = NSTextField(labelWithString: "Guided fallback — same sample and MIDI")
+        dragGuideTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        container.addArrangedSubview(dragGuideTitle)
+        let dragGuide = NSTextField(wrappingLabelWithString: "Apple-supported manual path: drag the sample onto the HEADER of a blank Logic track (left of the timeline), then choose Quick Sampler → Original. Drag the MIDI onto that same created track. This is a two-stage user test, not a one-gesture track-matching transfer.")
+        dragGuide.maximumNumberOfLines = 4
+        dragGuide.textColor = .secondaryLabelColor
+        container.addArrangedSubview(dragGuide)
+
+        dragView = TransferDragView()
+        dragView.onStatus = { [weak self] message in self?.statusView.string = message }
+        container.addArrangedSubview(dragView)
+
+        let warningsTitle = NSTextField(labelWithString: "Permissions and transfer safety")
         warningsTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         container.addArrangedSubview(warningsTitle)
         warningView = textView(height: 74)
-        warningView.string = "Transfer files remain local. No upload, network listener, launch agent, browser control, AppleScript, CGEvent injection, or automatic save/delete is used."
+        warningView.string = "Guided drags need no Accessibility permission. Inspect Logic remains read-only. The opt-in automatic action uses Accessibility, bounded native mouse/file-drag events and local window-only visual checks; it requires Screen Recording for those checks. No automatic project save, deletion, closure or network upload."
         container.addArrangedSubview(warningView)
 
-        let statusTitle = NSTextField(labelWithString: "Status / preflight")
+        let statusTitle = NSTextField(labelWithString: "Shared transfer status")
         statusTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         container.addArrangedSubview(statusTitle)
-        statusView = textView(height: 170)
-        statusView.string = "Use “Check transfer” to validate hashes, WAV PCM metadata, and the bounded one-track MIDI file. Use “Inspect Logic” only after granting this helper macOS Accessibility permission."
+        statusView = textView(height: 145)
+        statusView.string = "Load a bundle to prepare the shared files. Guided tiles use actual user drags. The opt-in experimental action attempts both drags and matching-track setup automatically in a blank test project. Inspect Logic remains read-only."
         container.addArrangedSubview(statusView)
 
         diagnosticAcknowledgement = NSButton(checkboxWithTitle: "I understand a diagnostic can contain visible Logic track or project names.", target: self, action: #selector(diagnosticAcknowledgementChanged(_:)))
@@ -111,6 +143,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             container.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
             subheading.widthAnchor.constraint(equalTo: container.widthAnchor),
             previewLabel.widthAnchor.constraint(equalTo: container.widthAnchor),
+            dragGuide.widthAnchor.constraint(equalTo: container.widthAnchor),
+            dragView.widthAnchor.constraint(equalTo: container.widthAnchor),
             warningView.widthAnchor.constraint(equalTo: container.widthAnchor),
             statusView.widthAnchor.constraint(equalTo: container.widthAnchor)
         ])
@@ -149,30 +183,96 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func loadBundle(_ url: URL) {
+        if experimentalRunning { statusView.string = "Wait for the active automatic transfer before replacing the payload."; return }
+        sharedDragPayload = nil
         loadedPlanV2 = nil
         loadedTransfer = nil
         createTrackButton.isEnabled = false
+        dragView.clear(reason: "Load and strictly validate a local transfer bundle to enable native file drags.")
         do {
             if let header = try? QuickSamplerTransferPlanV2.quickReadHeader(at: url), header.schemaVersion == 2 {
                 let plan = try QuickSamplerPlanValidatorV2().load(directoryOrManifest: url)
                 loadedPlanV2 = plan
-                previewLabel.stringValue = "Source: \(plan.plan.channel.name) • schema 2\nCopied PCM + \(plan.midiSummary.noteCount) sounding-pitch MIDI notes. Source pitch is baked once."
+                let dragStage = prepareDragTiles(for: plan)
+                refreshExperimentalButton()
+                previewLabel.stringValue = "Source: \(plan.plan.channel.name) • schema 2\nCopied PCM + \(plan.midiSummary.noteCount) sounding-pitch MIDI notes • root \(plan.plan.sample.rootKey) • \(displayMode(plan.plan.sample.playbackMode)). Source pitch is baked once."
                 let gate = plan.preflight(afterApproving: nil)
-                warningView.string = (plan.plan.warnings + gate.blockers).joined(separator: "\n")
-                statusView.string = "Validated sample + MIDI plan locally. Check transfer tests admission; no Logic track has been changed."
+                warningView.string = dragSafetyWarning(warnings: plan.plan.warnings + gate.blockers,
+                                                       unsupportedFeatures: plan.unsupportedFeatures)
+                statusView.string = "Validated V2 sample + MIDI plan locally; no Logic track has been changed. \(dragStage)\n\(manualDragStage(rootKey: plan.plan.sample.rootKey, mode: plan.plan.sample.playbackMode))"
                 return
             }
             let transfer = try BundleValidator().load(directoryOrManifest: url)
             loadedTransfer = transfer
             let p = transfer.payload
-            previewLabel.stringValue = "Source: \(p.channel.name) (\(p.channel.id))\nSample: \(transfer.sampleURL.lastPathComponent), \(String(format: "%.3f", transfer.sampleDuration)) sec PCM WAV • root \(p.sample.rootKey) • \(p.sample.playbackMode.rawValue)\nMIDI: \(transfer.midiSummary.noteCount) notes • \(p.pattern.lengthBeats) beats • at playhead"
-            warningView.string = p.warnings.isEmpty ? "No exporter warnings. Exact transfer is still calibration-gated; “Create Quick Sampler track” remains disabled." : p.warnings.joined(separator: "\n")
-            statusView.string = "Bundle validated locally. Click “Check transfer” for the planned, non-mutating Logic preflight report."
+            let dragStage = prepareDragTiles(for: transfer)
+            refreshExperimentalButton()
+            previewLabel.stringValue = "Source: \(p.channel.name) (\(p.channel.id)) • schema 1\nSample: \(transfer.sampleURL.lastPathComponent), \(String(format: "%.3f", transfer.sampleDuration)) sec PCM WAV • root \(p.sample.rootKey) • \(displayMode(p.sample.playbackMode))\nMIDI: \(transfer.midiSummary.noteCount) notes • \(p.pattern.lengthBeats) beats • at playhead"
+            warningView.string = dragSafetyWarning(warnings: p.warnings + p.mappingRequirements,
+                                                   unsupportedFeatures: p.unsupportedFeatures)
+            statusView.string = "Bundle validated locally. \(dragStage)\n\(manualDragStage(rootKey: p.sample.rootKey, mode: p.sample.playbackMode))\nClick “Check transfer” for the planned, non-mutating Logic receiver preflight."
         } catch {
             loadedTransfer = nil
+            loadedPlanV2 = nil
+            sharedDragPayload = nil
+            refreshExperimentalButton()
+            dragView.clear(reason: "Disabled because the selected bundle was rejected.")
             previewLabel.stringValue = "No valid transfer loaded."
             statusView.string = "Bundle rejected: \(error.localizedDescription)"
         }
+    }
+
+    private func prepareDragTiles(for transfer: ValidatedTransfer) -> String {
+        do {
+            let dragPayload = try TransferDragPayload.materialize(from: transfer)
+            sharedDragPayload = dragPayload
+            dragView.configure(with: dragPayload)
+            return dragPayload.isDragEnabled
+                ? "Persistent Application Support copies are ready for the two native user drags."
+                : "Persistent copies were revalidated, but both drag tiles are disabled: \(dragPayload.dragDisabledReason)."
+        } catch {
+            dragView.clear(reason: "Persistent drag copy could not be prepared.")
+            return "Native drag tiles remain disabled because the persistent Application Support copy could not be revalidated: \(error.localizedDescription)"
+        }
+    }
+
+    private func prepareDragTiles(for plan: ValidatedTransferPlanV2) -> String {
+        do {
+            let dragPayload = try TransferDragPayload.materialize(from: plan)
+            sharedDragPayload = dragPayload
+            dragView.configure(with: dragPayload)
+            return dragPayload.isDragEnabled
+                ? "Persistent Application Support copies are ready for the two native user drags."
+                : "Persistent copies were revalidated, but both drag tiles are disabled: \(dragPayload.dragDisabledReason)."
+        } catch {
+            dragView.clear(reason: "Persistent drag copy could not be prepared.")
+            return "Native drag tiles remain disabled because the persistent Application Support copy could not be revalidated: \(error.localizedDescription)"
+        }
+    }
+
+    private func displayMode(_ mode: QuickSamplerMode) -> String {
+        switch mode {
+        case .oneShot: return "One Shot"
+        case .gated: return "Gated"
+        }
+    }
+
+    private func dragSafetyWarning(warnings: [String], unsupportedFeatures: [String]) -> String {
+        var lines: [String] = []
+        if unsupportedFeatures.isEmpty {
+            lines.append("No unsupported exporter features: the basic manual file-drag baseline is available after the persistent copy passes validation. This does not approve or enable the profile-gated Create action.")
+        } else {
+            lines.append("Native file-drag baseline is disabled; unsupported source features are not silently approximated: \(unsupportedFeatures.joined(separator: ", ")).")
+        }
+        if !warnings.isEmpty {
+            lines.append(contentsOf: warnings.map { "Exporter/preflight note: \($0)" })
+        }
+        lines.append("Guided file drags are user-operated and need no Accessibility permission. Inspect Logic remains read-only. The separate opt-in automatic action uses AX controls, native file drags and local visual readback; missing controls stop the transfer.")
+        return lines.joined(separator: "\n")
+    }
+
+    private func manualDragStage(rootKey: Int, mode: QuickSamplerMode) -> String {
+        return "Manual stage 1: drop the sample on a blank track HEADER left of the Logic timeline, then choose Quick Sampler → Original if Logic presents a different default. Manual stage 2: drop MIDI on that same created track. Manually choose/verify root key \(rootKey) and \(displayMode(mode)); this helper does not mutate root or mode controls."
     }
 
     @objc private func checkTransfer(_ sender: Any?) {
@@ -215,10 +315,37 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func refreshExperimentalButton() {
+        experimentalButton.isEnabled = !experimentalRunning && loadedPlanV2 != nil
+            && sharedDragPayload?.isDragEnabled == true && experimentalAcknowledgement.state == .on
+    }
+    @objc private func experimentalPermissionChanged(_ sender: Any?) { refreshExperimentalButton() }
+    @objc private func runExperimentalTransfer(_ sender: Any?) {
+        guard !experimentalRunning, experimentalAcknowledgement.state == .on,
+              let plan = loadedPlanV2, let payload = sharedDragPayload, payload.isDragEnabled else { return }
+        experimentalRunning = true; refreshExperimentalButton()
+        dragView.clear(reason: "The same payload is being used by the automatic receiver. Guided drags return when it finishes.")
+        statusView.string = "Running experimental automatic transfer in an Untitled blank Logic project. Leave the mouse and keyboard idle; missing controls stop the process. Partial new tracks are left for inspection, never deleted automatically."
+        experimentalReceiver.run(plan: plan, payload: payload, presenting: window) { [weak self] result in
+            guard let self else { return }
+            self.experimentalRunning = false
+            self.dragView.configure(with: payload)
+            self.refreshExperimentalButton()
+            switch result {
+            case .success(let outcome):
+                self.statusView.string = "Automatic receiver state: \(outcome.state.rawValue)\nStages: \(outcome.completedStages.joined(separator: " → "))\n\(outcome.diagnostics.joined(separator: "\n"))\nA drag acceptance is not proof of MIDI contents, pitch or audio. Check the actual new track before calling this a successful transfer."
+            case .failure(let error):
+                if let failure = error as? ExperimentalTransferFailure {
+                    self.statusView.string = "Stopped: \(failure.message)\nState: \(failure.result.state.rawValue)\nStages: \(failure.result.completedStages.joined(separator: " → "))\n\(failure.result.diagnostics.joined(separator: "\n"))\nAny partial new track was left for inspection; no existing track was substituted or deleted. Guided dragging remains available for this same payload."
+                } else { self.statusView.string = "Automatic transfer stopped: \(error.localizedDescription)" }
+            }
+        }
+    }
+
     @objc private func requestAccessibility(_ sender: Any?) {
         let trusted = LogicInspector.accessibilityIsTrusted(requestPrompt: true)
         statusView.string = trusted
-            ? "Accessibility is enabled for this helper. It is used only when you press Inspect Logic."
+            ? "Accessibility is enabled for this helper. Inspect Logic uses it read-only; the explicit experimental automatic action uses it to control the new test track."
             : "macOS will show (or has shown) the Accessibility settings prompt. This helper’s local macOS Accessibility permission is distinct from any Manus remote-session permission. A signed app update or ad-hoc development build can require approval again. Return here and press Inspect Logic after enabling PrismRoll Logic Transfer."
     }
 
@@ -261,7 +388,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private func runHeadlessArguments() -> Bool {
     let arguments = Array(CommandLine.arguments.dropFirst())
+    if arguments == ["--drag-payload-self-test"] {
+        do {
+            try TransferDragPayload.runStaticPayloadSelfTest()
+            try ExperimentalQuickSamplerReceiver.runStaticSelfTests()
+            print("DRAG PAYLOAD SELF-TEST PASS: static durable path and mode payload validation")
+            Darwin.exit(0)
+        } catch {
+            fputs("DRAG PAYLOAD SELF-TEST FAIL: \(error.localizedDescription)\n", stderr)
+            Darwin.exit(1)
+        }
+    }
     if arguments == ["--self-test"] {
+        do {
+            try TransferDragPayload.runStaticPayloadSelfTest()
+            try QuickSamplerVisualControls.runStaticSelfTests()
+        } catch {
+            fputs("DRAG PAYLOAD SELF-TEST FAIL: \(error.localizedDescription)\n", stderr)
+            Darwin.exit(1)
+        }
         Darwin.exit(SelfTestRunner.run())
     }
     if arguments.count == 2 && arguments[0] == "--validate-plan-v2" {

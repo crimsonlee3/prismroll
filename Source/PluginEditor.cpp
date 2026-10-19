@@ -3091,9 +3091,15 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
     menu.addItem (1, "Select " + externalUtf8 (document.channels[(size_t) channel].name));
     menu.addItem (6, "Rename...");
     menu.addItem (13, "Pitch settings...  (" + juce::String (document.channels[(size_t) channel].transposeSemitones) + " st)");
+    menu.addItem (14, "Duplicate channel", document.channels.size() < static_cast<size_t>(maxChannels) && !processor.isRecording());
     menu.addItem (11, "Delete channel");
     menu.addSeparator();
     menu.addItem (2, "Load Sample...");
+    if (document.channels[(size_t) channel].destination == Destination::sample && document.channels[(size_t) channel].sample) {
+        const int root = document.channels[(size_t) channel].sample->rootKey;
+        menu.addItem (15, "Sample root...  " + juce::MidiMessage::getMidiNoteName(root, true, true, 5) + " / MIDI " + juce::String(root));
+        menu.addItem (16, "Detect sample root again", !processor.isRecording() && !document.channels[(size_t) channel].sample->isPreviewTone);
+    }
     menu.addItem (3, "Load Instrument...", canHostInstrument);
     menu.addItem (4, "Show plugin window", canHostInstrument);
     menu.addItem (7, "Sampler portamento time...", canHostInstrument && document.channels[(size_t) channel].destination == Destination::sample);
@@ -3126,6 +3132,15 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
             if (result == 1) self->setActiveChannel (channel);
             else if (result == 6) self->showRenameChannelDialog (channel);
             else if (result == 13) self->showChannelPitchDialog (channel);
+            else if (result == 14) {
+                self->releasePreviewKeys();
+                self->processor.duplicateChannel(channel);
+                self->document = self->processor.getDocument(); self->lastRevision = self->document.revision;
+                self->selected.clear(); self->rack->repaint(); self->roll->repaint(); self->repaint();
+                self->setStatus(self->processor.getStatus());
+            }
+            else if (result == 15) self->showSampleRootDialog(channel);
+            else if (result == 16) { self->processor.detectSampleRoot(channel); self->setStatus(self->processor.getStatus()); }
             else if (result == 11) {
                 self->releasePreviewKeys();
                 if (self->processor.removeChannel(channel)) {
@@ -3175,6 +3190,39 @@ void PrismEditor::showRenameChannelDialog (int channel)
                     doc.channels[(size_t) channel].name = name.toStdString();
             });
             self->setStatus ("Renamed channel " + juce::String (channel + 1) + " to " + name);
+        }
+    });
+}
+
+void PrismEditor::showSampleRootDialog (int channel)
+{
+    if (!juce::isPositiveAndBelow(channel, (int)document.channels.size())) return;
+    const auto& row = document.channels[(size_t)channel];
+    if (row.destination != Destination::sample || !row.sample) return;
+    const Id channelId = row.id;
+    auto values = std::make_shared<DialogValues>();
+    values->colour = row.sample->rootKey + 1;
+    auto alert = std::make_unique<CapturingAlert>("Sample Root Note", values);
+    juce::StringArray notes;
+    for (int midi = 0; midi < 128; ++midi)
+        notes.add(juce::MidiMessage::getMidiNoteName(midi, true, true, 5) + " (FL) / "
+                  + juce::MidiMessage::getMidiNoteName(midi, true, true, 3) + " (Logic) / MIDI " + juce::String(midi));
+    alert->addComboBox("colour", notes, "Key that plays this sample at its original speed");
+    alert->getComboBoxComponent("colour")->setSelectedId(values->colour, juce::dontSendNotification);
+    alert->addTextBlock("Root mapping changes keyboard playback, not the WAV or piano-roll notes. Automatic detection can be overridden here.");
+    alert->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PrismEditor> safeThis(this);
+    showEmbeddedDialog(std::move(alert), [safeThis, values, channel, channelId](int result) {
+        if (auto* self = safeThis.getComponent(); self && result == 1) {
+            const auto d = self->processor.getDocument();
+            if (!juce::isPositiveAndBelow(channel, (int)d.channels.size()) || d.channels[(size_t)channel].id != channelId) {
+                self->setStatus("Channel changed while the root dialog was open."); return;
+            }
+            self->releasePreviewKeys();
+            self->processor.setSampleRoot(channel, values->colour - 1);
+            self->document = self->processor.getDocument(); self->lastRevision = self->document.revision;
+            self->rack->repaint(); self->roll->repaint(); self->setStatus(self->processor.getStatus());
         }
     });
 }

@@ -95,6 +95,8 @@ public:
     void audition(int pitch, bool on, float velocity = 0.8f, int channel = -1, bool recordable = false);
     void panic();
     bool loadSample(int channel, const juce::File&);
+    bool setSampleRoot(int channel, int midiNote);
+    bool detectSampleRoot(int channel);
     bool loadPlugin(int channel, const juce::File&);
     std::vector<juce::PluginDescription> getInstalledAUInstruments() const;
     bool loadPluginDescription(int channel, const juce::PluginDescription&);
@@ -115,6 +117,7 @@ public:
     bool renderStems(const juce::File& directory, int repeats = 1);
     void addChannel();
     bool removeChannel(int channel);
+    bool duplicateChannel(int channel);
     void loadDemo();
     juce::ApplicationProperties& preferences() noexcept { return settings; }
 private:

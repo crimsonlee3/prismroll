@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "sample/SampleRootDetector.h"
 #include "PluginEditor.h"
 #include "transfer/ChannelTransfer.h"
 #include <juce_cryptography/juce_cryptography.h>
@@ -827,9 +828,29 @@ bool PrismProcessor::loadSample(int channel, const juce::File& file) {
     if (!reader->read(&buffer, 0, frames, 0, true, true)) { setStatus("Sample read failed."); return false; }
     auto sample = std::make_shared<SampleData>(); sample->sampleRate = reader->sampleRate; sample->rootKey = 60; sample->sourcePath = file.getFullPathName().toStdString();
     sample->left.assign(buffer.getReadPointer(0), buffer.getReadPointer(0) + frames); sample->right.assign(buffer.getReadPointer(1), buffer.getReadPointer(1) + frames);
+    juce::String rootDetail = "No reliable tonal root detected; conventional MIDI 60 mapping retained.";
+    const auto embeddedRoot = reader->metadataValues.getValue("MidiUnityNote", {}).trim();
+    const bool hasEmbeddedRoot = embeddedRoot.isNotEmpty() && embeddedRoot.containsOnly("0123456789")
+        && embeddedRoot.length() <= 3 && embeddedRoot.getIntValue() <= 127;
+    if (hasEmbeddedRoot) {
+        sample->rootKey = embeddedRoot.getIntValue();
+        rootDetail = "Embedded sample root preserved.";
+    } else {
+        // This runs during file loading on the message thread, never in render.
+        // Analysis is bounded and uses a private copy; source PCM stays unchanged.
+        const auto detected = prism::sample::analyzeRoot(sample->left, sample->right, sample->sampleRate);
+        if (detected.hasSuggestedRoot()) {
+            sample->rootKey = detected.midiNote;
+            rootDetail = "Detected stable-body root (" + juce::String(detected.frequencyHz, 1) + " Hz).";
+        }
+    }
+
     pluginLoadGenerations[static_cast<std::size_t>(channel)].fetch_add(1, std::memory_order_relaxed);
     edit([&](Document& d) { if (channel < static_cast<int>(d.channels.size())) { auto& c = d.channels[static_cast<std::size_t>(channel)]; c.sample = sample; c.destination = Destination::sample; c.cutItself = file.getFileNameWithoutExtension().containsIgnoreCase("808"); c.name = file.getFileNameWithoutExtension().toStdString(); c.pluginState.clear(); instruments[static_cast<std::size_t>(channel)].reset(); } });
-    setStatus("Loaded " + file.getFileName() + " - sample root C5 / MIDI 60 (FL labels); native slides enabled."); return true;
+    setStatus("Loaded " + file.getFileName() + " - root "
+        + juce::MidiMessage::getMidiNoteName(sample->rootKey, true, true, 5) + " (FL) / "
+        + juce::MidiMessage::getMidiNoteName(sample->rootKey, true, true, 3) + " (Logic), MIDI "
+        + juce::String(sample->rootKey) + ". " + rootDetail + " Use Sample root... to override."); return true;
 }
 bool PrismProcessor::loadPlugin(int channel, const juce::File& file) {
     return loadPluginFile(channel, file, PluginLoadMode::fresh);

@@ -39,8 +39,8 @@ juce::String sourcePrismRollVersion() {
     return JUCE_APPLICATION_VERSION_STRING;
    #else
     // Unit-test and SDK-only targets do not include the generated plug-in
-    // config header. Keep their emitted plan metadata aligned with 0.1.8.
-    return "0.1.8";
+    // config header. Keep their emitted plan metadata aligned with 0.1.9.
+    return "0.1.9";
    #endif
 }
 
