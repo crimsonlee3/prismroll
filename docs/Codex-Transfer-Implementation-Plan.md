@@ -356,3 +356,7 @@ Until then, retain the present truthful behavior: portable MIDI drag is notes-on
 ## Latest feedback appended by the handoff coordinator
 
 Also resolve `Codex-Count-In-Sync-Bug.md` (4/8-beat count-in must phase-align with Logic metronome on every start, including arming while playing) and the note-length-template behavior in `Codex-Blocking-Tool-Bugs.md` (click existing note, draw next at same duration). These are real-user requests arriving after this roadmap was drafted. Do not infer four/eight bars from speech when the current UI is four/eight beats.
+
+## Non-portable note attributes: additional hard boundary
+
+`nativeSequencerEnabled=false` prevents double playback for an instrument-only fallback, but it also means ordinary Logic MIDI cannot replay private native slide/portamento/expression flags. Separate this from the same-VST3 preset fallback: implement verified bend/MPE conversion, reject exact transfer of unsupported notes, or offer a clearly labeled native-pattern/sound-preserving destination with only non-sounding or explicitly scoped Logic region content. Never label an SMF plus a private sidecar as fully editable native slide notes in Logic.

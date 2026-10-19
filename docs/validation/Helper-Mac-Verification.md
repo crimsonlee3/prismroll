@@ -1,7 +1,9 @@
-# Mac helper verification
+# Mac helper verification — passed
 
-The 0.1.6 Swift/AppKit source is being checked on a private macOS GitHub runner for universal arm64/x86_64 compilation, ad-hoc signature validity, headless self-tests and structural validation of an actual C++-exported sample/MIDI fixture.
+Private macOS runner run `39190725512` passed universal arm64/x86_64 Swift compilation for **PrismRoll Logic Transfer 0.1.6**, development signature checks, headless self-tests, and structural validation of the actual C++-exported sample/MIDI fixture. Source commit checked: `7e473b6`. See `Helper-0.1.6-Mac-Tests.txt` and `Helper-Mac-Result.json`.
 
-No target Logic project, real Accessibility tree, new-track automation, Quick Sampler mapping or commercial AU preset restoration is part of that CI check. Those remain explicit Codex tasks. The full 0.1.6 AU targets and combined PKG are not yet Mac-validated; the supplied compiled baseline installer remains version 0.1.5.
+The first attempt exposed a self-test that changed WAV byte length while expecting a checksum-only error; it was corrected to same-length byte tampering without weakening production validation. JUCE compact UUID interop was explicitly added/tested.
 
-Final result and log will be recorded here before the handoff archive is finalized.
+This only proves the compiled companion and local data contract. **No real Logic Accessibility fixture, automatic Quick Sampler track creation, third-party AU restoration, native drag, commercial-preset playback or Logic bounce was verified.** The real adapter remains calibration-gated.
+
+The entire 0.1.6 AU instrument/MIDI FX and combined installer remain Mac-unvalidated. The compiled baseline PKG supplied in the ZIP is still version 0.1.5.

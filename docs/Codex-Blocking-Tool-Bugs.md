@@ -22,3 +22,9 @@ Tests to add: realistic `juce::MouseEvent` sequences for every tool with positiv
 The explicit FL Studio target is authoritative. Ignore an unrelated Acustica aesthetic memory; the user rejected it for this project.
 
 Latest note-length requirement added 2026-10-19 11:30 JST. Count-in phase is separately tracked in `Codex-Count-In-Sync-Bug.md`.
+
+## Rack grid expansion — user report 2026-10-19 11:37 JST
+
+The existing 1/2/4/8-bar selector and paging are not the requested finished behavior. The user wants the actual visible step cells to extend across multiple bars like FL, so they can click two/four bars without paging one bar at a time. At longer lengths cells may become smaller; retain horizontal scroll/paging as an additional navigation option. Keep bar boundaries and 4-step grouping legible, hit regions usable and all existing steps non-destructive.
+
+Implement responsive visible-grid sizing and an explicit fit/scroll policy in `ChannelRack` rather than simply changing stored pattern length. Test visible cell counts, bar labels, resizing, click-to-note beat coordinates, 2-step fills, 8-bar minimum hit size and scroll preservation. At minimum demonstrate two- and four-bar grids in one view; clarify whether eight bars fits or scrolls at a given window width.

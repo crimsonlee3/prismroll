@@ -1,0 +1,9 @@
+Compiling Logic Transfer helper for arm64
+Compiling Logic Transfer helper for x86_64
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app/Contents/Info.plist: OK
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app: replacing existing signature
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app: valid on disk
+/Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app: satisfies its Designated Requirement
+SELF-TEST PASS: secure bundle validation, PCM WAV, SMF parser, token transaction protocol
+{"blockers":["exporter marked exactTransferSupported=false","gainPanControlCalibration"],"calibrationRequired":true,"exactTransferEligible":false,"noteCount":2,"ok":true,"patternLengthBeats":16,"sample":"sample.wav","source":"Quick Sampler • Immutable PCM"}
+Built calibration companion: /Users/runner/work/prismroll/prismroll/build-helper/PrismRoll Logic Transfer.app

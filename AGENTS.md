@@ -6,7 +6,7 @@ This is a native C++20/JUCE 8.0.12 audio plug-in project, NOT a web app. The use
 
 Read `docs/Codex-Count-In-Sync-Bug.md` for intermittent DAW-metronome phase mismatch on start/restart; eventual alignment on retry is not a fix.
 
-Read `docs/Codex-Blocking-Tool-Bugs.md` first: note-length reuse, paint, slice-line preview, mute, audition and cursor lifecycle are new blocking real-Logic reports. Repair actual gestures before counting icon UI as done.
+Read `docs/Codex-Blocking-Tool-Bugs.md` first: note-length reuse, paint, slice-line preview, mute, audition and cursor lifecycle are new blocking real-Logic reports. Repair actual gestures before counting icon UI as done. The Rack also needs visible multi-bar step expansion, not only 1-bar paging.
 
 Primary mission: complete a fast in-DAW handoff from PrismRoll channels into NEW Logic tracks with the correct sound and editable MIDI. Do the sample -> Quick Sampler + MIDI route first; then same-AU instrument + exact preset + MIDI; then a clearly scoped same-VST3-in-PrismRoll fallback, multi-channel transfer and proven native drag UX. Do not stop at an architecture report or reimplement the existing exporter from scratch.
 

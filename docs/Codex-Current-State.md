@@ -6,7 +6,7 @@
 
 **Latest source:** 0.1.6 development snapshot. It includes the complete existing plug-in plus the new sample-only transfer writer, processor/menu launch path, Swift/AppKit companion and packaging changes. The full Linux source builds after replacing a runtime reference to undefined `JUCE_MAC` with a platform guard. All **18 Linux native regression suites passed**. Logs are in `docs/validation/Native-Tests-0.1.6-Linux.txt`.
 
-The companion's macOS build/self-test status is recorded separately in `docs/validation/Helper-Mac-Verification.md`. The entire 0.1.6 AU instrument/MIDI FX and combined installer have **not** been validated on a Mac/Logic session. Do not treat the 0.1.5 PKG as a 0.1.6 package or declare the automatic receiver complete.
+The companion passed a separate universal Mac compile, headless self-test and real C++ fixture validation; this does not validate Logic automation. Its evidence is recorded separately in `docs/validation/Helper-Mac-Verification.md`. The entire 0.1.6 AU instrument/MIDI FX and combined installer have **not** been validated on a Mac/Logic session. Do not treat the 0.1.5 PKG as a 0.1.6 package or declare the automatic receiver complete.
 
 **Actual Logic automatic import:** not implemented/verified. `CalibrationOnlyLogicAdapter` intentionally refuses mutation. Fake-adapter state-machine tests, bundle validation and source compilation do not establish track creation or sound restoration.
 
