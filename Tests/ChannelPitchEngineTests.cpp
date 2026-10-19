@@ -127,7 +127,7 @@ void testChannelPitchDefinitionAndNormalization() {
     assert(channelPitch(channel, 67) == 66);
     assert(channelPitch(channel, 61) == -1); // Strict black-key behavior.
 
-    channel.scaleMapping = major;
+    channel.scaleMapping = prism::ScaleMapping::major;
     channel.scaleRoot = 7;
     assert(channelPitch(channel, 60) == 55); // G uses the nearest lower register.
     channel.transposeSemitones = 12;
