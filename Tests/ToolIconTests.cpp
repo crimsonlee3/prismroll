@@ -45,7 +45,7 @@ static juce::MouseEvent mouseEvent (juce::Component& component, juce::Point<floa
 static juce::Point<float> iconCentre (const juce::Component& roll, int index)
 {
     // Mirrors the compact, centered header geometry: after the 58 px keyboard
-    // and title, before the fixed 100 px loop control. The test deliberately
+    // and title, before the octave buttons and fixed 100 px loop control. The test deliberately
     // clicks the child PianoRoll, not the command implementation directly.
     constexpr int keyboardWidth = 58;
     constexpr int stripLeftOffset = 96;
@@ -53,7 +53,12 @@ static juce::Point<float> iconCentre (const juce::Component& roll, int index)
     constexpr int stripCount = 8;
     const int left = keyboardWidth + stripLeftOffset;
     const int loopX = std::max (left, roll.getWidth() - 104);
-    const int right = loopX - 6;
+    int right = loopX - 6;
+    for (int childIndex = 0; childIndex < roll.getNumChildComponents(); ++childIndex)
+        if (auto* button = dynamic_cast<juce::TextButton*> (roll.getChildComponent (childIndex));
+            button != nullptr && button->getButtonText() == "-12" && button->isVisible()
+            && ! button->getBounds().isEmpty())
+            right = std::min (right, button->getX() - 6);
     check (right - left >= stripPitch * stripCount, "Piano-roll header is too narrow for the tool strip");
     const int stripX = left + (right - left - stripPitch * stripCount) / 2;
     return { static_cast<float> (stripX + index * stripPitch + stripPitch / 2), 11.0f };

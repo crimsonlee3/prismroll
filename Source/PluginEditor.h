@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <set>
 
 namespace prism {
@@ -105,6 +106,10 @@ private:
     std::set<Id> previewKeys;
     // Physical key code -> pitch: ignores OS repeat and releases only keys that rose.
     std::map<int, int> heldTypingKeys;
+    // JUCE keyStateChanged() does not name the released key. Remember only a small,
+    // bounded set of editor commands that we actually consumed, so their matching
+    // key-up cannot be handed back to a DAW while ordinary host keys remain untouched.
+    std::array<int, 8> heldShortcutKeys {};
     std::unique_ptr<PianoRoll> roll;
     std::unique_ptr<ChannelRack> rack;
     // Deliberately overlays the bottom of the velocity lane. It is a real JUCE
@@ -234,6 +239,10 @@ private:
     void addDefaultMappings();
     void setShortcutProfile (ShortcutProfile);
     juce::String shortcutProfileName() const;
+    void retainPianoRollKeyboardFocusAfterTranspose (bool editorHadKeyboardFocus);
+    void rememberHandledShortcutKey (int keyCode);
+    bool consumeReleasedShortcutKeys();
+    void clearHandledShortcutKeys() noexcept;
     static void externalMidiDragFinished();
     bool dispatchConfiguredCommand (const juce::KeyPress&);
     bool textEditorHasFocus() const;

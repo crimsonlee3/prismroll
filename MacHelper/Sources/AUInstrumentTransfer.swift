@@ -9,8 +9,8 @@ import AudioUnit
 struct AUInstrumentTransferManifest: Codable, Equatable {
     static let requiredFormat = "prismroll-au-instrument-transfer"
     static let requiredSchemaVersion = 1
-    static let requiredSourceVersion = "0.1.11"
-    static let supportedSourceVersions: Set<String> = ["0.1.10", "0.1.11"]
+    static let requiredSourceVersion = "0.1.12"
+    static let supportedSourceVersions: Set<String> = ["0.1.10", "0.1.11", "0.1.12"]
     static let requiredPluginFormat = "AudioUnit"
     static let requiredMIDIPitchPolicy = "sounding-pitch-baked-once"
 

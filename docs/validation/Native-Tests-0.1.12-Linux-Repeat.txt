@@ -1,0 +1,74 @@
+Internal ctest changing into directory: /home/ubuntu/prismroll-receiver-worktree/build-receiver-native
+Test project /home/ubuntu/prismroll-receiver-worktree/build-receiver-native
+      Start  1: prism_engine_tests
+ 1/34 Test  #1: prism_engine_tests ...................   Passed    0.02 sec
+      Start  2: prism_recording_tests
+ 2/34 Test  #2: prism_recording_tests ................   Passed    0.00 sec
+      Start  3: prism_channel_pitch_engine_tests
+ 3/34 Test  #3: prism_channel_pitch_engine_tests .....   Passed    0.00 sec
+      Start  4: prism_sample_root_detector_tests
+ 4/34 Test  #4: prism_sample_root_detector_tests .....   Passed    0.33 sec
+      Start  5: prism_count_in_phase_tests
+ 5/34 Test  #5: prism_count_in_phase_tests ...........   Passed    0.00 sec
+      Start  6: prism_processor_smoke
+ 6/34 Test  #6: prism_processor_smoke ................   Passed    1.26 sec
+      Start  7: prism_audio_routing_tests
+ 7/34 Test  #7: prism_audio_routing_tests ............   Passed    0.82 sec
+      Start  8: prism_editor_workflow_tests
+ 8/34 Test  #8: prism_editor_workflow_tests ..........   Passed    0.71 sec
+      Start  9: prism_channel_duplication_tests
+ 9/34 Test  #9: prism_channel_duplication_tests ......   Passed    0.50 sec
+      Start 10: prism_au_instrument_transfer_tests
+10/34 Test #10: prism_au_instrument_transfer_tests ...   Passed    0.50 sec
+      Start 11: prism_pitch_control010_tests
+11/34 Test #11: prism_pitch_control010_tests .........   Passed    0.76 sec
+      Start 12: prism_slice_grid010_tests
+12/34 Test #12: prism_slice_grid010_tests ............   Passed    0.89 sec
+      Start 13: prism_rack_grouping010_tests
+13/34 Test #13: prism_rack_grouping010_tests .........   Passed    0.68 sec
+      Start 14: prism_octave_controls012_tests
+14/34 Test #14: prism_octave_controls012_tests .......   Passed    0.73 sec
+      Start 15: prism_pitch_orientation011_tests
+15/34 Test #15: prism_pitch_orientation011_tests .....   Passed    0.68 sec
+      Start 16: prism_sample_root_control_tests
+16/34 Test #16: prism_sample_root_control_tests ......   Passed    0.70 sec
+      Start 17: prism_precount_tests
+17/34 Test #17: prism_precount_tests .................   Passed    0.65 sec
+      Start 18: prism_count_in_sync017_tests
+18/34 Test #18: prism_count_in_sync017_tests .........   Passed    0.59 sec
+      Start 19: prism_channel_pitch_runtime_tests
+19/34 Test #19: prism_channel_pitch_runtime_tests ....   Passed    0.78 sec
+      Start 20: prism_tool_gesture017_tests
+20/34 Test #20: prism_tool_gesture017_tests ..........   Passed    0.76 sec
+      Start 21: prism_rack_grid017_tests
+21/34 Test #21: prism_rack_grid017_tests .............   Passed    0.69 sec
+      Start 22: prism_velocity_tests
+22/34 Test #22: prism_velocity_tests .................   Passed    0.64 sec
+      Start 23: prism_workflow014_tests
+23/34 Test #23: prism_workflow014_tests ..............   Passed    0.80 sec
+      Start 24: prism_loop_timing_tests
+24/34 Test #24: prism_loop_timing_tests ..............   Passed    2.06 sec
+      Start 25: prism_transfer_files_tests
+25/34 Test #25: prism_transfer_files_tests ...........   Passed    0.52 sec
+      Start 26: prism_tool_icon_tests
+26/34 Test #26: prism_tool_icon_tests ................   Passed    0.65 sec
+      Start 27: prism_channel_delete_tests
+27/34 Test #27: prism_channel_delete_tests ...........   Passed    0.50 sec
+      Start 28: prism_channel_transfer_tests
+28/34 Test #28: prism_channel_transfer_tests .........   Passed    0.49 sec
+      Start 29: prism_quick_sampler_transfer_tests
+29/34 Test #29: prism_quick_sampler_transfer_tests ...   Passed    0.50 sec
+      Start 30: prism_quick_sampler_handoff_tests
+30/34 Test #30: prism_quick_sampler_handoff_tests ....   Passed    0.60 sec
+      Start 31: prism_quick_sampler_v2_tests
+31/34 Test #31: prism_quick_sampler_v2_tests .........   Passed    0.50 sec
+      Start 32: prism_hosted_lifecycle_tests
+32/34 Test #32: prism_hosted_lifecycle_tests .........   Passed    0.51 sec
+      Start 33: prism_transform_preview_tests
+33/34 Test #33: prism_transform_preview_tests ........   Passed    0.83 sec
+      Start 34: prism_loop_ui_tests
+34/34 Test #34: prism_loop_ui_tests ..................   Passed    0.70 sec
+
+[0;32m100% tests passed[0;0m, 0 tests failed[0;0m out of 34
+
+Total Test time (real) =  21.36 sec

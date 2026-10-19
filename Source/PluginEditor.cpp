@@ -31,7 +31,7 @@ constexpr auto lastSampleDirectorySetting = "PrismRollLastSampleDirectoryV01";
 constexpr auto altDragCopySetting = "PrismRollAltDragCopyV013";
 constexpr auto shortcutProfileSetting = "PrismRollShortcutProfileV02";
 constexpr auto shortcutSchemaSetting = "PrismRollShortcutSchemaV02";
-constexpr int shortcutSchemaVersion = 4;
+constexpr int shortcutSchemaVersion = 5;
 
 template <typename Processor>
 double processorBeatsPerBar (const Processor& p)
@@ -494,10 +494,39 @@ public:
     {
         setWantsKeyboardFocus (true);
         setMouseClickGrabsKeyboardFocus (true);
+
+        auto configureOctaveButton = [this] (juce::TextButton& button, const juce::String& name,
+                                             const juce::String& tooltip, Command command)
+        {
+            button.setName (name);
+            button.setTooltip (tooltip);
+            button.setWantsKeyboardFocus (false);
+            button.setMouseClickGrabsKeyboardFocus (false);
+            button.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff343a3e));
+            button.setColour (juce::TextButton::buttonOnColourId, limeDark);
+            button.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.84f));
+            button.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+            button.onClick = [this, command]
+            {
+                owner.perform (InvocationInfo (command));
+                // A mouse click explicitly returned to this piano roll. Keep the
+                // next arrow shortcut local, but never pull focus through a modal.
+                if (owner.activeDialog == nullptr && ! owner.transformPreviewActive)
+                    grabKeyboardFocus();
+            };
+            addAndMakeVisible (button);
+        };
+        configureOctaveButton (octaveDownButton, "Octave down 12 semitones",
+                               "Transpose selected notes, or all active-channel notes, down one octave (-12 semitones)",
+                               transposeOctaveDown);
+        configureOctaveButton (octaveUpButton, "Octave up 12 semitones",
+                               "Transpose selected notes, or all active-channel notes, up one octave (+12 semitones)",
+                               transposeOctaveUp);
     }
 
     bool keyPressed (const juce::KeyPress& key) override { return owner.keyPressed (key); }
     bool keyStateChanged (bool isDown) override { return owner.keyStateChanged (isDown); }
+    void resized() override { layoutHeaderControls(); }
 
     void paint (juce::Graphics& g) override
     {
@@ -1057,6 +1086,8 @@ private:
     std::optional<Id> auditionedId;
     int auditionPitch = 60;
     float auditionVelocity = 0.8f;
+    juce::TextButton octaveDownButton { "-12" };
+    juce::TextButton octaveUpButton { "+12" };
     juce::Point<int> sliceStart, sliceEnd;
     bool sliceAltBypass = false;
     bool sliceGridLocked = false;
@@ -1076,13 +1107,45 @@ private:
                  std::max (0, std::min (100, getWidth() - keyboardWidth - 8)), 16 };
     }
 
+    juce::Rectangle<int> octaveControlsBounds() const
+    {
+        constexpr int buttonWidth = 31;
+        constexpr int buttonGap = 2;
+        const auto loop = loopControlBounds();
+        const auto controls = juce::Rectangle<int> (loop.getX() - (buttonWidth * 2 + buttonGap + 3), 2,
+                                                    buttonWidth * 2 + buttonGap, rollHeaderHeight - 4);
+        // Do not cover the title/active-tool label at an unusually narrow size.
+        return controls.getX() >= keyboardWidth + 96 ? controls : juce::Rectangle<int> {};
+    }
+
+    void layoutHeaderControls()
+    {
+        const auto controls = octaveControlsBounds();
+        constexpr int buttonWidth = 31;
+        constexpr int buttonGap = 2;
+        if (controls.isEmpty())
+        {
+            octaveDownButton.setBounds ({ });
+            octaveUpButton.setBounds ({ });
+            octaveDownButton.setVisible (false);
+            octaveUpButton.setVisible (false);
+            return;
+        }
+        octaveDownButton.setBounds (controls.withWidth (buttonWidth));
+        octaveUpButton.setBounds (controls.withTrimmedLeft (buttonWidth + buttonGap));
+        octaveDownButton.setVisible (true);
+        octaveUpButton.setVisible (true);
+    }
+
     static constexpr int toolStripCount = 8;
     static constexpr int toolStripPitch = 18;
 
     juce::Rectangle<int> toolStripBounds() const
     {
         const int left = keyboardWidth + 96; // the PIANO ROLL title and active tool name
-        const int right = loopControlBounds().getX() - 6;
+        const auto octaveControls = octaveControlsBounds();
+        const int right = octaveControls.isEmpty() ? loopControlBounds().getX() - 6
+                                                   : octaveControls.getX() - 6;
         const int width = toolStripCount * toolStripPitch;
         if (right - left < width) return {};
         return { left + (right - left - width) / 2, 2, width, rollHeaderHeight - 4 };
@@ -2731,6 +2794,7 @@ PrismEditor::~PrismEditor()
 {
     stopTimer();
     horizontalScrollBar.removeListener (this);
+    clearHandledShortcutKeys();
     releasePreviewKeys();
     // Hosted AU/VST editors are embedded children of this editor. Release their
     // native views while our component hierarchy is still alive.
@@ -3074,7 +3138,11 @@ void PrismEditor::mouseMove (const juce::MouseEvent& event)
 
 void PrismEditor::visibilityChanged()
 {
-    if (! isVisible()) releasePreviewKeys();
+    if (! isVisible())
+    {
+        clearHandledShortcutKeys();
+        releasePreviewKeys();
+    }
     else if (roll != nullptr) roll->refreshToolCursor();
 }
 
@@ -3085,6 +3153,7 @@ void PrismEditor::focusGained (FocusChangeType)
 
 void PrismEditor::focusLost (FocusChangeType)
 {
+    clearHandledShortcutKeys();
     // Only release editor auditions. Transport and pattern playback are untouched.
     releasePreviewKeys();
 }
@@ -4549,6 +4618,11 @@ void PrismEditor::stretchSelection (double factor)
 
 void PrismEditor::transposeOrShiftNotes (int semitones, double beatDelta)
 {
+    // Octave controls are immediate edits, not transform previews. A modal child
+    // owns focus and may be previewing a document, so it must remain undisturbed.
+    if (activeDialog != nullptr || transformPreviewActive) return;
+    const bool editorHadKeyboardFocus = hasKeyboardFocus (true) && ! textEditorHasFocus();
+
     const auto* source = activeSequence();
     if (source == nullptr || source->notes.empty())
     {
@@ -4620,6 +4694,7 @@ void PrismEditor::transposeOrShiftNotes (int semitones, double beatDelta)
     else
         setStatus ("Shifted " + count + " by " + juce::String (appliedBeatDelta, 3) + " beats");
     roll->repaint();
+    retainPianoRollKeyboardFocusAfterTranspose (editorHadKeyboardFocus);
 }
 
 void PrismEditor::addDefaultMappings()
@@ -4674,6 +4749,11 @@ void PrismEditor::addDefaultMappings()
             arrow (transposeOctaveUp, juce::KeyPress::upKey, modifier);
             arrow (transposeOctaveDown, juce::KeyPress::downKey, modifier);
         }
+        // Option-Shift is a local alternative for hosts where Cmd/Ctrl-arrow is
+        // intercepted by the operating system or the host. Keep the familiar
+        // Cmd/Ctrl aliases above intact.
+        arrow (transposeOctaveUp, juce::KeyPress::upKey, juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier);
+        arrow (transposeOctaveDown, juce::KeyPress::downKey, juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier);
     }
     else
     {
@@ -4725,13 +4805,32 @@ void PrismEditor::loadKeyMappings()
         if (! restored && shortcutProfile == ShortcutProfile::flStudio)
             if (auto legacy = props->getXmlValue ("PrismRollEditorKeyMappingsV01")) { mappings->restoreFromXml (*legacy); restored = true; }
 
-        if (props->getIntValue (shortcutSchemaSetting, 0) < shortcutSchemaVersion)
+        const auto storedSchemaVersion = props->getIntValue (shortcutSchemaSetting, 0);
+        if (storedSchemaVersion < shortcutSchemaVersion)
         {
             // Version migration adds only genuinely missing defaults. Existing
             // custom assignments and key collisions remain untouched.
             for (const auto& [id, key] : defaults)
                 if (mappings->getKeyPressesAssignedToCommand (id).isEmpty() && mappings->findCommandForKeyPress (key) == 0)
                     mappings->addKeyPress (id, key);
+
+            // Existing FL maps normally already have Cmd/Ctrl octave assignments,
+            // so the generic missing-command migration above deliberately leaves
+            // them alone. Add only this new alias, and only when no custom command
+            // owns it; addKeyPress would otherwise remove that custom assignment.
+            if (shortcutProfile == ShortcutProfile::flStudio && storedSchemaVersion < 5)
+            {
+                const auto addOctaveAlternativeIfFree = [mappings] (Command command, int keyCode)
+                {
+                    const auto optionShift = juce::ModifierKeys (juce::ModifierKeys::altModifier
+                                                                   | juce::ModifierKeys::shiftModifier);
+                    const juce::KeyPress key (keyCode, optionShift, 0);
+                    if (mappings->findCommandForKeyPress (key) == 0)
+                        mappings->addKeyPress (command, key);
+                };
+                addOctaveAlternativeIfFree (transposeOctaveUp, juce::KeyPress::upKey);
+                addOctaveAlternativeIfFree (transposeOctaveDown, juce::KeyPress::downKey);
+            }
             saveKeyMappings();
         }
     }
@@ -4776,6 +4875,40 @@ bool PrismEditor::textEditorHasFocus() const
     for (auto* c = juce::Component::getCurrentlyFocusedComponent(); c != nullptr; c = c->getParentComponent())
         if (dynamic_cast<juce::TextEditor*> (c) != nullptr) return true;
     return false;
+}
+
+void PrismEditor::retainPianoRollKeyboardFocusAfterTranspose (bool editorHadKeyboardFocus)
+{
+    // Never take focus from the host/another app. This only repairs a focus loss
+    // that occurred during a local edit which entered with this editor focused.
+    if (editorHadKeyboardFocus && roll != nullptr && activeDialog == nullptr
+        && ! transformPreviewActive && ! textEditorHasFocus())
+        roll->grabKeyboardFocus();
+}
+
+void PrismEditor::rememberHandledShortcutKey (int keyCode)
+{
+    if (keyCode == 0) return;
+    if (std::find (heldShortcutKeys.begin(), heldShortcutKeys.end(), keyCode) != heldShortcutKeys.end()) return;
+    if (auto slot = std::find (heldShortcutKeys.begin(), heldShortcutKeys.end(), 0); slot != heldShortcutKeys.end())
+        *slot = keyCode;
+}
+
+bool PrismEditor::consumeReleasedShortcutKeys()
+{
+    bool consumed = false;
+    for (auto& keyCode : heldShortcutKeys)
+        if (keyCode != 0 && ! juce::KeyPress::isKeyCurrentlyDown (keyCode))
+        {
+            keyCode = 0;
+            consumed = true;
+        }
+    return consumed;
+}
+
+void PrismEditor::clearHandledShortcutKeys() noexcept
+{
+    heldShortcutKeys.fill (0);
 }
 
 bool PrismEditor::dispatchConfiguredCommand (const juce::KeyPress& key)
@@ -4825,8 +4958,14 @@ void PrismEditor::showKeyMappingDialog()
 bool PrismEditor::keyPressed (const juce::KeyPress& key)
 {
     if (textEditorHasFocus()) return false;
+    const auto dispatchAndRemember = [this, &key]
+    {
+        if (! dispatchConfiguredCommand (key)) return false;
+        rememberHandledShortcutKey (key.getKeyCode());
+        return true;
+    };
     // Do not fall through from any recognized command into QWERTY audition.
-    if (! typingKeyboardToPiano || key.getModifiers().isAnyModifierKeyDown()) return dispatchConfiguredCommand (key);
+    if (! typingKeyboardToPiano || key.getModifiers().isAnyModifierKeyDown()) return dispatchAndRemember();
     const auto character = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
     // Explicit typing-keyboard preview; it only uses processor.audition and never
     // changes document playback. Repeated OS key-downs share one physical key entry.
@@ -4842,12 +4981,12 @@ bool PrismEditor::keyPressed (const juce::KeyPress& key)
             processor.audition (it->second, true, 0.8f, activeChannel(), true);
         return true;
     }
-    return dispatchConfiguredCommand (key);
+    return dispatchAndRemember();
 }
 
 bool PrismEditor::keyStateChanged (bool isKeyDown)
 {
-    if (isKeyDown || heldTypingKeys.empty()) return false;
+    if (isKeyDown) return false;
     std::vector<int> released;
     for (const auto& [physicalKey, pitch] : heldTypingKeys)
         if (! juce::KeyPress::isKeyCurrentlyDown (physicalKey))
@@ -4856,7 +4995,11 @@ bool PrismEditor::keyStateChanged (bool isKeyDown)
             released.push_back (physicalKey);
         }
     for (const auto physicalKey : released) heldTypingKeys.erase (physicalKey);
-    return ! released.empty();
+    // JUCE only reports state changes, not the released key. Return handled only
+    // for a physical key whose command key-down was consumed above, avoiding any
+    // blanket interception of host shortcuts or text input.
+    const bool shortcutReleased = consumeReleasedShortcutKeys();
+    return ! released.empty() || shortcutReleased;
 }
 
 void PrismEditor::getAllCommands (juce::Array<juce::CommandID>& commands)
