@@ -123,7 +123,12 @@ private:
         bool active = false;
         bool releasedUnderSustain = false;
         Id channelId = 0;
+        // startBeat is the authored piano-roll coordinate, while
+        // startTimeline is monotonic audio-thread time used only to measure
+        // duration.  They deliberately diverge when a host cycles a custom
+        // sub-range of a longer pattern.
         double startBeat = 0.0;
+        double startTimeline = 0.0;
         int pitch = 60;
         int color = 0;
         float velocity = 0.8f;
@@ -135,6 +140,11 @@ private:
     [[nodiscard]] static std::size_t heldIndex(int color, int pitch) noexcept;
     [[nodiscard]] static double wrapBeat(double beat, double patternLength) noexcept;
     [[nodiscard]] static bool validPatternLength(double patternLength) noexcept;
+    [[nodiscard]] static bool validLoopWindow(const HostContext& context) noexcept;
+    [[nodiscard]] static double loopPhase(double beat, double loopStart, double loopEnd,
+                                          double tolerance) noexcept;
+    [[nodiscard]] static double loopAuthoredBeat(double beat, double loopStart, double loopEnd,
+                                                 double patternLength, double tolerance) noexcept;
     [[nodiscard]] static bool looksLikePatternLoop(double previousRawStart,
                                                     double currentRawStart,
                                                     double previousSpan,
@@ -157,6 +167,10 @@ private:
     double previousBlockSpan = 0.0;
     double previousPatternLength = 0.0;
     double lastProcessedBeat = 0.0;
+    bool previousLoopEnabled = false;
+    double previousLoopStart = 0.0;
+    double previousLoopEnd = 0.0;
+    double previousLoopPhaseStart = 0.0;
 };
 
 } // namespace prism

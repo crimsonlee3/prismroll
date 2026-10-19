@@ -41,6 +41,14 @@ public:
         assert(false && "expected active voice");
         return 0;
     }
+
+    static bool releasingFor(const SampleEngine& engine, Id noteId) {
+        for (const auto& voice : engine.voices) {
+            if (voice.active && voice.noteId == noteId)
+                return voice.releasing;
+        }
+        return false;
+    }
 };
 } // namespace prism
 
@@ -702,7 +710,7 @@ void testPortamentoNewVoicePitchRamps() {
     // including its sourceOrder field.
     const RenderEvent legacy { EventKind::slide, 7, 3, 65, 2, 99, 0.75f, -0.25f,
                                0.1f, 0.6f, 0.2f, 1.5, 42 };
-    assert(legacy.sourceOrder == 42 && !legacy.portamento);
+    assert(legacy.sourceOrder == 42 && !legacy.portamento && !legacy.forceRelease);
 
     Document bounds = makeDocument();
     bounds.channels[0].portamentoSeconds = -4.0;
@@ -836,6 +844,128 @@ void testPortamentoNewVoicePitchRamps() {
     assert(TestEngineAccess::rampFramesFor(channelIsolated, 131) == 0);
 }
 
+void testSelectedLoopSchedulerAndPatternVoiceRelease() {
+    // A DAW's 8-beat cycle is deliberately shorter than this 16-beat score.
+    // The three exact-zero notes model the chord that previously disappeared
+    // at a loop point; a note at beat 8 must never be heard in [0, 8).
+    Document document = makeDocument(16.0);
+    notes(document).notes = {
+        Note { 801, 0.0, 8.0, 60, 0, 1.0f },
+        Note { 802, 0.0, 8.0, 64, 0, 1.0f },
+        Note { 803, 0.0, 8.0, 67, 0, 1.0f },
+        Note { 804, 8.0, 1.0, 72, 0, 1.0f },
+    };
+    auto snapshot = compile(document);
+    Scheduler scheduler;
+    std::array<RenderEvent, 32> output {};
+    HostContext context { 0.0, 60.0, 100.0, 750, true, true, true, 0.0, 8.0 };
+    int count = scheduler.process(*snapshot, context, output);
+    assert(count == 3 && scheduler.discontinuityDetected());
+    for (int index = 0; index < 3; ++index)
+        assert(output[static_cast<std::size_t>(index)].kind == EventKind::noteOn
+            && output[static_cast<std::size_t>(index)].noteId == static_cast<Id>(801 + index)
+            && output[static_cast<std::size_t>(index)].sampleOffset == 0);
+
+    // The selected-loop boundary lands halfway through this callback. Every
+    // clipped off is sorted before the new exact-zero chord onset.
+    context.beat = 7.5;
+    context.frames = 100;
+    count = scheduler.process(*snapshot, context, output);
+    assert(count == 6 && !scheduler.discontinuityDetected());
+    for (int index = 0; index < 3; ++index) {
+        assert(output[static_cast<std::size_t>(index)].kind == EventKind::noteOff
+            && output[static_cast<std::size_t>(index)].forceRelease
+            && output[static_cast<std::size_t>(index)].noteId == static_cast<Id>(801 + index)
+            && output[static_cast<std::size_t>(index)].sampleOffset == 50);
+        assert(output[static_cast<std::size_t>(index + 3)].kind == EventKind::noteOn
+            && output[static_cast<std::size_t>(index + 3)].noteId == static_cast<Id>(801 + index)
+            && output[static_cast<std::size_t>(index + 3)].sampleOffset == 50);
+    }
+    assert(std::none_of(output.begin(), output.begin() + count,
+                        [](const RenderEvent& event) { return event.noteId == 804; }));
+
+    // Wrapped PPQ can be rounded by a fraction of a sample. It remains the
+    // scheduler's continuous timeline, then the following 8-beat wrap repeats
+    // the exact-zero chord without a transport discontinuity.
+    context.beat = 0.5 + 0.4 * 0.01;
+    context.frames = 750;
+    assert(scheduler.process(*snapshot, context, output) == 0);
+    assert(!scheduler.discontinuityDetected());
+    context.beat = 0.0;
+    context.frames = 1;
+    count = scheduler.process(*snapshot, context, output);
+    assert(count == 6 && !scheduler.discontinuityDetected());
+    for (int index = 0; index < 3; ++index) {
+        assert(output[static_cast<std::size_t>(index)].kind == EventKind::noteOff);
+        assert(output[static_cast<std::size_t>(index + 3)].kind == EventKind::noteOn
+            && output[static_cast<std::size_t>(index + 3)].noteId == static_cast<Id>(801 + index));
+    }
+
+    // An arbitrary selected score range can cross the pattern's end. Beat 12
+    // and the wrapped beat 0 (score coordinate 16) are included; beat 8 is not.
+    Document crossing = makeDocument(16.0);
+    notes(crossing).notes = {
+        Note { 810, 12.0, 4.0, 60, 0, 1.0f },
+        Note { 811, 0.0, 4.0, 64, 0, 1.0f },
+        Note { 812, 8.0, 1.0, 67, 0, 1.0f },
+    };
+    auto crossingSnapshot = compile(crossing);
+    Scheduler crossingScheduler;
+    HostContext crossContext { 12.0, 60.0, 100.0, 401, true, true, true, 12.0, 20.0 };
+    count = crossingScheduler.process(*crossingSnapshot, crossContext, output);
+    assert(count == 3);
+    assert(output[0].kind == EventKind::noteOn && output[0].noteId == 810 && output[0].sampleOffset == 0);
+    assert(output[1].kind == EventKind::noteOff && output[1].noteId == 810 && output[1].sampleOffset == 400);
+    assert(output[2].kind == EventKind::noteOn && output[2].noteId == 811 && output[2].sampleOffset == 400);
+    assert(std::none_of(output.begin(), output.begin() + count,
+                        [](const RenderEvent& event) { return event.noteId == 812; }));
+    crossContext.beat = 16.01;
+    crossContext.frames = 400;
+    count = crossingScheduler.process(*crossingSnapshot, crossContext, output);
+    assert(count == 2);
+    assert(output[0].kind == EventKind::noteOff && output[0].noteId == 811 && output[0].forceRelease
+        && output[0].sampleOffset == 399);
+    assert(output[1].kind == EventKind::noteOn && output[1].noteId == 810 && output[1].sampleOffset == 399);
+    // Editing the effective range creates one controlled rebuild, without
+    // rewriting the compiled source notes.
+    crossContext.loopEnd = 18.0;
+    (void) crossingScheduler.process(*crossingSnapshot, crossContext, output);
+    assert(crossingScheduler.discontinuityDetected());
+    assert(crossingSnapshot->notes[0][0].start == 12.0 && crossingSnapshot->notes[0][1].start == 0.0);
+
+    // A selected range may span more than one original pattern period.
+    Scheduler longWindow;
+    HostContext longContext { 0.0, 60.0, 100.0, 2001, true, true, true, 0.0, 20.0 };
+    count = longWindow.process(*snapshot, longContext, output);
+    const int longOns = static_cast<int>(std::count_if(output.begin(), output.begin() + count,
+        [](const RenderEvent& event) { return event.kind == EventKind::noteOn && event.noteId == 801; }));
+    assert(longOns == 3); // score 0, score 16, and fresh score 0 at loop end 20.
+
+    // Rebuild cleanup is a short envelope fade for sequencer voices only: it
+    // neither hard-panics nor breaks a live keyboard portamento reference.
+    SampleEngine engine;
+    const Id liveOne = (Id { 1 } << 62) | 801U;
+    const Id liveTwo = (Id { 1 } << 62) | 802U;
+    RenderEvent patternOn = noteEvent(EventKind::noteOn, 900, 60, 0);
+    RenderEvent liveOn = noteEvent(EventKind::noteOn, liveOne, 60, 1);
+    std::array<RenderEvent, 2> startEvents { patternOn, liveOn };
+    std::vector<float> before(4), beforeRight(4), faded(1), fadedRight(1);
+    render(engine, before, beforeRight, startEvents, *snapshot);
+    engine.releasePatternVoices(100.0);
+    assert(TestEngineAccess::releasingFor(engine, 900));
+    assert(!TestEngineAccess::releasingFor(engine, liveOne));
+    render(engine, faded, fadedRight, {}, *snapshot);
+    assert(faded[0] > before.back()); // tail advances normally; no abrupt zero/pop.
+    assert(engine.activeVoiceCount() == 1); // only the live keyboard voice remains.
+    RenderEvent livePortamento = noteEvent(EventKind::noteOn, liveTwo, 72, 1);
+    livePortamento.portamento = true;
+    std::array<RenderEvent, 1> livePortamentoEvents { livePortamento };
+    std::vector<float> oneFrame(1), oneFrameRight(1);
+    render(engine, oneFrame, oneFrameRight, livePortamentoEvents, *snapshot);
+    assert(TestEngineAccess::pitchFor(engine, liveTwo) > 60.0
+        && TestEngineAccess::pitchFor(engine, liveTwo) < 72.0);
+}
+
 void testSelectedTransforms() {
     std::vector<Note> source {
         Note { 1, 0.13, 1.0, 60, 0, 0.5f },
@@ -886,6 +1016,47 @@ void testSelectedTransforms() {
     assert(std::abs(melody[2].length - 0.1) < eps);
 }
 
+void testSampleCutItself() {
+    auto document = makeDocument();
+    document.channels[0].cutItself = true;
+    auto snapshot = compile(document);
+    SampleEngine mono;
+    std::vector<float> left(8), right(8);
+    auto first = noteEvent(EventKind::noteOn, 8101, 60, 0);
+    render(mono, left, right, std::span<const RenderEvent>(&first, 1), *snapshot);
+    assert(mono.activeVoiceCount() == 1);
+    auto slide = noteEvent(EventKind::slide, 8102, 64, 0); slide.slideBeats = 1.0;
+    render(mono, left, right, std::span<const RenderEvent>(&slide, 1), *snapshot);
+    assert(mono.activeVoiceCount() == 1); // A slide is not a trigger/choke.
+    auto second = noteEvent(EventKind::noteOn, 8103, 67, 1);
+    render(mono, left, right, std::span<const RenderEvent>(&second, 1), *snapshot);
+    assert(mono.activeVoiceCount() == 1); // Cut across pitch/color, not just same ID.
+    assert(std::abs(TestEngineAccess::pitchFor(mono, 8103) - 67.0) < eps);
+
+    document.channels[0].cutItself = false; snapshot = compile(document);
+    SampleEngine poly;
+    render(poly, left, right, std::span<const RenderEvent>(&first, 1), *snapshot);
+    render(poly, left, right, std::span<const RenderEvent>(&second, 1), *snapshot);
+    assert(poly.activeVoiceCount() == 2);
+
+    document.channels[0].cutItself = true;
+    Channel other = document.channels[0]; other.id = 11; document.channels.push_back(other);
+    document.patterns[0].sequences.push_back(Sequence { 11, {} }); snapshot = compile(document);
+    SampleEngine isolated;
+    render(isolated, left, right, std::span<const RenderEvent>(&first, 1), *snapshot);
+    auto otherOn = second; otherOn.channel = 1;
+    render(isolated, left, right, std::span<const RenderEvent>(&otherOn, 1), *snapshot);
+    assert(isolated.activeVoiceCount() == 2); // No cross-channel choke.
+
+    SampleEngine porta;
+    render(porta, left, right, std::span<const RenderEvent>(&first, 1), *snapshot);
+    auto glide = noteEvent(EventKind::noteOn, 8104, 72, 0); glide.portamento = true;
+    std::vector<float> shortLeft(2), shortRight(2);
+    render(porta, shortLeft, shortRight, std::span<const RenderEvent>(&glide, 1), *snapshot);
+    assert(porta.activeVoiceCount() == 1);
+    assert(TestEngineAccess::pitchFor(porta, 8104) > 60.0 && TestEngineAccess::pitchFor(porta, 8104) < 72.0);
+    assert(std::abs(TestEngineAccess::targetPitchFor(porta, 8104) - 72.0) < eps);
+}
 void testBoundaryOffAndDisabledOutput() {
     auto document = makeDocument(1.0);
     notes(document).notes.push_back(Note { 501, 0.0, 1.0, 60, 0, 1.0f });
@@ -917,7 +1088,9 @@ int main() {
     testOneShotAudioPanAndOffEligibility();
     testSlideRulesAndResampling();
     testPortamentoNewVoicePitchRamps();
+    testSelectedLoopSchedulerAndPatternVoiceRelease();
     testSelectedTransforms();
+    testSampleCutItself();
     testBoundaryOffAndDisabledOutput();
     std::cout << "EngineTests: all assertions passed\n";
     return 0;

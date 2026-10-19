@@ -83,6 +83,15 @@ public:
     double getBeatsPerBar() const noexcept { return beatsPerBar.load(); }
     void setFollowHost(bool follow) noexcept { followHost.store(follow); }
     bool isFollowingHost() const noexcept { return followHost.load(); }
+    enum class LoopMode { followHost = 0, pattern = 1, custom = 2 };
+    void setLoopMode(LoopMode mode) noexcept { loopMode.store(static_cast<int>(mode)); }
+    LoopMode getLoopMode() const noexcept { return static_cast<LoopMode>(loopMode.load()); }
+    void setLoopRange(double startBeat, double endBeat) noexcept;
+    double getLoopStart() const noexcept { return loopStart.load(); }
+    double getLoopEnd() const noexcept { return loopEnd.load(); }
+    double getEffectiveLoopStart() const noexcept { return effectiveLoopStart.load(); }
+    double getEffectiveLoopEnd() const noexcept { return effectiveLoopEnd.load(); }
+    bool isEffectiveLoopEnabled() const noexcept { return effectiveLoopEnabled.load(); }
     void audition(int pitch, bool on, float velocity = 0.8f, int channel = -1, bool recordable = false);
     void panic();
     bool loadSample(int channel, const juce::File&);
@@ -92,13 +101,17 @@ public:
     void openInstrumentEditor(int channel);
     void closeInstrumentEditors();
     juce::String getStatus() const;
-    bool exportMidi(const juce::File&, bool allChannels = true, int channel = -1, int repeats = 1, bool includeTempo = true);
+    bool exportMidi(const juce::File&, bool allChannels = true, int channel = -1, int repeats = 1, bool includeTempo = true, const std::vector<int>* selectedRows = nullptr);
     juce::File createMidiDragFile(int channel = -1, bool allChannels = false);
+    juce::File createMidiDragFileForChannels(const std::vector<int>& channels);
+    juce::File createSampleDragFile(int channel = -1);
+    juce::File createChannelTransferBundle(int channel = -1);
     bool importMidi(const juce::File&, int channel = -1);
     bool saveScore(const juce::File&, int channel = -1);
     bool loadScore(const juce::File&, int channel = -1);
     bool renderStems(const juce::File& directory, int repeats = 1);
     void addChannel();
+    bool removeChannel(int channel);
     void loadDemo();
     juce::ApplicationProperties& preferences() noexcept { return settings; }
 private:
@@ -120,7 +133,12 @@ private:
     mutable std::mutex documentMutex;
     Document document;
     std::uint64_t publicationRevision = 1;
-    std::vector<Document> undoHistory, redoHistory;
+    struct RuntimeCheckpoint {
+        Document document;
+        std::array<std::shared_ptr<juce::AudioPluginInstance>, maxChannels> instruments;
+        int activeChannel = 0;
+    };
+    std::vector<RuntimeCheckpoint> undoHistory, redoHistory;
     std::array<std::shared_ptr<juce::AudioPluginInstance>, maxChannels> instruments;
     std::set<Id> stagedRecordingNotes;
     SpscQueue<RenderPlan*, 8> incoming;
@@ -154,6 +172,13 @@ private:
     bool hostClockPrimed = false, previousHostPlaying = false;
     juce::int64 expectedHostSample = 0;
     double expectedHostBeat = 0.0;
+    bool cachedHostLoop = false;
+    double cachedHostLoopStart = 0.0, cachedHostLoopEnd = 16.0;
+    std::atomic<int> loopMode{0};
+    std::atomic<double> loopStart{0.0}, loopEnd{8.0}, effectiveLoopStart{0.0}, effectiveLoopEnd{16.0};
+    std::atomic<bool> effectiveLoopEnabled{true};
+    struct EarlyRecordKey { bool held = false; float velocity = 0.0f; double beat = 0.0; };
+    std::array<EarlyRecordKey, 16 * 128> earlyRecordKeys{};
     struct HeldMidiKey { Id channelId = 0; bool keyDown = false; };
     std::array<HeldMidiKey, 16 * 128> heldMidiKeys{};
     std::array<bool, 16> sustainDown{};
@@ -170,6 +195,9 @@ private:
     juce::String status;
     std::vector<std::unique_ptr<juce::DocumentWindow>> instrumentWindows;
     std::shared_ptr<int> lifetime = std::make_shared<int>(0);
+    // A slot-local generation invalidates an older async creation when the user
+    // chooses another plug-in (or a sample) for that same visible Rack row.
+    std::array<std::atomic<std::uint64_t>, maxChannels> pluginLoadGenerations{};
     class ForwardPlayhead final : public juce::AudioPlayHead {
     public:
         juce::Optional<PositionInfo> getPosition() const override { return position; }
@@ -178,7 +206,13 @@ private:
     void timerCallback() override;
     void publishLocked();
     void sendAllNotesOffToChildren() noexcept;
-    bool requestPlugin(int channel, const juce::PluginDescription&);
+    enum class PluginLoadMode { fresh, projectRestore };
+    bool loadPluginFile(int channel, const juce::File&, PluginLoadMode);
+    bool loadPluginDescriptionInternal(int channel, const juce::PluginDescription&, PluginLoadMode);
+    bool requestPlugin(int channel, const juce::PluginDescription&, PluginLoadMode);
+    bool configureHostedInstance(juce::AudioPluginInstance&, const std::vector<std::uint8_t>* restoreState, juce::String& detail);
+    bool commitHostedInstance(int channel, Id expectedId, std::uint64_t expectedLoadGeneration,
+                              const juce::PluginDescription&, std::shared_ptr<juce::AudioPluginInstance>, PluginLoadMode);
     void setStatus(const juce::String&);
     static BusesProperties makeBuses();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PrismProcessor)

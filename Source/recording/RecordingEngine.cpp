@@ -17,6 +17,12 @@ constexpr double minimumTransportTolerance = 1.0e-7;
     return std::clamp(std::isfinite(value) ? value : 0.0f, 0.0f, 1.0f);
 }
 
+[[nodiscard]] double positiveModulo(double value, double period) noexcept {
+    double result = std::fmod(value, period);
+    if (result < 0.0) result += period;
+    return result >= period ? 0.0 : result;
+}
+
 // This intentionally has no timing tolerance. It protects against a source
 // accidentally placing the same note-on/off into one MidiBuffer twice, without
 // turning a legitimate finger roll (including one only a sample later) into a
@@ -62,6 +68,10 @@ void RecordingEngine::reset() noexcept {
     previousBlockSpan = 0.0;
     previousPatternLength = 0.0;
     lastProcessedBeat = 0.0;
+    previousLoopEnabled = false;
+    previousLoopStart = 0.0;
+    previousLoopEnd = 0.0;
+    previousLoopPhaseStart = 0.0;
 }
 
 std::size_t RecordingEngine::heldIndex(int color, int pitch) noexcept {
@@ -69,15 +79,38 @@ std::size_t RecordingEngine::heldIndex(int color, int pitch) noexcept {
 }
 
 double RecordingEngine::wrapBeat(double beat, double patternLength) noexcept {
-    double result = std::fmod(beat, patternLength);
-    if (result < 0.0) result += patternLength;
-    // fmod can retain a value infinitesimally equal to patternLength after
-    // rounding.  A piano-roll start must always be within [0, length).
-    return result >= patternLength ? 0.0 : result;
+    double result = positiveModulo(beat, patternLength);
+    // A count-in gate can inject a key that arrived just before PPQ zero.  Do
+    // not turn -epsilon into a late note at the final pattern sample.
+    if (result <= minimumTransportTolerance
+        || patternLength - result <= minimumTransportTolerance) {
+        return 0.0;
+    }
+    return result;
 }
 
 bool RecordingEngine::validPatternLength(double patternLength) noexcept {
     return finite(patternLength) && patternLength > minimumNoteLength;
+}
+
+bool RecordingEngine::validLoopWindow(const HostContext& context) noexcept {
+    return context.loopEnabled && finite(context.loopStart) && finite(context.loopEnd)
+        && context.loopEnd > context.loopStart + minimumNoteLength;
+}
+
+double RecordingEngine::loopPhase(double beat, double loopStart, double loopEnd,
+                                  double tolerance) noexcept {
+    const double length = loopEnd - loopStart;
+    double offset = positiveModulo(beat - loopStart, length);
+    // PPQ often reports an infinitesimal negative value at a cycle boundary.
+    // Treat a sub-sample remainder on either side as the start, never loopEnd.
+    if (offset <= tolerance || length - offset <= tolerance) offset = 0.0;
+    return loopStart + offset;
+}
+
+double RecordingEngine::loopAuthoredBeat(double beat, double loopStart, double loopEnd,
+                                         double patternLength, double tolerance) noexcept {
+    return wrapBeat(loopPhase(beat, loopStart, loopEnd, tolerance), patternLength);
 }
 
 bool RecordingEngine::looksLikePatternLoop(double previousRawStart,
@@ -112,12 +145,13 @@ void RecordingEngine::finishHeld(HeldNote& held, double endBeat, double patternL
     held.active = false;
     held.releasedUnderSustain = false;
 
-    if (!validPatternLength(patternLength) || !finite(held.startBeat) || !finite(endBeat)
-        || endBeat <= held.startBeat + minimumNoteLength) {
+    if (!validPatternLength(patternLength) || !finite(held.startBeat)
+        || !finite(held.startTimeline) || !finite(endBeat)
+        || endBeat <= held.startTimeline + minimumNoteLength) {
         return;
     }
 
-    const double totalLength = endBeat - held.startBeat;
+    const double totalLength = endBeat - held.startTimeline;
     // A seek or invalid host jump should not make the audio callback emit an
     // unbounded number of wrapped notes.  Drop this one deterministically.
     if (totalLength > patternLength * static_cast<double>(maxSegmentsPerNote) + minimumNoteLength) {
@@ -125,13 +159,18 @@ void RecordingEngine::finishHeld(HeldNote& held, double endBeat, double patternL
         return;
     }
 
-    double cursor = held.startBeat;
+    // The physical timeline can grow without bound through custom host loops,
+    // but the recorded start remains in the authored score coordinate.  Step
+    // that coordinate by the measured duration so ordinary pattern-boundary
+    // splitting remains unchanged without producing 8...16 for a 4...8 loop.
+    double cursor = wrapBeat(held.startBeat, patternLength);
+    double remaining = totalLength;
     std::size_t segments = 0;
-    while (cursor < endBeat - minimumNoteLength && segments < maxSegmentsPerNote) {
+    while (remaining > minimumNoteLength && segments < maxSegmentsPerNote) {
         const double start = wrapBeat(cursor, patternLength);
         double untilBoundary = patternLength - start;
         if (untilBoundary <= minimumNoteLength) untilBoundary = patternLength;
-        const double length = std::min(endBeat - cursor, untilBoundary);
+        const double length = std::min(remaining, untilBoundary);
         if (length <= minimumNoteLength || !finite(length)) {
             drop();
             return;
@@ -151,11 +190,12 @@ void RecordingEngine::finishHeld(HeldNote& held, double endBeat, double patternL
             return;
         }
 
-        cursor += length;
+        cursor = wrapBeat(start + length, patternLength);
+        remaining -= length;
         ++segments;
     }
 
-    if (cursor < endBeat - minimumNoteLength) drop();
+    if (remaining > minimumNoteLength) drop();
 }
 
 void RecordingEngine::flushHeld(double endBeat, double patternLength) noexcept {
@@ -191,33 +231,91 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
         return;
     }
 
+    const bool looping = validLoopWindow(context);
+    const double beatsPerSample = context.bpm / (60.0 * context.sampleRate);
+    // This is deliberately below one sample. It canonicalizes a host's
+    // rounded loop endpoint without swallowing a real MIDI event on a later
+    // sample (the parent records MIDI at integral sample offsets).
+    const double phaseTolerance = std::max(minimumTransportTolerance,
+                                           std::abs(beatsPerSample) * 0.49);
     double blockStart = context.beat;
-    if (transportKnown) {
-        const bool patternChanged = std::abs(patternLength - previousPatternLength) > minimumTransportTolerance;
-        const double rawGap = context.beat - previousRawEnd;
-        const double gapTolerance = std::max(minimumTransportTolerance,
-                                             std::max(blockSpan, previousBlockSpan) * 0.05 + 1.0e-5);
-        if (patternChanged || std::abs(rawGap) > gapTolerance) {
-            if (!patternChanged && rawGap < 0.0
-                && looksLikePatternLoop(previousRawStart, context.beat,
-                                        previousBlockSpan, patternLength)) {
-                // Advance by the loop-relative phase gap, preserving a held
-                // note across a host loop whose PPQ returned to zero.
-                double loopAdvance = std::fmod(rawGap, patternLength);
-                if (loopAdvance < 0.0) loopAdvance += patternLength;
-                blockStart = lastProcessedBeat + loopAdvance;
-            } else {
-                // A seek (including a giant forward jump) cannot safely imply
-                // note duration.  Retain only the portion already processed.
+    double loopPhaseStart = context.beat;
+    if (looping) {
+        const double loopLength = context.loopEnd - context.loopStart;
+        loopPhaseStart = loopPhase(context.beat, context.loopStart, context.loopEnd, phaseTolerance);
+        blockStart = loopPhaseStart;
+
+        if (transportKnown) {
+            const bool patternChanged = std::abs(patternLength - previousPatternLength)
+                > minimumTransportTolerance;
+            const bool loopChanged = !previousLoopEnabled
+                || std::abs(context.loopStart - previousLoopStart) > minimumTransportTolerance
+                || std::abs(context.loopEnd - previousLoopEnd) > minimumTransportTolerance;
+            if (patternChanged || loopChanged) {
+                // A loop-range edit is a real transport discontinuity. Retain
+                // only material already seen; do not infer a duration across
+                // two unrelated score windows.
                 flushHeld(lastProcessedBeat, previousPatternLength);
                 sustainDown.fill(false);
-                blockStart = context.beat;
+            } else {
+                const double expectedAdvance = positiveModulo(previousBlockSpan, loopLength);
+                const double actualAdvance = positiveModulo(loopPhaseStart - previousLoopPhaseStart,
+                                                            loopLength);
+                double advanceError = std::abs(actualAdvance - expectedAdvance);
+                advanceError = std::min(advanceError, loopLength - advanceError);
+                const double gapTolerance = std::max(phaseTolerance,
+                    std::max(blockSpan, previousBlockSpan) * 0.05 + 1.0e-5);
+                if (advanceError <= gapTolerance) {
+                    // Whether the host PPQ wrapped backwards or continued
+                    // unwrapped, this is the next callback of the same take.
+                    blockStart = lastProcessedBeat;
+                } else {
+                    // A seek inside a loop must not create a note whose
+                    // duration spans unperformed score time.
+                    flushHeld(lastProcessedBeat, previousPatternLength);
+                    sustainDown.fill(false);
+                }
             }
-        } else {
-            // Keep a continuous internal timeline while avoiding cumulative
-            // drift from hosts with tiny PPQ rounding differences.
-            blockStart = lastProcessedBeat + rawGap;
         }
+    } else if (transportKnown) {
+        const bool patternChanged = std::abs(patternLength - previousPatternLength)
+            > minimumTransportTolerance;
+        if (previousLoopEnabled || patternChanged) {
+            flushHeld(lastProcessedBeat, previousPatternLength);
+            sustainDown.fill(false);
+            blockStart = context.beat;
+        } else {
+            const double rawGap = context.beat - previousRawEnd;
+            const double gapTolerance = std::max(minimumTransportTolerance,
+                                                 std::max(blockSpan, previousBlockSpan) * 0.05 + 1.0e-5);
+            if (std::abs(rawGap) > gapTolerance) {
+                if (rawGap < 0.0 && looksLikePatternLoop(previousRawStart, context.beat,
+                                                          previousBlockSpan, patternLength)) {
+                    // Legacy hosts can expose only pattern-relative PPQ. Keep
+                    // the historical behavior when no explicit loop window is
+                    // supplied in HostContext.
+                    blockStart = lastProcessedBeat + positiveModulo(rawGap, patternLength);
+                } else {
+                    flushHeld(lastProcessedBeat, previousPatternLength);
+                    sustainDown.fill(false);
+                    blockStart = context.beat;
+                }
+            } else {
+                // Keep a continuous internal timeline while avoiding
+                // cumulative drift from hosts with tiny PPQ rounding noise.
+                blockStart = lastProcessedBeat + rawGap;
+            }
+        }
+    }
+
+    // A physical hold never straddles a repeated custom loop window. Close it
+    // at the edge so its completed score note is clipped in the authored
+    // window instead of being re-emitted at a later 8...16-style coordinate.
+    const double loopLength = looping ? context.loopEnd - context.loopStart : 0.0;
+    double nextLoopBoundary = std::numeric_limits<double>::infinity();
+    if (looping) {
+        nextLoopBoundary = blockStart + (context.loopEnd - loopPhaseStart);
+        if (nextLoopBoundary <= blockStart + minimumNoteLength) nextLoopBoundary += loopLength;
     }
 
     const std::size_t eventCount = std::min(events.size(), maxInputEventsPerBlock);
@@ -230,8 +328,24 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
             drop();
             continue;
         }
-        const double eventBeat = blockStart + static_cast<double>(event.sampleOffset) * context.bpm
+        const double eventTimeline = blockStart + static_cast<double>(event.sampleOffset) * context.bpm
             / (60.0 * context.sampleRate);
+        if (!finite(eventTimeline)) {
+            drop();
+            continue;
+        }
+
+        while (looping && nextLoopBoundary <= eventTimeline + phaseTolerance) {
+            flushHeld(nextLoopBoundary, patternLength);
+            nextLoopBoundary += loopLength;
+        }
+
+        const double rawEventBeat = context.beat + static_cast<double>(event.sampleOffset)
+            * context.bpm / (60.0 * context.sampleRate);
+        const double eventBeat = looping
+            ? loopAuthoredBeat(rawEventBeat, context.loopStart, context.loopEnd,
+                               patternLength, phaseTolerance)
+            : wrapBeat(eventTimeline, patternLength);
         if (!finite(eventBeat)) {
             drop();
             continue;
@@ -246,7 +360,7 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
             const int color = event.color;
             for (int pitch = 0; pitch < 128; ++pitch) {
                 auto& held = heldNotes[heldIndex(color, pitch)];
-                if (held.active && held.releasedUnderSustain) finishHeld(held, eventBeat, patternLength);
+                if (held.active && held.releasedUnderSustain) finishHeld(held, eventTimeline, patternLength);
             }
             continue;
         }
@@ -257,7 +371,7 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
             sustainDown[static_cast<std::size_t>(event.color)] = false;
             const int color = event.color;
             for (int pitch = 0; pitch < 128; ++pitch) {
-                finishHeld(heldNotes[heldIndex(color, pitch)], eventBeat, patternLength);
+                finishHeld(heldNotes[heldIndex(color, pitch)], eventTimeline, patternLength);
             }
             continue;
         }
@@ -275,11 +389,12 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
             // deliberate re-articulation at the same sample.
             // Repeated note-ons for the same MIDI channel/pitch close the old
             // voice first, even if CC64 was down, then begin a new stable row.
-            finishHeld(held, eventBeat, patternLength);
+            finishHeld(held, eventTimeline, patternLength);
             held.active = true;
             held.releasedUnderSustain = false;
             held.channelId = channelId;
             held.startBeat = eventBeat;
+            held.startTimeline = eventTimeline;
             held.pitch = event.pitch;
             held.color = event.color;
             held.velocity = midiVelocity(event.velocity);
@@ -290,9 +405,15 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
             if (sustainDown[static_cast<std::size_t>(event.color)]) {
                 held.releasedUnderSustain = true;
             } else {
-                finishHeld(held, eventBeat, patternLength);
+                finishHeld(held, eventTimeline, patternLength);
             }
         }
+    }
+
+    const double blockEnd = blockStart + blockSpan;
+    while (looping && nextLoopBoundary <= blockEnd + phaseTolerance) {
+        flushHeld(nextLoopBoundary, patternLength);
+        nextLoopBoundary += loopLength;
     }
 
     transportKnown = true;
@@ -300,7 +421,11 @@ void RecordingEngine::process(const HostContext& context, Id channelId, double p
     previousRawEnd = context.beat + blockSpan;
     previousBlockSpan = blockSpan;
     previousPatternLength = patternLength;
-    lastProcessedBeat = blockStart + blockSpan;
+    lastProcessedBeat = blockEnd;
+    previousLoopEnabled = looping;
+    previousLoopStart = looping ? context.loopStart : 0.0;
+    previousLoopEnd = looping ? context.loopEnd : 0.0;
+    previousLoopPhaseStart = looping ? loopPhaseStart : 0.0;
 }
 
 } // namespace prism

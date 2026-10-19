@@ -47,6 +47,7 @@ struct Channel {
     std::string pluginIdentifier;
     std::vector<std::uint8_t> pluginState;
     std::string pluginDescription;
+    bool cutItself = false;
 };
 struct Sequence { Id channelId = 0; std::vector<Note> notes; };
 struct Pattern { Id id = 1; std::string name = "Pattern 1"; double length = 16.0; std::vector<Sequence> sequences; };
@@ -79,6 +80,10 @@ struct RenderEvent {
     // Kept last so existing aggregate initialization, including sourceOrder,
     // remains source-compatible.
     bool portamento = false;
+    // An internal scheduler boundary off may need to stop a sampler one-shot,
+    // rather than merely ending its FL-style slide eligibility.  It remains
+    // last so legacy aggregate initializers retain their meaning.
+    bool forceRelease = false;
 };
 struct CompiledEvent { double beat = 0.0; RenderEvent event; };
 struct PlaybackSnapshot {
@@ -93,6 +98,13 @@ struct HostContext {
     double beat = 0.0, bpm = 120.0, sampleRate = 44100.0;
     int frames = 0;
     bool playing = false, positionValid = true;
+    // When enabled with a finite, non-empty range, beat is a score-coordinate
+    // transport position and [loopStart, loopEnd) is the repeating selected
+    // score window. A host may report that coordinate wrapping backwards at
+    // loopEnd, or may report its equivalent monotonically unwrapped timeline.
+    // These fields are appended to preserve existing aggregate initializers.
+    bool loopEnabled = false;
+    double loopStart = 0.0, loopEnd = 0.0;
 };
 class Scheduler {
 public:
@@ -109,7 +121,11 @@ public:
     bool discontinuityDetected() const noexcept { return discontinuity; }
 private:
     double expectedBeat = 0.0;
+    double lastRequestedBeat = 0.0;
+    double effectiveLoopStart = 0.0, effectiveLoopEnd = 0.0;
+    double loopTimelineOffset = 0.0;
     bool wasPlaying = false, overflow = false, discontinuity = false;
+    bool effectiveLoopEnabled = false, loopHostWrapped = false, haveRequestedBeat = false;
     std::uint64_t revision = 0;
 };
 class SampleEngine {
@@ -122,6 +138,11 @@ public:
     // snapshot edit and makes raw sample pointers safe before previous retires.
     void reconcile(const PlaybackSnapshot& previous, const PlaybackSnapshot& next,
                    double sampleRate) noexcept;
+    // Transport rebuild cleanup: fade only document/sequencer voices through
+    // the normal click ramp. Reserved live keyboard/preview voices, and their
+    // portamento references, deliberately remain intact. allNotesOff() is the
+    // separate hard-panic operation.
+    void releasePatternVoices(double sampleRate) noexcept;
     void allNotesOff() noexcept;
     int activeVoiceCount() const noexcept;
 private:

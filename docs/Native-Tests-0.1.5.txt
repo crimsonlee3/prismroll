@@ -1,0 +1,38 @@
+Internal ctest changing into directory: /home/ubuntu/fl-roll-plugin/build-native
+Test project /home/ubuntu/fl-roll-plugin/build-native
+      Start  1: prism_engine_tests
+ 1/16 Test  #1: prism_engine_tests ...............   Passed    0.01 sec
+      Start  2: prism_recording_tests
+ 2/16 Test  #2: prism_recording_tests ............   Passed    0.00 sec
+      Start  3: prism_processor_smoke
+ 3/16 Test  #3: prism_processor_smoke ............   Passed    1.62 sec
+      Start  4: prism_audio_routing_tests
+ 4/16 Test  #4: prism_audio_routing_tests ........   Passed    0.75 sec
+      Start  5: prism_editor_workflow_tests
+ 5/16 Test  #5: prism_editor_workflow_tests ......   Passed    0.66 sec
+      Start  6: prism_precount_tests
+ 6/16 Test  #6: prism_precount_tests .............   Passed    0.65 sec
+      Start  7: prism_velocity_tests
+ 7/16 Test  #7: prism_velocity_tests .............   Passed    0.72 sec
+      Start  8: prism_workflow014_tests
+ 8/16 Test  #8: prism_workflow014_tests ..........   Passed    0.84 sec
+      Start  9: prism_loop_timing_tests
+ 9/16 Test  #9: prism_loop_timing_tests ..........   Passed    2.34 sec
+      Start 10: prism_transfer_files_tests
+10/16 Test #10: prism_transfer_files_tests .......   Passed    0.51 sec
+      Start 11: prism_tool_icon_tests
+11/16 Test #11: prism_tool_icon_tests ............   Passed    0.61 sec
+      Start 12: prism_channel_delete_tests
+12/16 Test #12: prism_channel_delete_tests .......   Passed    0.49 sec
+      Start 13: prism_channel_transfer_tests
+13/16 Test #13: prism_channel_transfer_tests .....   Passed    0.49 sec
+      Start 14: prism_hosted_lifecycle_tests
+14/16 Test #14: prism_hosted_lifecycle_tests .....   Passed    0.50 sec
+      Start 15: prism_transform_preview_tests
+15/16 Test #15: prism_transform_preview_tests ....   Passed    0.80 sec
+      Start 16: prism_loop_ui_tests
+16/16 Test #16: prism_loop_ui_tests ..............   Passed    0.71 sec
+
+[0;32m100% tests passed[0;0m, 0 tests failed[0;0m out of 16
+
+Total Test time (real) =  11.70 sec

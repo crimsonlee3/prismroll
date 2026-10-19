@@ -33,6 +33,16 @@ void process(RecordingEngine& recorder, double beat, int frames, bool playing, I
     recorder.process(context, selectedChannel, patternLength, events);
 }
 
+void processLoop(RecordingEngine& recorder, double beat, int frames, Id selectedChannel,
+                 double loopStart, double loopEnd,
+                 std::span<const RecordingMidiEvent> events = {}, double patternLength = 16.0) {
+    HostContext context{beat, 60.0, 100.0, frames, true, true}; // 100 samples = one beat
+    context.loopEnabled = true;
+    context.loopStart = loopStart;
+    context.loopEnd = loopEnd;
+    recorder.process(context, selectedChannel, patternLength, events);
+}
+
 std::vector<RecordedNote> drain(RecordingEngine& recorder) {
     std::vector<RecordedNote> completed;
     RecordedNote note;
@@ -285,6 +295,115 @@ void testBoundedOverflowIsFinite() {
     assert(recorder.droppedCount() >= 12);
 }
 
+void testExplicitLoopZeroToEightMapsManyUnwrappedLapsToAuthoredScore() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+
+    // This deliberately uses an unwrapped host PPQ. A host that reports 8,
+    // 16, ... after each cycle must still write into the authored 0...8 score
+    // window, not progressively into 8...16 or a new implicit take.
+    for (int beat = 0; beat < 32; ++beat) {
+        const int phase = beat % 8;
+        if (phase == 0) {
+            const std::array on{midi(RecordingMidiKind::noteOn, 73, 0.7f, 4)};
+            processLoop(recorder, static_cast<double>(beat), 100, 91, 0.0, 8.0, on);
+        } else if (phase == 1) {
+            const std::array off{midi(RecordingMidiKind::noteOff, 73, 0.3f, 4)};
+            processLoop(recorder, static_cast<double>(beat), 100, 91, 0.0, 8.0, off);
+        } else {
+            processLoop(recorder, static_cast<double>(beat), 100, 91, 0.0, 8.0);
+        }
+    }
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 4);
+    for (const auto& captured : notes) {
+        assert(captured.channelId == 91 && captured.note.pitch == 73 && captured.note.color == 4);
+        assert(same(captured.note.start, 0.0) && same(captured.note.length, 1.0));
+        assert(std::abs(captured.note.releaseVelocity - 0.3f) < 1.0e-6f);
+    }
+}
+
+void testExplicitCustomLoopMapsPostWrapEventsToFourToEight() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+
+    // The second onset occurs after an unwrapped host PPQ has crossed eight.
+    // Both physical takes belong at authored beat four, never beat eight.
+    const std::array firstOn{midi(RecordingMidiKind::noteOn, 74, 0.5f, 2)};
+    const std::array firstOff{midi(RecordingMidiKind::noteOff, 74, 0.1f, 2)};
+    processLoop(recorder, 4.0, 100, 92, 4.0, 8.0, firstOn);
+    processLoop(recorder, 5.0, 100, 92, 4.0, 8.0, firstOff);
+    processLoop(recorder, 6.0, 100, 92, 4.0, 8.0);
+    processLoop(recorder, 7.0, 100, 92, 4.0, 8.0);
+
+    const std::array wrappedOn{midi(RecordingMidiKind::noteOn, 75, 0.8f, 2)};
+    const std::array wrappedOff{midi(RecordingMidiKind::noteOff, 75, 0.2f, 2)};
+    processLoop(recorder, 8.0, 100, 92, 4.0, 8.0, wrappedOn);
+    processLoop(recorder, 9.0, 100, 92, 4.0, 8.0, wrappedOff);
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 2);
+    assert(notes[0].note.pitch == 74 && notes[1].note.pitch == 75);
+    assert(same(notes[0].note.start, 4.0) && same(notes[1].note.start, 4.0));
+    assert(same(notes[0].note.length, 1.0) && same(notes[1].note.length, 1.0));
+}
+
+void testExplicitLoopCrossingPatternBoundaryWrapsAuthoredCoordinates() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+    // This selected cycle is [12, 20), so its latter half is authored as
+    // [0, 4) in a 16-beat pattern. The recorder must apply both moduli.
+    processLoop(recorder, 14.0, 100, 95, 12.0, 20.0);
+    processLoop(recorder, 15.0, 100, 95, 12.0, 20.0);
+    const std::array on{midi(RecordingMidiKind::noteOn, 78, 0.7f, 1)};
+    processLoop(recorder, 16.0, 100, 95, 12.0, 20.0, on);
+    const std::array off{midi(RecordingMidiKind::noteOff, 78, 0.2f, 1)};
+    processLoop(recorder, 17.0, 100, 95, 12.0, 20.0, off);
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 1);
+    assert(notes[0].channelId == 95 && notes[0].note.pitch == 78);
+    assert(same(notes[0].note.start, 0.0) && same(notes[0].note.length, 1.0));
+}
+
+void testExplicitLoopClampsEarlyCountInNoteToZero() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+    const std::array on{midi(RecordingMidiKind::noteOn, 76, 0.6f, 3)};
+    // Parent count-in capture can inject a just-early press at the first
+    // capture callback. It must be score zero, not pattern-end 16-epsilon.
+    processLoop(recorder, -1.0e-10, 100, 93, 0.0, 8.0, on);
+    const std::array off{midi(RecordingMidiKind::noteOff, 76, 0.4f, 3)};
+    processLoop(recorder, 1.0, 100, 93, 0.0, 8.0, off);
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 1);
+    assert(same(notes[0].note.start, 0.0));
+    assert(std::abs(notes[0].note.length - 1.0) < 1.0e-6);
+}
+
+void testExplicitLoopClipsOneSustainedHoldOnceAtCycleEdge() {
+    RecordingEngine recorder;
+    recorder.setArmed(true);
+    const std::array downAndOn{midi(RecordingMidiKind::sustainOn, 0, 0.0f, 6),
+                               midi(RecordingMidiKind::noteOn, 77, 0.9f, 6)};
+    processLoop(recorder, 6.0, 100, 94, 4.0, 8.0, downAndOn);
+    const std::array released{midi(RecordingMidiKind::noteOff, 77, 0.25f, 6)};
+    processLoop(recorder, 7.0, 100, 94, 4.0, 8.0, released); // Ends at the cycle edge.
+
+    // A later pedal release in the next cycle must not duplicate the note
+    // already clipped at eight. It still clears the persistent sustain state.
+    const std::array pedalUp{midi(RecordingMidiKind::sustainOff, 0, 0.0f, 6)};
+    processLoop(recorder, 8.0, 100, 94, 4.0, 8.0, pedalUp);
+
+    const auto notes = drain(recorder);
+    assert(notes.size() == 1);
+    assert(notes[0].channelId == 94 && notes[0].note.pitch == 77);
+    assert(same(notes[0].note.start, 6.0) && same(notes[0].note.length, 2.0));
+    assert(std::abs(notes[0].note.releaseVelocity - 0.25f) < 1.0e-6f);
+}
+
 } // namespace
 
 int main() {
@@ -299,5 +418,10 @@ int main() {
     testDuplicateInputIsNarrowlyIdempotentButFingerRollsRemain();
     testAllNotesOffIsColorScopedAndClosesSustainedNotes();
     testBoundedOverflowIsFinite();
+    testExplicitLoopZeroToEightMapsManyUnwrappedLapsToAuthoredScore();
+    testExplicitCustomLoopMapsPostWrapEventsToFourToEight();
+    testExplicitLoopCrossingPatternBoundaryWrapsAuthoredCoordinates();
+    testExplicitLoopClampsEarlyCountInNoteToZero();
+    testExplicitLoopClipsOneSustainedHoldOnceAtCycleEdge();
     std::cout << "Recording tests passed\n";
 }

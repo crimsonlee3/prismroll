@@ -14,7 +14,8 @@ class PrismEditor final : public juce::AudioProcessorEditor,
                           private juce::Timer,
                           public juce::SettableTooltipClient,
                           public juce::ApplicationCommandTarget,
-                          public juce::FileDragAndDropTarget
+                          public juce::FileDragAndDropTarget,
+                          private juce::ScrollBar::Listener
 {
 public:
     explicit PrismEditor (PrismProcessor&);
@@ -96,12 +97,18 @@ private:
     PrismProcessor& processor;
     Document document;
     std::set<Id> selected;
+    // Rack-row export selection is deliberately separate from piano-note IDs.
+    // Cmd/Ctrl-clicking a rack name toggles these stable channel indices.
+    std::set<int> exportRackChannels;
     std::vector<Note> clipboard;
     std::set<Id> previewKeys;
     // Physical key code -> pitch: ignores OS repeat and releases only keys that rose.
     std::map<int, int> heldTypingKeys;
     std::unique_ptr<PianoRoll> roll;
     std::unique_ptr<ChannelRack> rack;
+    // Deliberately overlays the bottom of the velocity lane. It is a real JUCE
+    // scroll bar, but never steals horizontal pixels from the piano grid.
+    juce::ScrollBar horizontalScrollBar { false };
     std::unique_ptr<juce::FileChooser> chooser;
     // Runtime-only convenience: do not turn a system plug-in folder into a session default.
     juce::File lastInstrumentFolder;
@@ -110,6 +117,10 @@ private:
     // Kept as a child of this editor so plug-in-host windows can never obscure it.
     std::unique_ptr<juce::AlertWindow> activeDialog;
     std::function<void (int)> dialogFinished;
+    bool transformPreviewActive = false;
+    Document transformPreviewOriginal;
+    std::set<Id> transformPreviewSelection;
+    int transformPreviewRow = 0;
     juce::TextEditor tempoEditor;
     juce::ApplicationCommandManager commandManager;
 
@@ -126,6 +137,10 @@ private:
     int rowHeight = 17;
     double lastEditedLength = 0.25;
     bool rackShown = false;
+    // Independent of piano-roll viewBeat/zoom: the rack always paints one
+    // economical 16-sixteenth page, with 1/2/4/8 bar display lengths.
+    int rackBars = 1;
+    int rackStepPage = 0;
     bool typingKeyboardToPiano = false; // Explicit FL-style opt-in; default is off.
     bool ghostNotesVisible = true;
     bool noteLabelsVisible = true;
@@ -134,6 +149,8 @@ private:
     // The native file drag must begin from mouseDrag, never from a click.
     bool midiDragPress = false;
     bool midiDragStarted = false;
+    bool sampleDragMode = false;
+    bool selectedMidiDragMode = false;
     juce::String statusText;
     juce::String lastProcessorStatus;
     std::uint64_t lastRevision = 0;
@@ -161,6 +178,12 @@ private:
     void showRenameChannelDialog (int);
     void showPortamentoTimeDialog (int);
     void showInstrumentMenu (int, juce::Component&);
+    void showLoopMenu (juce::Component&);
+    void showLoopRangeDialog ();
+    bool setLoopToSelectedNotes ();
+    void showMidiDragMenu (juce::Component&);
+    void startExternalMidiDrag (const std::vector<int>& channels);
+    void startExternalSampleDrag ();
     void showSnapMenu();
     void showToolsMenu();
     void showExportMenu();
@@ -176,6 +199,7 @@ private:
     void showEmbeddedDialog (std::unique_ptr<juce::AlertWindow>, std::function<void (int)>);
     void finishEmbeddedDialog (int);
     void showTransformDialog (Transform);
+    void updateTransformPreview (Transform, double amount, float secondary);
     void runTransform (Transform, double amount, float secondary = 0.0f);
     void transposeOrShiftNotes (int semitones, double beatDelta);
     void showNoteProperties (Id);
@@ -190,6 +214,16 @@ private:
     void commitTempoEditor();
     void updateTempoEditor();
     double beatsPerBar() const;
+    double visibleRollBeats() const;
+    double scrollableEndBeat() const;
+    void setViewBeat (double);
+    void updateHorizontalScrollBar();
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+    int rackStepCount() const noexcept;
+    double rackStepBeats() const;
+    void setRackBars (int bars);
+    void setRackStepPage (int page);
+    void fillRackSteps (int channel, int stepInterval);
     void refitHorizontalZoom();
     void setHorizontalZoomBars (int bars);
     void saveKeyMappings();

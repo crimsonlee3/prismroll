@@ -441,6 +441,10 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
 
     const double patternLength = usablePatternLength(snapshot.patternLength);
     const double requestedBeat = finite(context.beat) ? context.beat : expectedBeat;
+    const bool requestedLoop = context.loopEnabled && finite(context.loopStart) && finite(context.loopEnd)
+        && context.loopEnd > context.loopStart + kEventEpsilon;
+    const bool loopParametersChanged = requestedLoop != effectiveLoopEnabled
+        || (requestedLoop && (context.loopStart != effectiveLoopStart || context.loopEnd != effectiveLoopEnd));
 
     if (!context.playing) {
         if (wasPlaying)
@@ -448,6 +452,12 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
         wasPlaying = false;
         expectedBeat = requestedBeat;
         revision = snapshot.revision;
+        effectiveLoopEnabled = requestedLoop;
+        effectiveLoopStart = requestedLoop ? context.loopStart : 0.0;
+        effectiveLoopEnd = requestedLoop ? context.loopEnd : 0.0;
+        loopTimelineOffset = 0.0;
+        loopHostWrapped = false;
+        haveRequestedBeat = false;
         sortEvents(output.first(count));
         return static_cast<int>(count);
     }
@@ -459,78 +469,263 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
     const double transportTolerance = std::max(1.0e-9,
         kTransportJitterSamples * safeBpm / (60.0 * safeRate));
 
-    double startBeat = requestedBeat;
-    bool rebuild = !wasPlaying || revision != snapshot.revision;
-    if (wasPlaying && context.positionValid && revision == snapshot.revision) {
-        const double directDistance = std::abs(requestedBeat - expectedBeat);
-        const double phaseDistance = circularBeatDistance(requestedBeat, expectedBeat, patternLength);
-        const bool patternRelativeWrap = requestedBeat < expectedBeat && phaseDistance <= transportTolerance;
-        if (directDistance <= transportTolerance || patternRelativeWrap) {
-            // Keep a rolling, unwrapped timebase rather than following host PPQ
-            // rounding (or a backwards pattern-relative loop value) into event
-            // jitter. A forward whole-pattern jump is instead a real seek.
-            startBeat = expectedBeat;
-        } else {
-            rebuild = true;
+    // Preserve the v0.1 non-loop transport contract exactly: its timeline is
+    // pattern-relative only for the one tolerated host wrap.  The selected
+    // loop path below has its own declared period and must never use this
+    // pattern-length heuristic for its normal backwards wrap.
+    if (!requestedLoop) {
+        double startBeat = requestedBeat;
+        bool rebuild = !wasPlaying || revision != snapshot.revision || loopParametersChanged;
+        if (wasPlaying && context.positionValid && revision == snapshot.revision && !loopParametersChanged) {
+            const double directDistance = std::abs(requestedBeat - expectedBeat);
+            const double phaseDistance = circularBeatDistance(requestedBeat, expectedBeat, patternLength);
+            const bool patternRelativeWrap = requestedBeat < expectedBeat && phaseDistance <= transportTolerance;
+            if (directDistance <= transportTolerance || patternRelativeWrap) {
+                // Keep a rolling, unwrapped timebase rather than following host
+                // PPQ rounding (or a backwards pattern-relative loop value).
+                startBeat = expectedBeat;
+            } else {
+                rebuild = true;
+            }
         }
-    }
-    if (!context.positionValid) {
-        // Missing position is not itself a seek. Continuing the rolling phase
-        // avoids an off/chase cycle on every callback from hosts that briefly
-        // omit PPQ during playback.
-        startBeat = expectedBeat;
-    }
+        if (!context.positionValid)
+            startBeat = expectedBeat;
 
-    discontinuity = rebuild;
-    if (rebuild && wasPlaying) {
-        // Current-note offs make a document revision/seek safe for this engine;
-        // a newly chased onset below rebuilds the audible state without callback
-        // allocation. Removed historical note IDs cannot be represented by the
-        // public snapshot interface and are cleared by SampleEngine::allNotesOff
-        // at transport-level rebuilds when a host elects to call it.
-        (void) emitAllOffs();
-    }
+        discontinuity = rebuild;
+        if (rebuild && wasPlaying)
+            (void) emitAllOffs();
 
-    if (rebuild) {
-        const double phase = positiveModulo(startBeat, patternLength);
-        const bool hasSolo = std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
-                                        [](const Channel& c) { return c.solo && !c.muted; });
-        for (std::size_t channel = 0; channel < snapshot.notes.size() && !overflow; ++channel) {
-            if (channel >= snapshot.channels.size() || snapshot.channels[channel].muted
-                || (hasSolo && !snapshot.channels[channel].solo)) continue;
-            for (const Note& note : snapshot.notes[channel]) {
-                if (note.slide || note.muted || note.length <= 0.0)
-                    continue;
-                const double end = note.start + note.length;
-                if (phase > note.start + kEventEpsilon && phase < end - kEventEpsilon) {
-                    RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel));
-                    event.sampleOffset = 0;
-                    if (!emit(event))
-                        break;
+        if (rebuild) {
+            const double phase = positiveModulo(startBeat, patternLength);
+            const bool hasSolo = std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
+                                            [](const Channel& c) { return c.solo && !c.muted; });
+            for (std::size_t channel = 0; channel < snapshot.notes.size() && !overflow; ++channel) {
+                if (channel >= snapshot.channels.size() || snapshot.channels[channel].muted
+                    || (hasSolo && !snapshot.channels[channel].solo)) continue;
+                for (const Note& note : snapshot.notes[channel]) {
+                    if (note.slide || note.muted || note.length <= 0.0)
+                        continue;
+                    const double end = note.start + note.length;
+                    if (phase > note.start + kEventEpsilon && phase < end - kEventEpsilon) {
+                        RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel));
+                        event.sampleOffset = 0;
+                        if (!emit(event))
+                            break;
+                    }
                 }
             }
         }
+
+        if (!overflow && frames > 0 && blockBeats > 0.0) {
+            const double endBeat = startBeat + blockBeats;
+            const double framesPerBeat = 60.0 * safeRate / safeBpm;
+            // Include previous-cycle offs whose beat equals patternLength.
+            const auto firstLoop = static_cast<long long>(std::floor(startBeat / patternLength)) - 1;
+            const auto lastLoop = static_cast<long long>(std::floor((endBeat - kEventEpsilon) / patternLength));
+            if (lastLoop - firstLoop > maxBlockEvents) {
+                overflow = true;
+            } else {
+                for (long long loop = firstLoop; loop <= lastLoop && !overflow; ++loop) {
+                    const double loopStart = static_cast<double>(loop) * patternLength;
+                    for (const CompiledEvent& compiled : snapshot.events) {
+                        const double eventBeat = loopStart + compiled.beat;
+                        if (eventBeat < startBeat - kEventEpsilon || eventBeat >= endBeat - kEventEpsilon)
+                            continue;
+                        RenderEvent event = compiled.event;
+                        const double eventFrame = (eventBeat - startBeat) * framesPerBeat;
+                        event.sampleOffset = std::clamp(static_cast<int>(std::floor(eventFrame + 1.0e-8)), 0, frames - 1);
+                        if (!emit(event))
+                            break;
+                    }
+                }
+            }
+        }
+
+        wasPlaying = true;
+        revision = snapshot.revision;
+        expectedBeat = startBeat + blockBeats;
+        effectiveLoopEnabled = false;
+        effectiveLoopStart = effectiveLoopEnd = 0.0;
+        loopTimelineOffset = 0.0;
+        loopHostWrapped = false;
+        haveRequestedBeat = false;
+        sortEvents(output.first(count));
+        return static_cast<int>(count);
     }
+
+    // Selected-loop transport is represented by an internal, monotonically
+    // advancing timeline.  Wrapped host PPQ is lifted onto that timeline after
+    // its first declared backwards wrap; a host that already supplies a virtual
+    // count timeline continues to use it unchanged.  If a new loop starts at a
+    // value outside its score window, treat that value as a local count whose
+    // zero maps to loopStart (useful for hosts exposing cycle-relative PPQ).
+    const double windowStart = context.loopStart;
+    const double windowEnd = context.loopEnd;
+    const double windowLength = windowEnd - windowStart;
+    if (!wasPlaying || loopParametersChanged) {
+        loopTimelineOffset = (requestedBeat < windowStart - kEventEpsilon
+                               || requestedBeat >= windowEnd - kEventEpsilon)
+            ? windowStart : 0.0;
+        loopHostWrapped = false;
+        haveRequestedBeat = false;
+    }
+    const double timelineRequested = requestedBeat + loopTimelineOffset;
+    double startBeat = timelineRequested;
+    bool rebuild = !wasPlaying || revision != snapshot.revision || loopParametersChanged;
+    if (wasPlaying && context.positionValid && revision == snapshot.revision && !loopParametersChanged) {
+        const double directDistance = std::abs(timelineRequested - expectedBeat);
+        const double phaseDistance = circularBeatDistance(timelineRequested, expectedBeat, windowLength);
+        if (directDistance <= transportTolerance) {
+            startBeat = expectedBeat;
+        } else if (loopHostWrapped && phaseDistance <= transportTolerance) {
+            // Once a host has shown it reports wrapped PPQ, compare only the
+            // declared loop phase. This is what makes every ordinary 8-beat
+            // cycle distinct from a transport seek on a 16-beat pattern.
+            startBeat = expectedBeat;
+        } else {
+            // A host can return exactly the same reported position after one
+            // whole-window callback (rather than a numerically smaller one).
+            // With matching declared phase that is still an ordinary cycle,
+            // whereas an unchanged zero-frame callback was accepted above by
+            // directDistance.
+            const bool declaredBackwardsWrap = haveRequestedBeat
+                && timelineRequested <= lastRequestedBeat + transportTolerance;
+            if (declaredBackwardsWrap && phaseDistance <= transportTolerance) {
+                loopHostWrapped = true;
+                startBeat = expectedBeat;
+            } else {
+                rebuild = true;
+            }
+        }
+    }
+    if (!context.positionValid)
+        startBeat = expectedBeat;
+
+    discontinuity = rebuild;
+    if (rebuild && wasPlaying)
+        (void) emitAllOffs();
+
+    const bool hasSolo = std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
+                                     [](const Channel& channel) { return channel.solo && !channel.muted; });
+    const auto channelAudible = [&snapshot, hasSolo](std::size_t channel) noexcept {
+        return channel < snapshot.channels.size() && !snapshot.channels[channel].muted
+            && (!hasSolo || snapshot.channels[channel].solo);
+    };
+    const auto sourceAt = [windowStart, windowLength](double timeline) noexcept {
+        return windowStart + positiveModulo(timeline - windowStart, windowLength);
+    };
+    const auto setSampleOffset = [&](RenderEvent& event, double eventBeat) noexcept {
+        if (frames <= 0) {
+            event.sampleOffset = 0;
+            return;
+        }
+        const double eventFrame = (eventBeat - startBeat) * (60.0 * safeRate / safeBpm);
+        event.sampleOffset = std::clamp(static_cast<int>(std::floor(eventFrame + 1.0e-8)), 0, frames - 1);
+    };
+    const auto emitChase = [&](double sourcePosition, double eventBeat) -> bool {
+        for (std::size_t channel = 0; channel < snapshot.notes.size() && !overflow; ++channel) {
+            if (!channelAudible(channel))
+                continue;
+            for (const Note& note : snapshot.notes[channel]) {
+                if (note.slide || note.muted || note.length <= 0.0)
+                    continue;
+                // The note plan is pattern-periodic even if the selected range
+                // crosses its end. The preceding onset is the only candidate
+                // that can be held at sourcePosition because compiled notes are
+                // bounded to one pattern period.
+                const double copy = std::floor((sourcePosition - note.start - kEventEpsilon) / patternLength);
+                const double noteStart = note.start + copy * patternLength;
+                const double noteEnd = noteStart + note.length;
+                if (noteStart < sourcePosition - kEventEpsilon && noteEnd > sourcePosition + kEventEpsilon) {
+                    RenderEvent event = eventFor(note, EventKind::noteOn, static_cast<int>(channel));
+                    setSampleOffset(event, eventBeat);
+                    if (!emit(event))
+                        return false;
+                }
+            }
+        }
+        return !overflow;
+    };
+    const auto heldAcrossWindowEnd = [&](const Note& note) noexcept {
+        // Only a note still musically held at the exclusive right edge needs a
+        // synthetic clipped off. Notes which already emitted their authored
+        // note-off must not receive a redundant external MIDI off every lap;
+        // a same-ID onset on the next occurrence still retires a sampler tail.
+        const double copy = std::floor((windowEnd - note.start - kEventEpsilon) / patternLength);
+        const double noteStart = note.start + copy * patternLength;
+        return noteStart < windowEnd - kEventEpsilon && noteStart + note.length >= windowEnd - kEventEpsilon;
+    };
+    const auto emitClippedOffs = [&](double eventBeat) -> bool {
+        for (std::size_t channel = 0; channel < snapshot.notes.size() && !overflow; ++channel) {
+            if (!channelAudible(channel))
+                continue;
+            for (const Note& note : snapshot.notes[channel]) {
+                if (note.slide || note.muted || note.length <= 0.0 || !heldAcrossWindowEnd(note))
+                    continue;
+                RenderEvent event = eventFor(note, EventKind::noteOff, static_cast<int>(channel));
+                event.forceRelease = true;
+                setSampleOffset(event, eventBeat);
+                if (!emit(event))
+                    return false;
+            }
+        }
+        return !overflow;
+    };
+
+    if (rebuild)
+        (void) emitChase(sourceAt(startBeat), startBeat);
 
     if (!overflow && frames > 0 && blockBeats > 0.0) {
         const double endBeat = startBeat + blockBeats;
-        const double framesPerBeat = 60.0 * safeRate / safeBpm;
-        // Include previous-cycle offs whose beat equals patternLength.
-        const auto firstLoop = static_cast<long long>(std::floor(startBeat / patternLength)) - 1;
-        const auto lastLoop = static_cast<long long>(std::floor((endBeat - kEventEpsilon) / patternLength));
-        // Normally this is one or two iterations.  If a deliberately enormous
-        // block spans many loops we stop precisely at the fixed event capacity.
-        for (long long loop = firstLoop; loop <= lastLoop && !overflow; ++loop) {
-            const double loopStart = static_cast<double>(loop) * patternLength;
-            for (const CompiledEvent& compiled : snapshot.events) {
-                const double eventBeat = loopStart + compiled.beat;
-                if (eventBeat < startBeat - kEventEpsilon || eventBeat >= endBeat - kEventEpsilon)
-                    continue;
-                RenderEvent event = compiled.event;
-                const double eventFrame = (eventBeat - startBeat) * framesPerBeat;
-                event.sampleOffset = std::clamp(static_cast<int>(std::floor(eventFrame + 1.0e-8)), 0, frames - 1);
-                if (!emit(event))
-                    break;
+        const double firstLap = std::floor((startBeat - windowStart) / windowLength) - 1.0;
+        const double lastLap = std::floor((endBeat - kEventEpsilon - windowStart) / windowLength);
+        // The normal callback visits one or two laps. Cap pathological offline
+        // blocks as overflow rather than permitting callback work proportional
+        // to an unbounded host frame count.
+        if (lastLap - firstLap > static_cast<double>(maxBlockEvents)) {
+            overflow = true;
+        } else {
+            for (double lap = firstLap; lap <= lastLap && !overflow; lap += 1.0) {
+                const double lapStart = windowStart + lap * windowLength;
+                const double lapEnd = lapStart + windowLength;
+
+                // A crossing note starts at every selected-loop left boundary.
+                // A rebuild already chased an identical boundary at block zero.
+                if (!(rebuild && std::abs(lapStart - startBeat) <= kEventEpsilon)
+                    && lapStart >= startBeat - kEventEpsilon && lapStart < endBeat - kEventEpsilon)
+                    (void) emitChase(windowStart, lapStart);
+
+                for (const CompiledEvent& compiled : snapshot.events) {
+                    const double firstCopy = std::ceil((windowStart - compiled.beat - kEventEpsilon) / patternLength);
+                    int copies = 0;
+                    for (double copy = firstCopy; !overflow; copy += 1.0) {
+                        const double sourceBeat = compiled.beat + copy * patternLength;
+                        if (sourceBeat >= windowEnd - kEventEpsilon)
+                            break;
+                        // A corrupt/non-finite plan must not turn this bounded
+                        // loop into a realtime hazard.
+                        if (!finite(sourceBeat) || ++copies > maxBlockEvents) {
+                            overflow = true;
+                            break;
+                        }
+                        const double eventBeat = lapStart + (sourceBeat - windowStart);
+                        if (eventBeat < startBeat - kEventEpsilon || eventBeat >= endBeat - kEventEpsilon)
+                            continue;
+                        RenderEvent event = compiled.event;
+                        setSampleOffset(event, eventBeat);
+                        if (!emit(event))
+                            break;
+                    }
+                    if (overflow)
+                        break;
+                }
+
+                // The right edge is exclusive. Send per-note, bounded release
+                // offs there (not a CC panic), then the next lap's ons sort
+                // after them at the identical sample offset.
+                if (!overflow && !(rebuild && std::abs(lapEnd - startBeat) <= kEventEpsilon)
+                    && lapEnd >= startBeat - kEventEpsilon && lapEnd < endBeat - kEventEpsilon)
+                    (void) emitClippedOffs(lapEnd);
             }
         }
     }
@@ -538,6 +733,11 @@ int Scheduler::process(const PlaybackSnapshot& snapshot, const HostContext& cont
     wasPlaying = true;
     revision = snapshot.revision;
     expectedBeat = startBeat + blockBeats;
+    lastRequestedBeat = timelineRequested;
+    haveRequestedBeat = context.positionValid;
+    effectiveLoopEnabled = true;
+    effectiveLoopStart = windowStart;
+    effectiveLoopEnd = windowEnd;
     sortEvents(output.first(count));
     return static_cast<int>(count);
 }
@@ -551,10 +751,38 @@ void Scheduler::acceptRevision(std::uint64_t acceptedRevision) noexcept {
 
 void Scheduler::reset() noexcept {
     expectedBeat = 0.0;
+    lastRequestedBeat = 0.0;
+    effectiveLoopStart = 0.0;
+    effectiveLoopEnd = 0.0;
+    loopTimelineOffset = 0.0;
     wasPlaying = false;
     overflow = false;
     discontinuity = false;
+    effectiveLoopEnabled = false;
+    loopHostWrapped = false;
+    haveRequestedBeat = false;
     revision = 0;
+}
+
+void SampleEngine::releasePatternVoices(double sampleRate) noexcept {
+    const int releaseFrames = boundedRampFrames(sampleRate, kClickRampSeconds);
+    for (Voice& voice : voices) {
+        if (!voice.active || isLiveVoiceId(voice.noteId))
+            continue;
+
+        // A released document note must not become the start pitch for a later
+        // portamento onset after a seek/rebuild. Never clear a newer cache entry
+        // (including a live voice) that happens to use the same rack group.
+        if (voice.channel >= 0 && voice.channel < maxChannels
+            && voice.color >= 0 && voice.color < maxChannels) {
+            LastPitch& cached = audioState.lastPitch[static_cast<std::size_t>(voice.channel)]
+                                                       [static_cast<std::size_t>(voice.color)];
+            if (cached.valid && cached.channelId == voice.channelId && cached.sample == voice.sample
+                && cached.noteId == voice.noteId)
+                cached = {};
+        }
+        startRelease(voice, releaseFrames);
+    }
 }
 
 void SampleEngine::allNotesOff() noexcept {
@@ -709,7 +937,7 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
             // from slide eligibility, preserving its natural drum tail. Live
             // keyboard/mouse preview is held-note behaviour even on that row,
             // and must therefore receive a bounded release.
-            if (isLiveVoiceId(event.noteId) || gatedOrUnknownChannel) {
+            if (event.forceRelease || isLiveVoiceId(event.noteId) || gatedOrUnknownChannel) {
                 startRelease(voice, boundedRampFrames(sampleRate, kClickRampSeconds));
             }
             if (voice.channel >= 0 && voice.channel < maxChannels
@@ -743,7 +971,7 @@ void SampleEngine::handle(const RenderEvent& event, const PlaybackSnapshot& snap
             // eligibility (releaseRemaining remains zero). Fade that natural
             // tail once, but never restart the fade of an older duplicate on
             // every subsequent seek/retrigger.
-            if (voice.active && voice.channel == event.channel && voice.noteId == event.noteId
+            if (voice.active && voice.channel == event.channel && (voice.noteId == event.noteId || channel.cutItself)
                 && (!voice.releasing || voice.releaseRemaining == 0))
                 startRelease(voice, releaseFrames);
         }
