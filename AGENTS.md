@@ -50,3 +50,7 @@ The companion supports `--self-test` and `--validate <bundle>` without Logic or 
 Use a feature branch/worktree. Establish the current build/test baseline, then implement in small verified commits. Reuse the included research and existing modules; research only an unresolved API/host behavior. Finish each milestone with source, test results, installer and an honest scope statement. If the local environment lacks Logic/Accessibility, implement everything testable and request the smallest necessary real-Mac fixture rather than claiming success or abandoning the feature.
 
 Do not push, publish releases, broaden repository visibility, grant third parties access, or install onto the user's Mac unless separately authorized in that session. There are no credentials in this package. Keep the repository and user-provided sample/preset assets private.
+
+## Additional user feature — per-channel pitch
+
+Read `docs/Codex-Channel-Transpose-and-Scale-Mapping.md`: implement a per-channel transpose control and optional white-key target-scale mapping. This is distinct from note-edit shortcuts, sample root and tuning/sample rate. Preserve held-note destinations, raw recorded pitches and exactly-once export/destination transformation. The requirement is queued; the supplied source does not implement it yet.
