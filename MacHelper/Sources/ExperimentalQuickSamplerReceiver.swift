@@ -673,7 +673,10 @@ final class ExperimentalAXRuntime {
             }
         }
         try press(insertedSlot)
-        return try waitForExactPluginEditor(namedOneOf: identity.editorTitles, timeout: 3.0)
+        // The supplied Logic capture names plug-in windows after the track
+        // ("Inst 1"), not necessarily after the instrument. Only admit this
+        // freshly token-named track after its exact AU menu path was selected.
+        return try waitForExactPluginEditor(namedOneOf: Array(Set(identity.editorTitles + [name])).sorted(), timeout: 3.0)
     }
 
     /// Loads a native `.aupreset` only through the plug-in host's Settings
@@ -978,12 +981,27 @@ final class ExperimentalAXRuntime {
     }
 
     private func settingsPopup(in editor: ExperimentalAXNode) throws -> ExperimentalAXNode {
-        let labels: Set<String> = ["Settings", "Setting"]
-        return try unique(in: try descendants(of: editor.element, depth: 6), description: "verified plug-in Settings popup") { node in
+        let labels: Set<String> = ["settings", "setting"]
+        let descendants = try self.descendants(of: editor.element, depth: 3)
+        let labeled = descendants.filter { node in
             guard (node.role == "AXPopUpButton" || node.role == "AXButton"),
                   node.actions.contains(kAXPressAction as String) else { return false }
-            let exactLabel = [node.title, node.elementDescription].compactMap { $0 }.contains { labels.contains($0) }
-            return exactLabel && (node.actions.contains(kAXShowMenuAction as String) || node.actions.contains(kAXPressAction as String))
+            return [node.title, node.elementDescription].compactMap { $0 }.contains {
+                labels.contains($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            }
+        }
+        if !labeled.isEmpty {
+            guard labeled.count == 1 else { throw ExperimentalStageError("Plug-in Settings label is ambiguous.") }
+            return labeled[0]
+        }
+        // Actual inspection: the host Settings control has no title/description;
+        // it is a direct AXPopUpButton child with AXValue "Default Preset".
+        // Stay out of the AU's deeper custom content and reject the View percent.
+        return try unique(in: try self.descendants(of: editor.element, depth: 1), description: "host preset popup") { node in
+            guard node.role == "AXPopUpButton", node.actions.contains(kAXPressAction as String),
+                  let value = node.textValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty, !value.contains("%") else { return false }
+            return ![node.title, node.elementDescription].compactMap { $0 }.contains { $0.lowercased() == "view" }
         }
     }
 

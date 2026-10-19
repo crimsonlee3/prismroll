@@ -368,6 +368,86 @@ private:
     juce::Slider division, strength;
 };
 
+class PitchTransposeField final : public juce::Label
+{
+public:
+    explicit PitchTransposeField (std::shared_ptr<DialogValues> dialogValues)
+        : values (std::move (dialogValues))
+    {
+        setEditable (false, true, false);
+        setJustificationType (juce::Justification::centred);
+        setColour (juce::Label::textColourId, juce::Colour (0xffedf2f4));
+        setSize (156, 28);
+        setValue (valueFromText (values->amount, 0));
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        if (! event.mods.isLeftButtonDown()) return;
+        dragging = true;
+        dragStartY = (int) std::round (event.getPosition().y);
+        dragStartValue = value;
+    }
+
+    void mouseDrag (const juce::MouseEvent& event) override
+    {
+        if (! dragging || ! event.mods.isLeftButtonDown()) return;
+        setValue (dragStartValue + (dragStartY - (int) std::round (event.getPosition().y)) / 4);
+    }
+
+    void mouseUp (const juce::MouseEvent& event) override
+    {
+        dragging = false;
+        juce::Label::mouseUp (event);
+    }
+
+protected:
+    void paint (juce::Graphics& g) override
+    {
+        const auto bounds = getLocalBounds();
+        g.setColour (juce::Colour (0xff1c2226));
+        g.fillRect (bounds);
+        g.setColour ((isMouseOverOrDragging() || hasKeyboardFocus (true)) ? juce::Colour (0xff69c6d7)
+                                                                           : juce::Colour (0xff536169));
+        g.drawRect (bounds, 1);
+        g.setColour (findColour (juce::Label::textColourId));
+        g.setFont (15.0f);
+        g.drawText (getText(), bounds.reduced (6, 0), juce::Justification::centred, true);
+    }
+
+    void editorShown (juce::TextEditor* editor) override
+    {
+        juce::Label::editorShown (editor);
+        editor->setInputRestrictions (8, "+-0123456789");
+        // Return commits this field and cannot reach AlertWindow's Apply Off shortcut.
+        editor->setEscapeAndReturnKeysConsumed (true);
+    }
+
+    void textWasEdited() override { setValue (valueFromText (getText(), value)); }
+
+private:
+    static int valueFromText (const juce::String& text, int fallback)
+    {
+        const auto trimmed = text.trim();
+        if (trimmed.isEmpty()) return fallback;
+        const int signLength = trimmed[0] == '+' || trimmed[0] == '-' ? 1 : 0;
+        const auto digits = trimmed.substring (signLength);
+        if (digits.isEmpty() || ! digits.containsOnly ("0123456789")) return fallback;
+        return juce::jlimit (-24, 24, trimmed.getIntValue());
+    }
+
+    void setValue (int newValue)
+    {
+        value = juce::jlimit (-24, 24, newValue);
+        values->amount = juce::String (value);
+        setText (values->amount, juce::dontSendNotification);
+    }
+
+    std::shared_ptr<DialogValues> values;
+    int value = 0, dragStartValue = 0, dragStartY = 0;
+    bool dragging = false;
+};
+
 // finishEmbeddedDialog explicitly captures values while the editor still owns
 // this child. Destructor capture is only a teardown safety net.
 class CapturingAlert final : public juce::AlertWindow
@@ -564,6 +644,7 @@ public:
         {
             sliceStart = sliceEnd = p;
             sliceAltBypass = event.mods.isAltDown();
+            sliceGridLocked = event.mods.isShiftDown();
             dragKind = DragKind::slice;
             repaint();
             return;
@@ -724,6 +805,10 @@ public:
         {
             sliceEnd = p;
             sliceAltBypass = event.mods.isAltDown();
+            // Sample modifiers on every drag event: Shift can be pressed and
+            // released while the blade is held, and Alt must still opt out of
+            // the selected snap even in the vertical-guide mode.
+            sliceGridLocked = event.mods.isShiftDown();
             repaint();
             return;
         }
@@ -835,7 +920,8 @@ public:
         if (dragKind == DragKind::slice)
         {
             sliceEnd = event.getPosition();
-            sliceAltBypass = event.mods.isAltDown();
+            // Commit the last visible held guide. Mouse-up events can omit the
+            // modifier bits; do not turn an Alt/free preview into a snapped cut.
             commitSlice();
         }
         if (dragKind == DragKind::audition) endAudition();
@@ -973,6 +1059,7 @@ private:
     float auditionVelocity = 0.8f;
     juce::Point<int> sliceStart, sliceEnd;
     bool sliceAltBypass = false;
+    bool sliceGridLocked = false;
     bool marqueeToggle = false;
     double stretchAnchorStart = 0.0;
     double stretchOriginalEnd = 0.0;
@@ -1071,7 +1158,7 @@ private:
         {
             case Tool::pencil: return "Pencil tool (P) — add and move notes";
             case Tool::paint: return "Paint tool (B) — paint notes";
-            case Tool::slice: return "Slice tool (C) — split a clicked note";
+            case Tool::slice: return "Slice tool (C) — Shift vertical/grid-lock; Alt free";
             case Tool::deleteNotes: return "Delete tool (D) — delete clicked notes";
             case Tool::select: return "Select tool (E) — marquee select notes";
             case Tool::mute: return "Mute tool (T) — toggle note muting";
@@ -1209,7 +1296,7 @@ private:
             return;
         }
 
-        owner.setTooltip ({ });
+        owner.setTooltip (owner.tool == Tool::slice ? "Shift vertical/grid-lock; Alt free" : juce::String {});
         const bool canResize = owner.tool == Tool::pencil || owner.tool == Tool::paint
                             || owner.tool == Tool::slide || owner.tool == Tool::portamento;
         if (canResize)
@@ -1336,21 +1423,46 @@ private:
         auditionedId.reset();
     }
 
+    struct SliceGuide
+    {
+        juce::Point<double> from, to;
+        // A Shift guide owns one musical position.  Preserve that exact beat
+        // through clipping so a pixel round-trip cannot move a selected-grid cut.
+        std::optional<double> lockedBeat;
+    };
+
+    SliceGuide sliceGuide() const
+    {
+        const auto grid = gridArea();
+        const auto distance = std::hypot ((double) sliceEnd.x - sliceStart.x,
+                                          (double) sliceEnd.y - sliceStart.y);
+        const bool click = distance < 2.0;
+        if (sliceGridLocked)
+        {
+            // With snap off, snappedBeat is deliberately the current free beat:
+            // never substitute an arbitrary visual-grid fallback such as 1/8.
+            const auto beat = snappedBeat (xToBeat (sliceEnd.x), sliceAltBypass);
+            const auto x = (double) keyboardWidth + (beat - owner.viewBeat) * owner.zoomX;
+            return { { x, click ? (double) grid.getY() : (double) sliceStart.y },
+                     { x, click ? (double) grid.getBottom() : (double) sliceEnd.y }, beat };
+        }
+
+        if (click)
+            return { { (double) sliceStart.x, (double) grid.getY() },
+                     { (double) sliceStart.x, (double) grid.getBottom() }, {} };
+        return { { (double) sliceStart.x, (double) sliceStart.y },
+                 { (double) sliceEnd.x, (double) sliceEnd.y }, {} };
+    }
+
     void commitSlice()
     {
         const auto* sequence = owner.activeSequence();
         if (sequence == nullptr) return;
 
-        juce::Point<double> from { (double) sliceStart.x, (double) sliceStart.y };
-        juce::Point<double> to { (double) sliceEnd.x, (double) sliceEnd.y };
+        const auto guide = sliceGuide();
+        const auto from = guide.from;
+        const auto to = guide.to;
         const auto grid = gridArea();
-        if (std::hypot (to.x - from.x, to.y - from.y) < 2.0)
-        {
-            // A click is the familiar vertical cut line.  A drag retains the
-            // exact start-to-end gesture visible while the button is held.
-            from = { (double) sliceStart.x, (double) grid.getY() };
-            to = { (double) sliceStart.x, (double) grid.getBottom() };
-        }
 
         struct Cut { Id id; double beat; };
         std::vector<Cut> cuts;
@@ -1372,7 +1484,7 @@ private:
                 || ! clip (-dy, from.y - bounds.getY()) || ! clip (dy, bounds.getBottom() - from.y) || low > high) continue;
 
             const auto x = from.x + dx * ((low + high) * 0.5);
-            const auto cut = snappedBeat (xToBeat ((int) std::lround (x)), sliceAltBypass);
+            const auto cut = guide.lockedBeat.value_or (snappedBeat (xToBeat ((int) std::lround (x)), sliceAltBypass));
             const auto tick = 1.0 / ticksPerQuarter;
             if (cut > note.start + tick && cut < note.start + note.length - tick)
                 cuts.push_back ({ note.id, cut });
@@ -1931,13 +2043,9 @@ private:
 
         if (dragKind == DragKind::slice)
         {
-            auto from = sliceStart.toFloat();
-            auto to = sliceEnd.toFloat();
-            if (from.getDistanceFrom (to) < 2.0f)
-            {
-                from = { (float) sliceStart.x, (float) grid.getY() };
-                to = { (float) sliceStart.x, (float) grid.getBottom() };
-            }
+            const auto guide = sliceGuide();
+            const juce::Point<float> from { (float) guide.from.x, (float) guide.from.y };
+            const juce::Point<float> to { (float) guide.to.x, (float) guide.to.y };
             g.setColour (orange.withAlpha (0.20f));
             g.drawLine (from.x, from.y, to.x, to.y, 4.0f);
             g.setColour (orange.withAlpha (0.96f));
@@ -2138,10 +2246,17 @@ public:
         g.drawFittedText ("OUT", 250, 11, 32, 10, juce::Justification::centred, 1);
         g.drawFittedText ("SMP", 286, 11, 19, 10, juce::Justification::centred, 1);
         g.drawFittedText ("INS", 308, 11, 19, 10, juce::Justification::centred, 1);
-        g.drawFittedText (juce::String (visibleSteps) + " STEPS / 4-step groups / "
-                          + juce::String (firstBar) + (firstBar == lastBar ? "" : "-" + juce::String (lastBar))
-                          + " of " + juce::String (owner.rackBars) + " bars",
-                          338, 11, std::max (0, getWidth() - 338), 10, juce::Justification::centredLeft, 1);
+        // The ruler follows the real cell geometry rather than treating a multi-bar
+        // pattern as one uninterrupted strip.  Labels stay centred over their own
+        // 16-step bar when an eight-bar pattern is paged four (or fewer) bars at once.
+        for (int barStart = 0; barStart < visibleSteps; barStart += stepsPerBar())
+        {
+            const auto barEnd = std::min (visibleSteps, barStart + stepsPerBar());
+            const auto labelBounds = juce::Rectangle<int> (stepBounds (barStart).getX(), 11,
+                                                            std::max (1, stepBounds (barEnd - 1).getRight() - stepBounds (barStart).getX()), 10);
+            g.drawFittedText ("BAR " + juce::String (firstStep / stepsPerBar() + barStart / stepsPerBar() + 1),
+                              labelBounds, juce::Justification::centred, 1);
+        }
         g.setColour (juce::Colours::black.withAlpha (0.55f));
         g.drawLine (0.0f, 21.5f, (float) getWidth(), 21.5f);
 
@@ -2270,17 +2385,39 @@ private:
 
     static constexpr int rowHeight() { return 28; }
     static constexpr int stepsStart() { return 338; }
-    static constexpr int minimumStepPitch() { return 6; }
+    static constexpr int stepsPerBeat() { return 4; }
+    static constexpr int stepsPerBar() { return 16; }
+    // These are deliberately gaps in the geometry, not just separator strokes:
+    // a dense multi-bar pattern must still read as FL-style beats and bars.
+    static constexpr int beatGapPixels() { return 2; }
+    static constexpr int barGapPixels() { return 6; }
+    static constexpr int minimumStepPitch() { return 7; }
+
+    static int gridGapWidthForBars (int bars)
+    {
+        return bars * (stepsPerBar() / stepsPerBeat() - 1) * beatGapPixels()
+               + std::max (0, bars - 1) * barGapPixels();
+    }
+
+    static int minimumGridWidthForBars (int bars)
+    {
+        return bars * stepsPerBar() * minimumStepPitch() + gridGapWidthForBars (bars);
+    }
+
+    int visibleBarCount() const
+    {
+        const auto available = std::max (0, getWidth() - stepsStart());
+        for (const auto bars : { 8, 4, 2, 1 })
+            if (bars <= owner.rackBars && minimumGridWidthForBars (bars) <= available)
+                return bars;
+        // The editor's practical minimum width fits this case. Retain one whole
+        // bar as a fallback so the rack never renders partial beat groups.
+        return 1;
+    }
 
     int visibleStepCount() const
     {
-        const auto available = std::max (0, getWidth() - stepsStart());
-        const auto requested = owner.rackStepCount();
-        // Maintain full 4-step groups and at least a six-pixel hit pitch. At
-        // the normal 1150px editor width this fits all eight bars; narrower
-        // racks expose a multi-bar page window rather than reverting to one bar.
-        const auto capacity = std::max (16, (available / minimumStepPitch() / 16) * 16);
-        return std::min (requested, capacity);
+        return std::min (owner.rackStepCount(), visibleBarCount() * stepsPerBar());
     }
 
     int firstVisibleStep() const
@@ -2290,12 +2427,42 @@ private:
         return std::min (owner.rackStepPage * 16, maximum / 16 * 16);
     }
 
-    int pageAdvanceBars() const { return std::max (1, visibleStepCount() / 16); }
+    int pageAdvanceBars() const { return std::max (1, visibleStepCount() / stepsPerBar()); }
+
+    int gapsBeforeStep (int visibleStep) const
+    {
+        const auto first = firstVisibleStep();
+        const auto crossedBeatBoundaries = (first + visibleStep) / stepsPerBeat() - first / stepsPerBeat();
+        const auto crossedBarBoundaries = (first + visibleStep) / stepsPerBar() - first / stepsPerBar();
+        return (crossedBeatBoundaries - crossedBarBoundaries) * beatGapPixels()
+               + crossedBarBoundaries * barGapPixels();
+    }
+
+    float stepWidth() const
+    {
+        const auto visible = visibleStepCount();
+        const auto available = std::max (1, getWidth() - stepsStart());
+        // The final cell owns the right edge; only gaps before that last cell
+        // consume width. Do not create a phantom bar separator after it.
+        const auto internalGaps = gapsBeforeStep (std::max (0, visible - 1));
+        return std::max (1.0f, (float) (available - internalGaps) / (float) std::max (1, visible));
+    }
+
+    float stepLeft (int visibleStep) const
+    {
+        return (float) stepsStart() + (float) visibleStep * stepWidth() + (float) gapsBeforeStep (visibleStep);
+    }
 
     int stepX (int visibleStep) const
     {
-        const auto available = std::max (0, getWidth() - stepsStart());
-        return stepsStart() + (int) std::lround ((double) visibleStep * available / std::max (1, visibleStepCount()));
+        return (int) std::lround (stepLeft (visibleStep));
+    }
+
+    juce::Rectangle<int> stepBounds (int visibleStep) const
+    {
+        const auto left = stepX (visibleStep);
+        const auto right = (int) std::lround (stepLeft (visibleStep) + stepWidth());
+        return { left, 0, std::max (1, right - left), 1 };
     }
 
     static juce::Rectangle<int> rackLengthButton (int bars)
@@ -2331,9 +2498,18 @@ private:
     int stepAtX (int x) const
     {
         const auto visible = visibleStepCount();
-        const auto available = std::max (1, getWidth() - stepsStart());
-        const auto inWindow = juce::jlimit (0, visible - 1, (x - stepsStart()) * visible / available);
-        return firstVisibleStep() + inWindow;
+        const auto first = firstVisibleStep();
+        if (x <= stepsStart()) return first;
+        // Cell rectangles are half-open. A real beat/bar gap selects the cell
+        // immediately to its left, while the exact next-cell start selects that
+        // next step. This keeps every click deterministic without erasing gaps.
+        for (int inWindow = 0; inWindow < visible; ++inWindow)
+        {
+            const auto cell = stepBounds (inWindow);
+            if (x < cell.getX()) return first + std::max (0, inWindow - 1);
+            if (x < cell.getRight()) return first + inWindow;
+        }
+        return first + visible - 1;
     }
 
     void paintRow (juce::Graphics& g, int index, int y)
@@ -2342,7 +2518,8 @@ private:
         const bool active = index == owner.activeChannel();
         auto row = juce::Rectangle<int> (0, y, getWidth(), rowHeight());
         const bool dropTarget = fileDropActive && dropRow == index;
-        g.setColour (dropTarget ? juce::Colour (0xff40513d) : (active ? juce::Colour (0xff3b3834) : juce::Colour (0xff2c2927)));
+        const auto rowBackground = dropTarget ? juce::Colour (0xff40513d) : (active ? juce::Colour (0xff3b3834) : juce::Colour (0xff2c2927));
+        g.setColour (rowBackground);
         g.fillRect (row);
         if (dropTarget)
         {
@@ -2380,31 +2557,37 @@ private:
         const auto* s = sequenceForChannel (owner.document, index);
         const auto visible = visibleStepCount();
         const auto first = firstVisibleStep();
-        for (int groupStart = 0; groupStart < visible; groupStart += 4)
+        for (int groupStart = 0; groupStart < visible; groupStart += stepsPerBeat())
         {
-            const auto group = groupStart / 4;
-            const auto groupX = stepX (groupStart);
-            const auto groupRight = stepX (std::min (visible, groupStart + 4));
-            g.setColour ((group & 1) ? juce::Colour (0xff212629) : juce::Colour (0xff191d20));
-            g.fillRoundedRectangle ((float) groupX, (float) y + 5.0f, (float) std::max (1, groupRight - groupX), 18.0f, 2.0f);
-            for (int inGroup = 0; inGroup < 4; ++inGroup)
+            const auto group = (first + groupStart) / stepsPerBeat();
+            const auto groupEnd = std::min (visible, groupStart + stepsPerBeat());
+            const auto groupLeft = stepBounds (groupStart).getX();
+            const auto groupRight = stepBounds (groupEnd - 1).getRight();
+            g.setColour ((group & 1) ? juce::Colour (0xff22292d) : juce::Colour (0xff1b2023));
+            g.fillRoundedRectangle ((float) groupLeft, (float) y + 5.0f, (float) std::max (1, groupRight - groupLeft), 18.0f, 2.0f);
+            for (int inGroup = 0; inGroup < stepsPerBeat(); ++inGroup)
             {
                 const auto inWindow = groupStart + inGroup;
                 if (inWindow >= visible) break;
                 const auto step = first + inWindow;
                 const auto beat = (double) step * owner.rackStepBeats();
                 const bool present = s != nullptr && std::any_of (s->notes.begin(), s->notes.end(), [beat] (const Note& n) { return std::abs (n.start - beat) < 0.02; });
-                const auto left = stepX (inWindow);
-                const auto right = stepX (inWindow + 1);
-                auto r = juce::Rectangle<int> (left, y + 8, std::max (1, right - left), 12);
-                g.setColour (present ? stepRed : juce::Colour (0xff394044));
+                auto r = stepBounds (inWindow).withY (y + 8).withHeight (12);
+                g.setColour (present ? stepRed : ((group & 1) ? juce::Colour (0xff394044) : juce::Colour (0xff343b3f)));
                 g.fillRoundedRectangle (r.toFloat(), 2.0f);
                 g.setColour (juce::Colours::black.withAlpha (0.65f));
                 g.drawRoundedRectangle (r.toFloat(), 2.0f, 1.0f);
             }
-            // Retain FL's four-step grouping even when cells shrink to fit.
-            g.setColour (juce::Colours::black.withAlpha (0.70f));
-            g.drawLine ((float) groupRight - 0.5f, (float) y + 5.0f, (float) groupRight - 0.5f, (float) y + 23.0f, 1.0f);
+        }
+        // Cell outlines are antialiased, so clear the measured separators after
+        // they are drawn. These remain actual row-colour whitespace at every
+        // four-step beat, with a wider six-pixel break between 16-step bars.
+        g.setColour (rowBackground);
+        for (int groupStart = stepsPerBeat(); groupStart < visible; groupStart += stepsPerBeat())
+        {
+            const auto previousRight = stepBounds (groupStart - 1).getRight();
+            const auto nextLeft = stepBounds (groupStart).getX();
+            g.fillRect (previousRight, y + 5, std::max (0, nextLeft - previousRight), 18);
         }
     }
 
@@ -3096,20 +3279,25 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
     if (! juce::isPositiveAndBelow (channel, (int) document.channels.size())) return;
     const bool canHostInstrument = ! processor.isMidiEffect();
     juce::PopupMenu menu;
-    menu.addItem (1, "Select " + externalUtf8 (document.channels[(size_t) channel].name));
+    menu.addItem (2, "Load Sample...");
+    menu.addItem (3, "Load Instrument...", canHostInstrument);
+    menu.addSeparator();
     menu.addItem (6, "Rename...");
-    menu.addItem (13, "Pitch settings...  (" + juce::String (document.channels[(size_t) channel].transposeSemitones) + " st)");
     menu.addItem (14, "Duplicate channel", document.channels.size() < static_cast<size_t>(maxChannels) && !processor.isRecording());
     menu.addItem (11, "Delete channel");
+    menu.addItem (13, "Pitch settings...  (" + juce::String (document.channels[(size_t) channel].transposeSemitones) + " st)");
     menu.addSeparator();
-    menu.addItem (2, "Load Sample...");
+    menu.addItem (4, "Show plugin window", canHostInstrument && document.channels[(size_t) channel].destination == Destination::hosted);
+#if JUCE_MAC
+    if (document.channels[(size_t) channel].destination == Destination::hosted)
+        menu.addItem (17, "Send instrument + MIDI to Logic helper...", canHostInstrument && !processor.isRecording());
+#endif
+    menu.addItem (1, "Select " + externalUtf8 (document.channels[(size_t) channel].name));
     if (document.channels[(size_t) channel].destination == Destination::sample && document.channels[(size_t) channel].sample) {
         const int root = document.channels[(size_t) channel].sample->rootKey;
         menu.addItem (15, "Sample root...  " + juce::MidiMessage::getMidiNoteName(root, true, true, 5) + " / MIDI " + juce::String(root));
         menu.addItem (16, "Detect sample root again", !processor.isRecording() && !document.channels[(size_t) channel].sample->isPreviewTone);
     }
-    menu.addItem (3, "Load Instrument...", canHostInstrument);
-    menu.addItem (4, "Show plugin window", canHostInstrument);
     menu.addItem (7, "Sampler portamento time...", canHostInstrument && document.channels[(size_t) channel].destination == Destination::sample);
     if (canHostInstrument && document.channels[(size_t) channel].destination == Destination::sample)
         menu.addItem (10, "Cut itself", true, document.channels[(size_t) channel].cutItself);
@@ -3147,6 +3335,7 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
                 self->selected.clear(); self->rack->repaint(); self->roll->repaint(); self->repaint();
                 self->setStatus(self->processor.getStatus());
             }
+            else if (result == 17) { self->processor.sendInstrumentToLogicHelper(channel); self->setStatus(self->processor.getStatus()); }
             else if (result == 15) self->showSampleRootDialog(channel);
             else if (result == 16) { self->processor.detectSampleRoot(channel); self->setStatus(self->processor.getStatus()); }
             else if (result == 11) {
@@ -3244,7 +3433,9 @@ void PrismEditor::showChannelPitchDialog (int channel)
     values->amount = juce::String (current.transposeSemitones);
     values->second = rootNames[(size_t) juce::jlimit (0, 11, current.scaleRoot)];
     auto alert = std::make_unique<CapturingAlert> ("Channel Pitch Settings", values);
-    alert->addTextEditor ("amount", values->amount, "Transpose (-24 to +24 semitones; integer st)");
+    auto transpose = std::make_unique<PitchTransposeField> (values);
+    transpose->setName ("Transpose (-24 to +24 st; drag vertically or double-click to type)");
+    alert->addCustomComponent (transpose.release());
     alert->addTextEditor ("second", values->second, "White-key target root C through B");
     alert->addTextBlock ("Off is the default. Major/Natural minor maps only C-major white keys; black keys are ignored.");
     alert->addButton ("Apply Off", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -3984,14 +4175,24 @@ void PrismEditor::showEmbeddedDialog (std::unique_ptr<juce::AlertWindow> dialog,
     activeDialog->setAlwaysOnTop (true);
 
     const auto available = getLocalBounds().reduced (24);
-    const auto width = std::min (440, std::max (280, available.getWidth()));
-    const auto height = std::min (330, std::max (150, available.getHeight()));
-    activeDialog->setBounds (available.withSizeKeepingCentre (width, height));
+    const auto natural = activeDialog->getBounds();
+    const auto maxWidth = std::max (1, available.getWidth());
+    const auto maxHeight = std::max (1, available.getHeight());
+    const auto width = juce::jlimit (std::min (280, maxWidth), maxWidth, natural.getWidth());
+    const auto height = juce::jlimit (std::min (150, maxHeight), maxHeight, natural.getHeight());
+    const auto fitted = available.withSizeKeepingCentre (width, height);
+    if (activeDialog->getBounds() != fitted)
+        activeDialog->setBounds (fitted);
     auto* shown = activeDialog.get();
     juce::Component::SafePointer<PrismEditor> safeThis (this);
-    shown->enterModalState (true, juce::ModalCallbackFunction::create ([safeThis] (int result)
+    juce::Component::SafePointer<juce::AlertWindow> safeDialog (shown);
+    shown->enterModalState (true, juce::ModalCallbackFunction::create ([safeThis, safeDialog] (int result)
     {
-        if (auto* self = safeThis.getComponent()) self->finishEmbeddedDialog (result);
+        // A manual cancel or editor teardown can destroy this dialog before its
+        // queued callback runs. Never let that old callback dismiss a new one.
+        if (auto* self = safeThis.getComponent(); self != nullptr && safeDialog != nullptr
+            && self->activeDialog.get() == safeDialog.getComponent())
+            self->finishEmbeddedDialog (result);
     }), false);
 }
 

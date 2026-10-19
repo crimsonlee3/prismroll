@@ -4,11 +4,11 @@
 namespace prism {
 void launchQuickSamplerTransferHelper(const juce::File& manifest, std::function<void(juce::String)> completed) {
     // This only launches the companion with a local document. Logic automation is
-    // separately permissioned and disabled until the target build is calibrated.
+    // separately permissioned and started only by an explicit helper UI action.
     @autoreleasepool {
         const juce::File app("/Applications/PrismRoll Logic Transfer.app");
         if (!app.isDirectory() || !manifest.existsAsFile()) {
-            completed("Install the PrismRoll Logic Transfer companion with the 0.1.6 PKG before sending a sample.");
+            completed("Install the PrismRoll Logic Transfer companion with the matching PKG before sending a sample or Audio Unit.");
             return;
         }
         NSString* appPath = [NSString stringWithUTF8String:app.getFullPathName().toRawUTF8()];

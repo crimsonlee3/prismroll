@@ -97,15 +97,19 @@ static juce::Point<float> exactStepPoint (juce::Component& rack, int visibleStep
 {
     constexpr int stepsStart = 338;
     const int available = std::max (1, rack.getWidth() - stepsStart);
-    return { static_cast<float> (stepsStart + (inWindow + 0.5) * available / std::max (1, visibleSteps)), 36.0f };
+    const auto gapsBefore = [] (int step) { return (step / 4 - step / 16) * 2 + (step / 16) * 6; };
+    const float width = static_cast<float> (available - gapsBefore (visibleSteps - 1)) / visibleSteps;
+    return { stepsStart + (inWindow + 0.5f) * width + gapsBefore (inWindow), 36.0f };
 }
 
 static int visibleStepsForWidth (const juce::Component& rack, int requested)
 {
-    constexpr int stepsStart = 338, minimumCell = 6;
+    constexpr int stepsStart = 338, minimumCell = 7;
     const int available = std::max (0, rack.getWidth() - stepsStart);
-    const int capacity = std::max (16, (available / minimumCell / 16) * 16);
-    return std::min (requested, capacity);
+    for (const int bars : { 8, 4, 2, 1 })
+        if (bars * 16 <= requested && bars * 16 * minimumCell + bars * 3 * 2 + (bars - 1) * 6 <= available)
+            return bars * 16;
+    return 16;
 }
 
 static void testFullSpanModeAndLastBarCells (const juce::File& output)
@@ -145,6 +149,10 @@ static void testFullSpanModeAndLastBarCells (const juce::File& output)
 static void testEightBarFitAndSafePaging (const juce::File& output)
 {
     Fixture fixture;
+    // Eight grouped bars need room for real beat/bar gaps. At default width the
+    // new dedicated grouping test checks four visible bars; a wider view fits all eight.
+    fixture.editor->setSize (1600, 780);
+    prism::EditorTestAccess::showRack (*fixture.editor);
     const int left = juce::ModifierKeys::leftButtonModifier;
     fixture.rack->mouseDown (mouse (*fixture.rack, lengthButton (8), lengthButton (8), left));
     check (prism::EditorTestAccess::rackBars (*fixture.editor) == 8 && prism::EditorTestAccess::rackSteps (*fixture.editor) == 128,
@@ -186,10 +194,13 @@ static void testOwnedPitchSettingsDialogAndSingleUndo()
     auto* dialog = prism::EditorTestAccess::dialog (*fixture.editor);
     check (dialog != nullptr && dialog->getParentComponent() == fixture.editor,
            "Pitch settings dialog is not owned by the plug-in editor");
-    auto* amount = dialog->getTextEditor ("amount");
+    auto* amount = dynamic_cast<juce::Label*> (dialog->getCustomComponent (0));
     auto* root = dialog->getTextEditor ("second");
     check (amount != nullptr && root != nullptr, "Owned pitch settings dialog omitted editable transpose/scale fields");
-    amount->setText ("+12", false);
+    amount->showEditor();
+    check (amount->getCurrentTextEditor() != nullptr, "Numeric transpose field did not enter typed editing");
+    amount->getCurrentTextEditor()->setText ("+12", false);
+    amount->hideEditor (false);
     root->setText ("D", false);
     prism::EditorTestAccess::finishDialog (*fixture.editor, 3); // Major
     auto document = fixture.processor.getDocument();

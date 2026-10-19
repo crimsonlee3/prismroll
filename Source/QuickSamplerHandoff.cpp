@@ -36,7 +36,7 @@ bool PrismProcessor::sendSampleToLogicHelper(int channel) {
 #if JUCE_MAC
     const juce::File app("/Applications/PrismRoll Logic Transfer.app");
     if (!app.isDirectory()) {
-        setStatus("Install the matching 0.1.9 development PKG to add the PrismRoll Logic Transfer companion in Applications.");
+        setStatus("Install the matching 0.1.10 development PKG to add the PrismRoll Logic Transfer companion in Applications.");
         return false;
     }
     auto manifest = prepareQuickSamplerTransferV2(channel);
@@ -45,7 +45,7 @@ bool PrismProcessor::sendSampleToLogicHelper(int channel) {
     launchQuickSamplerTransferHelper(manifest, [this, alive](juce::String error) {
         if (alive.expired()) return;
         if (error.isNotEmpty()) setStatus("Could not open Logic Transfer helper: " + error);
-        else setStatus("Opened the sample-v2 transfer plan. No track is created without Check transfer, an approved Logic profile, and an explicit Create action.");
+        else setStatus("Opened the sample + MIDI helper. Guided dragging remains available; the automatic test requires explicit opt-in.");
     });
     return true;
 #else

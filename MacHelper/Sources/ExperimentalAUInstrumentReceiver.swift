@@ -281,7 +281,7 @@ private final class ExperimentalAUInstrumentRun {
             let editor = try runtime.selectAudioUnitStereo(forSelectedTrackNamed: tokenTrackName, identity: identity)
             stages.append(.exactAudioUnitStereoSelected)
             stages.append(.exactPluginEditorVerified)
-            diagnostics.append("Logic exposed exactly the requested Audio Units > \(identity.manufacturerMenuTitle) > \(identity.pluginMenuTitles.joined(separator: " / ")) > Stereo path and one exact editor title.")
+            diagnostics.append("Logic exposed exactly the requested Audio Units > \(identity.manufacturerMenuTitle) > \(identity.pluginMenuTitles.joined(separator: " / ")) > Stereo path and one exact editor for the newly token-named track.")
             loadNativePreset(in: editor)
         } catch {
             fail(error, state: .partialNewTrackKept)

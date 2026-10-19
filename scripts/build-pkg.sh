@@ -82,7 +82,7 @@ with open(path,'wb') as f: plistlib.dump(bundles,f)
 PY
 
 /usr/bin/pkgbuild --root "$PAYLOAD" --component-plist "$WORK/components.plist" \
-  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.9 \
+  --scripts "$SCRIPTS" --identifier im.prismroll.audio-units.pkg --version 0.1.10 \
   --install-location /Library/Audio/Plug-Ins/Components --ownership recommended \
   "$WORK/PrismRoll-AudioUnits.pkg"
 
@@ -140,14 +140,14 @@ for e in entries:
 with open(p,'wb') as f: plistlib.dump(entries,f)
 HELPERPLIST
 /usr/bin/pkgbuild --root "$HELPER_PAYLOAD" --component-plist "$WORK/helper-components.plist" \
-  --scripts "$HELPER_SCRIPTS" --identifier im.prismroll.logic-transfer.pkg --version 0.1.9 \
+  --scripts "$HELPER_SCRIPTS" --identifier im.prismroll.logic-transfer.pkg --version 0.1.10 \
   --install-location /Applications --ownership recommended "$WORK/PrismRoll-Logic-Transfer.pkg"
 
 cat > "$RESOURCES/welcome.html" <<'HTML'
 <!doctype html><html><head><meta charset="utf-8"><style>body{font:14px -apple-system,sans-serif;padding:10px;color:#222}h1{font-size:24px}</style></head><body>
-<h1>PrismRoll 0.1.9</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
+<h1>PrismRoll 0.1.10</h1><p>Install the native piano roll and Channel Rack for Logic Pro.</p>
 <p>This installer includes <b>PrismRoll</b> (instrument) and <b>PrismRoll MIDI FX</b>. Both support Apple Silicon and Intel Macs. A separate <b>PrismRoll Logic Transfer</b> transfer app is installed in Applications.</p>
-<p><b>Quit Logic Pro before continuing.</b> macOS will request an administrator password or Touch ID to install the Audio Units for all users.</p>
+<p><b>Quit Logic Pro and PrismRoll Logic Transfer before continuing.</b> macOS will request an administrator password or Touch ID to install the Audio Units for all users.</p>
 <p>This is a development build, not a completed FL Studio recreation. The plugin binaries passed Apple's AU validator on the Mac build server.</p>
 </body></html>
 HTML
@@ -157,6 +157,7 @@ cat > "$RESOURCES/readme.html" <<'HTML'
 <p>Both Audio Units are installed in <b>/Library/Audio/Plug-Ins/Components</b>. Existing system-wide PrismRoll components are backed up before replacement in <b>/Library/Audio/Plug-Ins/PrismRoll-Backups</b>.</p>
 <p>This installer does not automatically quit Logic, delete plugin caches, change Gatekeeper, or disable any macOS security setting.</p>
 <h2>Quick Sampler companion</h2><p>Right-click a loaded sample channel and choose Transfer sample + MIDI to Logic. Guided tiles and the experimental automatic receiver share the same validated files and root mapping. <b>Experimental automatic transfer is enabled only by its explicit checkbox/button in an Untitled blank test project.</b> It uses Accessibility, bounded mouse/file-drag events and local Quick Sampler window recognition; Screen Recording approval is needed for visual checks. This is not proven end-to-end Logic compatibility. Missing controls stop with a stage report and leave any new track for inspection. There is no automatic project save, deletion, closure or background service.</p>
+<h2>Third-party Audio Unit companion</h2><p>Right-click a loaded Audio Unit channel and choose Send instrument + MIDI to Logic helper. Its opt-in test creates a matching AU track and loads the captured native preset, then lets you drag MIDI onto that track. Use only a new Untitled English Logic Pro 11.0.1 test project. Settings-label readback is not proof of restored audio. External libraries must remain installed; VST3 state is not converted to AU. The manual preset-load/MIDI fallback remains available. Rack bars have visible 16-step gaps, channel menu priorities are reordered, Shift locks precise vertical slices to the selected grid, and the numeric transpose control can be dragged or typed.</p>
 <h2>Development signing</h2><p>The Audio Unit binaries are ad-hoc signed. This package is not Developer ID-signed or notarized. macOS may display a security prompt or block installation. Use only the normal macOS approval interface if you choose to allow it.</p>
 <h2>Testing</h2><p>Use a new Logic test project first. Select COUNT 4, arm PrismRoll REC, then press Logic Play. The Rack AU emits four audio-only clicks before pattern playback and capture begin at pattern bar one. Turn Logic's click off when using PrismRoll's click to avoid doubling; the audio-less MIDI FX version uses Logic's audible click. Leave Logic Record off for this workflow. This update adds per-channel transpose and optional white-key scale mapping, actual paint/slice/mute gestures, reused note lengths, expanded visible Rack steps and host-beat-phase count-in. Notes-only MIDI bakes sounding pitches once; this build includes both guided and experimental automatic sample transfer, plus automatic root suggestions/manual overrides and independent channel duplication. Automatic receiver dispatch is not proof of region contents or sound. Native slides/portamento and Cut Itself transfer are not supported by the experimental route; source channel gain/pan are not copied by that baseline. Hosted editors stay inside PrismRoll. FL feature parity, central receivers and comprehensive host compatibility remain in development. MIDI FX transmits ordinary notes, not native sampler slides.</p>
 </body></html>
@@ -173,7 +174,7 @@ HTML
 cat > "$WORK/Distribution.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>PrismRoll 0.1.9 — Audio Units</title>
+  <title>PrismRoll 0.1.10 — Audio Units</title>
   <welcome file="welcome.html" mime-type="text/html"/>
   <readme file="readme.html" mime-type="text/html"/>
   <conclusion file="conclusion.html" mime-type="text/html"/>
@@ -187,12 +188,12 @@ cat > "$WORK/Distribution.xml" <<'XML'
   <choice id="audio-units" visible="false" enabled="false" selected="true" title="PrismRoll Audio Units">
     <pkg-ref id="im.prismroll.audio-units.pkg"/>
   </choice>
-  <pkg-ref id="im.prismroll.logic-transfer.pkg" version="0.1.9" onConclusion="none">PrismRoll-Logic-Transfer.pkg</pkg-ref>
-  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.9" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
+  <pkg-ref id="im.prismroll.logic-transfer.pkg" version="0.1.10" onConclusion="none">PrismRoll-Logic-Transfer.pkg</pkg-ref>
+  <pkg-ref id="im.prismroll.audio-units.pkg" version="0.1.10" onConclusion="none">PrismRoll-AudioUnits.pkg</pkg-ref>
 </installer-gui-script>
 XML
 
-FINAL="$OUTPUT/PrismRoll-v0.1.9-macOS-Installer.pkg"
+FINAL="$OUTPUT/PrismRoll-v0.1.10-macOS-Installer.pkg"
 /usr/bin/productbuild --distribution "$WORK/Distribution.xml" --resources "$RESOURCES" \
   --package-path "$WORK" "$FINAL"
 /usr/sbin/installer -showChoicesXML -pkg "$FINAL" -target / > "$OUTPUT/installer-choices.xml"
