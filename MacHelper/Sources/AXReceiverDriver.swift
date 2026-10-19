@@ -235,7 +235,7 @@ final class NativeAXReceiverDriver: AXReceiverDriving {
         for component in selector.path {
             let children = try childElements(of: current, maximum: component.maximumDirectChildren,
                                              context: selector.name)
-            let matches = try children.filter { try matches($0, component: component) }
+            let matches = try children.filter { try self.matches($0, component: component) }
             guard matches.count == 1, let match = matches.first else {
                 if matches.isEmpty { throw AXReceiverDriverFailure.missingElement("Profile selector \(selector.name) found no exact match.") }
                 throw AXReceiverDriverFailure.ambiguousElement("Profile selector \(selector.name) found \(matches.count) exact matches.")
@@ -246,7 +246,7 @@ final class NativeAXReceiverDriver: AXReceiverDriving {
     }
 
     private func matches(_ element: AXUIElement, component: AXReceiverPathComponent) throws -> Bool {
-        guard optionalStringValue(element, attribute: .description, fallbackAXAttribute: kAXRoleAttribute) == component.role else { return false }
+        guard optionalStringValue(element, attribute: .description, fallbackAXAttribute: kAXRoleAttribute as CFString) == component.role else { return false }
         if let identifier = component.stableIdentifier,
            optionalStringValue(element, attribute: .identifier) != identifier { return false }
         if let title = component.exactTitle,
