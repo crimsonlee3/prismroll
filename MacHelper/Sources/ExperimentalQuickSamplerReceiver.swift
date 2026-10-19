@@ -162,6 +162,7 @@ private final class ExperimentalRun {
             }
             stages.append("preflight")
             diagnostics.append("Experimental gate accepted only an Untitled English Logic Pro 11.0.1 Tracks window with a stopped bar-1 transport.")
+            diagnostics.append("Inactive glide-time settings do not block plain notes. Source Rack gain/pan are not applied by this baseline receiver; matching-track structure and sample root/mode are the experiment, not exact mixer-level parity.")
             createTrack()
         } catch {
             fail(error, state: .failedBeforeMutation)
@@ -192,7 +193,7 @@ private final class ExperimentalRun {
         }
         let source = plan.plan.source
         guard !source.cutItself, source.nativeSlideNoteCount == 0, source.portamentoNoteCount == 0,
-              source.noteExpressionCount == 0, source.portamentoSeconds == 0 else {
+              source.noteExpressionCount == 0 else {
             throw ExperimentalStageError("Native slides, portamento, note expression, Cut Itself, or other unsupported playback semantics are blocked in this experiment.")
         }
         _ = try payload.verifiedFileURL(for: .sample)
@@ -686,7 +687,7 @@ private final class ExperimentalAXRuntime {
         let field = try selectedInspectorTrackNameField(matching: header.currentName)
         try setValue(field, to: name)
         try confirm(field)
-        _ = try wait(timeout: 1.5, label: "confirmed fresh Inspector track name") {
+        _ = try wait(timeout: 1.5, label: "confirmed fresh Inspector track name") { () throws -> Bool? in
             let inspectorReadback = try self.node(for: field.element)
             guard inspectorReadback.textValue == name else { return nil }
             let headers = try self.trackHeaders()
@@ -745,7 +746,7 @@ private final class ExperimentalAXRuntime {
     /// transfer. `.copy` alone is intentionally insufficient evidence.
     func waitForFreshMIDIRegion(_ target: ExperimentalMIDIDropTarget, timeout: TimeInterval) throws -> Bool {
         do {
-            _ = try wait(timeout: timeout, label: "fresh MIDI AXRegion") {
+            _ = try wait(timeout: timeout, label: "fresh MIDI AXRegion") { () throws -> Bool? in
                 let headers = try self.trackHeaders()
                 guard let current = headers.first(where: { $0 == target.header }), current.currentName == target.header.currentName else {
                     return nil
