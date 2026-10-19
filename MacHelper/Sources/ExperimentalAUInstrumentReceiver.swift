@@ -60,6 +60,7 @@ final class ExperimentalAUInstrumentReceiver {
     /// Logic, post an AX action, or open a file panel.
     static func runStaticSelfTests() throws {
         try ExperimentalAUInstrumentReceiverSelfTest.run()
+        try AUAssetLocation013SelfTests.run()
     }
 
     /// Primary two-step path: create the exact AU instrument and dispatch native
@@ -171,10 +172,9 @@ private final class ExperimentalAUInstrumentRun {
         }
         try requireVerifiedFile(transfer.presetURL, extension: "aupreset", label: "native preset")
         try requireVerifiedFile(transfer.midiURL, extension: "mid", label: "MIDI")
-        guard transfer.presetURL.deletingLastPathComponent().standardizedFileURL.path.hasPrefix(transfer.directory.standardizedFileURL.path + "/"),
-              transfer.midiURL.deletingLastPathComponent().standardizedFileURL.path.hasPrefix(transfer.directory.standardizedFileURL.path + "/") else {
-            throw ExperimentalStageError("Validated AU asset URLs are not inside the selected validated transfer directory.")
-        }
+        try AUInstrumentAssetLocationPreflight.requireFixedAssets(presetURL: transfer.presetURL,
+                                                                  midiURL: transfer.midiURL,
+                                                                  directory: transfer.directory)
         // The validator has already resolved the three numeric fields against
         // AudioComponent registry metadata and retained its registered display
         // name. The receiver only converts that exact registry spelling into
@@ -343,6 +343,24 @@ private final class ExperimentalAUInstrumentRun {
         guard !didFinish else { return }
         didFinish = true
         completed(value)
+    }
+}
+
+/// Path-only invariant shared by production preflight and native regressions.
+/// Full digest, plain-file, native preset/MIDI and registry checks still run
+/// before this check and before any Logic operation. Assets must be direct
+/// fixed children, not a directory-prefix approximation or nested substitute.
+enum AUInstrumentAssetLocationPreflight {
+    static func requireFixedAssets(presetURL: URL, midiURL: URL, directory: URL) throws {
+        guard directory.isFileURL, presetURL.isFileURL, midiURL.isFileURL else {
+            throw ExperimentalStageError("AU transfer assets must use local file URLs.")
+        }
+        let root = directory.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let preset = presetURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let midi = midiURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        guard preset == root + ["instrument.aupreset"], midi == root + ["notes.mid"] else {
+            throw ExperimentalStageError("Validated AU asset URLs do not identify the fixed preset and MIDI files directly inside the selected validated transfer directory.")
+        }
     }
 }
 

@@ -22,6 +22,16 @@ jobs:
           export PRISM_QUICK_SAMPLER_FIXTURE="$GITHUB_WORKSPACE/Tests/fixtures/quick-sampler-bundle"
           bash scripts/build-helper.sh build-helper 2>&1 | tee helper-validation.txt
           bash scripts/test-mac-helper-document-open.sh 2>&1 | tee -a helper-validation.txt
+      - name: Build and install-test companion-only hotfix
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-transfer-helper-pkg.sh "build-helper/PrismRoll Logic Transfer.app" build-helper | tee helper-package-build.txt
+          sudo installer -pkg build-helper/PrismRoll-Logic-Transfer-v0.1.13-Hotfix.pkg -target / 2>&1 | tee helper-install.txt
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "/Applications/PrismRoll Logic Transfer.app"
+          /usr/bin/lipo "/Applications/PrismRoll Logic Transfer.app/Contents/MacOS/PrismRollLogicTransfer" -verify_arch arm64 x86_64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' '/Applications/PrismRoll Logic Transfer.app/Contents/Info.plist')" = 0.1.13
+          "/Applications/PrismRoll Logic Transfer.app/Contents/MacOS/PrismRollLogicTransfer" --self-test | tee helper-installed-tests.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -29,4 +39,9 @@ jobs:
           path: |
             helper-validation.txt
             build-helper/PrismRoll Logic Transfer.app/
+            build-helper/*.pkg
+            build-helper/*-SHA256.txt
+            helper-package-build.txt
+            helper-install.txt
+            helper-installed-tests.txt
           retention-days: 7

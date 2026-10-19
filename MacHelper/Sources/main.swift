@@ -109,7 +109,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         // path is read from the untrusted payload; production launches write none.
         guard let reportURL = documentOpenTestReportURL else { return }
         let report: [String: Any] = ["pid": Int(ProcessInfo.processInfo.processIdentifier),
-                                    "appVersion": "0.1.12", "uiReady": uiReady,
+                                    "appVersion": "0.1.13", "uiReady": uiReady,
                                     "opened": documentOpenReceipts]
         do {
             let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
@@ -121,7 +121,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 840),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "PrismRoll Logic Transfer — 0.1.12"
+        window.title = "PrismRoll Logic Transfer — 0.1.13"
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 660, height: 650)
         window.center()

@@ -312,6 +312,9 @@ struct AUInstrumentTransferValidator {
         try AUInstrumentTransferFixture.require(valid.presetName == "Fake Captured Preset", "fake AU preset name was not read")
         try AUInstrumentTransferFixture.require(valid.midiSummary.noteCount == 1, "fake SMF note count was not parsed")
         try AUInstrumentTransferFixture.require(valid.installedName == "Fixture Vendor: Fixture Instrument", "injected registry identity was not retained")
+        try AUInstrumentAssetLocationPreflight.requireFixedAssets(presetURL: valid.presetURL,
+                                                                  midiURL: valid.midiURL,
+                                                                  directory: valid.directory)
 
         let wrongCatalog = AUInstrumentTransferValidator(catalogLookup: { _ in [] })
         do {
