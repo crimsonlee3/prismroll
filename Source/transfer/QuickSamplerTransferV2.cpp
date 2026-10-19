@@ -129,14 +129,12 @@ bool sourcePlan (const Document& original, int channelIndex, Document& v1Clone,
     cloneChannel.scaleMapping = off;
     cloneChannel.scaleRoot = 0;
 
-    if (cloneChannel.sampleMode == SampleMode::gated)
-        addUnsupported (summary.warnings, summary.unsupported, "gatedPlaybackMode");
+    // Classic/gated playback is a mode-mapping requirement, not a private
+    // note semantic. The experimental receiver applies and verifies the mode.
     if (cloneChannel.muted)
         addUnsupported (summary.warnings, summary.unsupported, "sourceChannelMuted");
     if (cloneChannel.solo)
         addUnsupported (summary.warnings, summary.unsupported, "sourceChannelSolo");
-    if (std::abs (cloneChannel.portamentoSeconds - 0.1) > 0.000001)
-        addUnsupported (summary.warnings, summary.unsupported, "channelPortamentoSeconds");
 
     auto* cloneSequence = sequence (v1Clone, cloneChannel.id);
     const auto* authoredSequence = sequence (original, sourceChannel.id);
@@ -160,6 +158,8 @@ bool sourcePlan (const Document& original, int channelIndex, Document& v1Clone,
         if (authored.portamento) {
             ++summary.portamentoNotes;
             addUnsupported (summary.warnings, summary.unsupported, "portamento");
+            if (std::abs (cloneChannel.portamentoSeconds - 0.1) > 0.000001)
+                addUnsupported (summary.warnings, summary.unsupported, "channelPortamentoSeconds");
         }
         if (! same (authored.finePitch, 0.0f) || ! same (authored.pan, 0.0f)
             || ! same (authored.modX, 0.5f) || ! same (authored.modY, 0.0f)) {

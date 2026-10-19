@@ -117,6 +117,15 @@ juce::File testBakedPitchAndImmutableSource (const juce::File& folder) {
 }
 
 void testCalibrationAndSourceAttributes (const juce::File& folder) {
+    auto plain = fixtureDocument();
+    plain.channels[0].sampleMode = SampleMode::gated;
+    plain.channels[0].portamentoSeconds = 0.3; // Inactive: no portamento notes.
+    const auto plainPlan = writeQuickSamplerTransferPlanV2 (plain, 0, folder.getChildFile ("plain-classic"));
+    check (plainPlan.ok && plainPlan.unsupportedFeatures.isEmpty()
+           && plainPlan.calibrationRequirements.contains ("sampleModeControlCalibration"),
+           "Plain Classic notes or an inactive custom glide time incorrectly blocked both transfer paths");
+    check (json (plainPlan.manifestFile)["source"]["playbackMode"].toString() == "gated",
+           "Classic support must preserve its requested mode, not silently convert it to One Shot");
     auto document = fixtureDocument();
     auto& channel = document.channels[0];
     channel.gain = 0.8f; // Defaults remain a profile/calibration requirement, not a malformed plan.
@@ -142,7 +151,7 @@ void testCalibrationAndSourceAttributes (const juce::File& folder) {
            && plan.calibrationRequirements.contains ("sampleModeControlCalibration")
            && plan.calibrationRequirements.contains ("outputPairControlCalibration")
            && plan.calibrationRequirements.contains ("cutItselfControlCalibration"), "Default gain/pan did not remain calibration requirements");
-    check (plan.unsupportedFeatures.contains ("gatedPlaybackMode") && plan.unsupportedFeatures.contains ("nativeSlide")
+    check (! plan.unsupportedFeatures.contains ("gatedPlaybackMode") && plan.unsupportedFeatures.contains ("nativeSlide")
            && plan.unsupportedFeatures.contains ("portamento") && plan.unsupportedFeatures.contains ("noteExpression")
            && plan.unsupportedFeatures.contains ("channelPortamentoSeconds"), "V2 lost real unsupported semantic flags");
     const auto manifest = json (plan.manifestFile);
@@ -156,7 +165,7 @@ void testCalibrationAndSourceAttributes (const juce::File& folder) {
 
 void testIgnoredPitchAndDefenses (const juce::File& folder) {
     auto mapped = fixtureDocument();
-    mapped.channels[0].scaleMapping = major;
+    mapped.channels[0].scaleMapping = prism::ScaleMapping::major;
     mapped.channels[0].scaleRoot = 11;
     mapped.channels[0].transposeSemitones = 0;
     mapped.patterns[0].sequences[0].notes[0].pitch = 61; // strict black-key mapping is intentionally unsounded

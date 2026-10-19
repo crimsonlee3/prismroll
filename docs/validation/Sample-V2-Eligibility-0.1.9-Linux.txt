@@ -1,0 +1,8 @@
+Internal ctest changing into directory: /home/ubuntu/prismroll-receiver-worktree/build-receiver-native
+Test project /home/ubuntu/prismroll-receiver-worktree/build-receiver-native
+    Start 25: prism_quick_sampler_v2_tests
+1/1 Test #25: prism_quick_sampler_v2_tests .....   Passed    1.06 sec
+
+[0;32m100% tests passed[0;0m, 0 tests failed[0;0m out of 1
+
+Total Test time (real) =   1.08 sec
