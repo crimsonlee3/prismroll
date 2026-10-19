@@ -289,6 +289,8 @@ private final class ExperimentalRun {
             diagnostics.append("actualSampleNameObserved=\(sample.lastPathComponent)")
             try runtime.setRootKeyAndMode(rootKey: payload.rootKey, mode: payload.playbackMode)
             stages.append("root key and Quick Sampler mode visually read back")
+            try QuickSamplerVisualControls(processID: runtime.processID).dismissCreatedSamplerEditor()
+            stages.append("new sampler editor dismissed; Tracks window focus verified")
             let target = try runtime.midiTimelineDestination(for: newTrack, expectedTrackName: createdTrackName,
                                                               expectedRegionName: payload.midiURL.deletingPathExtension().lastPathComponent)
             pendingMIDIDrop = target

@@ -64,6 +64,22 @@ final class QuickSamplerVisualControls {
         guard try readRoot(capture()) == rootKey else { throw QuickSamplerVisualFailure("The accepted root was not read back after adjustment.") }
     }
 
+    func dismissCreatedSamplerEditor() throws {
+        try requireForeground()
+        let window = try quickSamplerWindow()
+        let closeButtons = nodes(window, limit: 30, maximumDepth: 2).filter { string($0, kAXSubroleAttribute) == "AXCloseButton" }
+        guard closeButtons.count == 1 else { throw QuickSamplerVisualFailure("The identified new Quick Sampler editor has no unique native close button; MIDI placement stopped to avoid an occluded destination.") }
+        // Only the uniquely identified Quick Sampler EDITOR window is closed.
+        // The instrument, new track and project stay loaded and unsaved.
+        try perform(closeButtons[0], preferred: kAXPressAction)
+        let app = AXUIElementCreateApplication(processID)
+        let tracks = children(app, attribute: kAXWindowsAttribute).filter { (string($0, kAXTitleAttribute) ?? "").hasPrefix("Untitled") && (string($0, kAXTitleAttribute) ?? "").contains("Tracks") }
+        guard tracks.count == 1 else { throw QuickSamplerVisualFailure("The blank test project's Tracks window is no longer unique.") }
+        try perform(tracks[0], preferred: kAXRaiseAction)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        guard let focused = element(app, kAXFocusedWindowAttribute), CFEqual(focused, tracks[0]) else { throw QuickSamplerVisualFailure("Logic's Tracks window did not regain focus before MIDI placement.") }
+    }
+
     private func adjustRootByVerifiedDrag(_ wanted: Int) throws {
         var c = try capture()
         var root = try readRoot(c)

@@ -16,9 +16,9 @@ The helper's two drag tiles use the same validated, durable copied sample and MI
 
 ## Automatic route
 
-An experimental native receiver is being implemented for an explicit user-triggered transfer. It is not admitted by fabricating a proven profile. It must operate against recognizable current Logic controls, preserve existing tracks, and report the exact failed stage if a control or destination cannot be verified. A partial new track on failure must not be represented as successful transfer. No automatic project save, delete, closure, or security-policy change is permitted.
+The source now includes an experimental native receiver for an explicit user-triggered transfer. Guided and automatic routes share the same validated payload. It is not admitted by fabricating a proven profile. It must operate against recognizable current Logic controls, preserve existing tracks, and report the exact failed stage if a control or destination cannot be verified. A partial new track on failure must not be represented as successful transfer. No automatic project save, delete, closure, or security-policy change is permitted.
 
-Both routes must be compiled together before the next user transfer test. Native/unit tests establish code behavior; they are not proof of real Logic track creation or correct audio. The acceptance test is one channel handoff resulting in a matching Quick Sampler instrument and correctly placed MIDI, with no separate instrument/sample setup by the user.
+Both routes are compiled together by the native helper build. The combined installer build also runs the plugin tests and Apple AU validation before the next user transfer test. Native/unit tests establish code behavior; they are not proof of real Logic track creation or correct audio. The acceptance test is one channel handoff resulting in a matching Quick Sampler instrument and correctly placed MIDI, with no separate instrument/sample setup by the user.
 
 ## Reference
 
