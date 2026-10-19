@@ -6,6 +6,7 @@
 #include <limits>
 
 #if JUCE_MAC
+ #include <AudioToolbox/AudioUnitUtilities.h>
  #include <AudioUnit/AudioUnit.h>
  #include <CoreFoundation/CoreFoundation.h>
 #endif
