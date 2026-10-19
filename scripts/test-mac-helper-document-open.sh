@@ -40,7 +40,7 @@ trap cleanup EXIT HUP INT TERM
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 DRIVER="$WORK/prismroll-document-open-launch-services-tests"
-xcrun --sdk macosx swiftc -swift-version 5 -sdk "$SDK" -framework AppKit \
+xcrun --sdk macosx swiftc -parse-as-library -swift-version 5 -sdk "$SDK" -framework AppKit \
   "$DRIVER_SOURCE" -o "$DRIVER"
 
 "$DRIVER" --app "$APP" --fixture "$FIXTURE" --timeout "$TIMEOUT"

@@ -23,7 +23,10 @@ void launchQuickSamplerTransferHelper(const juce::File& manifest, std::function<
                             withApplicationAtURL:appURL
                                   configuration:configuration
                               completionHandler:^(NSRunningApplication*, NSError* error) {
-            const juce::String message = error == nil ? juce::String{} : juce::String::fromUTF8([[error localizedDescription] UTF8String]);
+            const juce::String message = error == nil ? juce::String{} :
+                "Could not open the Logic Transfer companion: " + juce::String::fromUTF8([[error localizedDescription] UTF8String])
+                + " (" + juce::String::fromUTF8([[error domain] UTF8String]) + " " + juce::String(static_cast<int>([error code]))
+                + "). Quit the companion and install the matching hotfix PKG, then resend.";
             juce::MessageManager::callAsync([callback, message] { (*callback)(message); });
         }];
     }

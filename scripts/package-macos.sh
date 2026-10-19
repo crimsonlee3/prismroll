@@ -2,7 +2,7 @@
 # Package already-built PrismRoll Audio Units for local macOS development installation.
 set -euo pipefail
 
-PACKAGE_NAME="PrismRoll-v0.1.10-macOS-development"
+PACKAGE_NAME="PrismRoll-v0.1.11-macOS-development"
 CONFIGURATION="${CMAKE_BUILD_TYPE:-Release}"
 
 usage() {

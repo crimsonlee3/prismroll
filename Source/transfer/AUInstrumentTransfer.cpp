@@ -72,7 +72,7 @@ AUInstrumentTransferResult writeAUInstrumentTransfer(const Document& doc, int in
     juce::MemoryOutputStream output; if (!midi.writeTo(output, 0) || !atomic(result.midiFile, output.getData(), output.getDataSize())) return fail("Cannot write MIDI");
     auto manifest = object(); auto* out = manifest.getDynamicObject();
     out->setProperty("format", "prismroll-au-instrument-transfer"); out->setProperty("schemaVersion", 1);
-    out->setProperty("token", result.token); out->setProperty("sourcePrismRollVersion", "0.1.10");
+    out->setProperty("token", result.token); out->setProperty("sourcePrismRollVersion", "0.1.11");
     out->setProperty("midiPitchPolicy", "sounding-pitch-baked-once");
     auto channelJson = object(); auto* c = channelJson.getDynamicObject();
     c->setProperty("name", juce::String::fromUTF8(channel.name.c_str())); c->setProperty("id", juce::String(static_cast<juce::int64>(channel.id)));

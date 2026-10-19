@@ -48,7 +48,7 @@ juce::File PrismProcessor::prepareAUInstrumentTransfer(int channel) {
 bool PrismProcessor::sendInstrumentToLogicHelper(int channel) {
 #if JUCE_MAC
     const juce::File app("/Applications/PrismRoll Logic Transfer.app");
-    if (!app.isDirectory()) { setStatus("Install the matching 0.1.10 PKG to add the Logic Transfer companion."); return false; }
+    if (!app.isDirectory()) { setStatus("Install the matching 0.1.11 PKG to add the Logic Transfer companion."); return false; }
     const auto manifest = prepareAUInstrumentTransfer(channel); if (!manifest.existsAsFile()) return false;
     std::weak_ptr<int> alive = lifetime;
     launchQuickSamplerTransferHelper(manifest, [this, alive](juce::String error) {
