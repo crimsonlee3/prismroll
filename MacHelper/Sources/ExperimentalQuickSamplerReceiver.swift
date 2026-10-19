@@ -950,7 +950,7 @@ final class ExperimentalAXRuntime {
         guard !accepted.isEmpty, accepted.count == names.count else {
             throw ExperimentalStageError("The receiver's exact \(description) labels are empty or duplicate.")
         }
-        let item = try wait(timeout: 1.8, label: description) {
+        let item: ExperimentalAXNode = try wait(timeout: 1.8, label: description) { () throws -> ExperimentalAXNode? in
             let menus = try self.allNodes().filter { $0.role == "AXMenu" }
             guard !menus.isEmpty else { return nil }
             let candidates = try menus.flatMap { try self.descendants(of: $0.element, depth: 5, includeRoot: true) }
@@ -1000,12 +1000,18 @@ final class ExperimentalAXRuntime {
     /// window form so an app-owned panel is not double-counted through AX.
     private func currentVerifiedOpenPanel() throws -> ExperimentalAXNode? {
         let all = try allNodes()
-        let sheets = try all.filter { $0.role == "AXSheet" && (try self.isVerifiedOpenPanel($0)) }
+        let sheets = try all.filter { node in
+            guard node.role == "AXSheet" else { return false }
+            return try self.isVerifiedOpenPanel(node)
+        }
         if !sheets.isEmpty {
             guard sheets.count == 1 else { throw ExperimentalStageError("More than one verified native Open sheet is visible.") }
             return sheets[0]
         }
-        let windows = try all.filter { $0.role == "AXWindow" && (try self.isVerifiedOpenPanel($0)) }
+        let windows = try all.filter { node in
+            guard node.role == "AXWindow" else { return false }
+            return try self.isVerifiedOpenPanel(node)
+        }
         guard windows.count <= 1 else { throw ExperimentalStageError("More than one verified native Open window is visible.") }
         return windows.first
     }
