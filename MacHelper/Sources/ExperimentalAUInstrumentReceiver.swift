@@ -61,6 +61,7 @@ final class ExperimentalAUInstrumentReceiver {
     static func runStaticSelfTests() throws {
         try ExperimentalAUInstrumentReceiverSelfTest.run()
         try AUAssetLocation013SelfTests.run()
+        try TrackCreate014SelfTests.run()
     }
 
     /// Primary two-step path: create the exact AU instrument and dispatch native
@@ -128,6 +129,7 @@ private final class ExperimentalAUInstrumentRun {
     private var diagnostics: [String] = []
     private var didRequestCreate = false
     private var didFinish = false
+    private let createAttempt = ExperimentalTrackCreateAttempt()
 
     init(transfer: ValidatedAUInstrumentTransfer, includeMIDIAutomatically: Bool,
          completed: @escaping (Result<AUInstrumentTransferResult, Error>) -> Void) {
@@ -230,9 +232,11 @@ private final class ExperimentalAUInstrumentRun {
             try runtime.openTrackMenuItem(named: "New Tracks…")
             let sheet = try runtime.waitForNewTracksSheet(timeout: 2.5)
             try runtime.configureNewSoftwareInstrument(in: sheet)
-            try runtime.pressUnique(in: sheet, title: "Create", role: "AXButton")
-            didRequestCreate = true
-            stages.append(.newSoftwareInstrumentTrackRequested)
+            let acknowledgement = try runtime.requestCreateOnce(in: sheet, attempt: createAttempt) {
+                self.didRequestCreate = true
+                self.stages.append(.newSoftwareInstrumentTrackRequested)
+            }
+            diagnostics.append(acknowledgement.diagnostic)
             waitForFreshTrack()
         } catch {
             fail(error, state: didRequestCreate ? .partialNewTrackKept : .failedBeforeMutation)
@@ -242,14 +246,7 @@ private final class ExperimentalAUInstrumentRun {
     private func waitForFreshTrack() {
         guard let runtime else { fail(ExperimentalStageError("Internal AX runtime was lost."), state: .partialNewTrackKept); return }
         do {
-            let after = try runtime.waitForTrackHeaders(timeout: 3.5) { headers in
-                headers.count == self.preTracks.count + 1 && self.preTracks.allSatisfy { old in headers.contains(where: { $0 == old }) }
-            }
-            let added = after.filter { candidate in !self.preTracks.contains(where: { $0 == candidate }) }
-            guard added.count == 1, let only = added.first else {
-                throw ExperimentalStageError("The post-create AX snapshot did not contain exactly one fresh track header; existing tracks were not targeted.")
-            }
-            try runtime.requireExactlyOneSelected(header: only)
+            let only = try runtime.waitForFreshCreatedTrack(before: preTracks)
             let tokenName = try mintedTrackName()
             try runtime.rename(header: only, to: tokenName)
             let renamed = try runtime.trackHeaders().first(where: { $0 == only && $0.currentName == tokenName })

@@ -27,10 +27,10 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/build-transfer-helper-pkg.sh "build-helper/PrismRoll Logic Transfer.app" build-helper | tee helper-package-build.txt
-          sudo installer -pkg build-helper/PrismRoll-Logic-Transfer-v0.1.13-Hotfix.pkg -target / 2>&1 | tee helper-install.txt
+          sudo installer -pkg build-helper/PrismRoll-Logic-Transfer-v0.1.14-Hotfix.pkg -target / 2>&1 | tee helper-install.txt
           /usr/bin/codesign --verify --deep --strict --verbose=2 "/Applications/PrismRoll Logic Transfer.app"
           /usr/bin/lipo "/Applications/PrismRoll Logic Transfer.app/Contents/MacOS/PrismRollLogicTransfer" -verify_arch arm64 x86_64
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' '/Applications/PrismRoll Logic Transfer.app/Contents/Info.plist')" = 0.1.13
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' '/Applications/PrismRoll Logic Transfer.app/Contents/Info.plist')" = 0.1.14
           "/Applications/PrismRoll Logic Transfer.app/Contents/MacOS/PrismRollLogicTransfer" --self-test | tee helper-installed-tests.txt
       - uses: actions/upload-artifact@v4
         if: always()

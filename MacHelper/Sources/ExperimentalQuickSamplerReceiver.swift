@@ -48,6 +48,7 @@ final class ExperimentalQuickSamplerReceiver {
     static func runStaticSelfTests() throws {
         try ExperimentalCapturedShapeSelfTest.run()
         try QuickSamplerVisualControls.runStaticSelfTests()
+        try TrackCreate014SelfTests.run()
     }
 
     /// Required public integration point. It uses the existing durable-payload
@@ -121,6 +122,7 @@ private final class ExperimentalRun {
     private var didFinish = false
     private var didRequestCreate = false
     private var pendingMIDIDrop: ExperimentalMIDIDropTarget?
+    private let createAttempt = ExperimentalTrackCreateAttempt()
 
     init(plan: ValidatedTransferPlanV2, payload: TransferDragPayload,
          presenting: NSWindow, completed: @escaping (Result<ExperimentalTransferResult, Error>) -> Void) {
@@ -206,9 +208,11 @@ private final class ExperimentalRun {
             try runtime.openTrackMenuItem(named: "New Tracks…")
             let sheet = try runtime.waitForNewTracksSheet(timeout: 2.5)
             try runtime.configureNewSoftwareInstrument(in: sheet)
-            try runtime.pressUnique(in: sheet, title: "Create", role: "AXButton")
-            didRequestCreate = true
-            stages.append("new software instrument track requested")
+            let acknowledgement = try runtime.requestCreateOnce(in: sheet, attempt: createAttempt) {
+                self.didRequestCreate = true
+                self.stages.append("new software instrument track requested")
+            }
+            diagnostics.append(acknowledgement.diagnostic)
             waitForFreshTrack()
         } catch {
             fail(error, state: didRequestCreate ? .partialNewTrackOnly : .failedBeforeMutation)
@@ -221,16 +225,7 @@ private final class ExperimentalRun {
             return
         }
         do {
-            let after = try runtime.waitForTrackHeaders(timeout: 3.5) { headers in
-                headers.count == self.preTracks.count + 1 && self.preTracks.allSatisfy { before in
-                    headers.contains(where: { $0 == before })
-                }
-            }
-            let new = after.filter { candidate in !self.preTracks.contains(where: { $0 == candidate }) }
-            guard new.count == 1, let only = new.first else {
-                throw ExperimentalStageError("The post-create AX snapshot did not contain exactly one fresh track header; existing tracks were not targeted.")
-            }
-            try runtime.requireExactlyOneSelected(header: only)
+            let only = try runtime.waitForFreshCreatedTrack(before: preTracks)
             newTrack = only
             try runtime.rename(header: only, to: payload.channelName)
             createdTrackName = payload.channelName
@@ -716,16 +711,64 @@ final class ExperimentalAXRuntime {
 
     func waitForNewTracksSheet(timeout: TimeInterval) throws -> ExperimentalAXNode {
         try wait(timeout: timeout, label: "New Tracks sheet") {
-            let sheets = try self.allNodes().filter { $0.role == "AXSheet" }
-            let matches = try sheets.filter { sheet in
-                try self.descendants(of: sheet.element, depth: 5).contains {
-                    $0.role == "AXStaticText" && $0.textValue == "Create New Track"
-                }
+            try self.currentNewTracksSheet()
+        }
+    }
+
+    private func currentNewTracksSheet() throws -> ExperimentalAXNode? {
+        let sheets = try allNodes().filter { $0.role == "AXSheet" }
+        let matches = try sheets.filter { sheet in
+            try self.descendants(of: sheet.element, depth: 5).contains {
+                $0.role == "AXStaticText" && $0.textValue == "Create New Track"
             }
-            guard matches.count <= 1 else {
-                throw ExperimentalStageError("New Tracks sheet is ambiguous (\(matches.count) matching AX sheets).")
-            }
-            return matches.first
+        }
+        guard matches.count <= 1 else {
+            throw ExperimentalStageError("New Tracks sheet is ambiguous (\(matches.count) matching AX sheets).")
+        }
+        return matches.first
+    }
+
+    /// This is the only action that admits an uncertain AX reply. It never
+    /// repeats Create, never treats the reply as track proof, and changes only
+    /// this button's reply timeout rather than a system-wide AX setting.
+    func requestCreateOnce(in sheet: ExperimentalAXNode, attempt: ExperimentalTrackCreateAttempt,
+                           onWillDispatch: () -> Void) throws -> ExperimentalTrackCreateAttempt.Acknowledgement {
+        try requireForeground()
+        guard let currentSheet = try currentNewTracksSheet(), CFEqual(currentSheet.element, sheet.element) else {
+            throw ExperimentalStageError("The verified New Tracks sheet changed before Create; no Create was posted.")
+        }
+        let button = try unique(in: try descendants(of: currentSheet.element, depth: 5), description: "Create control") {
+            $0.role == "AXButton" && $0.title == "Create" && $0.actions.contains(kAXPressAction as String)
+        }
+        try requireForeground()
+        let timeoutResult = AXUIElementSetMessagingTimeout(button.element, ExperimentalTrackCreationPolicy.createReplyTimeout)
+        guard timeoutResult == .success else {
+            throw ExperimentalStageError("Cannot set the bounded Create reply timeout: \(timeoutResult.rawValue). No Create was posted.")
+        }
+        defer { AXUIElementSetMessagingTimeout(button.element, perElementTimeout) }
+        return try attempt.dispatchOnce(onWillDispatch: onWillDispatch) {
+            AXUIElementPerformAction(button.element, kAXPressAction as CFString)
+        }
+    }
+
+    /// Read-only reconciliation after a single non-idempotent Create dispatch.
+    /// Rename/plugin selection happen only after this returns the fresh selected
+    /// identity. A busy, missing, unchanged or ambiguous surface never retries.
+    func waitForFreshCreatedTrack(before: [ExperimentalTrackHeader]) throws -> ExperimentalTrackHeader {
+        try wait(timeout: ExperimentalTrackCreationPolicy.observationTimeout,
+                 label: "one fresh selected track and closed Create sheet; Create will not be pressed again") {
+            try self.requireForeground()
+            let headers = try self.trackHeaders()
+            let sheetPresent = try self.currentNewTracksSheet() != nil
+            guard let only = try ExperimentalTrackCreationPolicy.freshHeader(before: before, after: headers,
+                                                                              createSheetPresent: sheetPresent) else { return nil }
+            // The captured Inspector proves selection by exact name. If two
+            // headers share that name, do not pretend it proves which identity
+            // is selected; stop rather than rename an existing channel strip.
+            try ExperimentalTrackCreationPolicy.requireUniqueDestinationName(only.currentName,
+                                                                             observedNames: headers.map(\.currentName))
+            try self.requireExactlyOneSelected(header: only)
+            return only
         }
     }
 
