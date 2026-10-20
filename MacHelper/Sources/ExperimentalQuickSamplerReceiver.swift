@@ -49,6 +49,8 @@ final class ExperimentalQuickSamplerReceiver {
         try ExperimentalCapturedShapeSelfTest.run()
         try QuickSamplerVisualControls.runStaticSelfTests()
         try TrackCreate014SelfTests.run()
+        try InspectorInstrument015SelfTests.run()
+        try InspectorMenu015SelfTests.run()
     }
 
     /// Required public integration point. It uses the existing durable-payload
@@ -519,6 +521,9 @@ final class ExperimentalAXRuntime {
     private let perElementTimeout: Float = 0.20
     private let nodeLimit = 2_500
     private let depthLimit = 14
+    private var instrumentMenuMixer: AXUIElement?
+    private var instrumentMenuSelectedName: AXUIElement?
+    private var instrumentMenuStrip: AXUIElement?
 
     init(processID: pid_t) throws {
         guard processID > 0 else { throw ExperimentalStageError("Logic Pro did not provide a valid process ID.") }
@@ -622,15 +627,9 @@ final class ExperimentalAXRuntime {
     /// button—scopes the instrument menu and avoids identical buttons on other
     /// channel strips.
     func selectQuickSamplerSingleSampleStereo(forSelectedTrackNamed name: String) throws {
-        let strip = try selectedInspectorChannelStrip(named: name)
-        let audioPlugIn = try unique(in: try descendants(of: strip.element, depth: 4), description: "selected Inspector audio plug-in menu") {
-            $0.role == "AXButton" && $0.elementDescription == "audio plug-in" &&
-            $0.actions.contains(kAXShowMenuAction as String) && $0.actions.contains(kAXPressAction as String)
-        }
-        try showMenu(audioPlugIn)
-        let quickSampler = try waitForVisibleMenuItem(named: "Quick Sampler (Single Sample)", timeout: 2.0)
-        try press(quickSampler)
-        let stereo = try waitForVisibleMenuItem(named: "Stereo", timeout: 1.5)
+        let menu = try openInstrumentReplacementMenu(forSelectedTrackNamed: name)
+        let variants = try openInstrumentSubmenu(in: menu, titles: ["Quick Sampler (Single Sample)"], selectedTrackName: name)
+        let stereo = try instrumentMenuItem(in: variants, titles: ["Stereo"], selectedTrackName: name)
         try press(stereo)
         let insertedSlot = try wait(timeout: 2.0, label: "fresh selected Quick Sampler insert slot") {
             let refreshed = try self.selectedInspectorChannelStrip(named: name)
@@ -649,17 +648,15 @@ final class ExperimentalAXRuntime {
     /// prefix, or first Stereo fallback: every menu level must expose one exact
     /// label, and every alias is derived from the registered component name.
     func selectAudioUnitStereo(forSelectedTrackNamed name: String,
-                               identity: ExperimentalAUMenuIdentity) throws -> ExperimentalAXNode {
-        let strip = try selectedInspectorChannelStrip(named: name)
-        let audioPlugIn = try unique(in: try descendants(of: strip.element, depth: 4), description: "selected Inspector audio plug-in menu") {
-            $0.role == "AXButton" && $0.elementDescription == "audio plug-in" &&
-            $0.actions.contains(kAXShowMenuAction as String) && $0.actions.contains(kAXPressAction as String)
-        }
-        try showMenu(audioPlugIn)
-        try pressVisibleMenuItem(exactlyOneOf: ["Audio Units"], description: "Audio Units root menu")
-        try pressVisibleMenuItem(exactlyOneOf: [identity.manufacturerMenuTitle], description: "Audio Units manufacturer \(identity.manufacturerMenuTitle)")
-        try pressVisibleMenuItem(exactlyOneOf: identity.pluginMenuTitles, description: "registered Audio Unit \(identity.pluginMenuTitles.joined(separator: " / "))")
-        try pressVisibleMenuItem(exactlyOneOf: ["Stereo"], description: "Audio Unit Stereo variant")
+                               identity: ExperimentalAUMenuIdentity,
+                               progress: (String) -> Void = { _ in }) throws -> ExperimentalAXNode {
+        let menu = try openInstrumentReplacementMenu(forSelectedTrackNamed: name)
+        progress("Verified the exact selected Inspector strip/name field and its newly visible replacement menu; the existing instrument editor was not used as menu evidence.")
+        let manufacturers = try openInstrumentSubmenu(in: menu, titles: ExperimentalInstrumentMenuPolicy.capturedAURootTitles, selectedTrackName: name)
+        let plugins = try openInstrumentSubmenu(in: manufacturers, titles: [identity.manufacturerMenuTitle], selectedTrackName: name)
+        let variants = try openInstrumentSubmenu(in: plugins, titles: identity.pluginMenuTitles, selectedTrackName: name)
+        let stereo = try instrumentMenuItem(in: variants, titles: ["Stereo"], selectedTrackName: name)
+        try press(stereo)
 
         let insertedSlot = try wait(timeout: 2.5, label: "fresh selected Audio Unit insert slot") {
             let refreshed = try self.selectedInspectorChannelStrip(named: name)
@@ -728,7 +725,7 @@ final class ExperimentalAXRuntime {
         return matches.first
     }
 
-    /// This is the only action that admits an uncertain AX reply. It never
+    /// Create admits an uncertain AX reply only for readback. It never
     /// repeats Create, never treats the reply as track proof, and changes only
     /// this button's reply timeout rather than a system-wide AX setting.
     func requestCreateOnce(in sheet: ExperimentalAXNode, attempt: ExperimentalTrackCreateAttempt,
@@ -901,14 +898,158 @@ final class ExperimentalAXRuntime {
     }
 
     private func selectedInspectorChannelStrip(named name: String) throws -> ExperimentalAXNode {
-        let inspector = try unique(description: "Inspector") { $0.role == "AXGroup" && $0.elementDescription == "Inspector" }
-        let scope = try descendants(of: inspector.element, depth: 7)
-        return try unique(in: scope, description: "selected Inspector channel strip \(name)") { strip in
-            guard strip.role == "AXLayoutItem" && strip.elementDescription == name else { return false }
-            return (try? self.descendants(of: strip.element, depth: 2).contains {
-                $0.role == "AXStaticText" && $0.elementDescription == "label" && $0.textValue == name
-            }) == true
+        try wait(timeout: 2.5, label: "exact selected Inspector Mixer strip name after rename") {
+            let selected = try self.selectedInspectorTrackNameField(matching: name)
+            try ExperimentalInspectorIdentity.requireSelectedTrack(expectedName: name, observedName: selected.textValue)
+            let inspector = try self.unique(description: "Inspector") { $0.role == "AXGroup" && $0.elementDescription == "Inspector" }
+            let mixer = try self.unique(in: try self.descendants(of: inspector.element, depth: 5), description: "Inspector Mixer") {
+                $0.role == "AXLayoutArea" && $0.elementDescription == "Mixer"
+            }
+            let strips = try self.descendants(of: mixer.element, depth: 1).filter { $0.role == "AXLayoutItem" }
+            let matched = try strips.filter { strip in
+                let children = try self.descendants(of: strip.element, depth: 1).map(self.inspectorControl)
+                return ExperimentalInspectorIdentity.isExactNamedStrip(self.inspectorControl(strip), children: children, expectedName: name)
+            }
+            try ExperimentalInspectorIdentity.requireUniqueStripMatch(matched.count)
+            guard let only = matched.first else { return nil }
+            self.instrumentMenuMixer = mixer.element
+            self.instrumentMenuSelectedName = selected.element
+            self.instrumentMenuStrip = only.element
+            return only
         }
+    }
+
+    /// Cache only AX identities from the freshly verified Inspector lookup.
+    /// Popup trees can include hundreds of hidden effect/instrument submenus;
+    /// keep subsequent reads local instead of walking the whole Logic process.
+    private func requireInstrumentMenuContext(named name: String) throws -> AXUIElement {
+        try requireForeground()
+        guard let mixer = instrumentMenuMixer, let field = instrumentMenuSelectedName,
+              let strip = instrumentMenuStrip else {
+            throw ExperimentalStageError("The verified Inspector instrument-menu context was lost.")
+        }
+        try ExperimentalInspectorIdentity.requireSelectedTrack(expectedName: name,
+                                                               observedName: try node(for: field).textValue)
+        let mixerNode = try node(for: mixer)
+        guard mixerNode.role == "AXLayoutArea", mixerNode.elementDescription == "Mixer" else {
+            throw ExperimentalStageError("The verified Inspector Mixer is no longer available.")
+        }
+        let strips = try descendants(of: mixer, depth: 1).filter { $0.role == "AXLayoutItem" }
+        let matches = try strips.filter { item in
+            ExperimentalInspectorIdentity.isExactNamedStrip(inspectorControl(item),
+                children: try descendants(of: item.element, depth: 1).map(inspectorControl), expectedName: name)
+        }
+        try ExperimentalInspectorIdentity.requireUniqueStripMatch(matches.count)
+        guard let only = matches.first, CFEqual(only.element, strip) else {
+            throw ExperimentalStageError("The selected instrument strip changed; the source or another strip was not substituted.")
+        }
+        return mixer
+    }
+
+    private func openInstrumentReplacementMenu(forSelectedTrackNamed name: String) throws -> ExperimentalAXNode {
+        let strip = try selectedInspectorChannelStrip(named: name)
+        let mixer = try requireInstrumentMenuContext(named: name)
+        let existing = try descendants(of: mixer, depth: 1).filter { $0.role == "AXMenu" }.map(\.element)
+        let slot = try unique(in: try descendants(of: strip.element, depth: 1), description: "selected instrument slot") {
+            $0.role == "AXButton" && $0.elementDescription == "audio plug-in"
+        }
+        let currentSlot = try node(for: slot.element)
+        let action = try ExperimentalInstrumentMenuPolicy.openingAction(for: inspectorControl(currentSlot))
+        _ = try requireInstrumentMenuContext(named: name)
+        try performVerifiedMenuOpening(currentSlot, action: action)
+        return try wait(timeout: 2.5, label: "new hit-test-visible Inspector instrument replacement menu") {
+            _ = try self.requireInstrumentMenuContext(named: name)
+            let menus = try self.descendants(of: mixer, depth: 1).filter { $0.role == "AXMenu" }
+            let matches = try menus.filter { menu in
+                ExperimentalInstrumentMenuPolicy.isFreshVisibleMenu(identity: CFHash(menu.element), existing: existing.map { CFHash($0) },
+                    hitTestVisible: try self.instrumentMenuIsHitTestVisible(menu))
+            }
+            guard matches.count <= 1 else {
+                throw ExperimentalStageError("More than one fresh Inspector instrument menu appeared; no instrument was selected.")
+            }
+            return matches.first
+        }
+    }
+
+    /// Select only a direct item of the verified active popup/submenu. Never
+    /// choose a same-named Stereo item from another plug-in's hidden branch.
+    private func instrumentMenuItem(in menu: ExperimentalAXNode, titles: [String], selectedTrackName name: String) throws -> ExperimentalAXNode {
+        let accepted = Set(titles)
+        guard !accepted.isEmpty, accepted.count == titles.count, !accepted.contains("") else {
+            throw ExperimentalStageError("The exact instrument menu labels are empty or duplicate.")
+        }
+        return try wait(timeout: 2.0, label: "direct instrument menu item \(titles.joined(separator: " / "))") {
+            _ = try self.requireInstrumentMenuContext(named: name)
+            guard try self.instrumentMenuIsHitTestVisible(menu) else { return nil }
+            let items = try self.descendants(of: menu.element, depth: 1).filter {
+                $0.role == "AXMenuItem" && accepted.contains($0.title ?? "") && $0.actions.contains(kAXPressAction as String)
+            }
+            guard items.count <= 1 else {
+                throw ExperimentalStageError("The direct selected instrument menu has ambiguous exact choices: \(titles.joined(separator: " / ")).")
+            }
+            return items.first
+        }
+    }
+
+    private func openInstrumentSubmenu(in menu: ExperimentalAXNode, titles: [String], selectedTrackName name: String) throws -> ExperimentalAXNode {
+        let item = try instrumentMenuItem(in: menu, titles: titles, selectedTrackName: name)
+        _ = try requireInstrumentMenuContext(named: name)
+        try performVerifiedMenuOpening(item, action: kAXPressAction as String)
+        return try wait(timeout: 2.0, label: "visible direct submenu for \(titles.joined(separator: " / "))") {
+            _ = try self.requireInstrumentMenuContext(named: name)
+            let menus = try self.descendants(of: item.element, depth: 1).filter { $0.role == "AXMenu" }
+            guard menus.count <= 1 else { throw ExperimentalStageError("The exact instrument branch has ambiguous submenus.") }
+            guard let only = menus.first, try self.instrumentMenuIsHitTestVisible(only) else { return nil }
+            return only
+        }
+    }
+
+    /// Menu actions can return cannotComplete while AppKit is tracking a modal
+    /// menu. Permit read-only postcondition checks, but do not replay the action
+    /// or infer that the menu opened from an acknowledgement alone.
+    private func performVerifiedMenuOpening(_ node: ExperimentalAXNode, action: String) throws {
+        try requireForeground()
+        guard node.actions.contains(action) else {
+            throw ExperimentalStageError("The selected instrument control no longer advertises its exact menu action.")
+        }
+        let timeoutResult = AXUIElementSetMessagingTimeout(node.element, 2.0)
+        guard timeoutResult == .success else {
+            throw ExperimentalStageError("Cannot set the bounded instrument-menu reply timeout: \(timeoutResult.rawValue).")
+        }
+        defer { AXUIElementSetMessagingTimeout(node.element, perElementTimeout) }
+        let result = AXUIElementPerformAction(node.element, action as CFString)
+        guard result == .success || result == .cannotComplete else {
+            throw ExperimentalStageError("The exact instrument replacement-menu action returned \(result.rawValue); no AXPress editor fallback or coordinate click was attempted.")
+        }
+    }
+
+    /// A menu existing somewhere in the AX tree is not visibility proof. A
+    /// foreground Logic hit-test at its frame or one of its direct rows must
+    /// resolve to that exact menu/row, excluding hidden and occluded branches.
+    private func instrumentMenuIsHitTestVisible(_ menu: ExperimentalAXNode) throws -> Bool {
+        let fresh = try node(for: menu.element)
+        guard fresh.role == "AXMenu", let menuFrame = fresh.frame else { return false }
+        let items = try descendants(of: fresh.element, depth: 1).filter { $0.role == "AXMenuItem" }
+        var points = [CGPoint(x: menuFrame.midX, y: menuFrame.minY + min(CGFloat(6), menuFrame.height / 2))]
+        points += items.compactMap { item -> CGPoint? in
+            guard let frame = item.frame, menuFrame.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return nil }
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }.prefix(12)
+        for point in points {
+            try requireForeground()
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success,
+                  let hit else { continue }
+            var hitPID: pid_t = 0
+            guard AXUIElementGetPid(hit, &hitPID) == .success, hitPID == processID else { continue }
+            if CFEqual(hit, fresh.element) || items.contains(where: { CFEqual($0.element, hit) }) { return true }
+        }
+        return false
+    }
+
+    private func inspectorControl(_ node: ExperimentalAXNode) -> ExperimentalInspectorIdentity.Control {
+        ExperimentalInspectorIdentity.Control(role: node.role, description: node.elementDescription,
+                                              value: node.textValue, actions: node.actions)
     }
 
     private func timelineLane(for header: ExperimentalTrackHeader) throws -> ExperimentalAXNode {

@@ -62,6 +62,8 @@ final class ExperimentalAUInstrumentReceiver {
         try ExperimentalAUInstrumentReceiverSelfTest.run()
         try AUAssetLocation013SelfTests.run()
         try TrackCreate014SelfTests.run()
+        try InspectorInstrument015SelfTests.run()
+        try InspectorMenu015SelfTests.run()
     }
 
     /// Primary two-step path: create the exact AU instrument and dispatch native
@@ -275,10 +277,12 @@ private final class ExperimentalAUInstrumentRun {
             return
         }
         do {
-            let editor = try runtime.selectAudioUnitStereo(forSelectedTrackNamed: tokenTrackName, identity: identity)
+            let editor = try runtime.selectAudioUnitStereo(forSelectedTrackNamed: tokenTrackName, identity: identity) {
+                self.diagnostics.append($0)
+            }
             stages.append(.exactAudioUnitStereoSelected)
             stages.append(.exactPluginEditorVerified)
-            diagnostics.append("Logic exposed exactly the requested Audio Units > \(identity.manufacturerMenuTitle) > \(identity.pluginMenuTitles.joined(separator: " / ")) > Stereo path and one exact editor for the newly token-named track.")
+            diagnostics.append("Logic exposed exactly the captured AU Instruments > \(identity.manufacturerMenuTitle) > \(identity.pluginMenuTitles.joined(separator: " / ")) > Stereo path and one exact editor for the newly token-named track.")
             loadNativePreset(in: editor)
         } catch {
             fail(error, state: .partialNewTrackKept)

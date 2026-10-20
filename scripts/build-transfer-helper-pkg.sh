@@ -10,7 +10,7 @@ OUTPUT="$(cd "$OUTPUT" && pwd -P)"
 test -d "$HELPER"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$HELPER/Contents/Info.plist")"
 ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$HELPER/Contents/Info.plist")"
-[[ "$ID" == im.prismroll.logic-transfer && "$VERSION" == 0.1.14 ]]
+[[ "$ID" == im.prismroll.logic-transfer && "$VERSION" == 0.1.15 ]]
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$HELPER"
 /usr/bin/lipo "$HELPER/Contents/MacOS/PrismRollLogicTransfer" -verify_arch arm64 x86_64
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/prismroll-transfer-pkg.XXXXXX")"
