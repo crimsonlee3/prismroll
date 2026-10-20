@@ -1,0 +1,3 @@
+AU ASSET LOCATION 0.1.13 SELF-TEST PASS: direct-root canonical fixed assets
+TRACK CREATE 0.1.14 SELF-TEST PASS: one dispatch, ambiguous reply reconciliation, no existing-track substitution
+SELF-TEST PASS: secure bundle validation, PCM WAV, SMF parser, token transaction protocol
