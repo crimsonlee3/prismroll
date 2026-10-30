@@ -89,6 +89,21 @@ jobs:
           cp validation/*.txt dist/validation/
           cp build-helper-validation.txt dist/validation/
           cp build/Testing/Temporary/LastTest.log dist/validation/native-tests.txt
+      - name: Publish installer to a downloadable builds branch (non-main refs only)
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BRANCH="builds/${GITHUB_REF_NAME//\//-}"
+          WORK="$RUNNER_TEMP/builds"
+          git init -q "$WORK"
+          cp dist/*.pkg dist/validation/native-tests.txt "$WORK/"
+          cd "$WORK"
+          git config user.name "PrismRoll CI"; git config user.email "ci@prismroll.invalid"
+          printf 'Built from %s at %s\n' "$GITHUB_SHA" "$(date -u +%FT%TZ)" > BUILD-INFO.txt
+          git checkout -q -b "$BRANCH"; git add -A; git commit -q -m "Installer build for $GITHUB_SHA"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"
       - uses: actions/upload-artifact@v4
         with:
           name: PrismRoll-macOS-development
