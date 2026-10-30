@@ -112,6 +112,7 @@ public:
     juce::File prepareQuickSamplerTransferV2(int channel = -1);
     bool sendSampleToLogicHelper(int channel = -1);
     juce::File prepareAUInstrumentTransfer(int channel = -1);
+    juce::File createLogicPatchDragFile(int channel = -1);
     bool sendInstrumentToLogicHelper(int channel = -1);
     bool importMidi(const juce::File&, int channel = -1);
     bool saveScore(const juce::File&, int channel = -1);

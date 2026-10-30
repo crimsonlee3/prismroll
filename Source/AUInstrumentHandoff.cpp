@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "transfer/AUInstrumentTransfer.h"
+#include "transfer/LogicPatchWriter.h"
 #if JUCE_MAC
 #include "transfer/NativeAUPreset.h"
 #endif
@@ -43,6 +44,41 @@ juce::File PrismProcessor::prepareAUInstrumentTransfer(int channel) {
     return result.manifestFile;
 #else
     juce::ignoreUnused(channel); setStatus("Native Audio Unit transfer requires macOS."); return {};
+#endif
+}
+juce::File PrismProcessor::createLogicPatchDragFile(int channel) {
+#if JUCE_MAC
+    if (isRecording()) { setStatus("Stop recording before dragging the instrument to Logic."); return {}; }
+    if (channel < 0) channel = getActiveChannel();
+    const auto snapshot = getDocument();
+    if (!juce::isPositiveAndBelow(channel, static_cast<int>(snapshot.channels.size()))
+        || snapshot.channels[static_cast<std::size_t>(channel)].destination != Destination::hosted) {
+        setStatus("Select a channel hosting an Audio Unit instrument."); return {};
+    }
+    const auto generic = createChannelTransferBundle(channel);
+    if (!generic.isDirectory()) return {};
+    const auto manifest = juce::JSON::parse(generic.getChildFile("manifest.json"));
+    const auto source = manifest["source"];
+    if (source["kind"].toString() != "au") { setStatus("Load the Audio Unit version of this instrument in PrismRoll. VST3 state cannot become a Logic patch."); return {}; }
+    auto xml = juce::parseXML(source["plugin"]["pluginDescriptionXml"].toString());
+    juce::PluginDescription description;
+    if (!xml || !description.loadFromXml(*xml)) { setStatus("The captured AU description is invalid."); return {}; }
+    transfer::ComponentIdentity identity; juce::String error;
+    if (!transfer::componentIdentityFromPluginDescription(description, identity, error)) { setStatus(error); return {}; }
+    juce::MemoryBlock bytes;
+    if (!generic.getChildFile("child-au.aupreset").loadFileAsData(bytes) || !transfer::validateNativeAUPreset(bytes, identity).valid) {
+        setStatus("Exact AU preset validation failed; no patch was made."); return {};
+    }
+    const auto channelName = juce::String::fromUTF8(snapshot.channels[static_cast<std::size_t>(channel)].name.c_str());
+    const auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                            .getChildFile("PrismRoll/Logic Patch Drags").getChildFile(juce::Uuid().toDashedString());
+    const auto result = transfer::writeLogicInstrumentPatch(bytes, description.name, identity.type, identity.subtype,
+                                                            identity.manufacturer, channelName.isNotEmpty() ? channelName : description.name, folder);
+    if (!result.ok) { setStatus("Could not make the Logic patch: " + result.error); return {}; }
+    setStatus("Patch ready: drop it below Logic's tracks to create a new " + description.name + " track. Then drag MIDI onto that track.");
+    return result.patchBundle;
+#else
+    juce::ignoreUnused(channel); setStatus("Logic patch drag requires macOS."); return {};
 #endif
 }
 bool PrismProcessor::sendInstrumentToLogicHelper(int channel) {
