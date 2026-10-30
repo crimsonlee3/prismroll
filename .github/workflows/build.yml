@@ -79,10 +79,10 @@ jobs:
           AU_FIXTURE="$(cat build/au-instrument-transfer-output/fixture-path.txt)"
           "build-helper/PrismRoll Logic Transfer.app/Contents/MacOS/PrismRollLogicTransfer" --validate-au-fixture "$AU_FIXTURE" | tee validation/au-cpp-swift-fixture.txt
           bash scripts/package-macos.sh build dist
-          mkdir -p dist/PrismRoll-v0.1.12-macOS-development/Applications
-          /usr/bin/ditto "build-helper/PrismRoll Logic Transfer.app" "dist/PrismRoll-v0.1.12-macOS-development/Applications/PrismRoll Logic Transfer.app"
-          bash scripts/build-pkg.sh dist/PrismRoll-v0.1.12-macOS-development dist
-          sudo installer -pkg dist/PrismRoll-v0.1.12-macOS-Installer.pkg -target / | tee validation/pkg-install.txt
+          mkdir -p dist/PrismRoll-v0.1.16-macOS-development/Applications
+          /usr/bin/ditto "build-helper/PrismRoll Logic Transfer.app" "dist/PrismRoll-v0.1.16-macOS-development/Applications/PrismRoll Logic Transfer.app"
+          bash scripts/build-pkg.sh dist/PrismRoll-v0.1.16-macOS-development dist
+          sudo installer -pkg dist/PrismRoll-v0.1.16-macOS-Installer.pkg -target / | tee validation/pkg-install.txt
           /usr/bin/codesign --verify --deep --strict --verbose=2 "/Applications/PrismRoll Logic Transfer.app"
           "/Applications/PrismRoll Logic Transfer.app/Contents/MacOS/PrismRollLogicTransfer" --self-test
           mkdir -p dist/validation

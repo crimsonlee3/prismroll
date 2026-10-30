@@ -108,6 +108,9 @@ public:
     juce::File createMidiDragFileForChannels(const std::vector<int>& channels);
     juce::File createSampleDragFile(int channel = -1);
     juce::File createChannelTransferBundle(int channel = -1);
+    /** Writes a Logic Library patch (.patch) holding this channel's hosted AU instrument and its
+        current native state, for dragging into Logic to create a new track. Message thread only. */
+    juce::File createLogicPatchForChannel(int channel = -1);
     juce::File prepareQuickSamplerTransfer(int channel = -1);
     juce::File prepareQuickSamplerTransferV2(int channel = -1);
     bool sendSampleToLogicHelper(int channel = -1);

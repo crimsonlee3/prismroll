@@ -5,6 +5,7 @@
 #include <juce_cryptography/juce_cryptography.h>
 #if JUCE_MAC
 #include "transfer/NativeAUPreset.h"
+#include "transfer/LogicPatchWriter.h"
 #endif
 #include "timing/CountInPhase.h"
 #include <algorithm>
@@ -1261,6 +1262,36 @@ juce::File PrismProcessor::createChannelTransferBundle(int channel) {
 #endif
     setStatus("Prepared exact same-AU state or same-format sample/VST3 + notes payload. A verified Logic receiver profile is still required to create matching tracks.");
     return result.directory;
+}
+juce::File PrismProcessor::createLogicPatchForChannel(int channel) {
+#if JUCE_MAC
+    if (channel < 0) channel = activeChannel.load();
+    Document d; std::shared_ptr<juce::AudioPluginInstance> child;
+    { std::lock_guard lock(documentMutex); d = document; if (channel >= 0 && channel < maxChannels) child = instruments[static_cast<std::size_t>(channel)]; }
+    if (channel < 0 || channel >= static_cast<int>(d.channels.size())) return {};
+    if (!child) { setStatus("This channel has no hosted instrument. Load an AU instrument first, or drag MIDI only."); return {}; }
+    juce::PluginDescription description; child->fillInPluginDescription(description);
+    if (description.pluginFormatName != "AudioUnit") { setStatus("Logic patches need the AU version of this instrument. VST3 state cannot be converted; load the AU instead."); return {}; }
+    const auto bundle = createChannelTransferBundle(channel);
+    if (!bundle.isDirectory()) return {}; // status already explains the capture failure
+    juce::MemoryBlock xml;
+    if (!bundle.getChildFile("child-au.aupreset").loadFileAsData(xml)) { setStatus("Native AU preset was not written; no Logic patch created."); return {}; }
+    const auto evidence = juce::JSON::parse(bundle.getChildFile("native-au-capture.json"));
+    transfer::LogicPatchInstrument instrument;
+    instrument.pluginName = description.name;
+    instrument.type = static_cast<std::uint32_t>(static_cast<juce::int64>(evidence.getProperty("typeUInt32", 0)));
+    instrument.subtype = static_cast<std::uint32_t>(static_cast<juce::int64>(evidence.getProperty("subtypeUInt32", 0)));
+    instrument.manufacturer = static_cast<std::uint32_t>(static_cast<juce::int64>(evidence.getProperty("manufacturerUInt32", 0)));
+    instrument.componentVersion = transfer::packAUVersion(description.version);
+    instrument.aupresetXml = xml;
+    const auto trackName = juce::String::fromUTF8(d.channels[static_cast<std::size_t>(channel)].name.c_str());
+    const auto result = transfer::writeLogicInstrumentPatch(transfer::defaultLogicPatchDirectory(), trackName, instrument);
+    if (!result.ok) { setStatus("Logic patch not created: " + result.error); return {}; }
+    setStatus("Logic patch ready: drop it below Logic's track headers for a new " + description.name + " track, then drag MIDI onto it. (Alpha: check the sound.)");
+    return result.patchBundle;
+#else
+    juce::ignoreUnused(channel); setStatus("Logic patches are macOS only."); return {};
+#endif
 }
 bool PrismProcessor::renderStems(const juce::File& directory, int repeats) {
     const auto original = getDocument(); const auto* p = activePattern(original); if (!p) return false;

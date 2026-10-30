@@ -2366,7 +2366,7 @@ public:
             {
                 if (owner.exportRackChannels.contains (index)) owner.exportRackChannels.erase (index);
                 else owner.exportRackChannels.insert (index);
-                owner.selectedMidiDragMode = !owner.exportRackChannels.empty(); owner.sampleDragMode = false; owner.repaint();
+                owner.selectedMidiDragMode = !owner.exportRackChannels.empty(); owner.sampleDragMode = false; owner.patchDragMode = false; owner.repaint();
                 owner.setStatus (juce::String ((int) owner.exportRackChannels.size()) + " rack row"
                                  + (owner.exportRackChannels.size() == 1 ? " selected for MIDI drag" : "s selected for MIDI drag"));
                 repaint();
@@ -2910,7 +2910,7 @@ void PrismEditor::paint (juce::Graphics& g)
     drawTopButton ({ 922, 6, 25, 20 }, juce::String::fromUTF8 ("\xe2\x86\xb6"));
     drawTopButton ({ 951, 6, 25, 20 }, juce::String::fromUTF8 ("\xe2\x86\xb7"));
     drawTopButton ({ 981, 6, 65, 20 }, "QUANT", false, orange);
-    drawTopButton ({ 1050, 6, 94, 20 }, sampleDragMode ? "DRAG SAMPLE" : (selectedMidiDragMode && !exportRackChannels.empty() ? "DRAG " + juce::String ((int) exportRackChannels.size()) + " MIDI" : "DRAG MIDI"), sampleDragMode || selectedMidiDragMode, orange);
+    drawTopButton ({ 1050, 6, 94, 20 }, patchDragMode ? "DRAG PATCH" : sampleDragMode ? "DRAG SAMPLE" : (selectedMidiDragMode && !exportRackChannels.empty() ? "DRAG " + juce::String ((int) exportRackChannels.size()) + " MIDI" : "DRAG MIDI"), patchDragMode || sampleDragMode || selectedMidiDragMode, orange);
     juce::Path dragIndicator;
     dragIndicator.startNewSubPath (1132.0f, 14.0f);
     dragIndicator.lineTo (1138.0f, 14.0f);
@@ -3069,6 +3069,20 @@ void PrismEditor::startExternalSampleDrag ()
     else setStatus ("Dragging sample audio into Logic. Create Quick Sampler, then drag MIDI onto that track.");
 }
 
+void PrismEditor::startExternalPatchDrag ()
+{
+    const auto patch = processor.createLogicPatchForChannel (activeChannel());
+    if (! patch.isDirectory()) { setStatus (processor.getStatus()); return; }
+    if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (juce::StringArray {patch.getFullPathName()}, false, this, PrismEditor::externalMidiDragFinished))
+    {
+        setStatus ("Patch drag could not start. The patch is saved in Logic's Library under Patches > PrismRoll.");
+        return;
+    }
+    setStatus ("Drop below Logic's track headers to create the instrument track. Next drag from this handle sends this channel's MIDI.");
+    patchDragMode = false; sampleDragMode = false; selectedMidiDragMode = false; // next drag: MIDI for the same channel
+    repaint();
+}
+
 void PrismEditor::showMidiDragMenu (juce::Component& target)
 {
     juce::PopupMenu menu;
@@ -3078,6 +3092,8 @@ void PrismEditor::showMidiDragMenu (juce::Component& target)
     menu.addItem (2, "MIDI for selected rack channels (" + juce::String ((int) exportRackChannels.size()) + ")", ! exportRackChannels.empty(), !sampleDragMode && selectedMidiDragMode);
     const bool canDragSample = juce::isPositiveAndBelow(activeChannel(), (int)document.channels.size()) && document.channels[(size_t)activeChannel()].destination == Destination::sample && document.channels[(size_t)activeChannel()].sample;
     menu.addItem (5, "Source sample audio for Quick Sampler", canDragSample, sampleDragMode);
+    const bool canDragPatch = juce::isPositiveAndBelow(activeChannel(), (int)document.channels.size()) && document.channels[(size_t)activeChannel()].destination == Destination::hosted && !processor.isRecording();
+    menu.addItem (6, "Instrument + sound as Logic patch (new track) - alpha", canDragPatch, patchDragMode);
     menu.addSeparator();
     menu.addItem (3, "Clear rack MIDI selection", ! exportRackChannels.empty());
     menu.addItem (4, "Cmd/Ctrl-click rack names to select MIDI rows", false);
@@ -3086,9 +3102,10 @@ void PrismEditor::showMidiDragMenu (juce::Component& target)
     {
         if (auto* self = safeThis.getComponent())
         {
-            if (result == 1 || result == 2 || result == 5) {
-                self->sampleDragMode = result == 5; self->selectedMidiDragMode = result == 2;
-                self->setStatus (result == 5 ? "Sample drag ready: drag the top-right handle into Logic Quick Sampler" : "MIDI drag ready: drag the top-right handle onto the destination instrument track");
+            if (result == 1 || result == 2 || result == 5 || result == 6) {
+                self->sampleDragMode = result == 5; self->selectedMidiDragMode = result == 2; self->patchDragMode = result == 6;
+                self->setStatus (result == 6 ? "Patch drag ready: drag the top-right handle below Logic's track headers"
+                                 : result == 5 ? "Sample drag ready: drag the top-right handle into Logic Quick Sampler" : "MIDI drag ready: drag the top-right handle onto the destination instrument track");
                 self->repaint();
             }
             else if (result == 3)
@@ -3107,7 +3124,8 @@ void PrismEditor::mouseDrag (const juce::MouseEvent& event)
     if (! midiDragPress || midiDragStarted || ! event.mouseWasDraggedSinceMouseDown()
         || event.getDistanceFromDragStart() <= 3) return;
     midiDragStarted = true;
-    if (sampleDragMode) startExternalSampleDrag();
+    if (patchDragMode) startExternalPatchDrag();
+    else if (sampleDragMode) startExternalSampleDrag();
     else if (selectedMidiDragMode && !exportRackChannels.empty()) startExternalMidiDrag ({exportRackChannels.begin(), exportRackChannels.end()});
     else startExternalMidiDrag ({ activeChannel() });
     midiDragPress = false;

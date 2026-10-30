@@ -156,6 +156,7 @@ private:
     bool midiDragPress = false;
     bool midiDragStarted = false;
     bool sampleDragMode = false;
+    bool patchDragMode = false;
     bool selectedMidiDragMode = false;
     juce::String statusText;
     juce::String lastProcessorStatus;
@@ -192,6 +193,7 @@ private:
     void showMidiDragMenu (juce::Component&);
     void startExternalMidiDrag (const std::vector<int>& channels);
     void startExternalSampleDrag ();
+    void startExternalPatchDrag();
     void showSnapMenu();
     void showToolsMenu();
     void showExportMenu();
