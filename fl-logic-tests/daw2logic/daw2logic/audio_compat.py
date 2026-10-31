@@ -18,29 +18,16 @@ def normalize_for_writer(source: Path, work_dir: Path) -> tuple[Path, list[str]]
     except wave.Error:
         pass
 
-    import av
-
+    # Non-WAV (or WAV variants Python's wave can't read, e.g. float/extensible/MP3): convert with the
+    # ffmpeg bundled in the app (same tool the guarded repair uses), to 24-bit PCM at the source rate.
+    import subprocess
     key = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
     output = work_dir / f'{source.stem}_pcm24_{key}.wav'
     output.parent.mkdir(parents=True, exist_ok=True)
-    with av.open(str(source)) as input_container:
-        stream = input_container.streams.audio[0]
-        rate = stream.codec_context.sample_rate
-        layout = stream.codec_context.layout.name
-        with av.open(str(output), 'w', format='wav') as output_container:
-            target = output_container.add_stream('pcm_s24le', rate=rate)
-            target.layout = layout
-            resampler = av.AudioResampler(format='s32', layout=layout, rate=rate)
-            for frame in input_container.decode(stream):
-                for working in resampler.resample(frame):
-                    for packet in target.encode(working):
-                        output_container.mux(packet)
-            for working in resampler.resample(None):
-                for packet in target.encode(working):
-                    output_container.mux(packet)
-            for packet in target.encode(None):
-                output_container.mux(packet)
+    subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', str(source),
+                    '-map', '0:a:0', '-c:a', 'pcm_s24le', '-map_metadata', '-1', str(output)],
+                   check=True, stdin=subprocess.DEVNULL)
     return output, [
-        f"audio '{source.name}': working copy converted to 24-bit PCM at {rate} Hz "
+        f"audio '{source.name}': working copy converted to 24-bit PCM (source sample rate) "
         '(native writer compatibility); original retained in Media/Original Source Audio'
     ]

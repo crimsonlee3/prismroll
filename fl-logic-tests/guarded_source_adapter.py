@@ -979,6 +979,15 @@ def repair_intermediate(
     # This avoids producing partial state if metadata failed during inspection.
     for track_id in used_midi_tracks | used_audio_tracks:
         _clear_clips(lanes[track_id])
+    # The importer can split one FL Playlist track into several audio lanes (track__N_audio_K);
+    # stale importer clips (e.g. zero-length) on sibling lanes must not survive next to the
+    # source-rebuilt lane. All audio on that Playlist track is rebuilt from source above.
+    for track_id in used_audio_tracks:
+        prefix = track_id.rsplit("_", 1)[0] + "_"
+        for other in lanes:
+            if other != track_id and other.startswith(prefix) and other[len(prefix):].isdigit() \
+                    and other not in used_audio_tracks:
+                _clear_clips(lanes[other])
 
     # MIDI XML is appended after clearing, using proof records as the canonical
     # source rather than importer material.  Recreate once more in placement
