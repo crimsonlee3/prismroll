@@ -596,7 +596,7 @@ def _align_bounded_pcm(source: Path, destination: Path, target_frames: int,
     seconds = abs(frames - target_frames) / rate
     ratio_error = abs(frames / target_frames - 1.0)
     if seconds > 0.01 or ratio_error > 0.001:
-        raise ValueError('audio render frame mismatch exceeds bounded alignment limits; refusing pad/truncate')
+        raise ValueError(f'audio render frame mismatch exceeds bounded alignment limits; refusing pad/truncate (channel {channel_id}: rendered {frames} frames, expected {target_frames}, {seconds:.3f}s off)')
     bytes3 = np.frombuffer(pcm, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
     integers = bytes3[:, 0] | (bytes3[:, 1] << 8) | (bytes3[:, 2] << 16)
     integers = np.where(integers & 0x800000, integers - 0x1000000, integers)
@@ -669,6 +669,25 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
             "-c:a", "pcm_s24le", "-map_metadata", "-1", str(raw_temp),
         ], "rendering guarded PCM")
         rate, channels, raw_frames = _wav_geometry(raw_temp)
+        # Rubber Band can land slightly off the requested length on long stretched clips
+        # (seen: 0.069 s short over 29 s). Re-render with the measured correction instead of
+        # padding/truncating; pitch is unaffected because only the tempo ratio changes.
+        tries = 0
+        while approximation and abs(raw_frames - plan.target_frames) > 2 and tries < 3:
+            tries += 1
+            tempo *= raw_frames / plan.target_frames
+            filters[2] = f"rubberband=tempo={tempo:.16g}:pitch={pitch:.16g}"
+            _run_ffmpeg([
+                "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(plan.media.path), "-af", ",".join(filters),
+                "-ar", str(plan.media.sample_rate), "-ac", str(plan.media.channels),
+                "-c:a", "pcm_s24le", "-map_metadata", "-1", str(raw_temp),
+            ], "re-rendering stretched PCM with length correction")
+            rate, channels, raw_frames = _wav_geometry(raw_temp)
+            _event(events, "stretch_length_corrected", "info",
+                   "Re-rendered a time-stretched clip with a corrected tempo ratio to match its FL length.",
+                   source_channel=plan.channel_id, attempt=tries, raw_frames=raw_frames,
+                   target_frames=plan.target_frames)
         if (rate, channels) != (plan.media.sample_rate, plan.media.channels):
             raise ValueError("ffmpeg working PCM changed source rate/channel geometry")
         frame_delta = raw_frames - plan.target_frames
