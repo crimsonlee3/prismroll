@@ -95,7 +95,11 @@ def match(product: str, vendor: str | None, inventory: list[dict], *, instrument
             cands.append((1 + same_vendor + stereo_bonus, "version", au))
     if not cands:
         return {"status": "missing", "au": None, "note": "not installed as an Audio Unit on this Mac"}
-    cands.sort(key=lambda c: (-c[0], len(c[2]["name"])))
+    # Same score: prefer the newest installed version (e.g. WaveShell1-AU 15.x over 14.x) and short names.
+    def _ver(au):
+        nums = re.findall(r"\d+(?:\.\d+)*", au.get("bundle") or "")
+        return tuple(int(x) for x in nums[-1].split(".")) if nums else ()
+    cands.sort(key=lambda c: (-c[0], tuple(-x for x in _ver(c[2])), len(c[2]["name"])))
     score, status, au = cands[0]
     alts = sorted({re.sub(r" \((?:m|s|m->s)\)$", "", c[2]["name"]) for c in cands if c[1] == status} - {re.sub(r" \((?:m|s|m->s)\)$", "", au["name"])})
     note = {"exact": "same plugin (AU)", "edition": "same product, different edition",
