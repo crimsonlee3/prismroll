@@ -183,9 +183,20 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         # insert's effects go on the track of the single FL channel routed to that insert.
         routing = {int(k): v for k, v in (profile.get('channel_routing') or {}).items()}
         plan, loaded_keys = {}, set()
+        # Plugins that complain when created without saved settings (Logic: "reported a problem ... unstable").
+        # Never auto-loaded; users can add names (one per line) to ~/Library/Application Support/FL2Logic/skip-plugins.txt
+        skip_names = ['ada flanger']
+        skip_file = Path.home() / 'Library' / 'Application Support' / 'FL2Logic' / 'skip-plugins.txt'
+        try:
+            skip_names += [l.strip().casefold() for l in skip_file.read_text().splitlines() if l.strip() and not l.startswith('#')]
+        except OSError:
+            pass
+        def _skipped(m):
+            n = ((m.get('au') or {}).get('name') or '').casefold()
+            return any(k in n for k in skip_names)
         if au_inventory:
             def _ok(m):
-                return m['status'] in ('exact', 'edition', 'version') and m.get('au')
+                return m['status'] in ('exact', 'edition', 'version') and m.get('au') and not _skipped(m)
             for plug in profile.get('plugins', []):
                 if plug.get('location') != 'instrument':
                     continue
@@ -229,6 +240,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                          instrument=plug.get('location') == 'instrument') if au_inventory else {'status': 'unknown', 'au': None, 'note': 'AU list not available'}
             icon = {'exact': 'OK ', 'edition': '~  ', 'version': '~  ', 'missing': 'X  '}.get(m['status'], '?  ')
             use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
+            if m.get('au') and _skipped(m):
+                use += " - not auto-loaded (on the skip list: this plugin reports problems when created without settings)"
             plugin_rows.append((where, f"{icon} {where:18} FL: {plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')})  ->  {use}", m))
         not_loaded += [l for l in qs_lines if l.startswith('NOT LOADED')]
         counts = {k: sum(1 for *_, m in plugin_rows if m['status'] == k) for k in ('loaded', 'exact', 'edition', 'version', 'missing')}

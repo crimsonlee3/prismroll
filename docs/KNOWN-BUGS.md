@@ -50,3 +50,13 @@ clone; it now clones from a 7-char-normalized copy. The #1 guard stays on as a s
 +117/+154/+155 = channel count (1 mono, 2 stereo; converted tracks are stereo); payload prefix byte 0 =
 channel count for effects; instrument records need +184 = 8 (zeroing it made Logic report "not available").
 Verified in Logic: Kontakt 8, ZENOLOGY, ValhallaRoom, CLA-76 (s), Pro-Q 3 all load at default settings.
+
+## 7. Stretch length decoded wrong on some FL versions (fixed v1.12)
+FL 24/25 store a clip's full-span `stretchingtime` as float bits (3072.0 -> 16 beats); some older FL 21 builds
+store the plain integer (3072). Reading the integer as float bits gave ~1e-44 beats, so every stretched clip
+"conflicted" and was stretched wrongly (My Sins 120). Raw values < 0x00800000 are now read as integers.
+
+## 8. Plugins that misbehave at default state
+Some AUs (Plugin Alliance ADA Flanger) make Logic warn "reported a problem... unstable" when created with no
+saved settings. They are never auto-loaded: built-in skip list + user list
+`~/Library/Application Support/FL2Logic/skip-plugins.txt` (one name per line).

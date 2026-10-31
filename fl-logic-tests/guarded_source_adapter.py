@@ -129,6 +129,10 @@ def decode_stretching_full_beats(raw_stretchingtime: int | float) -> float:
     if raw <= 0 or raw > 0xFFFFFFFF:
         raise ValueError(f"invalid raw stretchingtime {raw!r}")
     decoded = struct.unpack("<f", struct.pack("<I", raw))[0]
+    if raw < 0x00800000:
+        # Some FL versions store the plain integer (e.g. 3072 = 16 beats x 192) rather than float bits;
+        # read as float bits that is a denormal (~1e-42) and every stretched clip came out wrong.
+        return raw / 192.0
     if not math.isfinite(decoded) or decoded <= 0:
         raise ValueError(f"invalid floating stretchingtime bits {raw!r}")
     return decoded / 192.0
@@ -544,7 +548,7 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
                 if os.environ.get("FL2LOGIC_APP") != "1":
                     raise ValueError("explicit FL audio cut conflicts with declared clip/full-span geometry")
                 # App mode: FL's own clip cut wins; the stretch ratio is then computed from it.
-                _CUT_CONFLICTS.append((cut_start, cut_end, expected_source_span))
+                _CUT_CONFLICTS.append((channel_id, round(cut_start,4), round(cut_end,4), round(expected_source_span,4), round(duration_beats,4), full_span, round(media.duration_seconds,4), pitch_cents))
     if not math.isfinite(cut_end) or cut_start < 0 or cut_end <= cut_start:
         raise ValueError("source audio cut is nonfinite or empty")
     tolerance = _source_tick_seconds(bpm, ppq, media.sample_rate)
