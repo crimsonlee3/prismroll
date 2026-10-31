@@ -1086,6 +1086,28 @@ def repair_intermediate(
                     "vel": _number(velocity), "channel": "0",
                     "rel": _number(int(getattr(note, "rel", 0)) / 128.0)})
 
+    # FL mixer fader levels: Logic has no FL-style insert buses here, so each channel's mixer-insert fader
+    # is folded into its own level (audio: per-clip/track gain; instruments: track fader). Master (0) excluded.
+    initvals = getattr(getattr(fl, "initfxvals", None), "initvals", {}) or {}
+
+    def _mixer_gain(mixer_id: int) -> float:
+        raw = initvals.get(f"fx/{int(mixer_id)}/param/vol")
+        if not mixer_id or raw is None:
+            return 1.0
+        return max(0.0, float(raw) / 12800.0) ** 2   # same taper DawVert uses for FL mixer faders
+
+    for plan in audio_plans:
+        ch = fl.channels.get(plan.channel_id)
+        plan.basic_gain *= _mixer_gain(int(getattr(ch, "fxchannel", 0) or 0)) if ch is not None else 1.0
+    for cid, track_id in midi_tracks.items():
+        ch = fl.channels.get(cid)
+        g = _mixer_gain(int(getattr(ch, "fxchannel", 0) or 0)) if ch is not None else 1.0
+        if g != 1.0 and track_id in tracks:
+            volume = _channel_volume(tracks[track_id])
+            volume.set("value", _number(float(volume.get("value", "1")) * g))
+            _event(events, "fl_mixer_level_applied", "info", "FL mixer insert fader level applied to the track.",
+                   track=track_id, mixer_gain=round(g, 4))
+
     gains_by_track: dict[str, set[float]] = defaultdict(set)
     for plan in audio_plans:
         gains_by_track[plan.track_id].add(round(plan.basic_gain, 12))
