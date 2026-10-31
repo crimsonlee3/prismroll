@@ -19,7 +19,7 @@ jobs:
           python -m pip install pyinstaller lxml numpy chardet attrs packaging
       - name: Stage code + ffmpeg
         run: |
-          set -e
+          set -ex
           rm -rf stage && mkdir -p stage/fl2logic stage/bin/libs
           rsync -a --exclude runs --exclude .venv --exclude __pycache__ --exclude "*.log" \
             --exclude 'daw2logic/third_party/LogicProFormatWriter/fixtures' --exclude 'daw2logic/web' \
@@ -29,7 +29,7 @@ jobs:
           cp "$(brew --prefix)/bin/ffmpeg" "$(brew --prefix)/bin/ffprobe" stage/bin/
           chmod u+w stage/bin/*
           dylibbundler -od -b -x stage/bin/ffmpeg -x stage/bin/ffprobe -d stage/bin/libs -p @executable_path/libs/
-          stage/bin/ffmpeg -hide_banner -filters 2>/dev/null | grep -q rubberband && echo "rubberband OK"
+          if stage/bin/ffmpeg -hide_banner -filters 2>/dev/null | grep -q rubberband; then echo "rubberband OK"; else echo "::warning::ffmpeg has no rubberband filter (time-stretched clips will be reported, not stretched)"; fi
       - name: Build app
         run: |
           set -e
