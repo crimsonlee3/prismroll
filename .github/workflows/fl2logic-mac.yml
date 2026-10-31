@@ -15,7 +15,7 @@ jobs:
           python-version: "3.12"
       - name: Tools
         run: |
-          brew install ffmpeg dylibbundler
+          brew install ffmpeg dylibbundler; brew install ffmpeg-full || true
           python -m pip install pyinstaller lxml numpy chardet attrs packaging
       - name: Stage code + ffmpeg
         run: |
@@ -26,7 +26,10 @@ jobs:
             --exclude 'daw2logic/wasm' --exclude 'daw2logic/tests' fl-logic-tests stage/fl2logic/
           mkdir -p stage/fl2logic/fixtures && cp -R fixtures/logic-11.0.1-donors-2026-10-30 stage/fl2logic/fixtures/
           cp -R flpack stage/fl2logic/
-          cp "$(brew --prefix)/bin/ffmpeg" "$(brew --prefix)/bin/ffprobe" stage/bin/
+          FF="$(brew --prefix)/bin"
+          if [ -x "$(brew --prefix ffmpeg-full 2>/dev/null)/bin/ffmpeg" ]; then FF="$(brew --prefix ffmpeg-full)/bin"; fi
+          echo "using ffmpeg from $FF"
+          cp "$FF/ffmpeg" "$FF/ffprobe" stage/bin/
           chmod u+w stage/bin/*
           dylibbundler -od -b -x stage/bin/ffmpeg -x stage/bin/ffprobe -d stage/bin/libs -p @executable_path/libs/
           if stage/bin/ffmpeg -hide_banner -filters 2>/dev/null | grep -q rubberband; then echo "rubberband OK"; else echo "::warning::ffmpeg has no rubberband filter (time-stretched clips will be reported, not stretched)"; fi

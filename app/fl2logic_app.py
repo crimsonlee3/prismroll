@@ -15,6 +15,17 @@ from pathlib import Path
 
 # Make sure every stdlib module the converter scripts use is bundled (they are loaded from source at runtime).
 import hidden_stdlib  # noqa: F401
+import shutil as _shutil
+
+# NTFS-for-Mac (and some exFAT) drives refuse to copy file flags/permissions. Copying the data is
+# what matters, so attribute copy failures must never stop a conversion. Applies to helper steps too.
+_orig_copystat = _shutil.copystat
+def _safe_copystat(src, dst, *, follow_symlinks=True):
+    try:
+        _orig_copystat(src, dst, follow_symlinks=follow_symlinks)
+    except OSError:
+        pass
+_shutil.copystat = _safe_copystat
 
 FROZEN = getattr(sys, "frozen", False)
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))

@@ -13,6 +13,14 @@ Output per project:
   <out>/<project name>.zip
 """
 import argparse, os, re, shutil, sys, zipfile, ntpath
+
+_orig_copystat = shutil.copystat
+def _safe_copystat(src, dst, *, follow_symlinks=True):
+    try:
+        _orig_copystat(src, dst, follow_symlinks=follow_symlinks)
+    except OSError:  # NTFS-for-Mac drives refuse flags/permissions; the data copy is what matters
+        pass
+shutil.copystat = _safe_copystat
 from pathlib import Path
 
 AUDIO_EXT = r"wav|mp3|aif|aiff|flac|ogg|sf2|wv|rx2"
