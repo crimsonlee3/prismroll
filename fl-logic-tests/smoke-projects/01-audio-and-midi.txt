@@ -1,0 +1,20 @@
+daw2logic conversion notes
+==========================
+Source: /home/ubuntu/fl-logic-tests/smoke-projects/01-audio-and-midi.dawproject
+Output: /home/ubuntu/fl-logic-tests/smoke-projects/01-audio-and-midi.logicx
+Title: Audio and repeated MIDI baseline
+Tempo: 120.0 BPM
+
+Summary
+-------
+1 instrument track(s)
+1 audio track(s)
+2 MIDI region(s)
+2 audio region(s)
+0 marker(s)
+0 AU preset(s) copied to sidecar
+
+Warnings (3)
+--------
+  (2x) audio 'Reference pulse': warp markers not baked into audio — original file preserved
+  reordered Logic arrange tracks to match interleaved DAWproject track order

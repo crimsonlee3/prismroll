@@ -1,0 +1,331 @@
+{
+  "source": "corrected-intermediate.dawproject",
+  "title": null,
+  "tracks": [
+    {
+      "name": "Sampler",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.690534,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#414547",
+        "rgb": [
+          65,
+          69,
+          71
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Samplab",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.690534,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "plugins": [
+        {
+          "kind": "vst3",
+          "name": "Samplab",
+          "device_id": "01efcdab8291ebfa4d616e7554736263",
+          "vendor": "Samplab",
+          "role": "instrument",
+          "enabled": true,
+          "state_path": null
+        }
+      ],
+      "track_color": {
+        "hex": "#414547",
+        "rgb": [
+          65,
+          69,
+          71
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.690534,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "plugins": [
+        {
+          "kind": "vst3",
+          "name": "Samplab",
+          "device_id": "01efcdab8291ebfa4d616e7554736263",
+          "vendor": "Samplab",
+          "role": "instrument",
+          "enabled": true,
+          "state_path": null
+        }
+      ],
+      "track_color": {
+        "hex": "#414547",
+        "rgb": [
+          65,
+          69,
+          71
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Keyscape",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.690534,
+        "pan_normalized": 0.5,
+        "mute": true,
+        "solo": false
+      },
+      "plugins": [
+        {
+          "kind": "vst2",
+          "name": "Keyscape",
+          "device_id": "50ebfd2400000000ba392f6000000000",
+          "vendor": "Spectrasonics",
+          "role": "instrument",
+          "enabled": false,
+          "state_path": null
+        }
+      ],
+      "track_color": {
+        "hex": "#40383a",
+        "rgb": [
+          64,
+          56,
+          58
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Keyscape #2",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.690534,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "plugins": [
+        {
+          "kind": "vst2",
+          "name": "Keyscape",
+          "device_id": "c0301ceb00000000ba392f6000000000",
+          "vendor": "Spectrasonics",
+          "role": "instrument",
+          "enabled": true,
+          "state_path": null
+        }
+      ],
+      "track_color": {
+        "hex": "#40383a",
+        "rgb": [
+          64,
+          56,
+          58
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "ZENOLOGY",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.690534,
+        "pan_normalized": 0.5,
+        "mute": true,
+        "solo": false
+      },
+      "plugins": [
+        {
+          "kind": "vst3",
+          "name": "ZENOLOGY",
+          "device_id": "df554732df8f8847b4ce5b70a8037ec4",
+          "vendor": "Roland Cloud",
+          "role": "instrument",
+          "enabled": false,
+          "state_path": null
+        }
+      ],
+      "track_color": {
+        "hex": "#414547",
+        "rgb": [
+          65,
+          69,
+          71
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Kontakt",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.690534,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "plugins": [
+        {
+          "kind": "vst2",
+          "name": "Kontakt",
+          "device_id": "4e54535624696b446f6e74616b740000",
+          "vendor": "Native Instruments GmbH",
+          "role": "instrument",
+          "enabled": true,
+          "state_path": null
+        }
+      ],
+      "track_color": {
+        "hex": "#485156",
+        "rgb": [
+          72,
+          81,
+          86
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Vocals",
+      "content_type": "audio",
+      "mixer": {
+        "volume_linear": 1.0,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#34383a",
+        "rgb": [
+          52,
+          56,
+          58
+        ],
+        "logic_palette_index": 21
+      },
+      "clip_colors": [
+        {
+          "hex": "#5f7581",
+          "rgb": [
+            95,
+            117,
+            129
+          ],
+          "logic_palette_index": 22
+        }
+      ]
+    },
+    {
+      "name": "Bass",
+      "content_type": "audio",
+      "mixer": {
+        "volume_linear": 1.0,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#34383a",
+        "rgb": [
+          52,
+          56,
+          58
+        ],
+        "logic_palette_index": 21
+      },
+      "clip_colors": [
+        {
+          "hex": "#5f7581",
+          "rgb": [
+            95,
+            117,
+            129
+          ],
+          "logic_palette_index": 22
+        }
+      ]
+    },
+    {
+      "name": "Instruments",
+      "content_type": "audio",
+      "mixer": {
+        "volume_linear": 1.0,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#34383a",
+        "rgb": [
+          52,
+          56,
+          58
+        ],
+        "logic_palette_index": 21
+      },
+      "clip_colors": [
+        {
+          "hex": "#5f7581",
+          "rgb": [
+            95,
+            117,
+            129
+          ],
+          "logic_palette_index": 22
+        }
+      ]
+    },
+    {
+      "name": "Original full mix (missing)",
+      "content_type": "audio",
+      "mixer": {
+        "volume_linear": 1.0,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#34383a",
+        "rgb": [
+          52,
+          56,
+          58
+        ],
+        "logic_palette_index": 21
+      },
+      "clip_colors": [
+        {
+          "hex": "#5c5b92",
+          "rgb": [
+            92,
+            91,
+            146
+          ],
+          "logic_palette_index": 14
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "AU presets are copied for manual loading in Logic Pro (Channel Strip settings).",
+    "EQ sidecars map DAWproject Equalizer bands to Logic Channel EQ parameters.",
+    "Mixer JSON is a fallback reference; track volume is written to ProjectData when supported."
+  ],
+  "plugins_copied": 0
+}

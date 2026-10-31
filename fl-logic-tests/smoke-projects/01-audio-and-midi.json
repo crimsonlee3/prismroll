@@ -1,0 +1,18 @@
+{
+  "warnings": [
+    "audio 'Reference pulse': warp markers not baked into audio \u2014 original file preserved",
+    "audio 'Reference pulse': warp markers not baked into audio \u2014 original file preserved",
+    "reordered Logic arrange tracks to match interleaved DAWproject track order"
+  ],
+  "skipped": [],
+  "instrument_tracks": 1,
+  "audio_tracks": 1,
+  "midi_regions": 2,
+  "audio_regions": 2,
+  "markers": 0,
+  "plugins_copied": 0,
+  "tempo": 120.0,
+  "title": "Audio and repeated MIDI baseline",
+  "mixer_patched_tracks": [],
+  "color_patched_tracks": []
+}

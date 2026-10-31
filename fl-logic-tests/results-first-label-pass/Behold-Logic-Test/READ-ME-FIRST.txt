@@ -1,0 +1,36 @@
+Behold: PARTIAL AUDIO/MIDI MIGRATION TEST — NOT A COMPLETE CONVERSION
+=====================================================================
+
+Unzip and open the .logicx on your Mac. This test does NOT auto-load plugins.
+Expected tempo: 80 BPM; 4/4.
+Materialized MIDI: 3 regions; 180 note events.
+Original float WAVs and the FLP are preserved inside Media for recovery.
+Working WAVs are 24-bit PCM at the original sample rate; no instrument/effect stems were rendered.
+Source channel mute states have been carried to active exported tracks where identifiable.
+
+KNOWN BLOCKERS:
+- Automatic third-party AU instantiation is NOT implemented; matching installed plugins will not load yet.
+- Source plugin identities and raw FL wrapper states are preserved for implementing AU mapping.
+- Audio pitch/transpose and per-clip gain are recorded but not restored natively.
+- Audio timing is corrected to source project BPM and outer Playlist positions; FL stretch algorithms are not reproduced.
+- The Buggie second bass source cut remains a provisional mapping requiring audition.
+- Missing media cannot be reconstructed from FLP note data.
+- Grouped effects routing and master effects are not reconstructed; sidecar metadata is not active processing.
+- Unused generator channels can be absent as native tracks; their plugin identity/state remains in the recovery data.
+- No Logic Pro opening, plugin loading, or playback has been verified on a Mac.
+
+MISSING SOURCE FILES:
+- SD_MRS_80_songstarter_original_Behold_Cmin.wav
+
+SOURCE PLUGINS (NOT INSTANTIATED):
+- Samplab (Samplab; instrument)
+- Samplab (Samplab; instrument)
+- Keyscape (Spectrasonics; instrument)
+- Keyscape (Spectrasonics; instrument)
+- ZENOLOGY (Roland Cloud; instrument)
+- Kontakt (Native Instruments GmbH; instrument)
+
+CHECK IN LOGIC:
+Confirm tempo, audio starts/lengths, repeated MIDI positions, source mutes, and bass cut timing.
+MIDI tracks have no loaded source instruments. Missing drum samples are not audible.
+For plugin-loader development, supply your Logic/AU versions and paired empty/one-plugin reference projects.

@@ -1,0 +1,240 @@
+{
+  "source": "source-repaired.dawproject",
+  "title": "Quick Sampler MOCK \u2014 MIDI only",
+  "tracks": [
+    {
+      "name": "808 - [Ontario]",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.274625,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Clap (Rags to Riches)",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.164317,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Sorcerer Clap",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.251797,
+        "pan_normalized": 0.575,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Hi-Hat - [Bodied]",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.220516,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Kick - [God]",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.254169,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Open-Hat - [Tary]",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.102311,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Perc - [Pony]",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.079572,
+        "pan_normalized": 0.7325,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Perc - [Seen]",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.079572,
+        "pan_normalized": 0.3575,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "BIGWHITE PERC_S (8)",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.574715,
+        "pan_normalized": 0.450625,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "BIG PERC (6)",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.277066,
+        "pan_normalized": 0.754375,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Clear Hihat",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.598257,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    },
+    {
+      "name": "Pluck Dance Bass (C)",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.244727,
+        "pan_normalized": 0.5,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#2c3335",
+        "rgb": [
+          44,
+          51,
+          53
+        ],
+        "logic_palette_index": 21
+      }
+    }
+  ],
+  "notes": [
+    "AU presets are copied for manual loading in Logic Pro (Channel Strip settings).",
+    "EQ sidecars map DAWproject Equalizer bands to Logic Channel EQ parameters.",
+    "Mixer JSON is a fallback reference; track volume is written to ProjectData when supported."
+  ],
+  "plugins_copied": 0
+}

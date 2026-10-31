@@ -1,0 +1,20 @@
+{
+  "source": "01-audio-and-midi.dawproject",
+  "title": "Audio and repeated MIDI baseline",
+  "tracks": [
+    {
+      "name": "Reference audio",
+      "content_type": "audio"
+    },
+    {
+      "name": "Repeated MIDI",
+      "content_type": "notes"
+    }
+  ],
+  "notes": [
+    "AU presets are copied for manual loading in Logic Pro (Channel Strip settings).",
+    "EQ sidecars map DAWproject Equalizer bands to Logic Channel EQ parameters.",
+    "Mixer JSON is a fallback reference; track volume is written to ProjectData when supported."
+  ],
+  "plugins_copied": 0
+}

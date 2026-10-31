@@ -1,0 +1,19 @@
+daw2logic conversion notes
+==========================
+Source: /home/ubuntu/fl-logic-tests/smoke-projects/02-tempo-map.dawproject
+Output: /home/ubuntu/fl-logic-tests/smoke-projects/02-tempo-map.logicx
+Title: Extended Demo
+Tempo: 120.0 BPM
+
+Summary
+-------
+1 instrument track(s)
+0 audio track(s)
+1 MIDI region(s)
+0 audio region(s)
+2 marker(s)
+0 AU preset(s) copied to sidecar
+
+Mixer patched
+-------------
+  Keys

@@ -1,0 +1,107 @@
+
+===== Behold SOURCE =====
+TRANSPORT {"FL_version": "24.2.1.4526", "BPM": 80.0, "PPQ": 96, "timesig": [4, 4]}
+WRAPPERS
+WRAP {"location": "channel", "id": 1, "FL_label": "Samplab", "enabled_or_wrapper": 1, "wrapper_type": 8, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "Samplab", "file": "C:\\Program Files\\Common Files\\VST3\\Samplab.vst3", "vendor": "Samplab", "state_bytes": 8739, "state_kind": 1, "state_program": 0, "state_payload_bytes": 8718}
+WRAP {"location": "channel", "id": 2, "FL_label": "SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2", "enabled_or_wrapper": 1, "wrapper_type": 8, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "Samplab", "file": "C:\\Program Files\\Common Files\\VST3\\Samplab.vst3", "vendor": "Samplab", "state_bytes": 8785, "state_kind": 1, "state_program": 0, "state_payload_bytes": 8764}
+WRAP {"location": "channel", "id": 3, "FL_label": "Keyscape", "enabled_or_wrapper": 0, "wrapper_type": 0, "vst2_id_unsigned": 1265857646, "vst2_id_hex": "0x4B73746E", "vst2_id_fourcc_le": "ntsK", "name": "Keyscape", "file": "C:\\Program Files\\VstPlugins\\Keyscape.dll", "vendor": "Spectrasonics", "state_bytes": 60580, "state_kind": 13, "state_program": 0, "state_payload_bytes": 60559}
+WRAP {"location": "channel", "id": 4, "FL_label": "Keyscape #2", "enabled_or_wrapper": 1, "wrapper_type": 0, "vst2_id_unsigned": 1265857646, "vst2_id_hex": "0x4B73746E", "vst2_id_fourcc_le": "ntsK", "name": "Keyscape", "file": "C:\\Program Files\\VstPlugins\\Keyscape.dll", "vendor": "Spectrasonics", "state_bytes": 57610, "state_kind": 13, "state_program": 0, "state_payload_bytes": 57589}
+WRAP {"location": "channel", "id": 9, "FL_label": "ZENOLOGY", "enabled_or_wrapper": 0, "wrapper_type": 8, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "ZENOLOGY", "file": "C:\\Program Files\\Common Files\\VST3\\Roland\\ZENOLOGY\\ZENOLOGY.vst3", "vendor": "Roland Cloud", "state_bytes": 163244, "state_kind": 1, "state_program": 0, "state_payload_bytes": 163223}
+WRAP {"location": "channel", "id": 10, "FL_label": "Kontakt", "enabled_or_wrapper": 1, "wrapper_type": 0, "vst2_id_unsigned": 1315513412, "vst2_id_hex": "0x4E692444", "vst2_id_fourcc_le": "D$iN", "name": "Kontakt", "file": "C:\\Program Files\\VstPlugins\\Kontakt 6 Portable x64\\Kontakt Portable x64.dll", "vendor": "Native Instruments GmbH", "state_bytes": 559297, "state_kind": 13, "state_program": 0, "state_payload_bytes": 559276}
+SOURCE_AUDIO_CHANNELS
+AUDIO {"channel": 5, "name": "SD_MRS_80_songstarter_original_Behold_Cmin", "channel_enabled": 1, "ref": "A:\\Google Downloads\\SD_MRS_80_songstarter_original_Behold_Cmin.wav", "staged_matches": [], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 6, "flags": 64, "muted": false}]}
+AUDIO {"channel": 6, "name": "SD_MRS_80_songstarter_original_Behold_Cmin_bass_2", "channel_enabled": 1, "ref": "A:\\misc beats\\Behold-Dont deserve it beat\\Audio\\SD_MRS_80_songstarter_original_Behold_Cmin_bass_2.wav", "staged_matches": ["Audio/SD_MRS_80_songstarter_original_Behold_Cmin_bass_2.wav"], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 7, "flags": 248, "muted": false}]}
+AUDIO {"channel": 7, "name": "SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2", "channel_enabled": 1, "ref": "A:\\misc beats\\Behold-Dont deserve it beat\\Audio\\SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2.wav", "staged_matches": ["Audio/SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2.wav"], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 8, "flags": 248, "muted": false}]}
+AUDIO {"channel": 8, "name": "SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2", "channel_enabled": 1, "ref": "A:\\misc beats\\Behold-Dont deserve it beat\\Audio\\SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2.wav", "staged_matches": ["Audio/SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2.wav"], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 9, "flags": 248, "muted": false}]}
+SOURCE_PATTERNS
+PATTERN {"id": 1, "name": null, "notes": 180, "per_channel": {"4": 60, "9": 60, "3": 60}, "ticks_start_min": 0, "ticks_end_max": 3007, "automation": {}}
+SOURCE_PATTERN_PLACEMENTS
+PCLIP {"pattern_id": 1, "tick_start": 0, "tick_length": 3072, "pattern_start_offset": 4294967295, "FL_playlist_track": 10, "flags": 64, "muted": false}
+
+===== Behold DAWPROJECT =====
+DP_TRANSPORT {"tempo": {"max": "600.000000", "min": "20.000000", "unit": "bpm", "value": "80.000000", "id": "main__bpm", "name": "Tempo"}, "timesig": {"denominator": "4", "numerator": "4", "id": "main__timesig"}}
+DPTRACK {"id": "track__FLInst0", "name": "Sampler", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst1", "name": "Samplab", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst2", "name": "SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst3_lane_lanefit_0", "name": "Keyscape", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst4_lane_lanefit_0", "name": "Keyscape #2", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst9_lane_lanefit_0", "name": "ZENOLOGY", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst10", "name": "Kontakt", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__8_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "track__6_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "track__7_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "track__5_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "mastertrack", "name": "Master", "contentType": "audio notes", "clips": []}
+DP_SUMMARY {"track_count": 12, "note_count": 180, "audio_nodes": 4, "files": [{"path": "audio/SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2.wav"}, {"path": "audio/SD_MRS_80_songstarter_original_Behold_Cmin_bass_2.wav"}, {"path": "audio/SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2.wav"}, {"path": "audio/SD_MRS_80_songstarter_original_Behold_Cmin.wav"}]}
+
+===== Buggie SOURCE =====
+TRANSPORT {"FL_version": "24.2.1.4526", "BPM": 85.0, "PPQ": 96, "timesig": [4, 4]}
+WRAPPERS
+WRAP {"location": "channel", "id": 1, "FL_label": "Samplab", "enabled_or_wrapper": 0, "wrapper_type": 8, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "Samplab", "file": "C:\\Program Files\\Common Files\\VST3\\Samplab.vst3", "vendor": "Samplab", "state_bytes": 8762, "state_kind": 1, "state_program": 0, "state_payload_bytes": 8741}
+WRAP {"location": "channel", "id": 2, "FL_label": "Analog Lab V", "enabled_or_wrapper": 1, "wrapper_type": 8, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "Analog Lab V", "file": "C:\\Program Files\\Common Files\\VST3\\Arturia\\Analog Lab V.vst3", "vendor": "Arturia", "state_bytes": 189410, "state_kind": 1, "state_program": 0, "state_payload_bytes": 189389}
+WRAP {"location": "channel", "id": 8, "FL_label": "Electra", "enabled_or_wrapper": 1, "wrapper_type": 0, "vst2_id_unsigned": 1412580425, "vst2_id_hex": "0x54324449", "vst2_id_fourcc_le": "ID2T", "name": "ElectraX", "file": "C:\\Program Files\\VstPlugins\\Tone2\\Electra.dll", "vendor": "Tone2.com", "state_bytes": 687432, "state_kind": 13, "state_program": 0, "state_payload_bytes": 687411}
+WRAP {"location": "mixer", "id": "0:0", "FL_label": "", "enabled_or_wrapper": "Fruity Wrapper", "wrapper_type": 7, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "WaveShell-VST3 9.2", "file": "C:\\Program Files (x86)\\Common Files\\VST3\\WaveShell-VST3 9.2.vst3", "vendor": "Waves", "state_bytes": 1568, "state_kind": 1, "state_program": 0, "state_payload_bytes": 1547}
+WRAP {"location": "mixer", "id": "0:9", "FL_label": "", "enabled_or_wrapper": "Fruity Wrapper", "wrapper_type": 7, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "Listento", "file": "C:\\Program Files\\Common Files\\VST3\\Listento.vst3", "vendor": "Audiomovers", "state_bytes": 801, "state_kind": 1, "state_program": 0, "state_payload_bytes": 780}
+WRAP {"location": "mixer", "id": "9:0", "FL_label": null, "enabled_or_wrapper": "Fruity Wrapper", "wrapper_type": 7, "vst2_id_unsigned": null, "vst2_id_hex": null, "name": "Portal", "file": "C:\\Program Files\\Common Files\\VST3\\Portal.vst3", "vendor": "Output", "state_bytes": 63803, "state_kind": 1, "state_program": 0, "state_payload_bytes": 63782}
+SOURCE_AUDIO_CHANNELS
+AUDIO {"channel": 3, "name": "SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin", "channel_enabled": 0, "ref": "A:\\Google Downloads\\SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin.wav", "staged_matches": [], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 2, "flags": 64, "muted": false}]}
+AUDIO {"channel": 4, "name": "SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass", "channel_enabled": 1, "ref": "A:\\misc beats\\Buggie 85\\Audio\\SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav", "staged_matches": ["Audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav"], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 6, "flags": 248, "muted": false}, {"tick_start": 4608, "tick_length": 1536, "source_start_raw": 90.352953125, "source_end_raw": 180.705828125, "fl_playlist_track": 6, "flags": 248, "muted": false}]}
+AUDIO {"channel": 5, "name": "SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments", "channel_enabled": 0, "ref": "A:\\misc beats\\Buggie 85\\Audio\\SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments.wav", "staged_matches": ["Audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments.wav"], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 7, "flags": 248, "muted": false}]}
+AUDIO {"channel": 6, "name": "SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals", "channel_enabled": 1, "ref": "A:\\misc beats\\Buggie 85\\Audio\\SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav", "staged_matches": ["Audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav"], "playlist_clips": [{"tick_start": 0, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 8, "flags": 248, "muted": false}]}
+AUDIO {"channel": 7, "name": "SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals #2", "channel_enabled": 1, "ref": "A:\\misc beats\\Buggie 85\\Audio\\SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav", "staged_matches": ["Audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav"], "playlist_clips": [{"tick_start": 3072, "tick_length": 3072, "source_start_raw": -0.008, "source_end_raw": -0.008, "fl_playlist_track": 8, "flags": 248, "muted": false}]}
+AUDIO {"channel": 9, "name": "kick (get along better)", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\KICKS\\kick (get along better).wav", "staged_matches": [], "playlist_clips": []}
+AUDIO {"channel": 10, "name": "fair trade hh", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\HIHATS\\fair trade hh.wav", "staged_matches": [], "playlist_clips": []}
+AUDIO {"channel": 11, "name": "Clap [Lex]", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\CLAPS\\Clap [Lex].wav", "staged_matches": [], "playlist_clips": []}
+AUDIO {"channel": 12, "name": "808 (Cactus)_2", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\808\\808 (Cactus)_2.wav", "staged_matches": [], "playlist_clips": []}
+AUDIO {"channel": 13, "name": "Op (Polar)", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\OPEN HATS\\Op (Polar).wav", "staged_matches": [], "playlist_clips": []}
+AUDIO {"channel": 14, "name": "Crash [short]", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\OPEN HATS\\Crash [short].wav", "staged_matches": [], "playlist_clips": []}
+AUDIO {"channel": 15, "name": "MB Snare (15) (layer)", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\SNARES\\MB Snare (15) (layer).wav", "staged_matches": [], "playlist_clips": []}
+AUDIO {"channel": 16, "name": "Snare [ Juicy ]", "channel_enabled": 1, "ref": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\SNARES\\Snare [ Juicy ].wav", "staged_matches": [], "playlist_clips": []}
+SOURCE_PATTERNS
+PATTERN {"id": 1, "name": "SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin", "notes": 64, "per_channel": {"8": 32, "2": 32}, "ticks_start_min": 0, "ticks_end_max": 783, "automation": {"main/tempo": [[0, 85000]]}}
+PATTERN {"id": 2, "name": null, "notes": 74, "per_channel": {"10": 64, "9": 6, "11": 4}, "ticks_start_min": 0, "ticks_end_max": 744, "automation": {}}
+PATTERN {"id": 3, "name": null, "notes": 14, "per_channel": {"13": 2, "12": 6, "15": 1, "14": 2, "16": 3}, "ticks_start_min": 0, "ticks_end_max": 720, "automation": {}}
+SOURCE_PATTERN_PLACEMENTS
+PCLIP {"pattern_id": 1, "tick_start": 0, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 0, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 1, "tick_start": 768, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 768, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 1536, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 1, "tick_start": 1536, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+PCLIP {"pattern_id": 1, "tick_start": 2304, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 2304, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 3, "tick_start": 3072, "tick_length": 768, "pattern_start_offset": 4294967295, "FL_playlist_track": 5, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 3072, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 1, "tick_start": 3072, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+PCLIP {"pattern_id": 3, "tick_start": 3840, "tick_length": 768, "pattern_start_offset": 4294967295, "FL_playlist_track": 5, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 3840, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 1, "tick_start": 3840, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+PCLIP {"pattern_id": 3, "tick_start": 4608, "tick_length": 768, "pattern_start_offset": 4294967295, "FL_playlist_track": 5, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 4608, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 1, "tick_start": 4608, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+PCLIP {"pattern_id": 3, "tick_start": 5376, "tick_length": 768, "pattern_start_offset": 4294967295, "FL_playlist_track": 5, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 2, "tick_start": 5376, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 4, "flags": 248, "muted": false}
+PCLIP {"pattern_id": 1, "tick_start": 5376, "tick_length": 768, "pattern_start_offset": 0, "FL_playlist_track": 3, "flags": 64, "muted": false}
+
+===== Buggie DAWPROJECT =====
+DP_TRANSPORT {"tempo": {"max": "600.000000", "min": "20.000000", "unit": "bpm", "value": "85.000000", "id": "main__bpm", "name": "Tempo"}, "timesig": {"denominator": "4", "numerator": "4", "id": "main__timesig"}}
+DPTRACK {"id": "group__fxrack_9", "name": "FX 9", "contentType": "tracks", "clips": []}
+DPTRACK {"id": "track__7_audio_9", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "track__FLInst0", "name": "Sampler", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst1", "name": "Samplab", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst2_lane_lanefit_0", "name": "Analog Lab V", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst8_lane_lanefit_0", "name": "Electra", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst9_lane_lanefit_0", "name": "kick (get along better)", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst10_lane_lanefit_0", "name": "fair trade hh", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst11_lane_lanefit_0", "name": "Clap [Lex]", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst12_lane_lanefit_0", "name": "808 (Cactus)_2", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst13_lane_lanefit_0", "name": "Op (Polar)", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst14_lane_lanefit_0", "name": "Crash [short]", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst15_lane_lanefit_0", "name": "MB Snare (15) (layer)", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__FLInst16_lane_lanefit_0", "name": "Snare [ Juicy ]", "contentType": "notes", "clips": []}
+DPTRACK {"id": "track__1_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "track__7_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "track__5_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "track__6_audio_0", "name": null, "contentType": "audio", "clips": []}
+DPTRACK {"id": "mastertrack", "name": "Master", "contentType": "audio notes", "clips": []}
+DP_SUMMARY {"track_count": 19, "note_count": 152, "audio_nodes": 6, "files": [{"path": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin.wav"}, {"path": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav"}, {"path": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav"}, {"path": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav"}, {"path": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav"}, {"path": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments.wav"}]}

@@ -1,0 +1,65 @@
+name: FL2Logic macOS app
+on:
+  push:
+    branches: [fl2logic]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tools
+        run: |
+          brew install ffmpeg dylibbundler
+          python -m pip install pyinstaller lxml numpy chardet attrs packaging
+      - name: Stage code + ffmpeg
+        run: |
+          set -e
+          rm -rf stage && mkdir -p stage/fl2logic stage/bin/libs
+          rsync -a --exclude runs --exclude .venv --exclude __pycache__ --exclude "*.log" \
+            --exclude 'daw2logic/third_party/LogicProFormatWriter/fixtures' --exclude 'daw2logic/web' \
+            --exclude 'daw2logic/wasm' --exclude 'daw2logic/tests' fl-logic-tests stage/fl2logic/
+          mkdir -p stage/fl2logic/fixtures && cp -R fixtures/logic-11.0.1-donors-2026-10-30 stage/fl2logic/fixtures/
+          cp -R flpack stage/fl2logic/
+          cp "$(brew --prefix)/bin/ffmpeg" "$(brew --prefix)/bin/ffprobe" stage/bin/
+          chmod u+w stage/bin/*
+          dylibbundler -od -b -x stage/bin/ffmpeg -x stage/bin/ffprobe -d stage/bin/libs -p @executable_path/libs/
+          stage/bin/ffmpeg -hide_banner -filters 2>/dev/null | grep -q rubberband && echo "rubberband OK"
+      - name: Build app
+        run: |
+          set -e
+          cd app
+          pyinstaller --noconfirm --windowed --name FL2Logic \
+            --osx-bundle-identifier com.crimsonlee3.fl2logic \
+            --collect-all lxml --collect-all numpy --collect-all chardet --collect-all attr --collect-all packaging \
+            --add-data "../stage/fl2logic:fl2logic" --add-data "../stage/bin:bin" \
+            --paths . fl2logic_app.py
+          codesign --force --deep -s - dist/FL2Logic.app
+      - name: Smoke test
+        run: |
+          set -e
+          B=app/dist/FL2Logic.app/Contents/MacOS/FL2Logic
+          R=app/dist/FL2Logic.app/Contents/Resources
+          I=$(dirname "$B")/../Frameworks
+          D=$(find app/dist/FL2Logic.app -type d -name fl2logic | head -1)
+          echo "data dir: $D"
+          "$B" "$D/fl-logic-tests/test_fl_project.py" --help | head -5
+          (cd "$D/fl-logic-tests/daw2logic" && "$OLDPWD/$B" -m daw2logic.cli --help | head -5)
+          "$(find app/dist/FL2Logic.app -name ffmpeg -type f | head -1)" -hide_banner -version | head -1
+      - name: Publish to builds branch
+        run: |
+          set -e
+          cd app/dist && ditto -c -k --sequesterRsrc --keepParent FL2Logic.app FL2Logic-v1-macOS.zip && shasum -a 256 FL2Logic-v1-macOS.zip
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "fl2logic-ci"; git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan builds/fl2logic
+          git rm -rf --cached . >/dev/null
+          mkdir -p out && cp app/dist/FL2Logic-v1-macOS.zip out/
+          git add -f out/FL2Logic-v1-macOS.zip
+          git commit -m "FL2Logic build ${GITHUB_SHA}"
+          git push -f origin HEAD:refs/heads/builds/fl2logic

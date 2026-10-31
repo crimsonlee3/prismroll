@@ -1,0 +1,31 @@
+{
+  "source": "02-tempo-map.dawproject",
+  "title": "Extended Demo",
+  "tracks": [
+    {
+      "name": "Keys",
+      "content_type": "notes",
+      "mixer": {
+        "volume_linear": 0.8,
+        "pan_normalized": null,
+        "mute": false,
+        "solo": false
+      },
+      "track_color": {
+        "hex": "#a2eabf",
+        "rgb": [
+          162,
+          234,
+          191
+        ],
+        "logic_palette_index": 24
+      }
+    }
+  ],
+  "notes": [
+    "AU presets are copied for manual loading in Logic Pro (Channel Strip settings).",
+    "EQ sidecars map DAWproject Equalizer bands to Logic Channel EQ parameters.",
+    "Mixer JSON is a fallback reference; track volume is written to ProjectData when supported."
+  ],
+  "plugins_copied": 0
+}

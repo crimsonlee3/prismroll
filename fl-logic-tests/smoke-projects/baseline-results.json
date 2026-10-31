@@ -1,0 +1,49 @@
+{
+  "logic_open_playback_verified": false,
+  "fl_studio_import_tested": false,
+  "audio_source_sha256": "b17607fa5fc44b1911bb631d7fd88f81b40d0d44b9f7c415d4320728ad493af1",
+  "audio_pcm_sha256": "0398bb602113ec99d790d2ac26afe8a1ffbd8e25e5b35fb373e5d0727877b1c8",
+  "sample_identical_audio_copies": [
+    "01-audio-and-midi.logicx/Media/Audio Files/reference-pulse.wav",
+    "01-audio-and-midi.logicx/Media/Audio Files/reference-pulse_1.wav"
+  ],
+  "wav_header_may_change": true,
+  "reports": [
+    {
+      "fixture": "01-audio-and-midi",
+      "warnings": [
+        "audio 'Reference pulse': warp markers not baked into audio \u2014 original file preserved",
+        "audio 'Reference pulse': warp markers not baked into audio \u2014 original file preserved",
+        "reordered Logic arrange tracks to match interleaved DAWproject track order"
+      ],
+      "skipped": [],
+      "instrument_tracks": 1,
+      "audio_tracks": 1,
+      "midi_regions": 2,
+      "audio_regions": 2,
+      "markers": 0,
+      "plugins_copied": 0,
+      "tempo": 120.0,
+      "title": "Audio and repeated MIDI baseline",
+      "mixer_patched_tracks": [],
+      "color_patched_tracks": []
+    },
+    {
+      "fixture": "02-tempo-map",
+      "warnings": [],
+      "skipped": [],
+      "instrument_tracks": 1,
+      "audio_tracks": 0,
+      "midi_regions": 1,
+      "audio_regions": 0,
+      "markers": 2,
+      "plugins_copied": 0,
+      "tempo": 120.0,
+      "title": "Extended Demo",
+      "mixer_patched_tracks": [
+        "Keys"
+      ],
+      "color_patched_tracks": []
+    }
+  ]
+}

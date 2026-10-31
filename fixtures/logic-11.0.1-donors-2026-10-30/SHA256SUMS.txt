@@ -1,0 +1,15 @@
+ad54b45215d3dc5151c93899d1c19ffeadc10436a04734ef00281450ce17bcb0  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/QS-test-C4-sine.source.wav
+90f4efccd51c62924f24bf7ce13165ad9c88c9e54daca04e3095f739b8c13d27  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/SHA256SUMS.txt
+31c8d4f310c7049492ddaf44d017ef646c36164dd6e0a60196a4dbe2dd29d3df  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/library/Channel Strip Settings/Instrument/PR-Test QS C4 sine.cst
+2a125c1bb2a8c8a233eb31533fb86c79d87d7c9a85b90a144a14fd2a05a59345  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/library/Channel Strip Settings/Instrument/PR-Test SKY Atlas Bounce.cst
+2a125c1bb2a8c8a233eb31533fb86c79d87d7c9a85b90a144a14fd2a05a59345  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/library/Patches/Instrument/PR-Test SKY Atlas Bounce.patch/#Root.cst
+957ce48a6ee71c50207b64b61a7d3db20a04cd887ae8ca9a25dc6b96e71ada27  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/library/Patches/Instrument/PR-Test SKY Atlas Bounce.patch/data.plist
+52501182bf85cef63ff166036e371441d34dae4752380c09cb04d095640a9d69  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/library/Plug-In Settings/Quick Sampler/PR-Test QS C4 sine.pst
+eb41905fe3f453e7e9dd479942765ae061bbdcbabbd70efde07f3aa6c32dab2e  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test QS empty.logicx/Alternatives/000/MetaData.plist
+a9102870e622e74968f2c831caf8bc01cb998436cb6973f84298d1f6be78b554  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test QS empty.logicx/Alternatives/000/ProjectData
+5470fd6485819d1603953b8eccb862bdd4750312fd69bcd6cc4468d6c0590ae7  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test QS loaded.logicx/Alternatives/000/MetaData.plist
+2a565fb62244802c9019a158defd2f12b8ed8827aeb1481ceb8d6674e44e564c  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test QS loaded.logicx/Alternatives/000/ProjectData
+5745d4e46a4f1c90cf839f1d5c616bdfdc33d57b9f62eab9e7f6f68b7509dc70  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test QS loaded.logicx/Media/Samples/QS-test-C4-sine.wav
+eb41905fe3f453e7e9dd479942765ae061bbdcbabbd70efde07f3aa6c32dab2e  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test SKY loaded.logicx/Alternatives/000/MetaData.plist
+27b975943f3271742dcdb20224bcfc00201abf39de68989e9b417271a7b01651  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test SKY loaded.logicx/Alternatives/000/ProjectData
+57c01b023e9f94e67d089b596d6c2e503e9685076b6b718852d2a6ea1216062d  fl-to-logic/fixtures/logic-11.0.1-donors-2026-10-30/projects/PR-Test SKY loaded.logicx/Resources/ProjectInformation.plist

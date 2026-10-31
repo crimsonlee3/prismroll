@@ -1,0 +1,52 @@
+daw2logic conversion notes
+==========================
+Source: /home/ubuntu/fl-logic-tests/results/Bigglockz-Logic-Test/corrected-intermediate.dawproject
+Output: /home/ubuntu/fl-logic-tests/results/Bigglockz-Logic-Test/Bigglockz - Logic Test.logicx
+Tempo: 143.0 BPM
+
+Summary
+-------
+12 instrument track(s)
+3 audio track(s)
+189 MIDI region(s)
+48 audio region(s)
+0 marker(s)
+0 AU preset(s) copied to sidecar
+
+Mixer patched
+-------------
+  808 - [Ontario]
+  A Witchdoctor - African Percussion Texture
+  BIG PERC (6)
+  BIGWHITE PERC_S (8)
+  Clap (Rags to Riches)
+  Clear Hihat
+  ElectraX #3
+  ElectraX #4
+  Hi-Hat - [Bodied]
+  Kick - [God]
+  Open-Hat - [Tary]
+  Perc - [Pony]
+  Perc - [Seen]
+  Pluck Dance Bass (C)
+  Sorcerer Clap
+
+Warnings (56)
+--------
+  (20x) audio 'ElectraX #3': warp markers not baked into audio — original file preserved
+  (18x) audio 'ElectraX #4': warp markers not baked into audio — original file preserved
+  (9x) audio 'A Witchdoctor - African Percussion Texture': warp markers not baked into audio — original file preserved
+  track 'ElectraX': VST2 plugin 'ElectraX' has no Logic slot
+  track 'ElectraX #2': VST2 plugin 'ElectraX' has no Logic slot
+  audio 'ElectraX #5': warp markers not baked into audio — original file preserved
+  track 'ElectraX': could not resolve Logic channel for mixer
+  track 'ElectraX #2': could not resolve Logic channel for mixer
+  track 'BIGWHITE CHANTS (9)': could not resolve Logic channel for mixer
+  track 'ElectraX': mixer values exported to sidecar only (Logic channel strips not patched)
+  track 'ElectraX #2': mixer values exported to sidecar only (Logic channel strips not patched)
+  track 'BIGWHITE CHANTS (9)': mixer values exported to sidecar only (Logic channel strips not patched)
+
+Manual / skipped (2)
+----------------
+  track 'ElectraX': VST2 plugin 'ElectraX' (no Logic slot)
+  track 'ElectraX #2': VST2 plugin 'ElectraX' (no Logic slot)

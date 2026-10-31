@@ -1,0 +1,1151 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Project version="1.0">
+	<Application name="DawVert" version="" />
+	<Transport>
+		<Tempo max="600.000000" min="20.000000" unit="bpm" value="85.000000" id="main__bpm" name="Tempo" />
+		<TimeSignature denominator="4" numerator="4" id="main__timesig" />
+	</Transport>
+	<Structure>
+		<Track contentType="tracks" loaded="true" id="group__fxrack_9" name="FX 9" color="#34383a">
+			<Channel audioChannels="2" destination="masterchannel" role="master" solo="False" id="channel_group__fxrack_9">
+				<Mute value="false" id="group__fxrack_9__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="group__fxrack_9__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="group__fxrack_9__param__vol" name="Volume" />
+			<Devices><Vst3Plugin deviceName="Portal" deviceVendor="Output" deviceID="01efcdab8291ebfa4f7574705052544c" deviceRole="audioFX"><Enabled value="true" /></Vst3Plugin></Devices></Channel>
+			<Track contentType="audio" loaded="true" id="track__7_audio_9" color="#34383a" name="Vocals #2">
+				<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__7_audio_9">
+					<Mute value="false" id="track__7_audio_9__param__enabled" name="Mute" />
+					<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__7_audio_9__param__pan" name="Pan" />
+					<Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="track__7_audio_9__param__vol" name="Volume" />
+				</Channel>
+			</Track>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst0" name="Sampler" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst0">
+				<Mute value="true" id="track__FLInst0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst1" name="Samplab" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst1">
+				<Mute value="true" id="track__FLInst1__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst1__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst1__param__vol" name="Volume" />
+			<Devices><Vst3Plugin deviceName="Samplab" deviceVendor="Samplab" deviceID="01efcdab8291ebfa4d616e7554736263" deviceRole="instrument"><Enabled value="false" /></Vst3Plugin></Devices></Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst2_lane_lanefit_0" name="Analog Lab V" color="#485156">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst2_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst2_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst2_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.244141" id="track__FLInst2_lane_lanefit_0__param__vol" name="Volume" />
+			<Devices><Vst3Plugin deviceName="Analog Lab V" deviceVendor="Arturia" deviceID="7574724156415349416c617650726f63" deviceRole="instrument"><Enabled value="true" /></Vst3Plugin></Devices></Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst8_lane_lanefit_0" name="Electra" color="#485156">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst8_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst8_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst8_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.258935" id="track__FLInst8_lane_lanefit_0__param__vol" name="Volume" />
+			<Devices><Vst2Plugin deviceName="ElectraX" deviceVendor="Tone2.com" deviceID="1412580425" deviceRole="instrument"><Enabled value="true" /></Vst2Plugin></Devices></Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst9_lane_lanefit_0" name="kick (get along better)" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst9_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst9_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst9_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst9_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst10_lane_lanefit_0" name="fair trade hh" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst10_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst10_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst10_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst10_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst11_lane_lanefit_0" name="Clap [Lex]" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst11_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst11_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst11_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst11_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst12_lane_lanefit_0" name="808 (Cactus)_2" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst12_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst12_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst12_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst12_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst13_lane_lanefit_0" name="Op (Polar)" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst13_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst13_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst13_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.475693" id="track__FLInst13_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst14_lane_lanefit_0" name="Crash [short]" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst14_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst14_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst14_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.222501" id="track__FLInst14_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst15_lane_lanefit_0" name="MB Snare (15) (layer)" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst15_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst15_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst15_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst15_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="notes" loaded="true" id="track__FLInst16_lane_lanefit_0" name="Snare [ Juicy ]" color="#414547">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__FLInst16_lane_lanefit_0">
+				<Mute value="false" id="track__FLInst16_lane_lanefit_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__FLInst16_lane_lanefit_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="0.690534" id="track__FLInst16_lane_lanefit_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="audio" loaded="true" id="track__1_audio_0" color="#34383a" name="Bass">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__1_audio_0">
+				<Mute value="true" id="track__1_audio_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__1_audio_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="track__1_audio_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="audio" loaded="true" id="track__7_audio_0" color="#34383a" name="Vocals">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__7_audio_0">
+				<Mute value="false" id="track__7_audio_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__7_audio_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="track__7_audio_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="audio" loaded="true" id="track__5_audio_0" color="#34383a" name="Bass">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__5_audio_0">
+				<Mute value="false" id="track__5_audio_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__5_audio_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="track__5_audio_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="audio" loaded="true" id="track__6_audio_0" color="#34383a" name="Bass">
+			<Channel audioChannels="2" destination="masterchannel" role="regular" solo="False" id="channel__6_audio_0">
+				<Mute value="true" id="track__6_audio_0__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="track__6_audio_0__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="track__6_audio_0__param__vol" name="Volume" />
+			</Channel>
+		</Track>
+		<Track contentType="audio notes" loaded="true" id="mastertrack" name="Master">
+			<Channel audioChannels="2" role="master" solo="False" id="masterchannel">
+				<Mute value="false" id="mastertrack__param__enabled" name="Mute" />
+				<Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="mastertrack__param__pan" name="Pan" />
+				<Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="mastertrack__param__vol" name="Volume" />
+			<Devices><Vst3Plugin deviceName="OneKnobFilter" deviceVendor="Waves" deviceID="5254535646536f536e656b6e6f622066" deviceRole="audioFX"><Enabled value="true" /></Vst3Plugin><Vst3Plugin deviceName="Listento" deviceVendor="Audiomovers" deviceID="01efcdab8291ebfa41756d6f6c737474" deviceRole="audioFX"><Enabled value="true" /></Vst3Plugin></Devices></Channel>
+		</Track>
+	</Structure>
+	<Arrangement id="main__arr">
+		<Lanes timeUnit="beats" id="main__arrlanes">
+			<Lanes track="group__fxrack_9" id="lanes__group__fxrack_9">
+				<Clips id="clips__group__fxrack_9" />
+			</Lanes>
+			<Lanes track="track__FLInst0" id="lanes__track__FLInst0">
+				<Clips id="clips__track__FLInst0" />
+			</Lanes>
+			<Lanes track="track__FLInst1" id="lanes__track__FLInst1">
+				<Clips id="clips__track__FLInst1" />
+			</Lanes>
+			<Lanes track="track__FLInst2_lane_lanefit_0" id="lanes__track__FLInst2_lane_lanefit_0">
+				<Clips id="clips__track__FLInst2_lane_lanefit_0">
+					<Clip time="0.0" duration="64.0" playStart="0.0" loopStart="0.0" loopEnd="8.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin" color="#34383a">
+						<Notes>
+							<Note time="0.0" duration="0.5625" channel="0" key="84" vel="0.53" rel="0.4140625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="2.125" channel="0" key="74" vel="0.59" rel="0.4609375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.6041666666666666" channel="0" key="72" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="2.1979166666666665" channel="0" key="70" vel="0.67" rel="0.5234375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.13541666666666666" channel="0" key="67" vel="0.62" rel="0.484375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="1.25" channel="0" key="62" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.7708333333333333" channel="0" key="55" vel="0.54" rel="0.421875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.17708333333333331" channel="0" key="53" vel="0.55" rel="0.4296875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.13541666666666666" duration="2.0104166666666665" channel="0" key="67" vel="0.63" rel="0.4921875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.13541666666666666" duration="2.0" channel="0" key="58" vel="0.69" rel="0.5390625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.17708333333333331" duration="2.28125" channel="0" key="53" vel="0.6" rel="0.46875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.9479166666666665" duration="4.6875" channel="0" key="72" vel="0.74" rel="0.578125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.1041666666666665" duration="2.59375" channel="0" key="60" vel="0.66" rel="0.515625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.114583333333333" duration="1.6875" channel="0" key="57" vel="0.62" rel="0.484375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.125" duration="3.3541666666666665" channel="0" key="74" vel="0.67" rel="0.5234375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.145833333333333" duration="4.770833333333333" channel="0" key="62" vel="0.7" rel="0.546875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.1041666666666665" duration="0.7395833333333333" channel="0" key="70" vel="0.61" rel="0.4765625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.1041666666666665" duration="0.6041666666666666" channel="0" key="67" vel="0.65" rel="0.5078125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.802083333333333" duration="0.5416666666666666" channel="0" key="57" vel="0.57" rel="0.4453125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.104166666666666" duration="1.0625" channel="0" key="70" vel="0.71" rel="0.5546875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.114583333333333" duration="2.208333333333333" channel="0" key="55" vel="0.57" rel="0.4453125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.125" duration="1.9479166666666665" channel="0" key="58" vel="0.55" rel="0.4296875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.15625" duration="1.0520833333333333" channel="0" key="67" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.166666666666666" duration="1.0416666666666665" channel="0" key="70" vel="0.73" rel="0.5703125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.114583333333333" duration="2.0416666666666665" channel="0" key="65" vel="0.66" rel="0.515625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.114583333333333" duration="2.0104166666666665" channel="0" key="50" vel="0.73" rel="0.5703125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.135416666666666" duration="1.0416666666666665" channel="0" key="57" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.104166666666666" duration="1.0416666666666665" channel="0" key="81" vel="0.68" rel="0.53125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.125" duration="0.8958333333333333" channel="0" key="69" vel="0.5" rel="0.390625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.135416666666666" duration="1.0" channel="0" key="72" vel="0.62" rel="0.484375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.135416666666666" duration="0.5520833333333333" channel="0" key="58" vel="0.61" rel="0.4765625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.197916666666666" duration="0.9583333333333333" channel="0" key="74" vel="0.53" rel="0.4140625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst8_lane_lanefit_0" id="lanes__track__FLInst8_lane_lanefit_0">
+				<Clips id="clips__track__FLInst8_lane_lanefit_0">
+					<Clip time="0.0" duration="64.0" playStart="0.0" loopStart="0.0" loopEnd="8.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin" color="#34383a">
+						<Notes>
+							<Note time="0.0" duration="2.46875" channel="0" key="53" vel="0.6" rel="0.46875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.5416666666666666" channel="0" key="84" vel="0.53" rel="0.4140625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="2.0729166666666665" channel="0" key="74" vel="0.59" rel="0.4609375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.5625" channel="0" key="72" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="2.114583333333333" channel="0" key="70" vel="0.67" rel="0.5234375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.08333333333333333" channel="0" key="67" vel="0.62" rel="0.484375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="1.1458333333333333" channel="0" key="62" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.8645833333333333" channel="0" key="55" vel="0.54" rel="0.421875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="0.10416666666666666" channel="0" key="53" vel="0.55" rel="0.4296875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="2.09375" channel="0" key="67" vel="0.63" rel="0.4921875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.0" duration="2.083333333333333" channel="0" key="58" vel="0.69" rel="0.5390625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.0" duration="4.947916666666666" channel="0" key="62" vel="0.7" rel="0.546875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.0" duration="3.4791666666666665" channel="0" key="74" vel="0.67" rel="0.5234375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.0" duration="1.8854166666666665" channel="0" key="57" vel="0.62" rel="0.484375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.0" duration="4.583333333333333" channel="0" key="72" vel="0.74" rel="0.578125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.0" duration="2.614583333333333" channel="0" key="60" vel="0.66" rel="0.515625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.0" duration="0.90625" channel="0" key="70" vel="0.61" rel="0.4765625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.0" duration="0.625" channel="0" key="67" vel="0.65" rel="0.5078125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="1.125" channel="0" key="67" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="2.052083333333333" channel="0" key="58" vel="0.55" rel="0.4296875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="2.395833333333333" channel="0" key="55" vel="0.57" rel="0.4453125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="0.40625" channel="0" key="57" vel="0.57" rel="0.4453125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="1.1041666666666665" channel="0" key="70" vel="0.71" rel="0.5546875">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.0" duration="1.125" channel="0" key="70" vel="0.73" rel="0.5703125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.0" duration="1.1041666666666665" channel="0" key="57" vel="0.56" rel="0.4375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.0" duration="2.09375" channel="0" key="65" vel="0.66" rel="0.515625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.0" duration="2.0729166666666665" channel="0" key="50" vel="0.73" rel="0.5703125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.0" duration="1.09375" channel="0" key="74" vel="0.53" rel="0.4140625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.0" duration="0.6145833333333333" channel="0" key="58" vel="0.61" rel="0.4765625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.0" duration="1.0833333333333333" channel="0" key="72" vel="0.62" rel="0.484375">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.0" duration="1.0208333333333333" channel="0" key="69" vel="0.5" rel="0.390625">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.0" duration="1.09375" channel="0" key="81" vel="0.68" rel="0.53125">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst9_lane_lanefit_0" id="lanes__track__FLInst9_lane_lanefit_0">
+				<Clips id="clips__track__FLInst9_lane_lanefit_0">
+					<Clip time="0.0" duration="64.0" playStart="0.0" loopStart="0.0" loopEnd="8.0" color="#34383a">
+						<Notes>
+							<Note time="0.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.75" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst10_lane_lanefit_0" id="lanes__track__FLInst10_lane_lanefit_0">
+				<Clips id="clips__track__FLInst10_lane_lanefit_0">
+					<Clip time="0.0" duration="64.0" playStart="0.0" loopStart="0.0" loopEnd="8.0" color="#34383a">
+						<Notes>
+							<Note time="0.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.5" duration="0.020833333333333332" channel="0" key="60" vel="0.26" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.53125" duration="0.020833333333333332" channel="0" key="60" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.5625" duration="0.020833333333333332" channel="0" key="60" vel="0.42" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.59375" duration="0.020833333333333332" channel="0" key="60" vel="0.51" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.625" duration="0.020833333333333332" channel="0" key="60" vel="0.59" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.65625" duration="0.020833333333333332" channel="0" key="60" vel="0.67" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.6875" duration="0.020833333333333332" channel="0" key="60" vel="0.75" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.71875" duration="0.020833333333333332" channel="0" key="60" vel="0.84" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.75" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.0" duration="0.0625" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.125" duration="0.0625" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.5" duration="0.125" channel="0" key="60" vel="0.51" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.75" duration="0.0" channel="0" key="60" vel="1.05" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.0625" duration="0.0625" channel="0" key="60" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.75" duration="0.0" channel="0" key="64" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.25" duration="0.0" channel="0" key="57" vel="0.95" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.5" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.53125" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.5625" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.59375" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.625" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.65625" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.6875" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.71875" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.75" duration="0.0" channel="0" key="52" vel="0.81" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.5" duration="0.020833333333333332" channel="0" key="60" vel="0.26" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.53125" duration="0.020833333333333332" channel="0" key="60" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.5625" duration="0.020833333333333332" channel="0" key="60" vel="0.42" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.59375" duration="0.020833333333333332" channel="0" key="60" vel="0.51" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.625" duration="0.020833333333333332" channel="0" key="60" vel="0.59" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.65625" duration="0.020833333333333332" channel="0" key="60" vel="0.67" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.6875" duration="0.020833333333333332" channel="0" key="60" vel="0.75" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.71875" duration="0.020833333333333332" channel="0" key="60" vel="0.84" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.75" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.0" duration="0.0625" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.125" duration="0.0625" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.5" duration="0.125" channel="0" key="60" vel="0.51" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.75" duration="0.0" channel="0" key="60" vel="1.05" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.0625" duration="0.0625" channel="0" key="60" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="6.75" duration="0.0" channel="0" key="64" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.25" duration="0.0" channel="0" key="57" vel="0.95" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.5" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.53125" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.5625" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.59375" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.625" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.65625" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.6875" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.71875" duration="0.020833333333333332" channel="0" key="55" vel="0.34" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.75" duration="0.0" channel="0" key="52" vel="0.81" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst11_lane_lanefit_0" id="lanes__track__FLInst11_lane_lanefit_0">
+				<Clips id="clips__track__FLInst11_lane_lanefit_0">
+					<Clip time="0.0" duration="64.0" playStart="0.0" loopStart="0.0" loopEnd="8.0" color="#34383a">
+						<Notes>
+							<Note time="1.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="3.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst12_lane_lanefit_0" id="lanes__track__FLInst12_lane_lanefit_0">
+				<Clips id="clips__track__FLInst12_lane_lanefit_0">
+					<Clip time="32.0" duration="32.0" playStart="0.0" loopStart="0.0" loopEnd="8.0">
+						<Notes>
+							<Note time="0.0" duration="0.125" channel="0" key="63" vel="1.28" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="1.5" duration="0.125" channel="0" key="63" vel="1.28" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="2.5" duration="0.125" channel="0" key="65" vel="1.28" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.0" duration="0.125" channel="0" key="67" vel="1.28" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.75" duration="0.125" channel="0" key="67" vel="1.28" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="5.5" duration="0.125" channel="0" key="67" vel="1.28" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst13_lane_lanefit_0" id="lanes__track__FLInst13_lane_lanefit_0">
+				<Clips id="clips__track__FLInst13_lane_lanefit_0">
+					<Clip time="32.0" duration="32.0" playStart="0.0" loopStart="0.0" loopEnd="8.0">
+						<Notes>
+							<Note time="0.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="0.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst14_lane_lanefit_0" id="lanes__track__FLInst14_lane_lanefit_0">
+				<Clips id="clips__track__FLInst14_lane_lanefit_0">
+					<Clip time="32.0" duration="32.0" playStart="0.0" loopStart="0.0" loopEnd="8.0">
+						<Notes>
+							<Note time="3.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="4.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst15_lane_lanefit_0" id="lanes__track__FLInst15_lane_lanefit_0">
+				<Clips id="clips__track__FLInst15_lane_lanefit_0">
+					<Clip time="32.0" duration="32.0" playStart="0.0" loopStart="0.0" loopEnd="8.0">
+						<Notes>
+							<Note time="2.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__FLInst16_lane_lanefit_0" id="lanes__track__FLInst16_lane_lanefit_0">
+				<Clips id="clips__track__FLInst16_lane_lanefit_0">
+					<Clip time="32.0" duration="32.0" playStart="0.0" loopStart="0.0" loopEnd="8.0">
+						<Notes>
+							<Note time="7.0" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.25" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+							<Note time="7.5" duration="0.0" channel="0" key="60" vel="1.0" rel="0.5">
+								<Points unit="semitones">
+									<Target expression="transpose" />
+								</Points>
+							</Note>
+						</Notes>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__1_audio_0" id="lanes__track__1_audio_0">
+				<Clips id="clips__track__1_audio_0">
+					<Clip time="0.0" duration="32.0" playStart="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin" color="#8f5974">
+						<Clips>
+							<Clip time="0" duration="32.0" contentTimeUnit="beats" playStart="0" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin" color="#8f5974">
+								<Lanes>
+									<Warps contentTimeUnit="seconds" timeUnit="beats">
+										<Audio algorithm="none" channels="1" duration="22.58823529411765" sampleRate="44100">
+											<File path="audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin.wav" />
+										</Audio>
+										<Warp time="0" contentTime="0" /><Warp time="32.0" contentTime="22.58823529411765" /></Warps>
+									<Points unit="linear">
+										<Target expression="gain" />
+										<RealPoint value="0.781250" interpolation="linear" time="0.000000" />
+									</Points>
+								</Lanes>
+							</Clip>
+						</Clips>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__7_audio_0" id="lanes__track__7_audio_0">
+				<Clips id="clips__track__7_audio_0">
+					<Clip time="0.0" duration="32.0" playStart="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals" color="#5f7581">
+						<Clips>
+							<Clip time="0" duration="31.999991319444447" contentTimeUnit="beats" playStart="0" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals" color="#5f7581">
+								<Lanes>
+									<Warps contentTimeUnit="seconds" timeUnit="beats">
+										<Audio algorithm="none" channels="2" duration="22.588229166666668" sampleRate="48000">
+											<File path="audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav" />
+										</Audio>
+										<Warp time="0" contentTime="0" /><Warp time="31.999991319444447" contentTime="22.588229166666668" /></Warps>
+									<Points unit="semitones">
+										<Target expression="transpose" />
+										<RealPoint value="-12.000000" interpolation="linear" time="0.000000" />
+									</Points>
+									<Points unit="linear">
+										<Target expression="gain" />
+										<RealPoint value="0.644531" interpolation="linear" time="0.000000" />
+									</Points>
+								</Lanes>
+							</Clip>
+						</Clips>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__7_audio_9" id="lanes__track__7_audio_9">
+				<Clips id="clips__track__7_audio_9">
+					<Clip time="32.0" duration="32.0" playStart="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals #2" color="#5f7581">
+						<Clips>
+							<Clip time="0" duration="31.999991319444447" contentTimeUnit="beats" playStart="0" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals #2" color="#5f7581">
+								<Lanes>
+									<Warps contentTimeUnit="seconds" timeUnit="beats">
+										<Audio algorithm="none" channels="2" duration="22.588229166666668" sampleRate="48000">
+											<File path="audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav" />
+										</Audio>
+										<Warp time="0" contentTime="0" /><Warp time="31.999991319444447" contentTime="22.588229166666668" /></Warps>
+									<Points unit="linear">
+										<Target expression="gain" />
+										<RealPoint value="0.644531" interpolation="linear" time="0.000000" />
+									</Points>
+								</Lanes>
+							</Clip>
+						</Clips>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__5_audio_0" id="lanes__track__5_audio_0">
+				<Clips id="clips__track__5_audio_0">
+					<Clip time="0.0" duration="32.0" playStart="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass" color="#5f7581">
+						<Clips>
+							<Clip time="0" duration="31.999991319444447" contentTimeUnit="beats" playStart="0" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass" color="#5f7581">
+								<Lanes>
+									<Warps contentTimeUnit="seconds" timeUnit="beats">
+										<Audio algorithm="none" channels="2" duration="22.588229166666668" sampleRate="48000">
+											<File path="audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav" />
+										</Audio>
+										<Warp time="0" contentTime="0" /><Warp time="31.999991319444447" contentTime="22.588229166666668" /></Warps>
+									<Points unit="semitones">
+										<Target expression="transpose" />
+										<RealPoint value="12.000000" interpolation="linear" time="0.000000" />
+									</Points>
+									<Points unit="linear">
+										<Target expression="gain" />
+										<RealPoint value="0.398438" interpolation="linear" time="0.000000" />
+									</Points>
+								</Lanes>
+							</Clip>
+						</Clips>
+					</Clip>
+					<Clip time="48.0" duration="16.0" playStart="16.000002115885415" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass" color="#5f7581">
+						<Clips>
+							<Clip time="0" duration="31.999991319444447" contentTimeUnit="beats" playStart="0" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass" color="#5f7581">
+								<Lanes>
+									<Warps contentTimeUnit="seconds" timeUnit="beats">
+										<Audio algorithm="none" channels="2" duration="22.588229166666668" sampleRate="48000">
+											<File path="audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav" />
+										</Audio>
+										<Warp time="0" contentTime="0" /><Warp time="31.999991319444447" contentTime="22.588229166666668" /></Warps>
+									<Points unit="semitones">
+										<Target expression="transpose" />
+										<RealPoint value="12.000000" interpolation="linear" time="0.000000" />
+									</Points>
+									<Points unit="linear">
+										<Target expression="gain" />
+										<RealPoint value="0.398438" interpolation="linear" time="0.000000" />
+									</Points>
+								</Lanes>
+							</Clip>
+						</Clips>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="track__6_audio_0" id="lanes__track__6_audio_0">
+				<Clips id="clips__track__6_audio_0">
+					<Clip time="0.0" duration="32.0" playStart="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments" color="#5f7581">
+						<Clips>
+							<Clip time="0" duration="31.999991319444447" contentTimeUnit="beats" playStart="0" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0" name="SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments" color="#5f7581">
+								<Lanes>
+									<Warps contentTimeUnit="seconds" timeUnit="beats">
+										<Audio algorithm="none" channels="2" duration="22.588229166666668" sampleRate="48000">
+											<File path="audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments.wav" />
+										</Audio>
+										<Warp time="0" contentTime="0" /><Warp time="31.999991319444447" contentTime="22.588229166666668" /></Warps>
+									<Points unit="linear">
+										<Target expression="gain" />
+										<RealPoint value="0.781250" interpolation="linear" time="0.000000" />
+									</Points>
+								</Lanes>
+							</Clip>
+						</Clips>
+					</Clip>
+				</Clips>
+			</Lanes>
+			<Lanes track="mastertrack" id="lanes__mastertrack">
+				<Clips id="clips__mastertrack" />
+			</Lanes>
+		</Lanes>
+		<TempoAutomation unit="bpm">
+			<Target parameter="main__bpm" />
+			<RealPoint value="85.000000" interpolation="linear" time="0.000000" />
+			<RealPoint value="85.000000" interpolation="linear" time="7.999000" />
+			<RealPoint value="85.000000" interpolation="linear" time="8.000000" />
+			<RealPoint value="85.000000" interpolation="linear" time="15.999000" />
+			<RealPoint value="85.000000" interpolation="linear" time="16.000000" />
+			<RealPoint value="85.000000" interpolation="linear" time="23.999000" />
+			<RealPoint value="85.000000" interpolation="linear" time="24.000000" />
+			<RealPoint value="85.000000" interpolation="linear" time="31.999000" />
+			<RealPoint value="85.000000" interpolation="linear" time="32.000000" />
+			<RealPoint value="85.000000" interpolation="linear" time="39.999000" />
+			<RealPoint value="85.000000" interpolation="linear" time="40.000000" />
+			<RealPoint value="85.000000" interpolation="linear" time="47.999000" />
+			<RealPoint value="85.000000" interpolation="linear" time="48.000000" />
+			<RealPoint value="85.000000" interpolation="linear" time="55.999000" />
+			<RealPoint value="85.000000" interpolation="linear" time="56.000000" />
+		</TempoAutomation>
+	</Arrangement>
+</Project>

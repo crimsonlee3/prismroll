@@ -1,0 +1,18 @@
+CONTROLLED LOGIC SMOKE PROJECTS — NOT FL STUDIO CONVERSIONS
+
+Unzip on your Mac, then open each .logicx in Logic Pro.
+01: 120 BPM, 4/4. Reference audio starts at bars 2 and 5.
+Repeated MIDI regions start at bars 2 and 6, each containing four notes.
+Note pitches are MIDI 60, 64, 67, 72 at relative beats 0, 0.5, 1, 1.5.
+The one-second reference audio has identical PCM samples, rate, channels and length.
+Logic WAV metadata is added, so the whole-file hash changes; no audio bounce is used.
+The MIDI instrument is intentionally unassigned; select a Logic instrument to audition.
+
+02: 120 BPM initially, changing to 140 at bar 2. Intro and Verse markers.
+One MIDI region with notes 60 and 64 at beats 0 and 2.
+This second input is the daw2logic MIT-licensed extended fixture.
+
+These exercise only intermediate-format -> Logic native writing.
+They do not prove real FLP import, FL Sampler mapping, plugin loading, or Logic playback.
+Current engine does NOT automatically load imported plugins.
+Reports and intermediate sources are included for inspection.

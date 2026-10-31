@@ -1,0 +1,59 @@
+daw2logic conversion notes
+==========================
+Source: /home/ubuntu/fl-logic-tests/results/Behold-Logic-Test/corrected-intermediate.dawproject
+Output: /home/ubuntu/fl-logic-tests/results/Behold-Logic-Test/Behold - Logic Test.logicx
+Tempo: 80.0 BPM
+
+Summary
+-------
+3 instrument track(s)
+4 audio track(s)
+3 MIDI region(s)
+3 audio region(s)
+0 marker(s)
+0 AU preset(s) copied to sidecar
+
+Mixer patched
+-------------
+  Keyscape
+  Keyscape #2
+  ZENOLOGY
+
+Warnings (26)
+--------
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2': source transpose=9.0 not written to native Logic region; recorded in source-layout.xml
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2': source gain=0.207031 not written to native Logic region; recorded in source-layout.xml
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2': source transpose=-3.0 not written to native Logic region; recorded in source-layout.xml
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2': source gain=0.421875 not written to native Logic region; recorded in source-layout.xml
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2': source gain=0.78125 not written to native Logic region; recorded in source-layout.xml
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin': source gain=0.457031 not written to native Logic region; recorded in source-layout.xml
+  track 'Samplab': VST3 plugin 'Samplab' has no Logic slot
+  track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': VST3 plugin 'Samplab' has no Logic slot
+  track 'Keyscape': VST2 plugin 'Keyscape' has no Logic slot
+  track 'Keyscape #2': VST2 plugin 'Keyscape' has no Logic slot
+  track 'ZENOLOGY': VST3 plugin 'ZENOLOGY' has no Logic slot
+  track 'Kontakt': VST2 plugin 'Kontakt' has no Logic slot
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2.wav': working copy converted to 24-bit PCM at 48000 Hz (native writer compatibility); original retained in Media/Original Source Audio
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2': warp markers not baked into audio — original file preserved
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2.wav': working copy converted to 24-bit PCM at 48000 Hz (native writer compatibility); original retained in Media/Original Source Audio
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2': warp markers not baked into audio — original file preserved
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2.wav': working copy converted to 24-bit PCM at 48000 Hz (native writer compatibility); original retained in Media/Original Source Audio
+  audio 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2': warp markers not baked into audio — original file preserved
+  track 'Sampler': could not resolve Logic channel for mixer
+  track 'Samplab': could not resolve Logic channel for mixer
+  track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': could not resolve Logic channel for mixer
+  track 'Kontakt': could not resolve Logic channel for mixer
+  track 'Sampler': mixer values exported to sidecar only (Logic channel strips not patched)
+  track 'Samplab': mixer values exported to sidecar only (Logic channel strips not patched)
+  track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': mixer values exported to sidecar only (Logic channel strips not patched)
+  track 'Kontakt': mixer values exported to sidecar only (Logic channel strips not patched)
+
+Manual / skipped (7)
+----------------
+  track 'Original full mix (missing)': missing source audio 'audio/SD_MRS_80_songstarter_original_Behold_Cmin.wav' at beat 0.0; empty track retained
+  track 'Samplab': VST3 plugin 'Samplab' (no Logic slot)
+  track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': VST3 plugin 'Samplab' (no Logic slot)
+  track 'Keyscape': VST2 plugin 'Keyscape' (no Logic slot)
+  track 'Keyscape #2': VST2 plugin 'Keyscape' (no Logic slot)
+  track 'ZENOLOGY': VST3 plugin 'ZENOLOGY' (no Logic slot)
+  track 'Kontakt': VST2 plugin 'Kontakt' (no Logic slot)

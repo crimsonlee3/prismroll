@@ -1,0 +1,102 @@
+{
+  "README-GUARDRAILS.md": {
+    "bytes": 4305,
+    "sha256": "30bbf91f4fe2d886a1a732904db382530d99f4c9a440f02a5749448c695f9000"
+  },
+  "added-files/daw2logic/daw2logic/audio_compat.py": {
+    "bytes": 1891,
+    "sha256": "f31607f017ec42b84c0933aaab9fb799986f40670bb276e8e1ac9359cce5a5d1"
+  },
+  "added-files/daw2logic/tests/test_fl_migration.py": {
+    "bytes": 3378,
+    "sha256": "34808317c42fd08cb3142356ced376f2859159b2e9a561425d839835bae43455"
+  },
+  "conversion-policy.json": {
+    "bytes": 857,
+    "sha256": "186be5d07a69e129a8a0522defb35729ad149223aac4caea248aef98905e92da"
+  },
+  "docs/acceptance-checklist.md": {
+    "bytes": 16803,
+    "sha256": "a6cee64207303b58585eb04d862d2b224ca875fe431c41589ba1673006c1bf46"
+  },
+  "docs/conversion-incident-register.md": {
+    "bytes": 20478,
+    "sha256": "0704e13ec03215492a9bd2b224e2c8d881669b6cabb7e42fd1e553af28957286"
+  },
+  "docs/guarded-pipeline.md": {
+    "bytes": 5917,
+    "sha256": "54e96ed09046f58dac1db5dbf13f20a1bb69ae059ce9537e63a758e5431200d7"
+  },
+  "docs/sidebar-fl-plugin-organizer.md": {
+    "bytes": 3879,
+    "sha256": "2e1eff42a9f1a69b8e02fc9117cad6ffd1afe8b2afa754ad28d11bdf8dc46dbd"
+  },
+  "evidence/bigglockz-guarded-checks.json": {
+    "bytes": 239669,
+    "sha256": "551343f0cff601057872883ae4d49a5f85b76b4a366685d873d584923517f272"
+  },
+  "evidence/guarded-bigglockz-e2e.log": {
+    "bytes": 531,
+    "sha256": "bd280b1afe0f750b3589dc20828c82de20800b10a37e8445ad97292688373fd5"
+  },
+  "evidence/guarded-regression-tests.log": {
+    "bytes": 99,
+    "sha256": "366a259c51f904665f1dca959adad1e24c9ef1d566f1a52ddd69dfaef6f8fa27"
+  },
+  "evidence/native-regression-latest.log": {
+    "bytes": 110,
+    "sha256": "222b674ac32ae40441355a494514989423b97d19d0148c726011b7fe1f8a73b1"
+  },
+  "guarded_source_adapter.py": {
+    "bytes": 51705,
+    "sha256": "447d55fd915e5a9d144f95d35046f465b5649796f1657a552212f840636875ec"
+  },
+  "import_fl_for_test.py": {
+    "bytes": 2593,
+    "sha256": "8cb6155af4cdef6a25f6101ac717a6e127fc703ce88edb32968d9e7e6013270e"
+  },
+  "migration_guardrails.py": {
+    "bytes": 21760,
+    "sha256": "c3d70e2b5dc70729d89f0a2b41ae04af27a4960ffc99303c06881587cc20b7dd"
+  },
+  "patches/daw2logic-base.txt": {
+    "bytes": 41,
+    "sha256": "55d1936b3f41162b11ccb3e63865409a8477f2f8ad2fbf4dc1d7b1b8789b8065"
+  },
+  "patches/daw2logic.patch": {
+    "bytes": 15231,
+    "sha256": "ff3274cd566759ff326e046ab24ddbd0027d37e157ec8b0e9e238194b938027f"
+  },
+  "patches/dawvert-base.txt": {
+    "bytes": 41,
+    "sha256": "a089f1cfc5dfa8926039657d7d4c0bb06a47273df5a5f943103f52fc99b9e298"
+  },
+  "patches/dawvert.patch": {
+    "bytes": 7122,
+    "sha256": "3658188ddf157e04decfb1e693688bddc0b2c882da171672b067ab14b541fe3d"
+  },
+  "plugin_identity.py": {
+    "bytes": 1549,
+    "sha256": "de65cdf3de3df0873b22e0696ad9db9f8727f10f9374d77bcbfa1bec92611f7b"
+  },
+  "requirements.md": {
+    "bytes": 9967,
+    "sha256": "0efefa9129dc8cdec77e5197989c5bbc97fe152bfde9f4839b9af437709d8abf"
+  },
+  "test_fl_project.py": {
+    "bytes": 11225,
+    "sha256": "035dbe96e295b9197676b92a03c81a27b6eb20526f56ff14bdf58f4dd32e0d19"
+  },
+  "tests/test_guardrails.py": {
+    "bytes": 5224,
+    "sha256": "fb987d830e64e4b33c772473d3f670d21c6406fa8088e0961170dd03b1eded91"
+  },
+  "tests/test_real_project_regressions.py": {
+    "bytes": 3832,
+    "sha256": "feecd2abe70c9dadc9367d313386cbb489762db9e73c76f8180910c72d8c12ba"
+  },
+  "tests/test_source_adapter.py": {
+    "bytes": 8223,
+    "sha256": "b026fe726d402b69fffd553f77621c0e15054bcd3bb3c5d9c299d605530074e3"
+  }
+}

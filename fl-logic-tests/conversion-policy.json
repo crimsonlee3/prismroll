@@ -1,0 +1,24 @@
+{
+  "policy_version": "2026-10-18.1",
+  "validated_fl_major_versions": [24, 25],
+  "max_archive_entries": 50000,
+  "max_expanded_bytes": 8589934592,
+  "max_song_hours": 24,
+  "max_native_arrange_tracks": 240,
+  "native_ppq": 960,
+  "audio_frame_tolerance": 0,
+  "default_allow_partial": false,
+  "default_allow_audio_approximation": false,
+  "missing_active_media": "block",
+  "ambiguous_media": "block",
+  "unknown_source_geometry": "block",
+  "variable_tempo_audio_recipe": "block",
+  "plugin_substitution": "never",
+  "original_source_preservation": "byte_identical_entire_upload_tree",
+  "capability_notes": {
+    "third_party_au_instantiation": "not_implemented",
+    "logic_sampler_assignment": "not_implemented",
+    "fl_slide_controls": "source_preserved_not_translated",
+    "macos_logic_open_playback_validation": "requires_real_logic_test"
+  }
+}

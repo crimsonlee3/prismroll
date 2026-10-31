@@ -1,0 +1,53 @@
+{
+  "warnings": [
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2': source transpose=9.0 not written to native Logic region; recorded in source-layout.xml",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2': source gain=0.207031 not written to native Logic region; recorded in source-layout.xml",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2': source transpose=-3.0 not written to native Logic region; recorded in source-layout.xml",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2': source gain=0.421875 not written to native Logic region; recorded in source-layout.xml",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2': source gain=0.78125 not written to native Logic region; recorded in source-layout.xml",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin': source gain=0.457031 not written to native Logic region; recorded in source-layout.xml",
+    "track 'Samplab': VST3 plugin 'Samplab' has no Logic slot",
+    "track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': VST3 plugin 'Samplab' has no Logic slot",
+    "track 'Keyscape': VST2 plugin 'Keyscape' has no Logic slot",
+    "track 'Keyscape #2': VST2 plugin 'Keyscape' has no Logic slot",
+    "track 'ZENOLOGY': VST3 plugin 'ZENOLOGY' has no Logic slot",
+    "track 'Kontakt': VST2 plugin 'Kontakt' has no Logic slot",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2.wav': working copy converted to 24-bit PCM at 48000 Hz (native writer compatibility); original retained in Media/Original Source Audio",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_vocals_2': warp markers not baked into audio \u2014 original file preserved",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2.wav': working copy converted to 24-bit PCM at 48000 Hz (native writer compatibility); original retained in Media/Original Source Audio",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_bass_2': warp markers not baked into audio \u2014 original file preserved",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2.wav': working copy converted to 24-bit PCM at 48000 Hz (native writer compatibility); original retained in Media/Original Source Audio",
+    "audio 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2': warp markers not baked into audio \u2014 original file preserved",
+    "track 'Sampler': could not resolve Logic channel for mixer",
+    "track 'Samplab': could not resolve Logic channel for mixer",
+    "track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': could not resolve Logic channel for mixer",
+    "track 'Kontakt': could not resolve Logic channel for mixer",
+    "track 'Sampler': mixer values exported to sidecar only (Logic channel strips not patched)",
+    "track 'Samplab': mixer values exported to sidecar only (Logic channel strips not patched)",
+    "track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': mixer values exported to sidecar only (Logic channel strips not patched)",
+    "track 'Kontakt': mixer values exported to sidecar only (Logic channel strips not patched)"
+  ],
+  "skipped": [
+    "track 'Original full mix (missing)': missing source audio 'audio/SD_MRS_80_songstarter_original_Behold_Cmin.wav' at beat 0.0; empty track retained",
+    "track 'Samplab': VST3 plugin 'Samplab' (no Logic slot)",
+    "track 'SD_MRS_80_songstarter_original_Behold_Cmin_instruments_2 #2': VST3 plugin 'Samplab' (no Logic slot)",
+    "track 'Keyscape': VST2 plugin 'Keyscape' (no Logic slot)",
+    "track 'Keyscape #2': VST2 plugin 'Keyscape' (no Logic slot)",
+    "track 'ZENOLOGY': VST3 plugin 'ZENOLOGY' (no Logic slot)",
+    "track 'Kontakt': VST2 plugin 'Kontakt' (no Logic slot)"
+  ],
+  "instrument_tracks": 3,
+  "audio_tracks": 4,
+  "midi_regions": 3,
+  "audio_regions": 3,
+  "markers": 0,
+  "plugins_copied": 0,
+  "tempo": 80.0,
+  "title": null,
+  "mixer_patched_tracks": [
+    "Keyscape",
+    "Keyscape #2",
+    "ZENOLOGY"
+  ],
+  "color_patched_tracks": []
+}

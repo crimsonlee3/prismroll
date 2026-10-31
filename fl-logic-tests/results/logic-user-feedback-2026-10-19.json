@@ -1,0 +1,15 @@
+{
+  "reported_at": "2026-10-19T00:02:22+09:00",
+  "source_project_context": "Bigglockz; screenshot track names match the test arrangement",
+  "user_reported_project_opens": true,
+  "user_reported_recorded_audio_wavs_play": true,
+  "user_reported_visual_timing_looks_correct": true,
+  "user_reported_midi_instrument_tracks_silent": true,
+  "user_reported_instrument_slots_empty": true,
+  "photo_shows_arrangement_regions_not_plugin_inspector": true,
+  "photo_file": "a5400727-1ea9-42b9-b2bc-180c655bfac08727856747716080118.jpg",
+  "full_logic_runtime_acceptance": false,
+  "plugin_loading_verified": false,
+  "sampler_assignment_verified": false,
+  "next_required_milestone": "Instantiate native Logic Quick Sampler on FL sampler channels with the exact sample, correct root/tuning and source-compatible playback mode; preserve existing MIDI and timing."
+}

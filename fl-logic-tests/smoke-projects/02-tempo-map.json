@@ -1,0 +1,16 @@
+{
+  "warnings": [],
+  "skipped": [],
+  "instrument_tracks": 1,
+  "audio_tracks": 0,
+  "midi_regions": 1,
+  "audio_regions": 0,
+  "markers": 2,
+  "plugins_copied": 0,
+  "tempo": 120.0,
+  "title": "Extended Demo",
+  "mixer_patched_tracks": [
+    "Keys"
+  ],
+  "color_patched_tracks": []
+}

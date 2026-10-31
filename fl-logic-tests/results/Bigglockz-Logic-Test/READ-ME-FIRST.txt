@@ -1,0 +1,43 @@
+Bigglockz: PARTIAL AUDIO/MIDI MIGRATION TEST — NOT A COMPLETE CONVERSION
+========================================================================
+
+Unzip and open the .logicx on your Mac. This test does NOT auto-load plugins.
+Expected tempo: 143 BPM; 4/4.
+Materialized MIDI: 189 regions; 2368 note events.
+The entire supplied source folder, including sample WAVs, is preserved inside Media/Original Source Project.
+Working audio is integer PCM where compatibility conversion is needed; no instrument/effect stems were rendered.
+Source channel mute states have been carried to active exported tracks where identifiable.
+
+KNOWN BLOCKERS:
+- Matching third-party plugins do NOT automatically load yet. Original FL plugin identities/state are retained.
+- FL Sampler WAVs are included, but Logic sample instruments are NOT configured; MIDI drums need sampler assignment.
+- 72 FL slide-control events are retained in the original FLP, not converted to pitch bends or portamento.
+- Audio repeats/cuts/static pitch are reconstructed using derived working WAVs; Rubber Band is NOT FL Auto/elastique.
+- Basic source audio gain is carried to track volume; complex mixer/FX routing, automation and master effects are not reconstructed.
+- Per-note FL articulations, envelope curves and sampler tuning are not recreated by plain MIDI.
+- No macOS Logic opening, plugin loading, or playback has been verified.
+
+MISSING SOURCE FILES:
+
+SOURCE PLUGINS (NOT INSTANTIATED):
+- ElectraX (Tone2.com; instrument)
+- ElectraX (Tone2.com; instrument)
+- Ozone 8 (iZotope, Inc.; master_insert)
+- OneKnobFilter (Waves; mixer_insert)
+- ShaperBox (Cableguys; mixer_insert)
+- Renaissance Bass (Waves; mixer_insert)
+
+CHECK IN LOGIC:
+Confirm tempo, audio starts/lengths, repeated MIDI positions, source mutes, and bass cut timing.
+MIDI tracks have no loaded source instruments. Included drum WAVs are not automatically assigned to Logic samplers.
+For plugin-loader development, supply your Logic/AU versions and paired empty/one-plugin reference projects.
+
+ADDITIONAL VERIFIED CHECKS:
+- 189 editable MIDI regions; 2,368 ordinary note triggers.
+- MIDI region lengths include the actual partial-bar source cuts.
+- 48 audio regions, with source starts and exact target frame counts at 143 BPM.
+- Source audio cuts and static +6/+18-semitone shifts are applied to working WAVs.
+- These working-audio transformations are approximations of FL playback, not plugin renders.
+- All 16 supplied WAVs and the original project folder are retained unchanged.
+- Sampler/plugin automatic loading remains UNIMPLEMENTED.
+- Please audition against FL Studio; these are structural checks, not a Mac playback pass.

@@ -1,0 +1,29 @@
+DawVert: Daw Conversion Tool
+usage: dawvert_cmd.py [-h] [-i I] [-it IT] [-ips IPS] [-o O] [-ot OT]
+                      [-ops OPS] [--soundfont SOUNDFONT] [--songnum SONGNUM]
+                      [--extrafile EXTRAFILE] [--mi2m--output-unused-nle]
+                      [--nonfree-plugins] [--shareware-plugins]
+                      [--old-plugins] [--splitter-mode SPLITTER_MODE]
+                      [--splitter-detect-start SPLITTER_DETECT_START] [-y]
+                      [-q] [-pq]
+
+options:
+  -h, --help            show this help message and exit
+  -i I
+  -it IT
+  -ips IPS
+  -o O
+  -ot OT
+  -ops OPS
+  --soundfont SOUNDFONT
+  --songnum SONGNUM
+  --extrafile EXTRAFILE
+  --mi2m--output-unused-nle
+  --nonfree-plugins
+  --shareware-plugins
+  --old-plugins
+  --splitter-mode SPLITTER_MODE
+  --splitter-detect-start SPLITTER_DETECT_START
+  -y
+  -q
+  -pq

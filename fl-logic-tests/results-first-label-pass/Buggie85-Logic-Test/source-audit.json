@@ -1,0 +1,254 @@
+{
+  "project": "Buggie85",
+  "fl_version": "24.2.1.4526",
+  "tempo_bpm": 85.0,
+  "ppq": 96,
+  "logic_open_playback_verified": false,
+  "plugins": [
+    {
+      "source_wrapper_name": "Samplab",
+      "product": "Samplab",
+      "vendor": "Samplab",
+      "source_format": "vst3",
+      "source_vst2_id": null,
+      "source_vst3_id_hex": "01efcdab8291ebfa4d616e7554736263",
+      "raw_wrapper_bytes": 9052,
+      "raw_wrapper_sha256": "72f49ebdfcb562dec3d357048048e72e02f55d335621156db8a3f9cab473823e",
+      "source_state_bytes": 8762,
+      "native_au_instantiated": false,
+      "settings_restored": false,
+      "location": "instrument",
+      "source_channel": 1,
+      "role": "instrument",
+      "enabled": false
+    },
+    {
+      "source_wrapper_name": "Analog Lab V",
+      "product": "Analog Lab V",
+      "vendor": "Arturia",
+      "source_format": "vst3",
+      "source_vst2_id": null,
+      "source_vst3_id_hex": "7574724156415349416c617650726f63",
+      "raw_wrapper_bytes": 189718,
+      "raw_wrapper_sha256": "6721e974cd1d8063371fbf99b71a85dc1f94b08f89395c520006e42a1b15bc22",
+      "source_state_bytes": 189410,
+      "native_au_instantiated": false,
+      "settings_restored": false,
+      "location": "instrument",
+      "source_channel": 2,
+      "role": "instrument",
+      "enabled": true
+    },
+    {
+      "source_wrapper_name": "ElectraX",
+      "product": "ElectraX",
+      "vendor": "Tone2.com",
+      "source_format": "vst2",
+      "source_vst2_id": 1412580425,
+      "source_vst3_id_hex": null,
+      "raw_wrapper_bytes": 687727,
+      "raw_wrapper_sha256": "1044101046357b1777494be00ce11eec057897edeacb65f0d26ced51f4e6e653",
+      "source_state_bytes": 687432,
+      "native_au_instantiated": false,
+      "settings_restored": false,
+      "location": "instrument",
+      "source_channel": 8,
+      "role": "instrument",
+      "enabled": true
+    },
+    {
+      "source_wrapper_name": "WaveShell-VST3 9.2",
+      "product": "OneKnobFilter",
+      "vendor": "Waves",
+      "source_format": "vst3",
+      "source_vst2_id": null,
+      "source_vst3_id_hex": "5254535646536f536e656b6e6f622066",
+      "raw_wrapper_bytes": 1908,
+      "raw_wrapper_sha256": "99ec6d2cba68a6fe486558a07b1944fb0f4a50611ecb50d0105b05ef5067c86b",
+      "source_state_bytes": 1568,
+      "native_au_instantiated": false,
+      "settings_restored": false,
+      "waves_child_generic_type": "SCLP",
+      "location": "master_insert",
+      "source_mixer": 0,
+      "source_slot": 0,
+      "role": "audioFX",
+      "enabled": true
+    },
+    {
+      "source_wrapper_name": "Listento",
+      "product": "Listento",
+      "vendor": "Audiomovers",
+      "source_format": "vst3",
+      "source_vst2_id": null,
+      "source_vst3_id_hex": "01efcdab8291ebfa41756d6f6c737474",
+      "raw_wrapper_bytes": 1121,
+      "raw_wrapper_sha256": "2d5757aa5e625d8e3694187c06400fae8b8e31b56d36aab0a9f43194e43c560d",
+      "source_state_bytes": 801,
+      "native_au_instantiated": false,
+      "settings_restored": false,
+      "location": "master_insert",
+      "source_mixer": 0,
+      "source_slot": 9,
+      "role": "audioFX",
+      "enabled": true
+    },
+    {
+      "source_wrapper_name": "Portal",
+      "product": "Portal",
+      "vendor": "Output",
+      "source_format": "vst3",
+      "source_vst2_id": null,
+      "source_vst3_id_hex": "01efcdab8291ebfa4f7574705052544c",
+      "raw_wrapper_bytes": 64114,
+      "raw_wrapper_sha256": "099bd7961fe15c3b6be3fe9cfa518e4acefa097a34a5b56e4f57e903a8a8bec9",
+      "source_state_bytes": 63803,
+      "native_au_instantiated": false,
+      "settings_restored": false,
+      "location": "mixer_insert",
+      "source_mixer": 9,
+      "source_slot": 0,
+      "role": "audioFX",
+      "enabled": true
+    }
+  ],
+  "missing_media": [
+    {
+      "source_channel": 3,
+      "filename": "SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin.wav",
+      "source_path": "A:\\Google Downloads\\SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin.wav",
+      "channel_enabled": false
+    },
+    {
+      "source_channel": 9,
+      "filename": "kick (get along better).wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\KICKS\\kick (get along better).wav",
+      "channel_enabled": true
+    },
+    {
+      "source_channel": 10,
+      "filename": "fair trade hh.wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\HIHATS\\fair trade hh.wav",
+      "channel_enabled": true
+    },
+    {
+      "source_channel": 11,
+      "filename": "Clap [Lex].wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\CLAPS\\Clap [Lex].wav",
+      "channel_enabled": true
+    },
+    {
+      "source_channel": 12,
+      "filename": "808 (Cactus)_2.wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\808\\808 (Cactus)_2.wav",
+      "channel_enabled": true
+    },
+    {
+      "source_channel": 13,
+      "filename": "Op (Polar).wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\OPEN HATS\\Op (Polar).wav",
+      "channel_enabled": true
+    },
+    {
+      "source_channel": 14,
+      "filename": "Crash [short].wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\OPEN HATS\\Crash [short].wav",
+      "channel_enabled": true
+    },
+    {
+      "source_channel": 15,
+      "filename": "MB Snare (15) (layer).wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\SNARES\\MB Snare (15) (layer).wav",
+      "channel_enabled": true
+    },
+    {
+      "source_channel": 16,
+      "filename": "Snare [ Juicy ].wav",
+      "source_path": "A:\\ALL POWERFUL\\Artists Drums\\Drake - Certified Lover Boy ORGANIZED Drum Kit\\SNARES\\Snare [ Juicy ].wav",
+      "channel_enabled": true
+    }
+  ],
+  "audio_mapping": [
+    {
+      "track": "Bass",
+      "source_file": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin.wav",
+      "start_beats": 0.0,
+      "duration_beats": 32.0,
+      "original_importer_leaf_span_beats": 0.0,
+      "corrected_leaf_span_beats": 32.0,
+      "source_offset_seconds": 0.0,
+      "source_file_present": false,
+      "pitch_and_gain_restored": false
+    },
+    {
+      "track": "Vocals",
+      "source_file": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav",
+      "start_beats": 0.0,
+      "duration_beats": 32.0,
+      "original_importer_leaf_span_beats": 90.35291666666667,
+      "corrected_leaf_span_beats": 31.999991319444447,
+      "source_offset_seconds": 0.0,
+      "source_file_present": true,
+      "pitch_and_gain_restored": false
+    },
+    {
+      "track": "Vocals #2",
+      "source_file": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_vocals.wav",
+      "start_beats": 32.0,
+      "duration_beats": 32.0,
+      "original_importer_leaf_span_beats": 45.176458333333336,
+      "corrected_leaf_span_beats": 31.999991319444447,
+      "source_offset_seconds": 0.0,
+      "source_file_present": true,
+      "pitch_and_gain_restored": false
+    },
+    {
+      "track": "Bass",
+      "source_file": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav",
+      "start_beats": 0.0,
+      "duration_beats": 32.0,
+      "original_importer_leaf_span_beats": 22.588229166666668,
+      "corrected_leaf_span_beats": 31.999991319444447,
+      "source_offset_seconds": 0.0,
+      "source_file_present": true,
+      "pitch_and_gain_restored": false
+    },
+    {
+      "track": "Bass",
+      "source_file": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_bass.wav",
+      "start_beats": 48.0,
+      "duration_beats": 16.0,
+      "original_importer_leaf_span_beats": 22.588229166666668,
+      "corrected_leaf_span_beats": 31.999991319444447,
+      "source_offset_seconds": 11.294119140625,
+      "source_file_present": true,
+      "pitch_and_gain_restored": false,
+      "cut_status": "Provisional: source cut taken from imported offset; confirm by audition against FL"
+    },
+    {
+      "track": "Bass",
+      "source_file": "audio/SLS_TST_85_melodic_loops_synths_bass_moving_soul_buggie_Gmin_instruments.wav",
+      "start_beats": 0.0,
+      "duration_beats": 32.0,
+      "original_importer_leaf_span_beats": 45.176458333333336,
+      "corrected_leaf_span_beats": 31.999991319444447,
+      "source_offset_seconds": 0.0,
+      "source_file_present": true,
+      "pitch_and_gain_restored": false
+    }
+  ],
+  "limitations": [
+    "Automatic third-party AU instantiation is NOT implemented; matching installed plugins will not load yet.",
+    "Source plugin identities and raw FL wrapper states are preserved for implementing AU mapping.",
+    "Audio pitch/transpose and per-clip gain are recorded but not restored natively.",
+    "Audio timing is corrected to source project BPM and outer Playlist positions; FL stretch algorithms are not reproduced.",
+    "The Buggie second bass source cut remains a provisional mapping requiring audition.",
+    "Missing media cannot be reconstructed from FLP note data.",
+    "Grouped effects routing and master effects are not reconstructed; sidecar metadata is not active processing.",
+    "Unused generator channels can be absent as native tracks; their plugin identity/state remains in the recovery data.",
+    "No Logic Pro opening, plugin loading, or playback has been verified on a Mac."
+  ],
+  "expected_placed_midi_notes": 1160,
+  "materialized_midi_regions": 60,
+  "materialized_midi_notes": 1160
+}

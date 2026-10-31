@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "backend": "mock",
+  "fixture_kind": "application_contract_only",
+  "approved_as_native_donor": false,
+  "native_instrument_instantiated": false,
+  "sample_loaded_in_logic": false,
+  "logic_runtime_verified": false,
+  "optimization_executed": false,
+  "samplers": [
+    {
+      "source_channel_id": 2,
+      "name": "808 - [Ontario]",
+      "logic_binding": {
+        "track_id": "track__FLInst2_lane_lanefit_0",
+        "instrument_ordinal": 1,
+        "environment_channel": 5767168
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 3,
+      "name": "Clap (Rags to Riches)",
+      "logic_binding": {
+        "track_id": "track__FLInst3_lane_lanefit_0",
+        "instrument_ordinal": 2,
+        "environment_channel": 6291456
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 4,
+      "name": "Sorcerer Clap",
+      "logic_binding": {
+        "track_id": "track__FLInst4_lane_lanefit_0",
+        "instrument_ordinal": 3,
+        "environment_channel": 6553600
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 5,
+      "name": "Hi-Hat - [Bodied]",
+      "logic_binding": {
+        "track_id": "track__FLInst5_lane_lanefit_0",
+        "instrument_ordinal": 4,
+        "environment_channel": 6815744
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 6,
+      "name": "Kick - [God]",
+      "logic_binding": {
+        "track_id": "track__FLInst6_lane_lanefit_0",
+        "instrument_ordinal": 5,
+        "environment_channel": 7077888
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 7,
+      "name": "Open-Hat - [Tary]",
+      "logic_binding": {
+        "track_id": "track__FLInst7_lane_lanefit_0",
+        "instrument_ordinal": 6,
+        "environment_channel": 7340032
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 8,
+      "name": "Perc - [Pony]",
+      "logic_binding": {
+        "track_id": "track__FLInst8_lane_lanefit_0",
+        "instrument_ordinal": 7,
+        "environment_channel": 7602176
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 9,
+      "name": "Perc - [Seen]",
+      "logic_binding": {
+        "track_id": "track__FLInst9_lane_lanefit_0",
+        "instrument_ordinal": 8,
+        "environment_channel": 7864320
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 10,
+      "name": "BIGWHITE PERC_S (8)",
+      "logic_binding": {
+        "track_id": "track__FLInst10_lane_lanefit_0",
+        "instrument_ordinal": 9,
+        "environment_channel": 8126464
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 12,
+      "name": "BIG PERC (6)",
+      "logic_binding": {
+        "track_id": "track__FLInst12_lane_lanefit_0",
+        "instrument_ordinal": 10,
+        "environment_channel": 8388608
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 14,
+      "name": "Clear Hihat",
+      "logic_binding": {
+        "track_id": "track__FLInst14_lane_lanefit_0",
+        "instrument_ordinal": 11,
+        "environment_channel": 8650752
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    },
+    {
+      "source_channel_id": 20,
+      "name": "Pluck Dance Bass (C)",
+      "logic_binding": {
+        "track_id": "track__FLInst20_lane_lanefit_0",
+        "instrument_ordinal": 12,
+        "environment_channel": 8912896
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "empty",
+      "requested_settings": null,
+      "sample_reference": null
+    }
+  ]
+}

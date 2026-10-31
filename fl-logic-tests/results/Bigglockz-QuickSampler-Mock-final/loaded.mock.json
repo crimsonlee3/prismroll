@@ -1,0 +1,864 @@
+{
+  "schema_version": 1,
+  "backend": "mock",
+  "fixture_kind": "application_contract_only",
+  "approved_as_native_donor": false,
+  "native_instrument_instantiated": false,
+  "sample_loaded_in_logic": false,
+  "logic_runtime_verified": false,
+  "optimization_executed": false,
+  "samplers": [
+    {
+      "source_channel_id": 2,
+      "name": "808 - [Ontario]",
+      "logic_binding": {
+        "track_id": "track__FLInst2_lane_lanefit_0",
+        "instrument_ordinal": 1,
+        "environment_channel": 5767168
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "classic",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.4225
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/9506ecb6d38672c4_808 - [Ontario].wav",
+      "sample_sha256": "9506ecb6d38672c4bf81794245acffff6ef51f8dd6e81312524a7056bdc70b96",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": true,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 4294967295,
+            "el_env_predelay": 100,
+            "el_env_attack": 100,
+            "el_env_hold": 65536,
+            "el_env_decay": 100,
+            "el_env_sustain": 0,
+            "el_env_release": 100,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 131074
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 3,
+      "name": "Clap (Rags to Riches)",
+      "logic_binding": {
+        "track_id": "track__FLInst3_lane_lanefit_0",
+        "instrument_ordinal": 2,
+        "environment_channel": 6291456
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.3
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/08e9937bbb93341f_Clap (Rags to Riches).wav",
+      "sample_sha256": "08e9937bbb93341f6e5849a153e9340f8d749b314f508464b559572f038b0592",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 196611
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 4,
+      "name": "Sorcerer Clap",
+      "logic_binding": {
+        "track_id": "track__FLInst4_lane_lanefit_0",
+        "instrument_ordinal": 3,
+        "environment_channel": 6553600
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.39875
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/13c8f06ae7818bbe_Sorcerer Clap.wav",
+      "sample_sha256": "13c8f06ae7818bbe1c0799e6b72f9d2de09e49e5d62050a7a83c469e41c51fb5",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 500,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 0
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 5,
+      "name": "Hi-Hat - [Bodied]",
+      "logic_binding": {
+        "track_id": "track__FLInst5_lane_lanefit_0",
+        "instrument_ordinal": 4,
+        "environment_channel": 6815744
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.365
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/5da11ac750ef3164_Hi-Hat - [Bodied].wav",
+      "sample_sha256": "5da11ac750ef3164e80fdc7d43ea61f7fba99a9ae682d7060283402909782563",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 262148
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 6,
+      "name": "Kick - [God]",
+      "logic_binding": {
+        "track_id": "track__FLInst6_lane_lanefit_0",
+        "instrument_ordinal": 5,
+        "environment_channel": 7077888
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.40125
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/5433fa6c73c1118e_Kick - [God].wav",
+      "sample_sha256": "5433fa6c73c1118e6d428a5a0ee799ed2d90f94a767ae61fc3a042b5e3a47f80",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 327685
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 7,
+      "name": "Open-Hat - [Tary]",
+      "logic_binding": {
+        "track_id": "track__FLInst7_lane_lanefit_0",
+        "instrument_ordinal": 6,
+        "environment_channel": 7340032
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.21875
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/d3ce1290fe5e4d2b_Open-Hat - [Tary].wav",
+      "sample_sha256": "d3ce1290fe5e4d2b3ba316cd862155aeb903aff08c7e97887d03029db72223d2",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 393222
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 8,
+      "name": "Perc - [Pony]",
+      "logic_binding": {
+        "track_id": "track__FLInst8_lane_lanefit_0",
+        "instrument_ordinal": 7,
+        "environment_channel": 7602176
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.185
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/e727084cfad01078_Perc - [Pony].wav",
+      "sample_sha256": "e727084cfad010782ca3e051672083c1ac930a4c6108507eb4d9e2ddd51235b7",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 458759
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 9,
+      "name": "Perc - [Seen]",
+      "logic_binding": {
+        "track_id": "track__FLInst9_lane_lanefit_0",
+        "instrument_ordinal": 8,
+        "environment_channel": 7864320
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.185
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/fb56d8f0c4c66396_Perc - [Seen].wav",
+      "sample_sha256": "fb56d8f0c4c663967bb8e96635d36ebc8ac562fbce1bb8156b5dadd1229af137",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 524296
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 10,
+      "name": "BIGWHITE PERC_S (8)",
+      "logic_binding": {
+        "track_id": "track__FLInst10_lane_lanefit_0",
+        "instrument_ordinal": 9,
+        "environment_channel": 8126464
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 74,
+        "pitch_cents": 0,
+        "channel_volume": 0.69125
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/ebef8945c615a0a1_BIGWHITE PERC_S (8).wav",
+      "sample_sha256": "ebef8945c615a0a12d585958eb81c744f2dc40898600da5fbc65850a8e4617e1",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 589833
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 12,
+      "name": "BIG PERC (6)",
+      "logic_binding": {
+        "track_id": "track__FLInst12_lane_lanefit_0",
+        "instrument_ordinal": 10,
+        "environment_channel": 8388608
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.425
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/242a8334e9884dff_BIG PERC (6).wav",
+      "sample_sha256": "242a8334e9884dff1f5c51f0de3636b1aebf41777d5dfa34a2a286f9e8a6856e",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 720907
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 14,
+      "name": "Clear Hihat",
+      "logic_binding": {
+        "track_id": "track__FLInst14_lane_lanefit_0",
+        "instrument_ordinal": 11,
+        "environment_channel": 8650752
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 48,
+        "pitch_cents": 0,
+        "channel_volume": 0.71
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/e6269c300125824a_Clear Hihat.wav",
+      "sample_sha256": "e6269c300125824ab0150590dd3294f78f7a21ef2823a5c290e1c3c7e3477876",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 851981
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    },
+    {
+      "source_channel_id": 20,
+      "name": "Pluck Dance Bass (C)",
+      "logic_binding": {
+        "track_id": "track__FLInst20_lane_lanefit_0",
+        "instrument_ordinal": 12,
+        "environment_channel": 8912896
+      },
+      "native_instrument_instantiated": false,
+      "sample_loaded_in_logic": false,
+      "optimization_executed": false,
+      "simulated_slot": "assigned",
+      "requested_settings": {
+        "instrument": "Quick Sampler",
+        "import_mode": "optimized",
+        "optimization_executed": false,
+        "playback_mode": "one_shot",
+        "root_midi_note": 60,
+        "pitch_cents": 0,
+        "channel_volume": 0.39125
+      },
+      "sample_reference": "Arrangement-shell.logicx/Media/Quick Sampler Samples/54a5371fa0915e48_Pluck Dance Bass (C).wav",
+      "sample_sha256": "54a5371fa0915e487fd46afdac7286cac8ef3916759694c0428253da8761df60",
+      "source_controls": {
+        "volume_envelope": {
+          "envelope_index": 1,
+          "available": true,
+          "enabled": false,
+          "raw_fields": {
+            "envlfo_flags": 4,
+            "el_env_enabled": 0,
+            "el_env_predelay": 100,
+            "el_env_attack": 20000,
+            "el_env_hold": 20000,
+            "el_env_decay": 30000,
+            "el_env_sustain": 50,
+            "el_env_release": 20000,
+            "el_env_aomunt": 0,
+            "envlfo_lfo_predelay": 100,
+            "envlfo_lfo_attack": 20000,
+            "envlfo_lfo_amount": 0,
+            "envlfo_lfo_speed": 32950,
+            "envlfo_lfo_shape": 0,
+            "el_env_attack_tension": 0.0,
+            "el_env_decay_tension": 0.0,
+            "el_env_release_tension": -0.7890625
+          }
+        },
+        "loop": {
+          "sampleflags_raw": 10,
+          "loop_type_raw": 0,
+          "sampleflags_bit8_loop_eligible": true,
+          "actual_loop_markers_verified": false,
+          "loop_active": null
+        },
+        "polyphony_raw": {
+          "max": 0,
+          "slide": 820,
+          "flags": 0
+        },
+        "cut_group_raw": {
+          "cutcutby": 917518
+        },
+        "source_channel_enabled": true,
+        "unmapped_effects": [
+          "loop",
+          "choke_cut_group",
+          "slide"
+        ]
+      }
+    }
+  ]
+}

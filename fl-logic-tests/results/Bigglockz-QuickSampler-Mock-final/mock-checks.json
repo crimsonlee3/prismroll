@@ -1,0 +1,65 @@
+{
+  "status": "mock_contract_verified_native_loading_unimplemented",
+  "backend": "mock",
+  "active_sampler_requests": 12,
+  "unique_packaged_assets": 12,
+  "sample_hashes_verified": true,
+  "track_bindings_verified": true,
+  "project_data_unchanged_by_mock": true,
+  "native_project_data_sha256": "02fdeb336d4f6caf2a1d8d127f3b48305f014343ca04ed2acd415a031238c2ea",
+  "optimization_executed": false,
+  "native_instrument_instantiated": false,
+  "sample_loaded_in_logic": false,
+  "logic_runtime_verified": false,
+  "complete_migration": false,
+  "assets": {
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/9506ecb6d38672c4_808 - [Ontario].wav": {
+      "sha256": "9506ecb6d38672c4bf81794245acffff6ef51f8dd6e81312524a7056bdc70b96",
+      "bytes": 788202
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/08e9937bbb93341f_Clap (Rags to Riches).wav": {
+      "sha256": "08e9937bbb93341f6e5849a153e9340f8d749b314f508464b559572f038b0592",
+      "bytes": 18508
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/13c8f06ae7818bbe_Sorcerer Clap.wav": {
+      "sha256": "13c8f06ae7818bbe1c0799e6b72f9d2de09e49e5d62050a7a83c469e41c51fb5",
+      "bytes": 146698
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/5da11ac750ef3164_Hi-Hat - [Bodied].wav": {
+      "sha256": "5da11ac750ef3164e80fdc7d43ea61f7fba99a9ae682d7060283402909782563",
+      "bytes": 197610
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/5433fa6c73c1118e_Kick - [God].wav": {
+      "sha256": "5433fa6c73c1118e6d428a5a0ee799ed2d90f94a767ae61fc3a042b5e3a47f80",
+      "bytes": 197610
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/d3ce1290fe5e4d2b_Open-Hat - [Tary].wav": {
+      "sha256": "d3ce1290fe5e4d2b3ba316cd862155aeb903aff08c7e97887d03029db72223d2",
+      "bytes": 120436
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/e727084cfad01078_Perc - [Pony].wav": {
+      "sha256": "e727084cfad010782ca3e051672083c1ac930a4c6108507eb4d9e2ddd51235b7",
+      "bytes": 65716
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/fb56d8f0c4c66396_Perc - [Seen].wav": {
+      "sha256": "fb56d8f0c4c663967bb8e96635d36ebc8ac562fbce1bb8156b5dadd1229af137",
+      "bytes": 14480
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/ebef8945c615a0a1_BIGWHITE PERC_S (8).wav": {
+      "sha256": "ebef8945c615a0a12d585958eb81c744f2dc40898600da5fbc65850a8e4617e1",
+      "bytes": 2368594
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/242a8334e9884dff_BIG PERC (6).wav": {
+      "sha256": "242a8334e9884dff1f5c51f0de3636b1aebf41777d5dfa34a2a286f9e8a6856e",
+      "bytes": 124918
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/e6269c300125824a_Clear Hihat.wav": {
+      "sha256": "e6269c300125824ab0150590dd3294f78f7a21ef2823a5c290e1c3c7e3477876",
+      "bytes": 159862
+    },
+    "Arrangement-shell.logicx/Media/Quick Sampler Samples/54a5371fa0915e48_Pluck Dance Bass (C).wav": {
+      "sha256": "54a5371fa0915e487fd46afdac7286cac8ef3916759694c0428253da8761df60",
+      "bytes": 434092
+    }
+  }
+}

@@ -1,0 +1,8 @@
+QUICK SAMPLER MOCK / CONTRACT FIXTURE — NOT A WORKING SAMPLER CONVERSION
+
+empty.mock.json and loaded.mock.json test requested instrument/sample mappings.
+They are NOT Logic plugin state, .aupreset files, or validated native donors.
+Arrangement-shell.logicx, when present, contains real serialized MIDI but NO
+Quick Sampler insertion. Copying samples into it does not load an instrument.
+Optimized is requested, not executed: Apple tuning/trim/loop analysis is not emulated.
+The existing strict conversion gates remain active.

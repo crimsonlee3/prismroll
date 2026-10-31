@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Guarded experimental FL -> Logic runner. Strict by default; no false success.
+
+Partial tests require --allow-partial; approximate audio transformations also
+require --allow-audio-approximation. Originals and every supplied folder survive.
+"""
+from __future__ import annotations
+import argparse
+import os
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import uuid
+import zipfile
+
+from migration_guardrails import (CheckReport, GuardrailError, safe_stage as stage,
+    sha256, file_inventory, inspect_source, validate_intermediate,
+    validate_and_patch_native, verify_preserved_tree)
+
+ROOT = Path(__file__).resolve().parent
+PYTHON = Path(sys.executable) if getattr(sys, 'frozen', False) else ROOT / '.venv/bin/python'
+
+
+def name_audio_tracks_from_clips(dawproject: Path) -> None:
+    """FL playlist tracks are often unnamed; give each unnamed audio track its main clip name
+    ("Chords", "Verses", "Hooks") so Logic doesn't show track__N_audio_0 / Audio_0."""
+    import zipfile, xml.etree.ElementTree as ET
+    from collections import Counter
+    with zipfile.ZipFile(dawproject) as z:
+        items = {n: z.read(n) for n in z.namelist()}
+    root = ET.fromstring(items['project.xml'])
+    tracks = {t.get('id'): t for t in root.iter('Track')}
+    for lanes in root.iter('Lanes'):
+        t = tracks.get(lanes.get('track'))
+        if t is None or (t.get('name') or '').strip():
+            continue
+        names = Counter(c.get('name') for c in lanes.iter('Clip') if c.get('name') and c.find('.//Audio') is not None)
+        if names:
+            t.set('name', names.most_common(1)[0][0][:60])
+    items['project.xml'] = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+    with zipfile.ZipFile(dawproject, 'w', zipfile.ZIP_DEFLATED) as z:
+        for n, b in items.items():
+            z.writestr(n, b)
+
+
+def run_logged(command, cwd, logfile):
+    with logfile.open('w') as log:
+        result = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=600)
+    if result.returncode:
+        raise GuardrailError('STAGE_EXECUTION_FAILED', f'Conversion stage failed; inspect {logfile.name}', {'returncode': result.returncode})
+
+
+def select_project(staged: Path, choice: str | None, report: CheckReport) -> Path:
+    candidates = sorted(p for p in staged.rglob('*') if p.is_file() and p.suffix.casefold() == '.flp')
+    if choice:
+        selected = (staged / choice).resolve()
+        if not selected.is_relative_to(staged.resolve()) or selected not in candidates:
+            raise GuardrailError('INVALID_PROJECT_SELECTION', '--project must name an FLP inside the staged upload.')
+        return selected
+    if len(candidates) == 1:
+        return candidates[0]
+    backups = {'backup', 'backups', 'autosave', 'autosaves', 'autobackup', 'autobackups'}
+    main = [p for p in candidates if not any(part.casefold() in backups for part in p.relative_to(staged).parts[:-1])]
+    if len(main) == 1:
+        report.record('MAIN_PROJECT_SELECTION', 'repaired', 'Selected the unique non-backup FLP; all backup files are still preserved.',
+                      details={'selected': str(main[0].relative_to(staged)), 'all_flps': len(candidates)})
+        return main[0]
+    raise GuardrailError('PROJECT_SELECTION_REQUIRED', 'Multiple possible source FLPs remain; select one explicitly.',
+                         {'candidates': [str(p.relative_to(staged)) for p in candidates]})
+
+
+def convert_project(source: Path, *, project_choice=None, allow_partial=False,
+                    allow_audio_approximation=False, check_only=False) -> dict:
+    if allow_audio_approximation and not allow_partial:
+        raise GuardrailError('INVALID_OPTIONS', 'Audio approximations require an explicitly labeled partial test.')
+    source = source.expanduser().absolute()
+    if not source.exists():
+        raise GuardrailError('SOURCE_NOT_FOUND', 'Source input does not exist.')
+    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-guarded-' + uuid.uuid4().hex[:8]
+    work = Path(os.environ.get('FL2LOGIC_WORK', ROOT / 'runs')) / run_id
+    work.mkdir(parents=True)
+    report = CheckReport(work / 'conversion-checks.json')
+    report.data['options'] = {'allow_partial': allow_partial, 'allow_audio_approximation': allow_audio_approximation, 'check_only': check_only}
+    staged = work / 'source-copy'
+    source_digest = sha256(source) if source.is_file() else None
+    try:
+        print(f'Guarded run: {work}', flush=True)
+        stage(source, staged)
+        inventory = file_inventory(staged)
+        (work / 'source-inventory.json').write_text(json.dumps(inventory, indent=2) + '\n')
+        report.record('SAFE_INTAKE', 'pass', 'Source staged with path/collision/resource checks and streaming content hashes.', details={'files': len(inventory)})
+        flp = select_project(staged, project_choice, report)
+        parsed, profile = inspect_source(flp, staged, report, allow_partial=allow_partial)
+        from sampler_plan import build_sampler_plan
+        sampler_plan = build_sampler_plan(flp, staged, import_mode='optimized')
+        (work / 'sampler-plan.json').write_text(json.dumps(sampler_plan, indent=2, allow_nan=False) + '\n')
+        report.record('SAMPLER_ASSIGNMENT_PLAN', 'pass',
+                      'Source sample/tuning/playback requests recorded; this is not native instrument loading.',
+                      phase='sampler_planning', details={
+                          'active_channels': [s['channel_id'] for s in sampler_plan['samplers'] if s['active']],
+                          'native_instrument_instantiated': False,
+                          'optimization_executed': False})
+        if check_only:
+            report.finish('preflight_checked_only')
+            return {'status': report.data['status'], 'report': str(report.path), 'run': str(work)}
+        imported = work / 'imported.dawproject'
+        run_logged([str(PYTHON), str(ROOT / 'import_fl_for_test.py'), str(flp), str(imported)], ROOT, work / 'fl-import.log')
+        validate_intermediate(imported)
+        report.record('PLUGIN_SUBSTITUTION_DISABLED', 'pass', 'Importer did not replace source plugins with different products.', phase='import')
+        from guarded_source_adapter import repair_intermediate
+        repaired = work / 'source-repaired.dawproject'
+        proof = repair_intermediate(flp, imported, repaired, work / 'working-media',
+                                   allow_audio_approximation=allow_audio_approximation, source_root=staged)
+        name_audio_tracks_from_clips(repaired)
+        for event in proof.get('events', []):
+            severity = event.get('severity', 'info')
+            partial_event = severity == 'warning'
+            report.record(event['code'], 'warn' if partial_event else 'repaired', event['message'],
+                          phase='source_repair', details=event.get('details'), partial=partial_event)
+        if proof['normal_midi_triggers'] != profile['normal_midi_triggers'] or len(proof['audio_placements']) != profile['source_audio_placements']:
+            raise GuardrailError('SOURCE_REPAIR_COVERAGE', 'Source repair did not cover all normal MIDI triggers/audio placements.')
+        (work / 'source-geometry-proof.json').write_text(json.dumps(proof, indent=2) + '\n')
+        validate_intermediate(repaired)
+        bundle = work / (flp.stem + '.logicx')
+        run_logged([str(PYTHON), '-m', 'daw2logic.cli', str(repaired), '-o', str(bundle), '--report', str(work / 'logic-report.json')], ROOT / 'daw2logic', work / 'logic-export.log')
+        validate_and_patch_native(bundle, repaired, proof, report)
+        # --- Native instrument loading (Logic 11.0.1 donor-based; verified in Logic on Bigglockz 2026-10-31) ---
+        from graft_quick_sampler import graft as graft_quick_sampler
+        qs_map, qs_roots, qs_modes = {}, {}, {}
+        for s in sampler_plan['samplers']:
+            rel = (s.get('sample') or {}).get('source_relative_path')
+            if s.get('active') and rel and s.get('name'):
+                qs_map[s['name']] = staged / rel
+                qs_roots[s['name']] = int(s['target'].get('root_midi_note') or 60)
+                qs_modes[s['name']] = s['target'].get('playback_mode') or 'classic'
+        qs_lines = []
+        # Always run: besides loading samplers, this gives every instrument AND audio track its own
+        # channel strip (the daw2logic writer leaves them sharing one, which links faders and makes
+        # audio tracks cut each other off). See docs/KNOWN-BUGS.md "shared channel strip".
+        grafted = work / (bundle.name + '.qs-tmp')
+        qs_lines = graft_quick_sampler(bundle, grafted, qs_map, qs_roots, qs_modes)
+        shutil.rmtree(bundle)
+        grafted.rename(bundle)
+        from graft_quick_sampler import shared_channel_strips
+        shared = shared_channel_strips(bundle)
+        if shared:
+            raise GuardrailError('SHARED_CHANNEL_STRIP', 'Two or more tracks still share one Logic channel strip.',
+                                 {'shared': shared})
+        report.record('CHANNEL_STRIPS_UNIQUE', 'pass', 'Every instrument and audio track has its own channel strip.',
+                      phase='native_instruments')
+        if qs_map:
+            report.record('QUICK_SAMPLER_LOADED', 'repaired',
+                          'FL sampler channels loaded into Quick Sampler with their own samples, FL root notes and '
+                          'FL One Shot/Classic mode.',
+                          phase='native_instruments', details={'lines': qs_lines}, partial=True)
+        not_loaded = []
+        for plug in profile.get('plugins', []):
+            where = (f"channel {plug.get('source_channel')}" if plug.get('location') == 'instrument'
+                     else f"mixer {plug.get('source_mixer')} slot {plug.get('source_slot')}")
+            not_loaded.append(f"{plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')}) - {plug.get('location')} on {where}")
+        not_loaded += [l for l in qs_lines if l.startswith('NOT LOADED')]
+        conversion_report = ['CONVERSION REPORT - what did NOT load', '',
+                             *(f"- {line}" for line in not_loaded or ['(nothing)']), '',
+                             'Loaded automatically:', *(f"- {l}" for l in qs_lines if not l.startswith('NOT LOADED'))]
+        (bundle / 'Media').mkdir(exist_ok=True)
+        (bundle / 'Media' / 'Conversion Report.txt').write_text('\n'.join(conversion_report) + '\n')
+        (work / 'Conversion Report.txt').write_text('\n'.join(conversion_report) + '\n')
+        try:
+            from logicx.projectdata import ProjectData
+            pd_path = bundle / 'Alternatives/000/ProjectData'
+            pdx = ProjectData.parse(pd_path.read_bytes())
+            names = [f"NOT LOADED: {line.split(' - ')[0]}"[:60] for line in not_loaded][:20]
+            if names:
+                pdx.set_markers([(i, n) for i, n in enumerate(names)], ppq=960)
+                pd_path.write_bytes(pdx.serialize())
+        except Exception as exc:  # report file still carries the list
+            report.record('NOT_LOADED_MARKERS', 'warn', f'Could not write bar-1 markers: {exc}', phase='native_instruments', partial=True)
+        retained = bundle / 'Media/Original Source Project'
+        shutil.copytree(staged, retained)
+        recovery = bundle / 'Media/FL Migration Data'
+        recovery.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(flp, recovery / 'original-source.flp')
+        verify_preserved_tree(staged, retained, inventory)
+        if source_digest and sha256(source) != source_digest:
+            raise GuardrailError('INPUT_CHANGED_DURING_RUN', 'The supplied archive/FLP changed during conversion.')
+        report.record('ORIGINALS_PRESERVED', 'pass', 'Every supplied file is byte-identical to its intake hash, and all folders are retained.', phase='packaging')
+        if report.data['partial_reasons'] and not allow_partial:
+            raise GuardrailError('UNAPPROVED_PARTIAL_EXPORT', 'Losses were discovered; strict mode cannot publish a partial result.')
+        status = 'partial_structurally_verified' if report.data['partial_reasons'] else 'structurally_verified_runtime_pending'
+        report.finish(status)
+        readme = work / 'READ-ME-FIRST.txt'
+        readme.write_text('GUARDED EXPERIMENTAL FL TO LOGIC TEST\n\n'
+            f'Status: {status}\nNative opening/playback on macOS is NOT verified.\n'
+            'No instrument/effect stems were rendered. Any audio transformations are listed in conversion-checks.json.\n'
+            'Original source folder is inside Media/Original Source Project.\n'
+            'Plugin identities/source state do NOT mean automatic plugin loading.\n'
+            'sampler-plan.json records requested Quick Sampler assignments only; it does not load instruments.\n'
+            'See conversion-checks.json and logic-report.json for all repairs, warnings, and unmet capabilities.\n')
+        for file in [work / 'source-inventory.json', work / 'source-geometry-proof.json', work / 'sampler-plan.json']:
+            shutil.copy2(file, recovery / file.name)
+        pending = work / 'download.pending.zip'
+        with zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+            for file in bundle.rglob('*'):
+                if file.is_file() or file.is_dir():
+                    z.write(file, str(file.relative_to(work)))
+            for file in [readme, work / 'logic-report.json', work / 'Conversion Report.txt']:
+                z.write(file, file.name)
+        with zipfile.ZipFile(pending) as z:
+            if z.testzip() is not None:
+                raise GuardrailError('PACKAGE_CRC_FAILURE', 'Final download failed archive integrity checks.')
+            prefix = bundle.name + '/Media/Original Source Project/'
+            for entry in inventory:
+                if hashlib_digest(z.read(prefix + entry['path'])) != entry['sha256']:
+                    raise GuardrailError('PACKAGED_SOURCE_MISMATCH', 'Final download is missing or changed a source file.', {'path': entry['path']})
+            for directory in staged.rglob('*'):
+                if directory.is_dir() and prefix + str(directory.relative_to(staged)) + '/' not in z.namelist():
+                    raise GuardrailError('PACKAGED_DIRECTORY_MISSING', 'Final ZIP omitted a supplied folder.')
+        report.record('FINAL_PACKAGE_INTEGRITY', 'pass', 'ZIP integrity, original file contents, and original folders verified.', phase='packaging')
+        report.finish(status)
+        shutil.copy2(report.path, recovery / report.path.name)
+        with zipfile.ZipFile(pending, 'a', compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(report.path, report.path.name)
+            z.write(recovery / report.path.name, str((recovery / report.path.name).relative_to(work)))
+        with zipfile.ZipFile(pending) as z:
+            if len(z.namelist()) != len(set(z.namelist())) or z.testzip() is not None:
+                raise GuardrailError('FINAL_REPORT_PACKAGE_INTEGRITY', 'ZIP with its final report failed duplicate-entry/CRC checks.')
+        package = work / 'logic-test.zip'
+        pending.replace(package)  # A download is published only after all checks pass.
+        print(f'Guarded {status}: {package}', flush=True)
+        return {'status': status, 'package': str(package), 'report': str(report.path), 'run': str(work)}
+    except Exception as exc:
+        code = getattr(exc, 'code', 'UNSAFE_OR_UNSUPPORTED_STAGE')
+        report.record(code, 'block', str(exc), phase='failure', details=getattr(exc, 'details', {}))
+        report.finish('blocked')
+        (work / 'failure.txt').write_text(str(exc) + '\n')
+        # No final-named download is returned after a blocked check.
+        (work / 'logic-test.zip').unlink(missing_ok=True)
+        return {'status': 'blocked', 'error': str(exc), 'report': str(report.path), 'run': str(work)}
+
+
+def hashlib_digest(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('--project')
+    parser.add_argument('--allow-partial', action='store_true')
+    parser.add_argument('--allow-audio-approximation', action='store_true')
+    parser.add_argument('--check-only', action='store_true')
+    args = parser.parse_args()
+    try:
+        result = convert_project(args.source, project_choice=args.project, allow_partial=args.allow_partial,
+            allow_audio_approximation=args.allow_audio_approximation, check_only=args.check_only)
+    except GuardrailError as exc:
+        print(f'Blocked: {exc}', file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2), flush=True)
+    return 1 if result['status'] == 'blocked' else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

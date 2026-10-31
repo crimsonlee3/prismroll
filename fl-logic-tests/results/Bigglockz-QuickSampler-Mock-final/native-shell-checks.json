@@ -1,0 +1,11 @@
+{
+  "native_shell_roundtrip": true,
+  "tempo_bpm": 143.0,
+  "midi_tracks": 12,
+  "midi_regions": 189,
+  "midi_notes": 2368,
+  "midi_note_vectors_verified": true,
+  "midi_placements_verified": true,
+  "audio_regions": 0,
+  "native_sampler_loading_verified": false
+}

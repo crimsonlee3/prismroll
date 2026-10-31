@@ -1,0 +1,281 @@
+[1mdiff --git a/daw2logic/audio.py b/daw2logic/audio.py[m
+[1mindex 422249d..ae564c2 100644[m
+[1m--- a/daw2logic/audio.py[m
+[1m+++ b/daw2logic/audio.py[m
+[36m@@ -41,7 +41,8 @@[m [mdef content_range_seconds(clip: AudioClip) -> tuple[float, float]:[m
+ [m
+ def _timeline_seconds(clip: AudioClip, transport: Transport, content_sec: float) -> float:[m
+     if clip.duration > 0:[m
+[31m-        return beats_to_seconds(clip.duration, transport)[m
+[32m+[m[32m        return (beats_to_seconds(clip.start + clip.duration, transport)[m
+[32m+[m[32m                - beats_to_seconds(clip.start, transport))[m
+     return content_sec[m
+ [m
+ [m
+[36m@@ -96,9 +97,28 @@[m [mdef resolve_audio_clip([m
+     """Return a WAV path for Logic: original file unless warp/stretch requires processing."""[m
+     if needs_audio_processing(clip, transport, source):[m
+         return prepare_audio_clip(clip, source, work_dir, transport)[m
+[32m+[m[32m    total_frames, rate, _, _ = _read_wav_info(source)[m
+[32m+[m[32m    content_start, content_end = content_range_seconds(clip)[m
+[32m+[m[32m    if content_start > _STRETCH_TOLERANCE_SEC or content_end < total_frames / rate - _STRETCH_TOLERANCE_SEC:[m
+[32m+[m[32m        return crop_audio_clip(clip, source, work_dir)[m
+     return source, pass_through_warnings(clip, source, transport)[m
+ [m
+ [m
+[32m+[m[32mdef crop_audio_clip(clip: AudioClip, source: Path, work_dir: Path) -> tuple[Path, list[str]]:[m
+[32m+[m[32m    """Apply source trims with sample copying only, without stretching or changing pitch."""[m
+[32m+[m[32m    total_frames, rate, channels, sampwidth = _read_wav_info(source)[m
+[32m+[m[32m    start_seconds, end_seconds = content_range_seconds(clip)[m
+[32m+[m[32m    first = min(total_frames, max(0, round(start_seconds * rate)))[m
+[32m+[m[32m    last = min(total_frames, max(first, round(end_seconds * rate)))[m
+[32m+[m[32m    with wave.open(str(source), 'rb') as audio:[m
+[32m+[m[32m        audio.setpos(first)[m
+[32m+[m[32m        frames = audio.readframes(last - first)[m
+[32m+[m[32m    output = work_dir / f'{source.stem}_crop_{first}_{last}.wav'[m
+[32m+[m[32m    _write_wav(output, frames, rate, channels, sampwidth)[m
+[32m+[m[32m    return output, [f"audio '{clip.name or source.name}': source trim applied by PCM sample copying "[m
+[32m+[m[32m                    f'({first}:{last}); original source retained'][m
+[32m+[m
+[32m+[m
+ def _unpack_pcm(frames: bytes, nframes: int, channels: int, sampwidth: int) -> list[int]:[m
+     if sampwidth == 2:[m
+         fmt = f"<{nframes * channels}h"[m
+[1mdiff --git a/daw2logic/convert.py b/daw2logic/convert.py[m
+[1mindex 624cdfa..2cb8b07 100644[m
+[1m--- a/daw2logic/convert.py[m
+[1m+++ b/daw2logic/convert.py[m
+[36m@@ -12,6 +12,7 @@[m [mfrom logicx.projectdata import ProjectData, synthesize_av_region_bundle[m
+ [m
+ from . import parser[m
+ from .audio import resolve_audio_clip[m
+[32m+[m[32mfrom .audio_compat import normalize_for_writer[m
+ from .ir import Project[m
+ from .time import PPQ, beats_to_note_tick, beats_to_tick, build_time_map, velocity_to_midi[m
+ from .mixer_logic import apply_mixer[m
+[36m@@ -191,7 +192,7 @@[m [mdef convert(project: Project, out: Path, *, force: bool = False) -> ConversionRe[m
+                     beats_to_note_tick(n.time - clip.play_start),[m
+                     n.pitch,[m
+                     velocity_to_midi(n.velocity),[m
+[31m-                    beats_to_note_tick(n.duration),[m
+[32m+[m[32m                    max(1, beats_to_note_tick(n.duration)),[m
+                 )[m
+                 for n in clip.notes[m
+             )[m
+[36m@@ -206,9 +207,23 @@[m [mdef convert(project: Project, out: Path, *, force: bool = False) -> ConversionRe[m
+ [m
+     audio_regions: list[tuple] = [][m
+     audio_names: list[str] = [][m
+[32m+[m[32m    originals: dict[str, Path] = {}[m
+[32m+[m[32m    normalized: dict[str, Path] = {}[m
+     for i, track in enumerate(aud_tracks, start=1):[m
+         for clip in track.audio_clips:[m
+[31m-            source = _resolve_audio(clip.path, project)[m
+[32m+[m[32m            try:[m
+[32m+[m[32m                source = _resolve_audio(clip.path, project)[m
+[32m+[m[32m            except FileNotFoundError:[m
+[32m+[m[32m                report.skipped.append([m
+[32m+[m[32m                    f"track '{track.name}': missing source audio '{clip.path}' "[m
+[32m+[m[32m                    f"at beat {clip.start}; empty track retained"[m
+[32m+[m[32m                )[m
+[32m+[m[32m                continue[m
+[32m+[m[32m            originals[clip.path] = source[m
+[32m+[m[32m            if clip.path not in normalized:[m
+[32m+[m[32m                normalized[clip.path], compatibility_notes = normalize_for_writer(source, work_dir)[m
+[32m+[m[32m                report.warnings.extend(compatibility_notes)[m
+[32m+[m[32m            source = normalized[clip.path][m
+             prepared, awarn = resolve_audio_clip(clip, source, work_dir, project.transport)[m
+             report.warnings.extend(awarn)[m
+             tick = beats_to_tick(clip.start, time_map)[m
+[36m@@ -234,6 +249,13 @@[m [mdef convert(project: Project, out: Path, *, force: bool = False) -> ConversionRe[m
+ [m
+     bundle = out[m
+     if bundle.is_dir():[m
+[32m+[m[32m        original_dir = bundle / "Media" / "Original Source Audio"[m
+[32m+[m[32m        original_dir.mkdir(parents=True, exist_ok=True)[m
+[32m+[m[32m        for original in originals.values():[m
+[32m+[m[32m            shutil.copy2(original, original_dir / original.name)[m
+[32m+[m[32m        layout_dir = bundle / "Media" / "FL Migration Data"[m
+[32m+[m[32m        layout_dir.mkdir(parents=True, exist_ok=True)[m
+[32m+[m[32m        shutil.copy2(project.extract_dir / "project.xml", layout_dir / "source-layout.xml")[m
+         report.warnings.extend(apply_transport(bundle, project.transport, project.markers))[m
+         _patch_region_names(bundle, audio_names)[m
+         _apply_title(bundle, project.metadata.title)[m
+[1mdiff --git a/daw2logic/flatten.py b/daw2logic/flatten.py[m
+[1mindex e053376..7e92358 100644[m
+[1m--- a/daw2logic/flatten.py[m
+[1m+++ b/daw2logic/flatten.py[m
+[36m@@ -3,6 +3,7 @@[m
+ from __future__ import annotations[m
+ [m
+ import xml.etree.ElementTree as ET[m
+[32m+[m[32mfrom dataclasses import replace[m
+ [m
+ from .ir import AudioClip, MidiClip, Note, WarpPoint[m
+ [m
+[36m@@ -19,6 +20,8 @@[m [mdef _optional_float(el: ET.Element, name: str) -> float | None:[m
+ [m
+ def _parse_warps(clip: ET.Element) -> AudioClip | None:[m
+     warps_el = clip.find("Warps")[m
+[32m+[m[32m    if warps_el is None:[m
+[32m+[m[32m        warps_el = clip.find("./Lanes/Warps")[m
+     if warps_el is None:[m
+         return None[m
+     audio = warps_el.find("Audio")[m
+[36m@@ -51,6 +54,32 @@[m [mdef _parse_warps(clip: ET.Element) -> AudioClip | None:[m
+     )[m
+ [m
+ [m
+[32m+[m[32mdef _expand_midi_loop(clip: MidiClip, loop_start: float | None, loop_end: float | None) -> list[MidiClip]:[m
+[32m+[m[32m    if loop_start is None or loop_end is None or loop_end <= loop_start:[m
+[32m+[m[32m        return [clip][m
+[32m+[m[32m    length = loop_end - loop_start[m
+[32m+[m[32m    phase = clip.play_start[m
+[32m+[m[32m    elapsed = 0.0[m
+[32m+[m[32m    result: list[MidiClip] = [][m
+[32m+[m[32m    while elapsed < clip.duration - 1e-9:[m
+[32m+[m[32m        if phase >= loop_end:[m
+[32m+[m[32m            phase = loop_start + ((phase - loop_start) % length)[m
+[32m+[m[32m        segment = min(clip.duration - elapsed, loop_end - phase)[m
+[32m+[m[32m        if segment <= 1e-9:[m
+[32m+[m[32m            phase = loop_start[m
+[32m+[m[32m            continue[m
+[32m+[m[32m        notes = tuple([m
+[32m+[m[32m            replace(note, duration=min(note.duration, phase + segment - note.time))[m
+[32m+[m[32m            for note in clip.notes if phase <= note.time < phase + segment[m
+[32m+[m[32m        )[m
+[32m+[m[32m        if notes:[m
+[32m+[m[32m            result.append(replace(clip, start=clip.start + elapsed, duration=segment,[m
+[32m+[m[32m                                  play_start=phase, notes=notes))[m
+[32m+[m[32m        elapsed += segment[m
+[32m+[m[32m        phase = loop_start[m
+[32m+[m[32m    return result[m
+[32m+[m
+[32m+[m
+ def _collect_notes(clips_el: ET.Element, offset: float) -> list[MidiClip]:[m
+     out: list[MidiClip] = [][m
+     for clip in clips_el.findall("Clip"):[m
+[36m@@ -69,7 +98,7 @@[m [mdef _collect_notes(clips_el: ET.Element, offset: float) -> list[MidiClip]:[m
+                 for n in notes_el.findall("Note")[m
+             )[m
+             if notes:[m
+[31m-                out.append([m
+[32m+[m[32m                out.extend(_expand_midi_loop([m
+                     MidiClip([m
+                         start=start,[m
+                         duration=duration,[m
+[36m@@ -80,8 +109,10 @@[m [mdef _collect_notes(clips_el: ET.Element, offset: float) -> list[MidiClip]:[m
+                         fade_in=_optional_float(clip, "fadeInTime"),[m
+                         fade_out=_optional_float(clip, "fadeOutTime"),[m
+                         fade_time_unit=clip.get("fadeTimeUnit"),[m
+[31m-                    )[m
+[31m-                )[m
+[32m+[m[32m                    ),[m
+[32m+[m[32m                    _optional_float(clip, "loopStart"),[m
+[32m+[m[32m                    _optional_float(clip, "loopEnd"),[m
+[32m+[m[32m                ))[m
+         nested = clip.find("Clips")[m
+         if nested is not None:[m
+             out.extend(_collect_notes(nested, start))[m
+[1mdiff --git a/daw2logic/parser.py b/daw2logic/parser.py[m
+[1mindex 74cee8e..f988c69 100644[m
+[1m--- a/daw2logic/parser.py[m
+[1m+++ b/daw2logic/parser.py[m
+[36m@@ -59,27 +59,29 @@[m [mdef _parse_plugins(channel: ET.Element, extract_dir: Path) -> tuple[PluginInfo,[m
+     devices = channel.find("Devices")[m
+     if devices is None:[m
+         return ()[m
+[31m-    for tag, kind in _PLUGIN_TAGS.items():[m
+[31m-        for el in devices.findall(tag):[m
+[31m-            state = el.find("State")[m
+[31m-            state_path = state.get("path") if state is not None else None[m
+[31m-            resolved = extract_dir / state_path if state_path else None[m
+[31m-            enabled_el = el.find("Enabled")[m
+[31m-            enabled = None[m
+[31m-            if enabled_el is not None and enabled_el.get("value") is not None:[m
+[31m-                enabled = enabled_el.get("value").lower() in {"true", "1"}[m
+[31m-            plugins.append([m
+[31m-                PluginInfo([m
+[31m-                    kind=kind,[m
+[31m-                    name=el.get("deviceName") or el.get("name"),[m
+[31m-                    device_id=el.get("deviceID"),[m
+[31m-                    vendor=el.get("deviceVendor"),[m
+[31m-                    role=el.get("deviceRole"),[m
+[31m-                    enabled=enabled,[m
+[31m-                    state_path=state_path,[m
+[31m-                    resolved_path=resolved if resolved and resolved.is_file() else None,[m
+[31m-                )[m
+[32m+[m[32m    for el in devices:[m
+[32m+[m[32m        kind = _PLUGIN_TAGS.get(el.tag)[m
+[32m+[m[32m        if kind is None:[m
+[32m+[m[32m            continue[m
+[32m+[m[32m        state = el.find("State")[m
+[32m+[m[32m        state_path = state.get("path") if state is not None else None[m
+[32m+[m[32m        resolved = extract_dir / state_path if state_path else None[m
+[32m+[m[32m        enabled_el = el.find("Enabled")[m
+[32m+[m[32m        enabled = None[m
+[32m+[m[32m        if enabled_el is not None and enabled_el.get("value") is not None:[m
+[32m+[m[32m            enabled = enabled_el.get("value").lower() in {"true", "1"}[m
+[32m+[m[32m        plugins.append([m
+[32m+[m[32m            PluginInfo([m
+[32m+[m[32m                kind=kind,[m
+[32m+[m[32m                name=el.get("deviceName") or el.get("name"),[m
+[32m+[m[32m                device_id=el.get("deviceID"),[m
+[32m+[m[32m                vendor=el.get("deviceVendor"),[m
+[32m+[m[32m                role=el.get("deviceRole"),[m
+[32m+[m[32m                enabled=enabled,[m
+[32m+[m[32m                state_path=state_path,[m
+[32m+[m[32m                resolved_path=resolved if resolved and resolved.is_file() else None,[m
+             )[m
+[32m+[m[32m        )[m
+     return tuple(plugins)[m
+ [m
+ [m
+[36m@@ -226,6 +228,20 @@[m [mdef load(path: Path) -> Project:[m
+     root = ET.parse(extract_dir / "project.xml").getroot()[m
+     metadata = _load_metadata(extract_dir)[m
+ [m
+[32m+[m[32m    for clip_el in root.findall("./Arrangement//Clip"):[m
+[32m+[m[32m        for points in clip_el.findall("./Lanes/Points"):[m
+[32m+[m[32m            target = points.find("Target")[m
+[32m+[m[32m            expression = target.get("expression") if target is not None else None[m
+[32m+[m[32m            point = points.find("RealPoint")[m
+[32m+[m[32m            if expression in {"gain", "transpose"} and point is not None:[m
+[32m+[m[32m                value = _float_attr(point, "value", 0.0)[m
+[32m+[m[32m                default = 1.0 if expression == "gain" else 0.0[m
+[32m+[m[32m                if value != default:[m
+[32m+[m[32m                    warnings.append([m
+[32m+[m[32m                        f"audio '{clip_el.get('name', '?')}': source {expression}={value} "[m
+[32m+[m[32m                        "not written to native Logic region; recorded in source-layout.xml"[m
+[32m+[m[32m                    )[m
+[32m+[m
+     tempo_el = root.find("./Transport/Tempo")[m
+     sig_el = root.find("./Transport/TimeSignature")[m
+     if tempo_el is None or sig_el is None:[m
+[36m@@ -248,7 +264,7 @@[m [mdef load(path: Path) -> Project:[m
+ [m
+     tracks_by_id: dict[str, ET.Element] = {}[m
+     track_order: list[str] = [][m
+[31m-    for track_el in root.findall("./Structure/Track"):[m
+[32m+[m[32m    for track_el in root.findall("./Structure//Track"):[m
+         tid = track_el.get("id")[m
+         if tid:[m
+             tracks_by_id[tid] = track_el[m
+[1mdiff --git a/tests/test_audio_warp.py b/tests/test_audio_warp.py[m
+[1mindex 972e128..60d8f7b 100644[m
+[1m--- a/tests/test_audio_warp.py[m
+[1m+++ b/tests/test_audio_warp.py[m
+[36m@@ -123,10 +123,10 @@[m [mdef test_resolve_audio_clip_preserves_original_without_stretch(tmp_path):[m
+ [m
+     clip = AudioClip([m
+         start=0.0,[m
+[31m-        duration=2.0,[m
+[32m+[m[32m        duration=20.0,[m
+         path="tone.wav",[m
+[31m-        play_start=4.0,[m
+[31m-        warps=(WarpPoint(0.0, 0.0), WarpPoint(8.0, 8.0)),[m
+[32m+[m[32m        play_start=0.0,[m
+[32m+[m[32m        warps=(WarpPoint(0.0, 0.0), WarpPoint(20.0, 10.0)),[m
+         algorithm="none",[m
+     )[m
+     transport = Transport(tempo=120.0, numerator=4, denominator=4)[m
