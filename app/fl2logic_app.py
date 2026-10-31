@@ -50,6 +50,32 @@ def _dispatch_helper(argv):
     return False
 
 
+SETTINGS = SUPPORT / "settings.json"
+
+
+def load_settings() -> dict:
+    import json
+    try:
+        return json.loads(SETTINGS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(d: dict):
+    import json
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps(d, indent=2))
+
+
+def choose_folder(prompt: str, default: str | None) -> Path:
+    if default and Path(default).is_dir():
+        ans = osa(f'button returned of (display dialog {json_str(prompt + chr(10) + chr(10) + "Last time: " + default)} '
+                  'buttons {"Cancel", "Choose another", "Use this"} default button "Use this" with title "FL2Logic")')
+        if ans == "Use this":
+            return Path(default)
+    return Path(osa(f'POSIX path of (choose folder with prompt {json_str(prompt)})'))
+
+
 def osa(script: str) -> str:
     import subprocess
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
@@ -84,10 +110,10 @@ def search_roots() -> list[Path]:
     return roots + [Path.home()]
 
 
-def convert_one(flp: Path, out_dir: Path, log) -> tuple[bool, str]:
+def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log) -> tuple[bool, str]:
     import subprocess, zipfile, shutil, json
-    pkg_dir = SUPPORT / "packages"
     pkg_dir.mkdir(parents=True, exist_ok=True)
+    work_root = pkg_dir / ".FL2Logic-work"  # big temp files live on the same (external) drive
     roots = search_roots()
     cmd = [sys.executable, str(FLPACK), str(flp), "--out", str(pkg_dir)]
     for r in roots:
@@ -107,7 +133,7 @@ def convert_one(flp: Path, out_dir: Path, log) -> tuple[bool, str]:
     if not pkgs:
         return False, "package folder not created"
     pkg = pkgs[-1]
-    env = dict(os.environ, FL2LOGIC_WORK=str(SUPPORT / "runs"))
+    env = dict(os.environ, FL2LOGIC_WORK=str(work_root / "runs"))
     cmd = [sys.executable, str(CODE / "test_fl_project.py"), str(pkg), "--allow-partial", "--allow-audio-approximation"]
     log.write(f"$ {' '.join(cmd)}\n"); log.flush()
     r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=log, text=True, env=env)
@@ -118,22 +144,29 @@ def convert_one(flp: Path, out_dir: Path, log) -> tuple[bool, str]:
         return False, "converter crashed (see log)"
     if "package" not in result:
         return False, result.get("error", result.get("status", "blocked"))
+    # One shareable folder per song: <Song>/<Song>.logicx (audio is inside it) + the report.
     name = flp.stem
-    target = out_dir / f"{name}.logicx"
+    song_dir = out_dir / name
     n = 2
-    while target.exists():
-        target = out_dir / f"{name} ({n}).logicx"; n += 1
+    while song_dir.exists():
+        song_dir = out_dir / f"{name} ({n})"; n += 1
+    song_dir.mkdir(parents=True)
+    tmp = work_root / "unpack"
+    shutil.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(result["package"]) as z:
-        tmp = SUPPORT / "unpack"
-        shutil.rmtree(tmp, ignore_errors=True)
         z.extractall(tmp)
     bundle = next(tmp.glob("*.logicx"))
+    target = song_dir / f"{name}.logicx"
     shutil.move(str(bundle), target)
     rep = tmp / "Conversion Report.txt"
     if rep.exists():
-        shutil.move(str(rep), out_dir / f"{target.stem} - Conversion Report.txt")
+        shutil.move(str(rep), song_dir / f"{name} - Conversion Report.txt")
+    pr = pkg / "PACKAGE-REPORT.txt"
+    if pr.exists():
+        shutil.copy2(pr, song_dir / f"{name} - Samples found.txt")
     shutil.rmtree(tmp, ignore_errors=True)
-    return True, f"{result['status']} -> {target.name}"
+    shutil.rmtree(Path(result["run"]), ignore_errors=True)  # converter scratch copy; the FL package is kept
+    return True, f"{result['status']} -> {song_dir.name}/ (FL package kept in {pkg.parent})"
 
 
 def main():
@@ -144,13 +177,17 @@ def main():
     if not flps:
         notify("No .flp files picked.")
         return
-    out_dir = Path(osa('POSIX path of (choose folder with prompt "Where should the Logic projects go?")'))
+    st = load_settings()
+    pkg_dir = choose_folder("Where should the FL packages (samples gathered per project) be kept? "
+                            "Pick a folder on your external drive to save space.", st.get("packages_dir"))
+    out_dir = choose_folder("Where should the Logic projects go? Each song gets its own folder.", st.get("output_dir"))
+    st.update(packages_dir=str(pkg_dir), output_dir=str(out_dir)); save_settings(st)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     results = []
     with open(LOG, "a") as log:
         for i, flp in enumerate(flps, 1):
             try:
-                ok, msg = convert_one(flp, out_dir, log)
+                ok, msg = convert_one(flp, out_dir, pkg_dir, log)
             except Exception as exc:  # keep the batch going
                 ok, msg = False, f"error: {exc}"
                 log.write(f"ERROR {exc!r}\n")
