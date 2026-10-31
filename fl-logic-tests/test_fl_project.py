@@ -169,14 +169,37 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                           phase='native_instruments', details={'lines': qs_lines}, partial=True)
         progress_mark(92, 'Writing the Conversion Report')
         not_loaded = []
+        plugin_rows = []
+        try:
+            from plugin_matcher import load_inventory, match as match_au
+            au_inventory = load_inventory()
+        except Exception as exc:  # matching is advisory; never block a conversion on it
+            au_inventory = []
+            report.record('AU_INVENTORY_UNAVAILABLE', 'warn', f'Could not read installed Audio Units: {exc}', phase='plugins')
         for plug in profile.get('plugins', []):
             where = (f"channel {plug.get('source_channel')}" if plug.get('location') == 'instrument'
                      else f"mixer {plug.get('source_mixer')} slot {plug.get('source_slot')}")
             not_loaded.append(f"{plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')}) - {plug.get('location')} on {where}")
+            m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory,
+                         instrument=plug.get('location') == 'instrument') if au_inventory else {'status': 'unknown', 'au': None, 'note': 'AU list not available'}
+            icon = {'exact': 'OK ', 'edition': '~  ', 'version': '~  ', 'missing': 'X  '}.get(m['status'], '?  ')
+            use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
+            plugin_rows.append((where, f"{icon} {where:18} FL: {plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')})  ->  {use}", m))
         not_loaded += [l for l in qs_lines if l.startswith('NOT LOADED')]
-        conversion_report = ['CONVERSION REPORT - what did NOT load', '',
-                             *(f"- {line}" for line in not_loaded or ['(nothing)']), '',
-                             'Loaded automatically:', *(f"- {l}" for l in qs_lines if not l.startswith('NOT LOADED'))]
+        counts = {k: sum(1 for *_, m in plugin_rows if m['status'] == k) for k in ('exact', 'edition', 'version', 'missing')}
+        conversion_report = ['CONVERSION REPORT', '',
+                             'PLUGINS - not loaded automatically yet; here is the Audio Unit to load in Logic for each one',
+                             f"  OK = same plugin installed as AU ({counts['exact']})   ~ = same product, other edition/version ({counts['edition'] + counts['version']})   X = not installed as AU on this Mac ({counts['missing']})",
+                             *(row for _, row, _ in plugin_rows), '',
+                             'OTHER ITEMS NOT LOADED',
+                             *(f"- {l}" for l in qs_lines if l.startswith('NOT LOADED')), '',
+                             'LOADED AUTOMATICALLY',
+                             *(f"- {l}" for l in qs_lines if not l.startswith(('NOT LOADED', 'rewired'))),
+                             f"- every track has its own mixer channel ({sum(1 for l in qs_lines if l.startswith('rewired'))} channel assignments fixed)"]
+        report.record('PLUGIN_AU_MATCHES', 'info', 'Matched FL plugins to installed Audio Units (advisory).', phase='plugins',
+                      details={'rows': [{'where': w, 'status': m['status'], 'au': (m['au'] or {}).get('name'),
+                                         'au_codes': [(m['au'] or {}).get(k) for k in ('type', 'subtype', 'manufacturer')]}
+                                        for w, _, m in plugin_rows]})
         (bundle / 'Media').mkdir(exist_ok=True)
         (bundle / 'Media' / 'Conversion Report.txt').write_text('\n'.join(conversion_report) + '\n')
         (work / 'Conversion Report.txt').write_text('\n'.join(conversion_report) + '\n')

@@ -158,6 +158,22 @@ def find_flps(folder: Path) -> list[Path]:
     return sorted(out)
 
 
+def au_inventory_file() -> Path:
+    """Installed Audio Units (scanned once per app launch, ~2 s) for the plugin matcher."""
+    import json
+    f = SUPPORT / "au_inventory.json"
+    if not getattr(au_inventory_file, "_done", False):
+        try:
+            sys.path.insert(0, str(CODE))
+            from plugin_matcher import scan_au_components
+            SUPPORT.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(scan_au_components()))
+        except Exception:
+            pass
+        au_inventory_file._done = True
+    return f
+
+
 def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda stage, detail="", pct=None: None) -> tuple[bool, str]:
     import subprocess, zipfile, shutil, json
     pkg_dir.mkdir(parents=True, exist_ok=True)
@@ -190,7 +206,8 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda st
     if not pkgs:
         return False, "package folder not created"
     pkg = pkgs[-1]
-    env = dict(os.environ, FL2LOGIC_WORK=str(work_root / "runs"), FL2LOGIC_APP="1")
+    env = dict(os.environ, FL2LOGIC_WORK=str(work_root / "runs"), FL2LOGIC_APP="1",
+               FL2LOGIC_AU_INVENTORY=str(au_inventory_file()))
     cmd = [sys.executable, str(CODE / "test_fl_project.py"), str(pkg), "--allow-partial", "--allow-audio-approximation"]
     log.write(f"$ {' '.join(cmd)}\n"); log.flush()
     progress("Converting", "starting the converter", 28)
