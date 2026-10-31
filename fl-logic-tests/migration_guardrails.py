@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 import math
 from pathlib import Path, PurePosixPath
 import shutil
@@ -138,6 +139,10 @@ def resolve_supplied_file(reference: str, root: Path) -> Path | None:
     if len(suffix) == 1:
         return suffix[0]
     candidates = suffix or candidates
+    if len(candidates) > 1 and os.environ.get('FL2LOGIC_APP') == '1':
+        # App mode: same name in Audio/ and Samples/ - prefer the folder matching FL's reference.
+        want = 'audio' if re.search(r'[\\/](Recorded|Rendered|Audio)[\\/]', reference, re.I) else 'samples'
+        return sorted(candidates, key=lambda p: (0 if p.relative_to(root).parts[0].casefold() == want else 1, str(p)))[0]
     if len(candidates) > 1:
         raise GuardrailError('AMBIGUOUS_MEDIA', f'Multiple supplied files match {reference!r}',
                              {'candidates': [str(p.relative_to(root)) for p in candidates]})

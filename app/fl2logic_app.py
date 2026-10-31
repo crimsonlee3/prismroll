@@ -229,7 +229,13 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda st
     except ValueError:
         return False, "converter crashed (see log)"
     if "bundle" not in result and "package" not in result:
-        log.write(f"(failed run kept for diagnosis: {result.get('run')})\n")
+        # Keep only the small diagnosis files of a failed run (audio copies can be GBs on the Mac drive).
+        run = Path(result.get("run", ""))
+        if run.is_dir():
+            for item in run.iterdir():
+                if item.suffix not in (".json", ".log", ".txt"):
+                    shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
+        log.write(f"(failed run logs kept: {run})\n")
         return False, result.get("error", result.get("status", "blocked"))
     progress("Saving", "moving the Logic project to your folder", 96)
     # One shareable folder per song: <Song>/<Song>.logicx (audio is inside it) + the reports.

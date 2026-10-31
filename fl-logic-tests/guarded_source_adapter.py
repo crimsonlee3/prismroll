@@ -227,7 +227,13 @@ def resolve_media_path(source_reference: str, source_root: Path) -> Path:
     matches = sorted(matches, key=lambda p: p.relative_to(root).as_posix().casefold())
     if len(matches) > 1 and not _same_content(matches):
         rendered = ", ".join(_safe_relative(path, root) for path in matches)
-        raise ValueError(f"ambiguous media ({strategy}) for {source_reference!r}: {rendered}")
+        if os.environ.get("FL2LOGIC_APP") != "1":
+            raise ValueError(f"ambiguous media ({strategy}) for {source_reference!r}: {rendered}")
+        # App mode: prefer the copy in the folder type FL used (Audio/ for recordings, Samples/ otherwise).
+        want = "audio" if re.search(r"[\\/](Recorded|Rendered|Audio)[\\/]", source_reference, re.I) else "samples"
+        matches.sort(key=lambda p: 0 if p.relative_to(root).parts[0].casefold() == want else 1)
+    if os.environ.get("FL2LOGIC_APP") == "1" and not matches[0].is_file():
+        raise ValueError(f"missing active media {source_reference!r} under {root}")
     return matches[0]
 
 
@@ -385,6 +391,7 @@ def _midi_track_map(tracks: dict[str, ET.Element], lanes: dict[str, ET.Element])
 
 _DUPLICATE_MIDI_TRACKS: list[str] = []
 _CUT_CLAMPED: list[float] = []
+_CUT_CONFLICTS: list[tuple] = []
 
 
 def _audio_track_id(item: Any) -> str:
@@ -534,7 +541,10 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
             tolerance = _source_tick_seconds(bpm, ppq, media.sample_rate)
             if not math.isclose(cut_end - cut_start, expected_source_span,
                                 abs_tol=tolerance, rel_tol=0.0):
-                raise ValueError("explicit FL audio cut conflicts with declared clip/full-span geometry")
+                if os.environ.get("FL2LOGIC_APP") != "1":
+                    raise ValueError("explicit FL audio cut conflicts with declared clip/full-span geometry")
+                # App mode: FL's own clip cut wins; the stretch ratio is then computed from it.
+                _CUT_CONFLICTS.append((cut_start, cut_end, expected_source_span))
     if not math.isfinite(cut_end) or cut_start < 0 or cut_end <= cut_start:
         raise ValueError("source audio cut is nonfinite or empty")
     tolerance = _source_tick_seconds(bpm, ppq, media.sample_rate)
