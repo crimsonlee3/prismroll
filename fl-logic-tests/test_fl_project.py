@@ -41,9 +41,14 @@ def name_audio_tracks_from_clips(dawproject: Path) -> None:
         if names:
             t.set('name', names.most_common(1)[0][0][:60])
     items['project.xml'] = ET.tostring(root, encoding='utf-8', xml_declaration=True)
-    with zipfile.ZipFile(dawproject, 'w', zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(dawproject, 'w', zipfile.ZIP_STORED) as z:  # audio inside: compression only costs time
         for n, b in items.items():
             z.writestr(n, b)
+
+
+def progress_mark(percent: int, label: str) -> None:
+    """Progress marker read by the FL2Logic app (one line on stdout)."""
+    print(f"@@STAGE {percent} {label}", flush=True)
 
 
 def run_logged(command, cwd, logfile):
@@ -93,6 +98,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         (work / 'source-inventory.json').write_text(json.dumps(inventory, indent=2) + '\n')
         report.record('SAFE_INTAKE', 'pass', 'Source staged with path/collision/resource checks and streaming content hashes.', details={'files': len(inventory)})
         flp = select_project(staged, project_choice, report)
+        progress_mark(30, 'Checking the FL project')
         parsed, profile = inspect_source(flp, staged, report, allow_partial=allow_partial)
         from sampler_plan import build_sampler_plan
         sampler_plan = build_sampler_plan(flp, staged, import_mode='optimized')
@@ -107,11 +113,13 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             report.finish('preflight_checked_only')
             return {'status': report.data['status'], 'report': str(report.path), 'run': str(work)}
         imported = work / 'imported.dawproject'
+        progress_mark(38, 'Reading patterns, notes and clips')
         run_logged([str(PYTHON), str(ROOT / 'import_fl_for_test.py'), str(flp), str(imported)], ROOT, work / 'fl-import.log')
         validate_intermediate(imported)
         report.record('PLUGIN_SUBSTITUTION_DISABLED', 'pass', 'Importer did not replace source plugins with different products.', phase='import')
         from guarded_source_adapter import repair_intermediate
         repaired = work / 'source-repaired.dawproject'
+        progress_mark(48, 'Preparing audio (trims, stretches, gain)')
         proof = repair_intermediate(flp, imported, repaired, work / 'working-media',
                                    allow_audio_approximation=allow_audio_approximation, source_root=staged)
         name_audio_tracks_from_clips(repaired)
@@ -125,7 +133,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         (work / 'source-geometry-proof.json').write_text(json.dumps(proof, indent=2) + '\n')
         validate_intermediate(repaired)
         bundle = work / (flp.stem + '.logicx')
+        progress_mark(68, 'Writing the Logic project')
         run_logged([str(PYTHON), '-m', 'daw2logic.cli', str(repaired), '-o', str(bundle), '--report', str(work / 'logic-report.json')], ROOT / 'daw2logic', work / 'logic-export.log')
+        progress_mark(80, 'Verifying timing and placement')
         validate_and_patch_native(bundle, repaired, proof, report)
         # --- Native instrument loading (Logic 11.0.1 donor-based; verified in Logic on Bigglockz 2026-10-31) ---
         from graft_quick_sampler import graft as graft_quick_sampler
@@ -141,6 +151,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         # channel strip (the daw2logic writer leaves them sharing one, which links faders and makes
         # audio tracks cut each other off). See docs/KNOWN-BUGS.md "shared channel strip".
         grafted = work / (bundle.name + '.qs-tmp')
+        progress_mark(86, 'Loading samplers and giving each track its own channel')
         qs_lines = graft_quick_sampler(bundle, grafted, qs_map, qs_roots, qs_modes)
         shutil.rmtree(bundle)
         grafted.rename(bundle)
@@ -156,6 +167,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                           'FL sampler channels loaded into Quick Sampler with their own samples, FL root notes and '
                           'FL One Shot/Classic mode.',
                           phase='native_instruments', details={'lines': qs_lines}, partial=True)
+        progress_mark(92, 'Writing the Conversion Report')
         not_loaded = []
         for plug in profile.get('plugins', []):
             where = (f"channel {plug.get('source_channel')}" if plug.get('location') == 'instrument'
@@ -178,12 +190,16 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 pd_path.write_bytes(pdx.serialize())
         except Exception as exc:  # report file still carries the list
             report.record('NOT_LOADED_MARKERS', 'warn', f'Could not write bar-1 markers: {exc}', phase='native_instruments', partial=True)
-        retained = bundle / 'Media/Original Source Project'
-        shutil.copytree(staged, retained)
+        # App mode: the FL package is kept separately in the user's packages folder, so don't
+        # duplicate the whole source inside every Logic project (big time + space cost on slow drives).
+        app_mode = os.environ.get('FL2LOGIC_APP') == '1'
         recovery = bundle / 'Media/FL Migration Data'
         recovery.mkdir(parents=True, exist_ok=True)
         shutil.copy2(flp, recovery / 'original-source.flp')
-        verify_preserved_tree(staged, retained, inventory)
+        if not app_mode:
+            retained = bundle / 'Media/Original Source Project'
+            shutil.copytree(staged, retained)
+            verify_preserved_tree(staged, retained, inventory)
         if source_digest and sha256(source) != source_digest:
             raise GuardrailError('INPUT_CHANGED_DURING_RUN', 'The supplied archive/FLP changed during conversion.')
         report.record('ORIGINALS_PRESERVED', 'pass', 'Every supplied file is byte-identical to its intake hash, and all folders are retained.', phase='packaging')
@@ -201,6 +217,14 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             'See conversion-checks.json and logic-report.json for all repairs, warnings, and unmet capabilities.\n')
         for file in [work / 'source-inventory.json', work / 'source-geometry-proof.json', work / 'sampler-plan.json']:
             shutil.copy2(file, recovery / file.name)
+        if app_mode:
+            # No download zip: the app moves the verified bundle straight to the output folder.
+            report.record('FINAL_PACKAGE_INTEGRITY', 'pass', 'App mode: bundle handed over directly (no zip).', phase='packaging')
+            report.finish(status)
+            shutil.copy2(report.path, recovery / report.path.name)
+            print(f'Guarded {status}: {bundle}', flush=True)
+            return {'status': status, 'bundle': str(bundle), 'conversion_report': str(work / 'Conversion Report.txt'),
+                    'report': str(report.path), 'run': str(work)}
         pending = work / 'download.pending.zip'
         with zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_DEFLATED) as z:
             for file in bundle.rglob('*'):

@@ -753,7 +753,7 @@ def _write_dawproject_atomic(output_path: Path, root: ET.Element, payload: dict[
     os.close(fd)
     temporary = Path(temporary_name)
     try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
             archive.writestr("project.xml", ET.tostring(root, encoding="utf-8", xml_declaration=True))
             for name, data in sorted(payload.items()):
                 normalized = name.replace("\\", "/")

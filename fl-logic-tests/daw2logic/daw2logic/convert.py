@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import plistlib
+import os
 import shutil
 from collections import Counter
 from dataclasses import dataclass, field
@@ -249,10 +250,11 @@ def convert(project: Project, out: Path, *, force: bool = False) -> ConversionRe
 
     bundle = out
     if bundle.is_dir():
-        original_dir = bundle / "Media" / "Original Source Audio"
-        original_dir.mkdir(parents=True, exist_ok=True)
-        for original in originals.values():
-            shutil.copy2(original, original_dir / original.name)
+        if os.environ.get("FL2LOGIC_APP") != "1":  # app keeps the FL package separately
+            original_dir = bundle / "Media" / "Original Source Audio"
+            original_dir.mkdir(parents=True, exist_ok=True)
+            for original in originals.values():
+                shutil.copy2(original, original_dir / original.name)
         layout_dir = bundle / "Media" / "FL Migration Data"
         layout_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(project.extract_dir / "project.xml", layout_dir / "source-layout.xml")

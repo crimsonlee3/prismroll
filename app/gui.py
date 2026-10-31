@@ -70,8 +70,12 @@ def run(app):
 
     # --- progress
     pf = ttk.Frame(root, padding=(8, 0, 8, 8)); pf.pack(fill="x")
-    overall = ttk.Progressbar(pf, mode="determinate"); overall.pack(fill="x")
-    busy = ttk.Progressbar(pf, mode="indeterminate"); busy.pack(fill="x", pady=(4, 0))
+    pct_var = tk.StringVar(value="")
+    ttk.Label(pf, text="This project:").pack(anchor="w")
+    proj_bar = ttk.Progressbar(pf, mode="determinate", maximum=100); proj_bar.pack(fill="x")
+    ttk.Label(pf, text="Whole batch:").pack(anchor="w", pady=(4, 0))
+    overall = ttk.Progressbar(pf, mode="determinate", maximum=100); overall.pack(fill="x")
+    ttk.Label(pf, textvariable=pct_var).pack(anchor="e")
     ttk.Label(pf, textvariable=step_var).pack(anchor="w", pady=(4, 0))
 
     bf = ttk.Frame(root, padding=8); bf.pack(fill="x")
@@ -94,9 +98,10 @@ def run(app):
             for n, (iid, flp) in enumerate(todo, 1):
                 q.put(("row", iid, "Running", "starting…", "run"))
                 q.put(("project", n, len(todo), flp.stem))
-                def progress(stage, detail="", iid=iid):
-                    q.put(("row", iid, "Running", f"{stage}: {detail}", "run"))
-                    q.put(("step", stage, detail))
+                def progress(stage, detail="", pct=None, iid=iid, n=n, total=len(todo)):
+                    shown = f"{pct}% · " if pct is not None else ""
+                    q.put(("row", iid, "Running", f"{shown}{stage}: {detail}", "run"))
+                    q.put(("step", stage, detail, pct, n, total))
                 try:
                     ok, msg = app.convert_one(flp, out_dir, pkg_dir, log, progress)
                 except Exception as exc:  # keep the batch going
@@ -122,7 +127,7 @@ def run(app):
             step_var.set("Choose both folders first (packages + Logic projects)."); return
         st.update(packages_dir=pkg_var.get(), output_dir=out_var.get()); app.save_settings(st)
         state.update(running=True, started=time.time())
-        overall.configure(maximum=len(todo), value=0); busy.start(12)
+        overall.configure(value=0); proj_bar.configure(value=0); pct_var.set("Starting…")
         start_btn.state(["disabled"])
         threading.Thread(target=worker, args=(todo, Path(out_var.get()), Path(pkg_var.get())), daemon=True).start()
     start_btn.configure(command=start)
@@ -139,10 +144,17 @@ def run(app):
                     state["current"] = f"Project {m[1]} of {m[2]}: {m[3]}"
                 elif m[0] == "step":
                     state["step"] = f"{m[1]} — {m[2]}"
+                    if m[3] is not None:
+                        proj_bar.configure(value=m[3])
+                        batch = ((m[4] - 1) + m[3] / 100) / m[5] * 100
+                        overall.configure(value=batch)
+                        pct_var.set(f"This project {m[3]}%  ·  Batch {batch:.0f}%")
                 elif m[0] == "done_one":
-                    overall.configure(value=m[1])
+                    proj_bar.configure(value=100)
+                    overall.configure(value=m[1] / m[2] * 100)
+                    pct_var.set(f"Batch {m[1] / m[2] * 100:.0f}%  ({m[1]} of {m[2]} done)")
                 elif m[0] == "finished":
-                    busy.stop(); state["running"] = False; start_btn.state(["!disabled"])
+                    state["running"] = False; start_btn.state(["!disabled"])
                     step_var.set(f"Finished: {m[1]} of {m[2]} converted. Summary saved in the Logic projects folder.")
         except queue.Empty:
             pass

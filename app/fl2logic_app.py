@@ -158,10 +158,11 @@ def find_flps(folder: Path) -> list[Path]:
     return sorted(out)
 
 
-def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda stage, detail="": None) -> tuple[bool, str]:
+def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda stage, detail="", pct=None: None) -> tuple[bool, str]:
     import subprocess, zipfile, shutil, json
     pkg_dir.mkdir(parents=True, exist_ok=True)
-    work_root = pkg_dir / ".FL2Logic-work"  # big temp files live on the same (external) drive
+    # Scratch work on the Mac's internal SSD (much faster than NTFS-for-Mac drives); deleted after each song.
+    work_root = Path.home() / "Library" / "Caches" / "FL2Logic"
     roots = search_roots()
     cmd = [sys.executable, str(FLPACK), str(flp), "--out", str(pkg_dir)]
     for r in roots:
@@ -174,14 +175,14 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda st
     for d in priority_dirs(flp, roots):
         cmd += ["--priority", str(d)]
     log.write(f"\n== {flp}\n$ {' '.join(cmd)}\n"); log.flush()
-    progress("Gathering samples", "reading the project and finding its samples on your drives")
+    progress("Gathering samples", "reading the project and finding its samples on your drives", 2)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for line in proc.stdout:
         log.write(line); log.flush()
         if "found," in line:
-            progress("Gathering samples", line.strip().split(" -> ")[0])
+            progress("Gathering samples", line.strip().split(" -> ")[0], 25)
         elif "building drive index" in line:
-            progress("Gathering samples", "searching your drives for missing samples (can take a few minutes)")
+            progress("Gathering samples", "searching your drives for missing samples (can take a few minutes)", 10)
     if proc.wait() != 0:
         return False, "packaging failed (see log)"
     pkgs = sorted(pkg_dir.glob(flp.stem + "*"), key=lambda p: p.stat().st_mtime)
@@ -189,42 +190,44 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda st
     if not pkgs:
         return False, "package folder not created"
     pkg = pkgs[-1]
-    env = dict(os.environ, FL2LOGIC_WORK=str(work_root / "runs"))
+    env = dict(os.environ, FL2LOGIC_WORK=str(work_root / "runs"), FL2LOGIC_APP="1")
     cmd = [sys.executable, str(CODE / "test_fl_project.py"), str(pkg), "--allow-partial", "--allow-audio-approximation"]
     log.write(f"$ {' '.join(cmd)}\n"); log.flush()
-    progress("Converting", "building the Logic project (audio, MIDI, samplers, mixer)")
+    progress("Converting", "starting the converter", 28)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log, text=True, env=env)
-    out_text = proc.stdout.read()
+    out_lines = []
+    for line in proc.stdout:
+        if line.startswith("@@STAGE "):
+            _, pct, label = line.rstrip("\n").split(" ", 2)
+            progress("Converting", label, int(pct))
+            continue
+        out_lines.append(line)
     proc.wait()
+    out_text = "".join(out_lines)
     log.write(out_text); log.flush()
     try:
         result = json.loads(out_text[out_text.index("{"):])
     except ValueError:
         return False, "converter crashed (see log)"
-    if "package" not in result:
+    if "bundle" not in result and "package" not in result:
+        log.write(f"(failed run kept for diagnosis: {result.get('run')})\n")
         return False, result.get("error", result.get("status", "blocked"))
-    progress("Saving", "writing the Logic project and reports")
-    # One shareable folder per song: <Song>/<Song>.logicx (audio is inside it) + the report.
+    progress("Saving", "moving the Logic project to your folder", 96)
+    # One shareable folder per song: <Song>/<Song>.logicx (audio is inside it) + the reports.
     name = flp.stem
     song_dir = out_dir / name
     n = 2
     while song_dir.exists():
         song_dir = out_dir / f"{name} ({n})"; n += 1
     song_dir.mkdir(parents=True)
-    tmp = work_root / "unpack"
-    shutil.rmtree(tmp, ignore_errors=True)
-    with zipfile.ZipFile(result["package"]) as z:
-        z.extractall(tmp)
-    bundle = next(tmp.glob("*.logicx"))
     target = song_dir / f"{name}.logicx"
-    shutil.move(str(bundle), target)
-    rep = tmp / "Conversion Report.txt"
-    if rep.exists():
-        shutil.move(str(rep), song_dir / f"{name} - Conversion Report.txt")
+    shutil.move(result["bundle"], target)
+    rep = Path(result.get("conversion_report", ""))
+    if rep.is_file():
+        shutil.copy2(rep, song_dir / f"{name} - Conversion Report.txt")
     pr = pkg / "PACKAGE-REPORT.txt"
     if pr.exists():
         shutil.copy2(pr, song_dir / f"{name} - Samples found.txt")
-    shutil.rmtree(tmp, ignore_errors=True)
     shutil.rmtree(Path(result["run"]), ignore_errors=True)  # converter scratch copy; the FL package is kept
     return True, f"{result['status']} -> {song_dir.name}/ (FL package kept in {pkg.parent})"
 
