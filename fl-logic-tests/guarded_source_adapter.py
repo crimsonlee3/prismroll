@@ -384,6 +384,7 @@ def _midi_track_map(tracks: dict[str, ET.Element], lanes: dict[str, ET.Element])
 
 
 _DUPLICATE_MIDI_TRACKS: list[str] = []
+_CUT_CLAMPED: list[float] = []
 
 
 def _audio_track_id(item: Any) -> str:
@@ -537,8 +538,12 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
     if not math.isfinite(cut_end) or cut_start < 0 or cut_end <= cut_start:
         raise ValueError("source audio cut is nonfinite or empty")
     tolerance = _source_tick_seconds(bpm, ppq, media.sample_rate)
-    if cut_start > media.duration_seconds + tolerance or cut_end > media.duration_seconds + tolerance:
-        raise ValueError("source audio cut is outside source file duration")
+    if cut_start >= media.duration_seconds:
+        raise ValueError("source audio cut starts after the end of the source file")
+    if cut_end > media.duration_seconds + tolerance:
+        # FL clip runs past the end of its sample (FL plays silence there): use the audio that exists.
+        _CUT_CLAMPED.append(float(cut_end - media.duration_seconds))
+        cut_end = media.duration_seconds
     # Tiny decoded-float rounding can reach one/two source frames; never clamp a
     # meaningful cut silently.
     cut_start = max(0.0, cut_start)
