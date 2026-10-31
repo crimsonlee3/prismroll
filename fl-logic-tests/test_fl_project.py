@@ -176,9 +176,51 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         except Exception as exc:  # matching is advisory; never block a conversion on it
             au_inventory = []
             report.record('AU_INVENTORY_UNAVAILABLE', 'warn', f'Could not read installed Audio Units: {exc}', phase='plugins')
+        # --- Automatic AU loading (default settings). Instruments go on their FL channel's track; a mixer
+        # insert's effects go on the track of the single FL channel routed to that insert.
+        routing = {int(k): v for k, v in (profile.get('channel_routing') or {}).items()}
+        plan, loaded_keys = {}, set()
+        if au_inventory:
+            def _ok(m):
+                return m['status'] in ('exact', 'edition', 'version') and m.get('au')
+            for plug in profile.get('plugins', []):
+                if plug.get('location') != 'instrument':
+                    continue
+                m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=True)
+                name = (plug.get('channel_name') or '').strip()
+                if _ok(m) and name:
+                    plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['instrument'] = m['au']
+                    plan[name]['keys'].append(('i', plug.get('source_channel')))
+            for plug in sorted((p for p in profile.get('plugins', []) if p.get('location') == 'effect'),
+                               key=lambda p: (p.get('source_mixer'), p.get('source_slot'))):
+                feeders = [c for c, r in routing.items() if r['mixer'] == plug.get('source_mixer') and plug.get('source_mixer')]
+                if len(feeders) != 1 or not (routing[feeders[0]].get('name') or '').strip():
+                    continue
+                m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=False)
+                if _ok(m):
+                    name = routing[feeders[0]]['name'].strip()
+                    plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['effects'].append(m['au'])
+                    plan[name]['keys'].append(('e', plug.get('source_mixer'), plug.get('source_slot')))
+        if plan:
+            from au_loader import insert_plugins
+            loaded_dir = work / (bundle.name + '.au-tmp')
+            au_lines = insert_plugins(bundle, loaded_dir, {k: {'instrument': v['instrument'], 'effects': v['effects']} for k, v in plan.items()})
+            shutil.rmtree(bundle); loaded_dir.rename(bundle)
+            failed_tracks = {l.split("'")[1] for l in au_lines if l.startswith('NOT LOADED')}
+            for name, v in plan.items():
+                if name not in failed_tracks:
+                    loaded_keys.update(v['keys'])
+            qs_lines += [l for l in au_lines if not l.startswith('NOT LOADED')]
+            report.record('AU_PLUGINS_LOADED', 'repaired', 'Matched Audio Units inserted at default settings.',
+                          phase='plugins', details={'lines': au_lines}, partial=True)
         for plug in profile.get('plugins', []):
             where = (f"channel {plug.get('source_channel')}" if plug.get('location') == 'instrument'
                      else f"mixer {plug.get('source_mixer')} slot {plug.get('source_slot')}")
+            key = ('i', plug.get('source_channel')) if plug.get('location') == 'instrument' else ('e', plug.get('source_mixer'), plug.get('source_slot'))
+            if key in loaded_keys:
+                m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=plug.get('location') == 'instrument')
+                plugin_rows.append((where, f"LOADED {where:18} FL: {plug.get('product')}  ->  {m['au']['name']} (default settings - re-apply your sound/preset)", {**m, 'status': 'loaded'}))
+                continue
             not_loaded.append(f"{plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')}) - {plug.get('location')} on {where}")
             m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory,
                          instrument=plug.get('location') == 'instrument') if au_inventory else {'status': 'unknown', 'au': None, 'note': 'AU list not available'}
@@ -186,10 +228,10 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
             plugin_rows.append((where, f"{icon} {where:18} FL: {plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')})  ->  {use}", m))
         not_loaded += [l for l in qs_lines if l.startswith('NOT LOADED')]
-        counts = {k: sum(1 for *_, m in plugin_rows if m['status'] == k) for k in ('exact', 'edition', 'version', 'missing')}
+        counts = {k: sum(1 for *_, m in plugin_rows if m['status'] == k) for k in ('loaded', 'exact', 'edition', 'version', 'missing')}
         conversion_report = ['CONVERSION REPORT', '',
-                             'PLUGINS - not loaded automatically yet; here is the Audio Unit to load in Logic for each one',
-                             f"  OK = same plugin installed as AU ({counts['exact']})   ~ = same product, other edition/version ({counts['edition'] + counts['version']})   X = not installed as AU on this Mac ({counts['missing']})",
+                             'PLUGINS',
+                             f"  LOADED = inserted automatically at default settings ({counts['loaded']})   OK = installed, load it yourself ({counts['exact']})   ~ = other edition/version installed ({counts['edition'] + counts['version']})   X = not installed as AU ({counts['missing']})",
                              *(row for _, row, _ in plugin_rows), '',
                              'OTHER ITEMS NOT LOADED',
                              *(f"- {l}" for l in qs_lines if l.startswith('NOT LOADED')), '',

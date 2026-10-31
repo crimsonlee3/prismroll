@@ -35,3 +35,18 @@ The importer may name an audio lane `track__N_audio_K` (K ≠ 0). The converter 
 ## Not fixed yet
 - FL clip fade-in/out (vocal comp fades) are not carried to Logic region fades.
 - Plugins: VST/VST3 → same-vendor AU loading not implemented; listed in the Conversion Report instead.
+
+## 5. Root cause of #1 for audio tracks, and garbled long track names (fixed 2026-10-31)
+`daw2logic/mixer_logic.py` wrote fader data at fixed ivnE offsets measured on 7-character names.
+The byte it called "volume active" (0xCC, set to 4) is really the **track's channel-strip ordinal**
+(Logic saves: "Audio 1" -> 1, "Inst 1" -> 9), and the fields after the name move with name length.
+Effects: audio tracks pointed at one strip; long names got their 9th character replaced; faders of
+long-named tracks were written to the wrong place. Fix: name-relative offsets, never write the ordinal.
+The writer's track activation (`activate_audio_track`) also used fixed offsets on a possibly renamed
+clone; it now clones from a 7-char-normalized copy. The #1 guard stays on as a safety net.
+
+## 6. Automatic AU loading (Logic 11.0.1 captures "PR-Test AU inserts" / "PR-Test inst fx")
+`au_loader.py`: UCuA plug-in records after the strip; slot = 2 + chain position (instrument = position 0);
++117/+154/+155 = channel count (1 mono, 2 stereo; converted tracks are stereo); payload prefix byte 0 =
+channel count for effects; instrument records need +184 = 8 (zeroing it made Logic report "not available").
+Verified in Logic: Kontakt 8, ZENOLOGY, ValhallaRoom, CLA-76 (s), Pro-Q 3 all load at default settings.

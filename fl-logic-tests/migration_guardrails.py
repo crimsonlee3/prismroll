@@ -213,7 +213,8 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
     plugins = []
     for cid, channel in parsed.channels.items():
         if (channel.plugin.name or '').casefold() == 'fruity wrapper':
-            plugins.append(dict(wrapper_identity(channel.plugin.params), location='instrument', source_channel=cid))
+            plugins.append(dict(wrapper_identity(channel.plugin.params), location='instrument', source_channel=cid,
+                                channel_name=channel.name, source_mixer=int(getattr(channel, 'fxchannel', 0) or 0)))
     for mid, mixer in parsed.mixer.items():
         for slot_id, slot in enumerate(mixer.slots):
             if slot and (slot.plugin.name or '').casefold() == 'fruity wrapper':
@@ -250,7 +251,8 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
     profile = {'version': parsed.version, 'tempo_bpm': parsed.tempo, 'ppq': parsed.ppq,
                'normal_midi_triggers': normal, 'slide_controls': slides, 'outside_source_cuts': cropped,
                'stored_note_records': raw_notes, 'source_audio_placements': audio_count,
-               'plugins': plugins, 'missing_references': missing, 'missing_active_references': missing_active}
+               'plugins': plugins,
+               'channel_routing': {int(c): {'name': ch.name, 'mixer': int(getattr(ch, 'fxchannel', 0) or 0), 'type': int(ch.type)} for c, ch in parsed.channels.items()}, 'missing_references': missing, 'missing_active_references': missing_active}
     report.data['source_profile'] = profile
     report.save()
     if missing_active:

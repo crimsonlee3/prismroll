@@ -250,13 +250,27 @@ def _kart_arrange_for_channel(pd: ProjectData, channel: int):
     return None
 
 
+IVNE_NAME_LEN_OFF = 0xC2
+IVNE_NAME_OFF = 0xC4
+_REF_FIELD = IVNE_NAME_OFF + 8  # 0xCC: fields after a 7-char (+pad) name such as "Audio 1"
+
+
+def _name_shift(raw: bytes) -> int:
+    """The ivnE fields after the variable-length name move with it; offsets above were measured
+    on 7-char names. Writing them unshifted garbles long track names and misplaces the fader."""
+    n = struct.unpack_from("<H", raw, IVNE_NAME_LEN_OFF)[0]
+    return IVNE_NAME_OFF + n + (n & 1) - _REF_FIELD
+
+
 def patch_ivne_volume(raw: bytes, *, volume_linear: float, is_audio: bool) -> bytes | None:
-    if len(raw) <= IVNE_VOLUME_OFF + 3:
+    shift = _name_shift(raw)
+    if len(raw) <= IVNE_VOLUME_OFF + shift + 3:
         return None
     b = bytearray(raw)
-    struct.pack_into("<f", b, IVNE_VOLUME_OFF, linear_to_ivne_volume_float(volume_linear))
-    if is_audio and len(raw) > IVNE_VOLUME_ACTIVE_OFF:
-        b[IVNE_VOLUME_ACTIVE_OFF] = IVNE_VOLUME_ACTIVE_VAL
+    struct.pack_into("<f", b, IVNE_VOLUME_OFF + shift, linear_to_ivne_volume_float(volume_linear))
+    # NOTE: the byte at IVNE_VOLUME_ACTIVE_OFF (+name shift) is the track's channel-strip ordinal
+    # (Logic 11 saves: "Audio 1" -> 1, "Inst 1" -> 9). Writing 0x04 there pointed every audio track
+    # at one strip (linked faders / audio cutting out). Never write it here.
     return bytes(b)
 
 

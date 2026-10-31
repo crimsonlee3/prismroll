@@ -2805,13 +2805,21 @@ def activate_audio_track(pd, *, ids=None, reindex=False, drummer=True, stereo=Fa
     if srec is None:
         raise RuntimeError(f"no source ivnE at idx 0x{cur_max:06x}")
     src = bytearray(srec.raw)
-    new = bytearray(src)
+    # The fixed offsets below (0xca/0xcc/0xcf ordinals, UUID @0x1eb) assume the source carries the
+    # 7-char default name "Audio N". If the source was already renamed (e.g. a long FL clip name),
+    # those offsets land inside the name and the UUID write misses -> garbled names and the new
+    # track silently sharing the previous track's channel strip. Clone from a copy normalized to a
+    # 7-char name; read the source's name-relative ordinals at their real positions.
+    src_len = struct.unpack_from("<H", src, IVNE_NAME_LEN)[0]
+    src_field = IVNE_NAME + src_len + (src_len & 1)
+    src_cc, src_cf = src[src_field], src[src_field + 3]
+    new = bytearray(_set_ivne_name(bytes(src), "Audio 0")) if src_len != 7 else bytearray(src)
     struct.pack_into("<I", new, IVNE_IDX, new_idx)
     struct.pack_into("<I", new, IVNE_IDX2, slot)
     new[IVNE_LINK76] = (src[IVNE_LINK76] + 0x42) & 0xff
-    new[IVNE_ORD_CA] = (src[IVNE_ORD_CA] + 1) & 0xff      # NOTE single-byte name
-    new[IVNE_ORD_CC] = (src[IVNE_ORD_CC] + 1) & 0xff      # counter -> "Audio :" past 9
-    new[IVNE_ORD_CF] = (src[IVNE_ORD_CF] + 1) & 0xff
+    new[IVNE_ORD_CA] = (new[IVNE_ORD_CA] + 1) & 0xff      # NOTE single-byte name
+    new[IVNE_ORD_CC] = (src_cc + 1) & 0xff                # counter -> "Audio :" past 9
+    new[IVNE_ORD_CF] = (src_cf + 1) & 0xff
     new[IVNE_UUID:IVNE_UUID + 16] = chan_uuid
     new[IVNE_ISLAST] = 0x01
     src[IVNE_ISLAST] = 0x00
