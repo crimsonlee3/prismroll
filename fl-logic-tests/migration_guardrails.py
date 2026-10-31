@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import math
 from pathlib import Path, PurePosixPath
 import shutil
@@ -16,7 +17,8 @@ import unicodedata
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-VALIDATED_MAJORS = frozenset({24, 25})
+VALIDATED_MAJORS = frozenset(range(10, 26))  # 24-25 validated first; 11-23 enabled 2026-10-31 (tested per version, see KNOWN-BUGS)
+FULLY_VALIDATED_MAJORS = frozenset({24, 25})
 NATIVE_PLUGIN_LOADING_IMPLEMENTED = False
 NATIVE_SAMPLER_MAPPING_IMPLEMENTED = False
 
@@ -166,6 +168,9 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
         raise GuardrailError('INVALID_TRANSPORT', 'Source tempo or PPQ is invalid.')
     if len(parsed.arrangements) != 1:
         raise GuardrailError('MULTIPLE_ARRANGEMENTS', 'Arrangement selection requires explicit support; no automatic guess is made.')
+    if major not in FULLY_VALIDATED_MAJORS:
+        report.record('OLDER_FL_VERSION', 'warn', f'FL {parsed.version}: older FL version, converted with less testing than FL 24/25.',
+                      phase='intake', details={'version': parsed.version}, partial=True)
     report.record('SOURCE_FRAMING', 'pass', 'Version-specific header and Playlist framing passed.',
                   details={'version': parsed.version, 'channels': declared_channels, 'ppq': parsed.ppq,
                            'playlist_record_bytes': 80 if major >= 25 else 60})
@@ -205,7 +210,7 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
             cid = item.itemindex
             if cid not in parsed.channels:
                 raise GuardrailError('MISSING_CLIP_CHANNEL', 'A Playlist item references an absent channel.')
-            if parsed.channels[cid].type == 4:
+            if parsed.channels[cid].type == 4 and getattr(parsed.channels[cid], 'samplefilename', None):
                 active_channels.add(cid)
                 audio_count += 1
     if max_end / parsed.ppq * 60 / parsed.tempo > policy['max_song_hours'] * 3600:
@@ -232,7 +237,13 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
                 missing_active.append(entry)
             else:
                 report.record('MISSING_UNUSED_MEDIA', 'warn', 'An unused source-media reference is not supplied.', details=entry)
-    report.record('MEDIA_DEPENDENCIES', 'block' if missing_active else 'pass',
+    allow_missing = os.environ.get('FL2LOGIC_APP') == '1'
+    if missing_active and allow_missing:
+        # App mode: convert anyway; the missing samples/clips are left out and listed in the report.
+        missing_audio = {e['channel'] for e in missing_active if parsed.channels[e['channel']].type == 4}
+        audio_count -= sum(1 for it in parsed.arrangements[0].items
+                           if it.itemindex <= it.patternbase and it.itemindex in missing_audio)
+    report.record('MEDIA_DEPENDENCIES', ('warn' if allow_missing else 'block') if missing_active else 'pass',
                   'Active media are missing.' if missing_active else 'All active FL audio/sample references resolve uniquely inside the supplied bundle.',
                   details={'missing_references': missing, 'missing_active_references': missing_active})
     report.record('MIDI_SOURCE_ACCOUNTING', 'pass', 'Normal note triggers, slide controls, and source-cut exclusions are counted separately.',
@@ -255,7 +266,7 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
                'channel_routing': {int(c): {'name': ch.name, 'mixer': int(getattr(ch, 'fxchannel', 0) or 0), 'type': int(ch.type)} for c, ch in parsed.channels.items()}, 'missing_references': missing, 'missing_active_references': missing_active}
     report.data['source_profile'] = profile
     report.save()
-    if missing_active:
+    if missing_active and not allow_missing:
         raise GuardrailError('MISSING_ACTIVE_MEDIA', 'Active source media are absent; export is blocked even in partial mode.', {'references': missing_active})
     if capability_blocks and not allow_partial:
         raise GuardrailError('REQUIRED_CAPABILITY_UNAVAILABLE', 'Mandatory plugin/sampler loading is not implemented. Only explicitly labeled partial tests may export.')
@@ -339,7 +350,12 @@ def validate_and_patch_native(bundle: Path, intermediate: Path, proof: dict, rep
             event = (body[offset + ProjectData.PLACEMENT_TRACK_OFF], _u32(body, offset + ProjectData.PLACEMENT_POS_OFF) - ProjectData.AUDIO_REGION_ORIGIN)
             (midi if kind == 0x20 else audio).append(event)
         if Counter(midi) != Counter(expected_midi_pos) or Counter(audio) != Counter(expected_audio_pos):
-            raise GuardrailError('NATIVE_PLACEMENT_MISMATCH', 'Native audio/MIDI track or start positions differ from source layout.')
+            raise GuardrailError('NATIVE_PLACEMENT_MISMATCH', 'Native audio/MIDI track or start positions differ from source layout.',
+                                 {'midi_missing': list((Counter(expected_midi_pos) - Counter(midi)).elements())[:20],
+                                  'midi_extra': list((Counter(midi) - Counter(expected_midi_pos)).elements())[:20],
+                                  'audio_missing': list((Counter(expected_audio_pos) - Counter(audio)).elements())[:20],
+                                  'audio_extra': list((Counter(audio) - Counter(expected_audio_pos)).elements())[:20],
+                                  'midi_counts': [len(midi), len(expected_midi_pos)], 'audio_counts': [len(audio), len(expected_audio_pos)]})
         actual_frames = Counter()
         for file in (bundle / 'Media/Audio Files').glob('*.wav'):
             with wave.open(str(file), 'rb') as wav:

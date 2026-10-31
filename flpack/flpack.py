@@ -50,6 +50,29 @@ def user_data_dirs(roots: list[Path]) -> list[Path]:
     return cands
 
 
+_FACTORY_CACHE: dict = {}
+
+
+def factory_dirs(roots: list[Path]) -> list[Path]:
+    """FL install folders (the ones holding Data/Patches = %FLStudioFactoryData%) on the drives, e.g.
+    'Program Files/Image-Line/FL Studio 20' or a copied backup like 'fl studio 12 back up/FL Studio 12'.
+    Searched up to three folder levels deep; newest FL version first."""
+    key = tuple(map(str, roots))
+    if key not in _FACTORY_CACHE:
+        found = []
+        for r in roots:
+            for pattern in ("*/Data/Patches", "*/*/Data/Patches", "*/*/*/Data/Patches"):
+                try:
+                    found += [p.parent.parent for p in r.glob(pattern) if p.is_dir()]
+                except OSError:
+                    pass
+        def ver(p):
+            m = re.findall(r"\d+", p.name)
+            return int(m[-1]) if m else 0
+        _FACTORY_CACHE[key] = sorted(set(found), key=ver, reverse=True)
+    return _FACTORY_CACHE[key]
+
+
 def drive_letter_map(roots: list[Path], letters: dict[str, str]) -> dict[str, Path]:
     by_name = {r.name.lower(): r for r in roots}
     return {k.upper(): by_name[v.lower()] for k, v in letters.items() if v.lower() in by_name}
@@ -61,6 +84,17 @@ def direct_candidates(ref: str, roots: list[Path], udirs: list[Path], letters: d
     if norm.startswith("%FLStudioUserData%/"):
         rest = norm.split("/", 1)[1]
         c += [u / rest for u in udirs]
+    elif norm.startswith("%FLStudioFactoryData%/"):
+        rest = norm.split("/", 1)[1]
+        c += [d / rest for d in factory_dirs(roots)]
+    elif norm.startswith("%USERPROFILE%/") or re.match(r"^[A-Za-z]:/Users/[^/]+/", norm):
+        rest = norm.split("/", 1)[1] if norm.startswith("%") else norm.split("/", 3)[3]
+        first, _, tail = rest.partition("/")
+        for r in roots:
+            c.append(r / rest)
+            if first.lower() == "downloads":
+                for alt in ("C Drive DownLoads", "Downloads", "More Downloads", "Google Downloads"):
+                    c.append(r / alt / tail)
     elif norm.startswith("/Volumes/"):
         parts = norm.split("/")
         vol, rest = parts[2], "/".join(parts[3:])
@@ -104,10 +138,25 @@ class NameIndex:
                     if ext.search(f):
                         self.idx.setdefault(f.lower(), []).append(Path(dirpath) / f)
 
+    cache: Path | None = None
+
     def find(self, name):
         if self.idx is None:
-            print("  building drive index for missing files (one-time)...", flush=True)
-            self.build()
+            import json, time
+            if self.cache and self.cache.is_file() and time.time() - self.cache.stat().st_mtime < 6 * 3600:
+                try:
+                    self.idx = {k: [Path(p) for p in v] for k, v in json.loads(self.cache.read_text()).items()}
+                except ValueError:
+                    self.idx = None
+            if self.idx is None:
+                print("  building drive index for missing files (one-time)...", flush=True)
+                self.build()
+                if self.cache:
+                    try:
+                        self.cache.parent.mkdir(parents=True, exist_ok=True)
+                        self.cache.write_text(json.dumps({k: [str(p) for p in v] for k, v in self.idx.items()}))
+                    except OSError:
+                        pass
         return self.idx.get(name.lower(), [])
 
 
@@ -170,10 +219,12 @@ def main():
     ap.add_argument("--root", type=Path, action="append", required=True, help="a drive / library root to search")
     ap.add_argument("--letter", action="append", default=[], help="Windows drive letter mapping, e.g. F=My Book")
     ap.add_argument("--priority", type=Path, action="append", default=[], help="folders to search by file name when a path is stale")
+    ap.add_argument("--index-cache", type=Path, help="reuse the drive name index across runs (6 h)")
     ap.add_argument("--deep", action="store_true", help="also search whole drives by name (slow on external drives)")
     a = ap.parse_args()
     letters = drive_letter_map(a.root, dict(x.split("=", 1) for x in a.letter))
     index = NameIndex(a.root, a.priority, a.deep)
+    index.cache = a.index_cache
     a.out.mkdir(parents=True, exist_ok=True)
     for flp in a.flp:
         print(f"== {flp.name}", flush=True)

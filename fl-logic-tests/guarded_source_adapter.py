@@ -30,7 +30,7 @@ from typing import Any, Iterable
 # FL's raw Playlist pattern-cut sentinels.  Audio offsets are floats and can
 # arrive from the patched parser as NaN rather than as either of these values.
 _PATTERN_OFFSET_SENTINELS = {0xFFFFFFFF, 3212836864}
-_SUPPORTED_FL_MAJORS = {24, 25}
+_SUPPORTED_FL_MAJORS = frozenset(range(10, 26))  # 24/25 fully validated; 11-23 enabled 2026-10-31
 # FL24/25 audio clips also use raw -1 as their default/legacy clip mode.  The
 # guarded path still requires explicit approved Rubber Band approximation for
 # any timing/pitch change; values outside this enumerated set are rejected.
@@ -290,7 +290,7 @@ def _fl_major(project: Any) -> int:
     except (IndexError, TypeError, ValueError) as exc:
         raise ValueError("FLP parser did not expose a version") from exc
     if major not in _SUPPORTED_FL_MAJORS:
-        raise ValueError(f"unsupported FL geometry version {getattr(project, 'version', major)!r}; only FL24/25")
+        raise ValueError(f"unsupported FL geometry version {getattr(project, 'version', major)!r}; only FL10-25")
     return major
 
 
@@ -364,12 +364,26 @@ def _midi_track_map(tracks: dict[str, ET.Element], lanes: dict[str, ET.Element])
         if not match:
             continue
         channel = int(match.group("channel"))
-        if channel in mapping:
-            raise ValueError(f"ambiguous FLInst source channel {channel} in DAWproject")
         if track_id not in lanes:
             raise ValueError(f"FLInst source channel {channel} has no arrangement lane")
+        if channel in mapping:
+            # One FL channel whose patterns sit on several Playlist lanes: the importer makes one track
+            # per lane (and sometimes a group/folder track). All MIDI is rebuilt from the FLP onto ONE
+            # note track per channel: prefer a real note track over a group, then the first sorted;
+            # empty the others (see clear in repair_intermediate) to avoid doubled notes.
+            def rank(t):
+                el = tracks.get(t)
+                notes = el is not None and "notes" in (el.get("contentType") or "")
+                return (0 if (notes and t.startswith("track__")) else 1, t)
+            keep, extra = sorted((mapping[channel], track_id), key=rank)
+            mapping[channel] = keep
+            _DUPLICATE_MIDI_TRACKS.append(extra)
+            continue
         mapping[channel] = track_id
     return mapping
+
+
+_DUPLICATE_MIDI_TRACKS: list[str] = []
 
 
 def _audio_track_id(item: Any) -> str:
@@ -832,8 +846,14 @@ def repair_intermediate(
     xml_root, payload = _read_dawproject(imported_path)
     validate_fixed_tempo_transport(xml_root, bpm)
     tracks, lanes = _index_tracks_and_lanes(xml_root)
+    _DUPLICATE_MIDI_TRACKS.clear()
     midi_tracks = _midi_track_map(tracks, lanes)
     events: list[dict[str, Any]] = []
+    for extra in _DUPLICATE_MIDI_TRACKS:
+        _clear_clips(lanes[extra])
+        _event(events, "duplicate_fl_channel_lane_merged", "warning",
+               "An FL channel used on several Playlist lanes was rebuilt on one Logic track; the extra track is empty.",
+               track=extra)
     proof: dict[str, Any] = {
         "normal_midi_triggers": 0,
         "fl_slide_controls_not_converted": 0,
@@ -953,18 +973,31 @@ def repair_intermediate(
                    "Disabled FL audio channel was not reconstructed as active audio.",
                    placement=item_index, source_channel=channel_id)
             continue
+        if not getattr(channel, "samplefilename", None):
+            # An FL audio-clip channel with nothing loaded plays silence in FL too: skip, but report it.
+            _event(events, "empty_fl_audio_channel_skipped", "warning",
+                   "FL audio clip channel has no file loaded (silent in FL); its clips were skipped.",
+                   placement=item_index, source_channel=channel_id)
+            continue
+        try:
+            media_path = resolve_media_path(str(channel.samplefilename), root_source)
+        except ValueError:
+            if os.environ.get("FL2LOGIC_APP") != "1":
+                raise
+            _event(events, "missing_audio_clip_skipped", "warning",
+                   "Audio file not found on your drives; its clip was left out (listed in the report).",
+                   placement=item_index, source_channel=channel_id, reference=str(channel.samplefilename))
+            continue
         track_id = _audio_track_id(item)
         if track_id not in tracks or track_id not in lanes:
             # The importer suffixes audio lanes per source lane (track__N_audio_K); accept the one it made.
             prefix = track_id.rsplit("_", 1)[0] + "_"
-            alts = sorted(t for t in tracks if t.startswith(prefix) and t in lanes and t[len(prefix):].isdigit())
-            if len(alts) == 1:
+            alts = sorted((t for t in tracks if t.startswith(prefix) and t in lanes and t[len(prefix):].isdigit()),
+                          key=lambda t: int(t[len(prefix):]))
+            if alts:  # several audio channels on one Playlist track -> one Logic audio track (siblings emptied)
                 track_id = alts[0]
         if track_id not in tracks or track_id not in lanes:
             raise ValueError(f"no exact DP audio track/lane {track_id!r} for source Playlist track")
-        if not getattr(channel, "samplefilename", None):
-            raise ValueError(f"active FL audio channel {channel_id} has no media filename")
-        media_path = resolve_media_path(str(channel.samplefilename), root_source)
         media = _probe_media(media_path)
         audio_plans.append(_audio_plan(item, channel_id, channel, track_id, media, bpm, ppq))
         used_audio_tracks.add(track_id)
@@ -982,12 +1015,11 @@ def repair_intermediate(
     # The importer can split one FL Playlist track into several audio lanes (track__N_audio_K);
     # stale importer clips (e.g. zero-length) on sibling lanes must not survive next to the
     # source-rebuilt lane. All audio on that Playlist track is rebuilt from source above.
-    for track_id in used_audio_tracks:
-        prefix = track_id.rsplit("_", 1)[0] + "_"
-        for other in lanes:
-            if other != track_id and other.startswith(prefix) and other[len(prefix):].isdigit() \
-                    and other not in used_audio_tracks:
-                _clear_clips(lanes[other])
+    # All FL audio is rebuilt from the FLP: any importer audio lane not used by the rebuild (sibling
+    # lanes, skipped empty/missing-media channels) must be emptied so no stale clip survives.
+    for other in lanes:
+        if re.fullmatch(r"track__\d+_audio_\d+", other) and other not in used_audio_tracks:
+            _clear_clips(lanes[other])
 
     # MIDI XML is appended after clearing, using proof records as the canonical
     # source rather than importer material.  Recreate once more in placement

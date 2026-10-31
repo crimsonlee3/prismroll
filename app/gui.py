@@ -51,7 +51,7 @@ def run(app):
 
     # --- list
     cols = ("project", "status", "detail", "folder")
-    tree = ttk.Treeview(root, columns=cols, show="headings", height=12)
+    tree = ttk.Treeview(root, columns=cols, show="headings", height=12, selectmode="extended")
     for c, w in zip(cols, (220, 110, 330, 220)):
         tree.heading(c, text=c.capitalize()); tree.column(c, width=w, anchor="w")
     tree.pack(fill="both", expand=True, padx=8)
@@ -117,10 +117,17 @@ def run(app):
         (out_dir / "FL2Logic batch summary.txt").write_text(summary + f"\n\nFull log: {app.LOG}\n")
         q.put(("finished", sum(r.startswith("OK") for r in results), len(results)))
 
-    def start():
+    def start(selected_only=False):
         if state["running"]:
+            step_var.set("A batch is already running - wait for it to finish (or quit to stop).")
             return
-        todo = [(iid, items[iid]) for iid in tree.get_children() if tree.set(iid, "status") in ("Waiting", "Failed")]
+        rows = tree.selection() if selected_only else tree.get_children()
+        if selected_only:
+            todo = [(iid, items[iid]) for iid in rows if not tree.set(iid, "status").startswith("Running")]
+        else:
+            todo = [(iid, items[iid]) for iid in rows if tree.set(iid, "status") in ("Waiting", "Failed")]
+        if selected_only and not todo:
+            step_var.set("Select one or more projects in the list first (Cmd-click for several)."); return
         if not todo:
             step_var.set("Nothing to convert: add projects first (or they are all done)."); return
         if not pkg_var.get() or not out_var.get():
@@ -128,9 +135,11 @@ def run(app):
         st.update(packages_dir=pkg_var.get(), output_dir=out_var.get()); app.save_settings(st)
         state.update(running=True, started=time.time())
         overall.configure(value=0); proj_bar.configure(value=0); pct_var.set("Starting…")
-        start_btn.state(["disabled"])
+        start_btn.state(["disabled"]); sel_btn.state(["disabled"])
         threading.Thread(target=worker, args=(todo, Path(out_var.get()), Path(pkg_var.get())), daemon=True).start()
     start_btn.configure(command=start)
+    sel_btn = ttk.Button(bf, text="Start selected", command=lambda: start(True))
+    sel_btn.pack(side="left", padx=(6, 0))
 
     def poll():
         try:
@@ -154,7 +163,7 @@ def run(app):
                     overall.configure(value=m[1] / m[2] * 100)
                     pct_var.set(f"Batch {m[1] / m[2] * 100:.0f}%  ({m[1]} of {m[2]} done)")
                 elif m[0] == "finished":
-                    state["running"] = False; start_btn.state(["!disabled"])
+                    state["running"] = False; start_btn.state(["!disabled"]); sel_btn.state(["!disabled"])
                     step_var.set(f"Finished: {m[1]} of {m[2]} converted. Summary saved in the Logic projects folder.")
         except queue.Empty:
             pass

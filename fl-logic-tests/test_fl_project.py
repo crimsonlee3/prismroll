@@ -142,6 +142,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         qs_map, qs_roots, qs_modes = {}, {}, {}
         for s in sampler_plan['samplers']:
             rel = (s.get('sample') or {}).get('source_relative_path')
+            if s.get('active') and s.get('name') and not rel:
+                qs_map[s['name']] = None  # sample missing -> empty Quick Sampler
+                continue
             if s.get('active') and rel and s.get('name'):
                 qs_map[s['name']] = staged / rel
                 qs_roots[s['name']] = int(s['target'].get('root_midi_note') or 60)
@@ -233,6 +236,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                              'PLUGINS',
                              f"  LOADED = inserted automatically at default settings ({counts['loaded']})   OK = installed, load it yourself ({counts['exact']})   ~ = other edition/version installed ({counts['edition'] + counts['version']})   X = not installed as AU ({counts['missing']})",
                              *(row for _, row, _ in plugin_rows), '',
+                             'MISSING SAMPLES / AUDIO FILES (not found on your drives - left out of the Logic project)',
+                             *(f"- FL channel {e['channel']}: {e['reference']}" for e in profile.get('missing_active_references', [])),
+                             *([] if profile.get('missing_active_references') else ['(none)']), '',
                              'OTHER ITEMS NOT LOADED',
                              *(f"- {l}" for l in qs_lines if l.startswith('NOT LOADED')), '',
                              'LOADED AUTOMATICALLY',

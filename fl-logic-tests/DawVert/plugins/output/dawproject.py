@@ -175,8 +175,10 @@ def make_dp_audio(convproj_obj, samplepart_obj):
 				dp_warps.points.append(dp_warppoint)
 				maxlen = warppoint.beat
 
-		zip_filepath = 'audio/'+basename
-		dp_audio.file.set(zip_filepath)
+		# FL clips can reference an audio channel with no file loaded; keep them file-less (the
+		# guarded repair later rebuilds audio placements from the FLP itself) instead of crashing.
+		zip_filepath = ('audio/'+basename) if basename else None
+		if zip_filepath: dp_audio.file.set(zip_filepath)
 
 	return dp_audio, dp_warps, zip_filepath, filepath, maxlen
 
@@ -196,7 +198,7 @@ def make_audioclip(convproj_obj, cvpj_audioclip, dp_clips_obj, dotime):
 		dp_clip_obj.duration = maxlen
 		dp_clip_obj.playStart = 0
 
-	if os.path.exists(real_filepath) and zip_filepath not in dawproject_zip.namelist(): 
+	if zip_filepath and real_filepath and os.path.exists(real_filepath) and zip_filepath not in dawproject_zip.namelist(): 
 		dawproject_zip.write(real_filepath, zip_filepath)
 
 	autodata = {}

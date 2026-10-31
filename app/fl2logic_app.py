@@ -138,7 +138,8 @@ def priority_dirs(flp: Path, roots: list[Path]) -> list[Path]:
     first, then FL's own folders (Image-Line / FL Studio user data) on every drive."""
     dirs = [flp.parent]
     for r in roots:
-        for rel in ("Image-Line", "FL Studio", "Documents/Image-Line"):
+        for rel in ("Image-Line", "FL Studio", "Documents/Image-Line", "C Drive DownLoads", "Downloads",
+                    "More Downloads", "Google Downloads", "ALL POWERFUL", "Samples", "Sample Packs", "Drum Kits"):
             d = r / rel
             if d.is_dir():
                 dirs.append(d)
@@ -190,6 +191,7 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda st
             cmd += ["--letter", f"A={r.name}"]
     for d in priority_dirs(flp, roots):
         cmd += ["--priority", str(d)]
+    cmd += ["--index-cache", str(Path.home() / "Library" / "Caches" / "FL2Logic" / "sample-index.json")]
     log.write(f"\n== {flp}\n$ {' '.join(cmd)}\n"); log.flush()
     progress("Gathering samples", "reading the project and finding its samples on your drives", 2)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

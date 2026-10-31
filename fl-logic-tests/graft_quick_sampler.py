@@ -58,6 +58,15 @@ def grow_strip(ocua: bytearray) -> bytearray:
     return out
 
 
+def empty_quick_sampler_record() -> bytes:
+    donor = (Path(__file__).resolve().parent.parent / "fixtures" / "logic-11.0.1-donors-2026-10-30" / "projects"
+             / "PR-Test QS empty.logicx" / "Alternatives" / "000" / "ProjectData")
+    for r in records(donor.read_bytes()):
+        if bytes(r[:4]) == b"UCuA" and bytes(r[156:168]).split(b"\0")[0] == b"Q-Sampler":
+            return bytes(r)
+    raise RuntimeError("empty Quick Sampler donor missing")
+
+
 def graft(src: Path, dst: Path, mapping: dict[str, Path], roots: dict[str, int],
           modes: dict[str, str] | None = None) -> list[str]:
     modes = modes or {}
@@ -108,6 +117,19 @@ def graft(src: Path, dst: Path, mapping: dict[str, Path], roots: dict[str, int],
                     report.append(f"rewired {track_name(r)}: channel ordinal {r[pos - 0x11F]} -> {want}")
                     r[pos - 0x11F] = want
     for name, idx in by_name.items():
+        if mapping[name] is None:
+            # Sample not found on the drives: still give the track a Quick Sampler (empty, Logic's
+            # own default patch) so the user can drop a sample in.
+            strip = recs[idx]
+            channel = struct.unpack_from("<I", strip, 12)[0]
+            recs[idx] = grow_strip(strip)
+            rec = bytearray(empty_quick_sampler_record())
+            struct.pack_into("<I", rec, 12, channel)
+            if ucua_version is not None:
+                rec[4] = ucua_version
+            inserts[idx] = bytes(rec)
+            report.append(f"{name}: Quick Sampler loaded EMPTY (sample not found - drop your sample in)")
+            continue
         info = qs.probe_wav(mapping[name])
         strip = recs[idx]
         channel = struct.unpack_from("<I", strip, 12)[0]
@@ -132,6 +154,8 @@ def graft(src: Path, dst: Path, mapping: dict[str, Path], roots: dict[str, int],
     meta = plistlib.loads(meta_path.read_bytes())
     files = list(meta.get("QuicksamplerFiles", []))
     for name in by_name:
+        if mapping[name] is None:
+            continue
         target = samples / mapping[name].name
         if not target.exists():
             shutil.copy2(mapping[name], target)
