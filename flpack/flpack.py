@@ -160,6 +160,32 @@ class NameIndex:
         return self.idx.get(name.lower(), [])
 
 
+_NEAR_CACHE: dict = {}
+
+
+def _near_project(flp: Path, base: str):
+    """Inside-out search: the project's own folder tree (3 levels), then its parent folder (2 levels).
+    Small and close, so much faster than the whole-drive index when samples sit near the project."""
+    for root, depth in ((flp.parent, 3), (flp.parent.parent, 2)):
+        key = (str(root), depth)
+        if key not in _NEAR_CACHE:
+            names = {}
+            try:
+                for dirpath, dirnames, files in os.walk(root):
+                    if Path(dirpath).relative_to(root).parts.__len__() >= depth:
+                        dirnames[:] = []
+                    dirnames[:] = [d for d in dirnames if d.lower() not in ("backup", "$recycle.bin")]
+                    for f in files:
+                        names.setdefault(f.lower(), Path(dirpath) / f)
+            except OSError:
+                pass
+            _NEAR_CACHE[key] = names
+        hit = _NEAR_CACHE[key].get(base.lower())
+        if hit:
+            return hit
+    return None
+
+
 def package(flp: Path, out: Path, roots, letters, index: NameIndex):
     name = flp.stem
     dest = out / name
@@ -180,8 +206,11 @@ def package(flp: Path, out: Path, roots, letters, index: NameIndex):
         if hit is None:
             # project folder first (FL looks next to the .flp), then the whole-drive index
             local = flp.parent / base
+            near = _near_project(flp, base) if not local.is_file() else None
             if local.is_file():
                 hit, how = local, "next to project"
+            elif near:
+                hit, how = near, "near project"
             else:
                 hits = index.find(base)
                 if hits:

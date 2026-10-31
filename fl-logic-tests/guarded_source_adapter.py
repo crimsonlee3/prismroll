@@ -506,8 +506,14 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
         # No declared source musical span is only unambiguous for a native-time
         # crop.  The later frame comparison proves it really is native-time.
         if pitch_cents != 0:
-            raise ValueError("audio pitch has no declared FL full-span geometry")
-        if explicit_end is None:
+            # FL "Resample" playback: no declared musical span, pitch changes speed too (like a turntable).
+            # Source consumed = clip time x 2^(cents/1200). Later the stretch runs with tempo = pitch = that
+            # ratio, which is the same as resampling.
+            rate = 2.0 ** (pitch_cents / 1200.0)
+            span = duration_beats * 60.0 / bpm * rate
+            cut_end = explicit_end if explicit_end is not None else min(media.duration_seconds, cut_start + span)
+            derived_end = explicit_end is None
+        elif explicit_end is None:
             if cut_start != 0:
                 raise ValueError("audio sentinel end with nonzero start lacks FL full-span geometry")
             cut_end = media.duration_seconds
