@@ -116,12 +116,49 @@ def pick_inputs() -> list[Path]:
 
 
 def search_roots() -> list[Path]:
-    roots = [p for p in Path("/Volumes").iterdir() if p.is_dir() and not p.name.startswith(".")
-             and p.name not in ("Macintosh HD", "Recovery", "Preboot", "VM", "Update")]
+    """Real drives only: skip installer/disk-image volumes (small) and system volumes."""
+    roots = []
+    for p in Path("/Volumes").iterdir():
+        if not p.is_dir() or p.name.startswith(".") or p.name in ("Macintosh HD", "Recovery", "Preboot", "VM", "Update"):
+            continue
+        if p.name.lower().endswith(".dmg") or p.name.startswith("Preboot"):
+            continue
+        try:
+            st = os.statvfs(p)
+            if st.f_blocks * st.f_frsize < 8 * 1024**3:  # < 8 GB: installer/disk image, not a library drive
+                continue
+        except OSError:
+            continue
+        roots.append(p)
     return roots + [Path.home()]
 
 
-def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log) -> tuple[bool, str]:
+def priority_dirs(flp: Path, roots: list[Path]) -> list[Path]:
+    """Where to look by file name when a stored sample path is stale: the project's own folder
+    first, then FL's own folders (Image-Line / FL Studio user data) on every drive."""
+    dirs = [flp.parent]
+    for r in roots:
+        for rel in ("Image-Line", "FL Studio", "Documents/Image-Line"):
+            d = r / rel
+            if d.is_dir():
+                dirs.append(d)
+    return dirs
+
+
+def find_flps(folder: Path) -> list[Path]:
+    """Every .flp in the folder and its subfolders (song folders), skipping FL autosave backups."""
+    out = []
+    for p in folder.rglob("*.flp"):
+        rel = p.relative_to(folder).parts
+        if p.name.startswith(".") or any(x.lower() == "backup" for x in rel[:-1]):
+            continue
+        if "(autosaved at" in p.name or "(overwritten at" in p.name:
+            continue
+        out.append(p)
+    return sorted(out)
+
+
+def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda stage, detail="": None) -> tuple[bool, str]:
     import subprocess, zipfile, shutil, json
     pkg_dir.mkdir(parents=True, exist_ok=True)
     work_root = pkg_dir / ".FL2Logic-work"  # big temp files live on the same (external) drive
@@ -134,10 +171,18 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log) -> tuple[bool, str
             cmd += ["--letter", f"F={r.name}"]
         if r.name == "Ultimate Powerful":
             cmd += ["--letter", f"A={r.name}"]
-    cmd += ["--priority", str(flp.parent)]
+    for d in priority_dirs(flp, roots):
+        cmd += ["--priority", str(d)]
     log.write(f"\n== {flp}\n$ {' '.join(cmd)}\n"); log.flush()
-    r = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
-    if r.returncode != 0:
+    progress("Gathering samples", "reading the project and finding its samples on your drives")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for line in proc.stdout:
+        log.write(line); log.flush()
+        if "found," in line:
+            progress("Gathering samples", line.strip().split(" -> ")[0])
+        elif "building drive index" in line:
+            progress("Gathering samples", "searching your drives for missing samples (can take a few minutes)")
+    if proc.wait() != 0:
         return False, "packaging failed (see log)"
     pkgs = sorted(pkg_dir.glob(flp.stem + "*"), key=lambda p: p.stat().st_mtime)
     pkgs = [p for p in pkgs if p.is_dir()]
@@ -147,14 +192,18 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log) -> tuple[bool, str
     env = dict(os.environ, FL2LOGIC_WORK=str(work_root / "runs"))
     cmd = [sys.executable, str(CODE / "test_fl_project.py"), str(pkg), "--allow-partial", "--allow-audio-approximation"]
     log.write(f"$ {' '.join(cmd)}\n"); log.flush()
-    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=log, text=True, env=env)
-    log.write(r.stdout); log.flush()
+    progress("Converting", "building the Logic project (audio, MIDI, samplers, mixer)")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log, text=True, env=env)
+    out_text = proc.stdout.read()
+    proc.wait()
+    log.write(out_text); log.flush()
     try:
-        result = json.loads(r.stdout[r.stdout.index("{"):])
+        result = json.loads(out_text[out_text.index("{"):])
     except ValueError:
         return False, "converter crashed (see log)"
     if "package" not in result:
         return False, result.get("error", result.get("status", "blocked"))
+    progress("Saving", "writing the Logic project and reports")
     # One shareable folder per song: <Song>/<Song>.logicx (audio is inside it) + the report.
     name = flp.stem
     song_dir = out_dir / name
@@ -184,28 +233,8 @@ def main():
     _paths()
     if len(sys.argv) > 1 and _dispatch_helper(sys.argv):
         return
-    flps = pick_inputs()
-    if not flps:
-        notify("No .flp files picked.")
-        return
-    st = load_settings()
-    pkg_dir = choose_folder("Where should the FL packages (samples gathered per project) be kept? "
-                            "Pick a folder on your external drive to save space.", st.get("packages_dir"))
-    out_dir = choose_folder("Where should the Logic projects go? Each song gets its own folder.", st.get("output_dir"))
-    st.update(packages_dir=str(pkg_dir), output_dir=str(out_dir)); save_settings(st)
-    LOG.parent.mkdir(parents=True, exist_ok=True)
-    results = []
-    with open(LOG, "a") as log:
-        for i, flp in enumerate(flps, 1):
-            try:
-                ok, msg = convert_one(flp, out_dir, pkg_dir, log)
-            except Exception as exc:  # keep the batch going
-                ok, msg = False, f"error: {exc}"
-                log.write(f"ERROR {exc!r}\n")
-            results.append(("OK  " if ok else "FAIL") + f"  {flp.name}: {msg}")
-    summary = "\n".join(results)
-    (out_dir / "FL2Logic batch summary.txt").write_text(summary + f"\n\nFull log: {LOG}\n")
-    notify(f"Done: {sum(r.startswith('OK') for r in results)} of {len(results)} converted.\n\n{summary[:1500]}\n\nLog: {LOG}")
+    import gui
+    gui.run(sys.modules[__name__])
 
 
 if __name__ == "__main__":

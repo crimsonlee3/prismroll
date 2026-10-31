@@ -1,0 +1,154 @@
+"""FL2Logic window: batch list, live step/progress, folders, open results."""
+import queue
+import subprocess
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, ttk
+
+
+def run(app):
+    root = tk.Tk()
+    root.title("FL2Logic — FL Studio → Logic Pro")
+    root.geometry("900x560")
+    st = app.load_settings()
+    pkg_var = tk.StringVar(value=st.get("packages_dir", ""))
+    out_var = tk.StringVar(value=st.get("output_dir", ""))
+    step_var = tk.StringVar(value="Add FL projects, choose folders, then press Start.")
+    q: "queue.Queue" = queue.Queue()
+    items: dict[str, Path] = {}
+    state = {"running": False, "started": 0.0, "current": None}
+
+    # --- top: add projects
+    top = ttk.Frame(root, padding=8); top.pack(fill="x")
+    def add_paths(paths):
+        for p in paths:
+            p = Path(p)
+            if p in items.values() or p.suffix.lower() != ".flp":
+                continue
+            iid = tree.insert("", "end", values=(p.stem, "Waiting", "", str(p.parent)))
+            items[iid] = p
+        count_var.set(f"{len(items)} project(s)")
+    def add_files():
+        add_paths(filedialog.askopenfilenames(title="Pick FL projects", filetypes=[("FL Studio project", "*.flp")]))
+    def add_folder():
+        d = filedialog.askdirectory(title="Folder with FL projects (subfolders included)")
+        if d:
+            step_var.set("Scanning folder for .flp files…"); root.update_idletasks()
+            add_paths(app.find_flps(Path(d)))
+            step_var.set(f"Found {len(items)} project(s). Press Start when ready.")
+    def remove_selected():
+        for iid in tree.selection():
+            if tree.set(iid, "status") in ("Waiting", "Failed", "Done", "Done (notes)"):
+                tree.delete(iid); items.pop(iid, None)
+        count_var.set(f"{len(items)} project(s)")
+    ttk.Button(top, text="Add .flp files…", command=add_files).pack(side="left")
+    ttk.Button(top, text="Add folder…", command=add_folder).pack(side="left", padx=6)
+    ttk.Button(top, text="Remove selected", command=remove_selected).pack(side="left")
+    count_var = tk.StringVar(value="0 project(s)")
+    ttk.Label(top, textvariable=count_var).pack(side="right")
+
+    # --- list
+    cols = ("project", "status", "detail", "folder")
+    tree = ttk.Treeview(root, columns=cols, show="headings", height=12)
+    for c, w in zip(cols, (220, 110, 330, 220)):
+        tree.heading(c, text=c.capitalize()); tree.column(c, width=w, anchor="w")
+    tree.pack(fill="both", expand=True, padx=8)
+    tree.tag_configure("ok", foreground="#1a7f37"); tree.tag_configure("warn", foreground="#9a6700")
+    tree.tag_configure("fail", foreground="#cf222e"); tree.tag_configure("run", foreground="#0969da")
+
+    # --- folders
+    ff = ttk.Frame(root, padding=8); ff.pack(fill="x")
+    def folder_row(r, label, var, title):
+        ttk.Label(ff, text=label).grid(row=r, column=0, sticky="w")
+        ttk.Entry(ff, textvariable=var, width=80).grid(row=r, column=1, sticky="we", padx=6)
+        ttk.Button(ff, text="Change…", command=lambda: var.set(filedialog.askdirectory(title=title) or var.get())).grid(row=r, column=2)
+    folder_row(0, "FL packages (keep on external drive):", pkg_var, "Where to keep FL packages")
+    folder_row(1, "Logic projects go to:", out_var, "Where the Logic projects go")
+    ff.columnconfigure(1, weight=1)
+
+    # --- progress
+    pf = ttk.Frame(root, padding=(8, 0, 8, 8)); pf.pack(fill="x")
+    overall = ttk.Progressbar(pf, mode="determinate"); overall.pack(fill="x")
+    busy = ttk.Progressbar(pf, mode="indeterminate"); busy.pack(fill="x", pady=(4, 0))
+    ttk.Label(pf, textvariable=step_var).pack(anchor="w", pady=(4, 0))
+
+    bf = ttk.Frame(root, padding=8); bf.pack(fill="x")
+    start_btn = ttk.Button(bf, text="Start"); start_btn.pack(side="left")
+    ttk.Button(bf, text="Open Logic projects folder", command=lambda: out_var.get() and subprocess.run(["open", out_var.get()])).pack(side="left", padx=6)
+    ttk.Button(bf, text="Open log", command=lambda: subprocess.run(["open", str(app.LOG)])).pack(side="left")
+    ttk.Label(bf, text="Double-click a finished project to open its folder.").pack(side="right")
+
+    def on_double(_e):
+        sel = tree.selection()
+        if sel and tree.set(sel[0], "status").startswith("Done"):
+            target = Path(out_var.get()) / items[sel[0]].stem
+            subprocess.run(["open", str(target if target.exists() else out_var.get())])
+    tree.bind("<Double-1>", on_double)
+
+    def worker(todo, out_dir, pkg_dir):
+        app.LOG.parent.mkdir(parents=True, exist_ok=True)
+        results = []
+        with open(app.LOG, "a") as log:
+            for n, (iid, flp) in enumerate(todo, 1):
+                q.put(("row", iid, "Running", "starting…", "run"))
+                q.put(("project", n, len(todo), flp.stem))
+                def progress(stage, detail="", iid=iid):
+                    q.put(("row", iid, "Running", f"{stage}: {detail}", "run"))
+                    q.put(("step", stage, detail))
+                try:
+                    ok, msg = app.convert_one(flp, out_dir, pkg_dir, log, progress)
+                except Exception as exc:  # keep the batch going
+                    ok, msg = False, f"error: {exc}"
+                    log.write(f"ERROR {exc!r}\n")
+                status, tag = ("Done", "ok") if ok else ("Failed", "fail")
+                if ok and "partial" in msg:
+                    status, tag = "Done (notes)", "warn"
+                q.put(("row", iid, status, msg, tag))
+                q.put(("done_one", n, len(todo)))
+                results.append(("OK  " if ok else "FAIL") + f"  {flp.name}: {msg}")
+        summary = "\n".join(results)
+        (out_dir / "FL2Logic batch summary.txt").write_text(summary + f"\n\nFull log: {app.LOG}\n")
+        q.put(("finished", sum(r.startswith("OK") for r in results), len(results)))
+
+    def start():
+        if state["running"]:
+            return
+        todo = [(iid, items[iid]) for iid in tree.get_children() if tree.set(iid, "status") in ("Waiting", "Failed")]
+        if not todo:
+            step_var.set("Nothing to convert: add projects first (or they are all done)."); return
+        if not pkg_var.get() or not out_var.get():
+            step_var.set("Choose both folders first (packages + Logic projects)."); return
+        st.update(packages_dir=pkg_var.get(), output_dir=out_var.get()); app.save_settings(st)
+        state.update(running=True, started=time.time())
+        overall.configure(maximum=len(todo), value=0); busy.start(12)
+        start_btn.state(["disabled"])
+        threading.Thread(target=worker, args=(todo, Path(out_var.get()), Path(pkg_var.get())), daemon=True).start()
+    start_btn.configure(command=start)
+
+    def poll():
+        try:
+            while True:
+                m = q.get_nowait()
+                if m[0] == "row":
+                    _, iid, status, detail, tag = m
+                    if tree.exists(iid):
+                        tree.set(iid, "status", status); tree.set(iid, "detail", detail); tree.item(iid, tags=(tag,))
+                elif m[0] == "project":
+                    state["current"] = f"Project {m[1]} of {m[2]}: {m[3]}"
+                elif m[0] == "step":
+                    state["step"] = f"{m[1]} — {m[2]}"
+                elif m[0] == "done_one":
+                    overall.configure(value=m[1])
+                elif m[0] == "finished":
+                    busy.stop(); state["running"] = False; start_btn.state(["!disabled"])
+                    step_var.set(f"Finished: {m[1]} of {m[2]} converted. Summary saved in the Logic projects folder.")
+        except queue.Empty:
+            pass
+        if state["running"]:
+            secs = int(time.time() - state["started"])
+            step_var.set(f"{state.get('current', '')}  ·  {state.get('step', '')}  ·  {secs // 60}:{secs % 60:02d} elapsed")
+        root.after(300, poll)
+    poll()
+    root.mainloop()

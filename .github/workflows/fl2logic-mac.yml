@@ -39,7 +39,7 @@ jobs:
           cd app
           pyinstaller --noconfirm --windowed --name FL2Logic \
             --osx-bundle-identifier com.crimsonlee3.fl2logic \
-            --collect-all lxml --collect-all numpy --collect-all chardet --collect-all attr --collect-all packaging --collect-all mido --collect-all rpp --collect-all ply --hidden-import varint \
+            --collect-all lxml --collect-all numpy --collect-all chardet --collect-all attr --collect-all packaging --collect-all mido --collect-all rpp --collect-all ply --hidden-import varint --hidden-import gui --hidden-import tkinter --hidden-import tkinter.ttk --hidden-import tkinter.filedialog \
             --add-data "../stage/fl2logic:fl2logic" --add-data "../stage/bin:bin" \
             --paths . fl2logic_app.py
           codesign --force --deep -s - dist/FL2Logic.app
@@ -54,7 +54,7 @@ jobs:
           "$B" "$D/fl-logic-tests/test_fl_project.py" --help | head -5
           (cd "$D/fl-logic-tests/daw2logic" && "$OLDPWD/$B" -m daw2logic.cli --help | head -5)
           "$(find app/dist/FL2Logic.app -name ffmpeg -type f | head -1)" -hide_banner -version | head -1
-          printf 'import varint, mido, rpp, ply, lxml.etree, numpy\nprint("imports OK")\n' > /tmp/imp.py && "$B" /tmp/imp.py
+          printf 'import varint, mido, rpp, ply, lxml.etree, numpy, tkinter, tkinter.ttk\nprint("imports OK")\n' > /tmp/imp.py && "$B" /tmp/imp.py
       - name: Publish to builds branch
         run: |
           set -e
