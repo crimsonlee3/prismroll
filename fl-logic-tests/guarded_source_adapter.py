@@ -1125,7 +1125,11 @@ def repair_intermediate(
         for plan in audio_plans:
             weight[plan.media.sample_rate] += plan.duration_beats
         out_rate = max(weight, key=lambda r: (weight[r], r))
-        if len(weight) > 1:
+        forced = os.environ.get("FL2LOGIC_SAMPLE_RATE", "auto").strip()
+        if forced in ("44100", "48000"):
+            # user setting (app Settings: project sample rate); Logic's writer knows 44.1 and 48 kHz
+            out_rate = int(forced)
+        if len(weight) > 1 or out_rate not in weight:
             _event(events, "audio_sample_rate_unified", "info",
                    "Source audio used several sample rates; all clips were converted to one project rate.",
                    project_rate=out_rate, source_rates=sorted(weight))

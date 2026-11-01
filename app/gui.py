@@ -66,6 +66,14 @@ def run(app):
         ttk.Button(ff, text="Change…", command=lambda: var.set(filedialog.askdirectory(title=title) or var.get())).grid(row=r, column=2)
     folder_row(0, "FL packages (keep on external drive):", pkg_var, "Where to keep FL packages")
     folder_row(1, "Logic projects go to:", out_var, "Where the Logic projects go")
+    RATES = {"48 kHz (recommended for mixing)": "48000", "44.1 kHz": "44100", "Match the song (most-used rate)": "auto"}
+    rate_var = tk.StringVar(value=next((k for k, v in RATES.items() if v == str(st.get("sample_rate", "48000"))), "48 kHz (recommended for mixing)"))
+    ttk.Label(ff, text="Logic project sample rate:").grid(row=2, column=0, sticky="w", pady=(4, 0))
+    rate_box = ttk.Combobox(ff, textvariable=rate_var, values=list(RATES), state="readonly", width=34)
+    rate_box.grid(row=2, column=1, sticky="w", padx=6, pady=(4, 0))
+    def save_rate(_e=None):
+        st.update(sample_rate=RATES[rate_var.get()]); app.save_settings(st)
+    rate_box.bind("<<ComboboxSelected>>", save_rate)
     ff.columnconfigure(1, weight=1)
 
     # --- progress

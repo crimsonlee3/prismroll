@@ -209,7 +209,8 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda st
         return False, "package folder not created"
     pkg = pkgs[-1]
     env = dict(os.environ, FL2LOGIC_WORK=str(work_root / "runs"), FL2LOGIC_APP="1",
-               FL2LOGIC_AU_INVENTORY=str(au_inventory_file()))
+               FL2LOGIC_AU_INVENTORY=str(au_inventory_file()),
+               FL2LOGIC_SAMPLE_RATE=str(load_settings().get("sample_rate", "48000")))
     cmd = [sys.executable, str(CODE / "test_fl_project.py"), str(pkg), "--allow-partial", "--allow-audio-approximation"]
     log.write(f"$ {' '.join(cmd)}\n"); log.flush()
     progress("Converting", "starting the converter", 28)
