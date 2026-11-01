@@ -65,6 +65,19 @@ def juce_state_xml(au: dict, state: bytes) -> bytes:
     return plistlib.dumps(preset, fmt=plistlib.FMT_XML)
 
 
+def symbiosis_state_xml(au: dict, chunk: bytes, program_name: str = "From FL Studio") -> bytes:
+    """aupreset for a Symbiosis-wrapped AU: "vstdata" = .fxp program block (CcnK/FPCh) around the VST2 chunk."""
+    name = (program_name or "From FL Studio").encode("latin1", "replace")[:27].ljust(28, b"\0")
+    body = (b"FPCh" + (1).to_bytes(4, "big") + au.get("vst_fxid", "????").encode("latin1")[:4]
+            + int(au.get("vst_fx_version", 1)).to_bytes(4, "big") + int(au.get("vst_num_programs", 1)).to_bytes(4, "big")
+            + name + len(chunk).to_bytes(4, "big") + chunk)
+    vstdata = b"CcnK" + len(body).to_bytes(4, "big") + body
+    preset = {"manufacturer": _fourcc_int(au["manufacturer"]), "name": program_name or "From FL Studio",
+              "subtype": _fourcc_int(au["subtype"]), "type": _fourcc_int(au["type"]), "version": 1,
+              "vstdata": vstdata}
+    return plistlib.dumps(preset, fmt=plistlib.FMT_XML)
+
+
 def build_record(au: dict, *, strip_idx: int, slot: int, fx_pos: int | None, instance: int,
                  header_version: int | None = None, state_xml: bytes | None = None, channels: int = 2) -> bytes:
     """fx_pos: position in the strip's plug-in chain (slot - 2; an instrument is position 0), None = instrument.

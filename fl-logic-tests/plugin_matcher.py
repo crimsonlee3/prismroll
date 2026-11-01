@@ -22,6 +22,26 @@ EDITION_WORDS = {"pro", "se", "lite", "le", "player", "free", "full", "plus", "x
                  "x64", "64", "vst", "vst2", "vst3", "au", "aax", "v", "uad", "uadx", "uaudio"}
 
 
+def _symbiosis_info(comp) -> dict:
+    """Symbiosis (Sonic Charge's VST->AU wrapper, used by e.g. SonicCat Purity) keeps the wrapped VST's own
+    preset data in the AU state under "vstdata" (a standard .fxp program block). Read its header from a bundled
+    .aupreset so FL's VST2 chunk can be written back in the same shape."""
+    res = comp / "Contents" / "Resources"
+    if not ((comp / "Contents" / "MacOS" / "Symbiosis").exists() or (res / "SYParameters.txt").exists()):
+        return {}
+    info = {"wrapper": "symbiosis"}
+    try:
+        for pre in sorted(res.glob("*.aupreset")):
+            vd = plistlib.loads(pre.read_bytes()).get("vstdata") or b""
+            if vd[:4] == b"CcnK" and vd[8:12] in (b"FPCh", b"FBCh"):
+                info.update(vst_fxid=vd[16:20].decode("latin1"), vst_fx_version=int.from_bytes(vd[20:24], "big"),
+                            vst_num_programs=int.from_bytes(vd[24:28], "big"))
+                break
+    except Exception:
+        pass
+    return info
+
+
 def scan_au_components(dirs=AU_DIRS) -> list[dict]:
     out, seen = [], set()
     for d in dirs:
@@ -37,8 +57,10 @@ def scan_au_components(dirs=AU_DIRS) -> list[dict]:
                 if key in seen or not ac.get("name"):
                     continue
                 seen.add(key)
-                out.append({"name": ac.get("name"), "type": ac.get("type"), "subtype": ac.get("subtype"),
-                            "manufacturer": ac.get("manufacturer"), "bundle": comp.name})
+                entry = {"name": ac.get("name"), "type": ac.get("type"), "subtype": ac.get("subtype"),
+                         "manufacturer": ac.get("manufacturer"), "bundle": comp.name}
+                entry.update(_symbiosis_info(comp))
+                out.append(entry)
     return out
 
 

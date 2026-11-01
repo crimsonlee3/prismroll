@@ -205,7 +205,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         plan, loaded_keys = {}, set()
         # Plugins that complain when created without saved settings (Logic: "reported a problem ... unstable").
         # Never auto-loaded; users can add names (one per line) to ~/Library/Application Support/FL2Logic/skip-plugins.txt
-        skip_names = ['ada flanger', 'purity']  # both complain when created from an empty preset (KNOWN-BUGS 8)
+        skip_names = ['ada flanger', 'purity']  # complain when created from an EMPTY preset; still loaded when FL settings are copied (KNOWN-BUGS 8, 14)
         skip_file = Path.home() / 'Library' / 'Application Support' / 'FL2Logic' / 'skip-plugins.txt'
         try:
             skip_names += [l.strip().casefold() for l in skip_file.read_text().splitlines() if l.strip() and not l.startswith('#')]
@@ -213,27 +213,37 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             pass
         def _with_state(plug, au):
             # copy the FL settings into the AU when the format is known to match (JUCE plugins for now)
-            b64 = plug.get('juce_state_b64')
-            if not b64 or os.environ.get('FL2LOGIC_NO_SETTINGS') == '1':
+            if os.environ.get('FL2LOGIC_NO_SETTINGS') == '1':
                 return au
             import base64
-            from au_loader import juce_state_xml
-            settings_keys.add(('i', plug.get('source_channel')) if plug.get('location') == 'instrument'
-                              else ('e', plug.get('source_mixer'), plug.get('source_slot')))
-            return dict(au, _state=juce_state_xml(au, base64.b64decode(b64)))
+            from au_loader import juce_state_xml, symbiosis_state_xml
+            key = (('i', plug.get('source_channel')) if plug.get('location') == 'instrument'
+                   else ('e', plug.get('source_mixer'), plug.get('source_slot')))
+            if plug.get('juce_state_b64'):
+                state = juce_state_xml(au, base64.b64decode(plug['juce_state_b64']))
+            elif au.get('wrapper') == 'symbiosis' and plug.get('vst2_chunk_b64'):
+                state = symbiosis_state_xml(au, base64.b64decode(plug['vst2_chunk_b64']), plug.get('vst2_program_name'))
+            else:
+                return au
+            settings_keys.add(key)
+            return dict(au, _state=state)
         settings_keys = set()
-        def _skipped(m):
+        def _skipped(m, plug=None):
+            # plugins on the skip list complain when created from an EMPTY preset; with real FL settings they load
+            if plug is not None and (plug.get('juce_state_b64') or
+                                     ((m.get('au') or {}).get('wrapper') == 'symbiosis' and plug.get('vst2_chunk_b64'))):
+                return False
             n = ((m.get('au') or {}).get('name') or '').casefold()
             return any(k in n for k in skip_names)
         if au_inventory:
-            def _ok(m):
-                return m['status'] in ('exact', 'edition', 'version') and m.get('au') and not _skipped(m)
+            def _ok(m, plug=None):
+                return m['status'] in ('exact', 'edition', 'version') and m.get('au') and not _skipped(m, plug)
             for plug in profile.get('plugins', []):
                 if plug.get('location') != 'instrument':
                     continue
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=True)
                 name = (plug.get('channel_name') or '').strip()
-                if _ok(m) and name:
+                if _ok(m, plug) and name:
                     plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['instrument'] = _with_state(plug, m['au'])
                     plan[name]['keys'].append(('i', plug.get('source_channel')))
             for plug in sorted((p for p in profile.get('plugins', []) if p.get('location') == 'effect'),
@@ -242,7 +252,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 if len(feeders) != 1 or not (routing[feeders[0]].get('name') or '').strip():
                     continue
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=False)
-                if _ok(m):
+                if _ok(m, plug):
                     name = routing[feeders[0]]['name'].strip()
                     plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['effects'].append(_with_state(plug, m['au']))
                     plan[name]['keys'].append(('e', plug.get('source_mixer'), plug.get('source_slot')))
@@ -265,7 +275,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             if key in loaded_keys:
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=plug.get('location') == 'instrument')
                 how = "your FL settings copied" if key in settings_keys else "default settings - re-apply your sound/preset"
-                plugin_rows.append((where, f"LOADED {where:18} FL: {plug.get('product')}  ->  {m['au']['name']} ({how})", {**m, 'status': 'loaded'}))
+                snd = f"  [FL sound: {plug['vst2_program_name']}]" if plug.get('vst2_program_name') else ""
+                plugin_rows.append((where, f"LOADED {where:18} FL: {plug.get('product')}  ->  {m['au']['name']} ({how}){snd}", {**m, 'status': 'loaded'}))
                 continue
             not_loaded.append(f"{plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')}) - {plug.get('location')} on {where}")
             m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory,
@@ -274,7 +285,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
             if m.get('au') and _skipped(m):
                 use += " - not auto-loaded (on the skip list: this plugin reports problems when created without settings)"
-            plugin_rows.append((where, f"{icon} {where:18} FL: {plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')})  ->  {use}", m))
+            snd = f"  [FL sound: {plug['vst2_program_name']}]" if plug.get('vst2_program_name') else ""
+            plugin_rows.append((where, f"{icon} {where:18} FL: {plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')})  ->  {use}{snd}", m))
         not_loaded += [l for l in qs_lines if l.startswith('NOT LOADED')]
         counts = {k: sum(1 for *_, m in plugin_rows if m['status'] == k) for k in ('loaded', 'exact', 'edition', 'version', 'missing')}
         conversion_report = ['CONVERSION REPORT', '',

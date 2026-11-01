@@ -30,6 +30,18 @@ def wrapper_identity(data: bytes) -> dict:
     # (getStateInformation). The same bytes are what the plugin's AU version reads back as "jucePluginState",
     # in both VST2 and VST3 FL saves. Kept base64 so the profile stays JSON.
     st = chunks.get(53, b'')
+    # Plain VST2 "chunk" state (FL wrapper header f7ffffff ?? feffffff, kind 12/13): the plugin's own getChunk()
+    # bytes. Symbiosis-wrapped AUs (SonicCat Purity...) accept exactly these bytes as their preset data.
+    if len(st) > 21 and st[0:4] == b'\xf7\xff\xff\xff' and st[5:9] == b'\xfe\xff\xff\xff' and st[4] in (12, 13):
+        import base64
+        result['vst2_chunk_b64'] = base64.b64encode(st[21:]).decode('ascii')
+        # Patch name: only for makers whose chunk starts with a plain program name (checked on real projects:
+        # LUXONIX/SonicCat Purity "FM Sticky", UAD preset names, Tone2 ElectraX). Others hold internal tags.
+        vendor_l = (result['vendor'] or '').casefold()
+        if any(v in vendor_l for v in ('luxonix', 'soniccat', 'universal audio', 'tone2')):
+            names = re.findall(rb'[A-Za-z][A-Za-z0-9 \-_.,\'&()#+/]{2,27}', st[21:21 + 64])
+            if names and (len(names[0]) >= 5 or b' ' in names[0]) and not names[0].endswith((b'setA', b'Bank')):
+                result['vst2_program_name'] = names[0].decode('ascii', 'replace').strip()
     i = st.find(b'VC2!')
     if i >= 0 and i + 8 <= len(st):
         size = int.from_bytes(st[i + 4:i + 8], 'little')

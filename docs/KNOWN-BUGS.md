@@ -86,3 +86,11 @@ step; if that fails the channel gets an empty Quick Sampler instead of failing t
 FL's wrapper state (chunk 53) holds a JUCE "VC2!" block for JUCE plugins (Valhalla, soothe2...) in both VST2 and
 VST3 saves; it's written into the AU's aupreset as `jucePluginState`. Report says "your FL settings copied".
 Env FL2LOGIC_NO_SETTINGS=1 turns it off.
+
+## 14. Symbiosis-wrapped AUs get the FL sound (v1.17, needs Logic verification)
+SonicCat Purity (formerly LUXONIX Purity) is Sonic Charge's Symbiosis VST->AU wrapper around the VST. Its AU state
+key "vstdata" is a standard .fxp program block (CcnK/FPCh, fxID LXCR, 128 programs) around the VST2 chunk - the same
+chunk FL saves. The converter now writes FL's chunk into "vstdata" (header copied from the bundled factory
+.aupreset; verified byte-identical layout, 115,244 bytes for bAE WAIT's "FM Sticky"). With real settings the plugin
+is loaded even if it is on the skip list (the skip list only guards EMPTY presets). Report lines show the FL patch
+name when the plugin stores one: "[FL sound: FM Sticky]".
