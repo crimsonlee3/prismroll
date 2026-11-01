@@ -51,38 +51,129 @@ def safe_member(name: str) -> bool:
     return not name.endswith("/") and not p.is_absolute() and ".." not in p.parts
 
 
+def scan_bank(f: Path) -> dict:
+    b = {"path": f, "name": f.stem, "files": [], "missing": [], "status": ""}
+    try:
+        z = zipfile.ZipFile(f)
+        bad = z.testzip()
+        b["files"] = [n for n in z.namelist() if safe_member(n)]
+        b["missing"] = [n for n in b["files"] if not (PRESETS / n).exists()]
+        if bad:
+            b["status"] = "damaged"
+        elif not b["files"]:
+            b["status"] = "empty"
+        elif not b["missing"]:
+            b["status"] = "installed"
+        elif len(b["missing"]) < len(b["files"]):
+            b["status"] = "partly"
+        else:
+            b["status"] = "new"
+    except (zipfile.BadZipFile, OSError):
+        b["status"] = "damaged"
+    return b
+
+
 def scan_folder(folder: Path):
     """Return (banks, images). banks: dicts {path,name,files,missing,status}. images: dicts {path,installed}."""
     banks, images = [], []
     for f in sorted(folder.rglob("*")):
-        if f.name.startswith("._"):
+        if f.name.startswith("._") or "__MACOSX" in f.parts:
             continue
         low = f.name.lower()
         if low.endswith(BANK_EXT) and f.is_file():
-            b = {"path": f, "name": f.stem, "files": [], "missing": [], "status": ""}
-            try:
-                z = zipfile.ZipFile(f)
-                bad = z.testzip()
-                b["files"] = [n for n in z.namelist() if safe_member(n)]
-                b["missing"] = [n for n in b["files"] if not (PRESETS / n).exists()]
-                if bad:
-                    b["status"] = "damaged"
-                elif not b["files"]:
-                    b["status"] = "empty"
-                elif not b["missing"]:
-                    b["status"] = "installed"
-                elif len(b["missing"]) < len(b["files"]):
-                    b["status"] = "partly"
-                else:
-                    b["status"] = "new"
-            except (zipfile.BadZipFile, OSError) as e:
-                b["status"] = "damaged"
-            banks.append(b)
+            banks.append(scan_bank(f))
         elif low.endswith(".part") or low.endswith(".crdownload"):
             banks.append({"path": f, "name": f.name, "files": [], "missing": [], "status": "unfinished download"})
-        elif low.endswith(".png") and f.is_file() and f.parent.name.lower() in ("images", "image", "artwork", "png", "pngs", "covers"):
+        elif low.endswith(".png") and f.is_file() and any(p.lower() in ("images", "image", "artwork", "png", "pngs", "covers", "bank images") for p in f.relative_to(folder).parts[:-1]):
             images.append({"path": f, "installed": (PACKS / f.name).exists()})
     return banks, images
+
+
+ARCHIVE_EXT = (".zip", ".rar", ".7z")
+UNPACK = HOME / "Library" / "Caches" / "AnalogLabBankInstaller" / "unpacked"
+
+
+def _wanted(name: str) -> bool:
+    low = name.lower()
+    return (low.endswith(BANK_EXT) or low.endswith(".png") or low.endswith(ARCHIVE_EXT)) and "__macosx" not in low \
+        and not Path(name).name.startswith("._")
+
+
+def unpack_archive(arc: Path, report=lambda s: None) -> Path:
+    """Unpack only banks, pictures and inner archives from a .zip/.rar/.7z into a private cache folder."""
+    dest = UNPACK / f"{arc.stem}-{abs(hash((str(arc), arc.stat().st_size))) % 10**8}"
+    done = dest / ".done"
+    if done.exists():
+        return dest
+    shutil.rmtree(dest, ignore_errors=True); dest.mkdir(parents=True)
+    report(f"Unpacking {arc.name}...")
+    if arc.suffix.lower() == ".zip":
+        with zipfile.ZipFile(arc) as z:
+            for n in z.namelist():
+                if safe_member(n) and _wanted(n):
+                    out = dest / n
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    with z.open(n) as src, open(out, "wb") as o:
+                        shutil.copyfileobj(src, o)
+    else:
+        # macOS's built-in tar (libarchive) reads .rar and .7z
+        r = subprocess.run(["/usr/bin/tar", "-xf", str(arc), "-C", str(dest)], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"could not unpack {arc.name}: {r.stderr.strip()[:300]}")
+    done.write_text("ok")
+    return dest
+
+
+def expand_sources(sources, report=lambda s: None):
+    """Folders / bank files / archives -> list of (label, folder-or-file) to scan. Archives (also ones inside
+    folders or inside other archives) are unpacked first."""
+    out, seen = [], set()
+
+    def add(label, path, depth=0):
+        key = str(path)
+        if key in seen or depth > 3:
+            return
+        seen.add(key)
+        if path.is_file() and path.name.lower().endswith(ARCHIVE_EXT):
+            d = unpack_archive(path, report)
+            add(f"{label}", d, depth + 1)
+        elif path.is_dir():
+            out.append((label, path))
+            for inner in path.rglob("*"):
+                if inner.is_file() and inner.name.lower().endswith(ARCHIVE_EXT) and not inner.name.startswith("._"):
+                    add(f"{label} > {inner.name}", inner, depth + 1)
+        elif path.is_file() and path.name.lower().endswith(BANK_EXT):
+            out.append((label, path))
+
+    for s in sources:
+        p = Path(s)
+        if p.exists():
+            add(p.name, p)
+    return out
+
+
+def scan_sources(sources, report=lambda s: None):
+    banks, images, seen_img = [], [], set()
+    for label, path in expand_sources(sources, report):
+        report(f"Checking {label}...")
+        if path.is_file():
+            b, i = [scan_bank(path)], []
+        else:
+            b, i = scan_folder(path)
+        for x in b:
+            x["source"] = label
+        banks += b
+        for im in i:
+            if im["path"].name not in seen_img:
+                seen_img.add(im["path"].name); images.append(im)
+    # the same bank found in several sources: keep one copy
+    uniq, names = [], set()
+    for b in banks:
+        k = (b["name"].lower(), len(b["files"]))
+        if k in names and b["status"] != "damaged":
+            continue
+        names.add(k); uniq.append(b)
+    return uniq, images
 
 
 def analog_lab_running() -> bool:
@@ -118,6 +209,8 @@ def install(banks, images, refresh_db: bool, progress):
             z = zipfile.ZipFile(b["path"])
             for n in b["missing"]:
                 dst = pres / n
+                if dst.exists():
+                    continue
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(n) as src, open(dst, "wb") as out:
                     shutil.copyfileobj(src, out)
@@ -150,6 +243,7 @@ def install(banks, images, refresh_db: bool, progress):
                 cmds.append(f"if [ -e {shlex.quote(str(p))} ]; then mv {shlex.quote(str(p))} {shlex.quote(str(backup))}/; fi")
         run_as_admin("; ".join(cmds))
         progress("Checking...", 95)
+        added = sorted(set(added))
         not_there = [a for a in added if not Path(a).exists()]
         if not_there:
             raise RuntimeError(f"{len(not_there)} files did not arrive (first: {not_there[0]})")
@@ -186,25 +280,48 @@ def restore_database(backup: Path):
 def run():
     root = tk.Tk(); root.title("Analog Lab Bank Installer"); root.geometry("980x640")
     q = queue.Queue()
-    folder = tk.StringVar()
+    sources: list[str] = []
     default = HOME / "Downloads" / "Analog Lab Banks 2 (not installed yet)"
     if default.is_dir():
-        folder.set(str(default))
+        sources.append(str(default))
     refresh = tk.BooleanVar(value=False)
-    status = tk.StringVar(value="Choose a folder with .labx / .mtlx banks (and an Images folder if it has one), then Scan.")
+    status = tk.StringVar(value="Add folders, .zip/.rar files or .labx banks (as many as you like), then Scan.")
     state = {"banks": [], "images": []}
 
     top = ttk.Frame(root, padding=8); top.pack(fill="x")
-    ttk.Label(top, text="Banks folder:").pack(side="left")
-    ttk.Entry(top, textvariable=folder, width=80).pack(side="left", padx=6)
-    ttk.Button(top, text="Choose...", command=lambda: folder.set(filedialog.askdirectory(initialdir=str(HOME / "Downloads")) or folder.get())).pack(side="left")
-    scan_btn = ttk.Button(top, text="Scan"); scan_btn.pack(side="left", padx=6)
+    ttk.Label(top, text="Sources (folders, .zip, .rar, .labx):").pack(anchor="w")
+    srcbox = tk.Listbox(top, height=5, selectmode="extended"); srcbox.pack(fill="x", pady=4)
+    def refresh_src():
+        srcbox.delete(0, "end")
+        for s_ in sources:
+            srcbox.insert("end", s_)
+    refresh_src()
+    sb = ttk.Frame(top); sb.pack(fill="x")
+    def add_folder():
+        d = filedialog.askdirectory(initialdir=str(HOME / "Downloads"))
+        if d and d not in sources:
+            sources.append(d); refresh_src()
+    def add_files():
+        fs = filedialog.askopenfilenames(initialdir=str(HOME / "Downloads"), title="Choose .zip / .rar / .labx files",
+                                         filetypes=[("Banks and archives", "*.zip *.rar *.7z *.labx *.mtlx"), ("All files", "*.*")])
+        for f_ in fs:
+            if f_ not in sources:
+                sources.append(f_)
+        refresh_src()
+    def remove_src():
+        for i_ in reversed(srcbox.curselection()):
+            sources.pop(i_)
+        refresh_src()
+    ttk.Button(sb, text="Add folder...", command=add_folder).pack(side="left")
+    ttk.Button(sb, text="Add zip / rar / bank files...", command=add_files).pack(side="left", padx=6)
+    ttk.Button(sb, text="Remove selected", command=remove_src).pack(side="left")
+    scan_btn = ttk.Button(sb, text="Scan all"); scan_btn.pack(side="right")
 
     summary = tk.StringVar()
     ttk.Label(root, textvariable=summary, font=("Helvetica", 13, "bold"), padding=(8, 0)).pack(anchor="w")
-    cols = ("bank", "status", "presets")
+    cols = ("bank", "status", "presets", "source")
     tree = ttk.Treeview(root, columns=cols, show="headings", selectmode="extended")
-    for c, t, w in (("bank", "Bank", 560), ("status", "Status", 200), ("presets", "Presets", 120)):
+    for c, t, w in (("bank", "Bank", 380), ("status", "Status", 170), ("presets", "Presets", 80), ("source", "From", 330)):
         tree.heading(c, text=t); tree.column(c, width=w, anchor="w")
     for tag, col in (("new", "#0969da"), ("partly", "#9a6700"), ("installed", "#1a7f37"), ("bad", "#cf222e"), ("img", "#555555")):
         tree.tag_configure(tag, foreground=col)
@@ -225,13 +342,12 @@ def run():
             b.state(["disabled"] if on else ["!disabled"])
 
     def do_scan():
-        f = Path(folder.get())
-        if not f.is_dir():
-            status.set("That folder doesn't exist."); return
+        if not sources:
+            status.set("Add at least one folder or file first."); return
         tree.delete(*tree.get_children()); busy(True); status.set("Scanning...")
         def work():
             try:
-                q.put(("scan", scan_folder(f)))
+                q.put(("scan", scan_sources(list(sources), lambda m: q.put(("prog", (m, 0))))))
             except Exception as e:
                 q.put(("error", str(e)))
         threading.Thread(target=work, daemon=True).start()
@@ -245,10 +361,10 @@ def run():
         for b in sorted(banks, key=lambda b: (b["status"] == "installed", b["name"].lower())):
             tag = b["status"] if b["status"] in ("new", "partly", "installed") else "bad"
             n = f"{len(b['files']) - len(b['missing'])}/{len(b['files'])}" if b["files"] else ""
-            tree.insert("", "end", values=(b["name"], label.get(b["status"], b["status"]), n), tags=(tag,))
+            tree.insert("", "end", values=(b["name"], label.get(b["status"], b["status"]), n, b.get("source", "")), tags=(tag,))
         newimg = [i for i in images if not i["installed"]]
         if images:
-            tree.insert("", "end", values=(f"Bank pictures (Images folder): {len(images)}", f"{len(newimg)} to add", ""), tags=("img",))
+            tree.insert("", "end", values=(f"Bank pictures found: {len(images)}", f"{len(newimg)} to add", "", ""), tags=("img",))
         todo = [b for b in banks if b["status"] in ("new", "partly")]
         summary.set(f"{len(banks)} banks: {len(todo)} to install, {sum(b['status'] == 'installed' for b in banks)} already installed"
                     + (f", {sum(b['status'] not in ('new','partly','installed') for b in banks)} damaged/unfinished" if any(b['status'] not in ('new','partly','installed') for b in banks) else "")
@@ -322,9 +438,8 @@ def run():
                     status.set(v[0]); bar["value"] = v[1]
                 elif k == "done":
                     bar["value"] = 100; status.set(v); busy(False); log(v)
-                    f = Path(folder.get())
-                    if f.is_dir():
-                        threading.Thread(target=lambda: q.put(("rescan", scan_folder(f))), daemon=True).start()
+                    if sources:
+                        threading.Thread(target=lambda: q.put(("rescan", scan_sources(list(sources)))), daemon=True).start()
                 elif k == "error":
                     bar["value"] = 0; busy(False); status.set("Problem: " + v); log("ERROR " + v)
                     messagebox.showerror("Problem", v)
@@ -332,7 +447,7 @@ def run():
             pass
         root.after(200, poll)
     poll()
-    if folder.get():
+    if sources:
         root.after(300, do_scan)
     root.mainloop()
 
