@@ -66,6 +66,7 @@ class AudioPlan:
     basic_gain: float
     full_span_beats: float | None
     derived_end: bool
+    out_rate: int | None = None  # one project-wide sample rate (Logic plays other rates at the wrong speed)
 
 
 def _tag(element: ET.Element) -> str:
@@ -517,7 +518,7 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
     if full_span is None:
         # No declared source musical span is only unambiguous for a native-time
         # crop.  The later frame comparison proves it really is native-time.
-        if pitch_cents != 0:
+        if pitch_cents != 0 and stretch_mode == 0:
             # FL "Resample" playback: no declared musical span, pitch changes speed too (like a turntable).
             # Source consumed = clip time x 2^(cents/1200). Later the stretch runs with tempo = pitch = that
             # ratio, which is the same as resampling.
@@ -525,6 +526,10 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
             span = duration_beats * 60.0 / bpm * rate
             cut_end = explicit_end if explicit_end is not None else min(media.duration_seconds, cut_start + span)
             derived_end = explicit_end is None
+        elif pitch_cents != 0:
+            # FL stretch mode (not Resample) with only a pitch change: timing stays native, pitch moves.
+            native = duration_beats * 60.0 / bpm
+            cut_end = explicit_end if explicit_end is not None else min(media.duration_seconds, cut_start + native)
         elif explicit_end is None:
             if cut_start != 0:
                 raise ValueError("audio sentinel end with nonzero start lacks FL full-span geometry")
@@ -661,12 +666,15 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
                         allow_audio_approximation: bool, events: list[dict[str, Any]]) -> tuple[Path, bool]:
     """Create/cache verified integer PCM and return (path, approximation_used)."""
     source_frames = plan.cut_last_frame - plan.cut_first_frame
-    needs_timing = source_frames != plan.target_frames
+    out_rate = plan.out_rate or plan.media.sample_rate
+    # source length expressed in output-rate frames (equal to source_frames when rates match)
+    source_frames_out = source_frames * out_rate / plan.media.sample_rate
+    needs_timing = abs(source_frames_out - plan.target_frames) > 1
     needs_pitch = not math.isclose(plan.pitch_cents, 0.0, abs_tol=1e-10)
     approximation = needs_timing or needs_pitch
     if approximation and not allow_audio_approximation:
         raise ValueError("audio stretch/pitch needs approximation; pass allow_audio_approximation=True")
-    if not approximation and abs(source_frames - plan.target_frames) > 1:
+    if not approximation and abs(source_frames_out - plan.target_frames) > 1:
         raise ValueError("native-time PCM crop does not agree with target frame geometry")
     source_hash = _sha256_file(plan.media.path)
     key = {
@@ -675,6 +683,7 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
         "last": plan.cut_last_frame,
         "target": plan.target_frames,
         "rate": plan.media.sample_rate,
+        "out_rate": out_rate,
         "channels": plan.media.channels,
         "pitch_cents": round(plan.pitch_cents, 10),
         "gain": round(baked_gain, 12),
@@ -684,7 +693,7 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
     digest = hashlib.sha256(json.dumps(key, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", plan.media.path.stem)[:48] or "audio"
     destination = working_dir / f"{stem}-{digest[:20]}.wav"
-    if _cached_working_ok(destination, rate=plan.media.sample_rate,
+    if _cached_working_ok(destination, rate=out_rate,
                           channels=plan.media.channels, frames=plan.target_frames):
         return destination, approximation
     # A stale or malformed cache entry is not trusted.  Replace it only in the
@@ -696,7 +705,7 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
         filters = [f"atrim=start_sample={plan.cut_first_frame}:end_sample={plan.cut_last_frame}",
                    "asetpts=PTS-STARTPTS"]
         if approximation:
-            tempo = source_frames / plan.target_frames
+            tempo = source_frames_out / plan.target_frames
             pitch = 2.0 ** (plan.pitch_cents / 1200.0)
             filters.append(f"rubberband=tempo={tempo:.16g}:pitch={pitch:.16g}")
         if not math.isclose(baked_gain, 1.0, abs_tol=1e-12):
@@ -704,7 +713,7 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
         _run_ffmpeg([
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
             "-i", str(plan.media.path), "-af", ",".join(filters),
-            "-ar", str(plan.media.sample_rate), "-ac", str(plan.media.channels),
+            "-ar", str(out_rate), "-ac", str(plan.media.channels),
             "-c:a", "pcm_s24le", "-map_metadata", "-1", str(raw_temp),
         ], "rendering guarded PCM")
         rate, channels, raw_frames = _wav_geometry(raw_temp)
@@ -719,7 +728,7 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
             _run_ffmpeg([
                 "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                 "-i", str(plan.media.path), "-af", ",".join(filters),
-                "-ar", str(plan.media.sample_rate), "-ac", str(plan.media.channels),
+                "-ar", str(out_rate), "-ac", str(plan.media.channels),
                 "-c:a", "pcm_s24le", "-map_metadata", "-1", str(raw_temp),
             ], "re-rendering stretched PCM with length correction")
             rate, channels, raw_frames = _wav_geometry(raw_temp)
@@ -727,7 +736,7 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
                    "Re-rendered a time-stretched clip with a corrected tempo ratio to match its FL length.",
                    source_channel=plan.channel_id, attempt=tries, raw_frames=raw_frames,
                    target_frames=plan.target_frames)
-        if (rate, channels) != (plan.media.sample_rate, plan.media.channels):
+        if (rate, channels) != (out_rate, plan.media.channels):
             raise ValueError("ffmpeg working PCM changed source rate/channel geometry")
         frame_delta = raw_frames - plan.target_frames
         if frame_delta:
@@ -743,12 +752,12 @@ def _make_working_audio(plan: AudioPlan, working_dir: Path, *, baked_gain: float
                 _run_ffmpeg([
                     "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                     "-i", str(raw_temp), "-af", f"apad=whole_len={plan.target_frames},atrim=end_sample={plan.target_frames}",
-                    "-ar", str(plan.media.sample_rate), "-ac", str(plan.media.channels),
+                    "-ar", str(out_rate), "-ac", str(plan.media.channels),
                     "-c:a", "pcm_s24le", "-map_metadata", "-1", str(destination),
                 ], "aligning tiny PCM frame quantization")
         else:
             os.replace(raw_temp, destination)
-        if not _cached_working_ok(destination, rate=plan.media.sample_rate,
+        if not _cached_working_ok(destination, rate=out_rate,
                                   channels=plan.media.channels, frames=plan.target_frames):
             raise ValueError("working PCM cache validation failed")
     finally:
@@ -779,7 +788,7 @@ def _append_audio_clip(clips: ET.Element, plan: AudioPlan, embedded_path: str, w
                                            "name": str(name)})
     lanes = ET.SubElement(leaf, "Lanes")
     warps = ET.SubElement(lanes, "Warps", {"timeUnit": "beats", "contentTimeUnit": "seconds"})
-    seconds = plan.target_frames / plan.media.sample_rate
+    seconds = plan.target_frames / (plan.out_rate or plan.media.sample_rate)
     ET.SubElement(warps, "Warp", {"time": "0", "contentTime": "0"})
     ET.SubElement(warps, "Warp", {"time": _number(plan.duration_beats), "contentTime": _number(seconds)})
     audio = ET.SubElement(warps, "Audio", {"duration": _number(seconds), "algorithm": "none"})
@@ -1108,6 +1117,23 @@ def repair_intermediate(
             _event(events, "fl_mixer_level_applied", "info", "FL mixer insert fader level applied to the track.",
                    track=track_id, mixer_gain=round(g, 4))
 
+    # One sample rate for every audio file: Logic plays a file whose rate differs from the
+    # project's at the wrong speed and pitch (seen: 48 kHz FL renders in a 44.1 kHz project
+    # played ~9% slow and ~1.5 semitones flat). Pick the rate covering the most clip time.
+    if audio_plans:
+        weight: dict[int, float] = defaultdict(float)
+        for plan in audio_plans:
+            weight[plan.media.sample_rate] += plan.duration_beats
+        out_rate = max(weight, key=lambda r: (weight[r], r))
+        if len(weight) > 1:
+            _event(events, "audio_sample_rate_unified", "info",
+                   "Source audio used several sample rates; all clips were converted to one project rate.",
+                   project_rate=out_rate, source_rates=sorted(weight))
+        from dataclasses import replace as _dc_replace
+        audio_plans = [_dc_replace(plan, out_rate=out_rate,
+                                   target_frames=round(plan.duration_beats * 60.0 / bpm * out_rate))
+                       for plan in audio_plans]
+
     gains_by_track: dict[str, set[float]] = defaultdict(set)
     for plan in audio_plans:
         gains_by_track[plan.track_id].add(round(plan.basic_gain, 12))
@@ -1145,7 +1171,8 @@ def repair_intermediate(
             "start_beats": plan.start_beats,
             "duration_beats": plan.duration_beats,
             "target_frames": plan.target_frames,
-            "sample_rate": plan.media.sample_rate,
+            "sample_rate": plan.out_rate or plan.media.sample_rate,
+            "source_sample_rate": plan.media.sample_rate,
             "channels": plan.media.channels,
             "working_file": embedded_path,
             "pitch_semitones_applied": plan.pitch_cents / 100.0,

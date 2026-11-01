@@ -60,3 +60,11 @@ store the plain integer (3072). Reading the integer as float bits gave ~1e-44 be
 Some AUs (Plugin Alliance ADA Flanger) make Logic warn "reported a problem... unstable" when created with no
 saved settings. They are never auto-loaded: built-in skip list + user list
 `~/Library/Application Support/FL2Logic/skip-plugins.txt` (one name per line).
+
+## 9. 48 kHz audio played slow and flat in Logic (fixed v1.14)
+Sad Boi: FL renders (Keyscape/ElectraX/Analog Lab, recorded takes) were 48 kHz, vocals 44.1 kHz. With mixed rates
+the writer left the project at its default 44.1 kHz and Logic played the 48 kHz files ~9% slow and ~1.5 semitones
+flat (off beat / off key while MIDI was fine). Guard: every clip is converted to ONE project rate (the rate
+covering the most clip time) and the project is set to it; event `audio_sample_rate_unified`.
+Also: a pitch set in FL's time-stretch panel with a stretch mode (not Resample) and no stretch length is now a
+pure pitch shift at native timing; only Resample (mode 0) changes speed with pitch.
