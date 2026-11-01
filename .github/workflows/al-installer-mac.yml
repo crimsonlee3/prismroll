@@ -1,0 +1,37 @@
+name: Analog Lab Bank Installer app
+on:
+  push:
+    branches: [al-installer]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyinstaller
+      - name: Build
+        run: |
+          set -e
+          cd al-installer
+          pyinstaller --noconfirm --windowed --name "Analog Lab Bank Installer" --osx-bundle-identifier com.crimsonlee3.albankinstaller \
+            --hidden-import tkinter --hidden-import tkinter.ttk --hidden-import tkinter.filedialog --hidden-import tkinter.messagebox al_installer.py
+          codesign --force --deep -s - "dist/Analog Lab Bank Installer.app"
+          python -c "import ast,sys; ast.parse(open('al_installer.py').read())"
+      - name: Publish
+        run: |
+          set -e
+          cd al-installer/dist && ditto -c -k --sequesterRsrc --keepParent "Analog Lab Bank Installer.app" AnalogLabBankInstaller-macOS.zip && ls -la
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "ci"; git config user.email "ci@users.noreply.github.com"
+          cp al-installer/dist/AnalogLabBankInstaller-macOS.zip /tmp/
+          git checkout --orphan builds/al-installer
+          git rm -rf --cached . >/dev/null
+          mkdir -p out && cp /tmp/AnalogLabBankInstaller-macOS.zip out/
+          git add -f out/AnalogLabBankInstaller-macOS.zip
+          git commit -m "AL Installer build ${GITHUB_SHA}"
+          git push -f origin HEAD:refs/heads/builds/al-installer
