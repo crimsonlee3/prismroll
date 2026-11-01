@@ -99,3 +99,8 @@ name when the plugin stores one: "[FL sound: FM Sticky]".
 The AU scan marks an AU as JUCE when its executable contains "jucePluginState". For those, FL's plain VST2 chunk
 (e.g. Cableguys HalfTime/ShaperBox, SIR StandardCLIP, many Plugin Alliance bx_) is written as jucePluginState, same as
 the "VC2!" case. Not covered yet (each needs one Logic capture): Waves, UAD, FabFilter, Soundtoys, Arturia, NI, Roland.
+
+## 16. Older plugin version not installed -> load the newest installed one (fixed, next build)
+"FabFilter Pro-Q" (v1) matched nothing because "pro" is an edition word and was stripped, leaving "q". A
+version rule on the full name now maps it to the newest installed Pro-Q (4 > 3 > 2); same for Pro-C -> Pro-C 2.
+Report: "different version of the same product" (settings start at default - formats differ between versions).

@@ -141,11 +141,16 @@ def match(product: str, vendor: str | None, inventory: list[dict], *, instrument
         elif jw and re.sub(r"\d+", "", jw) == re.sub(r"\d+", "", jp) and len(re.sub(r"\d+", "", jw)) >= 4 \
                 and (same_vendor or not vtok):
             cands.append((1 + same_vendor + stereo_bonus, "version", au))
+        elif same_vendor and re.sub(r"\d+", "", "".join(want)) == re.sub(r"\d+", "", "".join(ptok)) \
+                and len(re.sub(r"\d+", "", "".join(want))) >= 3:
+            # Same product, other version, where edition words ("Pro") are part of the name: FabFilter "Pro-Q"
+            # (v1, not installed) -> newest installed Pro-Q 4/3/2. Newest wins via the version sort below.
+            cands.append((1 + same_vendor + stereo_bonus, "version", au))
     if not cands:
         return {"status": "missing", "au": None, "note": "not installed as an Audio Unit on this Mac"}
     # Same score: prefer the newest installed version (e.g. WaveShell1-AU 15.x over 14.x) and short names.
     def _ver(au):
-        nums = re.findall(r"\d+(?:\.\d+)*", au.get("bundle") or "")
+        nums = re.findall(r"\d+(?:\.\d+)*", au.get("bundle") or "") or re.findall(r"\d+(?:\.\d+)*", au.get("name") or "")
         return tuple(int(x) for x in nums[-1].split(".")) if nums else ()
     cands.sort(key=lambda c: (-c[0], tuple(-x for x in _ver(c[2])), len(c[2]["name"])))
     score, status, au = cands[0]
