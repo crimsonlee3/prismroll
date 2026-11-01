@@ -90,6 +90,23 @@ def run(app):
     start_btn = ttk.Button(bf, text="Start"); start_btn.pack(side="left")
     ttk.Button(bf, text="Open Logic projects folder", command=lambda: out_var.get() and subprocess.run(["open", out_var.get()])).pack(side="left", padx=6)
     ttk.Button(bf, text="Open log", command=lambda: subprocess.run(["open", str(app.LOG)])).pack(side="left")
+
+    def edit_skip_list():
+        f = app.SUPPORT / "skip-plugins.txt"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        if not f.exists():
+            f.write_text("# One plugin name (or part of it) per line. These are never loaded automatically -\n"
+                         "# use this for plugins that make Logic say 'reported a problem... unstable'.\n"
+                         "# Already built in: ada flanger, purity\n")
+        w = tk.Toplevel(root); w.title("Plugins to never auto-load"); w.geometry("520x360")
+        ttk.Label(w, text="One plugin name per line (lines starting with # are notes):", padding=6).pack(anchor="w")
+        txt = tk.Text(w, height=14); txt.pack(fill="both", expand=True, padx=6)
+        txt.insert("1.0", f.read_text())
+        def save():
+            f.write_text(txt.get("1.0", "end").rstrip() + "\n"); w.destroy()
+            step_var.set("Saved. Reconvert a project for the change to apply.")
+        ttk.Button(w, text="Save", command=save).pack(pady=6)
+    ttk.Button(bf, text="Plugins to never auto-load…", command=edit_skip_list).pack(side="left", padx=6)
     ttk.Label(bf, text="Double-click a finished project to open its folder.").pack(side="right")
 
     def on_double(_e):

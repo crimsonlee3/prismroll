@@ -205,7 +205,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         plan, loaded_keys = {}, set()
         # Plugins that complain when created without saved settings (Logic: "reported a problem ... unstable").
         # Never auto-loaded; users can add names (one per line) to ~/Library/Application Support/FL2Logic/skip-plugins.txt
-        skip_names = ['ada flanger']
+        skip_names = ['ada flanger', 'purity']  # both complain when created from an empty preset (KNOWN-BUGS 8)
         skip_file = Path.home() / 'Library' / 'Application Support' / 'FL2Logic' / 'skip-plugins.txt'
         try:
             skip_names += [l.strip().casefold() for l in skip_file.read_text().splitlines() if l.strip() and not l.startswith('#')]

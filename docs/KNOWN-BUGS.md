@@ -57,7 +57,7 @@ store the plain integer (3072). Reading the integer as float bits gave ~1e-44 be
 "conflicted" and was stretched wrongly (My Sins 120). Raw values < 0x00800000 are now read as integers.
 
 ## 8. Plugins that misbehave at default state
-Some AUs (Plugin Alliance ADA Flanger) make Logic warn "reported a problem... unstable" when created with no
+Some AUs (Plugin Alliance ADA Flanger; SonicCat Purity - the FL project had the old LUXONIX VST2, added v1.17) make Logic warn "reported a problem... unstable" when created with no
 saved settings. They are never auto-loaded: built-in skip list + user list
 `~/Library/Application Support/FL2Logic/skip-plugins.txt` (one name per line).
 
