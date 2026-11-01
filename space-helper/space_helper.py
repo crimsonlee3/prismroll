@@ -35,17 +35,76 @@ KNOWN = [
     ("Library/Developer/CoreSimulator", "move", "iPhone simulators (Xcode)"),
     (".ollama", "move", "Local AI models (Ollama)"),
     ("Splice", "move", "Splice samples - after moving, point Splice to the new folder (or keep the link)"),
-    ("Acustica", "move", "Acustica plugin data - keep the link so the plugins still find it"),
+    ("Acustica", "move", "Acustica plugin data - move only with the link on and the drive always plugged in"),
     ("Music/Logic", "move", "Logic projects"),
     ("Music/Audio Music Apps", "move", "Logic user presets/patches - keep the link"),
     ("Library/Audio/Apple Loops", "move", "Apple Loops - better: Logic > Sound Library > Relocate"),
     ("Movies", "move", "Videos"),
-    ("Downloads", "move", "Downloads - installers (.dmg/.pkg/.zip) can usually be deleted"),
-    ("Desktop", "move", "Desktop files"),
-    ("Documents", "move", "Documents"),
+    ("Downloads", "info", "Whole Downloads folder - see the items below for what to clean or move"),
+    ("Desktop", "info", "Whole Desktop - see the items below"),
+    ("Documents", "info", "Whole Documents folder - see the items below"),
     ("Library/Application Support/MobileSync/Backup", "move", "iPhone/iPad backups"),
 ]
-INSTALLER_EXT = {".dmg", ".pkg", ".iso", ".zip", ".rar", ".7z"}
+INSTALLER_EXT = {".dmg", ".pkg", ".iso", ".zip", ".rar", ".7z", ".exe", ".msi"}
+DEFAULT_DEST = "/Volumes/Ultimate Powerful/MacBook"
+BAD_WIN_CHARS = set(':*?"<>|\\')
+MAC_ONLY = (".photoslibrary", ".musiclibrary", ".tvlibrary", ".backupbundle", ".sparsebundle", "Time Machine")
+
+
+def recommend(p: Path, siblings: set) -> tuple[str, str]:
+    """(category, plain-English advice) for one item in Downloads/Desktop/Documents."""
+    n, low = p.name, p.name.lower()
+    stem = n[:-len(p.suffix)] if p.suffix else n
+    if p.is_file() and p.suffix.lower() in INSTALLER_EXT:
+        if stem in siblings or stem.rstrip(" 0123456789") in siblings:
+            return "clean", "Archive of a folder you already unpacked - the archive can go"
+        return "clean", "Installer/archive - delete if you already installed it (or move it to the drive to keep it)"
+    if n.endswith(" 2") and n[:-2] in siblings:
+        return "clean", "Looks like a second copy of '" + n[:-2] + "' - check, then Trash one"
+    if p.is_dir() and (p / "Info.plist").exists() and (p / "MacOS").exists():
+        return "clean", "Leftover unpacked installer/app contents - safe to Trash if the app is installed"
+    import re
+    if any(k in low for k in ("installer", "setup", "r2r", "patch", "v.r", "u2b")) or re.search(r"\bv\d+\.\d", low):
+        return "clean", "Installer files - delete if already installed (move to the drive to keep a copy)"
+    if any(k in low for k in ("sample", "loops", "kit", "bank", "cymatics", "splice", "pack", "drum", "vocal")):
+        return "move", "Samples/sound banks - move to the drive (point your apps there if they use them)"
+    if low == "acustica" or "acustica" in low:
+        return "move", "Acustica plugin library - plugins need it: move only with the link on and the drive always plugged in"
+    if p.is_dir() and any(f.suffix.lower() in (".mp4", ".mov", ".mts") for f in list(p.iterdir())[:40]):
+        return "move", "Videos - move to the drive"
+    if p.suffix.lower() in (".mp4", ".mov", ".wav", ".aif", ".aiff", ".mp3", ".m4a"):
+        return "move", "Media file - move to the drive"
+    return "move", "Big item - move to the drive if you don't use it every day"
+
+
+def ntfs_check(p: Path) -> dict:
+    """Problems this item would have on an NTFS (Windows) drive."""
+    bad, links, mac_only = [], 0, None
+    for part in (p.name,):
+        if any(k in part for k in MAC_ONLY):
+            mac_only = part
+    items = [(str(p.parent), [], [p.name])] if p.is_file() else os.walk(p)
+    for root, dirs, files in items:
+        for name in list(dirs) + list(files):
+            if any(k in name for k in MAC_ONLY):
+                mac_only = mac_only or name
+            if any(c in BAD_WIN_CHARS for c in name) or name.endswith((" ", ".")):
+                bad.append(os.path.join(root, name))
+            if os.path.islink(os.path.join(root, name)):
+                links += 1
+    return {"bad_names": bad, "links": links, "mac_only": mac_only}
+
+
+def drive_can_link(dest_root: Path) -> bool:
+    probe = dest_root / ".msh_link_probe"
+    try:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        if probe.is_symlink():
+            probe.unlink()
+        os.symlink("nowhere", probe); probe.unlink()
+        return True
+    except OSError:
+        return False
 
 
 def human(n: float) -> str:
@@ -131,7 +190,13 @@ def move_to_external(p: Path, dest_root: Path, make_link: bool, progress=lambda 
     if p.is_symlink():
         raise RuntimeError(f"{p} is already a link (probably moved before)")
     rel = p.resolve().relative_to(HOME.resolve())
-    target = dest_root / "From Mac" / rel
+    dest_root.mkdir(parents=True, exist_ok=True)
+    target = dest_root / rel
+    chk = ntfs_check(p)
+    if chk["mac_only"]:
+        raise RuntimeError(f"{p.name} contains '{chk['mac_only']}', which only works on a Mac-formatted drive - not moved")
+    if chk["links"] and not drive_can_link(dest_root):
+        raise RuntimeError(f"{p.name} contains {chk['links']} macOS shortcut files this drive can't store - not moved")
     if target.exists():
         raise RuntimeError(f"{target} already exists on the drive - not overwriting")
     need = du(p)
@@ -157,6 +222,15 @@ def move_to_external(p: Path, dest_root: Path, make_link: bool, progress=lambda 
     rec = {"original": str(p), "moved_to": str(target), "link": make_link, "bytes": need, "when": time.time()}
     moves = load_moves(); moves.append(rec); save_moves(moves)
     log(f"MOVE {p} -> {target} (link={make_link}, {human(need)})")
+    if chk["bad_names"]:
+        with open(dest_root / "Names Windows can't open.txt", "a") as fh:
+            fh.write("\n".join(chk["bad_names"]) + "\n")
+        log(f"{len(chk['bad_names'])} names in {p.name} won't open on Windows (fine on the Mac)")
+    try:
+        with open(dest_root / "Moved from Mac.txt", "a") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M')}\t{human(need)}\t~/{rel}\t-> {target}\n")
+    except OSError:
+        pass
     return target
 
 
@@ -203,24 +277,27 @@ def scan(report):
             yield p, du(p), cat, note
             seen.add(p.resolve())
     for p in sorted(HOME.iterdir()):
-        if p.resolve() in seen or p.name in ("Library", "Music", ".Trash") or p.is_symlink():
+        if p.resolve() in seen or p.name in ("Library", "Music", ".Trash", "Downloads", "Desktop", "Documents") or p.is_symlink():
             continue
         report(f"Measuring {p.name}...")
         s = du(p)
         if s > 500 * 1024**2:
             yield p, s, "move", "Other big folder in your home"
-    dl = HOME / "Downloads"
-    if dl.is_dir():
-        for f in dl.iterdir():
-            if f.suffix.lower() in INSTALLER_EXT and f.is_file() and f.stat().st_size > 50 * 1024**2:
-                yield f, f.stat().st_size, "clean", "Installer/archive in Downloads (usually safe to delete)"
-    logic = HOME / "Music" / "Logic"
-    if logic.is_dir():
-        for f in logic.iterdir():
-            if f.suffix == ".logicx" or f.is_dir():
-                s = du(f)
-                if s > 300 * 1024**2:
-                    yield f, s, "move", "Logic project"
+    for folder in ("Downloads", "Desktop", "Documents"):
+        base = HOME / folder
+        if not base.is_dir():
+            continue
+        kids = [k for k in base.iterdir() if not k.name.startswith(".") and not k.is_symlink()]
+        names = {k.name for k in kids}
+        for k in kids:
+            report(f"Measuring {folder}/{k.name}...")
+            try:
+                size = k.stat().st_size if k.is_file() else du(k)
+            except OSError:
+                continue
+            if size >= (200 * 1024**2 if k.is_file() else 500 * 1024**2):
+                cat, note = recommend(k, names)
+                yield k, size, cat, note
     for sub in ("Application Support",):
         base = HOME / "Library" / sub
         if base.is_dir():
@@ -384,7 +461,7 @@ def run():
     root = tk.Tk(); root.title("Mac Space Helper"); root.geometry("1100x700")
     q: "queue.Queue" = queue.Queue()
     status = tk.StringVar(value="Start with Overview, then Scan.")
-    dest_var = tk.StringVar(value=next((str(p / "Mac Offload") for p in Path("/Volumes").glob("Ultimate Powerful")), ""))
+    dest_var = tk.StringVar(value=DEFAULT_DEST if Path("/Volumes/Ultimate Powerful").exists() else "")
     link_var = tk.BooleanVar(value=True)
     busy_buttons = []
 
@@ -471,7 +548,7 @@ def run():
         dest = check_dest()
         if not dest or not items:
             return
-        if not confirm_list("Move to external drive", f"Move these to {dest}/From Mac", items,
+        if not confirm_list("Move to external drive", f"Move these to {dest} (same folders as on the Mac)", items,
                             "Each item is copied and checked before the original is removed." +
                             ("\nA link is left behind (keep the drive plugged in)." if link_var.get() else "")):
             return
@@ -503,6 +580,8 @@ def run():
 
     # ---- Space hogs
     sh = ttk.Frame(nb, padding=6); nb.add(sh, text="Space hogs")
+    hsum = tk.StringVar(value="Press Scan. The app then recommends what to clean (green) and what to move (blue).")
+    ttk.Label(sh, textvariable=hsum, font=("Helvetica", 13, "bold"), wraplength=1000, justify="left").pack(anchor="w", pady=(0, 6))
     hog, hsb = make_table(sh, (("item", "Item", 380), ("size", "Size", 90), ("kind", "What to do", 130), ("note", "Note", 430)))
     hrow: dict[str, tuple] = {}
     hb = ttk.Frame(sh); hb.pack(fill="x", side="bottom", pady=4)
@@ -616,6 +695,10 @@ def run():
                         iid = hog.insert("", "end", values=(str(p).replace(str(HOME), "~"), human(s),
                                          {"clean": "Safe to clean", "move": "Move to drive", "info": "Info"}[cat], note), tags=(cat,))
                         hrow[iid] = (str(p), s, cat, note)
+                    cl = [r for r in val if r[2] == "clean"]; mv = [r for r in val if r[2] == "move"]
+                    hsum.set(f"Recommended: clean {len(cl)} items ({human(sum(r[1] for r in cl))}) and move {len(mv)} items "
+                             f"({human(sum(r[1] for r in mv))}) to the drive. Select rows, then use the buttons below. "
+                             "Biggest first.")
                 elif kind == "logic":
                     mac_free = free_space("/")[0]
                     val.sort(key=lambda r: r[2])
