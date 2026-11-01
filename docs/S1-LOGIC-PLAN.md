@@ -16,7 +16,7 @@ Logic or Studio One yet: everything is **structurally verified only**._
   Convert To > DAWproject File). Your songs are saved by Studio One 5.5.2, which does **not** have DAWproject.
   We need to know which Studio One version you have now. If it is 5.5 or Artist, we need a .song writer instead
   (much more work).
-- First reader of our own Logic files works (tracks, audio regions, MIDI notes, tempo). See section 5.
+- First reader of our own Logic files works (tracks, audio regions, MIDI notes, tempo); see section 3(c).
 
 ## 1. What is inside a Studio One .song (from the real files)
 
@@ -103,6 +103,17 @@ Needs (a) a **.logicx reader** (inverse of LogicProFormatWriter) and (b) an outp
 | `OCuA` channel strip | fader @0x98, pan, mute (mixer_logic.py, Logic-validated) | offsets known |
 | `UCuA` plug-in | AU codes, slot, aupreset plist | layout in au_loader.py |
 | region **offset into the file**, region gain, fades, sends/buses, automation, track stacks, flex/time-stretch | | **unknown: need captures** |
+
+**(c) Implemented: `s1-logic/logic_reader.py`** (`read_logicx`, `to_dawproject`). Reads tempo, meter, arrange
+rows (`karT` -> channel -> `ivnE` name, instrument/audio kind), audio placements -> `gRuA`/`lFuA` (frames, name,
+file, rate, channels), MIDI placements -> region `qeSM` + note `qSvE`. Writes a DAWproject with embedded audio.
+Proven by round trips (`s1-logic/tests/test_logic_reader.py`): Bitwig fixture DAWproject -> Logic -> read ->
+DAWproject -> Logic -> read gives identical notes/regions/tempo; the Pocket Rocket Logic project reads back
+equal to the .song (26 names in order, 76 regions at the same tick with the same frame count).
+Limits (raise `LogicReadError`, never guess): only projects written by our writer (Logic's own saves link
+MIDI regions differently: needs a check on a Logic-saved capture), regions that use part of their file
+(offset not decoded), tempo changes. Not read: mixer values (offsets are known, easy next step), plug-ins,
+fades, buses/sends, automation, stacks.
 
 ## 4. Fastest path to something Traven can test
 

@@ -94,17 +94,6 @@ def _logic_audio_placements(bundle: Path):
     return out, pd
 
 
-@pytest.fixture(scope="module")
-def pocket_logic(tmp_path_factory):
-    if not POCKET.exists():
-        pytest.skip("private song not present")
-    if AU_INV.exists():
-        os.environ.setdefault("FL2LOGIC_AU_INVENTORY", str(AU_INV))
-    from s1_to_logic import convert
-    return convert(POCKET, allow_partial=True, allow_audio_approximation=True, placeholder_missing=True,
-                   work_root=tmp_path_factory.mktemp("s1"))
-
-
 def test_pocket_rocket_end_to_end(pocket_logic):
     res = pocket_logic
     assert res["status"] == "partial_structurally_verified", res.get("error")
