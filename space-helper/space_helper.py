@@ -230,108 +230,359 @@ def scan(report):
                     yield f, s, "move", "App data (check what it is before moving; keep the link)"
 
 
+def drives():
+    """(name, mount, free, total) for the Mac drive and every plugged-in drive (skips disk images / tiny volumes)."""
+    out = []
+    f, t = free_space("/")
+    out.append(("Mac drive (internal)", "/", f, t))
+    for v in sorted(Path("/Volumes").iterdir()) if Path("/Volumes").is_dir() else []:
+        try:
+            if v.is_symlink() or not v.is_dir():
+                continue
+            f, t = free_space(str(v))
+            if t < 8 * 1024**3:
+                continue
+            out.append((v.name, str(v), f, t))
+        except OSError:
+            pass
+    return out
+
+
+def trash_size() -> int:
+    total = du(HOME / ".Trash")
+    for v in Path("/Volumes").iterdir() if Path("/Volumes").is_dir() else []:
+        t = v / ".Trashes" / str(os.getuid())
+        try:
+            if t.is_dir():
+                total += du(t)
+        except OSError:
+            pass
+    return total
+
+
+def empty_trash():
+    r = subprocess.run(["osascript", "-e", 'tell application "Finder" to empty trash'], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or "Finder could not empty the Trash")
+    log("EMPTY TRASH")
+
+
+# ---------------- Logic projects ----------------
+LOGIC_ROOTS = [HOME / "Music" / "Logic", HOME / "Desktop", HOME / "Documents", HOME / "Downloads", HOME / "Music"]
+
+
+def last_used(bundle: Path) -> float:
+    """When the project was last saved: newest file in its Alternatives folder (falls back to the bundle)."""
+    newest = 0.0
+    alt = bundle / "Alternatives"
+    for root, dirs, files in os.walk(alt if alt.is_dir() else bundle):
+        dirs[:] = [d for d in dirs if d not in ("Media", "Audio Files", "Samples", "Bounces")]
+        for f in files:
+            try:
+                newest = max(newest, os.lstat(os.path.join(root, f)).st_mtime)
+            except OSError:
+                pass
+    return newest or bundle.stat().st_mtime
+
+
+def find_logic_projects(report=lambda s: None):
+    seen, found = set(), []
+    for base in LOGIC_ROOTS:
+        if not base.is_dir():
+            continue
+        for root, dirs, _ in os.walk(base):
+            depth = Path(root).relative_to(base).parts
+            if len(depth) > 4:
+                dirs[:] = []; continue
+            for d in list(dirs):
+                if d.endswith(".logicx"):
+                    p = Path(root) / d
+                    dirs.remove(d)
+                    if p.resolve() in seen or p.is_symlink():
+                        continue
+                    seen.add(p.resolve())
+                    report(f"Measuring {d}...")
+                    found.append((p, du(p), last_used(p)))
+            dirs[:] = [d for d in dirs if not d.startswith(".") and not d.endswith((".app", ".band"))
+                       and d not in ("Library", "Audio Music Apps")]
+    return found
+
+
+def advice(size: int, used: float, mac_free: int):
+    days = (time.time() - used) / 86400
+    tight = mac_free < 30 * 1024**3
+    if days >= 90:
+        return "move", f"Move - not opened in {int(days // 30)} months"
+    if days >= 30 and (tight or size > 500 * 1024**2):
+        return "move", f"Move - not opened in {int(days)} days"
+    if days >= 30:
+        return "maybe", f"Your call - opened {int(days)} days ago"
+    return "keep", f"Keep - opened {int(days)} days ago (still working on it)"
+
+
+# ---------------- duplicates ----------------
+SKIP_BUNDLES = (".logicx", ".app", ".band", ".photoslibrary", ".fcpbundle", ".component", ".vst3", ".vst", ".bundle")
+
+
+def find_duplicates(folders, min_size=1024**2, report=lambda s: None):
+    """Groups of identical files (size, then quick hash, then full hash). Files inside projects/apps are left out
+    so removing a 'duplicate' never breaks a Logic project or plugin."""
+    import hashlib
+    by_size: dict[int, list] = {}
+    n = 0
+    for base in folders:
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and not d.endswith(SKIP_BUNDLES) and d != "Library"]
+            for f in files:
+                p = os.path.join(root, f)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if st.st_size >= min_size and os.path.isfile(p) and not os.path.islink(p):
+                    by_size.setdefault(st.st_size, []).append(p); n += 1
+                    if n % 2000 == 0:
+                        report(f"Looked at {n} files...")
+
+    def h(p, quick):
+        d = hashlib.blake2b(digest_size=16)
+        with open(p, "rb") as fh:
+            if quick:
+                d.update(fh.read(65536)); fh.seek(max(0, os.path.getsize(p) - 65536)); d.update(fh.read(65536))
+            else:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    d.update(chunk)
+        return d.hexdigest()
+
+    groups = []
+    cands = [v for v in by_size.values() if len(v) > 1]
+    for i, paths in enumerate(cands):
+        report(f"Comparing possible duplicates {i + 1}/{len(cands)}...")
+        buckets: dict[str, list] = {}
+        for stage in (True, False):
+            buckets = {}
+            for p in paths:
+                try:
+                    buckets.setdefault(h(p, stage), []).append(p)
+                except OSError:
+                    pass
+            paths = [p for b in buckets.values() if len(b) > 1 for p in b]
+            if not paths:
+                buckets = {}
+                break
+        if True:
+            for b in buckets.values():
+                if len(b) > 1:
+                    b.sort(key=lambda p: (os.path.getmtime(p), len(p)))  # keep the oldest copy
+                    groups.append((os.path.getsize(b[0]), b))
+    groups.sort(key=lambda g: -g[0] * (len(g[1]) - 1))
+    return groups
+
+
+# ---------------- window ----------------
 def run():
-    root = tk.Tk(); root.title("Mac Space Helper"); root.geometry("1000x620")
+    root = tk.Tk(); root.title("Mac Space Helper"); root.geometry("1100x700")
     q: "queue.Queue" = queue.Queue()
-    rows: dict[str, tuple] = {}
-    status = tk.StringVar(value="Press Scan to see what is using space on your Mac.")
-    free_var = tk.StringVar()
+    status = tk.StringVar(value="Start with Overview, then Scan.")
     dest_var = tk.StringVar(value=next((str(p / "Mac Offload") for p in Path("/Volumes").glob("Ultimate Powerful")), ""))
     link_var = tk.BooleanVar(value=True)
+    busy_buttons = []
 
-    def refresh_free():
-        f, t = free_space("/")
-        free_var.set(f"Mac drive: {human(f)} free of {human(t)}")
-    refresh_free()
+    def bg(fn, done_msg):
+        for b in busy_buttons:
+            b.state(["disabled"])
+        def work():
+            try:
+                fn()
+            except Exception as e:
+                q.put(("error", str(e)))
+            q.put(("done", done_msg))
+        threading.Thread(target=work, daemon=True).start()
 
-    top = ttk.Frame(root, padding=8); top.pack(fill="x")
-    ttk.Label(top, textvariable=free_var, font=("Helvetica", 14, "bold")).pack(side="left")
-    scan_btn = ttk.Button(top, text="Scan"); scan_btn.pack(side="right")
+    def confirm_list(title, head, items, tail=""):
+        total = sum(s for _, s in items)
+        names = "\n".join(f"- {str(p).replace(str(HOME), '~')} ({human(s)})" for p, s in items[:12])
+        more = f"\n...and {len(items) - 12} more" if len(items) > 12 else ""
+        return messagebox.askyesno(title, f"{head} ({human(total)} total)?\n\n{names}{more}\n\n{tail}")
 
-    cols = ("item", "size", "kind", "note")
-    tree = ttk.Treeview(root, columns=cols, show="headings", selectmode="extended")
-    for c, w in zip(cols, (360, 90, 130, 400)):
-        tree.heading(c, text=c.capitalize()); tree.column(c, width=w, anchor="w")
-    tree.tag_configure("clean", foreground="#1a7f37"); tree.tag_configure("info", foreground="#888888"); tree.tag_configure("move", foreground="#0969da")
-    tree.pack(fill="both", expand=True, padx=8)
+    def check_dest():
+        d = Path(dest_var.get())
+        if len(d.parts) < 3 or d.parts[1] != "Volumes" or not Path("/Volumes", d.parts[2]).exists():
+            messagebox.showwarning("Pick a drive", "Choose a folder on your external drive first (it must be plugged in)."); return None
+        return d
 
-    ff = ttk.Frame(root, padding=8); ff.pack(fill="x")
+    nb = ttk.Notebook(root); nb.pack(fill="both", expand=True, padx=8, pady=8)
+
+    # ---- Overview: drives + Trash
+    ov = ttk.Frame(nb, padding=10); nb.add(ov, text="Overview")
+    dtree = ttk.Treeview(ov, columns=("drive", "free", "used", "total", "pct"), show="headings", height=6)
+    for c, t, w in (("drive", "Drive", 300), ("free", "Free", 110), ("used", "Used", 110), ("total", "Size", 110), ("pct", "Full", 80)):
+        dtree.heading(c, text=t); dtree.column(c, width=w)
+    dtree.tag_configure("low", foreground="#cf222e")
+    dtree.pack(fill="x")
+    trash_var = tk.StringVar(value="Trash: measuring...")
+    tf = ttk.Frame(ov, padding=(0, 14)); tf.pack(fill="x")
+    ttk.Label(tf, textvariable=trash_var, font=("Helvetica", 14, "bold")).pack(side="left")
+    empty_btn = ttk.Button(tf, text="Empty Trash..."); empty_btn.pack(side="left", padx=10)
+    ttk.Button(tf, text="Open Trash", command=lambda: subprocess.run(["open", str(HOME / ".Trash")])).pack(side="left")
+    ttk.Button(tf, text="Refresh", command=lambda: refresh_overview()).pack(side="right")
+    ttk.Label(ov, wraplength=1000, justify="left", text=(
+        "Tips: keep at least 20-30 GB free on the Mac drive (Logic and macOS need room to work).\n"
+        "Green tab items are safe to clean. Moving to an external drive = copy, check, then remove the original.\n"
+        "If some folders show as 0 or are missing, give this app Full Disk Access: System Settings > Privacy & Security > "
+        "Full Disk Access > + > Mac Space Helper.")).pack(anchor="w")
+    trash_bytes = [0]
+
+    def refresh_overview():
+        dtree.delete(*dtree.get_children())
+        for name, mount, f, t in drives():
+            pct = 100 - f * 100 // max(t, 1)
+            dtree.insert("", "end", values=(name, human(f), human(t - f), human(t), f"{pct}%"),
+                         tags=("low",) if f < 30 * 1024**3 or pct >= 95 else ())
+        trash_var.set("Trash: measuring...")
+        threading.Thread(target=lambda: q.put(("trash", trash_size())), daemon=True).start()
+
+    def do_empty():
+        if not trash_bytes[0]:
+            messagebox.showinfo("Trash", "The Trash is already empty."); return
+        if messagebox.askyesno("Empty Trash", f"Permanently delete everything in the Trash ({human(trash_bytes[0])})?\n\n"
+                               "This cannot be undone. Look in the Trash first if you are not sure.", icon="warning"):
+            bg(lambda: (empty_trash(), q.put(("trash", trash_size()))), "Trash emptied.")
+    empty_btn.configure(command=do_empty)
+
+    # ---- shared destination bar
+    ff = ttk.Frame(root, padding=(8, 0)); ff.pack(fill="x")
     ttk.Label(ff, text="Move to (external drive folder):").pack(side="left")
-    ttk.Entry(ff, textvariable=dest_var, width=60).pack(side="left", padx=6)
+    ttk.Entry(ff, textvariable=dest_var, width=55).pack(side="left", padx=6)
     ttk.Button(ff, text="Change...", command=lambda: dest_var.set(filedialog.askdirectory(initialdir="/Volumes") or dest_var.get())).pack(side="left")
     ttk.Checkbutton(ff, text="Leave a link so apps still find moved files", variable=link_var).pack(side="left", padx=10)
+    ttk.Label(root, textvariable=status, padding=(8, 4, 8, 8)).pack(anchor="w")
 
-    bf = ttk.Frame(root, padding=8); bf.pack(fill="x")
-    clean_btn = ttk.Button(bf, text="Move selected to Trash"); clean_btn.pack(side="left")
-    move_btn = ttk.Button(bf, text="Move selected to external drive"); move_btn.pack(side="left", padx=6)
-    ttk.Button(bf, text="Moved items / Move back...", command=lambda: moved_window()).pack(side="left")
-    ttk.Button(bf, text="Show in Finder", command=lambda: [subprocess.run(["open", "-R", rows[i][0]]) for i in tree.selection()]).pack(side="left", padx=6)
-    ttk.Button(bf, text="Open Trash", command=lambda: subprocess.run(["open", str(HOME / ".Trash")])).pack(side="right")
-    ttk.Label(root, textvariable=status, padding=(8, 0, 8, 8)).pack(anchor="w")
+    def make_table(parent, cols):
+        t = ttk.Treeview(parent, columns=[c for c, _, _ in cols], show="headings", selectmode="extended")
+        for c, txt, w in cols:
+            t.heading(c, text=txt); t.column(c, width=w, anchor="w")
+        sb = ttk.Scrollbar(parent, orient="vertical", command=t.yview); t.configure(yscrollcommand=sb.set)
+        for tag, col in (("clean", "#1a7f37"), ("move", "#0969da"), ("info", "#888888"), ("keep", "#1a7f37"), ("maybe", "#9a6700"), ("dupe", "#cf222e")):
+            t.tag_configure(tag, foreground=col)
+        return t, sb
 
-    def busy(on: bool):
-        for b in (scan_btn, clean_btn, move_btn):
-            b.state(["disabled"] if on else ["!disabled"])
+    def move_rows(items):
+        dest = check_dest()
+        if not dest or not items:
+            return
+        if not confirm_list("Move to external drive", f"Move these to {dest}/From Mac", items,
+                            "Each item is copied and checked before the original is removed." +
+                            ("\nA link is left behind (keep the drive plugged in)." if link_var.get() else "")):
+            return
+        def work():
+            for p, _ in items:
+                try:
+                    move_to_external(Path(p), dest, link_var.get(), lambda s: q.put(("status", s))); q.put(("gone", str(p)))
+                except Exception as e:
+                    q.put(("error", f"{p}: {e}"))
+        bg(work, "Move finished. 'Moved items' can bring anything back.")
+
+    def trash_rows(items, empty_inside=True):
+        if not items:
+            return
+        if not confirm_list("Move to Trash", "Move these to the Trash", items, "You can restore them from the Trash until you empty it."):
+            return
+        def work():
+            for p, _ in items:
+                try:
+                    q.put(("status", f"Moving {Path(p).name} to the Trash..."))
+                    skipped = clean_item(Path(p)) if empty_inside else (to_trash(Path(p)) or 0)
+                    if skipped:
+                        log(f"{p}: {skipped} items in use were skipped")
+                    q.put(("gone", str(p)))
+                except Exception as e:
+                    q.put(("error", f"{p}: {e}"))
+            q.put(("trash", trash_size()))
+        bg(work, "Done. Empty the Trash (Overview tab) to actually free the space.")
+
+    # ---- Space hogs
+    sh = ttk.Frame(nb, padding=6); nb.add(sh, text="Space hogs")
+    hog, hsb = make_table(sh, (("item", "Item", 380), ("size", "Size", 90), ("kind", "What to do", 130), ("note", "Note", 430)))
+    hrow: dict[str, tuple] = {}
+    hb = ttk.Frame(sh); hb.pack(fill="x", side="bottom", pady=4)
+    hog.pack(side="left", fill="both", expand=True); hsb.pack(side="right", fill="y")
+    scan_btn = ttk.Button(hb, text="Scan"); scan_btn.pack(side="left")
+    c_btn = ttk.Button(hb, text="Move selected to Trash"); c_btn.pack(side="left", padx=6)
+    m_btn = ttk.Button(hb, text="Move selected to external drive"); m_btn.pack(side="left")
+    ttk.Button(hb, text="Show in Finder", command=lambda: [subprocess.run(["open", "-R", hrow[i][0]]) for i in hog.selection()]).pack(side="left", padx=6)
+    ttk.Button(hb, text="Moved items / Move back...", command=lambda: moved_window()).pack(side="right")
+    busy_buttons += [scan_btn, c_btn, m_btn]
 
     def do_scan():
-        tree.delete(*tree.get_children()); rows.clear(); busy(True)
+        hog.delete(*hog.get_children()); hrow.clear()
         def work():
-            items = list(scan(lambda s: q.put(("status", s))))
-            items.sort(key=lambda r: -r[1])
-            q.put(("rows", items)); q.put(("done", "Scan finished. Green = safe to clean (Trash), blue = move to the external drive."))
-        threading.Thread(target=work, daemon=True).start()
+            items = sorted(scan(lambda s: q.put(("status", s))), key=lambda r: -r[1]); q.put(("hogs", items))
+        bg(work, "Scan finished. Green = safe to clean, blue = move to the external drive.")
     scan_btn.configure(command=do_scan)
+    c_btn.configure(command=lambda: trash_rows([(hrow[i][0], hrow[i][1]) for i in hog.selection() if hrow[i][2] == "clean"]))
+    m_btn.configure(command=lambda: move_rows([(hrow[i][0], hrow[i][1]) for i in hog.selection() if hrow[i][2] != "info"]))
 
-    def selected():
-        return [rows[i] for i in tree.selection()]
+    # ---- Logic projects
+    lp = ttk.Frame(nb, padding=6); nb.add(lp, text="Logic projects")
+    lsum = tk.StringVar(value="Press 'Find Logic projects'.")
+    ttk.Label(lp, textvariable=lsum, font=("Helvetica", 13, "bold"), wraplength=1000, justify="left").pack(anchor="w", pady=(0, 6))
+    lt, lsb = make_table(lp, (("name", "Project", 330), ("size", "Size", 80), ("used", "Last saved", 100), ("adv", "Advice", 260), ("where", "Folder", 300)))
+    lrow: dict[str, tuple] = {}
+    lb = ttk.Frame(lp); lb.pack(fill="x", side="bottom", pady=4)
+    lt.pack(side="left", fill="both", expand=True); lsb.pack(side="right", fill="y")
+    lfind = ttk.Button(lb, text="Find Logic projects"); lfind.pack(side="left")
+    lsel = ttk.Button(lb, text="Select all 'Move' ones", command=lambda: lt.selection_set([i for i, r in lrow.items() if r[3] == "move"])); lsel.pack(side="left", padx=6)
+    lmove = ttk.Button(lb, text="Move selected to external drive", command=lambda: move_rows([(lrow[i][0], lrow[i][1]) for i in lt.selection()])); lmove.pack(side="left")
+    ttk.Button(lb, text="Show in Finder", command=lambda: [subprocess.run(["open", "-R", lrow[i][0]]) for i in lt.selection()]).pack(side="left", padx=6)
+    busy_buttons += [lfind, lmove]
 
-    def do_clean():
-        sel = [r for r in selected()]
-        if not sel:
-            status.set("Select one or more items first."); return
-        total = sum(r[1] for r in sel)
-        names = "\n".join(f"- {r[0]} ({human(r[1])})" for r in sel[:12])
-        if not messagebox.askyesno("Move to Trash", f"Move these to the Trash ({human(total)})?\n\n{names}\n\nYou can restore them from the Trash until you empty it."):
-            return
-        busy(True)
-        def work():
-            for r in sel:
-                try:
-                    q.put(("status", f"Moving {r[0]} to the Trash..."))
-                    if r[2] == "info":
-                        continue
-                    skipped = clean_item(Path(r[0])); q.put(("gone", r[0]))
-                    if skipped:
-                        log(f"{r[0]}: {skipped} items in use were skipped")
-                except Exception as e:
-                    q.put(("error", f"{r[0]}: {e}"))
-            q.put(("done", "Done. Empty the Trash in Finder to actually free the space."))
-        threading.Thread(target=work, daemon=True).start()
-    clean_btn.configure(command=do_clean)
+    def do_logic():
+        lt.delete(*lt.get_children()); lrow.clear()
+        bg(lambda: q.put(("logic", find_logic_projects(lambda s: q.put(("status", s))))), "Logic projects listed.")
+    lfind.configure(command=do_logic)
 
-    def do_move():
-        sel = selected(); dest = Path(dest_var.get())
-        if not sel:
-            status.set("Select one or more items first."); return
-        if not str(dest).startswith("/Volumes/") or not Path("/Volumes", Path(dest).parts[2]).exists():
-            status.set("Choose a folder on your external drive first (it must be plugged in)."); return
-        total = sum(r[1] for r in sel)
-        names = "\n".join(f"- {r[0]} ({human(r[1])})" for r in sel[:12])
-        if not messagebox.askyesno("Move to external drive", f"Move these to {dest}/From Mac ({human(total)})?\n\n{names}\n\n"
-                                   f"Each item is copied and checked before the original is removed." +
-                                   ("\nA link is left behind so apps still find the files (keep the drive plugged in)." if link_var.get() else "")):
-            return
-        busy(True)
-        def work():
-            for r in sel:
-                try:
-                    move_to_external(Path(r[0]), dest, link_var.get(), lambda s: q.put(("status", s))); q.put(("gone", r[0]))
-                except Exception as e:
-                    q.put(("error", f"{r[0]}: {e}"))
-            q.put(("done", "Move finished. See 'Moved items' to move anything back."))
-        threading.Thread(target=work, daemon=True).start()
-    move_btn.configure(command=do_move)
+    # ---- Duplicates
+    dp = ttk.Frame(nb, padding=6); nb.add(dp, text="Duplicates")
+    dfolders = [str(HOME / x) for x in ("Downloads", "Desktop", "Documents", "Music", "Movies", "Splice") if (HOME / x).is_dir()]
+    dvar = tk.StringVar(value="; ".join(dfolders))
+    dtop = ttk.Frame(dp); dtop.pack(fill="x")
+    ttk.Label(dtop, text="Look in:").pack(side="left")
+    ttk.Entry(dtop, textvariable=dvar, width=90).pack(side="left", padx=6)
+    ttk.Button(dtop, text="Add folder...", command=lambda: dvar.set("; ".join(x for x in (dvar.get(), filedialog.askdirectory()) if x))).pack(side="left")
+    ttk.Label(dp, foreground="#555", text="Only identical files (same content) over 1 MB. The oldest copy is marked KEEP; red ones are extra copies. "
+              "Files inside Logic projects, apps and plugins are never touched.").pack(anchor="w", pady=4)
+    dt, dsb = make_table(dp, (("file", "File", 520), ("size", "Size", 90), ("role", "", 90), ("folder", "Folder", 380)))
+    drow: dict[str, tuple] = {}
+    db = ttk.Frame(dp); db.pack(fill="x", side="bottom", pady=4)
+    dt.pack(side="left", fill="both", expand=True); dsb.pack(side="right", fill="y")
+    dfind = ttk.Button(db, text="Find duplicates"); dfind.pack(side="left")
+    ttk.Button(db, text="Select all extra copies", command=lambda: dt.selection_set([i for i, r in drow.items() if r[2] == "extra"])).pack(side="left", padx=6)
+    dtrash = ttk.Button(db, text="Move selected to Trash"); dtrash.pack(side="left")
+    ttk.Button(db, text="Show in Finder", command=lambda: [subprocess.run(["open", "-R", drow[i][0]]) for i in dt.selection() if i in drow]).pack(side="left", padx=6)
+    dsum = tk.StringVar(); ttk.Label(db, textvariable=dsum).pack(side="right")
+    busy_buttons += [dfind, dtrash]
 
+    def do_dupes():
+        dt.delete(*dt.get_children()); drow.clear()
+        folders = [f.strip() for f in dvar.get().split(";") if f.strip() and Path(f.strip()).is_dir()]
+        bg(lambda: q.put(("dupes", find_duplicates(folders, report=lambda s: q.put(("status", s))))), "Duplicate search finished.")
+    dfind.configure(command=do_dupes)
+
+    def trash_dupes():
+        sel = [drow[i] for i in dt.selection() if i in drow]
+        keeps = [r for r in sel if r[2] == "keep"]
+        if keeps and not messagebox.askyesno("Careful", f"{len(keeps)} selected file(s) are the copy marked KEEP. Trash them too?"):
+            sel = [r for r in sel if r[2] != "keep"]
+        # never trash every copy of a file
+        for g in {r[3] for r in sel}:
+            members = [r for r in drow.values() if r[3] == g]
+            if all(r in sel for r in members):
+                sel.remove(next(r for r in members if r[2] == "keep"))
+        trash_rows([(r[0], r[1]) for r in sel], empty_inside=False)
+    dtrash.configure(command=trash_dupes)
+
+    # ---- moved items window
     def moved_window():
         w = tk.Toplevel(root); w.title("Moved items"); w.geometry("900x300")
         t = ttk.Treeview(w, columns=("orig", "to", "size"), show="headings")
@@ -349,7 +600,7 @@ def run():
                         move_back(m); t.delete(iid)
                     except Exception as e:
                         messagebox.showerror("Move back", str(e))
-            refresh_free()
+            refresh_overview()
         ttk.Button(w, text="Move selected back to the Mac", command=back).pack(pady=6)
 
     def poll():
@@ -358,23 +609,56 @@ def run():
                 kind, val = q.get_nowait()
                 if kind == "status":
                     status.set(val)
-                elif kind == "rows":
+                elif kind == "trash":
+                    trash_bytes[0] = val; trash_var.set(f"Trash: {human(val)}")
+                elif kind == "hogs":
                     for p, s, cat, note in val:
-                        iid = tree.insert("", "end", values=(str(p).replace(str(HOME), "~"), human(s),
-                                          {"clean": "Safe to clean", "move": "Move to drive", "info": "Info"}[cat], note), tags=(cat,))
-                        rows[iid] = (str(p), s, cat, note)
+                        iid = hog.insert("", "end", values=(str(p).replace(str(HOME), "~"), human(s),
+                                         {"clean": "Safe to clean", "move": "Move to drive", "info": "Info"}[cat], note), tags=(cat,))
+                        hrow[iid] = (str(p), s, cat, note)
+                elif kind == "logic":
+                    mac_free = free_space("/")[0]
+                    val.sort(key=lambda r: r[2])
+                    counts = {"move": [0, 0], "maybe": [0, 0], "keep": [0, 0]}
+                    for p, s, used in val:
+                        tag, txt = advice(s, used, mac_free)
+                        counts[tag][0] += 1; counts[tag][1] += s
+                        iid = lt.insert("", "end", values=(p.name, human(s), time.strftime("%Y-%m-%d", time.localtime(used)), txt,
+                                        str(p.parent).replace(str(HOME), "~")), tags=(tag,))
+                        lrow[iid] = (str(p), s, used, tag)
+                    total = sum(r[1] for r in val)
+                    lsum.set(f"{len(val)} Logic projects, {human(total)} in total.  "
+                             f"Suggest moving {counts['move'][0]} ({human(counts['move'][1])}) that you haven't opened in a while; "
+                             f"{counts['maybe'][0]} are your call ({human(counts['maybe'][1])}); keep {counts['keep'][0]} recent ones. "
+                             + ("Your Mac drive is low, so moving is a good idea." if mac_free < 30 * 1024**3 else ""))
+                elif kind == "dupes":
+                    extra = 0
+                    for gi, (size, paths) in enumerate(val):
+                        parent = dt.insert("", "end", values=(f"{Path(paths[0]).name}  ({len(paths)} copies)", human(size), "", ""), open=True)
+                        for j, p in enumerate(paths):
+                            role = "keep" if j == 0 else "extra"
+                            iid = dt.insert(parent, "end", values=("    " + Path(p).name, human(size), "KEEP" if j == 0 else "extra copy",
+                                            str(Path(p).parent).replace(str(HOME), "~")), tags=("keep" if j == 0 else "dupe",))
+                            drow[iid] = (p, size, role, gi)
+                        extra += size * (len(paths) - 1)
+                    dsum.set(f"{len(val)} files with copies - {human(extra)} could be freed")
                 elif kind == "gone":
-                    for iid, r in list(rows.items()):
-                        if r[0] == val:
-                            tree.delete(iid); rows.pop(iid)
-                    refresh_free()
+                    for rows_, tree_ in ((hrow, hog), (lrow, lt), (drow, dt)):
+                        for iid, r in list(rows_.items()):
+                            if r[0] == val:
+                                tree_.delete(iid); rows_.pop(iid)
                 elif kind == "error":
-                    messagebox.showerror("Problem", val); log("ERROR " + val)
+                    log("ERROR " + val); messagebox.showerror("Problem", val)
                 elif kind == "done":
-                    status.set(val); busy(False); refresh_free()
+                    status.set(val)
+                    for b in busy_buttons:
+                        b.state(["!disabled"])
+                    refresh_overview()
         except queue.Empty:
             pass
         root.after(300, poll)
+
+    refresh_overview()
     poll()
     root.mainloop()
 
