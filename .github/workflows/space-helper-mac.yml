@@ -1,0 +1,37 @@
+name: Mac Space Helper app
+on:
+  push:
+    branches: [space-helper]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyinstaller
+      - name: Build
+        run: |
+          set -e
+          cd space-helper
+          pyinstaller --noconfirm --windowed --name "Mac Space Helper" --osx-bundle-identifier com.crimsonlee3.spacehelper \
+            --hidden-import tkinter --hidden-import tkinter.ttk --hidden-import tkinter.filedialog --hidden-import tkinter.messagebox space_helper.py
+          codesign --force --deep -s - "dist/Mac Space Helper.app"
+          python -c "import ast,sys; ast.parse(open('space_helper.py').read())"
+      - name: Publish
+        run: |
+          set -e
+          cd space-helper/dist && ditto -c -k --sequesterRsrc --keepParent "Mac Space Helper.app" MacSpaceHelper-macOS.zip && ls -la
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "ci"; git config user.email "ci@users.noreply.github.com"
+          cp space-helper/dist/MacSpaceHelper-macOS.zip /tmp/
+          git checkout --orphan builds/space-helper
+          git rm -rf --cached . >/dev/null
+          mkdir -p out && cp /tmp/MacSpaceHelper-macOS.zip out/
+          git add -f out/MacSpaceHelper-macOS.zip
+          git commit -m "Space Helper build ${GITHUB_SHA}"
+          git push -f origin HEAD:refs/heads/builds/space-helper
