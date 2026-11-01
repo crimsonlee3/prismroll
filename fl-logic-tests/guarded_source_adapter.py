@@ -399,14 +399,16 @@ _CUT_CLAMPED: list[float] = []
 _CUT_CONFLICTS: list[tuple] = []
 
 
-def _audio_track_id(item: Any) -> str:
+def _audio_track_id(item: Any, playlist_tracks: int = 500) -> str:
+    """DawVert numbers Playlist lines as playlist_tracks - trackindex (FL 12: 200 lines, newer FL: 500);
+    track ids use that line minus one. Must match DawVert exactly (FL 12 'About Last night'/'bad_2')."""
     try:
         index = int(item.trackindex)
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError("source Playlist item has invalid track index") from exc
-    if index < 0 or index > 499:
+    if index < 0 or index > playlist_tracks - 1:
         raise ValueError(f"source Playlist track index out of bounds: {index}")
-    return f"track__{499 - index}_audio_0"
+    return f"track__{playlist_tracks - 1 - index}_audio_0"
 
 
 def _get_clips(lane: ET.Element) -> ET.Element:
@@ -1022,7 +1024,7 @@ def repair_intermediate(
                    "Audio file not found on your drives; its clip was left out (listed in the report).",
                    placement=item_index, source_channel=channel_id, reference=str(channel.samplefilename))
             continue
-        track_id = _audio_track_id(item)
+        track_id = _audio_track_id(item, 200 if _fl_major(fl) == 12 else 500)
         if track_id not in tracks or track_id not in lanes:
             # The importer suffixes audio lanes per source lane (track__N_audio_K); accept the one it made.
             prefix = track_id.rsplit("_", 1)[0] + "_"

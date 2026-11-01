@@ -26,6 +26,16 @@ def wrapper_identity(data: bytes) -> dict:
         'source_state_bytes': len(chunks.get(53, b'')),
         'native_au_instantiated': False, 'settings_restored': False,
     }
+    # JUCE-framework plugins (Valhalla, oeksound soothe, many others) save their settings as a "VC2!" block
+    # (getStateInformation). The same bytes are what the plugin's AU version reads back as "jucePluginState",
+    # in both VST2 and VST3 FL saves. Kept base64 so the profile stays JSON.
+    st = chunks.get(53, b'')
+    i = st.find(b'VC2!')
+    if i >= 0 and i + 8 <= len(st):
+        size = int.from_bytes(st[i + 4:i + 8], 'little')
+        if 0 < size and i + 8 + size <= len(st):
+            import base64
+            result['juce_state_b64'] = base64.b64encode(st[i:i + 8 + size]).decode('ascii')
     child = re.search(rb'<PluginName>(.*?)</PluginName>', data)
     if result['vendor'] == 'Waves' and child:
         result['product'] = child.group(1).decode('utf-8', errors='replace')

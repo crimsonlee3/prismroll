@@ -57,6 +57,14 @@ def default_state_xml(au: dict) -> bytes:
     return plistlib.dumps(preset, fmt=plistlib.FMT_XML)
 
 
+def juce_state_xml(au: dict, state: bytes) -> bytes:
+    """aupreset carrying a JUCE plugin's saved state; JUCE's AU wrapper restores it from "jucePluginState"."""
+    preset = {"manufacturer": _fourcc_int(au["manufacturer"]), "name": "From FL Studio",
+              "subtype": _fourcc_int(au["subtype"]), "type": _fourcc_int(au["type"]), "version": 0,
+              "jucePluginState": state}
+    return plistlib.dumps(preset, fmt=plistlib.FMT_XML)
+
+
 def build_record(au: dict, *, strip_idx: int, slot: int, fx_pos: int | None, instance: int,
                  header_version: int | None = None, state_xml: bytes | None = None, channels: int = 2) -> bytes:
     """fx_pos: position in the strip's plug-in chain (slot - 2; an instrument is position 0), None = instrument.
@@ -144,17 +152,19 @@ def insert_plugins(src: Path, dst: Path, plan: dict[str, dict]) -> list[str]:
             else:
                 instance += 1
                 new_recs.append(build_record(inst, strip_idx=strip_idx, slot=2, fx_pos=None,
-                                             instance=instance, header_version=hv))
+                                             instance=instance, header_version=hv, state_xml=inst.get("_state")))
                 slots.append(2)
-                report.append(f"{want}: loaded instrument {inst['name']} (default sound)")
+                report.append(f"{want}: loaded instrument {inst['name']} " +
+                              ("(your FL settings)" if inst.get("_state") else "(default sound)"))
         first_fx_slot = 3 if is_inst_strip else 2
         for k, fx in enumerate(item.get("effects", [])[:15]):
             instance += 1
             slot = first_fx_slot + k
             new_recs.append(build_record(fx, strip_idx=strip_idx, slot=slot, fx_pos=slot - 2,
-                                         instance=instance, header_version=hv))
+                                         instance=instance, header_version=hv, state_xml=fx.get("_state")))
             slots.append(first_fx_slot + k)
-            report.append(f"{want}: loaded effect {k + 1} {fx['name']} (default settings)")
+            report.append(f"{want}: loaded effect {k + 1} {fx['name']} " +
+                          ("(your FL settings)" if fx.get("_state") else "(default settings)"))
         if new_recs:
             recs[idx] = _grow(strip, slots)
             inserts[idx] = new_recs

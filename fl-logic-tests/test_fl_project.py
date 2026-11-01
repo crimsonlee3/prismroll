@@ -149,6 +149,26 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 qs_map[s['name']] = staged / rel
                 qs_roots[s['name']] = int(s['target'].get('root_midi_note') or 60)
                 qs_modes[s['name']] = s['target'].get('playback_mode') or 'classic'
+        # Quick Sampler reads plain PCM / float WAV only. Old kits often use compressed WAV (ADPCM, tag 2) or
+        # other formats: convert the run's own staged copy (never the user's file) to 24-bit PCM first.
+        for qn, qpath in list(qs_map.items()):
+            if qpath is None:
+                continue
+            try:
+                from quick_sampler_native import probe_wav as _probe
+                _probe(qpath)
+            except Exception:
+                tmp = qpath.with_name(qpath.stem + '.pcm-tmp.wav')
+                r = subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', str(qpath),
+                                    '-c:a', 'pcm_s24le', '-map_metadata', '-1', str(tmp)], capture_output=True, text=True)
+                if r.returncode == 0 and tmp.exists():
+                    os.replace(tmp, qpath)
+                    report.record('SAMPLE_CONVERTED_TO_PCM', 'repaired',
+                                  f'{qpath.name} was a compressed/unsupported WAV; converted to 24-bit PCM for Quick Sampler.',
+                                  phase='native_instruments', partial=True)
+                else:
+                    tmp.unlink(missing_ok=True)
+                    qs_map[qn] = None  # unreadable: empty Quick Sampler + report instead of failing the song
         qs_lines = []
         # Always run: besides loading samplers, this gives every instrument AND audio track its own
         # channel strip (the daw2logic writer leaves them sharing one, which links faders and makes
@@ -191,6 +211,17 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             skip_names += [l.strip().casefold() for l in skip_file.read_text().splitlines() if l.strip() and not l.startswith('#')]
         except OSError:
             pass
+        def _with_state(plug, au):
+            # copy the FL settings into the AU when the format is known to match (JUCE plugins for now)
+            b64 = plug.get('juce_state_b64')
+            if not b64 or os.environ.get('FL2LOGIC_NO_SETTINGS') == '1':
+                return au
+            import base64
+            from au_loader import juce_state_xml
+            settings_keys.add(('i', plug.get('source_channel')) if plug.get('location') == 'instrument'
+                              else ('e', plug.get('source_mixer'), plug.get('source_slot')))
+            return dict(au, _state=juce_state_xml(au, base64.b64decode(b64)))
+        settings_keys = set()
         def _skipped(m):
             n = ((m.get('au') or {}).get('name') or '').casefold()
             return any(k in n for k in skip_names)
@@ -203,7 +234,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=True)
                 name = (plug.get('channel_name') or '').strip()
                 if _ok(m) and name:
-                    plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['instrument'] = m['au']
+                    plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['instrument'] = _with_state(plug, m['au'])
                     plan[name]['keys'].append(('i', plug.get('source_channel')))
             for plug in sorted((p for p in profile.get('plugins', []) if p.get('location') == 'effect'),
                                key=lambda p: (p.get('source_mixer'), p.get('source_slot'))):
@@ -213,7 +244,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=False)
                 if _ok(m):
                     name = routing[feeders[0]]['name'].strip()
-                    plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['effects'].append(m['au'])
+                    plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['effects'].append(_with_state(plug, m['au']))
                     plan[name]['keys'].append(('e', plug.get('source_mixer'), plug.get('source_slot')))
         if plan:
             from au_loader import insert_plugins
@@ -233,7 +264,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             key = ('i', plug.get('source_channel')) if plug.get('location') == 'instrument' else ('e', plug.get('source_mixer'), plug.get('source_slot'))
             if key in loaded_keys:
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=plug.get('location') == 'instrument')
-                plugin_rows.append((where, f"LOADED {where:18} FL: {plug.get('product')}  ->  {m['au']['name']} (default settings - re-apply your sound/preset)", {**m, 'status': 'loaded'}))
+                how = "your FL settings copied" if key in settings_keys else "default settings - re-apply your sound/preset"
+                plugin_rows.append((where, f"LOADED {where:18} FL: {plug.get('product')}  ->  {m['au']['name']} ({how})", {**m, 'status': 'loaded'}))
                 continue
             not_loaded.append(f"{plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')}) - {plug.get('location')} on {where}")
             m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory,

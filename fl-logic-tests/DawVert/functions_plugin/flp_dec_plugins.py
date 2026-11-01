@@ -164,7 +164,7 @@ def getparams(convproj_obj, pluginid, flplugin, foldername, zipfile):
 							vst_num_names = stream_data.uint32()
 							vst_names = []
 							for _ in range(vst_num_names):
-								vst_names.append(stream_data.string(25, encoding='utf-8'))
+								vst_names.append(stream_data.string(25, encoding='utf-8', errors='replace'))
 	
 							numparamseach = vst_total_params//vst_num_names
 							bankparams = data_values.list__chunks(vst_params_data, numparamseach)
@@ -241,7 +241,7 @@ def getparams(convproj_obj, pluginid, flplugin, foldername, zipfile):
 		flsf_lfo_speed = fl_plugstr.int32()
 		flsf_cutoff = fl_plugstr.uint32()
 
-		flsf_filename = fl_plugstr.c_string__int8(encoding='utf-8')
+		flsf_filename = fl_plugstr.c_string__int8(encoding='utf-8', errors='replace')
 
 		flsf_filename = get_sample(flsf_filename)
 
@@ -299,7 +299,7 @@ def getparams(convproj_obj, pluginid, flplugin, foldername, zipfile):
 		slicer_att = fl_plugstr.int32()
 		slicer_dec = fl_plugstr.int32()
 
-		slicer_filename = fl_plugstr.c_string__int8(encoding='utf-8')
+		slicer_filename = fl_plugstr.c_string__int8(encoding='utf-8', errors='replace')
 		slicechannels = 2
 
 		slicer_filename = get_sample(slicer_filename)
@@ -323,7 +323,7 @@ def getparams(convproj_obj, pluginid, flplugin, foldername, zipfile):
 
 		for _ in range(slicer_numslices):
 			slice_obj = sre_obj.add_slice()
-			slice_obj.name = fl_plugstr.c_string__int8(encoding='utf-8')
+			slice_obj.name = fl_plugstr.c_string__int8(encoding='utf-8', errors='replace')
 			slice_obj.start = fl_plugstr.uint32()
 			slice_obj.start *= (slicechannels/2)
 			custom_key = fl_plugstr.int32()
@@ -412,7 +412,7 @@ def getparams(convproj_obj, pluginid, flplugin, foldername, zipfile):
 	elif flplugin.name == 'fruity html notebook':
 		plugin_obj.type_set('native', 'flstudio', flplugin.name)
 		version = fl_plugstr.uint32()
-		if version == 1: plugin_obj.datavals.add('url', fl_plugstr.c_string__int8(encoding='utf-8'))
+		if version == 1: plugin_obj.datavals.add('url', fl_plugstr.c_string__int8(encoding='utf-8', errors='replace'))
 		
 
 	elif flplugin.name in ['fruity notebook 2', 'fruity notebook']:

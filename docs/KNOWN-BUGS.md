@@ -68,3 +68,21 @@ flat (off beat / off key while MIDI was fine). Guard: every clip is converted to
 covering the most clip time) and the project is set to it; event `audio_sample_rate_unified`.
 Also: a pitch set in FL's time-stretch panel with a stretch mode (not Resample) and no stretch length is now a
 pure pitch shift at native timing; only Resample (mode 0) changes speed with pitch.
+
+## 10. FL 12 projects: audio clips on the wrong/missing track (fixed v1.16)
+DawVert numbers Playlist lines as `N - trackindex` with N = 200 for FL 12 and 500 for newer FL. The adapter
+assumed 500, so FL 12 audio clips looked for tracks that don't exist ("no exact DP audio track/lane
+'track__303_audio_0'", bad_2). `_audio_track_id` now uses the same N as DawVert.
+
+## 11. Odd text in VST2 preset names crashed the FL reader (fixed v1.16)
+A VST2 plugin's program names weren't UTF-8 (bad_2: "utf-8 codec can't decode byte 0xb4"). DawVert's plugin
+reader now decodes those names with errors='replace'.
+
+## 12. Compressed WAV samples (ADPCM) blocked Quick Sampler (fixed v1.16)
+Old kits use ADPCM WAVs (format tag 2). The run's staged copy is converted to 24-bit PCM before the sampler
+step; if that fails the channel gets an empty Quick Sampler instead of failing the song.
+
+## 13. Plugin settings transfer - JUCE plugins (v1.16, needs Logic verification)
+FL's wrapper state (chunk 53) holds a JUCE "VC2!" block for JUCE plugins (Valhalla, soothe2...) in both VST2 and
+VST3 saves; it's written into the AU's aupreset as `jucePluginState`. Report says "your FL settings copied".
+Env FL2LOGIC_NO_SETTINGS=1 turns it off.
