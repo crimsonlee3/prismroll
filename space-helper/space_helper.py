@@ -25,7 +25,7 @@ MOVES = SUPPORT / "moves.json"
 
 # (path relative to home, category, note). Categories: clean = safe to Trash; move = offload to external.
 KNOWN = [
-    (".Trash", "clean", "Your Trash - empty it in Finder to actually free the space"),
+    (".Trash", "info", "Your Trash - right-click the Trash in the Dock > Empty Trash to free this"),
     ("Library/Caches", "clean", "App caches - apps rebuild them when needed"),
     (".cache", "clean", "Developer/tool caches"),
     (".npm", "clean", "Node package cache"),
@@ -44,7 +44,6 @@ KNOWN = [
     ("Desktop", "move", "Desktop files"),
     ("Documents", "move", "Documents"),
     ("Library/Application Support/MobileSync/Backup", "move", "iPhone/iPad backups"),
-    ("Library/Caches/FL2Logic", "clean", "FL2Logic working files"),
 ]
 INSTALLER_EXT = {".dmg", ".pkg", ".iso", ".zip", ".rar", ".7z"}
 
@@ -92,6 +91,24 @@ def to_trash(p: Path):
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip() or "Finder could not move it to the Trash")
     log(f"TRASH {p}")
+
+
+# For these folders "clean" empties what is inside (to the Trash) but keeps the folder itself.
+EMPTY_INSIDE = {"Library/Caches", ".cache", ".npm", ".gradle", "Library/Logs", "Library/Developer/Xcode/DerivedData"}
+
+
+def clean_item(p: Path):
+    rel = str(p.relative_to(HOME)) if inside_home(p) else ""
+    if rel in EMPTY_INSIDE and p.is_dir():
+        errors = 0
+        for child in p.iterdir():
+            try:
+                to_trash(child)
+            except Exception:
+                errors += 1  # in use by a running app; skip it
+        return errors
+    to_trash(p)
+    return 0
 
 
 def tree_stats(p: Path) -> tuple[int, int]:
@@ -235,7 +252,7 @@ def run():
     tree = ttk.Treeview(root, columns=cols, show="headings", selectmode="extended")
     for c, w in zip(cols, (360, 90, 130, 400)):
         tree.heading(c, text=c.capitalize()); tree.column(c, width=w, anchor="w")
-    tree.tag_configure("clean", foreground="#1a7f37"); tree.tag_configure("move", foreground="#0969da")
+    tree.tag_configure("clean", foreground="#1a7f37"); tree.tag_configure("info", foreground="#888888"); tree.tag_configure("move", foreground="#0969da")
     tree.pack(fill="both", expand=True, padx=8)
 
     ff = ttk.Frame(root, padding=8); ff.pack(fill="x")
@@ -280,7 +297,12 @@ def run():
         def work():
             for r in sel:
                 try:
-                    q.put(("status", f"Moving {r[0]} to the Trash...")); to_trash(Path(r[0])); q.put(("gone", r[0]))
+                    q.put(("status", f"Moving {r[0]} to the Trash..."))
+                    if r[2] == "info":
+                        continue
+                    skipped = clean_item(Path(r[0])); q.put(("gone", r[0]))
+                    if skipped:
+                        log(f"{r[0]}: {skipped} items in use were skipped")
                 except Exception as e:
                     q.put(("error", f"{r[0]}: {e}"))
             q.put(("done", "Done. Empty the Trash in Finder to actually free the space."))
@@ -339,7 +361,7 @@ def run():
                 elif kind == "rows":
                     for p, s, cat, note in val:
                         iid = tree.insert("", "end", values=(str(p).replace(str(HOME), "~"), human(s),
-                                          "Safe to clean" if cat == "clean" else "Move to drive", note), tags=(cat,))
+                                          {"clean": "Safe to clean", "move": "Move to drive", "info": "Info"}[cat], note), tags=(cat,))
                         rows[iid] = (str(p), s, cat, note)
                 elif kind == "gone":
                     for iid, r in list(rows.items()):
