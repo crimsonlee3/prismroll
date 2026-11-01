@@ -42,6 +42,30 @@ def _symbiosis_info(comp) -> dict:
     return info
 
 
+_JUCE_CACHE: dict = {}
+
+
+def _is_juce(comp) -> bool:
+    """JUCE-built AUs restore their settings from the "jucePluginState" key - the same bytes the plugin's VST2
+    version hands FL as its chunk. Detected by looking for that key name inside the AU's executable."""
+    import mmap
+    key = str(comp)
+    if key in _JUCE_CACHE:
+        return _JUCE_CACHE[key]
+    found = False
+    try:
+        for exe in (comp / "Contents" / "MacOS").iterdir():
+            if exe.is_file() and exe.stat().st_size > 0:
+                with open(exe, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                    if mm.find(b"jucePluginState") != -1:
+                        found = True
+                        break
+    except Exception:
+        pass
+    _JUCE_CACHE[key] = found
+    return found
+
+
 def scan_au_components(dirs=AU_DIRS) -> list[dict]:
     out, seen = [], set()
     for d in dirs:
@@ -60,6 +84,8 @@ def scan_au_components(dirs=AU_DIRS) -> list[dict]:
                 entry = {"name": ac.get("name"), "type": ac.get("type"), "subtype": ac.get("subtype"),
                          "manufacturer": ac.get("manufacturer"), "bundle": comp.name}
                 entry.update(_symbiosis_info(comp))
+                if "wrapper" not in entry and _is_juce(comp):
+                    entry["wrapper"] = "juce"
                 out.append(entry)
     return out
 

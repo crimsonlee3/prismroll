@@ -221,6 +221,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                    else ('e', plug.get('source_mixer'), plug.get('source_slot')))
             if plug.get('juce_state_b64'):
                 state = juce_state_xml(au, base64.b64decode(plug['juce_state_b64']))
+            elif au.get('wrapper') == 'juce' and plug.get('vst2_chunk_b64'):
+                # JUCE AU: its VST2 chunk == getStateInformation bytes == AU "jucePluginState"
+                state = juce_state_xml(au, base64.b64decode(plug['vst2_chunk_b64']))
             elif au.get('wrapper') == 'symbiosis' and plug.get('vst2_chunk_b64'):
                 state = symbiosis_state_xml(au, base64.b64decode(plug['vst2_chunk_b64']), plug.get('vst2_program_name'))
             else:
@@ -231,7 +234,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         def _skipped(m, plug=None):
             # plugins on the skip list complain when created from an EMPTY preset; with real FL settings they load
             if plug is not None and (plug.get('juce_state_b64') or
-                                     ((m.get('au') or {}).get('wrapper') == 'symbiosis' and plug.get('vst2_chunk_b64'))):
+                                     ((m.get('au') or {}).get('wrapper') in ('symbiosis', 'juce') and plug.get('vst2_chunk_b64'))):
                 return False
             n = ((m.get('au') or {}).get('name') or '').casefold()
             return any(k in n for k in skip_names)

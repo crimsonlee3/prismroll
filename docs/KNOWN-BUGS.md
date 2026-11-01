@@ -94,3 +94,8 @@ chunk FL saves. The converter now writes FL's chunk into "vstdata" (header copie
 .aupreset; verified byte-identical layout, 115,244 bytes for bAE WAIT's "FM Sticky"). With real settings the plugin
 is loaded even if it is on the skip list (the skip list only guards EMPTY presets). Report lines show the FL patch
 name when the plugin stores one: "[FL sound: FM Sticky]".
+
+## 15. More plugins get their FL settings: any JUCE-built AU (v1.18, needs Logic verification)
+The AU scan marks an AU as JUCE when its executable contains "jucePluginState". For those, FL's plain VST2 chunk
+(e.g. Cableguys HalfTime/ShaperBox, SIR StandardCLIP, many Plugin Alliance bx_) is written as jucePluginState, same as
+the "VC2!" case. Not covered yet (each needs one Logic capture): Waves, UAD, FabFilter, Soundtoys, Arturia, NI, Roland.
