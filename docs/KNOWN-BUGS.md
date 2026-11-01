@@ -94,3 +94,48 @@ chunk FL saves. The converter now writes FL's chunk into "vstdata" (header copie
 .aupreset; verified byte-identical layout, 115,244 bytes for bAE WAIT's "FM Sticky"). With real settings the plugin
 is loaded even if it is on the skip list (the skip list only guards EMPTY presets). Report lines show the FL patch
 name when the plugin stores one: "[FL sound: FM Sticky]".
+
+# Studio One -> Logic (s1-logic/, Team S1)
+
+## S1-1. Events in seconds read as beats (found 2026-11-01, Dxno Future)
+Most events use `timeFormat="2"` (beats); Dxno Future's use `timeFormat="0"` (seconds, time-locked). Reading
+seconds as beats would misplace and mis-length every event. Fix: both units handled in `s1song.read_song`
+(`time_unit`). **Guard:** any other timeFormat stops the run with `S1_TIME_FORMAT_UNKNOWN`.
+
+## S1-2. Song converted with no audio (Pocket Rocket, Fire Kiss)
+The .song only references audio; Pocket Rocket's stems were not in the upload and the two staged files are
+unused. Fix: lookup in the song's Media folder, the song folder, then `--media-dir` (unique file name only;
+two different files with the same name count as missing; a file whose frames/rate differ from the media pool
+counts as missing). **Guards:** `S1_MISSING_AUDIO` (partial, every file named in the report) and
+`S1_NOTHING_TO_CONVERT` (no event placeable: blocked, no .logicx written).
+
+## S1-3. Name check failed on Logic's own channels
+The first track-name guard counted Logic's "Preview"/"Click" channels and the template "Inst 1". Fix: compare
+only audio-strip tracks and skip Logic's system names. **Guard:** `S1_TRACKS_MATCH`: Logic track names
+and order must equal the Studio One audio track list, otherwise `S1_TRACK_NAMES_MISMATCH`.
+
+## S1-4. Transposed / stretched events
+Studio One events can carry `transpose`/`tune`, or a clip tempo different from the song (stretch). Rendering
+those is an approximation (Rubber Band). **Guard:** `S1_NEEDS_STRETCH_OR_PITCH` blocks unless
+`--allow-audio-approximation`; each one is listed in the report. Event `speed` != 1 blocks (`S1_EVENT_SPEED`).
+An event reading past its file's end blocks (`S1_EVENT_PAST_FILE_END`).
+
+## S1-5. Mono AU on a stereo track
+Waves' VST2 ID (e.g. C4 `DEQM`) matches the mono AU "C4 (m)". Converted tracks are stereo, and au_loader writes
+stereo I/O. Fix: `s1_plugins._prefer_stereo` swaps to the "(s)" AU when it exists. Test:
+`test_pocket_rocket_plugins` (no loaded "(m)" AU).
+
+## S1-6. Fader fully down shown as "-144 dB"
+Studio One stores its lowest fader position as 6.3e-8. The report now says "-inf (all the way down)".
+
+## S1-7. Duplicate track names
+Plugin loading and the guards match Logic tracks by name. A repeated Studio One name gets " (2)", " (3)".
+
+## Not fixed yet (Studio One)
+- Buses, FX channels, sends: listed in the report only (tracks play to Stereo Out). Needs Logic bus/aux captures.
+- Folder tracks: flat in Logic. Event fades: reported, not carried. Automation: not read (no data in the songs seen).
+- Instrument/MIDI tracks: not read (`S1_TRACKS_NOT_CONVERTED`); needs a real instrument song.
+- Insert `bypass` attribute: meaning unknown (`"1"` on all 107 Pocket Rocket inserts); plugins load active.
+- Clip gain assumed linear amplitude; tune assumed cents. Both to confirm by ear.
+- Logic reader (`logic_reader.py`): only projects written by our writer; raises `LogicReadError` on Logic-saved
+  MIDI linkage, regions using part of a file, tempo changes.

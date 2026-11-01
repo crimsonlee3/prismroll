@@ -67,3 +67,28 @@ Folders to search for samples (and the inside-out order), drives/volumes to skip
 (C:/D:/E: → volumes), packages folder, output folder, sample rate (done), plugin skip list, settings-transfer on/off,
 which plugin substitutes are allowed, missing-sample behaviour (empty Quick Sampler vs stop), keep-failed-logs,
 cache location/cleanup.
+
+## 8. Studio One (Team S1, 2026-11-01)
+- **Read the real files before planning.** All three of Traven's songs turned out to be audio-only mixing
+  sessions (stems from FL, vocals, a 19-bus mix tree): no instrument tracks at all. Audio first was the right
+  order; the MIDI path waits for a real instrument song instead of guessing the format.
+- **A .song does not contain its audio.** Pocket Rocket points at 21 files on `F:/KARDEAA IMPORTANT/...`; the two
+  files in its Media folder are unused recordings. Always ask for the song *with* its media (Studio One:
+  File > Save To New Folder collects everything) and list every missing file in the report.
+- **Check units against the media pool.** `timeFormat="2"` = beats was proven by event length x tempo = file
+  length; `timeFormat="0"` (seconds) appeared in the next song. The reader refuses any unknown unit
+  (`S1_TIME_FORMAT_UNKNOWN`) instead of assuming beats.
+- **Build the proof from the source, then reuse FL2Logic's guards unchanged.** The S1 reader produces the
+  same "proof" FL's repair step does, so `validate_and_patch_native`, the channel-strip guard and the AU
+  loader work without edits. No shared code was changed for Studio One.
+- **Plugin identity is better in Studio One than in FL.** The VST2 ID inside the class ID equals the AU subtype
+  for most installed plugins; match by ID first, name second. Prefer the "(s)" variant on stereo tracks.
+- **Studio One built-ins and buses are where the mix lives.** In Pocket Rocket most of the sound is on buses
+  (Virtual Mix Rack, Neve, Pro-MB...), which Logic output does not build yet. Say so loudly in the report;
+  buses/auxes are the shared next milestone for FL2Logic and S1.
+- **Version matters for the reverse direction.** DAWproject import is Studio One 6.5 Professional or later;
+  Traven's songs are from 5.5.2. Ask which version he has before building the Logic -> Studio One output.
+- **Logic has system channels.** Preview and Click have channel strips and `ivnE` names; the template's unused
+  "Inst 1" is moved to the end of the arrange list. Track-name checks must skip them by name.
+- **Placeholders are a test tool, not a feature.** Silent same-length WAVs made a full layout check possible
+  without the stems. They are opt-in (`--placeholder-missing`), labelled TEST MODE, and marked partial.
