@@ -104,3 +104,11 @@ the "VC2!" case. Not covered yet (each needs one Logic capture): Waves, UAD, Fab
 "FabFilter Pro-Q" (v1) matched nothing because "pro" is an edition word and was stripped, leaving "q". A
 version rule on the full name now maps it to the newest installed Pro-Q (4 > 3 > 2); same for Pro-C -> Pro-C 2.
 Report: "different version of the same product" (settings start at default - formats differ between versions).
+
+## 17. Shared inserts / buses dropped the whole vocal chain (stand-in v1.19; real buses still to build)
+Sad Boi's lead vocal: 4 channels -> Insert 49 (full chain) -> Main Vocals Bus (40) + Parallel Vox (41) -> sends to
+returns. Only single-feeder inserts got plugins, so the lead had nothing. Stand-in: each track gets its insert's chain,
+then follows the main path (lowest-numbered single destination) through group buses, never into reverb/delay/FX
+returns or master-type buses (master/print/mix bus...), max 4 inserts, 15 plugins. Report: "BUS STAND-IN" lines.
+Limits: compressors act per track instead of on the sum; parallel buses, sends, returns, master chain not built.
+Real Logic buses need a capture (bus + send + summing stack). Sad Boi: 11 -> 58 plugins loaded.

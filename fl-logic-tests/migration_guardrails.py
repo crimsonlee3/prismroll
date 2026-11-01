@@ -268,6 +268,8 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
                'normal_midi_triggers': normal, 'slide_controls': slides, 'outside_source_cuts': cropped,
                'stored_note_records': raw_notes, 'source_audio_placements': audio_count,
                'plugins': plugins,
+               'mixer_routes': {int(mid): [int(d) for d in (getattr(fx, 'routing', None) or [])] for mid, fx in parsed.mixer.items()},
+               'mixer_names': {int(mid): (fx.name or '') for mid, fx in parsed.mixer.items() if getattr(fx, 'name', None)},
                'channel_routing': {int(c): {'name': ch.name, 'mixer': int(getattr(ch, 'fxchannel', 0) or 0), 'type': int(ch.type)} for c, ch in parsed.channels.items()}, 'missing_references': missing, 'missing_active_references': missing_active}
     report.data['source_profile'] = profile
     report.save()
