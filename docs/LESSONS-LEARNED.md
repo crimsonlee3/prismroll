@@ -49,6 +49,10 @@ lesson behind it, so the next tool (Studio One output, PrismRoll, Space Helper, 
 - **Settings live in FL's wrapper state.** JUCE plugins (Valhalla, soothe2) carry a portable "VC2!" block that the AU
   reads as `jucePluginState`. Other vendors (FabFilter FFBS, Waves setA, Soundtoys text, UAD) each need one
   Logic capture to learn their AU format — do them one vendor at a time, verify by ear.
+- **Compare, don't guess (v1.23).** Most vendors keep the SAME bytes in FL and in their AU, just under another plist key
+  or wrapper (PA "data", Arturia "Controller State", Soundtoys "soundtoys-data", UAD "uapw" UBJSON around the VST2
+  bank). Prove it on a Logic save (same length/tags, or byte-identical round trip) and gate each rule on AU code +
+  data layout; all rules live in settings_rules.py.
 - Some AUs misbehave at default state (ADA Flanger) → skip list the user can edit.
 - Effects only auto-load where one channel feeds one mixer insert; shared inserts need buses (next milestone).
 

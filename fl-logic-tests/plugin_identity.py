@@ -4,6 +4,52 @@ import re
 import struct
 
 
+def _vst3_component_states(st: bytes, result: dict) -> None:
+    """FL VST3 wrapper state: FL header, u64 component-state size at offset 84, component state from offset 92
+    (then the controller state). Only formats proven equal to a Logic AU key are exposed (KNOWN-BUGS 22):
+    - pa_efct_b64: Plugin Alliance "BXCk" -> "Efct" payload ("Pmtr" ...) == the PA AU's "data" (bx_digital V3:
+      same length and tag layout in Traven's Logic saves, only values differ)
+    - arturia_archive_b64: Arturia boost text archive == the Arturia AU's "Controller State" (Analog Lab V)
+    - roland_pairs_b64: Roland Cloud u32 BE size + (u32 BE address, u32 BE value) pairs; the pairs ==
+      ZENOLOGY AU's "jp.co.roland.ZENOLOGY.data" (FL's addresses are a subset of the newer AU's)
+    - juce_fxb_b64 / juce_fxb_id: JUCE VST3 "VstW" + CcnK/FBCh bank whose chunk is the plugin's
+      getStateInformation (+ JUCE's private-data tail, stripped) == the AU's "jucePluginState" (Eventide)"""
+    import base64
+    if len(st) < 92 or st[:4] != b'\x01\x00\x00\x00':
+        return
+    size = int.from_bytes(st[84:92], 'little')
+    if not 8 <= size <= len(st) - 92:
+        return
+    c = st[92:92 + size]
+    b64 = lambda b: base64.b64encode(b).decode('ascii')
+    if c[:4] == b'BXCk' and int.from_bytes(c[4:8], 'big') == len(c) - 8:
+        o = 8
+        while o + 8 <= len(c):
+            tag, n = c[o:o + 4], int.from_bytes(c[o + 4:o + 8], 'big')
+            if o + 8 + n > len(c):
+                break
+            if tag == b'Efct' and c[o + 8:o + 12] == b'Pmtr':
+                result['pa_efct_b64'] = b64(c[o + 8:o + 8 + n])
+                break
+            o += 8 + n
+    elif c.startswith(b'22 serialization::archive '):
+        result['arturia_archive_b64'] = b64(c)
+    elif 'roland' in (result.get('vendor') or '').casefold() and len(c) > 4 \
+            and int.from_bytes(c[:4], 'big') == len(c) - 4 and (len(c) - 4) % 8 == 0:
+        result['roland_pairs_b64'] = b64(c[4:])
+    elif c[:4] == b'VstW' and c[16:20] == b'CcnK' and c[24:28] == b'FBCh' and len(c) >= 176:
+        n = int.from_bytes(c[172:176], 'big')
+        if 0 < n <= len(c) - 176:
+            chunk = c[176:176 + n]
+            if chunk.endswith(b'JUCEPrivateData') and len(chunk) >= 23:
+                priv = int.from_bytes(chunk[-23:-15], 'little')
+                if 0 <= priv <= len(chunk) - 23:
+                    chunk = chunk[:len(chunk) - 23 - priv]
+            if chunk:
+                result['juce_fxb_b64'] = b64(chunk)
+                result['juce_fxb_id'] = c[32:36].decode('latin1')
+
+
 def wrapper_identity(data: bytes) -> dict:
     chunks = {}
     offset = 4
@@ -55,6 +101,7 @@ def wrapper_identity(data: bytes) -> dict:
     f = st.find(b'FFBS')
     if f >= 0:
         result['ffbs_b64'] = _b64.b64encode(st[f:]).decode('ascii')
+    _vst3_component_states(st, result)
     i = st.find(b'VC2!')
     if i >= 0 and i + 8 <= len(st):
         size = int.from_bytes(st[i + 4:i + 8], 'little')

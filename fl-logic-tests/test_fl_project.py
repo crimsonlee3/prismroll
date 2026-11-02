@@ -253,40 +253,26 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         except OSError:
             pass
         def _with_state(plug, au):
-            # copy the FL settings into the AU when the format is known to match (JUCE plugins for now)
+            # copy the FL settings into the AU when the format is known to match (settings_rules.py, KNOWN-BUGS 13-22)
             if os.environ.get('FL2LOGIC_NO_SETTINGS') == '1':
                 return au
-            import base64
-            from au_loader import juce_state_xml, symbiosis_state_xml
+            from settings_rules import state_for
             key = (('i', plug.get('source_channel')) if plug.get('location') == 'instrument'
                    else ('e', plug.get('source_mixer'), plug.get('source_slot')))
-            if plug.get('juce_state_b64'):
-                state = juce_state_xml(au, base64.b64decode(plug['juce_state_b64']))
-            elif au.get('wrapper') == 'juce' and plug.get('vst2_chunk_b64'):
-                # JUCE AU: its VST2 chunk == getStateInformation bytes == AU "jucePluginState"
-                state = juce_state_xml(au, base64.b64decode(plug['vst2_chunk_b64']))
-            elif au.get('wrapper') == 'symbiosis' and plug.get('vst2_chunk_b64'):
-                state = symbiosis_state_xml(au, base64.b64decode(plug['vst2_chunk_b64']), plug.get('vst2_program_name'))
-            elif au.get('manufacturer') == 'ksWV' and plug.get('waves_xpst_b64'):
-                # Waves: same preset block in FL and in Logic's Waves AU (KNOWN-BUGS 20)
-                from au_loader import keyed_state_xml
-                state = keyed_state_xml(au, 'Waves_XPst', base64.b64decode(plug['waves_xpst_b64']))
-            elif au.get('manufacturer') == 'FabF' and plug.get('ffbs_b64') and \
-                    re.findall(r'\d+', (plug.get('product') or '').split('FabFilter')[-1]) == \
-                    re.findall(r'\d+', au['name'].split(': ', 1)[-1]):
-                # FabFilter, same version only (Pro-Q 3 -> Pro-Q 3); other versions use different layouts
-                from au_loader import keyed_state_xml
-                state = keyed_state_xml(au, 'FabFilterPluginState', base64.b64decode(plug['ffbs_b64']))
-            else:
+            got = state_for(plug, au)
+            if got is None:
                 return au
             settings_keys.add(key)
-            return dict(au, _state=state)
+            settings_rules_used[key] = got[1]
+            return dict(au, _state=got[0])
         settings_keys = set()
+        settings_rules_used = {}
         def _skipped(m, plug=None):
             # plugins on the skip list complain when created from an EMPTY preset; with real FL settings they load
-            if plug is not None and (plug.get('juce_state_b64') or
-                                     ((m.get('au') or {}).get('wrapper') in ('symbiosis', 'juce') and plug.get('vst2_chunk_b64'))):
-                return False
+            if plug is not None and m.get('au') and os.environ.get('FL2LOGIC_NO_SETTINGS') != '1':
+                from settings_rules import state_for
+                if state_for(plug, m['au']) is not None:
+                    return False
             n = ((m.get('au') or {}).get('name') or '').casefold()
             return any(k in n for k in skip_names)
         if au_inventory:

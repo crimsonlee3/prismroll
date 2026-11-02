@@ -175,4 +175,30 @@ UADx/Acustica/Eventide/oeksound = jucePluginState (done), Softube/Slate "EplChun
 SPL Attacker Plus (Sad Boi, now loaded on a real aux) and ADA Flanger: Logic "reported a problem ... unstable".
 FL's VST3 state for Plugin Alliance is a Brainworx "BXCk" block (not JUCE "VC2!"), so no settings could be given and
 the AU got an empty preset. Guard: every "Plugin Alliance:" AU is on the built-in never-auto-load list unless real
-settings are copied (VST2 chunk on a JUCE-detected AU). TODO: test BXCk (st[92:92+u64 size@84]) as jucePluginState.
+settings are copied (VST2 chunk on a JUCE-detected AU). Resolved in v1.23 (see 22): BXCk settings are now copied, so
+Plugin Alliance AUs load whenever FL has a BXCk/Efct block; the skip list still applies to the rest.
+
+## 22. Settings copied for 9 more brands (v1.23, structurally verified - needs Logic verification by ear)
+All rules in fl-logic-tests/settings_rules.py, each gated on AU manufacturer/name AND the exact FL data layout;
+no rule -> default settings (as before). Learned by comparing FL data with Traven's Logic saves (+ CAP-PA-ST capture):
+- Plugin Alliance (Brainworx framework, incl. SPL): AU key "data" = FL VST3 "BXCk" -> "Efct" payload ("Pmtr" ...).
+  bx_digital V3: same 2,540-byte layout/tags in FL and Logic, only values differ. Only for "Plugin Alliance:" AUs.
+  With real settings these AUs now load (fixes the KNOWN-BUGS 21 skip); without them they stay skipped.
+- Soundtoys: AU string key "soundtoys-data" = FL's VST2 text "WIDGET = <name>; VERSION = 4; ... PRESET =...;"
+  (CR -> LF). Gated on WIDGET == AU name and VERSION = 4 (PanMan capture; FL 5.0.1 -> AU 5.5.5).
+- UAD legacy (!UAD): AU "data" = UBJSON "uapw" document whose plugin_state_payload IS FL's VST2 bank chunk
+  (1176LN 1,780 bytes, VOG 332 bytes identical layout); alternate_state = program 0. Writer reproduces all 11 Logic UAD
+  documents byte-for-byte. Gated on bank layout (12-byte header, equal-size programs); BAX EQ (Brainworx "BXBa") and
+  EMT 140/250 (variable programs) stay default. processing_mode "UAD2" as in Traven's saves.
+- Eventide: AU "jucePluginState" = JSON from FL's JUCE VST3 "VstW"+FBCh bank (JUCEPrivateData tail stripped);
+  fxID must equal AU subtype (H94d, InF2).
+- Arturia (Analog Lab V): AU "Controller State" = FL VST3 component state (boost text archive, FL 5.4.5 -> AU 5.12).
+- Roland ZENOLOGY: AU "jp.co.roland.ZENOLOGY.data" = FL component state minus its 4-byte size ((address, value)
+  pairs; FL's 19,556 addresses are all present in the newer AU's 20,403).
+- Native Instruments Kontakt: AU "vstdata" = FL VST2 chunk (NI "hsin" container, same container version 1.7.14);
+  FL had Kontakt 6.7, Mac has Kontakt 8 only -> cross-version, check first.
+Still default (capture needed): Kilohearts (FL old binary vs AU zip/JSON - translator unknown), FabFilter across versions
+(Pro-Q 3 FFBS = 358 floats, Pro-Q 4 = 600 floats; band mapping not derived), Cableguys/SIR/Listento in this inventory
+(JUCE flag missing in the old inventory; real app scan flags them), UAD BAX/EMT, Softube native (not installed; FL's
+Tube-Tech maps to UAD's AU - different plugin, left default), Spectrasonics Keyscape (not installed as AU), Serum 2 (no FL
+sample). Sad Boi: 33 -> 57 plugins with settings.
