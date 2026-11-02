@@ -170,3 +170,9 @@ found in both FL VST2 chunks and VST3 states (offset = "setA" - 16). FabFilter A
 "FFBS" block FL saves; copied only when FL and AU are the same version (Pro-Q 3 -> Pro-Q 3). Sad Boi: 7 -> 33 plugins
 with settings. Other keys seen in Logic saves (future work): UAD legacy "data" = uapw text (FL has a different UAD chunk),
 UADx/Acustica/Eventide/oeksound = jucePluginState (done), Softube/Slate "EplChunk", Serum "Processor State", kHs "data" = zip.
+
+## 21. Plugin Alliance AUs crash on an empty preset (v1.22)
+SPL Attacker Plus (Sad Boi, now loaded on a real aux) and ADA Flanger: Logic "reported a problem ... unstable".
+FL's VST3 state for Plugin Alliance is a Brainworx "BXCk" block (not JUCE "VC2!"), so no settings could be given and
+the AU got an empty preset. Guard: every "Plugin Alliance:" AU is on the built-in never-auto-load list unless real
+settings are copied (VST2 chunk on a JUCE-detected AU). TODO: test BXCk (st[92:92+u64 size@84]) as jucePluginState.
