@@ -21,6 +21,7 @@ Layout learned from Logic 11 saves (fixtures/logic-11-routing-captures-2026-11-0
 from __future__ import annotations
 
 import math
+import os
 import re
 import shutil
 import struct
@@ -31,6 +32,9 @@ from graft_quick_sampler import records
 
 DONORS = (Path(__file__).resolve().parent.parent / "fixtures" / "logic-11-routing-captures-2026-11-02"
           / "routing-donors.bin")
+# karT of an aux track from CAP-L8 (selection bits cleared)
+_AUX_TRACK = bytes.fromhex("6b61725405001700000004000000ffffffff0100000002000000020039000000000000000100010000000000"
+                           "640000000000000000000000000000006a0b1ffad6ba11f1b76f6fd069684de90000100000005007000050070000000000")
 AUX_CFG, INSTRUMENT_CFG, AUDIO_CFG = b"\xab\xf5", b"\x29\xf5", b"\xab\xf7"
 OUT_OFF, IN_OFF = 0x80, 0x82
 CAP_AT, TABLE_AT = 62, 168
@@ -389,9 +393,10 @@ def write_buses(src: Path, dst: Path, plan: dict) -> dict:
     ivs = [i for i, r in enumerate(recs) if _tag(r) == b"ivnE"]
     next_id = max(_u16(recs[i], 0x0A) for i in ivs) + 4
     g = bytearray(recs[0])
-    new_iv = []
+    new_iv, aux_oids = [], []
     for k, aux in enumerate(auxes):
         oid = next_id + 4 * k
+        aux_oids.append(oid)
         strip = recs[aux_pos[k]]
         new_iv.append(_aux_ivne(d_ivne, name=aux["name"], obj_id=oid, ordinal=(_u32(strip, 12) >> 16) + 1,
                                 strip_uuid=bytes(strip[-16:])))
@@ -418,6 +423,18 @@ def write_buses(src: Path, dst: Path, plan: dict) -> dict:
             struct.pack_into("<H", recs[i], OUT_OFF, out_code(bus))
     for nm, idxs in hits.items():
         track_uuid[nm] = [bytes(recs[i][-16:]) for i in idxs]
+    # arrange-window tracks for the auxes (CAP-L8: Mixer > aux > Create Track adds ONE 93-byte karT right after the
+    # track list's karT run: +0x2c u32 = the aux's ivnE object id, +0x3c 16-byte track uuid; nothing else is needed)
+    if os.environ.get("FL2LOGIC_NO_BUS_TRACKS") != "1":
+        trk = [i for i, r in enumerate(recs) if _tag(r) == b"karT" and len(r) == 93 and _u32(r, 0x2C)]
+        if trk:
+            new_t = []
+            for oid in aux_oids:
+                t = bytearray(_AUX_TRACK)
+                struct.pack_into("<I", t, 0x2C, oid)
+                t[0x3C:0x4C] = uuid.uuid1().bytes
+                new_t.append(t)
+            recs[trk[-1] + 1:trk[-1] + 1] = new_t
     out = bytearray(header) + b"".join(bytes(r) for r in recs)
     struct.pack_into("<I", out, 0x10, len(out) - 24)
     shutil.copytree(src, dst)

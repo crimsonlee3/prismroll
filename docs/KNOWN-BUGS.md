@@ -219,3 +219,10 @@ split into several Logic tracks ("Keyscape", "Keyscape #2", ...) counted as seve
 bus. Rule (user): an insert fed by ONE source is that source's own channel strip (plugins on the track, track outputs
 where the insert went); a bus = fed by 2+ different sources, or fed by another insert, or named "...bus". Feeders are
 now de-duplicated by name without the " #N" suffix. Sad Boi: 31 -> 27 auxes.
+
+## 25. Buses only visible in the mixer - v1.26 adds arrange tracks for them
+User wants every bus as a named track in the arrange window. Capture CAP-L8 (CAP-L5 + Mixer > Aux 1 > Create Track):
+Logic adds ONE 93-byte karT record after the track list's karT run; +0x2c u32 = the aux's ivnE object id, +0x3c =
+new 16-byte track uuid; +0x4c/+0x4f bits 0x20/0x40 = selected (cleared). Other diffs were UI state (selection, scroll).
+bus_writer now appends one such track per aux (FL2LOGIC_NO_BUS_TRACKS=1 turns it off). Verify in Logic: tracks show
+with the bus names and play/record nothing; summing stacks (folders) still to do.
