@@ -205,6 +205,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         # returns, master-type buses) become Logic Aux channels fed by their own Bus N; tracks/auxes output to them.
         bus_plan = bus_info = None
         bus_lines, bus_manual = [], []
+        bus_fail = None
         if os.environ.get('FL2LOGIC_NO_BUSES') != '1':
             from bus_writer import plan_buses, write_buses, BusGuardError
             try:
@@ -234,10 +235,12 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 if exc.code == 'ROUTING_LOOP':
                     raise GuardrailError(exc.code, str(exc), exc.details)
                 bus_plan = bus_info = None
+                bus_fail = str(exc)
                 report.record('BUS_WRITER_FAILED', 'warn', f'Real Logic buses could not be written ({exc}); '
                               'falling back to copying bus plugin chains onto each track.', phase='plugins', partial=True)
             except Exception as exc:
                 bus_plan = bus_info = None
+                bus_fail = f'{type(exc).__name__}: {exc}'
                 report.record('BUS_WRITER_FAILED', 'warn', f'Real Logic buses could not be written ({type(exc).__name__}: '
                               f'{exc}); falling back to copying bus plugin chains onto each track.', phase='plugins', partial=True)
         # --- Automatic AU loading (default settings). Instruments go on their FL channel's track; a mixer
@@ -362,6 +365,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                                   'Shared FL inserts / buses: their plugin chains were copied onto each feeding track (stand-in '
                                   'until real Logic buses; parallel buses, sends and the master chain are not built yet).',
                                   phase='plugins', details={'lines': bus_copies}, partial=True)
+                    if bus_fail:
+                        qs_lines.append("REAL BUSES FAILED - using stand-in (bus plugins copied onto each track): " + bus_fail)
                     qs_lines += ["BUS STAND-IN " + l for l in bus_copies]
         if plan:
             from au_loader import insert_plugins

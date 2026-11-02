@@ -202,3 +202,13 @@ Still default (capture needed): Kilohearts (FL old binary vs AU zip/JSON - trans
 (JUCE flag missing in the old inventory; real app scan flags them), UAD BAX/EMT, Softube native (not installed; FL's
 Tube-Tech maps to UAD's AU - different plugin, left default), Spectrasonics Keyscape (not installed as AU), Serum 2 (no FL
 sample). Sad Boi: 33 -> 57 plugins with settings.
+
+## 23. Real buses silently missing in the Mac app (v1.20-v1.23) - FIXED v1.24
+Symptom (Sad Boi, user, 2026-11-02): no Aux/bus tracks in Logic; every vocal track carried its bus and FX-return
+plugins (reverbs, Instant Flanger 100% wet on dry vocals), so the mix sounded wrong. Cause: the CI build copied only
+fixtures/logic-11.0.1-donors-2026-10-30 into the app; bus_writer needs fixtures/logic-11-routing-captures-2026-11-02/
+routing-donors.bin, so write_buses raised FileNotFoundError and the converter fell back to the stand-in. The cloud test
+copy had the file, so local runs looked correct. Fix: CI copies both fixture folders and fails the build if
+routing-donors.bin is missing; the Conversion Report now prints "REAL BUSES FAILED - ... <reason>" whenever the
+fallback is used. Lesson: any new data file used at runtime must be added to the CI stage step, and fallbacks must say
+so in the user-facing report, not only in conversion-checks.json.

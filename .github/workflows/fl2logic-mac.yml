@@ -24,7 +24,8 @@ jobs:
           rsync -a --exclude runs --exclude .venv --exclude __pycache__ --exclude "*.log" \
             --exclude 'daw2logic/third_party/LogicProFormatWriter/fixtures' --exclude 'daw2logic/web' \
             --exclude 'daw2logic/wasm' --exclude 'daw2logic/tests' fl-logic-tests stage/fl2logic/
-          mkdir -p stage/fl2logic/fixtures && cp -R fixtures/logic-11.0.1-donors-2026-10-30 stage/fl2logic/fixtures/
+          mkdir -p stage/fl2logic/fixtures && cp -R fixtures/logic-11.0.1-donors-2026-10-30 fixtures/logic-11-routing-captures-2026-11-02 stage/fl2logic/fixtures/
+          test -f stage/fl2logic/fixtures/logic-11-routing-captures-2026-11-02/routing-donors.bin  # real buses need this (KNOWN-BUGS 23)
           cp -R flpack stage/fl2logic/
           FF="$(brew --prefix)/bin"
           if [ -x "$(brew --prefix ffmpeg-full 2>/dev/null)/bin/ffmpeg" ]; then FF="$(brew --prefix ffmpeg-full)/bin"; fi
