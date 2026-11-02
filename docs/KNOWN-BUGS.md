@@ -105,10 +105,60 @@ the "VC2!" case. Not covered yet (each needs one Logic capture): Waves, UAD, Fab
 version rule on the full name now maps it to the newest installed Pro-Q (4 > 3 > 2); same for Pro-C -> Pro-C 2.
 Report: "different version of the same product" (settings start at default - formats differ between versions).
 
-## 17. Shared inserts / buses dropped the whole vocal chain (stand-in v1.19; real buses still to build)
+## 17. Shared inserts / buses dropped the whole vocal chain (stand-in v1.19; replaced by real buses v1.20 - see 18)
 Sad Boi's lead vocal: 4 channels -> Insert 49 (full chain) -> Main Vocals Bus (40) + Parallel Vox (41) -> sends to
 returns. Only single-feeder inserts got plugins, so the lead had nothing. Stand-in: each track gets its insert's chain,
 then follows the main path (lowest-numbered single destination) through group buses, never into reverb/delay/FX
 returns or master-type buses (master/print/mix bus...), max 4 inserts, 15 plugins. Report: "BUS STAND-IN" lines.
 Limits: compressors act per track instead of on the sum; parallel buses, sends, returns, master chain not built.
 Real Logic buses need a capture (bus + send + summing stack). Sad Boi: 11 -> 58 plugins loaded.
+Since v1.20 the stand-in runs only if writing real buses fails (report: `BUS_WRITER_FAILED`, then "BUS STAND-IN" lines).
+
+## 18. Real Logic buses, outputs and sends (v1.20, structurally verified - needs Logic verification)
+Captures: `fixtures/logic-11-routing-captures-2026-11-02/CAP-L0..L5` (Logic 11 saves, one change each; donors extracted
+to `routing-donors.bin`). Code: `bus_writer.py`; pipeline: `test_fl_project.py` (phase A before plug-ins, sends after).
+
+**Which FL inserts become auxes**: every live insert (reached from a channel) fed by >= 2 channels, by another insert
+(main route, extra full-level route or Fruity Send) or named "...bus" - group buses, returns, PRINT/Pre Master all
+become auxes named after the FL insert, with that insert's plug-in chain. Single-channel inserts keep their plug-ins on
+the track (as before). Insert 0 = Stereo Out (its plug-ins are not loaded). Main path = lowest-numbered audible route;
+FL routes with level 0 are "sidechain only" (no audio). Aux fader = FL insert fader when no channel feeds the insert
+directly (otherwise the fader is already on the feeding tracks - KNOWN-BUGS 19).
+
+**Record layout** (all LE):
+- Strips (OCuA) are one dense array: `+12 = position << 16`; plug-in UCuA records carry their strip's value. Aux
+  strips: config `+0x70 = ab f5`, `+0x28 = 0x42`, `+0x2a = aux number - 1`, name `+0x60` (" Aux 3", 12 bytes),
+  active `+0x3c/+0x3d = 1/1`. The template pre-allocates Aux 1-2 (inactive: input 0xffff). Logic makes Aux 3+ by
+  inserting after the last aux and adding 1 << 16 to every later OCuA/UCuA of the array; array header nCuA
+  (`+0x3e` strip count, `+0x44` aux count) +1 each and one u32 `1` appended.
+- `+0x80` u16 output: 0 = Stereo Out, `0x10 + N` = Bus N (any strip). Aux `+0x82` u16 input: `0x0f + N` = Bus N.
+- Aux ivnE (environment object, mixer name): ids step by 4; ordinal u16 right after the even-padded name = strip
+  position + 1 (ordinals of moved strips move too: Click, Stereo Out, Master, Inst N). Writer format v0x0c =
+  Logic's v0x0b with `+0x24 = +0x96 = 0xe0`, `name_end+0x0a = 2`, `name_end+0x0c = 0xfa` and the strip UUID appended.
+  gnoS table entry `(u32 0x14, u32 id, uuid)` (the writer pre-registers ids up to 0x158).
+- Send = UCuA 80 bytes, class `+0x28 = 0`, slot 0: `+0x34 = 1`, level `+0x35` and `+0x3f` (Logic fader byte,
+  0x5a = 0 dB, new send = 0 = -inf), destination `+0x38 = 0x21 + N` (one data point: Bus 2 = 0x23). Logic adds an
+  empty-dictionary UCuA (class 7/2, 323 bytes) at slot 8 and marks slots 0 and 8 in the strip slot table.
+  **Only one send per strip is known** - further sends go to "SENDS TO ADD BY HAND".
+- FL levels: route level `fx/<m>/route/<d>` (12800 = 0 dB) and insert fader use the squared taper
+  (`dB = 40 log10(v/12800)`). Fruity Send params = 4 x i32 `[pan, volume (256 = 0 dB, same taper), dry, send-to]`,
+  send-to = index into the insert's routes other than its main one (Sad Boi: index 0 = "Parallel Vox N" on every
+  vocal bus) - inferred, check in FL.
+- Automation (CAP-L5, not converted yet): events live in a per-track qSvE that already exists (52 bytes, empty);
+  16-byte events `50 00 00 00 | u32 pos (38400 + tick@960) | 00 00 00 value (0x5a = 0 dB) | 07 00 00 flag`
+  (07 = volume; Logic adds a start point at 38400). Logic also adds a `vEuA` record (88 bytes) and a gnoS entry
+  `(0x17, 0x120, uuid)`. Not yet known: which qeSM/qSvE belongs to which track (needs a capture with automation on two
+  tracks). FL automation clips are listed in the report instead.
+
+**Guards** (run on the final ProjectData, `bus_writer.verify`): `TWO_AUXES_ONE_BUS`, `OUTPUT_TO_MISSING_AUX` (track/aux
+output or send to a bus without aux), `ROUTING_LOOP` (also checked on the FL plan), `STRIP_ARRAY_LAYOUT` (strip
+numbering gap, plug-in record on the wrong strip, header count wrong). `SHARED_CHANNEL_STRIP` still runs.
+Report: "BUSES" section (aux, input bus, output, fed by, plug-ins, sends, track outputs, sends to add by hand).
+
+## 19. Pre-plugin gain staging (v1.20)
+FL channel volume (`channel.basicparams.volume`) was put on the Logic track FADER when the same for a whole track.
+The fader is post-plugin, so compressors on the track/aux got a different input level than in FL. Now channel volume
+and clip volume are always baked into the rendered audio (pre-plugin); only FL MIXER insert faders go on Logic
+faders (`mixer_gain_mode` "track", or baked per clip if channels of different inserts share one DAWproject track).
+Not done for MIDI/instrument tracks: their channel volume still sits on the Logic fader (baking it would need a gain
+plug-in or velocity scaling - open).

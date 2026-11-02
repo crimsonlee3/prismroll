@@ -33,6 +33,15 @@ lesson behind it, so the next tool (Studio One output, PrismRoll, Space Helper, 
 - **Guards for every fixed bug** (`SHARED_CHANNEL_STRIP`, audio_sample_rate_unified …) so a regression fails loudly
   instead of shipping a broken project.
 - Prefer copying a known-good donor record and patching fields over building records from scratch.
+- **Logic renumbers when it inserts.** Channel strips are one dense array (`+12 = position << 16`); a new aux is
+  *inserted* and every later strip, its plug-in records and its ivnE ordinal move by one. Diff tools that align by
+  index then show "hundreds of changed strips" - align by content first (KNOWN-BUGS 18).
+- **Validate the writer against the capture itself**: run it on the seed (CAP-B0) with the same change Logic made and
+  diff record-by-record with Logic's save. Only writer-format differences Logic rewrites on every save may remain.
+- **One capture = one data point.** The send layout is known for ONE send per strip; a second send would be a guess,
+  so extra sends are listed for the user instead. Ask for the next capture rather than guessing.
+- **Gain before plugins stays before plugins.** FL channel/clip volume act pre-insert; a Logic fader is post-plugin.
+  Bake pre-plugin gain into the audio, put only FL mixer faders on Logic faders (KNOWN-BUGS 19).
 
 ## 4. Plugins
 - Logic hosts **AU only**. Match VST2/VST3 → installed AU by product and vendor; Waves: use the shell child name

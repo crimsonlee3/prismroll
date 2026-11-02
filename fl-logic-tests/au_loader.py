@@ -146,9 +146,14 @@ def insert_plugins(src: Path, dst: Path, plan: dict[str, dict]) -> list[str]:
                 tracks.append((name.strip(), idx))
     report, used, inserts = [], set(), {}
     instance = 0x4000
+    aux_strips = {bytes(r[-16:]): i for i, r in enumerate(recs)
+                  if bytes(r[:4]) == b"OCuA" and len(r) > 0x72 and bytes(r[0x70:0x72]) == b"\xab\xf5"}
     for want, item in sorted(plan.items(), key=lambda kv: -len(kv[0])):
-        idx = next((i for n, i in tracks if n == want and i not in used), None) \
-            or next((i for n, i in tracks if n.startswith(want) and i not in used), None)
+        if item.get("strip_uuid"):  # a Logic aux (real bus, KNOWN-BUGS 18): addressed by its strip, not by name
+            idx = aux_strips.get(item["strip_uuid"])
+        else:
+            idx = next((i for n, i in tracks if n == want and i not in used), None) \
+                or next((i for n, i in tracks if n.startswith(want) and i not in used), None)
         if idx is None:
             report.append(f"NOT LOADED (no Logic track named '{want}'): " + ", ".join(
                 a["name"] for a in ([item.get("instrument")] if item.get("instrument") else []) + item.get("effects", [])))

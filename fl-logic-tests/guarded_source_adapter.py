@@ -1107,9 +1107,13 @@ def repair_intermediate(
             return 1.0
         return max(0.0, float(raw) / 12800.0) ** 2   # same taper DawVert uses for FL mixer faders
 
+    # Gain staging (KNOWN-BUGS 19): FL channel basic volume and clip volume act BEFORE the insert plugins, so they
+    # are always baked into the rendered audio (a Logic fader is post-plugin: compressors would get the wrong level).
+    # Only the FL mixer insert fader goes on the Logic fader.
+    mixer_gain_of: dict[int, float] = {}
     for plan in audio_plans:
         ch = fl.channels.get(plan.channel_id)
-        plan.basic_gain *= _mixer_gain(int(getattr(ch, "fxchannel", 0) or 0)) if ch is not None else 1.0
+        mixer_gain_of[plan.channel_id] = _mixer_gain(int(getattr(ch, "fxchannel", 0) or 0)) if ch is not None else 1.0
     for cid, track_id in midi_tracks.items():
         ch = fl.channels.get(cid)
         g = _mixer_gain(int(getattr(ch, "fxchannel", 0) or 0)) if ch is not None else 1.0
@@ -1142,7 +1146,7 @@ def repair_intermediate(
 
     gains_by_track: dict[str, set[float]] = defaultdict(set)
     for plan in audio_plans:
-        gains_by_track[plan.track_id].add(round(plan.basic_gain, 12))
+        gains_by_track[plan.track_id].add(round(mixer_gain_of[plan.channel_id], 12))
     uniform_track_gain: dict[str, float | None] = {}
     for track_id, gains in gains_by_track.items():
         if len(gains) == 1:
@@ -1152,14 +1156,16 @@ def repair_intermediate(
             uniform_track_gain[track_id] = gain
         else:
             uniform_track_gain[track_id] = None
-            _event(events, "per_clip_basic_gain_baked", "warning",
-                   "Different source channel basic gains share one DP audio track; gains were baked per clip.",
+            _event(events, "per_clip_mixer_gain_baked", "warning",
+                   "Channels on different FL mixer inserts share one DP audio track; insert fader gains were baked per clip.",
                    track=track_id, source_gains=sorted(gains))
 
     for plan in audio_plans:
-        # item.vol is always baked; basic volume is baked only when it cannot be
-        # represented safely as one shared native track volume.
-        baked_gain = plan.item_gain if uniform_track_gain[plan.track_id] is not None else plan.item_gain * plan.basic_gain
+        # item.vol and channel basic volume are always baked (pre-plugin); the mixer insert fader only when it
+        # cannot be one shared native track volume.
+        baked_gain = plan.item_gain * plan.basic_gain
+        if uniform_track_gain[plan.track_id] is None:
+            baked_gain *= mixer_gain_of[plan.channel_id]
         working, approximation = _make_working_audio(
             plan, working_dir, baked_gain=baked_gain,
             allow_audio_approximation=allow_audio_approximation, events=events)
@@ -1184,7 +1190,9 @@ def repair_intermediate(
             "pitch_semitones_applied": plan.pitch_cents / 100.0,
             "clip_gain_applied": plan.item_gain,
             "basic_gain": plan.basic_gain,
-            "basic_gain_mode": "track" if uniform_track_gain[plan.track_id] is not None else "baked_per_clip",
+            "basic_gain_mode": "baked_per_clip",
+            "mixer_gain": mixer_gain_of[plan.channel_id],
+            "mixer_gain_mode": "track" if uniform_track_gain[plan.track_id] is not None else "baked_per_clip",
             "derived_end_offset": plan.derived_end,
             "processing": "Rubber Band tempo/pitch approximation" if approximation else "exact PCM crop/normalization",
         })

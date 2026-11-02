@@ -9,6 +9,7 @@ import argparse
 import os
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -199,8 +200,47 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         except Exception as exc:  # matching is advisory; never block a conversion on it
             au_inventory = []
             report.record('AU_INVENTORY_UNAVAILABLE', 'warn', f'Could not read installed Audio Units: {exc}', phase='plugins')
+        # --- Real Logic buses (KNOWN-BUGS 18): FL inserts fed by several channels or by other inserts (group buses,
+        # returns, master-type buses) become Logic Aux channels fed by their own Bus N; tracks/auxes output to them.
+        bus_plan = bus_info = None
+        bus_lines, bus_manual = [], []
+        if os.environ.get('FL2LOGIC_NO_BUSES') != '1':
+            from bus_writer import plan_buses, write_buses, BusGuardError
+            try:
+                import re as _re, zipfile as _zip, xml.etree.ElementTree as _ET
+                track_inserts = {}
+                def _walk(e, ins):
+                    for t in e.findall('Track'):
+                        g = _re.match(r'group__fxrack_(\d+)$', t.get('id') or '')
+                        if g:
+                            _walk(t, int(g.group(1)))
+                            continue
+                        if ins is not None and (t.get('name') or '').strip():
+                            track_inserts.setdefault(t.get('name').strip(), set()).add(ins)
+                        _walk(t, ins)
+                try:
+                    _walk(_ET.fromstring(_zip.ZipFile(repaired).read('project.xml')).find('Structure'), None)
+                except Exception:
+                    track_inserts = {}
+                bus_plan = plan_buses(dict(profile, logic_track_inserts={k: sorted(v) for k, v in track_inserts.items()}))
+                if bus_plan['auxes']:
+                    bus_tmp = work / (bundle.name + '.bus-tmp')
+                    bus_info = write_buses(bundle, bus_tmp, bus_plan)
+                    shutil.rmtree(bundle); bus_tmp.rename(bundle)
+                else:
+                    bus_plan = None
+            except BusGuardError as exc:
+                if exc.code == 'ROUTING_LOOP':
+                    raise GuardrailError(exc.code, str(exc), exc.details)
+                bus_plan = bus_info = None
+                report.record('BUS_WRITER_FAILED', 'warn', f'Real Logic buses could not be written ({exc}); '
+                              'falling back to copying bus plugin chains onto each track.', phase='plugins', partial=True)
+            except Exception as exc:
+                bus_plan = bus_info = None
+                report.record('BUS_WRITER_FAILED', 'warn', f'Real Logic buses could not be written ({type(exc).__name__}: '
+                              f'{exc}); falling back to copying bus plugin chains onto each track.', phase='plugins', partial=True)
         # --- Automatic AU loading (default settings). Instruments go on their FL channel's track; a mixer
-        # insert's effects go on the track of the single FL channel routed to that insert.
+        # insert's effects go on its Logic aux (real bus) or on the track of the single FL channel routed to it.
         routing = {int(k): v for k, v in (profile.get('channel_routing') or {}).items()}
         plan, loaded_keys = {}, set()
         # Plugins that complain when created without saved settings (Logic: "reported a problem ... unstable").
@@ -249,7 +289,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 if _ok(m, plug) and name:
                     plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['instrument'] = _with_state(plug, m['au'])
                     plan[name]['keys'].append(('i', plug.get('source_channel')))
-            # Effects. Until real Logic buses exist (KNOWN-BUGS 17), every track gets the chain of its FL insert,
+            # Effects. Fallback stand-in when real buses could not be written (KNOWN-BUGS 17): every track gets the chain of its FL insert,
             # then of the bus that insert feeds (following single paths; never into reverb/delay/FX returns,
             # never the master). Shared inserts (FL: several channels -> one insert, e.g. Sad Boi's lead vocal
             # on Insert 49) are therefore copied onto each feeding track - a stand-in, clearly reported.
@@ -258,32 +298,18 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             RETURN_WORDS = ('verb', 'delay', 'echo', 'efx', 'fx', 'return', 'send', 'parallel', 'para ', 'space', 'room', 'hall', 'plate',
                             # master-type buses: their limiters/clippers must never sit on every single track
                             'master', 'print', 'mix bus', 'mixbus', '2 bus', '2bus', 'stereo out', 'final', 'mastering')
-            def _insert_chain(first):
-                seq = [first]
-                while len(seq) < 4:
-                    dests = [d for d in mroutes.get(seq[-1], []) if d != 0]
-                    if not dests or 0 in mroutes.get(seq[-1], []) and len(mroutes.get(seq[-1], [])) > 1:
-                        break
-                    nxt = min(dests)  # main path; FX returns are normally numbered higher
-                    if nxt in seq or any(w in (mnames.get(nxt) or '').casefold() for w in RETURN_WORDS):
-                        break
-                    seq.append(nxt)
-                return seq
             eff_by_mixer = {}
             for plug in profile.get('plugins', []):
                 if plug.get('location') == 'effect' and plug.get('source_mixer'):
                     eff_by_mixer.setdefault(int(plug['source_mixer']), []).append(plug)
-            feeders_of = {}
-            for c, r in routing.items():
-                feeders_of.setdefault(int(r.get('mixer') or 0), []).append(c)
-            bus_copies = []
-            for cid, r in sorted(routing.items()):
-                name = (r.get('name') or '').strip()
-                if not name or not r.get('mixer') or int(r.get('type', 0)) == 5:  # 5 = automation clip
-                    continue
-                chain = _insert_chain(int(r['mixer']))
-                added = set(plan.get(name, {}).get('keys', []))
-                for mx in chain:
+            if bus_plan:
+                aux_of = {a['insert']: a for a in bus_plan['auxes']}
+                for cid, r in sorted(routing.items()):  # single-channel inserts: plugins stay on the track
+                    name = (r.get('name') or '').strip()
+                    mx = int(r.get('mixer') or 0)
+                    if not name or not mx or mx in aux_of or int(r.get('type', 0)) == 5:
+                        continue
+                    added = set(plan.get(name, {}).get('keys', []))
                     for plug in sorted(eff_by_mixer.get(mx, []), key=lambda p: p.get('source_slot') or 0):
                         key = ('e', mx, plug.get('source_slot'))
                         if key in added:
@@ -292,18 +318,59 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                         if _ok(m, plug):
                             plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['effects'].append(_with_state(plug, m['au']))
                             plan[name]['keys'].append(key); added.add(key)
-                if len(chain) > 1 or len([f for f in feeders_of.get(int(r['mixer']), []) if int(routing[f].get('type', 0)) != 5]) > 1:
-                    bus_copies.append(f"{name}: FL " + " -> ".join(f"Insert {mx}" + (f" ({mnames[mx]})" if mnames.get(mx) else "") for mx in chain))
-            if bus_copies:
-                report.record('BUS_CHAINS_COPIED_TO_TRACKS', 'repaired',
-                              'Shared FL inserts / buses: their plugin chains were copied onto each feeding track (stand-in '
-                              'until real Logic buses; parallel buses, sends and the master chain are not built yet).',
-                              phase='plugins', details={'lines': bus_copies}, partial=True)
-                qs_lines += ["BUS STAND-IN " + l for l in bus_copies]
+                for mx, aux in aux_of.items():  # buses: plugins on the Logic aux
+                    entry = {'instrument': None, 'effects': [], 'keys': [], 'strip_uuid': bus_info['aux_uuid'][aux['bus']]}
+                    for plug in sorted(eff_by_mixer.get(mx, []), key=lambda p: p.get('source_slot') or 0):
+                        m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=False)
+                        if _ok(m, plug):
+                            entry['effects'].append(_with_state(plug, m['au']))
+                            entry['keys'].append(('e', mx, plug.get('source_slot')))
+                    if entry['effects']:
+                        plan[f"Aux {aux['bus']} {aux['name']}"] = entry
+            else:
+                def _insert_chain(first):
+                    seq = [first]
+                    while len(seq) < 4:
+                        dests = [d for d in mroutes.get(seq[-1], []) if d != 0]
+                        if not dests or 0 in mroutes.get(seq[-1], []) and len(mroutes.get(seq[-1], [])) > 1:
+                            break
+                        nxt = min(dests)  # main path; FX returns are normally numbered higher
+                        if nxt in seq or any(w in (mnames.get(nxt) or '').casefold() for w in RETURN_WORDS):
+                            break
+                        seq.append(nxt)
+                    return seq
+                feeders_of = {}
+                for c, r in routing.items():
+                    feeders_of.setdefault(int(r.get('mixer') or 0), []).append(c)
+                bus_copies = []
+                for cid, r in sorted(routing.items()):
+                    name = (r.get('name') or '').strip()
+                    if not name or not r.get('mixer') or int(r.get('type', 0)) == 5:  # 5 = automation clip
+                        continue
+                    chain = _insert_chain(int(r['mixer']))
+                    added = set(plan.get(name, {}).get('keys', []))
+                    for mx in chain:
+                        for plug in sorted(eff_by_mixer.get(mx, []), key=lambda p: p.get('source_slot') or 0):
+                            key = ('e', mx, plug.get('source_slot'))
+                            if key in added:
+                                continue
+                            m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=False)
+                            if _ok(m, plug):
+                                plan.setdefault(name, {'instrument': None, 'effects': [], 'keys': []})['effects'].append(_with_state(plug, m['au']))
+                                plan[name]['keys'].append(key); added.add(key)
+                    if len(chain) > 1 or len([f for f in feeders_of.get(int(r['mixer']), []) if int(routing[f].get('type', 0)) != 5]) > 1:
+                        bus_copies.append(f"{name}: FL " + " -> ".join(f"Insert {mx}" + (f" ({mnames[mx]})" if mnames.get(mx) else "") for mx in chain))
+                if bus_copies:
+                    report.record('BUS_CHAINS_COPIED_TO_TRACKS', 'repaired',
+                                  'Shared FL inserts / buses: their plugin chains were copied onto each feeding track (stand-in '
+                                  'until real Logic buses; parallel buses, sends and the master chain are not built yet).',
+                                  phase='plugins', details={'lines': bus_copies}, partial=True)
+                    qs_lines += ["BUS STAND-IN " + l for l in bus_copies]
         if plan:
             from au_loader import insert_plugins
             loaded_dir = work / (bundle.name + '.au-tmp')
-            au_lines = insert_plugins(bundle, loaded_dir, {k: {'instrument': v['instrument'], 'effects': v['effects']} for k, v in plan.items()})
+            au_lines = insert_plugins(bundle, loaded_dir, {k: {'instrument': v['instrument'], 'effects': v['effects'],
+                                                                   'strip_uuid': v.get('strip_uuid')} for k, v in plan.items()})
             shutil.rmtree(bundle); loaded_dir.rename(bundle)
             failed_tracks = {l.split("'")[1] for l in au_lines if l.startswith('NOT LOADED')}
             for name, v in plan.items():
@@ -312,6 +379,57 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             qs_lines += [l for l in au_lines if not l.startswith('NOT LOADED')]
             report.record('AU_PLUGINS_LOADED', 'repaired', 'Matched Audio Units inserted at default settings.',
                           phase='plugins', details={'lines': au_lines}, partial=True)
+        if bus_plan and bus_info:
+            # sends go in after the plug-ins (Logic keeps a strip's records in slot order: send = slot 0)
+            from bus_writer import write_sends, verify as verify_buses, BusGuardError as _BusGuard
+            sends = {}
+            for aux in bus_plan['auxes']:
+                if aux['sends']:
+                    sends[bus_info['aux_uuid'][aux['bus']]] = [dict(x, frm=aux['name']) for x in aux['sends']]
+            for nm, ss in bus_plan['track_sends'].items():
+                for u in bus_info['track_uuid'].get(nm, []):
+                    sends[u] = [dict(x, frm=nm) for x in ss]
+            if sends:
+                send_tmp = work / (bundle.name + '.send-tmp')
+                bus_manual = write_sends(bundle, send_tmp, sends)
+                shutil.rmtree(bundle); send_tmp.rename(bundle)
+            try:
+                bus_check = verify_buses((bundle / 'Alternatives/000/ProjectData').read_bytes())
+            except _BusGuard as exc:
+                raise GuardrailError(exc.code, str(exc), exc.details)
+            label_of = {a['bus']: a['name'] for a in bus_plan['auxes']}
+            aux_plugins = {k: [fx['name'] for fx in v['effects']] for k, v in plan.items() if v.get('strip_uuid')}
+            written = {(x['frm'], x['bus']) for ss in sends.values() for x in ss[:1]} - {(x['frm'], x['bus']) for x in bus_manual}
+            for a in bus_plan['auxes']:
+                bus_lines.append(f"  Aux {a['bus']} \"{a['name']}\" (FL Insert {a['insert']}): input Bus {a['bus']} -> output "
+                                 + (f"Bus {a['out_bus']} \"{a['out_label']}\"" if a['out_bus'] else 'Stereo Out')
+                                 + (f", fader {20 * math.log10(a['fader_linear']):+.1f} dB" if a.get('fader_linear') else
+                                    ', fader -inf (off in FL)' if a.get('fader_linear') == 0 else ''))
+                bus_lines.append(f"      fed by: {', '.join(a['feeders']) or '(sends only)'}")
+                pl = aux_plugins.get(f"Aux {a['bus']} {a['name']}")
+                bus_lines.append(f"      plugins: {', '.join(pl) if pl else '(none loaded)'}")
+                for x in a['sends']:
+                    if (a['name'], x['bus']) in written:
+                        bus_lines.append(f"      send: Bus {x['bus']} \"{x['label']}\" at {x['db']:+.1f} dB")
+            routed = sorted(bus_plan['track_out'].items(), key=lambda kv: (kv[1], kv[0]))
+            bus_lines.append('  Track outputs:')
+            bus_lines += [f"      {nm} -> Bus {b} \"{label_of.get(b, '?')}\"" for nm, b in routed if nm in bus_info['track_uuid']]
+            for nm, ss in sorted(bus_plan['track_sends'].items()):
+                for x in ss:
+                    if (nm, x['bus']) in written:
+                        bus_lines.append(f"      {nm}: send to Bus {x['bus']} \"{x['label']}\" at {x['db']:+.1f} dB")
+            if bus_plan.get('automation'):
+                bus_lines.append('  FL automation clips NOT converted yet (volume/pan/plugin automation - redo in Logic if needed):')
+                bus_lines += [f"      - {n}" for n in bus_plan['automation']]
+            if bus_manual:
+                bus_lines.append('  SENDS TO ADD BY HAND (only one send per channel is written automatically for now):')
+                bus_lines += [f"      - \"{x['frm']}\": send to Bus {x['bus']} \"{x['label']}\" at {x['db']:+.1f} dB" for x in bus_manual]
+            report.record('LOGIC_BUSES_BUILT', 'repaired',
+                          f"{len(bus_plan['auxes'])} FL buses became Logic Aux channels; {len(bus_plan['track_out'])} tracks routed to them; "
+                          f"{len(written)} sends written, {len(bus_manual)} listed to add by hand.",
+                          phase='plugins', details={'lines': bus_lines, 'check': {'auxes': len(bus_check['auxes']),
+                                                    'outputs': len(bus_check['outputs']), 'sends': len(bus_check['sends'])}},
+                          partial=bool(bus_manual))
         for plug in profile.get('plugins', []):
             where = (f"channel {plug.get('source_channel')}" if plug.get('location') == 'instrument'
                      else f"mixer {plug.get('source_mixer')} slot {plug.get('source_slot')}")
@@ -337,6 +455,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                              'PLUGINS',
                              f"  LOADED = inserted automatically at default settings ({counts['loaded']})   OK = installed, load it yourself ({counts['exact']})   ~ = other edition/version installed ({counts['edition'] + counts['version']})   X = not installed as AU ({counts['missing']})",
                              *(row for _, row, _ in plugin_rows), '',
+                             *(['BUSES (FL mixer inserts that became Logic Aux channels - see them in the Logic Mixer)', *bus_lines, '']
+                               if bus_lines else []),
                              'MISSING SAMPLES / AUDIO FILES (not found on your drives - left out of the Logic project)',
                              *(f"- FL channel {e['channel']}: {e['reference']}" for e in profile.get('missing_active_references', [])),
                              *([] if profile.get('missing_active_references') else ['(none)']), '',

@@ -149,6 +149,28 @@ def resolve_supplied_file(reference: str, root: Path) -> Path | None:
     return candidates[0] if candidates else None
 
 
+def _routing_details(parsed) -> dict:
+    """FL mixer routing levels for real Logic buses. Fruity Send params = 4 x u32 LE:
+    [pan, volume (256 = 100% = 0 dB), dry, send-to = index into the insert's routes other than its main one]."""
+    iv = getattr(getattr(parsed, 'initfxvals', None), 'initvals', {}) or {}
+    levels, vols, fsends = {}, {}, {}
+    for mid, fx in parsed.mixer.items():
+        mid = int(mid)
+        lv = {int(d): iv.get(f'fx/{mid}/route/{int(d)}') for d in (getattr(fx, 'routing', None) or [])}
+        if lv:
+            levels[mid] = lv
+        if iv.get(f'fx/{mid}/param/vol') is not None:
+            vols[mid] = iv[f'fx/{mid}/param/vol']
+        for slot_id, slot in enumerate(getattr(fx, 'slots', []) or []):
+            if slot and (slot.plugin.name or '').casefold() == 'fruity send':
+                p = slot.plugin.params
+                if isinstance(p, (bytes, bytearray)) and len(p) >= 16:
+                    pan, vol, dry, tgt = struct.unpack_from('<iiii', p, 0)
+                    fsends.setdefault(mid, []).append({'slot': slot_id, 'pan': pan, 'volume': vol, 'dry': dry,
+                                                       'target': tgt})
+    return {'mixer_route_levels': levels, 'mixer_volumes': vols, 'fruity_sends': fsends}
+
+
 def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_partial=False):
     sys.path.insert(0, str(ROOT / 'DawVert'))
     from objects.file_proj import proj_flp
@@ -270,7 +292,13 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
                'plugins': plugins,
                'mixer_routes': {int(mid): [int(d) for d in (getattr(fx, 'routing', None) or [])] for mid, fx in parsed.mixer.items()},
                'mixer_names': {int(mid): (fx.name or '') for mid, fx in parsed.mixer.items() if getattr(fx, 'name', None)},
-               'channel_routing': {int(c): {'name': ch.name, 'mixer': int(getattr(ch, 'fxchannel', 0) or 0), 'type': int(ch.type)} for c, ch in parsed.channels.items()}, 'missing_references': missing, 'missing_active_references': missing_active}
+               # real Logic buses (KNOWN-BUGS 18): route levels (12800 = 0 dB; 0 = FL "sidechain only"),
+               # insert fader levels, Fruity Send settings
+               **_routing_details(parsed),
+               'channel_routing': {int(c): {'name': ch.name, 'mixer': int(getattr(ch, 'fxchannel', 0) or 0), 'type': int(ch.type),
+                                             # unnamed audio channels: Logic names the track after the file
+                                             'sample': PurePosixPath(str(getattr(ch, 'samplefilename', '') or '').replace('\\', '/')).stem}
+                                   for c, ch in parsed.channels.items()}, 'missing_references': missing, 'missing_active_references': missing_active}
     report.data['source_profile'] = profile
     report.save()
     if missing_active and not allow_missing:
