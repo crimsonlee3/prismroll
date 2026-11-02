@@ -78,6 +78,15 @@ def symbiosis_state_xml(au: dict, chunk: bytes, program_name: str = "From FL Stu
     return plistlib.dumps(preset, fmt=plistlib.FMT_XML)
 
 
+def keyed_state_xml(au: dict, key: str, value: bytes, extra: dict | None = None) -> bytes:
+    """aupreset whose plugin-specific state lives under one key (Waves "Waves_XPst", FabFilter
+    "FabFilterPluginState") - key names and payloads taken from Logic's own saves of those AUs."""
+    preset = {"manufacturer": _fourcc_int(au["manufacturer"]), "name": "From FL Studio",
+              "subtype": _fourcc_int(au["subtype"]), "type": _fourcc_int(au["type"]), "version": 0, key: value}
+    preset.update(extra or {})
+    return plistlib.dumps(preset, fmt=plistlib.FMT_XML)
+
+
 def build_record(au: dict, *, strip_idx: int, slot: int, fx_pos: int | None, instance: int,
                  header_version: int | None = None, state_xml: bytes | None = None, channels: int = 2) -> bytes:
     """fx_pos: position in the strip's plug-in chain (slot - 2; an instrument is position 0), None = instrument.

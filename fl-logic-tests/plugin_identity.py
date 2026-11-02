@@ -42,6 +42,19 @@ def wrapper_identity(data: bytes) -> dict:
             names = re.findall(rb'[A-Za-z][A-Za-z0-9 \-_.,\'&()#+/]{2,27}', st[21:21 + 64])
             if names and (len(names[0]) >= 5 or b' ' in names[0]) and not names[0].endswith((b'setA', b'Bank')):
                 result['vst2_program_name'] = names[0].decode('ascii', 'replace').strip()
+    import base64 as _b64
+    # Waves: FL's chunk (VST2) or VST3 state holds the same preset block Logic's Waves AU keeps as "Waves_XPst":
+    # u32 BE total size, u32 version, u32 1, 4-char subcomponent, "setA", ..., "XPst<PresetChunkXMLTree ...>".
+    k = st.find(b'setA')
+    if k >= 16 and b'XPst' in st[k:k + 64]:
+        s0 = k - 16
+        size = int.from_bytes(st[s0:s0 + 4], 'big')
+        if 16 < size <= len(st) - s0:
+            result['waves_xpst_b64'] = _b64.b64encode(st[s0:s0 + size]).decode('ascii')
+    # FabFilter: "FFBS" block = Logic's FabFilter AU "FabFilterPluginState" (same product version only)
+    f = st.find(b'FFBS')
+    if f >= 0:
+        result['ffbs_b64'] = _b64.b64encode(st[f:]).decode('ascii')
     i = st.find(b'VC2!')
     if i >= 0 and i + 8 <= len(st):
         size = int.from_bytes(st[i + 4:i + 8], 'little')

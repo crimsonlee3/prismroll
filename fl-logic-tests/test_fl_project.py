@@ -7,6 +7,7 @@ require --allow-audio-approximation. Originals and every supplied folder survive
 from __future__ import annotations
 import argparse
 import os
+import re
 from datetime import datetime, timezone
 import json
 import math
@@ -266,6 +267,16 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 state = juce_state_xml(au, base64.b64decode(plug['vst2_chunk_b64']))
             elif au.get('wrapper') == 'symbiosis' and plug.get('vst2_chunk_b64'):
                 state = symbiosis_state_xml(au, base64.b64decode(plug['vst2_chunk_b64']), plug.get('vst2_program_name'))
+            elif au.get('manufacturer') == 'ksWV' and plug.get('waves_xpst_b64'):
+                # Waves: same preset block in FL and in Logic's Waves AU (KNOWN-BUGS 20)
+                from au_loader import keyed_state_xml
+                state = keyed_state_xml(au, 'Waves_XPst', base64.b64decode(plug['waves_xpst_b64']))
+            elif au.get('manufacturer') == 'FabF' and plug.get('ffbs_b64') and \
+                    re.findall(r'\d+', (plug.get('product') or '').split('FabFilter')[-1]) == \
+                    re.findall(r'\d+', au['name'].split(': ', 1)[-1]):
+                # FabFilter, same version only (Pro-Q 3 -> Pro-Q 3); other versions use different layouts
+                from au_loader import keyed_state_xml
+                state = keyed_state_xml(au, 'FabFilterPluginState', base64.b64decode(plug['ffbs_b64']))
             else:
                 return au
             settings_keys.add(key)

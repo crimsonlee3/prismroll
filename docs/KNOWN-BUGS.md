@@ -162,3 +162,11 @@ and clip volume are always baked into the rendered audio (pre-plugin); only FL M
 faders (`mixer_gain_mode` "track", or baked per clip if channels of different inserts share one DAWproject track).
 Not done for MIDI/instrument tracks: their channel volume still sits on the Logic fader (baking it would need a gain
 plug-in or velocity scaling - open).
+
+## 20. Waves + FabFilter settings copied from FL (v1.21, needs Logic verification)
+Learned from Traven's own Logic projects (Dxno ISO 110, 4Krisp): Logic's Waves AU keeps its preset under
+"Waves_XPst" = the same block FL saves (u32 BE size, u32 version, u32 1, subcomponent, "setA", ..., "XPst<PresetChunkXMLTree>"),
+found in both FL VST2 chunks and VST3 states (offset = "setA" - 16). FabFilter AU keeps "FabFilterPluginState" = the
+"FFBS" block FL saves; copied only when FL and AU are the same version (Pro-Q 3 -> Pro-Q 3). Sad Boi: 7 -> 33 plugins
+with settings. Other keys seen in Logic saves (future work): UAD legacy "data" = uapw text (FL has a different UAD chunk),
+UADx/Acustica/Eventide/oeksound = jucePluginState (done), Softube/Slate "EplChunk", Serum "Processor State", kHs "data" = zip.
