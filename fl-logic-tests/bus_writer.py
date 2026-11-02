@@ -21,6 +21,7 @@ Layout learned from Logic 11 saves (fixtures/logic-11-routing-captures-2026-11-0
 from __future__ import annotations
 
 import math
+import re
 import shutil
 import struct
 import uuid
@@ -167,6 +168,10 @@ def plan_buses(profile: dict) -> dict:
     feeders: dict[int, list[str]] = {}
     for c, r in sorted(chans.items()):
         nm = (r.get("name") or r.get("sample") or "").strip()
+        # One FL source split into several Logic tracks (DawVert names them "Keyscape", "Keyscape #2", ... and the
+        # audio-clip tracks of the same channel likewise) counts once: an insert fed by ONE source is that source's
+        # own channel strip, not a bus (user rule, KNOWN-BUGS 24).
+        nm = re.sub(r"\s*#\d+$", "", nm).strip()
         if nm and int(r.get("type", 0)) != 5 and int(r.get("mixer") or 0) > 0:
             feeders.setdefault(int(r["mixer"]), [])
             if nm not in feeders[int(r["mixer"])]:

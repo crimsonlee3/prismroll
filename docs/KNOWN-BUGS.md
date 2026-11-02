@@ -212,3 +212,10 @@ copy had the file, so local runs looked correct. Fix: CI copies both fixture fol
 routing-donors.bin is missing; the Conversion Report now prints "REAL BUSES FAILED - ... <reason>" whenever the
 fallback is used. Lesson: any new data file used at runtime must be added to the CI stage step, and fallbacks must say
 so in the user-facing report, not only in conversion-checks.json.
+
+## 24. Instrument's own insert made into an unnamed bus - FIXED v1.25
+Symptom (Sad Boi): Keyscape/Analog Lab/ElectraX tracks output to auxes called "Insert 10/11/12". Cause: one FL channel
+split into several Logic tracks ("Keyscape", "Keyscape #2", ...) counted as several feeders, so the insert looked like a
+bus. Rule (user): an insert fed by ONE source is that source's own channel strip (plugins on the track, track outputs
+where the insert went); a bus = fed by 2+ different sources, or fed by another insert, or named "...bus". Feeders are
+now de-duplicated by name without the " #N" suffix. Sad Boi: 31 -> 27 auxes.
