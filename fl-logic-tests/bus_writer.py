@@ -426,7 +426,16 @@ def write_buses(src: Path, dst: Path, plan: dict) -> dict:
     # arrange-window tracks for the auxes (CAP-L8: Mixer > aux > Create Track adds ONE 93-byte karT right after the
     # track list's karT run: +0x2c u32 = the aux's ivnE object id, +0x3c 16-byte track uuid; nothing else is needed)
     if os.environ.get("FL2LOGIC_NO_BUS_TRACKS") != "1":
-        trk = [i for i, r in enumerate(recs) if _tag(r) == b"karT" and len(r) == 93 and _u32(r, 0x2C)]
+        # the ARRANGE list is the FIRST unbroken run of such karTs; later runs belong to other sequences (v1.26 put
+        # the bus tracks there and Logic did not show them - KNOWN-BUGS 25)
+        is_t = lambda r: _tag(r) == b"karT" and len(r) == 93 and _u32(r, 0x2C)
+        first = next((i for i, r in enumerate(recs) if is_t(r)), None)
+        trk = []
+        if first is not None:
+            j = first
+            while j < len(recs) and is_t(recs[j]):
+                trk.append(j)
+                j += 1
         if trk:
             new_t = []
             for oid in aux_oids:

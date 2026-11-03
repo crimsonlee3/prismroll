@@ -226,3 +226,9 @@ Logic adds ONE 93-byte karT record after the track list's karT run; +0x2c u32 = 
 new 16-byte track uuid; +0x4c/+0x4f bits 0x20/0x40 = selected (cleared). Other diffs were UI state (selection, scroll).
 bus_writer now appends one such track per aux (FL2LOGIC_NO_BUS_TRACKS=1 turns it off). Verify in Logic: tracks show
 with the bus names and play/record nothing; summing stacks (folders) still to do.
+v1.27: v1.26 wrote the bus karTs after the LAST run of 93-byte karTs, which belongs to another sequence; Logic showed
+nothing. The arrange list is the FIRST unbroken run (Sad Boi: 25 tracks, then 27 buses -> 52).
+
+## 26. "Do you still dmin": blocked on a 7 ms render length difference - FIXED v1.27
+A 0.5 s clip rendered 321 frames long (1.4 % ratio, 0.007 s) and the bounded-alignment guard refused (ratio > 0.1 %).
+Now: pad/truncate allowed when the difference is <= 10 ms at any length, or <= 50 ms when the ratio is <= 0.1 %.

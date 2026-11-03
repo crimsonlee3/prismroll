@@ -641,7 +641,8 @@ def _align_bounded_pcm(source: Path, destination: Path, target_frames: int,
         raise ValueError('bounded duration alignment requires nonempty 24-bit PCM')
     seconds = abs(frames - target_frames) / rate
     ratio_error = abs(frames / target_frames - 1.0)
-    if seconds > 0.01 or ratio_error > 0.001:
+    # Short clips: a few ms is a large RATIO but inaudible; allow up to 10 ms at any length (KNOWN-BUGS 26).
+    if seconds > 0.05 or (seconds > 0.01 and ratio_error > 0.001):
         raise ValueError(f'audio render frame mismatch exceeds bounded alignment limits; refusing pad/truncate (channel {channel_id}: rendered {frames} frames, expected {target_frames}, {seconds:.3f}s off)')
     bytes3 = np.frombuffer(pcm, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
     integers = bytes3[:, 0] | (bytes3[:, 1] << 8) | (bytes3[:, 2] << 16)
