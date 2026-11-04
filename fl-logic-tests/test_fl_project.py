@@ -300,7 +300,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                             'master', 'print', 'mix bus', 'mixbus', '2 bus', '2bus', 'stereo out', 'final', 'mastering')
             eff_by_mixer = {}
             for plug in profile.get('plugins', []):
-                if plug.get('location') == 'effect' and plug.get('source_mixer'):
+                if plug.get('location') == 'effect' and plug.get('source_mixer') is not None:
                     eff_by_mixer.setdefault(int(plug['source_mixer']), []).append(plug)
             if bus_plan:
                 aux_of = {a['insert']: a for a in bus_plan['auxes']}
@@ -327,6 +327,23 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                             entry['keys'].append(('e', mx, plug.get('source_slot')))
                     if entry['effects']:
                         plan[f"Aux {aux['bus']} {aux['name']}"] = entry
+                # FL Master insert chain -> Logic Stereo Out ("Output 1-2" strip, cfg 49 f7 / type 0x4c; KNOWN-BUGS 27)
+                if eff_by_mixer.get(0):
+                    from au_loader import stereo_out_uuid
+                    so = stereo_out_uuid(bundle)
+                    if so:
+                        entry = {'instrument': None, 'effects': [], 'keys': [], 'strip_uuid': so}
+                        for plug in sorted(eff_by_mixer[0], key=lambda p: p.get('source_slot') or 0):
+                            # room-correction / streaming / meter plugins on FL's master are for listening, not the mix
+                            if re.search(r'soundid|sonarworks|listento|audiomovers|meter|scalefinder|auto-key',
+                                         f"{plug.get('product')} {plug.get('vendor')}", re.I):
+                                continue
+                            m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=False)
+                            if _ok(m, plug):
+                                entry['effects'].append(_with_state(plug, m['au']))
+                                entry['keys'].append(('e', 0, plug.get('source_slot')))
+                        if entry['effects']:
+                            plan["Stereo Out (FL Master)"] = entry
             else:
                 def _insert_chain(first):
                     seq = [first]
@@ -432,6 +449,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                           phase='plugins', details={'lines': bus_lines, 'check': {'auxes': len(bus_check['auxes']),
                                                     'outputs': len(bus_check['outputs']), 'sends': len(bus_check['sends'])}},
                           partial=bool(bus_manual))
+        used_inserts = {int(r.get('mixer') or 0) for r in routing.values()} | \
+            ({a['insert'] for a in bus_plan['auxes']} if bus_plan else set())
         for plug in profile.get('plugins', []):
             where = (f"channel {plug.get('source_channel')}" if plug.get('location') == 'instrument'
                      else f"mixer {plug.get('source_mixer')} slot {plug.get('source_slot')}")
@@ -447,8 +466,16 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                          instrument=plug.get('location') == 'instrument') if au_inventory else {'status': 'unknown', 'au': None, 'note': 'AU list not available'}
             icon = {'exact': 'OK ', 'edition': '~  ', 'version': '~  ', 'missing': 'X  '}.get(m['status'], '?  ')
             use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
+            mx_ = plug.get('source_mixer')
             if m.get('au') and _skipped(m):
                 use += " - not auto-loaded (on the skip list: this plugin reports problems when created without settings)"
+            elif m.get('au') and plug.get('location') != 'instrument' and mx_ == 0 and re.search(
+                    r'soundid|sonarworks|listento|audiomovers|meter|scalefinder|auto-key', f"{plug.get('product')} {plug.get('vendor')}", re.I):
+                use += " - left off on purpose: a listening/monitoring plugin on FL's Master, not part of the mix"
+            elif m.get('au') and plug.get('location') != 'instrument' and mx_ not in (None, 0) and int(mx_) not in used_inserts:
+                use += f" - not loaded: nothing in the song plays through FL Insert {mx_} (unused template insert)"
+            elif m.get('au') and m['status'] in ('edition', 'version'):
+                use += " - not auto-loaded: a different version/edition is installed (load it and check the sound)"
             snd = f"  [FL sound: {plug['vst2_program_name']}]" if plug.get('vst2_program_name') else ""
             plugin_rows.append((where, f"{icon} {where:18} FL: {plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')})  ->  {use}{snd}", m))
         not_loaded += [l for l in qs_lines if l.startswith('NOT LOADED')]

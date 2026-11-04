@@ -18,7 +18,9 @@ def run(app):
     step_var = tk.StringVar(value="Add FL projects, choose folders, then press Start.")
     q: "queue.Queue" = queue.Queue()
     items: dict[str, Path] = {}
-    state = {"running": False, "started": 0.0, "current": None}
+    state = {"running": False, "started": 0.0, "current": None, "done": 0, "total": 0}
+    pending: list = []                      # (iid, flp) waiting; Start while running appends here
+    plock = threading.Lock()
 
     # --- top: add projects
     top = ttk.Frame(root, padding=8); top.pack(fill="x")
@@ -74,6 +76,11 @@ def run(app):
     def save_rate(_e=None):
         st.update(sample_rate=RATES[rate_var.get()]); app.save_settings(st)
     rate_box.bind("<<ComboboxSelected>>", save_rate)
+    copy_var = tk.BooleanVar(value=bool(st.get("copy_plugin_settings", True)))
+    def save_copy():
+        st.update(copy_plugin_settings=bool(copy_var.get())); app.save_settings(st)
+    ttk.Checkbutton(ff, text="Copy my FL plugin settings into Logic (off = plugins load at default settings)",
+                    variable=copy_var, command=save_copy).grid(row=3, column=1, sticky="w", padx=6, pady=(4, 0))
     ff.columnconfigure(1, weight=1)
 
     # --- progress
@@ -107,7 +114,7 @@ def run(app):
             step_var.set("Saved. Reconvert a project for the change to apply.")
         ttk.Button(w, text="Save", command=save).pack(pady=6)
     ttk.Button(bf, text="Plugins to never auto-load…", command=edit_skip_list).pack(side="left", padx=6)
-    ttk.Label(bf, text="Double-click a finished project to open its folder.").pack(side="right")
+    ttk.Label(bf, text="Start again while running = add to the batch. Double-click a finished project to open it.").pack(side="right")
 
     def on_double(_e):
         sel = tree.selection()
@@ -116,14 +123,23 @@ def run(app):
             subprocess.run(["open", str(target if target.exists() else out_var.get())])
     tree.bind("<Double-1>", on_double)
 
-    def worker(todo, out_dir, pkg_dir):
+    def worker(out_dir, pkg_dir):
         app.LOG.parent.mkdir(parents=True, exist_ok=True)
         results = []
+        n = 0
         with open(app.LOG, "a") as log:
-            for n, (iid, flp) in enumerate(todo, 1):
+            while True:
+                with plock:
+                    if not pending:
+                        break
+                    iid, flp = pending.pop(0)
+                    total = n + 1 + len(pending)
+                n += 1
                 q.put(("row", iid, "Running", "starting…", "run"))
-                q.put(("project", n, len(todo), flp.stem))
-                def progress(stage, detail="", pct=None, iid=iid, n=n, total=len(todo)):
+                q.put(("project", n, total, flp.stem))
+                def progress(stage, detail="", pct=None, iid=iid, n=n):
+                    with plock:
+                        total = n + len(pending)
                     shown = f"{pct}% · " if pct is not None else ""
                     q.put(("row", iid, "Running", f"{shown}{stage}: {detail}", "run"))
                     q.put(("step", stage, detail, pct, n, total))
@@ -136,19 +152,17 @@ def run(app):
                 if ok and "partial" in msg:
                     status, tag = "Done (notes)", "warn"
                 q.put(("row", iid, status, msg, tag))
-                q.put(("done_one", n, len(todo)))
+                with plock:
+                    q.put(("done_one", n, n + len(pending)))
                 results.append(("OK  " if ok else "FAIL") + f"  {flp.name}: {msg}")
         summary = "\n".join(results)
         (out_dir / "FL2Logic batch summary.txt").write_text(summary + f"\n\nFull log: {app.LOG}\n")
         q.put(("finished", sum(r.startswith("OK") for r in results), len(results)))
 
     def start(selected_only=False):
-        if state["running"]:
-            step_var.set("A batch is already running - wait for it to finish (or quit to stop).")
-            return
         rows = tree.selection() if selected_only else tree.get_children()
         if selected_only:
-            todo = [(iid, items[iid]) for iid in rows if not tree.set(iid, "status").startswith("Running")]
+            todo = [(iid, items[iid]) for iid in rows if tree.set(iid, "status") not in ("Running", "Queued")]
         else:
             todo = [(iid, items[iid]) for iid in rows if tree.set(iid, "status") in ("Waiting", "Failed")]
         if selected_only and not todo:
@@ -158,10 +172,18 @@ def run(app):
         if not pkg_var.get() or not out_var.get():
             step_var.set("Choose both folders first (packages + Logic projects)."); return
         st.update(packages_dir=pkg_var.get(), output_dir=out_var.get()); app.save_settings(st)
-        state.update(running=True, started=time.time())
+        for iid, _ in todo:
+            tree.set(iid, "status", "Queued"); tree.set(iid, "detail", "waiting its turn"); tree.item(iid, tags=("run",))
+        with plock:
+            pending.extend(todo)
+            was_running = state["running"]
+            state["running"] = True
+        if was_running:  # a batch is going: the new projects join the end of it (KNOWN-BUGS 28)
+            step_var.set(f"Added {len(todo)} project(s) to the running batch.")
+            return
+        state.update(started=time.time())
         overall.configure(value=0); proj_bar.configure(value=0); pct_var.set("Starting…")
-        start_btn.state(["disabled"]); sel_btn.state(["disabled"])
-        threading.Thread(target=worker, args=(todo, Path(out_var.get()), Path(pkg_var.get())), daemon=True).start()
+        threading.Thread(target=worker, args=(Path(out_var.get()), Path(pkg_var.get())), daemon=True).start()
     start_btn.configure(command=start)
     sel_btn = ttk.Button(bf, text="Start selected", command=lambda: start(True))
     sel_btn.pack(side="left", padx=(6, 0))
@@ -188,7 +210,11 @@ def run(app):
                     overall.configure(value=m[1] / m[2] * 100)
                     pct_var.set(f"Batch {m[1] / m[2] * 100:.0f}%  ({m[1]} of {m[2]} done)")
                 elif m[0] == "finished":
-                    state["running"] = False; start_btn.state(["!disabled"]); sel_btn.state(["!disabled"])
+                    with plock:
+                        if pending:  # projects added in the last moment: keep going
+                            threading.Thread(target=worker, args=(Path(out_var.get()), Path(pkg_var.get())), daemon=True).start()
+                            continue
+                        state["running"] = False
                     step_var.set(f"Finished: {m[1]} of {m[2]} converted. Summary saved in the Logic projects folder.")
         except queue.Empty:
             pass

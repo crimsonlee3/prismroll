@@ -108,7 +108,9 @@ def state_for(plug: dict, au: dict) -> tuple[bytes, str] | None:
         return keyed_state_xml(au, 'Controller State', _d(plug['arturia_archive_b64'])), 'arturia'
     if mf == 'RoCl' and sub == 'Px00' and plug.get('roland_pairs_b64') and 'zenology' in (plug.get('product') or '').casefold():
         return keyed_state_xml(au, 'jp.co.roland.ZENOLOGY.data', _d(plug['roland_pairs_b64'])), 'roland'
-    if plug.get('juce_fxb_b64') and plug.get('juce_fxb_id') == sub and (mf == 'Tide' or au.get('wrapper') == 'juce'):
+    fxid = plug.get('juce_fxb_id') or ''
+    same_id = fxid == sub or (mf == 'Acst' and len(fxid) == 4 and fxid[:2] == (sub or '')[:2])  # Acustica BM03 -> BM06
+    if plug.get('juce_fxb_b64') and same_id and (mf in ('Tide', 'Acst') or au.get('wrapper') == 'juce'):
         # JUCE VST3 bank chunk (fxID == AU subtype) == getStateInformation == AU "jucePluginState" (Eventide JSON)
         return juce_state_xml(au, _d(plug['juce_fxb_b64'])), 'juce-vst3'
     if mf == 'SToy' and chunk:
@@ -122,6 +124,9 @@ def state_for(plug: dict, au: dict) -> tuple[bytes, str] | None:
         head = re.match(r'WIDGET = ([^;\n]+);\nVERSION = 4;\n', text)
         if head and head.group(1).strip() == _au_short(au).strip() and '\nPRESET =' in text and text.endswith(';\n'):
             return keyed_state_xml(au, 'soundtoys-data', text), 'soundtoys'
+    if mf == '!UAD' and plug.get('uad_uapw_b64'):
+        # UAD VST3 (uaudio_*): FL already holds the UAD preset document (KNOWN-BUGS 27)
+        return keyed_state_xml(au, 'data', _d(plug['uad_uapw_b64']), extra={'program_num': 0}), 'uad-vst3'
     if mf == '!UAD' and chunk and plug.get('source_format') == 'vst2':
         raw = _d(chunk)
         if uad_bank_layout(raw):

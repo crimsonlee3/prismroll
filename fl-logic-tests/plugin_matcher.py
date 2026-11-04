@@ -112,6 +112,11 @@ def _strip_version(tokens: list[str]) -> list[str]:
 
 def match(product: str, vendor: str | None, inventory: list[dict], *, instrument: bool | None = None) -> dict:
     """Best AU for one FL plugin. Returns {status, au, note}."""
+    # Waves VST3 names differ from their AU names: "Renaissance Vox" (VST3) == "RVox" (AU) (KNOWN-BUGS 27)
+    if "waves" in (vendor or "").casefold():
+        product = re.sub(r"(?i)^renaissance\s+(vox|bass|compressor|channel|deesser|reverb|equalizer|axx|eq)\b",
+                         lambda m: "R" + {"equalizer": "EQ", "reverb": "Verb"}.get(m.group(1).lower(), m.group(1)),
+                         (product or "").strip())
     want = _tokens(product or "")
     # FL often prefixes the vendor ("FabFilter Pro-Q 3"); drop it if it matches the vendor
     vtok = _tokens(vendor or "")

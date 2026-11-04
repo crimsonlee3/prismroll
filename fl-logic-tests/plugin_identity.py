@@ -4,6 +4,48 @@ import re
 import struct
 
 
+def _ubj_end(b: bytes, o: int):
+    """End offset of the UBJSON value at o (UAD style: counted objects, typed byte arrays), or None."""
+    def num(o):
+        t = b[o:o + 1]
+        w = {b'i': 1, b'U': 1, b'I': 2, b'l': 4, b'L': 8}.get(t)
+        if not w or o + 1 + w > len(b):
+            raise ValueError
+        return int.from_bytes(b[o + 1:o + 1 + w], 'big', signed=t != b'U'), o + 1 + w
+    def val(o):
+        t = b[o:o + 1]
+        if t in (b'T', b'F', b'Z'):
+            return o + 1
+        if t in (b'i', b'U', b'I', b'l', b'L'):
+            return num(o)[1]
+        if t == b'd':
+            return o + 5
+        if t == b'D':
+            return o + 9
+        if t == b'S':
+            n, o = num(o + 1)
+            return o + n
+        if t == b'[' and b[o + 1:o + 2] == b'$':
+            et = b[o + 2:o + 3]
+            n, o2 = num(o + 4)
+            w = {b'i': 1, b'U': 1, b'I': 2, b'l': 4, b'L': 8, b'd': 4, b'D': 8}.get(et)
+            if not w or b[o + 3:o + 4] != b'#':
+                raise ValueError
+            return o2 + n * w
+        if t == b'{' and b[o + 1:o + 2] == b'#':
+            n, o = num(o + 2)
+            for _ in range(n):
+                k, o = num(o)
+                o = val(o + k)
+            return o
+        raise ValueError
+    try:
+        e = val(o)
+        return e if e <= len(b) else None
+    except (ValueError, IndexError):
+        return None
+
+
 def _vst3_component_states(st: bytes, result: dict) -> None:
     """FL VST3 wrapper state: FL header, u64 component-state size at offset 84, component state from offset 92
     (then the controller state). Only formats proven equal to a Logic AU key are exposed (KNOWN-BUGS 22):
@@ -37,7 +79,14 @@ def _vst3_component_states(st: bytes, result: dict) -> None:
     elif 'roland' in (result.get('vendor') or '').casefold() and len(c) > 4 \
             and int.from_bytes(c[:4], 'big') == len(c) - 4 and (len(c) - 4) % 8 == 0:
         result['roland_pairs_b64'] = b64(c[4:])
-    elif c[:4] == b'VstW' and c[16:20] == b'CcnK' and c[24:28] == b'FBCh' and len(c) >= 176:
+    elif c[:2] == b'{#' and b'plugin_state_payload' in c[:200]:
+        # UAD (uaudio_*.vst3): the component state IS the UBJSON preset document the UAD AU keeps as "data"
+        # (same layout our UAD-legacy translator builds); JUCE's private-data tail is cut off (KNOWN-BUGS 27)
+        end = _ubj_end(c, 0)
+        if end:
+            result['uad_uapw_b64'] = b64(c[:end])
+    elif c[:4] == b'VstW' and ((c[16:20] == b'CcnK' and c[24:28] == b'FBCh') or c[16:20] == b'FBCh') and len(c) >= 176:
+        # (older JUCE builds, e.g. Acustica 2022, write the bank header without the 'CcnK' magic; offsets unchanged)
         n = int.from_bytes(c[172:176], 'big')
         if 0 < n <= len(c) - 176:
             chunk = c[176:176 + n]

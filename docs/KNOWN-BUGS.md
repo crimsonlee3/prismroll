@@ -232,3 +232,19 @@ nothing. The arrange list is the FIRST unbroken run (Sad Boi: 25 tracks, then 27
 ## 26. "Do you still dmin": blocked on a 7 ms render length difference - FIXED v1.27
 A 0.5 s clip rendered 321 frames long (1.4 % ratio, 0.007 s) and the bounded-alignment guard refused (ratio > 0.1 %).
 Now: pad/truncate allowed when the difference is <= 10 ms at any length, or <= 50 ms when the ratio is <= 0.1 %.
+
+## 27. More plugin settings + master chain - v1.28 (Do you still dmin, 2026-11-04: 18 of 93 loaded at defaults)
+- UAD VST3 (FL names "uaudio_*", vendor "Universal Audio (UADx)"): the VST3 component state IS the UBJSON preset
+  document {preset_dirty, preset_name, preset_uid, plugin_state_payload} + JUCE private-data tail. The UAD AU (!UAD)
+  keeps the same document as "data" (what the legacy translator builds) -> copied as is (rule "uad-vst3").
+- Acustica (Acqua) VST3 = JUCE; older builds write the VST3 bank header without the "CcnK" magic (FBCh at +16,
+  fxID +32, size +172). Mac AUs are JUCE with a newer id (BM03 -> BM06, FM03 -> FM06): same 2-letter prefix allowed
+  for manufacturer Acst only.
+- Waves VST3 "Renaissance Vox/Bass/..." == AU "RVox/RBass/..." (matcher alias).
+- FL Master (insert 0) chain -> Logic Stereo Out ("Output 1-2" OCuA, type 0x4c). Monitoring plugins on the master
+  (SoundID, Listento, meters, ScaleFinder, Auto-Key) are left off on purpose and say so.
+- Report now says WHY an installed plugin was not loaded: unused template insert / monitoring / other version.
+- Still default: FabFilter saved by older FL as plain VST2 parameter lists (no FFBS block; FFBS stores real units,
+  not 0..1 values - needs a per-plugin mapping), Slate VMR (XML package; needs a Logic capture), Softube Tube-Tech
+  -> UAD Tube-Tech (different maker), Kilohearts, cross-version FabFilter.
+## 28. App: Start while a batch runs now adds to it ("Queued"); setting "Copy my FL plugin settings" (on/off).

@@ -133,6 +133,20 @@ def _grow(strip: bytearray, used_slots: list[int]) -> bytearray:
     return new
 
 
+def _is_stereo_out(r) -> bool:
+    # Logic "Output 1-2" (Stereo Out): OCuA strip type 0x4c with config 49 f7 (CAP-L5)
+    # (Logic-saved projects: config 49 f7 on Output 1-2 only; writer projects: on all outputs -> go by the name)
+    return bytes(r[:4]) == b"OCuA" and len(r) > 0x72 and struct.unpack_from("<H", r, 0x28)[0] == 0x4C \
+        and bytes(r[0x70:0x72]) == b"\x49\xf7" and bytes(r[0x60:0x6C]).lstrip(b" \xa5").startswith(b"Output 1-2")
+
+
+def stereo_out_uuid(bundle: Path) -> bytes | None:
+    from graft_quick_sampler import records
+    recs = records((Path(bundle) / "Alternatives/000/ProjectData").read_bytes())
+    hit = [bytes(r[-16:]) for r in recs if _is_stereo_out(r)]
+    return hit[0] if len(hit) == 1 and hit[0].strip(b"\0") else None
+
+
 def insert_plugins(src: Path, dst: Path, plan: dict[str, dict]) -> list[str]:
     """plan: {logic track name: {"instrument": au|None, "effects": [au, ...]}} -> report lines.
     Track names are matched exactly first, then by prefix (same rule as the sampler graft)."""
@@ -156,7 +170,7 @@ def insert_plugins(src: Path, dst: Path, plan: dict[str, dict]) -> list[str]:
     report, used, inserts = [], set(), {}
     instance = 0x4000
     aux_strips = {bytes(r[-16:]): i for i, r in enumerate(recs)
-                  if bytes(r[:4]) == b"OCuA" and len(r) > 0x72 and bytes(r[0x70:0x72]) == b"\xab\xf5"}
+                  if bytes(r[:4]) == b"OCuA" and len(r) > 0x72 and (bytes(r[0x70:0x72]) == b"\xab\xf5" or _is_stereo_out(r))}
     for want, item in sorted(plan.items(), key=lambda kv: -len(kv[0])):
         if item.get("strip_uuid"):  # a Logic aux (real bus, KNOWN-BUGS 18): addressed by its strip, not by name
             idx = aux_strips.get(item["strip_uuid"])
