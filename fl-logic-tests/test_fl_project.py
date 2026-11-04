@@ -270,7 +270,10 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             return dict(au, _state=got[0])
         settings_keys = set()
         settings_rules_used = {}
+        never_names = ['acustica:']  # Acustica (Acqua) AUs crash Logic's plug-in host on load (KNOWN-BUGS 29)
         def _skipped(m, plug=None):
+            if any(k in ((m.get('au') or {}).get('name') or '').casefold() for k in never_names):
+                return True
             # plugins on the skip list complain when created from an EMPTY preset; with real FL settings they load
             if plug is not None and m.get('au') and os.environ.get('FL2LOGIC_NO_SETTINGS') != '1':
                 from settings_rules import state_for
@@ -467,7 +470,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             icon = {'exact': 'OK ', 'edition': '~  ', 'version': '~  ', 'missing': 'X  '}.get(m['status'], '?  ')
             use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
             mx_ = plug.get('source_mixer')
-            if m.get('au') and _skipped(m):
+            if m.get('au') and any(k in m['au']['name'].casefold() for k in never_names):
+                use += " - not auto-loaded: Acustica plugins crashed Logic when loaded this way (test it on a new track first)"
+            elif m.get('au') and _skipped(m):
                 use += " - not auto-loaded (on the skip list: this plugin reports problems when created without settings)"
             elif m.get('au') and plug.get('location') != 'instrument' and mx_ == 0 and re.search(
                     r'soundid|sonarworks|listento|audiomovers|meter|scalefinder|auto-key', f"{plug.get('product')} {plug.get('vendor')}", re.I):

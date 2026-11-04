@@ -248,3 +248,13 @@ Now: pad/truncate allowed when the difference is <= 10 ms at any length, or <= 5
   not 0..1 values - needs a per-plugin mapping), Slate VMR (XML package; needs a Logic capture), Softube Tube-Tech
   -> UAD Tube-Tech (different maker), Kilohearts, cross-version FabFilter.
 ## 28. App: Start while a batch runs now adds to it ("Queued"); setting "Copy my FL plugin settings" (on/off).
+
+## 29. "Do you still dmin" crashes Logic on open - Acustica AUs - v1.29 stops auto-loading them
+Crash reports 2026-11-04 20:42 (v1.27, Acustica at DEFAULT settings) and 21:20 (v1.28, with FL settings): the AU host
+process (AUHostingServiceXPC_arrow) segfaults inside AcquaC3Vstgui410x64_arm CorePrcs::setpg -> ldpdm -> ldpsm ->
+CoreFsys::rpais/damgs -> fileno(NULL) (a data/preset file it opens is NULL); Logic then aborts in
+MAAEAudioUnit::AudioComponentInvalidationObserver. Plugins: BLACK x64, FIRETHECLIP x64, CORALBAXTER x64 (all
+"NUW x64" Nebula wrappers). Not caused by our settings (crashed at defaults too). Unknown yet: do these AUs work in a
+fresh Logic project at all (Aquarius data / TEMP folder / sandbox)? v1.29: Acustica AUs are never auto-loaded and the
+report says why. LESSON: a plugin that crashes the host takes the whole project with it - when a crash report names a
+plugin, skip that maker until it is checked on a new track.
