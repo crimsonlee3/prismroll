@@ -275,3 +275,12 @@ User heard ~20 dB of compression on CLA-76s: FL had them at 4-11 % wet (Do you s
 Logic plays plugins at 100 %. FL keeps per slot fx/<m>/slot/<s>/wet (12800 = 100 %) and /on. Now: slot OFF or wet 0 %
 -> not loaded (report says why); partial wet -> loaded + "FL MIX KNOB n%" note in the report. Sad Boi: Instant
 Flanger 37 % on Verb 4, ValhallaSupermassive 2 % on Insert 71 - explains "the flanger sounds wrong".
+
+## 32. UAD Dangerous BAX EQ Mix loaded at defaults - rule added (in the next build)
+FL's VST2 chunk for UAD's Brainworx-made plugins is a Brainworx bank ("BXBa", u32 BE size, 32 "Prog" blocks with
+Name + Data = "Pmtr" parameter block), not UAD's own bank layout, so the UAD rule skipped it. Now wrapped in the same
+uapw document (payload = the VST2 chunk, as for UAD's own plugins). UNVERIFIED in Logic - check BAX EQ Mix in Sad Boi
+(mixer 1 slot 8). Fallback if the UAD AU ignores it: load the Plugin Alliance AU with the program's Pmtr block.
+Still open: Softube Tube-Tech (VST2 = plain parameter list, VST3 = 137-byte Softube state) -> UAD Tube-Tech: needs
+one capture of each with the same knob settings; FabFilter plain parameter lists -> FFBS (needs per-plugin value
+mapping, learned from one calibration save per plugin).

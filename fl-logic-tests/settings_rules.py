@@ -63,9 +63,10 @@ def uad_bank_layout(chunk: bytes):
     return n, size
 
 
-def uad_uapw(chunk: bytes, preset_name: str | None = None) -> bytes:
-    n, size = uad_bank_layout(chunk)
-    prog0 = chunk[12:12 + size]
+def uad_uapw(chunk: bytes, preset_name: str | None = None, prog0: bytes | None = None) -> bytes:
+    if prog0 is None:
+        n, size = uad_bank_layout(chunk)
+        prog0 = chunk[12:12 + size]
     name = preset_name or 'From FL Studio'
     uid = uuid.uuid4().hex
     return ubjson({
@@ -129,6 +130,11 @@ def state_for(plug: dict, au: dict) -> tuple[bytes, str] | None:
         return keyed_state_xml(au, 'data', _d(plug['uad_uapw_b64']), extra={'program_num': 0}), 'uad-vst3'
     if mf == '!UAD' and chunk and plug.get('source_format') == 'vst2':
         raw = _d(chunk)
+        if raw[:4] == b'BXBa' and int.from_bytes(raw[4:8], 'big') == len(raw) - 8:
+            # UAD's Brainworx-made plugins (BAX EQ, bx_digital...): the VST2 chunk is a Brainworx bank; the UAD AU
+            # carries the plugin's own VST2 chunk as plugin_state_payload, as for UAD's own plugins (KNOWN-BUGS 32)
+            return keyed_state_xml(au, 'data', uad_uapw(raw, plug.get('vst2_program_name'), prog0=raw),
+                                   extra={'program_num': 0}), 'uad-brainworx'
         if uad_bank_layout(raw):
             return keyed_state_xml(au, 'data', uad_uapw(raw, plug.get('vst2_program_name')),
                                    extra={'program_num': 0}), 'uad'
