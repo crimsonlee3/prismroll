@@ -258,3 +258,20 @@ MAAEAudioUnit::AudioComponentInvalidationObserver. Plugins: BLACK x64, FIRETHECL
 fresh Logic project at all (Aquarius data / TEMP folder / sandbox)? v1.29: Acustica AUs are never auto-loaded and the
 report says why. LESSON: a plugin that crashes the host takes the whole project with it - when a crash report names a
 plugin, skip that maker until it is checked on a new track.
+
+## 30. Automation, stage 1: FL mixer volume/pan -> Logic - v1.30
+automation_writer.py (layout in its docstring, from CAP-L4 -> CAP-L5). Every mixer object (ivnE) has an
+"Automation" qeSM (env id at +0x10e) + karT + qSvE trio; events (16 bytes, ctl 7 volume / 10 pan, position
+38400 + ticks@960) go in the qSvE (u16 byte count at +0x1c, end marker f1 00 00 00 ff ff ff 3f). Logic also flips
+qeSM +0xbd/+0xc1/+0xee/+0x102, adds an 88-byte vEuA lane after the ivnE and a gnoS class-0x17 entry.
+check_against_capture() rebuilds CAP-L5 from CAP-L4: only uuids, selection and edit counters differ.
+Source: DawVert Points with Target "group__fxrack_N__param__vol|pan" (vol value = fader/12800 -> 40 log10 dB).
+Goes to the aux of insert N, or to the tracks whose own strip insert N is. Sad Boi: Verb 4 volume ride (bars 65-100).
+Not yet: channel-rack volume/pan automation, plugin-knob automation, curve shapes (points are linear), offset for
+instrument tracks whose fader also carries the channel volume. Off switch: FL2LOGIC_NO_AUTOMATION=1.
+
+## 31. FL slot mix knob / slot on-off ignored - FIXED v1.30
+User heard ~20 dB of compression on CLA-76s: FL had them at 4-11 % wet (Do you still: Snare/Hat/Open Hat) and
+Logic plays plugins at 100 %. FL keeps per slot fx/<m>/slot/<s>/wet (12800 = 100 %) and /on. Now: slot OFF or wet 0 %
+-> not loaded (report says why); partial wet -> loaded + "FL MIX KNOB n%" note in the report. Sad Boi: Instant
+Flanger 37 % on Verb 4, ValhallaSupermassive 2 % on Insert 71 - explains "the flanger sounds wrong".

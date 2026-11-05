@@ -250,7 +250,12 @@ def inspect_source(flp: Path, source_root: Path, report: CheckReport, *, allow_p
     for mid, mixer in parsed.mixer.items():
         for slot_id, slot in enumerate(mixer.slots):
             if slot and (slot.plugin.name or '').casefold() == 'fruity wrapper':
-                plugins.append(dict(wrapper_identity(slot.plugin.params), location='effect', source_mixer=mid, source_slot=slot_id))
+                # FL slot mix knob (wet, 12800 = 100 %) and on/off switch (KNOWN-BUGS 31)
+                _iv = getattr(getattr(parsed, 'initfxvals', None), 'initvals', {}) or {}
+                _wet, _on = _iv.get(f'fx/{mid}/slot/{slot_id}/wet'), _iv.get(f'fx/{mid}/slot/{slot_id}/on')
+                plugins.append(dict(wrapper_identity(slot.plugin.params), location='effect', source_mixer=mid, source_slot=slot_id,
+                                    slot_wet=None if _wet is None else round(float(_wet) / 12800 * 100),
+                                    slot_on=None if _on is None else bool(_on)))
     missing = []
     missing_active = []
     for cid, channel in parsed.channels.items():

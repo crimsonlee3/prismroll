@@ -448,7 +448,8 @@ def write_buses(src: Path, dst: Path, plan: dict) -> dict:
     struct.pack_into("<I", out, 0x10, len(out) - 24)
     shutil.copytree(src, dst)
     (dst / "Alternatives/000/ProjectData").write_bytes(bytes(out))
-    return {"aux_uuid": aux_uuid, "track_uuid": track_uuid, "unmatched": unmatched}
+    return {"aux_uuid": aux_uuid, "track_uuid": track_uuid, "unmatched": unmatched,
+            "aux_env": {a["insert"]: oid for a, oid in zip(auxes, aux_oids)}}
 
 
 def write_sends(src: Path, dst: Path, sends: dict[bytes, list[dict]]) -> list[dict]:

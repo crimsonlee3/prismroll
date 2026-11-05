@@ -283,6 +283,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             return any(k in n for k in skip_names)
         if au_inventory:
             def _ok(m, plug=None):
+                if plug is not None and (plug.get('slot_on') is False or plug.get('slot_wet') == 0):
+                    return False  # switched off / mix at 0 % in FL (KNOWN-BUGS 31)
                 return m['status'] in ('exact', 'edition', 'version') and m.get('au') and not _skipped(m, plug)
             for plug in profile.get('plugins', []):
                 if plug.get('location') != 'instrument':
@@ -440,9 +442,32 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 for x in ss:
                     if (nm, x['bus']) in written:
                         bus_lines.append(f"      {nm}: send to Bus {x['bus']} \"{x['label']}\" at {x['db']:+.1f} dB")
-            if bus_plan.get('automation'):
-                bus_lines.append('  FL automation clips NOT converted yet (volume/pan/plugin automation - redo in Logic if needed):')
-                bus_lines += [f"      - {n}" for n in bus_plan['automation']]
+            # automation (KNOWN-BUGS 30): FL mixer-insert volume/pan -> Logic aux / track automation
+            auto_lines, auto_skipped = [], []
+            if os.environ.get('FL2LOGIC_NO_AUTOMATION') != '1':
+                try:
+                    from automation_writer import fl_lanes, write_automation
+                    from graft_quick_sampler import records as _records
+                    ins_tracks = {}
+                    for cid, r in routing.items():
+                        if (r.get('name') or '').strip() and int(r.get('type', 0)) != 5:
+                            ins_tracks.setdefault(int(r.get('mixer') or 0), []).append(re.sub(r'\s*#\d+$', '', r['name']).strip())
+                    lanes, auto_skipped = fl_lanes(repaired, _records((bundle / 'Alternatives/000/ProjectData').read_bytes()),
+                                                   aux_env=bus_info.get('aux_env', {}), insert_tracks=ins_tracks)
+                    if lanes:
+                        auto_tmp = work / (bundle.name + '.auto-tmp')
+                        auto_lines = write_automation(bundle, auto_tmp, lanes)
+                        shutil.rmtree(bundle); auto_tmp.rename(bundle)
+                except Exception as exc:
+                    auto_lines = [f"Automation could not be written ({type(exc).__name__}: {exc}) - project kept without it"]
+                    report.record('AUTOMATION_FAILED', 'warn', auto_lines[0], phase='plugins', partial=True)
+            if auto_lines:
+                bus_lines.append('  AUTOMATION converted (FL mixer volume/pan -> Logic, mode Read; press A in Logic to show):')
+                bus_lines += [f"      - {l}" for l in auto_lines]
+            if bus_plan.get('automation') or auto_skipped:
+                bus_lines.append('  FL automation NOT converted yet (plugin knobs, channel-rack automation - redo in Logic if needed):')
+                bus_lines += [f"      - {n}" for n in bus_plan.get('automation', [])]
+                bus_lines += [f"      - {n}" for n in auto_skipped]
             if bus_manual:
                 bus_lines.append('  SENDS TO ADD BY HAND (only one send per channel is written automatically for now):')
                 bus_lines += [f"      - \"{x['frm']}\": send to Bus {x['bus']} \"{x['label']}\" at {x['db']:+.1f} dB" for x in bus_manual]
@@ -462,6 +487,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=plug.get('location') == 'instrument')
                 how = "your FL settings copied" if key in settings_keys else "default settings - re-apply your sound/preset"
                 snd = f"  [FL sound: {plug['vst2_program_name']}]" if plug.get('vst2_program_name') else ""
+                if plug.get('slot_wet') is not None and 0 < plug['slot_wet'] < 100:
+                    snd += (f"  [FL MIX KNOB {plug['slot_wet']}% - Logic plays it at 100%: set the plugin's own mix to "
+                            f"{plug['slot_wet']}% or move it to a parallel bus]")
                 plugin_rows.append((where, f"LOADED {where:18} FL: {plug.get('product')}  ->  {m['au']['name']} ({how}){snd}", {**m, 'status': 'loaded'}))
                 continue
             not_loaded.append(f"{plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')}) - {plug.get('location')} on {where}")
@@ -470,7 +498,11 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             icon = {'exact': 'OK ', 'edition': '~  ', 'version': '~  ', 'missing': 'X  '}.get(m['status'], '?  ')
             use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
             mx_ = plug.get('source_mixer')
-            if m.get('au') and any(k in m['au']['name'].casefold() for k in never_names):
+            if plug.get('slot_on') is False:
+                use += " - not loaded: this slot was switched OFF in FL"
+            elif plug.get('slot_wet') == 0:
+                use += " - not loaded: its mix knob was at 0% in FL (if automation brought it in, add it back)"
+            elif m.get('au') and any(k in m['au']['name'].casefold() for k in never_names):
                 use += " - not auto-loaded: Acustica plugins crashed Logic when loaded this way (test it on a new track first)"
             elif m.get('au') and _skipped(m):
                 use += " - not auto-loaded (on the skip list: this plugin reports problems when created without settings)"
