@@ -498,7 +498,10 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             icon = {'exact': 'OK ', 'edition': '~  ', 'version': '~  ', 'missing': 'X  '}.get(m['status'], '?  ')
             use = f"use AU \"{m['au']['name']}\" ({m['note']})" if m.get('au') else m['note']
             mx_ = plug.get('source_mixer')
-            if plug.get('slot_on') is False:
+            no_track = {mm.group(1) for l in (qs_lines + list(locals().get('au_lines') or [])) for mm in [re.match(r"NOT LOADED \(no Logic track named '(.+?)'\)", l)] if mm}
+            if plug.get('location') == 'instrument' and m.get('au') and (plug.get('channel_name') or '').strip() in no_track:
+                use += " - not loaded: this channel's notes are not used in the FL Playlist, so Logic got no track for it"
+            elif plug.get('slot_on') is False:
                 use += " - not loaded: this slot was switched OFF in FL"
             elif plug.get('slot_wet') == 0:
                 use += " - not loaded: its mix knob was at 0% in FL (if automation brought it in, add it back)"
@@ -517,9 +520,48 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             plugin_rows.append((where, f"{icon} {where:18} FL: {plug.get('product')} ({plug.get('vendor')}, {plug.get('source_format')})  ->  {use}{snd}", m))
         not_loaded += [l for l in qs_lines if l.startswith('NOT LOADED')]
         counts = {k: sum(1 for *_, m in plugin_rows if m['status'] == k) for k in ('loaded', 'exact', 'edition', 'version', 'missing')}
-        conversion_report = ['CONVERSION REPORT', '',
-                             'PLUGINS',
-                             f"  LOADED = inserted automatically at default settings ({counts['loaded']})   OK = installed, load it yourself ({counts['exact']})   ~ = other edition/version installed ({counts['edition'] + counts['version']})   X = not installed as AU ({counts['missing']})",
+        # ---- SUMMARY at the top (KNOWN-BUGS 33): what came over, what to do by hand
+        from collections import Counter as _C
+        rows_txt = [row for _, row, _ in plugin_rows]
+        def _prod(row):
+            mm = re.search(r'FL: (.+?)(?: \(| +->)', row)
+            return mm.group(1).strip() if mm else '?'
+        loaded_set = [r for r in rows_txt if r.startswith('LOADED')]
+        with_set = [r for r in loaded_set if 'settings copied' in r]
+        dflt = _C(_prod(r) for r in loaded_set if 'settings copied' not in r)
+        reasons = [('instrument not used in the Playlist', 'notes are not used in the FL Playlist'), ('switched off in FL', 'switched OFF in FL'), ('mix knob at 0% in FL', "mix knob was at 0%"),
+                   ('unused template inserts', 'unused template insert'), ('monitoring plugins on FL Master', 'listening/monitoring'),
+                   ('Acustica (crash protection)', 'Acustica plugins crashed'), ('skip list', 'on the skip list'),
+                   ('other version installed', 'different version/edition')]
+        nl = [r for r in rows_txt if not r.startswith('LOADED')]
+        missing = _C(_prod(r) for r in nl if r.startswith('X '))
+        mixes = [re.sub(r'^LOADED +', '', r.split('  ->')[0]).replace('FL: ', '') + f" at {re.search(r'MIX KNOB (\d+)%', r).group(1)}%"
+                 for r in loaded_set if 'MIX KNOB' in r]
+        summary = ['SUMMARY',
+                   f"  Plugins loaded: {len(loaded_set)}  ({len(with_set)} with your FL settings, {len(loaded_set) - len(with_set)} at default settings)"]
+        if dflt:
+            summary.append('    at default settings: ' + ', '.join(f"{k}" + (f" x{v}" if v > 1 else '') for k, v in dflt.most_common()))
+        for label, key in reasons:
+            n = sum(1 for r in nl if key in r)
+            if n:
+                summary.append(f"  Not loaded - {label}: {n}")
+        if missing:
+            summary.append(f"  Not installed on this Mac as Audio Unit: {sum(missing.values())}  (" +
+                           ', '.join(f"{k}" + (f" x{v}" if v > 1 else '') for k, v in missing.most_common(12)) + (', ...' if len(missing) > 12 else '') + ')')
+        if mixes:
+            summary.append(f"  TO FIX BY HAND - FL mix knob below 100% (Logic plays these at 100%): {len(mixes)}")
+            summary += [f"    - {x}" for x in mixes]
+        if bus_plan:
+            summary.append(f"  Buses: {len(bus_plan['auxes'])} Logic Aux channels (see BUSES below)" +
+                           (f"; TO DO BY HAND: {len(bus_manual)} extra sends (listed under BUSES)" if bus_manual else ''))
+        auto_ok = [l for l in (locals().get('auto_lines') or []) if 'automation points' in l]
+        summary.append(f"  Automation: {len(auto_ok)} lanes converted" +
+                       (f"; {len(bus_plan.get('automation', []))} FL automation clips not converted yet (listed under BUSES)" if bus_plan and bus_plan.get('automation') else ''))
+        nmiss = len(profile.get('missing_active_references', []))
+        summary.append(f"  Missing samples: {nmiss}" + (' (listed below)' if nmiss else ''))
+        conversion_report = ['CONVERSION REPORT', '', *summary, '',
+                             'PLUGINS (every FL plugin, where it went and why)',
+                             f"  LOADED = loaded automatically (each line says: your FL settings or default) ({counts['loaded']})   OK = installed but not loaded - the line says why ({counts['exact']})   ~ = other edition/version installed ({counts['edition'] + counts['version']})   X = not installed as AU ({counts['missing']})",
                              *(row for _, row, _ in plugin_rows), '',
                              *(['BUSES (FL mixer inserts that became Logic Aux channels - see them in the Logic Mixer)', *bus_lines, '']
                                if bus_lines else []),

@@ -284,3 +284,11 @@ uapw document (payload = the VST2 chunk, as for UAD's own plugins). UNVERIFIED i
 Still open: Softube Tube-Tech (VST2 = plain parameter list, VST3 = 137-byte Softube state) -> UAD Tube-Tech: needs
 one capture of each with the same knob settings; FabFilter plain parameter lists -> FFBS (needs per-plugin value
 mapping, learned from one calibration save per plugin).
+
+## 33. Report hard to read - SUMMARY section added (next build)
+Conversion Report now starts with a SUMMARY: plugins loaded (with FL settings / default, which ones at default),
+not loaded by reason (instrument not used in the Playlist, switched off, 0% mix, unused template insert, monitoring,
+Acustica, skip list, other version), not installed (top names), TO FIX BY HAND (FL mix knob < 100%), buses + extra
+sends to add, automation converted / not, missing samples. Instruments whose channel has no Logic track (MIDI not
+used in the Playlist - e.g. Sad Boi's Analog Lab V and Arcade, which play as rendered audio) now say so instead of
+a bare "OK". Legend fixed: LOADED is not "default settings" - each line says which.
