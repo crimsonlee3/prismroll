@@ -88,7 +88,7 @@ jobs:
           "$PY" -m truemidi_engine.cli /tmp/smoke.wav --engine classic --out /tmp/smoke_out > /tmp/smoke.json
           "$PY" -c "import json; r=json.load(open('/tmp/smoke.json')); print(r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['parts']"
           export TORCH_HOME="$ENG/models/torch"
-          "$PY" -m truemidi_engine.cli /tmp/smoke.wav --engine muscriptor --model medium --out /tmp/smoke_out > /tmp/smoke2.json
+          PYTHONFAULTHANDLER=1 "$PY" -X faulthandler -m truemidi_engine.cli /tmp/smoke.wav --engine muscriptor --model medium --out /tmp/smoke_out > /tmp/smoke2.json
           "$PY" -c "import json; r=json.load(open('/tmp/smoke2.json')); print('MuScriptor:', r['separation'], r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['separation'].startswith('muscriptor') and r['parts']"
           rm -rf ~/Music/TrueMIDI /tmp/smoke_out
 
