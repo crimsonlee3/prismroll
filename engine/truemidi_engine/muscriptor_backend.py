@@ -49,13 +49,33 @@ def bundled_weights(size: str):
     return p if p.exists() else None
 
 
+def _pick_device() -> str:
+    """Apple GPU (MPS) when it really works, else CPU. TRUEMIDI_DEVICE=cpu|mps overrides."""
+    import torch
+    forced = os.environ.get("TRUEMIDI_DEVICE")
+    if forced:
+        dev = forced
+    elif torch.backends.mps.is_available():
+        dev = "mps"
+    elif torch.cuda.is_available():
+        dev = "cuda"
+    else:
+        dev = "cpu"
+    if dev == "cpu":
+        # torch can still report a (non-working) GPU, e.g. in VMs; syncing it crashes. Nothing to sync on CPU.
+        import muscriptor.accelerator as acc
+        acc.synchronize = lambda: None
+    return dev
+
+
 def load_model(size: str = "medium"):
     if size not in _MODELS:
         from muscriptor import TranscriptionModel
         from muscriptor.utils.download import ModelDownloadError
         local = bundled_weights(size)
         try:
-            _MODELS[size] = TranscriptionModel.load_model(weights_path=str(local) if local else size)
+            _MODELS[size] = TranscriptionModel.load_model(weights_path=str(local) if local else size,
+                                                          device=_pick_device())
         except ModelDownloadError as exc:
             raise NotAuthenticated(str(exc)) from exc
         except Exception as exc:  # no network, blocked download, bad token...
