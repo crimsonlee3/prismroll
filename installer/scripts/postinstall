@@ -1,0 +1,7 @@
+#!/bin/bash
+ENG="/Library/Application Support/TrueMIDI/engine"
+chmod -R a+rX "/Library/Application Support/TrueMIDI"
+chmod a+x "$ENG/run.sh" "$ENG/stop_engine.sh" "$ENG/python/bin/"* 2>/dev/null
+pkill -f truemidi_engine.server 2>/dev/null   # an older engine restarts with the new code
+killall -9 AudioComponentRegistrar 2>/dev/null # refresh the Audio Unit list
+exit 0

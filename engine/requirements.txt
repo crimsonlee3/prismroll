@@ -1,0 +1,16 @@
+# TrueMIDI engine
+muscriptor>=0.4.0        # multi-instrument transcription (Kyutai x Mirelo); pulls torch, beat-this, huggingface_hub
+demucs>=4.0.1            # classic engine: stem separation / instrument detection
+librosa>=0.10
+pretty_midi>=0.2.10
+mido>=1.3
+soundfile>=0.12
+onnxruntime>=1.17        # runs the Basic Pitch model
+mir_eval>=0.7
+resampy>=0.4
+scipy>=1.10
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2
+# basic-pitch is installed separately with --no-deps (its TensorFlow pins don't install on new Pythons;
+# TrueMIDI uses its ONNX model instead). See install_engine.sh.

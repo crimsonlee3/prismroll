@@ -1,0 +1,85 @@
+name: Build Mac installer
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14   # Apple Silicon
+    timeout-minutes: 120
+    env:
+      ENG: ${{ github.workspace }}/stage/Library/Application Support/TrueMIDI/engine
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build plugin (AU, VST3, Standalone)
+        run: |
+          cmake -S plugin -B plugin/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build plugin/build --config Release -j 4
+
+      - name: Stage plugins
+        run: |
+          A=plugin/build/TrueMIDI_artefacts/Release
+          mkdir -p stage/Library/Audio/Plug-Ins/Components stage/Library/Audio/Plug-Ins/VST3 stage/Applications
+          cp -R "$A/AU/TrueMIDI.component" stage/Library/Audio/Plug-Ins/Components/
+          cp -R "$A/VST3/TrueMIDI.vst3" stage/Library/Audio/Plug-Ins/VST3/
+          cp -R "$A/Standalone/TrueMIDI.app" stage/Applications/
+          for b in stage/Library/Audio/Plug-Ins/Components/TrueMIDI.component stage/Library/Audio/Plug-Ins/VST3/TrueMIDI.vst3 stage/Applications/TrueMIDI.app; do
+            codesign --force --deep -s - "$b"
+          done
+
+      - name: Bundle Python + engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL=$(gh release view --repo astral-sh/python-build-standalone --json assets \
+                --jq '.assets[] | select(.name | test("^cpython-3\\.12\\.[0-9]+\\+[0-9]+-aarch64-apple-darwin-install_only\\.tar\\.gz$")) | .url' | head -1)
+          echo "Python: $URL"
+          curl -fsSL -o py.tgz "$URL"
+          mkdir -p "$ENG"
+          tar -xzf py.tgz -C "$ENG"
+          PY="$ENG/python/bin/python3"
+          "$PY" -m pip install --upgrade pip wheel
+          "$PY" -m pip install --no-cache-dir -r engine/requirements.txt
+          "$PY" -m pip install --no-cache-dir --no-deps "basic-pitch==0.4.0"
+          cp -R engine/truemidi_engine engine/run.sh engine/stop_engine.sh "$ENG/"
+          chmod +x "$ENG/run.sh" "$ENG/stop_engine.sh"
+          cd "$ENG" && "$PY" -c "import truemidi_engine.pipeline, truemidi_engine.server, muscriptor, demucs, basic_pitch; print('engine imports OK')"
+
+      - name: Smoke test (classic engine on a generated clip)
+        run: |
+          PY="$ENG/python/bin/python3"
+          cd "$ENG"
+          "$PY" - <<'PYEOF'
+          import numpy as np, soundfile as sf
+          sr = 44100; t = np.arange(sr * 4) / sr
+          y = sum(0.2 * np.sin(2 * np.pi * 440 * 2 ** ((n - 69) / 12) * t) * ((t >= i * 0.5) & (t < i * 0.5 + 0.45))
+                  for i, n in enumerate([57, 60, 64, 69, 64, 60, 57, 52]))
+          sf.write("/tmp/smoke.wav", y, sr)
+          PYEOF
+          "$PY" -m truemidi_engine.cli /tmp/smoke.wav --engine classic --out /tmp/smoke_out > /tmp/smoke.json
+          "$PY" -c "import json; r=json.load(open('/tmp/smoke.json')); print(r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['parts']"
+          rm -rf ~/Music/TrueMIDI /tmp/smoke_out
+
+      - name: Build .pkg
+        run: |
+          VERSION="0.1.${{ github.run_number }}"
+          pkgbuild --analyze --root stage components.plist
+          i=0; while plutil -extract "$i" xml1 -o /dev/null components.plist 2>/dev/null; do
+            plutil -replace "$i.BundleIsRelocatable" -bool NO components.plist; i=$((i+1)); done
+          pkgbuild --root stage --component-plist components.plist --identifier com.truemidi.installer \
+                   --version "$VERSION" --install-location / --scripts installer/scripts \
+                   --ownership recommended TrueMIDI-core.pkg
+          productbuild --package TrueMIDI-core.pkg "TrueMIDI-Installer.pkg"
+          ls -lh TrueMIDI-Installer.pkg
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "TrueMIDI-Installer.pkg" --title "TrueMIDI $VERSION" \
+            --notes "Double-click TrueMIDI-Installer.pkg to install (Apple Silicon Macs). See README for first-run steps."
