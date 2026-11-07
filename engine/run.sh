@@ -11,6 +11,8 @@ mkdir -p "$LOG_DIR"
 if curl -s --max-time 1 http://127.0.0.1:8765/health >/dev/null 2>&1; then exit 0; fi
 
 cd "$DIR"
+# models bundled by the installer (beat tracker, Demucs) live here
+if [ -d "$DIR/models/torch" ]; then export TORCH_HOME="$DIR/models/torch"; fi
 # PYTORCH_ENABLE_MPS_FALLBACK lets Apple-GPU runs fall back to CPU for unsupported ops
 PYTHONDONTWRITEBYTECODE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 nohup "$PY" -m truemidi_engine.server --port 8765 \
     --preload "${TRUEMIDI_PRELOAD:-medium}" >> "$LOG_DIR/engine.log" 2>&1 &

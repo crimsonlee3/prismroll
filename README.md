@@ -27,7 +27,7 @@ You need an Apple Silicon Mac (M1 or newer) with macOS 12+ and about 4 GB of fre
    Because the installer isn't signed with a paid Apple Developer ID, macOS may block it. If it does, open
    **System Settings > Privacy & Security**, scroll down, click **Open Anyway** next to TrueMIDI, and run it again.
 2. Open your DAW and rescan plugins. TrueMIDI shows up as an audio effect (AU and VST3), and as an app in Applications.
-3. **Unlock MuScriptor** (the multi-instrument model). It's free:
+3. **MuScriptor is built in** in installers built with the HF_TOKEN secret. Otherwise, to unlock it: (the multi-instrument model). It's free:
    - Make an account at https://huggingface.co and click "Agree" on https://huggingface.co/MuScriptor/muscriptor-medium
    - Create a token at https://huggingface.co/settings/tokens ("Read" type is enough)
    - Paste it in the **Hugging Face token** box in TrueMIDI and press **Save token**.

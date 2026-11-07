@@ -42,12 +42,20 @@ def instrument_names() -> list[str]:
     return list(MT3_FULL_PLUS_GROUP_NAMES)
 
 
+def bundled_weights(size: str):
+    """Weights shipped inside the installer: <engine>/models/muscriptor-<size>/model.safetensors"""
+    from pathlib import Path
+    p = Path(__file__).resolve().parent.parent / "models" / f"muscriptor-{size}" / "model.safetensors"
+    return p if p.exists() else None
+
+
 def load_model(size: str = "medium"):
     if size not in _MODELS:
         from muscriptor import TranscriptionModel
         from muscriptor.utils.download import ModelDownloadError
+        local = bundled_weights(size)
         try:
-            _MODELS[size] = TranscriptionModel.load_model(weights_path=size)
+            _MODELS[size] = TranscriptionModel.load_model(weights_path=str(local) if local else size)
         except ModelDownloadError as exc:
             raise NotAuthenticated(str(exc)) from exc
         except Exception as exc:  # no network, blocked download, bad token...

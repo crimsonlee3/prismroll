@@ -49,6 +49,31 @@ jobs:
           chmod +x "$ENG/run.sh" "$ENG/stop_engine.sh"
           cd "$ENG" && "$PY" -c "import truemidi_engine.pipeline, truemidi_engine.server, muscriptor, demucs, basic_pitch; print('engine imports OK')"
 
+      - name: Embed models (MuScriptor medium, beat tracker, Demucs)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "::error::HF_TOKEN secret is missing"; exit 1; fi
+          PY="$ENG/python/bin/python3"
+          mkdir -p "$ENG/models/muscriptor-medium" "$ENG/models/torch"
+          "$PY" - <<'PYEOF'
+          import os, shutil
+          from huggingface_hub import hf_hub_download
+          dst = os.path.join(os.environ["ENG"], "models", "muscriptor-medium")
+          for f in ["model.safetensors", "config.json"]:
+              try:
+                  shutil.copy(hf_hub_download("MuScriptor/muscriptor-medium", f, token=os.environ["HF_TOKEN"]), dst)
+                  print("got", f)
+              except Exception as e:
+                  if f == "model.safetensors":
+                      raise
+                  print("no", f, e)
+          PYEOF
+          export TORCH_HOME="$ENG/models/torch"
+          "$PY" -c "from beat_this.inference import load_checkpoint; load_checkpoint('final0'); from demucs.pretrained import get_model; get_model('htdemucs_6s'); print('torch models OK')"
+          du -sh "$ENG/models"/*
+          rm -rf ~/.cache/huggingface   # never ship or keep the token cache
+
       - name: Smoke test (classic engine on a generated clip)
         run: |
           PY="$ENG/python/bin/python3"
@@ -62,6 +87,9 @@ jobs:
           PYEOF
           "$PY" -m truemidi_engine.cli /tmp/smoke.wav --engine classic --out /tmp/smoke_out > /tmp/smoke.json
           "$PY" -c "import json; r=json.load(open('/tmp/smoke.json')); print(r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['parts']"
+          export TORCH_HOME="$ENG/models/torch"
+          "$PY" -m truemidi_engine.cli /tmp/smoke.wav --engine muscriptor --model medium --out /tmp/smoke_out > /tmp/smoke2.json
+          "$PY" -c "import json; r=json.load(open('/tmp/smoke2.json')); print('MuScriptor:', r['separation'], r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['separation'].startswith('muscriptor') and r['parts']"
           rm -rf ~/Music/TrueMIDI /tmp/smoke_out
 
       - name: Build .pkg
