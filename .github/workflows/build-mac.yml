@@ -1,7 +1,7 @@
 name: Build Mac installer
 on:
   push:
-    branches: [main]
+    branches: [truemidi]
   workflow_dispatch: {}
 permissions:
   contents: write
@@ -81,5 +81,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION" "TrueMIDI-Installer.pkg" --title "TrueMIDI $VERSION" \
+          gh release create "truemidi-v$VERSION" "TrueMIDI-Installer.pkg" --target "$GITHUB_SHA" --title "TrueMIDI $VERSION" \
             --notes "Double-click TrueMIDI-Installer.pkg to install (Apple Silicon Macs). See README for first-run steps."
