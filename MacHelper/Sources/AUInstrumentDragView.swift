@@ -32,18 +32,30 @@ struct AUInstrumentDragPayload {
         return current
     }
 
-    func verifiedFileURL(for asset: AUInstrumentDragAsset) throws -> URL {
+    func verifiedFileURL(for asset: AUInstrumentDragAsset, sampleRate: Int = 48_000) throws -> URL {
         let current = try revalidated()
-        return asset == .preset ? current.presetURL : current.midiURL
+        switch asset {
+        case .preset: return current.presetURL
+        case .midi: return current.midiURL
+        case .logicTrack:
+            // Built fresh from the just-revalidated preset and notes on every drag.
+            return try LogicTrackLoop.write(presetURL: current.presetURL, midiURL: current.midiURL,
+                                            token: current.manifest.token,
+                                            trackName: current.manifest.channel.name,
+                                            pluginName: current.manifest.plugin.name,
+                                            sampleRate: sampleRate)
+        }
     }
 }
 
 enum AUInstrumentDragAsset {
+    case logicTrack
     case preset
     case midi
 
     var filename: String {
         switch self {
+        case .logicTrack: return "PrismRoll track.caf"
         case .preset: return "instrument.aupreset"
         case .midi: return "notes.mid"
         }
@@ -51,13 +63,17 @@ enum AUInstrumentDragAsset {
 
     var title: String {
         switch self {
-        case .preset: return "1  Drag captured preset — manual AU load"
-        case .midi: return "2  Drag MIDI notes — choose the target track"
+        case .logicTrack: return "New Logic track: this instrument + MIDI"
+        case .preset: return "Manual: drag captured preset — AU load"
+        case .midi: return "Manual: drag MIDI notes — choose the target track"
         }
     }
 
     var fileOnlyDetail: String {
         switch self {
+        case .logicTrack:
+            return "Drop in Logic's arrange area BELOW the last track (not on the track headers). Logic 11 makes a new track with this AU, its sound and the notes."
+
         case .preset:
             return "File only: use the selected matching Audio Unit’s Settings/Open control. It does not create a Logic track."
         case .midi:
@@ -76,6 +92,9 @@ final class AUInstrumentDragView: NSView {
     private let sourceLabel = NSTextField(labelWithString: "No AU instrument transfer selected")
     private let instructionsLabel = NSTextField(wrappingLabelWithString: "Choose the exact Audio Unit manually, load its captured preset from file, then drag MIDI. No automatic Logic action is performed or proven.")
     private let revealButton = NSButton(title: "Reveal captured preset", target: nil, action: nil)
+    private let trackTile = AUInstrumentDragTileView(asset: .logicTrack)
+    private let rateLabel = NSTextField(labelWithString: "Logic project sample rate:")
+    private let ratePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let presetTile = AUInstrumentDragTileView(asset: .preset)
     private let midiTile = AUInstrumentDragTileView(asset: .midi)
     private var payload: AUInstrumentDragPayload?
@@ -98,12 +117,23 @@ final class AUInstrumentDragView: NSView {
         revealButton.bezelStyle = .rounded
         revealButton.setAccessibilityLabel("Reveal captured preset in Finder")
 
+        ratePopup.addItems(withTitles: LogicTrackLoop.supportedSampleRates.map { String(format: "%g kHz", Double($0) / 1000) })
+        ratePopup.selectItem(at: 1)   // 48 kHz
+        ratePopup.setAccessibilityLabel("Logic project sample rate for the new track file")
+        ratePopup.toolTip = "Match your Logic project so Logic doesn't ask to change its sample rate."
+        ratePopup.target = self
+        ratePopup.action = #selector(rateChanged(_:))
+        trackTile.sampleRate = { [weak self] in self?.selectedSampleRate ?? 48_000 }
+        let rateRow = NSStackView(views: [rateLabel, ratePopup])
+        rateRow.orientation = .horizontal
+        rateRow.spacing = 6
+
         let header = NSStackView(views: [sourceLabel, instructionsLabel, revealButton])
         header.orientation = .vertical
         header.alignment = .leading
         header.spacing = 5
 
-        let tiles = NSStackView(views: [presetTile, midiTile])
+        let tiles = NSStackView(views: [trackTile, rateRow, presetTile, midiTile])
         tiles.orientation = .vertical
         tiles.alignment = .leading
         tiles.spacing = 9
@@ -119,13 +149,15 @@ final class AUInstrumentDragView: NSView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            trackTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            trackTile.heightAnchor.constraint(equalToConstant: 84),
             presetTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
             midiTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            presetTile.heightAnchor.constraint(equalToConstant: 72),
-            midiTile.heightAnchor.constraint(equalToConstant: 72),
+            presetTile.heightAnchor.constraint(equalToConstant: 60),
+            midiTile.heightAnchor.constraint(equalToConstant: 60),
             instructionsLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
-        for tile in [presetTile, midiTile] {
+        for tile in [trackTile, presetTile, midiTile] {
             tile.onStatus = { [weak self] message in self?.onStatus?(message) }
         }
         clear(reason: "Load a strictly validated AU instrument transfer to enable manual preset/MIDI file drags.")
@@ -133,7 +165,16 @@ final class AUInstrumentDragView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 258) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 372) }
+
+    var selectedSampleRate: Int {
+        let i = ratePopup.indexOfSelectedItem
+        return LogicTrackLoop.supportedSampleRates.indices.contains(i) ? LogicTrackLoop.supportedSampleRates[i] : 48_000
+    }
+
+    @objc private func rateChanged(_ sender: Any?) {
+        onStatus?("New-track file will be written at \(selectedSampleRate) Hz.")
+    }
 
     /// Convenience for a parent controller that has just validated a source
     /// bundle. This immediately creates the persistent verified copy rather than
@@ -148,11 +189,12 @@ final class AUInstrumentDragView: NSView {
         let transfer = payload.transfer
         sourceLabel.stringValue = "Source: \(transfer.manifest.channel.name)  •  Token: \(transfer.manifest.token)"
         let presetName = transfer.presetName.map { " Preset: \($0)." } ?? " Preset name was not supplied by the AU file."
-        instructionsLabel.stringValue = "Installed AU: \(transfer.installedName). Choose this exact AU manually, then load instrument.aupreset.\(presetName) No preset drop creates a track; no real Logic behavior is claimed or proven."
+        instructionsLabel.stringValue = "Installed AU: \(transfer.installedName).\(presetName) Drag the top tile into Logic below the last track for a new track with this instrument and the notes. The two manual tiles are the old fallback."
         revealButton.isEnabled = transfer.isNativeDragEligible
         revealButton.toolTip = transfer.isNativeDragEligible
             ? "Reveal the durable, captured instrument.aupreset file in Finder."
             : transfer.nativeDragDisabledReason
+        trackTile.payload = payload
         presetTile.payload = payload
         midiTile.payload = payload
         if !transfer.displayWarnings.isEmpty {
@@ -166,8 +208,10 @@ final class AUInstrumentDragView: NSView {
         instructionsLabel.stringValue = "Choose the exact Audio Unit manually, load its captured preset from file, then drag MIDI. No automatic Logic action is performed or proven."
         revealButton.isEnabled = false
         revealButton.toolTip = reason
+        trackTile.payload = nil
         presetTile.payload = nil
         midiTile.payload = nil
+        trackTile.disabledReason = reason
         presetTile.disabledReason = reason
         midiTile.disabledReason = reason
     }
@@ -195,6 +239,7 @@ final class AUInstrumentDragView: NSView {
 private final class AUInstrumentDragTileView: NSView, NSDraggingSource {
     let asset: AUInstrumentDragAsset
     var onStatus: ((String) -> Void)?
+    var sampleRate: () -> Int = { 48_000 }
     var disabledReason = "" { didSet { needsDisplay = true } }
     var payload: AUInstrumentDragPayload? {
         didSet {
@@ -259,7 +304,7 @@ private final class AUInstrumentDragTileView: NSView, NSDraggingSource {
             return
         }
         do {
-            let fileURL = try payload.verifiedFileURL(for: asset)
+            let fileURL = try payload.verifiedFileURL(for: asset, sampleRate: sampleRate())
             let draggingItem = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
             draggingItem.setDraggingFrame(bounds, contents: dragImage())
             onStatus?("\(asset.title): native user file drag began for verified \(fileURL.lastPathComponent). \(asset.fileOnlyDetail) No Logic track creation, targeting, or preset application is asserted.")

@@ -564,6 +564,7 @@ private func runHeadlessArguments() -> Bool {
             try ExperimentalQuickSamplerReceiver.runStaticSelfTests()
             try AUInstrumentTransferValidator.runSelfTests()
             try ExperimentalAUInstrumentReceiver.runStaticSelfTests()
+            try LogicTrackLoop.runSelfTests(template: LogicTrackLoop.bundledTemplate())
             print("DRAG PAYLOAD SELF-TEST PASS: static durable path and mode payload validation")
             Darwin.exit(0)
         } catch {
@@ -577,6 +578,7 @@ private func runHeadlessArguments() -> Bool {
             try QuickSamplerVisualControls.runStaticSelfTests()
             try AUInstrumentTransferValidator.runSelfTests()
             try ExperimentalAUInstrumentReceiver.runStaticSelfTests()
+            try LogicTrackLoop.runSelfTests(template: LogicTrackLoop.bundledTemplate())
         } catch {
             fputs("DRAG PAYLOAD SELF-TEST FAIL: \(error.localizedDescription)\n", stderr)
             Darwin.exit(1)
@@ -600,6 +602,22 @@ private func runHeadlessArguments() -> Bool {
         } catch {
             fputs("AU VALIDATION FAIL: \(error.localizedDescription)\n", stderr)
             Darwin.exit(1)
+        }
+    }
+    if arguments.count == 7 && arguments[0] == "--write-logic-track-file" {
+        // Developer cross-check: PRESET.aupreset NOTES.mid OUT.caf SAMPLE_RATE TRACK_NAME PLUGIN_NAME.
+        // Writes bytes only; never touches Logic.
+        do {
+            let strip = try LogicTrackLoop.channelStrip(template: LogicTrackLoop.bundledTemplate(),
+                                                        preset: Data(contentsOf: URL(fileURLWithPath: arguments[1])),
+                                                        trackName: arguments[5], pluginName: arguments[6])
+            guard let rate = Int(arguments[4]) else { throw LogicTrackLoopError.badMIDI("bad sample rate") }
+            let caf = try LogicTrackLoop.loop(channelStrip: strip, midi: Data(contentsOf: URL(fileURLWithPath: arguments[2])),
+                                              sampleRate: rate)
+            try caf.write(to: URL(fileURLWithPath: arguments[3]))
+            print("wrote \(arguments[3])"); Darwin.exit(0)
+        } catch {
+            fputs("LOGIC TRACK FILE FAIL: \(error.localizedDescription)\n", stderr); Darwin.exit(1)
         }
     }
     if arguments.count == 2 && arguments[0] == "--validate-plan-v2" {
