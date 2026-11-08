@@ -195,6 +195,8 @@ void testStoppedThenLogicPlayClicksAndRecords()
     check(capturedNotes(fixture.processor).empty(), "Click test must begin with the original blank pattern");
 
     fixture.processor.setRecordCountInBars(1); // Four quarter beats in 4/4.
+
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(true);
     fixture.processor.setRecording(true);      // User presses REC while Logic is stopped.
 
@@ -247,6 +249,7 @@ void testExistingPatternIsGatedWithoutClick()
 {
     RackFixture fixture;
     fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(false);
     fixture.processor.edit([](prism::Document& document) {
         auto* sequence = prism::sequence(document, document.channels.front().id);
@@ -280,6 +283,7 @@ void testNonzeroHostStartAndPrecountHeldKey()
 {
     RackFixture fixture;
     fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(false);
     fixture.processor.setRecording(true);
     fixture.render(32.0, samplesAt(32.0, 120.0), false, 512);
@@ -313,6 +317,7 @@ void testVariableBlockExactGateAt120Bpm()
 {
     RackFixture fixture;
     fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(false);
     fixture.processor.setRecording(true);
     fixture.render(0.0, 0, false, 512);
@@ -353,6 +358,7 @@ void testBpm100CeilGate()
 
     RackFixture fixture;
     fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(false);
     fixture.processor.setRecording(true);
     fixture.render(0.0, 0, false, 512, {}, bpm);
@@ -387,6 +393,7 @@ void testCancelAndRearmDoNotCreatePhantom()
 {
     RackFixture fixture;
     fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(false);
     fixture.processor.setRecording(true);
     fixture.render(0.0, 0, false, 512);
@@ -433,6 +440,7 @@ void testDeclaredCycleKeepsRelativeClock()
     RackFixture fixture;
     fixture.host.looping = true;
     fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(false);
     fixture.processor.setRecording(true);
     for (int beat = 0; beat < 16; ++beat)
@@ -450,11 +458,45 @@ void testDeclaredCycleKeepsRelativeClock()
 
 } // namespace
 
+// 0.1.14 default: with Logic running, the count-in only delays capture; PrismRoll stays on Logic's bars, so a
+// note played on Logic's bar 2 downbeat after a one-bar count-in is stored at pattern beat 4 (bar 2), where
+// Logic's playlist actually is. (The legacy FL-style count-in stored it at beat 0, one bar early in Logic.)
+void testCountInFollowsLogicBars()
+{
+    RackFixture fixture;
+    assertSixteenBeatPattern(fixture.processor);
+    fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(true);
+    fixture.processor.setRecordCountInClickEnabled(true);
+    fixture.processor.setRecording(true);
+    fixture.render(0.0, 0, false, 24000);
+
+    for (int beat = 0; beat < 4; ++beat) {
+        const auto audio = fixture.render(static_cast<double>(beat), samplesAt(beat, 120.0), true, 24000);
+        requireAudiblePulseAtBlockStart(audio, "Missing count-in click in Logic-locked mode");
+        check(near(fixture.processor.getRecordCountInRemainingBeats(), static_cast<double>(3 - beat)),
+              "Logic-locked count-in remaining beats are wrong");
+        prism::ProcessorTestAccess::drain(fixture.processor);
+        check(capturedNotes(fixture.processor).empty(), "Logic-locked count-in captured a note too early");
+    }
+
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent(juce::MidiMessage::noteOn(1, 64, 0.8f), 0);
+    fixture.render(4.0, samplesAt(4.0, 120.0), true, 12000, noteOn);
+    juce::MidiBuffer noteOff;
+    noteOff.addEvent(juce::MidiMessage::noteOff(1, 64), 0);
+    fixture.render(4.5, samplesAt(4.5, 120.0), true, 512, noteOff);
+    prism::ProcessorTestAccess::drain(fixture.processor);
+    requireOneCapturedNote(fixture.processor, 64, 4.0, 0.5,
+                           "Logic-locked count-in did not store the note at Logic's bar 2 (pattern beat 4)");
+}
+
 int main()
 {
     try {
         juce::ScopedJuceInitialiser_GUI initialiseJuce;
         testStoppedThenLogicPlayClicksAndRecords();
+        testCountInFollowsLogicBars();
         testExistingPatternIsGatedWithoutClick();
         testNonzeroHostStartAndPrecountHeldKey();
         testVariableBlockExactGateAt120Bpm();

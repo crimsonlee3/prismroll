@@ -688,6 +688,7 @@ void requireNoSoundOffWhileKeyIsHeld(const QuietProbeInstrument& probe, std::int
 void armFourBeatCountIn(CountInFixture& fixture)
 {
     fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(true);
     fixture.processor.setRecording(true); // REC while Logic is still stopped.
     fixture.playing = true;               // Then Logic Play.
@@ -792,6 +793,7 @@ void testLogicNoteRepeaterCapturesEachPhysicalPair()
 {
     CountInFixture fixture;
     fixture.processor.setRecordCountInBars(0);
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecording(true);
     fixture.playing = true;
     fixture.probe->clearObservations();

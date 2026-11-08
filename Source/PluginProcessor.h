@@ -75,10 +75,14 @@ public:
     int getMidiInputChannel() const noexcept { return midiInputChannel.load(); }
     void setInputMonitoring(bool enabled) noexcept { if (inputMonitoring.exchange(enabled) != enabled) panicRequested.store(true); }
     bool isInputMonitoring() const noexcept { return inputMonitoring.load(); }
-    void setRecordCountInBars(int bars) noexcept { recordCountInBars.store(std::clamp(bars, 0, 2)); }
+    void setRecordCountInBars(int bars) noexcept { recordCountInBars.store(std::clamp(bars, 0, 4)); }
     int getRecordCountInBars() const noexcept { return recordCountInBars.load(); }
     double getRecordCountInRemainingBeats() const noexcept { return recordCountInRemaining.load(); }
     void setRecordCountInClickEnabled(bool enabled) noexcept { recordCountInClickEnabled.store(enabled); }
+    // true (default): with Logic running, the pattern stays on Logic's bars and the count-in only delays capture.
+    // false: FL-style - the pattern waits at beat 1 during the count-in (out of step with Logic's playlist).
+    void setCountInFollowsHost(bool follow) noexcept { countInFollowsHost.store(follow); }
+    bool getCountInFollowsHost() const noexcept { return countInFollowsHost.load(); }
     bool getRecordCountInClickEnabled() const noexcept { return recordCountInClickEnabled.load(); }
     double getBeatsPerBar() const noexcept { return beatsPerBar.load(); }
     void setFollowHost(bool follow) noexcept { followHost.store(follow); }
@@ -164,6 +168,7 @@ private:
     std::atomic<int> midiInputChannel{1}, recordCountInBars{0};
     std::atomic<bool> inputMonitoring{true};
     std::atomic<bool> recordCountInClickEnabled{true};
+    std::atomic<bool> countInFollowsHost{true};
     std::atomic<double> beatsPerBar{4.0};
     std::atomic<double> recordCountInRemaining{0.0};
     bool recordingWasArmed = false;

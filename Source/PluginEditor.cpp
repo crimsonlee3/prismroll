@@ -724,10 +724,12 @@ public:
             captureDragNotes();
             const auto rect = noteRectangle (*findNote (id), grid);
             resizing = p.x >= rect.getRight() - 5;
+            resizingFront = ! resizing && rect.getWidth() > 12 && p.x <= rect.getX() + 5;
+            resizing = resizing || resizingFront;
 
             // Shift is the legacy clone modifier.  Alt cloning is intentionally
             // sampled only on mouse-down, so pressing Alt later still just bypasses snap.
-            if (resizing && event.mods.isShiftDown() && dragIds.size() > 1)
+            if (resizing && ! resizingFront && event.mods.isShiftDown() && dragIds.size() > 1)
             {
                 beginStretchDrag();
                 return;
@@ -906,7 +908,12 @@ public:
         bool changed = false;
         for (const auto& note : base)
         {
-            if (dragKind == DragKind::resize)
+            if (dragKind == DragKind::resize && resizingFront)
+            {
+                const auto end = note.start + note.length;
+                if (std::abs (juce::jlimit (0.0, end - minimum, note.start + deltaBeat) - note.start) > 0.0000001) { changed = true; break; }
+            }
+            else if (dragKind == DragKind::resize)
             {
                 if (std::abs (std::max (minimum, note.length + deltaBeat) - note.length) > 0.0000001) { changed = true; break; }
             }
@@ -925,7 +932,14 @@ public:
                 {
                     auto it = std::find_if (s->notes.begin(), s->notes.end(), [id = ids[i]] (const Note& n) { return n.id == id; });
                     if (it == s->notes.end()) continue;
-                    if (dragKind == DragKind::resize)
+                    if (dragKind == DragKind::resize && resizingFront)
+                    {
+                        // front edge: the end stays put, the start moves
+                        const auto end = base[i].start + base[i].length;
+                        it->start = juce::jlimit (0.0, std::max (0.0, end - minimum), base[i].start + deltaBeat);
+                        it->length = end - it->start;
+                    }
+                    else if (dragKind == DragKind::resize)
                         it->length = std::max (minimum, base[i].length + deltaBeat);
                     else
                     {
@@ -935,7 +949,7 @@ public:
                 }
             }
         }, false);
-        if (dragKind == DragKind::resize && ! base.empty())
+        if (dragKind == DragKind::resize && ! resizingFront && ! base.empty())
             owner.lastEditedLength = std::max (minimum, base.front().length + deltaBeat);
         if (dragKind == DragKind::move && ! base.empty()) {
             const int next = juce::jlimit (0, 127, base.front().pitch + deltaPitch);
@@ -1066,7 +1080,7 @@ private:
     std::vector<Id> dragIds;
     std::vector<Note> dragNotes;
     int mousePitch = 60;
-    bool resizing = false;
+    bool resizing = false, resizingFront = false;  // front = drag the note's start edge (0.1.14)
     bool dragPreview = false;
     bool gestureTransactionStarted = false;
     float velocityStart = 0.8f;
@@ -1373,8 +1387,8 @@ private:
                 if (const auto* note = findNote (*hit))
                 {
                     const auto r = noteRectangle (*note, gridArea());
-                    setMouseCursor (p.x >= r.getRight() - 6 ? juce::MouseCursor::LeftRightResizeCursor
-                                                            : cursorForTool (owner.tool));
+                    const bool edge = p.x >= r.getRight() - 6 || (r.getWidth() > 12 && p.x <= r.getX() + 5);
+                    setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor : cursorForTool (owner.tool));
                     return;
                 }
         }
@@ -2357,6 +2371,8 @@ public:
         }
         const int index = offset + (p.y - 22) / rowHeight();
         if (! juce::isPositiveAndBelow (index, (int) owner.document.channels.size())) return;
+        // FL: right-click the green light = solo (0.1.14); right-click elsewhere = channel menu
+        if (event.mods.isRightButtonDown() && p.x < 30) { toggleChannel (index, false); return; }
         if (event.mods.isRightButtonDown()) { owner.showRackChannelMenu (index, *this); return; }
         const int x = p.x;
         if (x < 30) { toggleChannel (index, true); return; }
@@ -2400,7 +2416,14 @@ public:
         if (! juce::isPositiveAndBelow (index, (int) owner.document.channels.size())) return;
         const int rowY = 22 + (index - offset) * rowHeight();
         if (juce::Rectangle<int> (30, rowY + 5, 156, 18).contains (p))
-            owner.showRenameChannelDialog (index);
+        {
+            // double-click = open the instrument (FL-style); sample channels keep rename (right-click > Rename too)
+            const auto& ch = owner.document.channels[(size_t) index];
+            if (ch.destination == Destination::hosted && ! owner.processor.isMidiEffect())
+                owner.processor.openInstrumentEditor (index);
+            else
+                owner.showRenameChannelDialog (index);
+        }
     }
 
     void mouseDrag (const juce::MouseEvent& event) override
@@ -2599,6 +2622,11 @@ private:
         g.fillEllipse (9.0f, (float) y + 9.0f, 10.0f, 10.0f);
         g.setColour (juce::Colours::black.withAlpha (0.72f));
         g.drawEllipse (9.0f, (float) y + 9.0f, 10.0f, 10.0f, 1.0f);
+        if (ch.solo)  // soloed: orange ring around the lamp
+        {
+            g.setColour (orange);
+            g.drawEllipse (6.5f, (float) y + 6.5f, 15.0f, 15.0f, 2.0f);
+        }
 
         auto name = juce::Rectangle<int> (30, y + 5, 156, 18);
         const bool exportSelected = owner.exportRackChannels.contains (index);
@@ -2674,7 +2702,8 @@ private:
         g.setColour (juce::Colour (0xff778083));
         g.drawEllipse (centre.x - radius, centre.y - radius, radius * 2.0f, radius * 2.0f, 1.0f);
         const auto normalised = bipolar ? (value + 1.0f) * 0.5f : value;
-        const auto angle = juce::MathConstants<float>::pi * (1.25f + normalised * 1.5f);
+        // 0 = 7 o'clock, 1 = 5 o'clock (screen y points down: 0.75 pi = down-left). Was 1.25 pi: zero pointed at 10:30.
+        const auto angle = juce::MathConstants<float>::pi * (0.75f + normalised * 1.5f);
         g.setColour (lime);
         g.drawLine (centre.x, centre.y, centre.x + std::cos (angle) * 6.0f, centre.y + std::sin (angle) * 6.0f, 1.6f);
         g.setColour (juce::Colours::white.withAlpha (0.48f));
@@ -3020,7 +3049,10 @@ void PrismEditor::mouseDown (const juce::MouseEvent& event)
     }
     if (x >= 497 && x < 547)
     {
-        const auto next = (processor.getRecordCountInBars() + 1) % 3;
+        const int cycle[] = { 0, 1, 2, 4 };  // Off, 1, 2, 4 bars
+        int at = 0;
+        for (int i = 0; i < 4; ++i) if (cycle[i] == processor.getRecordCountInBars()) at = i;
+        const auto next = cycle[(at + 1) % 4];
         processor.setRecordCountInBars (next);
         setStatus (next == 0 ? "Record count-in off" : "Record count-in: " + juce::String (next * 4) + " beats");
         repaint();
@@ -3141,7 +3173,7 @@ void PrismEditor::mouseMove (const juce::MouseEvent& event)
                         ? "Arm PrismRoll recording. Start Logic transport to record; this never toggles Logic's Record button."
                         : "Arm PrismRoll recording and start the local transport.");
     else if (p.y < toolbarHeight && p.x >= 497 && p.x < 547)
-        setTooltip (processor.getRecordCountInBars() == 0 ? "Record count-in: click to cycle Off, one bar, two bars."
+        setTooltip (processor.getRecordCountInBars() == 0 ? "Record count-in: click to cycle Off, 1, 2, 4 bars."
                                                           : "Record count-in: " + juce::String (processor.getRecordCountInRemainingBeats(), 1) + " beats remaining; click to change.");
     else if (p.y < toolbarHeight && p.x >= 1050 && p.x < 1144)
         setTooltip ("Click to choose current/selected MIDI or sample audio; drag to transfer. Ctrl/Cmd-click rack names to select MIDI rows. MIDI alone does not load instruments.");
@@ -3215,7 +3247,23 @@ Sequence* PrismEditor::activeSequence (Document& doc) { return sequenceForChanne
 
 void PrismEditor::mutate (const std::function<void (Document&)>& operation, bool checkpoint)
 {
-    processor.edit (operation, checkpoint);
+    // FL behaviour: a pattern grows (to whole bars) to fit notes drawn or moved past its end. Without this the
+    // engine's normalisation wraps such notes back to bar 1 (start modulo length) - "can't go past 4 bars" (0.1.14).
+    const double barBeats = std::max (1.0, beatsPerBar());
+    processor.edit ([operation, barBeats] (Document& doc)
+    {
+        operation (doc);
+        for (auto& pattern : doc.patterns)
+        {
+            double end = 0.0;
+            for (const auto& sequence : pattern.sequences)
+                for (const auto& note : sequence.notes)
+                    if (std::isfinite (note.start) && std::isfinite (note.length))
+                        end = std::max (end, note.start + note.length);
+            if (end > pattern.length + 1.0e-6)
+                pattern.length = std::min (512.0, std::ceil (end / barBeats - 1.0e-9) * barBeats);  // up to 128 bars of 4/4
+        }
+    }, checkpoint);
     document = processor.getDocument();
     lastRevision = document.revision;
     rack->repaint();
@@ -3365,6 +3413,7 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
     menu.addItem (3, "Load Instrument...", canHostInstrument);
     menu.addSeparator();
     menu.addItem (6, "Rename...");
+    menu.addItem (18, "Solo  (or right-click the green light)", true, document.channels[(size_t) channel].solo);
     menu.addItem (14, "Duplicate channel", document.channels.size() < static_cast<size_t>(maxChannels) && !processor.isRecording());
     menu.addItem (11, "Delete channel");
     menu.addItem (13, "Pitch settings...  (" + juce::String (document.channels[(size_t) channel].transposeSemitones) + " st)");
@@ -3409,6 +3458,11 @@ void PrismEditor::showRackChannelMenu (int channel, juce::Component& target)
         {
             if (result == 1) self->setActiveChannel (channel);
             else if (result == 6) self->showRenameChannelDialog (channel);
+            else if (result == 18) self->mutate ([channel] (Document& doc)
+                 {
+                     if (juce::isPositiveAndBelow (channel, (int) doc.channels.size()))
+                         doc.channels[(size_t) channel].solo = ! doc.channels[(size_t) channel].solo;
+                 });
             else if (result == 13) self->showChannelPitchDialog (channel);
             else if (result == 14) {
                 self->releasePreviewKeys();
@@ -3832,12 +3886,14 @@ void PrismEditor::showOptionsMenu()
     countIn.addItem (200, "COUNT 0 (Off)", true, processor.getRecordCountInBars() == 0);
     countIn.addItem (201, "COUNT 1 bar (4 beats)", true, processor.getRecordCountInBars() == 1);
     countIn.addItem (202, "COUNT 2 bars (8 beats)", true, processor.getRecordCountInBars() == 2);
+    countIn.addItem (204, "COUNT 4 bars (16 beats)", true, processor.getRecordCountInBars() == 4);
     shortcutProfiles.addItem (300, "FL Studio", true, shortcutProfile == ShortcutProfile::flStudio);
     shortcutProfiles.addItem (301, "Logic", true, shortcutProfile == ShortcutProfile::logic);
     menu.addSubMenu ("MIDI input channel", channels);
     menu.addItem (1, "Input monitoring", true, processor.isInputMonitoring());
     menu.addSubMenu ("Record count-in", countIn);
     if (! processor.isMidiEffect()) menu.addItem (3, "Count-in click", true, recordCountInClickEnabled (processor));
+    menu.addItem (5, "Count-in stays in step with Logic (recommended)", true, processor.getCountInFollowsHost());
     menu.addSeparator();
     menu.addItem (2, "Alt-drag copy (note body)", true, altDragCopies);
     menu.addSubMenu ("Shortcut preset", shortcutProfiles);
@@ -3858,11 +3914,18 @@ void PrismEditor::showOptionsMenu()
                 self->processor.setInputMonitoring (! self->processor.isInputMonitoring());
                 self->setStatus (self->processor.isInputMonitoring() ? "Input monitoring on" : "Input monitoring off: live MIDI is still captured while recording");
             }
-            else if (result >= 200 && result <= 202)
+            else if (result >= 200 && result <= 204)
             {
                 self->processor.setRecordCountInBars (result - 200);
                 self->setStatus (result == 200 ? "Record count-in off"
                                                : "Record count-in: " + juce::String ((result - 200) * 4) + " beats");
+            }
+            else if (result == 5)
+            {
+                self->processor.setCountInFollowsHost (! self->processor.getCountInFollowsHost());
+                self->setStatus (self->processor.getCountInFollowsHost()
+                                     ? "Count-in stays in step with Logic: notes land where Logic's playlist is"
+                                     : "FL-style count-in: the pattern waits at beat 1 (Logic keeps playing)");
             }
             else if (result == 3)
             {

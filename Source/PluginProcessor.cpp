@@ -521,8 +521,15 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
         recordingElapsedBeats = recordingCountInTarget > 0.0 ? phaseStart.elapsedBeats : 0.0;
         recordingFirstHostBeat = phaseStart.firstHostBeat;
         if (recordingCountInTarget > 0.0) {
-            patternClockOffsetActive = true; patternClockBeat = recordingElapsedBeats - recordingCountInTarget;
-            countClickPosition = countClickLength; earlyRecordKeys.fill({}); scheduler.reset(); countStarted = true;
+            // 0.1.14: with Logic running, the pattern stays locked to Logic's bars and the count-in only delays when
+            // capture starts. Offsetting the pattern clock made PrismRoll run 1-2 bars behind Logic's playlist (a plugin
+            // cannot pause Logic), which threw recordings off. Without a host clock the old offset count-in is kept.
+            const bool hostLocked = useHost && validHost && countInFollowsHost.load();
+            if (!hostLocked) {
+                patternClockOffsetActive = true; patternClockBeat = recordingElapsedBeats - recordingCountInTarget;
+                scheduler.reset(); countStarted = true;
+            }
+            countClickPosition = countClickLength; earlyRecordKeys.fill({});
         }
     }
     const bool explicitPanic = panicRequested.exchange(false);
@@ -1039,6 +1046,7 @@ void PrismProcessor::getStateInformation(juce::MemoryBlock& destination) {
     root->setProperty("activePattern", static_cast<juce::int64>(document.activePattern)); root->setProperty("activeChannel", activeChannel.load()); root->setProperty("localBpm", localBpm.load()); root->setProperty("followHost", followHost.load());
     root->setProperty("midiInputChannel", midiInputChannel.load()); root->setProperty("inputMonitoring", inputMonitoring.load()); root->setProperty("recordCountInBars", recordCountInBars.load());
     root->setProperty("recordCountInClickEnabled", recordCountInClickEnabled.load());
+    root->setProperty("countInFollowsHost", countInFollowsHost.load());
     juce::Array<juce::var> channelArray;
     for (std::size_t index = 0; index < document.channels.size(); ++index) {
         auto& c = document.channels[index]; auto* o = new juce::DynamicObject;
@@ -1093,8 +1101,9 @@ void PrismProcessor::setStateInformation(const void* data, int size) {
     activeChannel.store(std::clamp(static_cast<int>(root["activeChannel"]), 0, std::max(0, static_cast<int>(document.channels.size()) - 1))); localBpm.store(std::clamp(static_cast<double>(root["localBpm"]), 20.0, 400.0)); followHost.store(static_cast<bool>(root["followHost"])); panicRequested.store(true);
     midiInputChannel.store(root.hasProperty("midiInputChannel") ? std::clamp(static_cast<int>(root["midiInputChannel"]), 0, 16) : 1);
     inputMonitoring.store(root.hasProperty("inputMonitoring") ? static_cast<bool>(root["inputMonitoring"]) : true);
-    recordCountInBars.store(root.hasProperty("recordCountInBars") ? std::clamp(static_cast<int>(root["recordCountInBars"]), 0, 2) : 0);
+    recordCountInBars.store(root.hasProperty("recordCountInBars") ? std::clamp(static_cast<int>(root["recordCountInBars"]), 0, 4) : 0);
     recordCountInClickEnabled.store(root.hasProperty("recordCountInClickEnabled") ? static_cast<bool>(root["recordCountInClickEnabled"]) : true);
+    countInFollowsHost.store(root.hasProperty("countInFollowsHost") ? static_cast<bool>(root["countInFollowsHost"]) : true);
     loopMode.store(root.hasProperty("loopMode") ? std::clamp(static_cast<int>(root["loopMode"]), 0, 2) : 0);
     setLoopRange(root.hasProperty("loopStart") ? static_cast<double>(root["loopStart"]) : 0.0, root.hasProperty("loopEnd") ? static_cast<double>(root["loopEnd"]) : 8.0);
     std::weak_ptr<int> alive = lifetime;
