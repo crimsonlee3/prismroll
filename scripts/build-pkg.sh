@@ -203,6 +203,10 @@ cat > "$WORK/Distribution.xml" <<'XML'
 </installer-gui-script>
 XML
 
+# the HTML/XML above are quoted heredocs: fill in the version afterwards
+for f in "$RESOURCES"/*.html "$WORK/Distribution.xml"; do
+  /usr/bin/sed -i '' "s/\${PRISM_VERSION}/${PRISM_VERSION}/g" "$f"
+done
 FINAL="$OUTPUT/PrismRoll-v${PRISM_VERSION}-macOS-Installer.pkg"
 /usr/bin/productbuild --distribution "$WORK/Distribution.xml" --resources "$RESOURCES" \
   --package-path "$WORK" "$FINAL"
