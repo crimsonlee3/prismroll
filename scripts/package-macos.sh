@@ -1,8 +1,9 @@
 #!/bin/bash
+PRISM_VERSION="${PRISM_VERSION:-$(sed -n 's/^project(PrismRoll VERSION \([0-9.]*\).*/\1/p' "$(dirname "$0")/../CMakeLists.txt")}"
 # Package already-built PrismRoll Audio Units for local macOS development installation.
 set -euo pipefail
 
-PACKAGE_NAME="PrismRoll-v0.1.13-macOS-development"
+PACKAGE_NAME="PrismRoll-v${PRISM_VERSION}-macOS-development"
 CONFIGURATION="${CMAKE_BUILD_TYPE:-Release}"
 
 usage() {
