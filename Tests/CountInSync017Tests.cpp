@@ -192,6 +192,7 @@ void requireOneCapturedNoteAtZero(const prism::PrismProcessor& processor, int pi
 void armFourQuarterBeatCount(RackFixture& fixture)
 {
     fixture.processor.setRecordCountInBars(1); // This UI choice is four *quarter* beats, even under 4/8.
+    fixture.processor.setCountInFollowsHost(false); // legacy FL-style count-in
     fixture.processor.setRecordCountInClickEnabled(true);
     fixture.processor.setRecording(true);      // Equivalent to pressing REC while Logic is stopped.
 }
