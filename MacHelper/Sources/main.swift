@@ -109,7 +109,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         // path is read from the untrusted payload; production launches write none.
         guard let reportURL = documentOpenTestReportURL else { return }
         let report: [String: Any] = ["pid": Int(ProcessInfo.processInfo.processIdentifier),
-                                    "appVersion": "0.1.15", "uiReady": uiReady,
+                                    "appVersion": "0.1.16", "uiReady": uiReady,
                                     "opened": documentOpenReceipts]
         do {
             let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
@@ -121,7 +121,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 840),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "PrismRoll Logic Transfer — 0.1.15"
+        window.title = "PrismRoll Logic Transfer — 0.1.16"
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 660, height: 650)
         window.center()
@@ -300,9 +300,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 createTrackButton.isHidden = true
                 refreshExperimentalButton()
                 previewLabel.stringValue = "Source: \(transfer.manifest.channel.name) • same installed AU: \(transfer.installedName)\nCaptured preset: \(transfer.presetName ?? "Unnamed native preset") • \(transfer.midiSummary.noteCount) sounding-pitch MIDI notes"
-                warningView.string = transfer.displayWarnings.joined(separator: "\n") + "\nTwo-step AU path: create the matching instrument and restore its preset, then drag MIDI to the new track. Native preset-file dragging does not create a Logic track. A matching library must remain installed. Rack gain/pan/output routing are not automatically reproduced; verify those independently."
+                warningView.string = transfer.displayWarnings.joined(separator: "\n") + "\nOne-drag AU path: drag the top tile into Logic's arrange area below the last track; Logic 11 creates a new track with this AU, its captured state and the MIDI. The manual preset-file tile does not create a Logic track. A matching library must remain installed. Rack gain/pan/output routing are not automatically reproduced; verify those independently."
                 statusView.string = transfer.isNativeDragEligible
-                    ? "Validated exact installed AU identity and copied preset/MIDI hashes. No Logic track has changed. Enable the experimental action in an Untitled test project for step 1; MIDI dragging is step 2. The manual preset-load fallback remains available."
+                    ? "Validated exact installed AU identity and copied preset/MIDI hashes. No Logic track has changed. Drag the top tile below Logic's last track to create the new track; the manual preset and MIDI tiles remain available."
                     : "Transfer disabled: " + transfer.nativeDragDisabledReason
                 return true
             }
@@ -441,7 +441,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         if let transfer = loadedAUTransfer {
             do {
                 _ = try AUInstrumentTransferValidator().load(directoryOrManifest: transfer.directory)
-                statusView.string = "Exact installed AU and preset/MIDI assets passed revalidation. No Logic actions occurred. Enable the experimental setup action for step 1, or manually load the captured preset, then drag MIDI."
+                statusView.string = "Exact installed AU and preset/MIDI assets passed revalidation. No Logic actions occurred. Drag the top tile below Logic's last track, or use the manual preset and MIDI tiles."
             } catch { statusView.string = "AU revalidation failed: \(error.localizedDescription)" }
             return
         }

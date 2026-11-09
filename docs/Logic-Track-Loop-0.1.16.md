@@ -65,10 +65,18 @@ reproduces it byte for byte.
   tracks (`--write-logic-track-file`, four transfers).
 - `--self-test` and `--drag-payload-self-test` include `LogicTrackLoop.runSelfTests`.
 
+### Installed end-to-end acceptance (2026-11-09)
+
+- Installed `PrismRoll Logic Transfer.app` 0.1.16 (signature verified) opened the user's real
+  `prismroll-au-instrument-transfer` written by the installed PrismRoll (Serum 2, token `89709873…`).
+- The top tile was dragged from the companion window into a new, unsaved Logic 11.0.1 project
+  (another user project stayed open and untouched). Logic showed a green "Serum 2" loop preview and,
+  on drop, created track "Serum 2" with the Serum 2 AU, patch "MVG [PAD] – GLITTERR" and a MIDI region.
+- The dropped file is byte-identical to `--write-logic-track-file` output for the same transfer.
+- The region lands where it is dropped (Logic's normal loop behaviour), not forced to bar 1.
+
 ## Not yet proven
 
-- A drag that starts in the companion window (the live tests dragged the same files from Logic's
-  All Files browser; both deliver a file URL).
 - Logic versions other than 11.0.1. The format comes from Logic's own loop format, so it should be
   stable, but re-check after Logic updates.
 - AU instruments with sidechain/multi-output setups, and MIDI with several tracks or tempo changes

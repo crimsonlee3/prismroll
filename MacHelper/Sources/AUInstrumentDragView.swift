@@ -153,8 +153,8 @@ final class AUInstrumentDragView: NSView {
             trackTile.heightAnchor.constraint(equalToConstant: 84),
             presetTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
             midiTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            presetTile.heightAnchor.constraint(equalToConstant: 60),
-            midiTile.heightAnchor.constraint(equalToConstant: 60),
+            presetTile.heightAnchor.constraint(equalToConstant: 72),
+            midiTile.heightAnchor.constraint(equalToConstant: 72),
             instructionsLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
         for tile in [trackTile, presetTile, midiTile] {
@@ -165,7 +165,7 @@ final class AUInstrumentDragView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 372) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 396) }
 
     var selectedSampleRate: Int {
         let i = ratePopup.indexOfSelectedItem
@@ -295,7 +295,7 @@ private final class AUInstrumentDragTileView: NSView, NSDraggingSource {
             detail = "Disabled — \(disabledReason)"
         }
         asset.title.draw(at: NSPoint(x: 14, y: bounds.height - 27), withAttributes: titleAttributes)
-        detail.draw(in: NSRect(x: 14, y: 8, width: max(0, bounds.width - 28), height: 34), withAttributes: detailAttributes)
+        detail.draw(in: NSRect(x: 14, y: 6, width: max(0, bounds.width - 28), height: max(0, bounds.height - 38)), withAttributes: detailAttributes)
     }
 
     override func mouseDown(with event: NSEvent) {

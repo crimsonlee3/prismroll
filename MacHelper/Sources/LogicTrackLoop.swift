@@ -268,5 +268,6 @@ struct LogicTrackLoop {
         }
         try check(o == caf.count && tags == ["desc", "29819273", "0352811b", "52461c71", "midi", "info", "data"], "CAF chunk order")
         try check(caf.count > 48_000 * 60 * 8 / 100 * 4, "silent audio covers the loop")   // 8 beats at 100 BPM, 4 bytes/frame
+        print("LOGIC TRACK LOOP 0.1.16 SELF-TEST PASS: AU strip rebuild, trns grid, CAF chunk order, sample rates")
     }
 }
