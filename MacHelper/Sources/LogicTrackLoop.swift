@@ -31,9 +31,9 @@ struct LogicTrackLoop {
     // Instrument UCuA block (kind 2), read from a Logic-saved AU channel strip.
     private static let payloadPrefix = 0xAC, padField = 0xBC, xmlAt = 0xD0, nameAt = 0x9C, codesAt = 0xA8
 
-    private struct Block { let offset: Int; let kind: UInt16; let length: Int }
+    struct Block { let offset: Int; let kind: UInt16; let length: Int }
 
-    private static func blocks(_ d: [UInt8]) -> [Block] {
+    static func blocks(_ d: [UInt8]) -> [Block] {
         var out: [Block] = []
         guard let first = find(d, Array("UCuA".utf8), from: 0) else { return out }
         var u = first
@@ -199,7 +199,7 @@ struct LogicTrackLoop {
 
     // MARK: Byte helpers
 
-    private static func chunk(_ tag: String, _ body: [UInt8]) -> [UInt8] { Array(tag.utf8) + be64Bytes(UInt64(body.count)) + body }
+    static func chunk(_ tag: String, _ body: [UInt8]) -> [UInt8] { Array(tag.utf8) + be64Bytes(UInt64(body.count)) + body }
     private static func uuidChunk(_ kind: String, _ body: [UInt8]) -> [UInt8] { chunk("uuid", hex(uuids[kind]!) + body) }
     private static func hex(_ s: String) -> [UInt8] {
         var out: [UInt8] = []; var i = s.startIndex
@@ -215,16 +215,16 @@ struct LogicTrackLoop {
         }
         throw LogicTrackLoopError.badMIDI("bad variable-length number")
     }
-    private static func find(_ d: [UInt8], _ needle: [UInt8], from: Int) -> Int? {
+    static func find(_ d: [UInt8], _ needle: [UInt8], from: Int) -> Int? {
         guard d.count >= needle.count else { return nil }
         for i in from...(d.count - needle.count) where d[i] == needle[0] && Array(d[i..<i + needle.count]) == needle { return i }
         return nil
     }
-    private static func le16(_ d: [UInt8], _ o: Int) -> UInt16 { UInt16(d[o]) | UInt16(d[o + 1]) << 8 }
-    private static func le32(_ d: [UInt8], _ o: Int) -> UInt32 { (0..<4).reduce(0) { $0 | UInt32(d[o + $1]) << (8 * $1) } }
+    static func le16(_ d: [UInt8], _ o: Int) -> UInt16 { UInt16(d[o]) | UInt16(d[o + 1]) << 8 }
+    static func le32(_ d: [UInt8], _ o: Int) -> UInt32 { (0..<4).reduce(0) { $0 | UInt32(d[o + $1]) << (8 * $1) } }
     private static func be16(_ d: [UInt8], _ o: Int) -> UInt16 { UInt16(d[o]) << 8 | UInt16(d[o + 1]) }
     private static func be32(_ d: [UInt8], _ o: Int) -> UInt32 { (0..<4).reduce(0) { $0 << 8 | UInt32(d[o + $1]) } }
-    private static func putLE32(_ d: inout [UInt8], _ o: Int, _ v: UInt32) { for k in 0..<4 { d[o + k] = UInt8((v >> (8 * k)) & 0xFF) } }
+    static func putLE32(_ d: inout [UInt8], _ o: Int, _ v: UInt32) { for k in 0..<4 { d[o + k] = UInt8((v >> (8 * k)) & 0xFF) } }
     private static func be32Bytes(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * (3 - $0))) & 0xFF) } }
     private static func be64Bytes(_ v: UInt64) -> [UInt8] { (0..<8).map { UInt8((v >> (8 * (7 - $0))) & 0xFF) } }
 

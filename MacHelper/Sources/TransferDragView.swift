@@ -9,6 +9,7 @@ struct TransferDragPayload {
     let sampleURL: URL
     let midiURL: URL
     let schemaVersion: Int
+    let token: String
     let channelName: String
     let rootKey: Int
     let playbackMode: QuickSamplerMode
@@ -45,6 +46,7 @@ struct TransferDragPayload {
                                    sampleURL: copied.sampleURL,
                                    midiURL: copied.midiURL,
                                    schemaVersion: 1,
+                                   token: copied.payload.token,
                                    channelName: copied.payload.channel.name,
                                    rootKey: copied.payload.sample.rootKey,
                                    playbackMode: copied.payload.sample.playbackMode,
@@ -65,6 +67,7 @@ struct TransferDragPayload {
                                    sampleURL: copied.sampleURL,
                                    midiURL: copied.midiURL,
                                    schemaVersion: 2,
+                                   token: copied.plan.token,
                                    channelName: copied.plan.channel.name,
                                    rootKey: copied.plan.sample.rootKey,
                                    playbackMode: copied.plan.sample.playbackMode,
@@ -75,7 +78,14 @@ struct TransferDragPayload {
     /// The final check occurs immediately before creating the drag item. This
     /// guards against deletion or replacement after validation/staging, and never
     /// permits a symlink or an asset outside this exact persistent bundle.
-    func verifiedFileURL(for asset: TransferDragAsset) throws -> URL {
+    func verifiedFileURL(for asset: TransferDragAsset, sampleRate: Int = 48_000) throws -> URL {
+        if asset == .logicTrack {
+            // Built fresh from the just-verified persistent sample and notes on every drag.
+            return try QuickSamplerTrackLoop.write(sampleURL: try verifiedFileURL(for: .sample),
+                                                   midiURL: try verifiedFileURL(for: .midi),
+                                                   token: token, trackName: channelName, rootKey: rootKey,
+                                                   mode: playbackMode, sampleRate: sampleRate)
+        }
         let fileManager = FileManager.default
         let resolvedRoot = bundleRoot.resolvingSymlinksInPath().standardizedFileURL
         let rootValues = try resolvedRoot.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -111,7 +121,7 @@ struct TransferDragPayload {
         let sample = root.appendingPathComponent("sample.wav", isDirectory: false)
         let midi = root.appendingPathComponent("notes.mid", isDirectory: false)
         let payload = TransferDragPayload(bundleRoot: root, sampleURL: sample, midiURL: midi,
-                                          schemaVersion: 2, channelName: "Static Test", rootKey: 60,
+                                          schemaVersion: 2, token: "static", channelName: "Static Test", rootKey: 60,
                                           playbackMode: .oneShot, warnings: [], unsupportedFeatures: [])
         guard payload.schemaVersion == 2, payload.rootKey == 60,
               payload.playbackMode == .oneShot, payload.modeDisplayName == "One Shot",
@@ -123,7 +133,7 @@ struct TransferDragPayload {
             throw TransferDragPayloadSelfTestError("static durable-path or mode payload validation failed")
         }
         let blocked = TransferDragPayload(bundleRoot: root, sampleURL: sample, midiURL: midi,
-                                          schemaVersion: 2, channelName: "Static Test", rootKey: 60,
+                                          schemaVersion: 2, token: "static", channelName: "Static Test", rootKey: 60,
                                           playbackMode: .gated, warnings: [], unsupportedFeatures: ["nativeSlide"])
         guard blocked.playbackMode == .gated, !blocked.isDragEnabled,
               blocked.dragDisabledReason.contains("nativeSlide") else {
@@ -189,18 +199,21 @@ private struct TransferDragPayloadSelfTestError: LocalizedError {
 }
 
 enum TransferDragAsset {
+    case logicTrack
     case sample
     case midi
 
     var title: String {
         switch self {
-        case .sample: return "1 Drag sample — Quick Sampler"
-        case .midi: return "2 Drag MIDI — same track"
+        case .logicTrack: return "New Logic track: Quick Sampler + MIDI"
+        case .sample: return "Manual 1: drag sample — Quick Sampler"
+        case .midi: return "Manual 2: drag MIDI — same track"
         }
     }
 
     var filename: String {
         switch self {
+        case .logicTrack: return "PrismRoll track.caf"
         case .sample: return "sample.wav"
         case .midi: return "notes.mid"
         }
@@ -212,13 +225,29 @@ enum TransferDragAsset {
 final class TransferDragView: NSView {
     var onStatus: ((String) -> Void)?
 
+    private let trackTile = TransferDragTileView(asset: .logicTrack)
     private let sampleTile = TransferDragTileView(asset: .sample)
     private let midiTile = TransferDragTileView(asset: .midi)
+    private let rateLabel = NSTextField(labelWithString: "Logic project sample rate:")
+    private let ratePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+
+    var selectedSampleRate: Int {
+        let i = ratePopup.indexOfSelectedItem
+        return LogicTrackLoop.supportedSampleRates.indices.contains(i) ? LogicTrackLoop.supportedSampleRates[i] : 48_000
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
-        let stack = NSStackView(views: [sampleTile, midiTile])
+        ratePopup.addItems(withTitles: LogicTrackLoop.supportedSampleRates.map { String(format: "%g kHz", Double($0) / 1000) })
+        ratePopup.selectItem(at: 1)   // 48 kHz
+        ratePopup.setAccessibilityLabel("Logic project sample rate for the new track file")
+        ratePopup.toolTip = "Match your Logic project so Logic doesn't ask to change its sample rate."
+        trackTile.sampleRate = { [weak self] in self?.selectedSampleRate ?? 48_000 }
+        let rateRow = NSStackView(views: [rateLabel, ratePopup])
+        rateRow.orientation = .horizontal
+        rateRow.spacing = 6
+        let stack = NSStackView(views: [trackTile, rateRow, sampleTile, midiTile])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -229,12 +258,14 @@ final class TransferDragView: NSView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            trackTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            trackTile.heightAnchor.constraint(equalToConstant: 84),
             sampleTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
             midiTile.widthAnchor.constraint(equalTo: stack.widthAnchor),
             sampleTile.heightAnchor.constraint(equalToConstant: 68),
             midiTile.heightAnchor.constraint(equalToConstant: 68)
         ])
-        for tile in [sampleTile, midiTile] {
+        for tile in [trackTile, sampleTile, midiTile] {
             tile.onStatus = { [weak self] message in self?.onStatus?(message) }
         }
         clear(reason: "Load and strictly validate a local transfer bundle to enable native file drags.")
@@ -242,16 +273,19 @@ final class TransferDragView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 146) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 276) }
 
     func configure(with payload: TransferDragPayload) {
+        trackTile.payload = payload
         sampleTile.payload = payload
         midiTile.payload = payload
     }
 
     func clear(reason: String) {
+        trackTile.disabledReason = reason
         sampleTile.disabledReason = reason
         midiTile.disabledReason = reason
+        trackTile.payload = nil
         sampleTile.payload = nil
         midiTile.payload = nil
     }
@@ -263,6 +297,7 @@ final class TransferDragView: NSView {
 private final class TransferDragTileView: NSView, NSDraggingSource {
     let asset: TransferDragAsset
     var onStatus: ((String) -> Void)?
+    var sampleRate: () -> Int = { 48_000 }
     var disabledReason: String = "" { didSet { needsDisplay = true } }
     var payload: TransferDragPayload? {
         didSet {
@@ -307,7 +342,9 @@ private final class TransferDragTileView: NSView, NSDraggingSource {
         ]
         let detail: String
         if let payload = payload {
-            if enabled {
+            if enabled && asset == .logicTrack {
+                detail = "\(payload.channelName).caf • root \(payload.rootKey) • \(payload.modeDisplayName) • Drop in Logic's arrange area BELOW the last track (not on the track headers). Logic 11 makes a new Quick Sampler track with this sample and the notes."
+            } else if enabled {
                 detail = "Persistent validated copy • \(asset.filename) • root \(payload.rootKey) • \(payload.modeDisplayName)"
             } else {
                 detail = "Disabled — \(payload.dragDisabledReason)"
@@ -320,7 +357,7 @@ private final class TransferDragTileView: NSView, NSDraggingSource {
             .foregroundColor: enabled ? NSColor.secondaryLabelColor : NSColor.disabledControlTextColor
         ]
         asset.title.draw(at: NSPoint(x: 16, y: bounds.height - 28), withAttributes: titleAttributes)
-        detail.draw(in: NSRect(x: 16, y: 10, width: max(0, bounds.width - 32), height: 20), withAttributes: detailAttributes)
+        detail.draw(in: NSRect(x: 16, y: 8, width: max(0, bounds.width - 32), height: max(0, bounds.height - 40)), withAttributes: detailAttributes)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -329,7 +366,7 @@ private final class TransferDragTileView: NSView, NSDraggingSource {
             return
         }
         do {
-            let verifiedURL = try payload.verifiedFileURL(for: asset)
+            let verifiedURL = try payload.verifiedFileURL(for: asset, sampleRate: sampleRate())
             // NSURL is AppKit's standard file-url pasteboard writer. It writes the
             // public.file-url / NSPasteboard.PasteboardType.fileURL representation,
             // not a text path or an application-specific command.

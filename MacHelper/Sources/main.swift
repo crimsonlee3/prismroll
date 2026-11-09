@@ -389,7 +389,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             sharedDragPayload = dragPayload
             dragView.configure(with: dragPayload)
             return dragPayload.isDragEnabled
-                ? "Persistent Application Support copies are ready for the two native user drags."
+                ? "Ready: drag the top tile below Logic's last track for a new Quick Sampler track with this sample and the notes. The two manual tiles remain available."
                 : "Persistent copies were revalidated, but both drag tiles are disabled: \(dragPayload.dragDisabledReason)."
         } catch {
             dragView.clear(reason: "Persistent drag copy could not be prepared.")
@@ -403,7 +403,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             sharedDragPayload = dragPayload
             dragView.configure(with: dragPayload)
             return dragPayload.isDragEnabled
-                ? "Persistent Application Support copies are ready for the two native user drags."
+                ? "Ready: drag the top tile below Logic's last track for a new Quick Sampler track with this sample and the notes. The two manual tiles remain available."
                 : "Persistent copies were revalidated, but both drag tiles are disabled: \(dragPayload.dragDisabledReason)."
         } catch {
             dragView.clear(reason: "Persistent drag copy could not be prepared.")
@@ -565,6 +565,7 @@ private func runHeadlessArguments() -> Bool {
             try AUInstrumentTransferValidator.runSelfTests()
             try ExperimentalAUInstrumentReceiver.runStaticSelfTests()
             try LogicTrackLoop.runSelfTests(template: LogicTrackLoop.bundledTemplate())
+            try QuickSamplerTrackLoop.runSelfTests(template: QuickSamplerTrackLoop.bundledTemplate())
             print("DRAG PAYLOAD SELF-TEST PASS: static durable path and mode payload validation")
             Darwin.exit(0)
         } catch {
@@ -579,6 +580,7 @@ private func runHeadlessArguments() -> Bool {
             try AUInstrumentTransferValidator.runSelfTests()
             try ExperimentalAUInstrumentReceiver.runStaticSelfTests()
             try LogicTrackLoop.runSelfTests(template: LogicTrackLoop.bundledTemplate())
+            try QuickSamplerTrackLoop.runSelfTests(template: QuickSamplerTrackLoop.bundledTemplate())
         } catch {
             fputs("DRAG PAYLOAD SELF-TEST FAIL: \(error.localizedDescription)\n", stderr)
             Darwin.exit(1)
@@ -603,6 +605,23 @@ private func runHeadlessArguments() -> Bool {
             fputs("AU VALIDATION FAIL: \(error.localizedDescription)\n", stderr)
             Darwin.exit(1)
         }
+    }
+    if (arguments.count == 7 || arguments.count == 8) && arguments[0] == "--write-sample-track-file" {
+        // SAMPLE.wav MIDI.mid OUT.caf RATE ROOT oneShot|gated [--no-bookmark]: writes the loop only;
+        // the strip references SAMPLE.wav where it is.
+        do {
+            let sample = URL(fileURLWithPath: arguments[1]).standardizedFileURL
+            guard let rate = Int(arguments[4]), let root = Int(arguments[5]),
+                  let mode = QuickSamplerMode(rawValue: arguments[6]) else { throw LogicTrackLoopError.badMIDI("bad rate/root/mode") }
+            let bookmark = arguments.count == 8 && arguments[7] == "--no-bookmark"
+                ? nil : try sample.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let wav = try QuickSamplerTrackLoop.wavInfo([UInt8](try Data(contentsOf: sample)))
+            let strip = try QuickSamplerTrackLoop.channelStrip(template: QuickSamplerTrackLoop.bundledTemplate(), sampleURL: sample,
+                                                                wav: wav, rootKey: root, mode: mode, bookmark: bookmark)
+            let caf = try LogicTrackLoop.loop(channelStrip: strip, midi: Data(contentsOf: URL(fileURLWithPath: arguments[2])), sampleRate: rate)
+            try caf.write(to: URL(fileURLWithPath: arguments[3]))
+            print("wrote \(arguments[3])"); Darwin.exit(0)
+        } catch { fputs("\(error.localizedDescription)\n", stderr); Darwin.exit(1) }
     }
     if arguments.count == 7 && arguments[0] == "--write-logic-track-file" {
         // Developer cross-check: PRESET.aupreset NOTES.mid OUT.caf SAMPLE_RATE TRACK_NAME PLUGIN_NAME.

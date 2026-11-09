@@ -1,4 +1,4 @@
-# Logic Transfer 0.1.16: one drag = new Logic track with the instrument + MIDI
+# Logic Transfer 0.1.16: one drag = new Logic track with the instrument (AU or Quick Sampler) + MIDI
 
 **Scope:** companion app only (`PrismRoll Logic Transfer.app` 0.1.16). The PrismRoll AU / MIDI FX
 components are unchanged, so existing Logic projects that use PrismRoll load exactly as before.
@@ -75,14 +75,39 @@ reproduces it byte for byte.
 - The dropped file is byte-identical to `--write-logic-track-file` output for the same transfer.
 - The region lands where it is dropped (Logic's normal loop behaviour), not forced to bar 1.
 
+## Quick Sampler (sample) channels
+
+Sample transfers (schema 1 and 2) get the same top tile, **"New Logic track: Quick Sampler + MIDI"**.
+Code: `MacHelper/Sources/QuickSamplerTrackLoop.swift`. Template: `MacHelper/Resources/quick-sampler-template.cst`
+(a Logic 11.0.1-saved Quick Sampler strip, scrubbed to a placeholder sample with no path and no bookmark).
+
+- The transfer's WAV is copied byte for byte to
+  `~/Library/Application Support/PrismRoll/LogicTracks/<token>/Samples/<channel>.wav`; Quick Sampler
+  references that copy. No normalising, rendering or resampling.
+- The Quick Sampler blob is the `.pst` format (an EXS-style chunk stream). The writer rewrites the
+  sample chunk (frames, rate, bits, channels, file size, folder, file name), all five zones (root key,
+  fine 0, sample end, loop points clamped, names), params 308 (root key), 309 (fine, 0) and
+  **300 (mode: 0 = Classic, used for PrismRoll "gated"; 1 = One Shot)**, the view-state end sample,
+  and adds a fresh macOS bookmark chunk (`CFileRef_Bookmark`, `CFileRef_URL`, `CSFPS_FileIndex`).
+- Param 300 comes from the only difference between Logic-saved Classic and One Shot donors.
+- Without a bookmark the Swift output is byte-identical to the Python reference (`qs_make_pst.py` +
+  `qs_make_patch.py` + `loopplus_make.py`); `--write-sample-track-file` reproduces it.
+
+Live result (Logic 11.0.1, 2026-11-09, Untitled test project, dragged from the companion window):
+a 2 s stereo 44.1 kHz tone with root key 69 created a Quick Sampler track "A4 Tone" with the sample
+loaded, Root Key A3 (= MIDI 69), Classic mode, no loop, and the MIDI region; the same bundle in
+`oneShot` created "A4 OneShot" in ONE SHOT mode.
+
+Known limits: channel gain/pan and Cut Itself are not mapped; the strip's setting name shows
+"#default"; Logic references the sample in Application Support until the project's own
+consolidate/copy-files settings copy it into the project.
+
 ## Not yet proven
 
 - Logic versions other than 11.0.1. The format comes from Logic's own loop format, so it should be
   stable, but re-check after Logic updates.
 - AU instruments with sidechain/multi-output setups, and MIDI with several tracks or tempo changes
   (the first tempo event sets the loop tempo).
-- Quick Sampler (sample) channels through the companion: the writers exist and were tested in Logic,
-  but this release wires only the AU transfer path.
 
 ## Boundary with AGENTS.md
 
