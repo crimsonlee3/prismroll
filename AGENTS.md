@@ -2,6 +2,8 @@
 
 ## Start here
 
+**Before anything else, read `docs/TEAM-BOARD.md`** (versions installed, branch and head, who has claimed which files, where work stopped). Several Claude sessions (desktop, phone, cloud) work on PrismRoll: claim an area there before editing, and update it (and its claude.ai copy) after each milestone.
+
 This is a native C++20/JUCE 8.0.12 audio plug-in project, NOT a web app. The user has authorized continuing implementation. Read `docs/Codex-Task-Brief.md`, `docs/Codex-Transfer-Implementation-Plan.md`, `docs/Codex-Current-State.md`, and `docs/Core-Requirements.md` before editing. Read the actual source and tests referenced there. Historical build notes are evidence, not the current task specification.
 
 Read `docs/Codex-Count-In-Sync-Bug.md` for intermittent DAW-metronome phase mismatch on start/restart; eventual alignment on retry is not a fix.
