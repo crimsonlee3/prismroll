@@ -2387,7 +2387,11 @@ public:
                                  + (owner.exportRackChannels.size() == 1 ? " selected for MIDI drag" : "s selected for MIDI drag"));
                 repaint();
             }
-            else owner.setActiveChannel (index);
+            else
+            {
+                owner.setActiveChannel (index);
+                dragOutChannel = index;   // 0.1.15: drag the name out of PrismRoll = new Logic track (sound + MIDI)
+            }
             return;
         }
 
@@ -2428,6 +2432,13 @@ public:
 
     void mouseDrag (const juce::MouseEvent& event) override
     {
+        if (dragOutChannel >= 0 && ! owner.getLocalBounds().contains (event.getEventRelativeTo (&owner).getPosition()))
+        {
+            const int channel = dragOutChannel;
+            dragOutChannel = -1;
+            owner.startExternalTrackDrag (channel);   // left the PrismRoll window: hand the channel to Logic
+            return;
+        }
         if (knobChannel < 0) return;
         const auto delta = (float) (knobStartY - event.getPosition().y) / 80.0f;
         const auto value = knobGain ? juce::jlimit (0.0f, 1.0f, knobStartValue + delta)
@@ -2450,6 +2461,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override
     {
         knobChannel = -1;
+        dragOutChannel = -1;
         knobTransactionStarted = false;
     }
 
@@ -2463,7 +2475,7 @@ public:
 private:
     PrismEditor& owner;
     int offset = 0;
-    int knobChannel = -1, knobStartY = 0;
+    int knobChannel = -1, knobStartY = 0, dragOutChannel = -1;
     bool knobGain = true, knobTransactionStarted = false;
     bool fileDropActive = false, dropCreatesRows = false;
     int dropRow = -1;
@@ -3132,6 +3144,23 @@ void PrismEditor::startExternalSampleDrag ()
     if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (juce::StringArray {file.getFullPathName()}, false, this, PrismEditor::externalMidiDragFinished))
         setStatus ("Native sample drag could not start");
     else setStatus ("Dragging sample audio into Logic. Create Quick Sampler, then drag MIDI onto that track.");
+}
+
+void PrismEditor::startExternalTrackDrag (int channel)
+{
+    if (! juce::isPositiveAndBelow (channel, (int) document.channels.size())) return;
+    if (document.channels[(size_t) channel].destination != Destination::hosted)
+    {
+        // Sample channels: Quick Sampler one-drag is next; until then the existing sample drag (then MIDI).
+        setActiveChannel (channel);
+        startExternalSampleDrag();
+        return;
+    }
+    const auto file = processor.createLogicTrackLoopDragFile (channel);
+    if (! file.existsAsFile()) { setStatus (processor.getStatus()); return; }
+    if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (juce::StringArray { file.getFullPathName() }, false, this, PrismEditor::externalMidiDragFinished))
+        setStatus ("Native Logic track drag could not start");
+    else setStatus (processor.getStatus());
 }
 
 void PrismEditor::startExternalPatchDrag ()

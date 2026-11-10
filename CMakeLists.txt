@@ -72,7 +72,7 @@ if(PRISM_BUILD_PLUGINS)
     IS_MIDI_EFFECT FALSE EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${RACK_FORMATS})
-  set(PRISM_SOURCES Source/ChannelDuplication.cpp Source/SampleRootControl.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ScoreFiles.cpp Source/transfer/ChannelTransfer.cpp Source/transfer/QuickSamplerTransfer.cpp Source/transfer/QuickSamplerTransferV2.cpp Source/QuickSamplerHandoff.cpp Source/AUInstrumentHandoff.cpp Source/transfer/AUInstrumentTransfer.cpp Source/transfer/LogicPatchWriter.cpp)
+  set(PRISM_SOURCES Source/ChannelDuplication.cpp Source/SampleRootControl.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ScoreFiles.cpp Source/transfer/ChannelTransfer.cpp Source/transfer/QuickSamplerTransfer.cpp Source/transfer/QuickSamplerTransferV2.cpp Source/QuickSamplerHandoff.cpp Source/AUInstrumentHandoff.cpp Source/transfer/AUInstrumentTransfer.cpp Source/transfer/LogicPatchWriter.cpp Source/transfer/LogicTrackLoop.cpp)
   if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)

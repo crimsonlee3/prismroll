@@ -125,6 +125,7 @@ public:
     bool sendSampleToLogicHelper(int channel = -1);
     juce::File prepareAUInstrumentTransfer(int channel = -1);
     juce::File createLogicPatchDragFile(int channel = -1);
+    juce::File createLogicTrackLoopDragFile(int channel = -1);   // 0.1.15: one drag = new Logic track with AU + MIDI
     bool sendInstrumentToLogicHelper(int channel = -1);
     bool importMidi(const juce::File&, int channel = -1);
     bool saveScore(const juce::File&, int channel = -1);

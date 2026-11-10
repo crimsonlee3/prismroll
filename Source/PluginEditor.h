@@ -195,6 +195,7 @@ private:
     void startExternalMidiDrag (const std::vector<int>& channels);
     void startExternalSampleDrag ();
     void startExternalPatchDrag ();
+    void startExternalTrackDrag (int channel);   // 0.1.15: rack row dragged out -> new Logic track (AU + MIDI)
     void showSnapMenu();
     void showToolsMenu();
     void showExportMenu();
