@@ -3149,14 +3149,14 @@ void PrismEditor::startExternalSampleDrag ()
 void PrismEditor::startExternalTrackDrag (int channel)
 {
     if (! juce::isPositiveAndBelow (channel, (int) document.channels.size())) return;
-    if (document.channels[(size_t) channel].destination != Destination::hosted)
+    const bool sampleChannel = document.channels[(size_t) channel].destination == Destination::sample;
+    if (! sampleChannel && document.channels[(size_t) channel].destination != Destination::hosted)
     {
-        // Sample channels: Quick Sampler one-drag is next; until then the existing sample drag (then MIDI).
-        setActiveChannel (channel);
-        startExternalSampleDrag();
+        setStatus ("This channel has no instrument or sample to send to Logic");
         return;
     }
-    const auto file = processor.createLogicTrackLoopDragFile (channel);
+    const auto file = sampleChannel ? processor.createQuickSamplerTrackLoopDragFile (channel)
+                                    : processor.createLogicTrackLoopDragFile (channel);
     if (! file.existsAsFile()) { setStatus (processor.getStatus()); return; }
     if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (juce::StringArray { file.getFullPathName() }, false, this, PrismEditor::externalMidiDragFinished))
         setStatus ("Native Logic track drag could not start");

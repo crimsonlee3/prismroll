@@ -1,6 +1,7 @@
 #include "transfer/LogicPatchWriter.h"
 #include "transfer/LogicPatchTemplate.h"
 #include "transfer/LogicTrackLoop.h"
+#include "transfer/QuickSamplerTrackLoop.h"
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -109,12 +110,37 @@ static void testTrackLoop() {
     check (! buildLogicTrackLoop (cst, emptyOneBarMidiFile (120.0), 44100, 120.0, error).isEmpty(), "Instrument-only loop failed");
 }
 
+// 0.1.15 Quick Sampler one-drag: mirrors the companion's QuickSamplerTrackLoop self-test.
+static void testQuickSamplerStrip() {
+    std::vector<unsigned char> w { 'R','I','F','F', 0,0,0,0, 'W','A','V','E','f','m','t',' ', 16,0,0,0, 1,0, 2,0,
+                                   0x44,0xAC,0,0, 0x10,0xB1,2,0, 4,0, 16,0, 'd','a','t','a', 0x20,0x62,0x05,0 };
+    w.resize (w.size() + 352800, 0);
+    WavInfo wav; juce::String error;
+    check (readWavInfo (juce::MemoryBlock (w.data(), w.size()), wav, error), "WAV header not read");
+    check (wav.frames == 88200 && wav.sampleRate == 44100 && wav.bits == 16 && wav.channels == 2, "WAV fields");
+    const juce::File sample ("/Users/test/Library/Application Support/PrismRoll/LogicTracks/t/Samples/Kick A.wav");
+    const unsigned char bm[] { 9, 9 };
+    const auto strip = buildQuickSamplerChannelStrip (sample, wav, 36, true, juce::MemoryBlock (bm, 2), error);
+    check (! strip.isEmpty() && error.isEmpty(), "Quick Sampler strip failed");
+    const juce::MemoryBlock gated = buildQuickSamplerChannelStrip (sample, wav, 36, false, {}, error);
+    check (! gated.isEmpty() && gated.getSize() != strip.getSize(), "Bookmark chunk did not change the strip");
+    auto contains = [] (const juce::MemoryBlock& b, const char* s) {
+        const auto n = std::strlen (s);
+        for (size_t i = 0; i + n <= b.getSize(); ++i) if (std::memcmp (static_cast<const char*> (b.getData()) + i, s, n) == 0) return true;
+        return false;
+    };
+    check (contains (strip, "Kick A.wav") && contains (strip, "History zone (Kick A.wav)"), "Sample / zone names not written");
+    check (contains (strip, "/Users/test/Library/Application Support/PrismRoll/LogicTracks/t/Samples"), "Sample folder not written");
+    check (! buildLogicTrackLoop (strip, emptyOneBarMidiFile (120.0), 48000, 120.0, error).isEmpty(), "Quick Sampler loop failed");
+}
+
 int main (int argc, char** argv) {
     try {
         testGoldenRoundTrip();
         testLengthsAndIdentity();
         testRejections();
         testTrackLoop();
+        testQuickSamplerStrip();
 #if JUCE_MAC
         const juce::File out (argc > 1 ? juce::String (argv[1]) : juce::File::getCurrentWorkingDirectory().getChildFile ("logic-patch-output").getFullPathName());
         testBundleOnDisk (out);

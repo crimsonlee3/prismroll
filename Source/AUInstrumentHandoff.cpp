@@ -2,6 +2,7 @@
 #include "transfer/AUInstrumentTransfer.h"
 #include "transfer/LogicPatchWriter.h"
 #include "transfer/LogicTrackLoop.h"
+#include "transfer/QuickSamplerTrackLoop.h"
 #if JUCE_MAC
 #include "transfer/NativeAUPreset.h"
 #endif
@@ -126,6 +127,70 @@ juce::File PrismProcessor::createLogicTrackLoopDragFile(int channel) {
     const auto file = dir.getChildFile((safe.isNotEmpty() ? safe : juce::String("PrismRoll track")) + ".caf");
     if (!file.replaceWithData(loop.getData(), loop.getSize())) { setStatus("Cannot write the Logic track file."); return {}; }
     setStatus("Drop it in Logic's empty area BELOW the last track: new " + description.name + " track with this sound + MIDI.");
+    return file;
+#else
+    juce::ignoreUnused(channel); setStatus("Logic track drag requires macOS."); return {};
+#endif
+}
+// 0.1.15 one drag for SAMPLE channels: a new Logic Quick Sampler track with this sample (durable copy, PCM
+// untouched when it is already a WAV), root key, Classic (gated) / One Shot mode and the channel's MIDI.
+juce::File PrismProcessor::createQuickSamplerTrackLoopDragFile(int channel) {
+#if JUCE_MAC
+    if (isRecording()) { setStatus("Stop recording before dragging the channel to Logic."); return {}; }
+    if (channel < 0) channel = getActiveChannel();
+    const auto d = getDocument();
+    if (!juce::isPositiveAndBelow(channel, static_cast<int>(d.channels.size()))) return {};
+    const auto& c = d.channels[static_cast<std::size_t>(channel)];
+    if (c.destination != Destination::sample || !c.sample) { setStatus("Select a sample channel."); return {}; }
+    const auto channelName = juce::String::fromUTF8(c.name.c_str());
+    const auto trackName = channelName.isNotEmpty() ? channelName : juce::String("PrismRoll sample");
+    const auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                         .getChildFile("PrismRoll/LogicTracks").getChildFile(juce::Uuid().toDashedString());
+    const auto samples = dir.getChildFile("Samples");
+    if (!samples.createDirectory()) { setStatus("Cannot prepare the Logic track folder."); return {}; }
+    const auto safe = juce::File::createLegalFileName(trackName).substring(0, 80);
+    const auto durable = samples.getChildFile((safe.isNotEmpty() ? safe : juce::String("PrismRoll sample")) + ".wav");
+    juce::String error; transfer::WavInfo wav; juce::MemoryBlock bytes;
+    const juce::File source(juce::String::fromUTF8(c.sample->sourcePath.c_str()));
+    if (source.existsAsFile() && source.hasFileExtension("wav") && source.loadFileAsData(bytes) && transfer::readWavInfo(bytes, wav, error)) {
+        if (!durable.replaceWithData(bytes.getData(), bytes.getSize())) { setStatus("Cannot copy the sample."); return {}; }   // byte for byte
+    } else {
+        // Not a WAV (or the file moved): write PrismRoll's loaded PCM as a 24-bit WAV at the sample's own rate.
+        const auto frames = std::max(c.sample->left.size(), c.sample->right.size());
+        if (!frames) { setStatus("This channel has no sample audio."); return {}; }
+        {
+            std::unique_ptr<juce::FileOutputStream> stream(durable.createOutputStream());
+            if (!stream) { setStatus("Cannot write the sample copy."); return {}; }
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(stream.release(), c.sample->sampleRate, 2, 24, {}, 0));
+            if (!writer) { setStatus("Cannot write the sample copy."); return {}; }
+            juce::AudioBuffer<float> buffer(2, 4096);
+            for (std::size_t base = 0; base < frames; base += 4096) {
+                const int count = static_cast<int>(std::min<std::size_t>(4096, frames - base));
+                for (int ch = 0; ch < 2; ++ch) {
+                    const auto& data = (ch == 0 || c.sample->right.empty()) ? (c.sample->left.empty() ? c.sample->right : c.sample->left) : c.sample->right;
+                    for (int i = 0; i < count; ++i) buffer.setSample(ch, i, base + static_cast<std::size_t>(i) < data.size() ? data[base + static_cast<std::size_t>(i)] : 0.0f);
+                }
+                writer->writeFromAudioSampleBuffer(buffer, 0, count);
+            }
+        }
+        if (!durable.loadFileAsData(bytes) || !transfer::readWavInfo(bytes, wav, error)) { setStatus("Sample copy is not readable: " + error); return {}; }
+    }
+    auto strip = transfer::buildQuickSamplerChannelStrip(durable, wav, juce::jlimit(0, 127, c.sample->rootKey),
+                                                         c.sampleMode == SampleMode::oneShot,
+                                                         transfer::makeQuickSamplerBookmarkPlist(durable), error);
+    if (strip.isEmpty()) { setStatus("Could not build the Quick Sampler strip: " + error); return {}; }
+    strip = transfer::setChannelStripTrackName(strip, trackName);
+    const double bpm = getActualTempo() > 0.0 ? getActualTempo() : 120.0;
+    juce::MemoryBlock midi;
+    const auto midiFile = createMidiDragFile(channel, false);
+    if (!midiFile.existsAsFile() || !midiFile.loadFileAsData(midi)) midi = transfer::emptyOneBarMidiFile(bpm);
+    const int rate = getSampleRate() > 0.0 ? static_cast<int>(std::lround(getSampleRate())) : 48000;
+    const auto loop = transfer::buildLogicTrackLoop(strip, midi, rate, bpm, error);
+    if (loop.isEmpty()) { setStatus("Could not build the Logic track file: " + error); return {}; }
+    const auto file = dir.getChildFile((safe.isNotEmpty() ? safe : juce::String("PrismRoll sample")) + ".caf");
+    if (!file.replaceWithData(loop.getData(), loop.getSize())) { setStatus("Cannot write the Logic track file."); return {}; }
+    setStatus("Drop it in Logic's empty area BELOW the last track: new Quick Sampler track with this sample + MIDI.");
     return file;
 #else
     juce::ignoreUnused(channel); setStatus("Logic track drag requires macOS."); return {};
