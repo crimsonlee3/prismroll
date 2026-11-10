@@ -491,12 +491,42 @@ void testCountInFollowsLogicBars()
                            "Logic-locked count-in did not store the note at Logic's bar 2 (pattern beat 4)");
 }
 
+// 0.1.15: Logic stopped -> PrismRoll clicks the count-in itself, then starts Logic (MMC Play). Recording begins
+// the moment Logic plays, on Logic's bar 1, with no second count-in.
+void testPrismRollCountsInThenStartsLogic()
+{
+    RackFixture fixture;
+    assertSixteenBeatPattern(fixture.processor);
+    fixture.processor.setRecordCountInBars(1);
+    fixture.processor.setCountInFollowsHost(true);
+    fixture.processor.setRecordCountInClickEnabled(true);
+    fixture.processor.startHostWithCountIn(true);
+    check(fixture.processor.isRecording(), "REC with Logic stopped did not arm recording");
+
+    for (int beat = 0; beat < 4; ++beat) {
+        const auto audio = fixture.render(0.0, 0, false, 24000);   // Logic still stopped: one beat at 120 BPM
+        requireAudiblePulseAtBlockStart(audio, "Missing PrismRoll pre-roll click while Logic is stopped");
+        check(fixture.processor.isHostPreRollActive() == (beat < 3), "Pre-roll did not end after exactly one bar");
+    }
+
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+    fixture.render(0.0, 0, true, 12000, noteOn);                     // Logic starts (MMC) on its bar 1
+    juce::MidiBuffer noteOff;
+    noteOff.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    fixture.render(0.5, samplesAt(0.5, 120.0), true, 512, noteOff);
+    prism::ProcessorTestAccess::drain(fixture.processor);
+    requireOneCapturedNote(fixture.processor, 60, 0.0, 0.5,
+                           "After PrismRoll's own count-in, recording must start with Logic at bar 1");
+}
+
 int main()
 {
     try {
         juce::ScopedJuceInitialiser_GUI initialiseJuce;
         testStoppedThenLogicPlayClicksAndRecords();
         testCountInFollowsLogicBars();
+        testPrismRollCountsInThenStartsLogic();
         testExistingPatternIsGatedWithoutClick();
         testNonzeroHostStartAndPrecountHeldKey();
         testVariableBlockExactGateAt120Bpm();

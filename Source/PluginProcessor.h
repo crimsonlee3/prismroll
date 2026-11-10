@@ -84,6 +84,14 @@ public:
     void setCountInFollowsHost(bool follow) noexcept { countInFollowsHost.store(follow); }
     bool getCountInFollowsHost() const noexcept { return countInFollowsHost.load(); }
     bool getRecordCountInClickEnabled() const noexcept { return recordCountInClickEnabled.load(); }
+    // 0.1.15: PrismRoll starts Logic. With Logic stopped, PLAY/REC click the count-in inside PrismRoll and then send
+    // MMC Play to Logic through the virtual MIDI source "PrismRoll Transport" (Logic: File > Project Settings >
+    // Synchronization > MIDI > "Listen to MMC Input"). Recording then starts with Logic, without a second count-in.
+    void startHostWithCountIn(bool record);
+    void stopHost();
+    bool isHostPreRollActive() const noexcept { return hostPreRollActiveFlag.load(); }
+    double getHostPreRollRemainingBeats() const noexcept { return hostPreRollRemainingOut.load(); }
+    bool hasTransportOutput() const noexcept;
     double getBeatsPerBar() const noexcept { return beatsPerBar.load(); }
     void setFollowHost(bool follow) noexcept { followHost.store(follow); }
     bool isFollowingHost() const noexcept { return followHost.load(); }
@@ -169,6 +177,12 @@ private:
     std::atomic<bool> inputMonitoring{true};
     std::atomic<bool> recordCountInClickEnabled{true};
     std::atomic<bool> countInFollowsHost{true};
+    struct TransportSender;
+    std::unique_ptr<TransportSender> transportSender;   // created in the constructor (macOS), read on the audio thread
+    std::atomic<int> hostPreRollRequestBars{-1};
+    std::atomic<bool> hostPreRollActiveFlag{false}, hostPreRollCancel{false}, skipNextCountIn{false};
+    std::atomic<double> hostPreRollRemainingOut{0.0};
+    double hostPreRollRemaining = 0.0, hostPreRollTotal = 0.0; bool hostPreRollActive = false;
     std::atomic<double> beatsPerBar{4.0};
     std::atomic<double> recordCountInRemaining{0.0};
     bool recordingWasArmed = false;

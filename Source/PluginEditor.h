@@ -71,6 +71,7 @@ public:
     ApplicationCommandTarget* getNextCommandTarget() override { return nullptr; }
 
 private:
+    bool wasCountingIn = false;
     friend struct EditorTestAccess;
     class PianoRoll;
     class ChannelRack;

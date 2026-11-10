@@ -105,7 +105,51 @@ juce::AudioProcessor::BusesProperties PrismProcessor::makeBuses() {
 #endif
     return buses;
 }
+// MMC sender on its own thread: the audio thread only flags a command, this thread sends it right away.
+struct PrismProcessor::TransportSender final : juce::Thread {
+    TransportSender() : juce::Thread("PrismRoll Transport") {
+#if JUCE_MAC
+        output = juce::MidiOutput::createNewDevice("PrismRoll Transport");
+#endif
+        startThread(juce::Thread::Priority::highest);
+    }
+    ~TransportSender() override { signalThreadShouldExit(); wake.signal(); stopThread(2000); }
+    void send(int mmcCommand) noexcept { pending.store(mmcCommand); wake.signal(); }   // 0x01 stop, 0x02 play
+    void run() override {
+        while (!threadShouldExit()) {
+            wake.wait(-1);
+            const int command = pending.exchange(0);
+            if (command != 0 && output) {
+                const juce::uint8 body[] = { 0x7F, 0x7F, 0x06, static_cast<juce::uint8>(command) };  // F0 7F 7F 06 cc F7
+                output->sendMessageNow(juce::MidiMessage::createSysExMessage(body, static_cast<int>(sizeof(body))));
+            }
+        }
+    }
+    std::unique_ptr<juce::MidiOutput> output;
+    juce::WaitableEvent wake;
+    std::atomic<int> pending{0};
+};
+
+bool PrismProcessor::hasTransportOutput() const noexcept { return transportSender && transportSender->output != nullptr; }
+
+void PrismProcessor::startHostWithCountIn(bool record) {
+    if (record) setRecording(true);
+    const int bars = recordCountInBars.load();
+    hostPreRollCancel.store(false);
+    skipNextCountIn.store(record && bars > 0);   // PrismRoll already counted in: capture starts with Logic
+    if (bars <= 0) { if (transportSender) transportSender->send(0x02); return; }
+    hostPreRollRequestBars.store(bars);
+}
+
+void PrismProcessor::stopHost() {
+    hostPreRollCancel.store(true); skipNextCountIn.store(false);
+    if (transportSender) transportSender->send(0x01);
+}
+
 PrismProcessor::PrismProcessor() : AudioProcessor(makeBuses()), document(makeInitialDocument()) {
+#if JUCE_MAC && ! PRISM_MIDI_FX
+    transportSender = std::make_unique<TransportSender>();
+#endif
     document.sessionId = juce::Uuid().toString().toStdString();
     juce::addDefaultFormatsToManager(formatManager); audioFormats.registerBasicFormats();
     juce::PropertiesFile::Options options; options.applicationName = "PrismRoll"; options.filenameSuffix = ".settings";
@@ -119,6 +163,7 @@ PrismProcessor::PrismProcessor() : AudioProcessor(makeBuses()), document(makeIni
     publishLocked(); startTimerHz(20);
 }
 PrismProcessor::~PrismProcessor() {
+    transportSender.reset();
     stopTimer(); lifetime.reset(); instrumentWindows.clear();
     RenderPlan* plan = nullptr;
     while (incoming.pop(plan)) delete plan;
@@ -422,6 +467,31 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     beatsPerBar.store(meter);
     const bool playing = useHost ? (validHost ? position->getIsPlaying() : previousHostPlaying) : localPlaying.load();
     const int frames = audio.getNumSamples();
+    // 0.1.15 pre-roll: Logic is stopped, PrismRoll clicks the count-in, then tells Logic to play (MMC).
+    if (const int request = hostPreRollRequestBars.exchange(-1); request >= 0) {
+        hostPreRollTotal = request * meter; hostPreRollRemaining = hostPreRollTotal; hostPreRollActive = hostPreRollTotal > 0.0;
+    }
+    if (hostPreRollCancel.exchange(false)) hostPreRollActive = false;
+    if (hostPreRollActive && playing) hostPreRollActive = false;   // Logic was started another way
+    std::array<int, 16> preClickOffsets{}; std::array<bool, 16> preClickAccents{}; int preClickCount = 0;
+    if (hostPreRollActive) {
+        const double framesPerBeat = 60.0 * currentSampleRate / std::max(1.0, bpm);
+        const double elapsed = hostPreRollTotal - hostPreRollRemaining;
+        for (double mark = std::max(0.0, std::ceil(elapsed - 1.0e-8)); mark < hostPreRollTotal - 1.0e-8 && preClickCount < 16; mark += 1.0) {
+            const auto offset = static_cast<int>(std::llround((mark - elapsed) * framesPerBeat));
+            if (offset >= frames) break;
+            if (offset < 0) continue;
+            preClickOffsets[static_cast<std::size_t>(preClickCount)] = offset;
+            preClickAccents[static_cast<std::size_t>(preClickCount++)] = std::fmod(mark, std::max(1.0, meter)) < 1.0e-6;
+        }
+        hostPreRollRemaining -= static_cast<double>(frames) / framesPerBeat;
+        if (hostPreRollRemaining <= 1.0e-9) {
+            hostPreRollActive = false;
+            if (transportSender) transportSender->send(0x02);   // MMC Play on the downbeat after the count
+        }
+    }
+    hostPreRollActiveFlag.store(hostPreRollActive);
+    hostPreRollRemainingOut.store(hostPreRollActive ? std::max(0.0, hostPreRollRemaining) : 0.0);
     bool countTimelineSeek = false;
     if (patternClockOffsetActive && validHost && useHost && playing && hostClockPrimed && previousHostPlaying) {
         const double gap = beat - expectedHostBeat;
@@ -506,7 +576,8 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     }
     if (!playing) {
         earlyRecordKeys.fill({});
-        patternClockOffsetActive = false; patternClockBeat = 0.0; countClickPosition = countClickLength;
+        patternClockOffsetActive = false; patternClockBeat = 0.0;
+        if (!hostPreRollActive && preClickCount == 0) countClickPosition = countClickLength;   // keep pre-roll click tails
         recordingWasArmed = false; recordingElapsedBeats = 0.0;
     }
     if (!armed) {
@@ -516,7 +587,7 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
     }
     else if (playing && !recordingWasArmed) {
         recordingWasArmed = true;
-        recordingCountInTarget = recordCountInBars.load() * 4.0;
+        recordingCountInTarget = skipNextCountIn.exchange(false) ? 0.0 : recordCountInBars.load() * 4.0;
         const auto phaseStart = timing::alignCountInStart(beat, useHost && validHost, 60.0 * currentSampleRate / bpm);
         recordingElapsedBeats = recordingCountInTarget > 0.0 ? phaseStart.elapsedBeats : 0.0;
         recordingFirstHostBeat = phaseStart.firstHostBeat;
@@ -778,7 +849,19 @@ void PrismProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuf
                     outputs[0][frame] += value; outputs[1][frame] += value;
                 }
             }
-        } else countClickPosition = countClickLength;
+        } else if (!playing && (preClickCount > 0 || countClickPosition < countClickLength) && recordCountInClickEnabled.load() && outputs[0] && outputs[1]) {
+            int nextClick = 0;
+            while (nextClick < preClickCount && preClickOffsets[static_cast<std::size_t>(nextClick)] < base) ++nextClick;
+            for (int frame = 0; frame < count; ++frame) {
+                if (nextClick < preClickCount && base + frame == preClickOffsets[static_cast<std::size_t>(nextClick)]) {
+                    countClickPosition = 0; countClickAccent = preClickAccents[static_cast<std::size_t>(nextClick++)];
+                }
+                if (countClickPosition < countClickLength) {
+                    const auto value = (countClickAccent ? countClickStrong : countClickWeak)[static_cast<std::size_t>(countClickPosition++)];
+                    outputs[0][frame] += value; outputs[1][frame] += value;
+                }
+            }
+        } else if (!hostPreRollActive) countClickPosition = countClickLength;
         for (int out = 0; out + 1 < outputPairs * 2; out += 2) {
             if (!outputs[static_cast<std::size_t>(out)] || !outputs[static_cast<std::size_t>(out + 1)]) continue;
             auto& delay = current->sampleDelays[static_cast<std::size_t>(out / 2)];

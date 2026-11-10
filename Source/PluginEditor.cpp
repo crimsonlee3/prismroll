@@ -2916,7 +2916,12 @@ void PrismEditor::paint (juce::Graphics& g)
         ? externalUtf8 (document.channels[(size_t) activeChannel()].name) : juce::String ("Channel");
     drawTopButton ({ 160, 6, 150, 20 }, "CH " + juce::String (activeChannel() + 1) + "  " + channelName);
     drawTopButton ({ 316, 6, 92, 20 }, "SNAP " + snapLabel (snapBeats));
-    drawTopButton ({ 414, 6, 32, 20 }, processor.isPlaying() ? "STOP" : "PLAY", processor.isPlaying());
+    {
+        const bool counting = processor.isHostPreRollActive();
+        const auto label = counting ? juce::String ((int) std::ceil (processor.getHostPreRollRemainingBeats() - 1.0e-6))
+                                    : juce::String (processor.isPlaying() ? "STOP" : "PLAY");
+        drawTopButton ({ 414, 6, 32, 20 }, label, processor.isPlaying() || counting);   // shows the beats left while counting in
+    }
     drawTopButton ({ 452, 6, 41, 20 }, "REC", processor.isRecording(), juce::Colour (0xffd75a50));
     const auto countIn = processor.getRecordCountInBars();
     const auto countRemaining = processor.getRecordCountInRemainingBeats();
@@ -3030,9 +3035,37 @@ void PrismEditor::mouseDown (const juce::MouseEvent& event)
     if (x >= 105 && x < 153) { rackShown = ! rackShown; resized(); repaint(); return; }
     if (x >= 160 && x < 310) { showChannelMenu(); return; }
     if (x >= 316 && x < 408) { showSnapMenu(); return; }
-    if (x >= 414 && x < 446) { processor.setLocalPlaying (! processor.isPlaying()); setStatus ("Local play toggled (host transport unchanged)"); return; }
+    if (x >= 414 && x < 446)
+    {
+        // 0.1.15: following Logic -> PLAY counts in inside PrismRoll, then starts Logic (MMC); STOP stops Logic.
+        if (processor.isFollowingHost() && processor.hasTransportOutput())
+        {
+            if (processor.isPlaying() || processor.isHostPreRollActive()) { processor.stopHost(); setStatus ("Stop sent to Logic"); }
+            else
+            {
+                processor.startHostWithCountIn (false);
+                setStatus (processor.getRecordCountInBars() > 0
+                                ? "Counting in " + juce::String (processor.getRecordCountInBars()) + " bar(s), then Logic plays"
+                                : "Play sent to Logic");
+            }
+            repaint();
+            return;
+        }
+        processor.setLocalPlaying (! processor.isPlaying()); setStatus ("Local play toggled (host transport unchanged)"); return;
+    }
     if (x >= 452 && x < 493)
     {
+        if (processor.isFollowingHost() && processor.hasTransportOutput() && ! processor.isPlaying()
+            && ! processor.isHostPreRollActive() && ! processor.isRecording())
+        {
+            // Logic stopped: arm, count in inside PrismRoll, then start Logic; capture begins with Logic.
+            processor.startHostWithCountIn (true);
+            setStatus (processor.getRecordCountInBars() > 0
+                           ? "Recording: counting in " + juce::String (processor.getRecordCountInBars()) + " bar(s), then Logic plays"
+                           : "Recording: Logic started");
+            repaint();
+            return;
+        }
         const auto armed = ! processor.isRecording();
         processor.setRecording (armed);
         if (armed && ! processor.isFollowingHost())
@@ -3205,6 +3238,11 @@ void PrismEditor::focusLost (FocusChangeType)
 
 void PrismEditor::timerCallback()
 {
+    if (const bool counting = processor.isHostPreRollActive(); counting || wasCountingIn)
+    {
+        wasCountingIn = counting;
+        repaint (0, 0, getWidth(), toolbarHeight);   // PLAY button shows the beats left in the count-in
+    }
     const auto currentBeatsPerBar = beatsPerBar();
     if (std::abs (currentBeatsPerBar - lastBeatsPerBar) > 0.0001)
     {
