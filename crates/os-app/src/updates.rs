@@ -10,6 +10,8 @@ pub(crate) mod retention;
 pub(crate) const SETTINGS_VISIBILITY: &str = "visible_update-preferences";
 
 pub const VERSION: u64 = 2026111801;
+/// Our DAW (fork): never check or install Michael Lane's signed updates over this build.
+pub const UPDATES_DISABLED: bool = true;
 #[cfg(windows)]
 pub const FEED: &str = "https://michaellanemusic.de/lemon-studio/updates/stable.json";
 #[cfg(windows)]
@@ -193,6 +195,11 @@ pub fn request() {
 
 fn start_check(manual: bool) {
     let mut s = status().lock().unwrap();
+    if UPDATES_DISABLED {
+        let _ = manual;
+        s.message = "Updates are off in this build (our DAW). New builds arrive in Downloads.".into();
+        return;
+    }
     if s.busy || s.ready.is_some() { return; }
     s.busy = true;
     s.last = Some(Instant::now());

@@ -1,0 +1,46 @@
+# Builds our DAW (fork of ML Studio, michael-lane branch) as a Mac app for Apple silicon and publishes the zip to the
+# builds/our-daw branch, the same way FL2Logic is delivered. Plugins (VST3/CLAP bundles of ML's own effects) are not
+# built here; the app links its native effects.
+name: Our DAW macOS app
+on:
+  push:
+    branches: [our-daw]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: our-daw-mac
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  OPENSTUDIO_NO_PLUGIN_BUILD: "1"
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and bundle the app (arm64)
+        run: cargo run -p bundle-app --locked
+      - name: Check the binary
+        run: |
+          set -e
+          APP=$(find target -maxdepth 3 -name "*.app" -path "*bundled*" | head -1)
+          echo "app: $APP"
+          lipo -archs "$APP/Contents/MacOS/lemonstudio"
+          codesign --force --deep -s - "$APP"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      - name: Publish to builds branch
+        run: |
+          set -e
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$APP" out/OurDAW-macOS-arm64.zip
+          shasum -a 256 out/OurDAW-macOS-arm64.zip
+          git config user.name "our-daw-ci"; git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan builds/our-daw
+          git rm -rf --cached . >/dev/null
+          git add -f out/OurDAW-macOS-arm64.zip
+          git commit -m "Our DAW build ${GITHUB_SHA}"
+          git push -f origin HEAD:refs/heads/builds/our-daw
