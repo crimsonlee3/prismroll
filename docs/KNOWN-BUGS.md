@@ -329,3 +329,11 @@ own) on track "Vox A", press A, choose the lane "Channel EQ > Band 1 Frequency" 
 third-party AU (FabFilter Pro-Q 3 Band 1 Frequency). Diff vs CAP-L0 gives the parameter field in the qSvE event.
 Then: map FL parameter number -> AU parameter id by NAME (load the AU, read its parameter list; cache per plugin
 version) and rescale 0..1.
+Captures made 2026-11-18 (by Claude on Traven's Mac, Logic 11, originals untouched): CAP-L9 = CAP-L4 + Channel EQ
+on Vox A (slot 1); CAP-L10 = CAP-L9 + Channel EQ "Master Gain" automation (+4.3 dB, Mix > Create Track Automation >
+2 points for visible parameter). Both in fixtures/. First read of the diff: the strip's automation qSvE gets
+16-byte events `51 00 00 80 | u32 position (0x95ff, 0x9600 = bar 1) | 4 bytes value b9 87 e0 4a | 20 00 00 00`
+(type 0x51 = plugin parameter vs 0x50 = volume/pan; byte 0x20 = parameter/slot id - to confirm), plus an 88-byte
+vEuA lane after the ivnE (as for volume). Still needed: a capture with two DIFFERENT values (value encoding) and one
+on a third-party AU (Pro-Q 3; its slot menu needs a click Claude can't make in the background - Traven to add it,
+1 minute).
