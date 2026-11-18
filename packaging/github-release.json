@@ -1,0 +1,62 @@
+{
+  "tag": "v2026.11.18.1",
+  "title": "ML Studio 2026.11.18.1",
+  "notes": "- Maintenance hotfix.\n\nhttps://michaellanemusic.de/ml-studio/",
+  "assets": [
+    {
+      "name": "ML-Studio-Windows-Setup-2026.11.18.1.exe",
+      "url": "https://michaellanemusic.de/lemon-studio/downloads/2026111801/ML-Studio-Windows-Setup-2026.11.18.1.exe",
+      "sha256": "e541da8c4a19c0033f973df9df4b02629e63e1d4d563f6d06319f239f6217bc7"
+    },
+    {
+      "name": "ML-Studio-Source-2026111801.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/updates/2026111801/ML%20Studio%20Source.zip",
+      "sha256": "f06d5150cb0e9522fb2f6ff86d349d56330a6ec75af77d36701b8187ddb07822"
+    },
+    {
+      "name": "ML-Studio-Linux-x86_64-2026111801.tar.gz",
+      "url": "https://michaellanemusic.de/lemon-studio/linux/2026111801/ML-Studio-Linux-x86_64-2026111801.tar.gz",
+      "sha256": "406e9455d056fc299f6dce58ab6618db601361ce8f9ae9d09a71416d82ddf42a"
+    },
+    {
+      "name": "ML-Studio-Mac-arm64-2026111801.dmg",
+      "url": "https://michaellanemusic.de/lemon-studio/mac/2026111801/ML-Studio-Mac-arm64-2026111801.dmg",
+      "sha256": "b015b02858641d4abfa33c7499e0a36c64b58f11dc37afc69fd3a37c13e337d6"
+    },
+    {
+      "name": "ML-Studio-Source-Mac-arm64-2026111801.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/mac/2026111801/ML-Studio-Source-Mac-arm64-2026111801.zip",
+      "sha256": "cc502d42208d0e841ec132561cf89d7a047a59a98d814a0c4200836df8c88593"
+    },
+    {
+      "name": "ML-Studio-Mac-x86_64-2026111801.dmg",
+      "url": "https://michaellanemusic.de/lemon-studio/mac/2026111801/ML-Studio-Mac-x86_64-2026111801.dmg",
+      "sha256": "87230d275c6f4b32472fe802e24a538b82c6bc8a797a661a80f9fe3fb5ad27d8"
+    },
+    {
+      "name": "ML-Studio-Source-Mac-x86_64-2026111801.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/mac/2026111801/ML-Studio-Source-Mac-x86_64-2026111801.zip",
+      "sha256": "7668bbbaf26c5f8310a0a71931bc4c0f4a276f8fdbb6870d845d3a233e189c94"
+    },
+    {
+      "name": "melli-linux-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-linux-v4.zip",
+      "sha256": "96ab349c56dc53fb06ad208dafa244d9cd22a811f71781e39815903ebe88137e"
+    },
+    {
+      "name": "melli-mac-arm64-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-mac-arm64-v4.zip",
+      "sha256": "37b236d930dfa6b6b2c97d3d7f1ccf547e67da0aa1a23fb49c1579065bc56ae1"
+    },
+    {
+      "name": "melli-mac-x86_64-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-mac-x86_64-v4.zip",
+      "sha256": "d1384657be36efa328c00477e098e423b7151f62bf0e66218a82d0b3f2607913"
+    },
+    {
+      "name": "melli-windows-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-windows-v4.zip",
+      "sha256": "71a11ba0f52dba034dfc218ccdb1da818747f729fb1bd934697ac2ec9d1c90d2"
+    }
+  ]
+}

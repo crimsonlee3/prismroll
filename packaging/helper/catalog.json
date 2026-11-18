@@ -1,0 +1,66 @@
+{
+  "windows": {
+    "version": 4,
+    "archive": {
+      "name": "melli-windows-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-windows-v4.zip",
+      "sha256": "71a11ba0f52dba034dfc218ccdb1da818747f729fb1bd934697ac2ec9d1c90d2",
+      "size": 175085067
+    },
+    "model": {
+      "name": "Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "sha256": "30a1353e67c9795e375dac8a19d25429ace0ec2b6ca55436406ee02d2603a218",
+      "size": 492216576
+    },
+    "unpacked_size": 460098103
+  },
+  "linux": {
+    "version": 4,
+    "archive": {
+      "name": "melli-linux-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-linux-v4.zip",
+      "sha256": "96ab349c56dc53fb06ad208dafa244d9cd22a811f71781e39815903ebe88137e",
+      "size": 244106743
+    },
+    "model": {
+      "name": "Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "sha256": "30a1353e67c9795e375dac8a19d25429ace0ec2b6ca55436406ee02d2603a218",
+      "size": 492216576
+    },
+    "unpacked_size": 669069449
+  },
+  "mac-arm64": {
+    "version": 4,
+    "archive": {
+      "name": "melli-mac-arm64-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-mac-arm64-v4.zip",
+      "sha256": "37b236d930dfa6b6b2c97d3d7f1ccf547e67da0aa1a23fb49c1579065bc56ae1",
+      "size": 193524311
+    },
+    "model": {
+      "name": "Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "sha256": "30a1353e67c9795e375dac8a19d25429ace0ec2b6ca55436406ee02d2603a218",
+      "size": 492216576
+    },
+    "unpacked_size": 547754765
+  },
+  "mac-x86_64": {
+    "version": 4,
+    "archive": {
+      "name": "melli-mac-x86_64-v4.zip",
+      "url": "https://michaellanemusic.de/lemon-studio/helper/4/melli-mac-x86_64-v4.zip",
+      "sha256": "d1384657be36efa328c00477e098e423b7151f62bf0e66218a82d0b3f2607913",
+      "size": 187045530
+    },
+    "model": {
+      "name": "Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-UD-Q3_K_XL.gguf",
+      "sha256": "30a1353e67c9795e375dac8a19d25429ace0ec2b6ca55436406ee02d2603a218",
+      "size": 492216576
+    },
+    "unpacked_size": 528207512
+  }
+}
