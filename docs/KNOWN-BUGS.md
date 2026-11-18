@@ -337,3 +337,15 @@ on Vox A (slot 1); CAP-L10 = CAP-L9 + Channel EQ "Master Gain" automation (+4.3 
 vEuA lane after the ivnE (as for volume). Still needed: a capture with two DIFFERENT values (value encoding) and one
 on a third-party AU (Pro-Q 3; its slot menu needs a click Claude can't make in the background - Traven to add it,
 1 minute).
+CAP-L11 = CAP-L9 + FabFilter Pro-Q 3 (stereo AU) in slot 2 of Vox A (inserted by Traven); CAP-L12 = CAP-L11 + Pro-Q 3
+"Output Level" automation (+1.07 dB). Decoded (L9->L10 and L11->L12 agree):
+  plugin-parameter automation event (16 bytes, in the strip's own automation qSvE, sorted by position):
+    +0  u8  0x50 + insert slot (0x51 = slot 1 Channel EQ, 0x52 = slot 2 Pro-Q 3; 0x50 = the strip = volume/pan)
+    +3  u8  0x80 (plugin parameter flag)
+    +4  u32 position (38400 = bar 1; Logic also writes a point one tick before, 0x95ff)
+    +8  u32 value - hypothesis: normalized 0..1 x 2^31 (Channel EQ Gain +4.3 dB -> 0.585 vs (4.3+24)/48 = 0.590;
+            Pro-Q 3 Output +1.07 -> 0.511 vs (1.07+36)/72 = 0.515). CONFIRM with a capture holding two different values.
+    +12 u32 AU parameter id (Channel EQ Master Gain = 32, Pro-Q 3 Output Level = 315)
+  plus an 88-byte vEuA lane after the strip's ivnE carrying the same type byte (+0x0e) and parameter id (+0x14).
+Next: FL parameter index -> AU parameter id map per plugin (by name, from the AU's parameter list on Traven's Mac),
+then write_automation() for type 0x50+slot events.
