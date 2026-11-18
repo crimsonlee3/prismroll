@@ -74,6 +74,13 @@ lesson behind it, so the next tool (Studio One output, PrismRoll, Space Helper, 
 - **Write the report for a musician.** Conversion Report says what loaded, what to fix by hand, and why.
 - **Document while fixing.** KNOWN-BUGS.md entry + guard + this lesson in the same commit.
 - **Keep sidebar projects on the Team Board** until Traven drops them.
+- **Make test FL projects instead of waiting for real ones.** ML Studio's os-flp (Rust, GPL) writes valid .flp files
+  from a model: one generated project proved channel automation end to end without touching Traven's music
+  (generator: fl-logic-tests/tools/make_auto_test.rs, built inside an ML-Studio checkout). Write them as FL 25 - the guard blocks FL 26.
+- **Automation must be relative when a fader carries more than one FL level** (channel volume + insert fader):
+  move from the strip's own fader by the change in dB, never write the FL value as an absolute fader position.
+- **Check where a step is nested.** Automation sat inside the bus block for weeks: songs without buses silently got
+  none. A one-line source guard (test_automation_runs_without_buses) now stops that coming back.
 
 ## 7. To bring to the Settings tab (things currently automatic for Traven)
 Folders to search for samples (and the inside-out order), drives/volumes to skip, drive-letter mapping

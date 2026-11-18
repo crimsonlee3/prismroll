@@ -372,6 +372,10 @@ class input_flp(plugins.base):
 				instplugid = 'FLPlug_G_'+str(channelnum)
 
 				plugin_obj = None
+				# A channel saved without its envelope/LFO events (FL writes 5) gets FL's defaults instead of a crash.
+				if len(fl_channel_obj.env_lfo) < 5:
+					from objects.file_proj._flp.channel import flp_env_lfo as _flp_env_lfo
+					while len(fl_channel_obj.env_lfo) < 5: fl_channel_obj.env_lfo.append(_flp_env_lfo())
 				if fl_channel_obj.type == 0:
 					inst_obj.plugslots.set_synth(instplugid)
 					plugin_obj, sampleref_obj, sp_obj = convproj_obj.plugin__addspec__sampler(instplugid, get_sample(fl_channel_obj.samplefilename), 'win')

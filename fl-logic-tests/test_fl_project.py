@@ -442,32 +442,6 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 for x in ss:
                     if (nm, x['bus']) in written:
                         bus_lines.append(f"      {nm}: send to Bus {x['bus']} \"{x['label']}\" at {x['db']:+.1f} dB")
-            # automation (KNOWN-BUGS 30): FL mixer-insert volume/pan -> Logic aux / track automation
-            auto_lines, auto_skipped = [], []
-            if os.environ.get('FL2LOGIC_NO_AUTOMATION') != '1':
-                try:
-                    from automation_writer import fl_lanes, write_automation
-                    from graft_quick_sampler import records as _records
-                    ins_tracks = {}
-                    for cid, r in routing.items():
-                        if (r.get('name') or '').strip() and int(r.get('type', 0)) != 5:
-                            ins_tracks.setdefault(int(r.get('mixer') or 0), []).append(re.sub(r'\s*#\d+$', '', r['name']).strip())
-                    lanes, auto_skipped = fl_lanes(repaired, _records((bundle / 'Alternatives/000/ProjectData').read_bytes()),
-                                                   aux_env=bus_info.get('aux_env', {}), insert_tracks=ins_tracks)
-                    if lanes:
-                        auto_tmp = work / (bundle.name + '.auto-tmp')
-                        auto_lines = write_automation(bundle, auto_tmp, lanes)
-                        shutil.rmtree(bundle); auto_tmp.rename(bundle)
-                except Exception as exc:
-                    auto_lines = [f"Automation could not be written ({type(exc).__name__}: {exc}) - project kept without it"]
-                    report.record('AUTOMATION_FAILED', 'warn', auto_lines[0], phase='plugins', partial=True)
-            if auto_lines:
-                bus_lines.append('  AUTOMATION converted (FL mixer volume/pan -> Logic, mode Read; press A in Logic to show):')
-                bus_lines += [f"      - {l}" for l in auto_lines]
-            if bus_plan.get('automation') or auto_skipped:
-                bus_lines.append('  FL automation NOT converted yet (plugin knobs, channel-rack automation - redo in Logic if needed):')
-                bus_lines += [f"      - {n}" for n in bus_plan.get('automation', [])]
-                bus_lines += [f"      - {n}" for n in auto_skipped]
             if bus_manual:
                 bus_lines.append('  SENDS TO ADD BY HAND (only one send per channel is written automatically for now):')
                 bus_lines += [f"      - \"{x['frm']}\": send to Bus {x['bus']} \"{x['label']}\" at {x['db']:+.1f} dB" for x in bus_manual]
@@ -477,6 +451,40 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                           phase='plugins', details={'lines': bus_lines, 'check': {'auxes': len(bus_check['auxes']),
                                                     'outputs': len(bus_check['outputs']), 'sends': len(bus_check['sends'])}},
                           partial=bool(bus_manual))
+        # automation (KNOWN-BUGS 30, 34): FL mixer-insert AND channel-rack volume/pan -> Logic. Runs with or without
+        # FL buses (before v1.31 a song without buses got no automation at all).
+        auto_lines, auto_skipped = [], []
+        if os.environ.get('FL2LOGIC_NO_AUTOMATION') != '1':
+            try:
+                from automation_writer import fl_lanes, write_automation
+                from graft_quick_sampler import records as _records
+                ins_tracks = {}
+                for cid, r in routing.items():
+                    if (r.get('name') or '').strip() and int(r.get('type', 0)) != 5:
+                        ins_tracks.setdefault(int(r.get('mixer') or 0), []).append(re.sub(r'\s*#\d+$', '', r['name']).strip())
+                lanes, auto_skipped = fl_lanes(repaired, _records((bundle / 'Alternatives/000/ProjectData').read_bytes()),
+                                               aux_env=(bus_info or {}).get('aux_env', {}), insert_tracks=ins_tracks,
+                                               imported=imported)
+                if lanes:
+                    auto_tmp = work / (bundle.name + '.auto-tmp')
+                    auto_lines = write_automation(bundle, auto_tmp, lanes)
+                    shutil.rmtree(bundle); auto_tmp.rename(bundle)
+            except Exception as exc:
+                auto_lines = [f"Automation could not be written ({type(exc).__name__}: {exc}) - project kept without it"]
+                report.record('AUTOMATION_FAILED', 'warn', auto_lines[0], phase='plugins', partial=True)
+        auto_todo = list((bus_plan or {}).get('automation', [])) + list(auto_skipped)
+        if auto_lines or auto_todo:
+            a_lines = []
+            if auto_lines:
+                a_lines.append('AUTOMATION converted (FL volume/pan -> Logic, mode Read; press A in Logic to show):')
+                a_lines += [f"    - {l}" for l in auto_lines]
+            if auto_todo:
+                a_lines.append('FL automation NOT converted yet (plugin knobs etc. - redo in Logic if needed):')
+                a_lines += [f"    - {n}" for n in auto_todo]
+            report.record('AUTOMATION_CONVERTED', 'repaired' if auto_lines else 'warn',
+                          f"{len([l for l in auto_lines if 'automation points' in l])} FL automation lanes converted, "
+                          f"{len(auto_todo)} not converted.", phase='plugins', details={'lines': a_lines},
+                          partial=bool(auto_todo))
         used_inserts = {int(r.get('mixer') or 0) for r in routing.values()} | \
             ({a['insert'] for a in bus_plan['auxes']} if bus_plan else set())
         for plug in profile.get('plugins', []):
@@ -555,8 +563,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             summary.append(f"  Buses: {len(bus_plan['auxes'])} Logic Aux channels (see BUSES below)" +
                            (f"; TO DO BY HAND: {len(bus_manual)} extra sends (listed under BUSES)" if bus_manual else ''))
         auto_ok = [l for l in (locals().get('auto_lines') or []) if 'automation points' in l]
+        _todo = locals().get('auto_todo') or []
         summary.append(f"  Automation: {len(auto_ok)} lanes converted" +
-                       (f"; {len(bus_plan.get('automation', []))} FL automation clips not converted yet (listed under BUSES)" if bus_plan and bus_plan.get('automation') else ''))
+                       (f"; {len(_todo)} FL automation lanes not converted yet (listed under AUTOMATION)" if _todo else ''))
         nmiss = len(profile.get('missing_active_references', []))
         summary.append(f"  Missing samples: {nmiss}" + (' (listed below)' if nmiss else ''))
         conversion_report = ['CONVERSION REPORT', '', *summary, '',
@@ -565,6 +574,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                              *(row for _, row, _ in plugin_rows), '',
                              *(['BUSES (FL mixer inserts that became Logic Aux channels - see them in the Logic Mixer)', *bus_lines, '']
                                if bus_lines else []),
+                             *(['AUTOMATION (FL automation clips)', *(f"  {l}" for l in (locals().get('a_lines') or [])), '']
+                               if locals().get('a_lines') else []),
                              'MISSING SAMPLES / AUDIO FILES (not found on your drives - left out of the Logic project)',
                              *(f"- FL channel {e['channel']}: {e['reference']}" for e in profile.get('missing_active_references', [])),
                              *([] if profile.get('missing_active_references') else ['(none)']), '',

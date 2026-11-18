@@ -60,20 +60,95 @@ def env_ids_by_name(recs) -> dict[str, list[int]]:
     return out
 
 
-def fl_lanes(dawproject: Path, recs, *, aux_env: dict[int, int], insert_tracks: dict[int, list[str]]):
-    """FL mixer-insert volume/pan automation (DawVert targets 'group__fxrack_N__param__vol|pan', value = FL fader
-    position / 12800 for volume -> dB = 40 log10(v); pan -1..1) -> (lanes, skipped labels).
-    Insert N goes to its Logic aux (aux_env[N]) or, for an instrument's own insert, to the tracks fed by it."""
-    import math
-    import re
+def _project_xml(path):
     import zipfile
     import xml.etree.ElementTree as ET
+    return ET.fromstring(zipfile.ZipFile(path).read("project.xml"))
+
+
+def _static_volumes(root) -> dict[str, float]:
+    """{parameter id 'track__X__param__vol' / 'group__fxrack_N__param__vol': linear value} of a DAWproject."""
+    return {v.get("id"): float(v.get("value")) for v in root.iter("Volume")
+            if v.get("id") and v.get("value") is not None}
+
+
+def _interp(points, t):
+    """Value of a linear lane at time t (held before the first and after the last point)."""
+    if t <= points[0][0]:
+        return points[0][1]
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if t0 <= t <= t1:
+            return v0 if t1 == t0 else v0 + (v1 - v0) * (t - t0) / (t1 - t0)
+    return points[-1][1]
+
+
+def plugin_knob_lanes(root) -> list[dict]:
+    """FL plugin-knob automation in a DAWproject (DawVert: 'plugin__<id>__param__ext_param_<n>') ->
+    [{'param_id', 'plugin', 'index', 'param_name', 'strip', 'format', 'points': [(beats, 0..1)]}].
+    `index` is the plugin's own parameter number as FL saved it (VST2 index / VST3 parameter id); the Logic side
+    (AU parameter id, KNOWN-BUGS 36) is mapped by name once a Logic capture shows the event layout."""
+    import re
+    owners: dict[str, tuple[str, str, str]] = {}  # device id -> (plugin name, strip name, format)
+    params: dict[str, str] = {}
+    for tr in root.iter("Track"):
+        for dev in tr.iter():
+            if dev.get("id", "").startswith("plugin__") and "__param__" not in dev.get("id", "") \
+                    and dev.tag not in ("RealParameter", "BoolParameter", "Enabled"):
+                fmt = {"Vst2Plugin": "VST2", "Vst3Plugin": "VST3", "ClapPlugin": "CLAP", "AuPlugin": "AU"}.get(dev.tag, dev.tag)
+                owners[dev.get("id")] = (dev.get("deviceName") or dev.get("name") or "?", (tr.get("name") or "").strip(), fmt)
+    for rp in root.iter("RealParameter"):
+        if rp.get("id"):
+            params[rp.get("id")] = rp.get("name") or ""
+    out = []
+    for pts in root.iter("Points"):
+        tgt = pts.find("Target")
+        par = tgt.get("parameter", "") if tgt is not None else ""
+        m = re.match(r"(plugin__.+)__param__ext_param_(\d+)$", par)
+        if not m:
+            continue
+        name, strip, fmt = owners.get(m.group(1), ("?", "?", "?"))
+        out.append({"param_id": par, "plugin": name, "index": int(m.group(2)), "param_name": params.get(par, ""),
+                    "strip": strip, "format": fmt,
+                    "points": sorted((float(p.get("time")), float(p.get("value"))) for p in pts.findall("RealPoint")
+                                     if p.get("time") is not None and p.get("value") is not None)})
+    return out
+
+
+def fl_lanes(dawproject: Path, recs, *, aux_env: dict[int, int], insert_tracks: dict[int, list[str]],
+             imported: Path | None = None):
+    """FL volume/pan automation -> (lanes, skipped labels).
+
+    * Mixer insert N ('group__fxrack_N__param__vol|pan', volume value = FL fader position, gain = v**2 ->
+      40 log10 dB; pan -1..1): to its Logic aux (aux_env[N]) as an absolute curve, or - for an instrument's own
+      insert - to the tracks fed by it, RELATIVE to the track's fader (KNOWN-BUGS 34: the track fader can also
+      carry the channel volume).
+    * Channel rack ('track__<id>__param__vol|pan', volume value = FL knob 0..1, gain = v**1.5 -> 30 log10 dB, pan 0..1
+      with 0.5 = centre): to the Logic strip named like the DAWproject track, volume RELATIVE to the strip's fader:
+      Logic dB(t) = fader dB + 30 log10(v(t) / v_static). Works whether FL's channel volume sits on the Logic fader
+      (instrument tracks) or is baked into the audio (KNOWN-BUGS 19): both hold v_static, and the curve moves from it.
+    Several volume lanes on one strip (channel + insert) are added in dB at every point of either lane.
+    `imported` (DawVert's own DAWproject before repairs) gives FL's static knob/fader values; without it the
+    statics fall back to the repaired file."""
+    import math
+    import re
     from bus_writer import fader_byte
-    root = ET.fromstring(zipfile.ZipFile(dawproject).read("project.xml"))
+    root = _project_xml(dawproject)
+    fader_now = _static_volumes(root)
+    fl_static = _static_volumes(_project_xml(imported)) if imported and Path(imported).exists() else fader_now
+    track_name = {t.get("id"): (t.get("name") or "").strip() for t in root.iter("Track")}
     names = env_ids_by_name(recs)
     def base(n):
         return re.sub(r"\s*#\d+$", "", n).strip()
+    def envs_named(nm):
+        return [e for n, ids in names.items() for e in ids if base(n) == base(nm)]
     lanes, skipped = [], []
+    knobs = plugin_knob_lanes(root)
+    knob_ids = {k["param_id"] for k in knobs}
+    for k in knobs:
+        pname = f' "{k['param_name']}"' if k["param_name"] else ""
+        skipped.append(f'Plugin knob: {k["plugin"]} ({k["format"]}) parameter {k["index"]}{pname} on "{k["strip"]}", '
+                       f'{len(k["points"])} points (plugin automation comes in a later version)')
+    vol_parts: dict[int, dict] = {}  # env -> {"base_db": float, "parts": [(label, [(t, delta_db)])]}
     for pts in root.iter("Points"):
         tgt = pts.find("Target")
         par = tgt.get("parameter", "") if tgt is not None else ""
@@ -81,30 +156,87 @@ def fl_lanes(dawproject: Path, recs, *, aux_env: dict[int, int], insert_tracks: 
         raw = [(float(p.get("time")), float(p.get("value"))) for p in pts.findall("RealPoint")
                if p.get("time") is not None and p.get("value") is not None]
         if not m or not raw:
-            if par and raw:
+            if par and raw and par not in knob_ids:
                 skipped.append(par)
             continue
+        raw.sort()
         owner, what = m.groups()
         g = re.match(r"group__fxrack_(\d+)$", owner)
-        if not g:
-            skipped.append(f"{owner} {what} (channel-level automation)")
+        if g:
+            ins = int(g.group(1))
+            if ins in aux_env:  # the insert is its own Logic aux: its fader is the FL insert fader
+                envs, label = [aux_env[ins]], f"FL Insert {ins} {'volume' if what == 'vol' else 'pan'}"
+                if what == "vol":
+                    vals = [(t, fader_byte(40 * math.log10(v)) if v > 0 else 0) for t, v in raw]
+                    lanes += [{"env": e, "ctl": CTL_VOLUME, "points": vals, "label": label} for e in envs]
+                else:
+                    bip = min(v for _, v in raw) < 0
+                    vals = [(t, max(0, min(127, round(64 + v * 63.5) if bip else round(v * 127)))) for t, v in raw]
+                    lanes += [{"env": e, "ctl": CTL_PAN, "points": vals, "label": label} for e in envs]
+                continue
+            envs = [e for nm in insert_tracks.get(ins, []) for e in envs_named(nm)]
+            label = f"FL Insert {ins} {'volume' if what == 'vol' else 'pan'}"
+            if not envs:
+                skipped.append(label + " (no Logic strip for this insert)")
+                continue
+            if what == "pan":
+                bip = min(v for _, v in raw) < 0
+                vals = [(t, max(0, min(127, round(64 + v * 63.5) if bip else round(v * 127)))) for t, v in raw]
+                lanes += [{"env": e, "ctl": CTL_PAN, "points": vals, "label": label} for e in envs]
+                continue
+            st = fl_static.get(f"{owner}__param__vol")
+            v_static = math.sqrt(st) if st else None
+            if not v_static:
+                skipped.append(label + " (FL insert fader at -inf or unknown: no level to move from)")
+                continue
+            deltas = [(t, 40 * math.log10(v / v_static) if v > 0 else -200.0) for t, v in raw]
+            for e, nm in ((e, nm) for nm in insert_tracks.get(ins, []) for e in envs_named(nm)):
+                tid = next((k for k, n in track_name.items() if base(n) == base(nm)), None)
+                fv = fader_now.get(f"{tid}__param__vol") if tid else None
+                vp = vol_parts.setdefault(e, {"base_db": 20 * math.log10(fv) if fv else 0.0, "parts": []})
+                vp["parts"].append((label + f" (on track {nm})", deltas))
             continue
-        ins = int(g.group(1))
-        if what == "vol":
-            vals = [(t, fader_byte(40 * math.log10(v)) if v > 0 else 0) for t, v in raw]
-            ctl, label = CTL_VOLUME, f"FL Insert {ins} volume"
-        else:
-            bip = min(v for _, v in raw) < 0
-            vals = [(t, max(0, min(127, round(64 + v * 63.5) if bip else round(v * 127)))) for t, v in raw]
-            ctl, label = CTL_PAN, f"FL Insert {ins} pan"
-        envs = [aux_env[ins]] if ins in aux_env else \
-            [e for n, ids in names.items() for e in ids if base(n) in insert_tracks.get(ins, [])]
+        if not owner.startswith("track__"):
+            skipped.append(f"{owner} {what}")
+            continue
+        nm = track_name.get(owner, "")
+        envs = envs_named(nm) if nm else []
+        label = f"FL channel \"{nm or owner}\" {'volume' if what == 'vol' else 'pan'}"
         if not envs:
-            skipped.append(label + " (no Logic strip for this insert)")
+            skipped.append(label + " (no Logic strip with this name)")
             continue
+        if what == "pan":  # FL channel pan 0..1 (0.5 centre) -> Logic pan byte
+            vals = [(t, max(0, min(127, round(v * 127)))) for t, v in raw]
+            lanes += [{"env": e, "ctl": CTL_PAN, "points": vals, "label": label} for e in envs]
+            continue
+        st = fl_static.get(f"{owner}__param__vol")
+        v_static = st ** (2 / 3) if st else None
+        if not v_static:
+            skipped.append(label + " (FL channel volume at 0 or unknown: no level to move from)")
+            continue
+        fv = fader_now.get(f"{owner}__param__vol")
+        deltas = [(t, 30 * math.log10(v / v_static) if v > 0 else -200.0) for t, v in raw]
         for e in envs:
-            lanes.append({"env": e, "ctl": ctl, "points": vals, "label": label})
-    return lanes, skipped
+            vp = vol_parts.setdefault(e, {"base_db": 20 * math.log10(fv) if fv else 0.0, "parts": []})
+            vp["parts"].append((label, deltas))
+    for e, vp in vol_parts.items():
+        times = sorted({t for _, d in vp["parts"] for t, _ in d})
+        pts = []
+        for t in times:
+            db = vp["base_db"] + sum(_interp(d, t) for _, d in vp["parts"])
+            pts.append((t, fader_byte(db) if db > -96 else 0))
+        lanes.append({"env": e, "ctl": CTL_VOLUME, "points": pts,
+                      "label": " + ".join(l for l, _ in vp["parts"]) + f" (relative to the {vp['base_db']:+.1f} dB fader)"})
+    # one pan lane per strip: FL's channel pan and insert pan do not add up like volume, so keep the first and say so
+    out, pan_seen = [], {}
+    for lane in lanes:
+        if lane["ctl"] == CTL_PAN:
+            if lane["env"] in pan_seen:
+                skipped.append(f"{lane['label']} (strip already has {pan_seen[lane['env']]} - only one pan curve per strip)")
+                continue
+            pan_seen[lane["env"]] = lane["label"]
+        out.append(lane)
+    return out, skipped
 
 
 def _event(pos_ticks: int, value: int, ctl: int, flag: int = 0) -> bytes:

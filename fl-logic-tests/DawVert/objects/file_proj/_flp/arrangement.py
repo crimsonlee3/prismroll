@@ -33,6 +33,7 @@ class flp_arrangement_clip:
 		# each Playlist event-233 item. Keep their original bytes until their
 		# semantics are known instead of shifting the next item boundary.
 		self.fl25_extension = b''
+		self.fl26_extension = b''
 		self.startoffset = 4294967295
 		self.endoffset = 4294967295
 
@@ -41,6 +42,8 @@ class flp_arrangement_clip:
 	def record_size(version_split):
 		# Event 233 uses 32-byte items before FL 21 and 60-byte items from FL
 		# 21. The FL 25.2.3.4889 source has a further 20-byte suffix per item.
+		# FL 26 (FL Studio 2026) adds 8 more bytes: 88-byte items (ML Studio os-flp, spec flp/layouts.md).
+		if version_split[0] >= 26: return 88
 		if version_split[0] >= 25: return 80
 		if version_split[0] == 20 and version_split[1] >= 99: return 60
 		if version_split[0] > 20: return 60
@@ -60,11 +63,13 @@ class flp_arrangement_clip:
 			self.id, self.f_in_dur, self.f_in_tens, self.f_out_dur, self.f_out_tens, self.vol = struct.unpack('Ifffff', event_bio.read(24))
 			self.fade_flags = event_bio.read(4)
 			if version_split[0] >= 25: self.fl25_extension = event_bio.read(20)
+			self.fl26_extension = event_bio.read(8) if version_split[0] >= 26 else b''
 		else:
 			self.id = -1
 			self.f_in_dur, self.f_in_tens, self.f_out_dur, self.f_out_tens, self.vol, = 0,0,0,0,1
 			self.fade_flags = b''
 			self.fl25_extension = b''
+			self.fl26_extension = b''
 
 		startoffset = int.from_bytes(startoffset_bytes, "little")
 		endoffset = int.from_bytes(endoffset_bytes, "little")

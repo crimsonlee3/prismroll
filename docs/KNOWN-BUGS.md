@@ -292,3 +292,40 @@ Acustica, skip list, other version), not installed (top names), TO FIX BY HAND (
 sends to add, automation converted / not, missing samples. Instruments whose channel has no Logic track (MIDI not
 used in the Playlist - e.g. Sad Boi's Analog Lab V and Arcade, which play as rendered audio) now say so instead of
 a bare "OK". Legend fixed: LOADED is not "default settings" - each line says which.
+
+## 34. Channel-rack volume/pan automation, and no automation at all in songs without buses - v1.31 (structurally verified - needs Logic verification by ear)
+Two gaps: (a) FL channel-rack volume/pan automation clips were listed as "not converted"; (b) the automation step sat
+inside `if bus_plan and bus_info`, so a song with NO FL buses got no automation at all (not even insert volume).
+Now: the automation step runs after the bus step whether or not buses exist (guard: test_automation_runs_without_buses).
+Channel lanes (DawVert target `track__<id>__param__vol|pan`) go to the Logic strip with the track's name.
+Volume value = FL knob 0..1, gain = knob**1.5 (DawVert's own static: imported.dawproject Volume = knob**1.5, e.g.
+0.78125 -> 0.6905 -> -3.2 dB). Logic dB(t) = strip fader dB + 30 log10(v(t) / v_static): right for instrument tracks
+(channel volume on the fader) and for audio tracks (channel volume baked into the audio, fader 0 dB) alike. An
+instrument's own insert volume on the same strip is now RELATIVE too (40 log10(v/v_static)) and adds in dB with the
+channel lane at every point of either lane (closes "offset for instrument tracks" from 30). Pan 0..1 -> byte 0..127
+(0.5 -> 64). One pan curve per strip (channel pan + insert pan don't add): the second is listed as not converted.
+Report: new AUTOMATION section (was under BUSES). Proof: generated FL 25 test project (ML Studio os-flp, one sampler
+channel, volume 100% -> 25% -> 100%, pan C -> L -> C over 16 beats): Logic events 74 -> 32 -> 74 (ctl 7) and
+64 -> 0 -> 64 (ctl 10), qeSM flags set as in CAP-L5. Guards: tests/test_automation_channel.py.
+Limitation: Logic's fader is post-plugin, FL channel volume is pre-insert - a compressor on that track hears a
+different level change than in FL. Same as static channel volume on instrument tracks (19).
+
+## 35. FL Studio 2026 (FL 26) playlist read wrong - parser fixed, still blocked by the version guard (by design)
+FL 26 writes 88-byte playlist clip records (FL 24.2-25: 80; source: ML Studio os-flp `CLIP_LEN`, spec flp/layouts.md).
+DawVert's record_size returned 80 for every version >= 25 -> "Playlist event size ... not divisible by 80".
+record_size now returns 88 for >= 26 and the extra 8 bytes are kept (fl26_extension). The converter's
+source-repair guard still blocks FL 26 ("outside the source-repair versions currently validated") - lift it only
+after a real FL 2026 project from Traven converts correctly. Guard: test_fl26_playlist_records_are_88_bytes.
+Also: a channel saved without envelope/LFO events (FL writes 5) no longer crashes DawVert (IndexError env_lfo[1]):
+missing ones get FL's defaults.
+
+## 36. Plugin-knob automation - stage 1: identified and reported (Logic writing needs capture CAP-L9)
+`plugin_knob_lanes()` reads every FL plugin-knob lane (DawVert `plugin__<id>__param__ext_param_<n>`) with the plugin
+name, format, FL's parameter number (VST2 index / VST3 parameter id), parameter name and strip. The report lists
+them one per line. To WRITE them into Logic we need the event layout of AU parameter automation:
+CAP-L9 recipe for Traven (5 minutes, Logic 11): open CAP-L0 from ~/Music/Logic/_captures, put Channel EQ (Logic's
+own) on track "Vox A", press A, choose the lane "Channel EQ > Band 1 Frequency" (any one parameter), draw 2 points
+(bar 1 and bar 3, different values), File > Save As "CAP-L9". Then a second one, CAP-L10: same but with a
+third-party AU (FabFilter Pro-Q 3 Band 1 Frequency). Diff vs CAP-L0 gives the parameter field in the qSvE event.
+Then: map FL parameter number -> AU parameter id by NAME (load the AU, read its parameter list; cache per plugin
+version) and rescale 0..1.
