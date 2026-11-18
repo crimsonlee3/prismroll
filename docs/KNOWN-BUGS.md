@@ -371,3 +371,14 @@ to the default (ML Studio os-dsp level.rs, measured: `audio_clip_level_cancels_t
 baked the raw knob: every default clip -2.1 dB, low knobs too loud (Cymatics riser at 13.7 %: -17.3 dB instead of
 -23.0). Now fl_audio_channel_gain(); channel-volume automation (34) uses the same curve. Guard:
 test_fl_audio_channel_volume_law. Faders are unchanged (Traven: the faders are right).
+
+## Open from Traven's v1.32 test (Sad Boi, 2026-11-18) - conversion paused (away from the Apollo; UAD AUs don't load)
+- Halftime section missing: plugin-knob automation of HalfTime "Mix level" (2 lanes) + kHs Pitch Shifter "Mix level"
+  -> needs plugin-knob automation writing (36).
+- Instrumental low-pass sweep missing: OneKnob Filter Stereo on the Pre Master insert (2 lanes) -> same (36).
+- Mixer looks messy: Logic lumps the auxes together; strips should follow FL's insert order (FL names/colours,
+  summing stacks for groups) so the mixer reads like Traven's FL mixer.
+- Package reuse (Traven): on a rerun, take the files from the existing conversion package first; search the drives
+  only for what's missing; no numbered duplicate packages.
+- Gain plugins (Traven): option to swap mvMeter2-style gain stages for Logic's Gain plugin in the same slot, and name
+  them as gain plugins in the report.
