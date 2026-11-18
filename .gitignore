@@ -27,3 +27,6 @@ publish.local.json
 # Public native starter assets must travel with the shared repository.
 !crates/os-app/assets/startup.wav
 !crates/os-app/assets/templates/Lemon Starter.flp
+
+# Our DAW: the factory template the app embeds must be in the repo
+!crates/os-app/assets/templates/ML Mix Template.flp
