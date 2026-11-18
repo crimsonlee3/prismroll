@@ -124,7 +124,7 @@ def fl_lanes(dawproject: Path, recs, *, aux_env: dict[int, int], insert_tracks: 
       carry the channel volume).
     * Channel rack ('track__<id>__param__vol|pan', volume value = FL knob 0..1, gain = v**1.5 -> 30 log10 dB, pan 0..1
       with 0.5 = centre): to the Logic strip named like the DAWproject track, volume RELATIVE to the strip's fader:
-      Logic dB(t) = fader dB + 30 log10(v(t) / v_static). Works whether FL's channel volume sits on the Logic fader
+      Logic dB(t) = fader dB + 20 log10(curve(v(t)) / curve(v_static)), curve = FL's (11^x - 1)/10 (KNOWN-BUGS 38). Works whether FL's channel volume sits on the Logic fader
       (instrument tracks) or is baked into the audio (KNOWN-BUGS 19): both hold v_static, and the curve moves from it.
     Several volume lanes on one strip (channel + insert) are added in dB at every point of either lane.
     `imported` (DawVert's own DAWproject before repairs) gives FL's static knob/fader values; without it the
@@ -215,7 +215,8 @@ def fl_lanes(dawproject: Path, recs, *, aux_env: dict[int, int], insert_tracks: 
             skipped.append(label + " (FL channel volume at 0 or unknown: no level to move from)")
             continue
         fv = fader_now.get(f"{owner}__param__vol")
-        deltas = [(t, 30 * math.log10(v / v_static) if v > 0 else -200.0) for t, v in raw]
+        from guarded_source_adapter import fl_volume_curve as _curve
+        deltas = [(t, 20 * math.log10(_curve(v) / _curve(v_static)) if v > 0 else -200.0) for t, v in raw]
         for e in envs:
             vp = vol_parts.setdefault(e, {"base_db": 20 * math.log10(fv) if fv else 0.0, "parts": []})
             vp["parts"].append((label, deltas))

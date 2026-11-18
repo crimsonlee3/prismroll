@@ -349,3 +349,25 @@ CAP-L11 = CAP-L9 + FabFilter Pro-Q 3 (stereo AU) in slot 2 of Vox A (inserted by
   plus an 88-byte vEuA lane after the strip's ivnE carrying the same type byte (+0x0e) and parameter id (+0x14).
 Next: FL parameter index -> AU parameter id map per plugin (by name, from the AU's parameter list on Traven's Mac),
 then write_automation() for type 0x50+slot events.
+
+## 37. Gain plug-ins used as gain stages were lost: mvMeter2 PreGain - FIXED v1.32 (needs Logic verification by ear)
+Traven (Sad Boi, v1.31): "Analog Lab, ElectraX and the lead vocal don't have the right gain - I can't hear Analog Lab
+and ElectraX". Cause: TBProAudio mvMeter2 is a meter AND a gain stage ("PreGain Left/Right", up to +25 dB) and the
+converter skipped it as monitoring. Sad Boi: Insert 11 (Analog Lab render) +24.9 dB, 25 (HH) +18.4, 12 (ElectraX)
++12.7, 18 (Rim) +12.0, 51 (ooo ahh) +11.1, 50 (Ad lib) +6.6, 49 (Lead) +6.2, 36 (808) -7.8. The FL renders
+themselves are quiet (Analog Lab V.wav peaks -33.8 dBFS): FL's level comes from that PreGain.
+Now: guarded_source_adapter reads every insert's slot states in order; mvMeter2 PreGain (state = PresetXMLTree text,
+L/R averaged, slot mix knob honoured, switched-off slots ignored) BEFORE the first other plug-in = pre-plug-in gain,
+baked into the audio like clip gain and channel volume (19); AFTER another plug-in = with the insert level on the
+fader (approximation, reported). Instrument (MIDI) tracks get it on the fader. A boost that would clip the 24-bit
+working audio moves to the track fader, the same amount for every clip of that track. Report: GAIN STAGES section.
+Also: FL sampler "Normalize" (event 215 byte 80) is now applied (1 / whole-file peak) - Sad Boi "HH 17 #2".
+Guards: test_mvmeter2_pregain_is_read_from_the_fl_state. Still open: Fruity Balance / Fruity Gain / other gain
+plug-ins, sampler Amp (event 74), instrument-channel volume law (needs a measurement).
+
+## 38. Audio clip channel volume used the raw knob - FIXED v1.32
+FL plays an audio clip at the DEFAULT channel volume (78.125 %) at unity; the level curve is (11^x - 1)/10 relative
+to the default (ML Studio os-dsp level.rs, measured: `audio_clip_level_cancels_the_default_channel`). The converter
+baked the raw knob: every default clip -2.1 dB, low knobs too loud (Cymatics riser at 13.7 %: -17.3 dB instead of
+-23.0). Now fl_audio_channel_gain(); channel-volume automation (34) uses the same curve. Guard:
+test_fl_audio_channel_volume_law. Faders are unchanged (Traven: the faders are right).

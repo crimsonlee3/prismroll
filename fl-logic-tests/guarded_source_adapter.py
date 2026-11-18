@@ -576,7 +576,7 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
     last = min(last, media.frames)
     try:
         item_gain = float(item.vol)
-        basic_gain = float(channel.basicparams.volume)
+        basic_gain = fl_audio_channel_gain(float(channel.basicparams.volume))
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError("source audio gain is invalid") from exc
     if not all(math.isfinite(x) and x >= 0 for x in (item_gain, basic_gain)):
@@ -587,6 +587,65 @@ def _audio_plan(item: Any, channel_id: int, channel: Any, track_id: str,
                      target_frames=target_frames, pitch_cents=pitch_cents,
                      item_gain=item_gain, basic_gain=basic_gain,
                      full_span_beats=full_span, derived_end=derived_end)
+
+
+
+
+def fl_volume_curve(x: float) -> float:
+    """FL's level curve (11^x - 1) / 10 (ML Studio os-dsp level::curve, measured against FL; curve(1) = 1)."""
+    return (11.0 ** max(0.0, x) - 1.0) / 10.0
+
+
+def fl_audio_channel_gain(knob: float) -> float:
+    """Gain FL gives an audio clip / sample on a channel whose volume knob is `knob` (0..1, 0.78125 = FL default):
+    relative to the default, so the default plays at unity (KNOWN-BUGS 38; before v1.32 the raw knob was used:
+    -2.1 dB at the default, too loud for low knobs)."""
+    return fl_volume_curve(knob) / fl_volume_curve(0.78125)
+
+def mvmeter_pregain_db(wrapper_state: bytes) -> float | None:
+    """mvMeter2 (TBProAudio) PreGain in dB from an FL plug-in state, or None when the state is another plug-in.
+    The state holds a PresetXMLTree: <Param name="PreGain Left" val="24.889830" /> (+ Right, Gain Link)."""
+    if b"mvMeter2" not in wrapper_state or b"PreGain Left" not in wrapper_state:
+        return None
+    import re as _re
+    vals = {}
+    for name in (b"PreGain Left", b"PreGain Right"):
+        m = _re.search(name + rb'" val="(-?[0-9.]+)"', wrapper_state)
+        if m:
+            vals[name] = float(m.group(1))
+    if not vals:
+        return None
+    lin = [10.0 ** (v / 20.0) for v in vals.values()]  # unlinked L/R: average level
+    return 20.0 * math.log10(sum(lin) / len(lin))
+
+
+def _normalize_on(channel) -> bool:
+    """FL sampler / audio clip 'Normalize' switch (channel params event 215, byte 80)."""
+    return bool(int(getattr(getattr(channel, "params", None), "normalize", 0) or 0)) if channel is not None else False
+
+
+_PEAK_CACHE: dict[str, float] = {}
+
+
+def _file_peak(path) -> float:
+    """Sample peak (linear) of a whole audio file, decoded by ffmpeg; 0.0 when it cannot be read."""
+    key = str(path)
+    if key not in _PEAK_CACHE:
+        import subprocess
+        import numpy as _np
+        try:
+            raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", key, "-f", "f32le", "-acodec",
+                                  "pcm_f32le", "-"], capture_output=True, check=True).stdout
+            _PEAK_CACHE[key] = float(_np.abs(_np.frombuffer(raw, dtype="<f4")).max()) if raw else 0.0
+        except Exception:
+            _PEAK_CACHE[key] = 0.0
+    return _PEAK_CACHE[key]
+
+
+def _normalize_gain(plan) -> float:
+    """FL normalizes the whole sample to 0 dBFS peak before playing it: gain = 1 / file peak."""
+    peak = _file_peak(plan.media.path)
+    return 1.0 / peak if peak > 1e-6 else 1.0
 
 
 def _sha256_file(path: Path) -> str:
@@ -1102,11 +1161,56 @@ def repair_intermediate(
     # is folded into its own level (audio: per-clip/track gain; instruments: track fader). Master (0) excluded.
     initvals = getattr(getattr(fl, "initfxvals", None), "initvals", {}) or {}
 
-    def _mixer_gain(mixer_id: int) -> float:
+    def _fader_gain(mixer_id: int) -> float:
         raw = initvals.get(f"fx/{int(mixer_id)}/param/vol")
         if not mixer_id or raw is None:
             return 1.0
         return max(0.0, float(raw) / 12800.0) ** 2   # same taper DawVert uses for FL mixer faders
+
+    # Gain plug-ins used as gain stages (KNOWN-BUGS 37): mvMeter2 "PreGain" (TBProAudio) is skipped as a meter, so
+    # its gain was lost (Sad Boi: +24.9 dB on Analog Lab, +12.7 dB on ElectraX, +6.2 dB on the lead vocal).
+    # Gain before the first other plug-in of the insert is PRE-plugin -> baked into the audio; gain after one is
+    # post -> on the fader with the insert level (approximation, reported).
+    pregain_of: dict[int, tuple[float, float]] = {}
+
+    def _insert_gain_stages(mixer_id: int) -> tuple[float, float]:
+        if mixer_id in pregain_of:
+            return pregain_of[mixer_id]
+        pre = post = 1.0
+        seen_other = False
+        mx = getattr(fl, "mixer", {}).get(int(mixer_id)) if mixer_id else None
+        for slot_no, slot in enumerate(getattr(mx, "slots", None) or []):
+            data = getattr(getattr(slot, "plugin", None), "params", None) if slot is not None else None
+            if not data:
+                continue
+            on = initvals.get(f"fx/{int(mixer_id)}/slot/{slot_no}/on")
+            if on is not None and not int(on):
+                continue
+            db = mvmeter_pregain_db(bytes(data))
+            if db is None:
+                seen_other = True
+                continue
+            wet = initvals.get(f"fx/{int(mixer_id)}/slot/{slot_no}/wet")
+            w = 1.0 if wet is None else max(0.0, min(1.0, float(wet) / 12800.0))
+            g = (1.0 - w) + w * (10.0 ** (db / 20.0))
+            if seen_other:
+                post *= g
+            else:
+                pre *= g
+            if abs(db) > 0.01:
+                _event(events, "fl_gain_plugin_applied", "info",
+                       "FL gain stage (mvMeter2 PreGain) applied " + ("after other plug-ins (on the fader)" if seen_other
+                                                                       else "before the insert's plug-ins (baked)"),
+                       mixer=int(mixer_id), slot=slot_no, gain_db=round(db, 2), mix=round(w, 3))
+        pregain_of[mixer_id] = (pre, post)
+        return pre, post
+
+    def _mixer_gain(mixer_id: int) -> float:
+        """Post-plug-in level of an insert: its fader times any gain stage that sits after other plug-ins."""
+        return _fader_gain(mixer_id) * _insert_gain_stages(int(mixer_id or 0))[1]
+
+    def _pre_gain(mixer_id: int) -> float:
+        return _insert_gain_stages(int(mixer_id or 0))[0]
 
     # Gain staging (KNOWN-BUGS 19): FL channel basic volume and clip volume act BEFORE the insert plugins, so they
     # are always baked into the rendered audio (a Logic fader is post-plugin: compressors would get the wrong level).
@@ -1117,7 +1221,8 @@ def repair_intermediate(
         mixer_gain_of[plan.channel_id] = _mixer_gain(int(getattr(ch, "fxchannel", 0) or 0)) if ch is not None else 1.0
     for cid, track_id in midi_tracks.items():
         ch = fl.channels.get(cid)
-        g = _mixer_gain(int(getattr(ch, "fxchannel", 0) or 0)) if ch is not None else 1.0
+        mx_ = int(getattr(ch, "fxchannel", 0) or 0) if ch is not None else 0
+        g = _mixer_gain(mx_) * _pre_gain(mx_) if ch is not None else 1.0
         if g != 1.0 and track_id in tracks:
             volume = _channel_volume(tracks[track_id])
             volume.set("value", _number(float(volume.get("value", "1")) * g))
@@ -1161,10 +1266,37 @@ def repair_intermediate(
                    "Channels on different FL mixer inserts share one DP audio track; insert fader gains were baked per clip.",
                    track=track_id, source_gains=sorted(gains))
 
+    headroom_moved: dict[str, float] = {}
+    for plan in audio_plans:  # pass 1: how much boost each track's clips can take before 24-bit clipping
+        ch_ = fl.channels.get(plan.channel_id)
+        mixer_ = int(getattr(ch_, "fxchannel", 0) or 0) if ch_ is not None else 0
+        boost = _pre_gain(mixer_) * (_normalize_gain(plan) if _normalize_on(ch_) else 1.0)
+        if boost > 1.0:
+            g = plan.item_gain * plan.basic_gain * boost
+            if uniform_track_gain[plan.track_id] is None:
+                g *= mixer_gain_of[plan.channel_id]
+            peak = _file_peak(plan.media.path) * g
+            if peak > 0.989:
+                headroom_moved[plan.track_id] = max(headroom_moved.get(plan.track_id, 1.0), peak / 0.989)
+    for track_id, extra in headroom_moved.items():
+        volume = _channel_volume(tracks[track_id])
+        volume.set("value", _number(float(volume.get("value", "1")) * extra))
+        _event(events, "gain_moved_to_fader", "warning",
+               "An FL gain stage would clip the 24-bit audio; that part of the boost is on the Logic track fader.",
+               track=track_id, fader_db=round(20 * math.log10(extra), 2))
     for plan in audio_plans:
         # item.vol and channel basic volume are always baked (pre-plugin); the mixer insert fader only when it
         # cannot be one shared native track volume.
         baked_gain = plan.item_gain * plan.basic_gain
+        ch_ = fl.channels.get(plan.channel_id)
+        mixer_ = int(getattr(ch_, "fxchannel", 0) or 0) if ch_ is not None else 0
+        pre_gain = _pre_gain(mixer_)
+        baked_gain *= pre_gain
+        norm_gain = _normalize_gain(plan) if _normalize_on(ch_) else 1.0
+        baked_gain *= norm_gain
+        # 24-bit working files clip above 0 dBFS: the part of a boost that would pass -0.1 dBFS goes to the track
+        # fader instead, the same amount for every clip of the track (computed in the pass above)
+        baked_gain /= headroom_moved.get(plan.track_id, 1.0)
         if uniform_track_gain[plan.track_id] is None:
             baked_gain *= mixer_gain_of[plan.channel_id]
         working, approximation = _make_working_audio(
@@ -1192,6 +1324,8 @@ def repair_intermediate(
             "clip_gain_applied": plan.item_gain,
             "basic_gain": plan.basic_gain,
             "basic_gain_mode": "baked_per_clip",
+            "pre_plugin_gain": pre_gain,
+            "normalize_gain": norm_gain,
             "mixer_gain": mixer_gain_of[plan.channel_id],
             "mixer_gain_mode": "track" if uniform_track_gain[plan.track_id] is not None else "baked_per_clip",
             "derived_end_offset": plan.derived_end,

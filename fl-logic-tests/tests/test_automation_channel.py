@@ -17,6 +17,7 @@ for extra in (ROOT / "DawVert",):
 import automation_writer as aw  # noqa: E402
 from bus_writer import fader_byte  # noqa: E402
 from graft_quick_sampler import records  # noqa: E402
+from guarded_source_adapter import fl_volume_curve as curve, fl_audio_channel_gain, mvmeter_pregain_db  # noqa: E402
 
 CAPS = ROOT.parent / "fixtures" / "logic-11-routing-captures-2026-11-02"
 
@@ -51,7 +52,7 @@ def test_channel_volume_lane_is_relative_to_the_fader(tmp_path):
     vol = [l for l in lanes if l["ctl"] == aw.CTL_VOLUME]
     assert len(vol) == 1 and not skipped
     base = 20 * math.log10(static)
-    assert [v for _, v in vol[0]["points"]] == [fader_byte(base), fader_byte(base + 30 * math.log10(0.25 / 0.78125)),
+    assert [v for _, v in vol[0]["points"]] == [fader_byte(base), fader_byte(base + 20 * math.log10(curve(0.25) / curve(0.78125))),
                                                 fader_byte(base)]
 
 
@@ -61,7 +62,7 @@ def test_channel_volume_baked_into_audio_still_moves_from_its_own_level(tmp_path
     repaired = _dawproject(tmp_path / "repaired.dawproject", 1.0, [(0, 0.5), (4, 1.0)])
     lanes, _ = aw.fl_lanes(repaired, _recs(), aux_env={}, insert_tracks={}, imported=imported)
     pts = [v for _, v in lanes[0]["points"]]
-    assert pts == [fader_byte(0.0), fader_byte(30 * math.log10(2.0))]
+    assert pts == [fader_byte(0.0), fader_byte(20 * math.log10(curve(1.0) / curve(0.5)))]
 
 
 def test_channel_pan_lane(tmp_path):
@@ -127,3 +128,21 @@ def test_plugin_knob_lanes_are_named_in_the_report(tmp_path):
     assert lanes == []
     assert skipped == ['Plugin knob: Pro-Q 3 (VST3) parameter 17 "Band 1 Frequency" on "Vox A", 2 points '
                        '(plugin automation comes in a later version)']
+
+
+def test_fl_audio_channel_volume_law():
+    """KNOWN-BUGS 38: FL plays an audio clip at the default channel volume (78.125 %) at unity (ML Studio measured
+    curve (11^x - 1)/10, relative to the default)."""
+    assert abs(fl_audio_channel_gain(0.78125) - 1.0) < 1e-12
+    assert abs(20 * math.log10(fl_audio_channel_gain(1.0)) - 5.18) < 0.01
+    assert abs(20 * math.log10(fl_audio_channel_gain(0.1367)) + 23.05) < 0.02
+
+
+def test_mvmeter2_pregain_is_read_from_the_fl_state():
+    """KNOWN-BUGS 37: mvMeter2's PreGain is a gain stage, not just a meter."""
+    st = (b"RIFF....TPCMTPCS<?xml version=\"1.0\" ?><PresetXMLTree><PluginName>mvMeter2</PluginName>"
+          b'<Param name="PreGain Left" val="24.889830" /><Param name="PreGain Right" val="24.889830" />')
+    assert abs(mvmeter_pregain_db(st) - 24.88983) < 1e-6
+    unlinked = st.replace(b'Right" val="24.889830"', b'Right" val="0.000000"')
+    assert abs(mvmeter_pregain_db(unlinked) - 20 * math.log10((10 ** (24.88983 / 20) + 1) / 2)) < 1e-6
+    assert mvmeter_pregain_db(b"FabFilter Pro-Q state") is None

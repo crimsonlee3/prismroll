@@ -567,6 +567,23 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         summary.append(f"  Automation: {len(auto_ok)} lanes converted" +
                        (f"; {len(_todo)} FL automation lanes not converted yet (listed under AUTOMATION)" if _todo else ''))
         nmiss = len(profile.get('missing_active_references', []))
+        _gain_ev = [e for e in (locals().get('proof') or {}).get('events', [])
+                    if e.get('code') in ('fl_gain_plugin_applied', 'gain_moved_to_fader')]
+        gain_lines = []
+        for e in _gain_ev:
+            d_ = e.get('details') or {}
+            if e['code'] == 'fl_gain_plugin_applied':
+                gain_lines.append(f"FL Insert {d_.get('mixer')} slot {d_.get('slot')}: mvMeter2 PreGain {d_.get('gain_db'):+.1f} dB "
+                                  + ("baked into the audio (before the insert's plugins, as in FL)" if 'baked' in e['message']
+                                     else "on the fader (it sits after other plugins in FL - approximation)"))
+            else:
+                gain_lines.append(f"{d_.get('track')}: {d_.get('fader_db'):+.1f} dB of that boost is on the Logic fader "
+                                  "(the audio would clip otherwise)")
+        n_norm = sum(1 for a in (locals().get('proof') or {}).get('audio_placements', [])
+                     if (a.get('normalize_gain') or 1.0) != 1.0)
+        if n_norm:
+            gain_lines.append(f"FL 'Normalize' applied to {n_norm} audio clips (FL plays those samples normalized)")
+        summary.append(f"  FL gain stages applied: {len(gain_lines)}" + (' (listed under GAIN STAGES)' if gain_lines else ''))
         summary.append(f"  Missing samples: {nmiss}" + (' (listed below)' if nmiss else ''))
         conversion_report = ['CONVERSION REPORT', '', *summary, '',
                              'PLUGINS (every FL plugin, where it went and why)',
@@ -574,6 +591,8 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                              *(row for _, row, _ in plugin_rows), '',
                              *(['BUSES (FL mixer inserts that became Logic Aux channels - see them in the Logic Mixer)', *bus_lines, '']
                                if bus_lines else []),
+                             *(['GAIN STAGES (FL gain beyond faders: gain plugins, Normalize)', *(f"  - {l}" for l in gain_lines), '']
+                               if gain_lines else []),
                              *(['AUTOMATION (FL automation clips)', *(f"  {l}" for l in (locals().get('a_lines') or [])), '']
                                if locals().get('a_lines') else []),
                              'MISSING SAMPLES / AUDIO FILES (not found on your drives - left out of the Logic project)',

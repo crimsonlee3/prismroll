@@ -79,6 +79,11 @@ lesson behind it, so the next tool (Studio One output, PrismRoll, Space Helper, 
   (generator: fl-logic-tests/tools/make_auto_test.rs, built inside an ML-Studio checkout). Write them as FL 25 - the guard blocks FL 26.
 - **Automation must be relative when a fader carries more than one FL level** (channel volume + insert fader):
   move from the strip's own fader by the change in dB, never write the FL value as an absolute fader position.
+- **FL has many gain stages; Logic has few.** Clip gain, channel volume, sampler Normalize/Amp, gain plug-ins
+  (mvMeter2 PreGain!) all act before the insert's plug-ins in FL: add them all into the audio's own level and leave
+  the Logic fader = the FL fader. A "meter" can be a gain stage - read every plug-in's state before skipping it.
+- **When a part is inaudible, measure the source file first.** Sad Boi's renders peaked at -34 dBFS: the level lived
+  in a plug-in, not in the file or the fader.
 - **Check where a step is nested.** Automation sat inside the bus block for weeks: songs without buses silently got
   none. A one-line source guard (test_automation_runs_without_buses) now stops that coming back.
 
