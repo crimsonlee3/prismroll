@@ -31,3 +31,5 @@ opt-level = 3
 mp3lame-sys = { path = "vendor/mp3lame-sys" }
 # CPAL 0.18.2 with optional Core Audio process taps for macOS 12/13.
 cpal = { path = "vendor/cpal" }
+# Our DAW: macOS presents from IOSurfaces, only the damaged rects (vendor/softbuffer/src/backends/cg.rs).
+softbuffer = { path = "vendor/softbuffer" }
