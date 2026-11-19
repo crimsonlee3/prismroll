@@ -1439,6 +1439,7 @@ impl Plugins {
             }
         }
         for (&row, h) in &mut self.hosted {
+            let probe_at = std::time::Instant::now();
             let look = h.due(h.seen);
             let mut menu: Option<(os_host::Menu, (i32, i32))> = None;
             let mut ui_job = None;
@@ -1492,9 +1493,12 @@ impl Plugins {
                     editor_layout=Some((resizable,(ew as f32 / k, eh as f32 / k)));
                 }
             }
+            crate::probe::slow(format_args!("plugin {} ({}) housekeeping", row, h.name), probe_at);
             // Native window moves/repaints may block in the OS. Do them after
             // releasing the audio plugin instance, not inside its processing lock.
+            let probe_at = std::time::Instant::now();
             if let Some(job) = ui_job { job(); }
+            crate::probe::slow(format_args!("plugin {} ({}) ui job", row, h.name), probe_at);
             #[cfg(any(windows,target_os="macos"))] if let Some(e)=&mut h.rack_editor {if let Some(size)=embedded_size {e.accept_size(size);}e.animate();}
             #[cfg(plugin_windows)]
             if let Some(w) = &h.window {

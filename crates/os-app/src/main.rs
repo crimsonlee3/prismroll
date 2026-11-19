@@ -15,6 +15,7 @@
 static AUDIO_AUDIT_ALLOCATOR: os_dsp::rt_audit::Allocator = os_dsp::rt_audit::Allocator;
 mod app;
 mod perf_bench;
+mod probe;
 #[cfg(test)]
 mod audio_test_plugin;
 mod collaboration;
@@ -728,7 +729,9 @@ impl Shell {
         #[cfg(target_os = "macos")]
         sample_drag::finish(&mut self.app);
         if self.app.state.native_view.is_none() {self.main_mouse=self.app.mouse;}
+        probe::start();
         self.detached.sync(&mut self.app,el,&mut self.tool_cursors);
+        probe::mark("detached windows");
         let current=screens(el);
         if current!=self.display_layout {
             self.display_layout=current.clone();
@@ -737,7 +740,9 @@ impl Shell {
                 if next!=m {set_maximized(w,false);w.set_outer_position(winit::dpi::PhysicalPosition::new(next.pos.0,next.pos.1));let _=w.request_inner_size(winit::dpi::PhysicalSize::new(next.size.0,next.size.1));self.main_win=Some(next);}
             }
         }
+        probe::mark("screens");
         self.prepare_main();
+        probe::mark("prepare main 1");
         if let Some(main) = &self.window {
             studio_helper::heartbeat(&mut self.app,main);
             let state = &self.app.state;
@@ -752,6 +757,7 @@ impl Shell {
             edited_sample::update_target(&self.app,target);
             edited_sample::finish(&mut self.app);
         }
+        probe::mark("helper + edited sample");
         // Animate while playing; otherwise repaint a few times a second (peaks, clock).
         let animating = self.app.animating();
         let interval = if animating || self.app.state.sample_drop.active() {
@@ -796,6 +802,7 @@ impl Shell {
             }
             menu_bar::update(views::menus::bar_model(&self.app.state));
         }
+        probe::mark("menu bar");
         if self.app.state.sample_drop.external && self.app.state.sample_drop.surface.is_none() {
             if let Some(window)=self.window.clone() {
                 if let (Some((at,_)),Ok(pos))=(screen_state(&window),window.inner_position()) {
@@ -805,9 +812,13 @@ impl Shell {
             }
         }
         self.detached.prepare_drag(&mut self.app);
+        probe::mark("drag");
         self.pending |= self.app.tick();
+        probe::mark("app tick");
         self.prepare_main();
+        probe::mark("prepare main 2");
         if let Some(window)=self.window.clone() { self.sync_cursor(&window,el); }
+        probe::mark("cursor");
         // The startup splash: the opened project's loading moves its gauge on; once the main window has shown and
         // nothing is loading, it finishes. It is dropped when it has faded away.
         if let Some(s) = &self.splash {
@@ -828,7 +839,7 @@ impl Shell {
         if let Some(log) = &mut self.frames {
             let took = now.elapsed().as_secs_f64() * 1000.0;
             if took > 2.0 {
-                log.line(format_args!("tick {took:.2}"));
+                log.line(format_args!("tick {took:.2}{}", probe::report(took > 8.0)));
             }
             if held {
                 log.line(format_args!("held"));
