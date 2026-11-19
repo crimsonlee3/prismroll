@@ -584,9 +584,30 @@ fn image(px: &[u32], w: u32, h: u32) -> Option<CFRetained<CGImage>> {
     }
 }
 
+/// Our DAW: editor timing, written to `~/Downloads/OurDAW-plugin-timing.log` while `~/Downloads/OurDAW-timing.on`
+/// exists (checked when the first editor shows a frame).
+fn timing(line: std::fmt::Arguments) {
+    use std::io::Write;
+    static LOG: std::sync::OnceLock<Option<(Mutex<std::fs::File>, Instant)>> = std::sync::OnceLock::new();
+    let log = LOG.get_or_init(|| {
+        let d = std::path::PathBuf::from(std::env::var_os("HOME")?).join("Downloads");
+        if !d.join("OurDAW-timing.on").exists() {
+            return None;
+        }
+        Some((Mutex::new(std::fs::File::create(d.join("OurDAW-plugin-timing.log")).ok()?), Instant::now()))
+    });
+    if let Some((f, t0)) = log {
+        if let Ok(mut f) = f.lock() {
+            let _ = writeln!(f, "{:9.1} {line}", t0.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+}
+
 /// Shows a frame on a surface: the newest frame waits for the main thread, which is asked once per batch.
 fn show_frame(id: u64, px: &[u32], w: u32, h: u32) {
+    let asked = Instant::now();
     let Some(img) = image(px, w, h) else { return };
+    let made = asked.elapsed().as_secs_f64() * 1000.0;
     let ask = {
         let mut l = surfaces();
         let Some(s) = l.iter_mut().find(|s| s.id == id) else { return };
@@ -603,7 +624,10 @@ fn show_frame(id: u64, px: &[u32], w: u32, h: u32) {
                 s.view.0.clone()
             };
             view.setNeedsDisplay(true);
+            timing(format_args!("editor {id} frame {w}x{h} image {made:.2} ms, reached main thread after {:.2} ms", asked.elapsed().as_secs_f64() * 1000.0));
         });
+    } else {
+        timing(format_args!("editor {id} frame {w}x{h} replaced a frame still waiting for the main thread"));
     }
 }
 

@@ -14,6 +14,7 @@
 #[global_allocator]
 static AUDIO_AUDIT_ALLOCATOR: os_dsp::rt_audit::Allocator = os_dsp::rt_audit::Allocator;
 mod app;
+mod perf_bench;
 #[cfg(test)]
 mod audio_test_plugin;
 mod collaboration;
@@ -333,7 +334,11 @@ struct FrameLog {
 
 impl FrameLog {
     fn open() -> Option<FrameLog> {
-        let path = std::env::var_os("OS_FRAMES")?;
+        // Our DAW: or `~/Downloads/OurDAW-timing.on` present -> `~/Downloads/OurDAW-timing.log` (no Terminal needed).
+        let path = std::env::var_os("OS_FRAMES").or_else(|| {
+            let d = std::path::PathBuf::from(std::env::var_os("HOME")?).join("Downloads");
+            d.join("OurDAW-timing.on").exists().then(|| d.join("OurDAW-timing.log").into_os_string())
+        })?;
         let file = std::fs::File::create(path).ok()?;
         let mut log = FrameLog { out: std::io::BufWriter::new(file), start: Instant::now(), input: None };
         // Wall-clock start (Unix seconds), to line the log up with a script driving the app.
