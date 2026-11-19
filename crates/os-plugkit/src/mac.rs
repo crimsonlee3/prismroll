@@ -47,8 +47,9 @@ use crate::{MenuDef, Opener};
 /// The host's view: its `NSView *`, as an address.
 pub type Parent = usize;
 
-/// The editor's polling period (overlay expiry, meters): the Win32 editors' timer.
-const TICK: Duration = Duration::from_millis(30);
+/// The editor's polling period (overlay expiry, meters). Our DAW: 16 ms (was 30, the Win32 editors' timer), so meters
+/// and a drag's catch-up frame keep up with a 60 Hz screen.
+const TICK: Duration = Duration::from_millis(16);
 /// Points of precise (trackpad) scrolling that make one wheel notch.
 const POINTS_PER_NOTCH: f64 = 24.0;
 /// Audio on the clipboard: WAV (the type macOS gives `.wav` files; Windows' `CF_WAVE`).
@@ -739,7 +740,25 @@ impl Window {
             }
             while let Some(r) = self.raw.pop_front() {
                 if let Some(i) = self.convert(r) {
-                    self.queue.push_back(i);
+                    // Our DAW: pointer motion that piled up while the editor painted is one move (the newest) or one
+                    // delta (the sum). Otherwise the queue never empties during a drag, editors paint only on the
+                    // tick, and the control trails the mouse.
+                    let merged = match (self.queue.back_mut(), &i) {
+                        (Some(Input::Move { x, y }), Input::Move { x: nx, y: ny }) => {
+                            *x = *nx;
+                            *y = *ny;
+                            true
+                        }
+                        (Some(Input::Delta { dx, dy }), Input::Delta { dx: ndx, dy: ndy }) => {
+                            *dx += *ndx;
+                            *dy += *ndy;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !merged {
+                        self.queue.push_back(i);
+                    }
                 }
             }
             if !self.queue.is_empty() {

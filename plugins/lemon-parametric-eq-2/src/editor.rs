@@ -24,6 +24,9 @@ use crate::params::{self, byte, flag, freq_id, level_id, order_id, set_byte, set
 use crate::view::{self, Hit, Target, ViewState, MAIN_FADER};
 use crate::Shared;
 
+/// Our DAW: shortest time between frames painted while dragging: 120 per second (was the analyzer's 30).
+const INPUT_FRAME: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / 120);
+
 /// Bounded input-driven refresh, independent of low-priority OS timer/paint delivery.
 #[derive(Default)]
 pub struct InputFrames { origin: Option<std::time::Instant>, next: std::time::Duration }
@@ -31,7 +34,7 @@ impl InputFrames {
     pub fn due(&mut self) -> bool { let start=*self.origin.get_or_insert_with(std::time::Instant::now);self.due_at(start.elapsed()) }
     pub fn due_at(&mut self,now:std::time::Duration)->bool {
         if now < self.next {return false;}
-        self.next=now+crate::analyzer::FRAME;true
+        self.next=now+INPUT_FRAME;true
     }
 }
 
@@ -2055,8 +2058,36 @@ mod band_card_tests {
    let now=Duration::from_millis(ms);
    if cadence.due_at(now){assert!(ms-last<=34);last=ms;frames+=1;analyzer.poll_at(&shared,Some(AnalyzerLook{precision:5,smoothing:3,slope:3,average:false}),now);let extra=l.shown_extra();l.hits=view::paint(&mut c,&view::Look{s:l.shown(),extra:&extra,spectrum:Some(&analyzer.analyzer.cols),rate:44100.},&l.view);}
   }
-  assert_eq!(frames,59);assert!(analyzer.measurements>=58);assert!(analyzer.analyzer.cols.iter().any(|v|*v> -60.));assert_eq!(unsolicited,0,"plain hover must not request2000full redraws");
+  assert!(frames>=200,"{frames} frames: drags paint up to 120 per second");assert!(analyzer.measurements>=58);assert!(analyzer.analyzer.cols.iter().any(|v|*v> -60.));assert_eq!(unsolicited,0,"plain hover must not request2000full redraws");
   // A backlog is skipped instead of rendered in a burst.
   assert!(cadence.due_at(Duration::from_secs(10)));for _ in 0..1000{assert!(!cadence.due_at(Duration::from_secs(10)));}
  }
+}
+
+#[cfg(test)]
+mod bench_paint {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn retina_frame_cost() {
+        let mut l = Logic::new(Arc::new(EqParams::default()), Arc::new(Shared::default()), None);
+        l.view.created = 0x7f;
+        let mut c = os_ui::Canvas::new(view::W * 2, view::H * 2, 2.0).unwrap();
+        let mut buf = vec![0u32; (view::W * 2 * view::H * 2) as usize];
+        let extra = l.shown_extra();
+        let n = 30;
+        let (mut tp, mut tc) = (0.0, 0.0);
+        for _ in 0..n {
+            let look = view::Look { s: l.shown(), extra: &extra, spectrum: None, rate: 48000.0 };
+            l.view.size = c.size();
+            let t = std::time::Instant::now();
+            l.hits = view::paint(&mut c, &look, &l.view);
+            tp += t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            c.copy_to_xrgb(&mut buf);
+            let _again = buf.to_vec();
+            tc += t.elapsed().as_secs_f64();
+        }
+        eprintln!("size {}x{}  paint {:.2} ms  copies {:.2} ms", view::W * 2, view::H * 2, tp * 1000.0 / n as f64, tc * 1000.0 / n as f64);
+    }
 }
