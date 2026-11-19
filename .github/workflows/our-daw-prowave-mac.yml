@@ -1,0 +1,54 @@
+# Our DAW: Pro Wave for Traven's M1 (Apple Silicon only), ad-hoc signed, zipped onto the builds/pro-wave branch.
+name: Pro Wave macOS app (our DAW)
+on:
+  push:
+    branches: [pro-wave]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: cargo build --release --locked -p prowave-app
+      - name: Bundle Pro Wave.app
+        run: |
+          APP="out/Pro Wave.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp dist/macos/prowave.icns "$APP/Contents/Resources/prowave.icns"
+          cp target/release/prowave "$APP/Contents/MacOS/prowave"
+          lipo -info "$APP/Contents/MacOS/prowave"
+          VERSION=$(cargo pkgid -p prowave-app | sed 's/.*[#@]//')
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Pro Wave</string>
+            <key>CFBundleDisplayName</key><string>Pro Wave</string>
+            <key>CFBundleIdentifier</key><string>studio.prowave.app</string>
+            <key>CFBundleExecutable</key><string>prowave</string>
+            <key>CFBundleIconFile</key><string>prowave</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSMicrophoneUsageDescription</key><string>Pro Wave records audio from your inputs.</string>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --deep --sign - "$APP"
+          cd out && ditto -c -k --keepParent "Pro Wave.app" ProWave-macOS-arm64.zip && ls -la
+      - name: Publish to builds/pro-wave
+        run: |
+          mkdir pub && cp out/ProWave-macOS-arm64.zip pub/ && cd pub
+          git init -q && git checkout -q -b builds/pro-wave
+          git add . && git -c user.name=ci -c user.email=ci@localhost commit -q -m "Pro Wave build ${GITHUB_SHA::8}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds/pro-wave
