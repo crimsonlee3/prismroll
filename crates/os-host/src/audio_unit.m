@@ -28,7 +28,20 @@ typedef struct {
     float output[2][BlockFrames];
     void *editor;
     double editorScale;
+    // Our DAW: set by the plugin's latency notification; the host asks for the latency only then. Asking every UI tick
+    // waited for the plugin's render lock (60-200 ms per tick with noshige76).
+    int latencyChanged;
 } Host;
+
+static void latency_changed(void *context, AudioUnit unit, AudioUnitPropertyID id, AudioUnitScope scope,
+                            AudioUnitElement element) {
+    (void)unit; (void)id; (void)scope; (void)element;
+    __atomic_store_n(&((Host *)context)->latencyChanged, 1, __ATOMIC_RELEASE);
+}
+
+bool lm_au_take_latency_changed(Host *host) {
+    return __atomic_exchange_n(&host->latencyChanged, 0, __ATOMIC_ACQ_REL) != 0;
+}
 
 typedef struct {
     uint32_t id;
@@ -108,6 +121,7 @@ Host *lm_au_new(uint32_t type, uint32_t subtype, uint32_t manufacturer, int32_t 
         HostCallbackInfo callbacks = {host, beat_and_tempo, musical_time, transport_state, NULL};
         AudioUnitSetProperty(unit, kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global,
                              0, &callbacks, sizeof(callbacks));
+        AudioUnitAddPropertyListener(unit, kAudioUnitProperty_Latency, latency_changed, host);
         return host;
     }
 }
@@ -128,6 +142,7 @@ void lm_au_destroy(Host *host) {
     }
     @autoreleasepool {
         lm_au_close_editor(host);
+        AudioUnitRemovePropertyListenerWithUserData(host->unit, kAudioUnitProperty_Latency, latency_changed, host);
         if (host->initialized) AudioUnitUninitialize(host->unit);
         AudioComponentInstanceDispose(host->unit);
         free(host);

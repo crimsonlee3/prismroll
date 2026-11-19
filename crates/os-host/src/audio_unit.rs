@@ -74,6 +74,7 @@ unsafe extern "C" {
     fn lm_au_get(instance: *mut c_void, id: u32, value: *mut f32) -> bool;
     fn lm_au_set(instance: *mut c_void, id: u32, value: f32, offset: u32) -> bool;
     fn lm_au_latency(instance: *mut c_void) -> f64;
+    fn lm_au_take_latency_changed(instance: *mut c_void) -> bool;
     fn lm_au_offline(instance: *mut c_void, offline: u32);
     fn lm_au_save(instance: *mut c_void, length: *mut usize, owner: *mut *mut c_void) -> *const u8;
     fn lm_au_release_data(data: *mut c_void);
@@ -346,7 +347,9 @@ impl Plugin for Unit {
 
     fn idle(&mut self) {
         if self.requested != 0 { self.activate(self.requested); }
-        if self.rate != 0 {
+        // Our DAW: only when the plugin said its latency changed. Asking every tick waits for the AU's render lock
+        // (heavy plugins: 60-200 ms of frozen UI per tick).
+        if self.rate != 0 && unsafe { lm_au_take_latency_changed(self.ptr()) } {
             self.delay = (unsafe { lm_au_latency(self.ptr()) } * f64::from(self.rate)).round().max(0.) as u32;
         }
     }
