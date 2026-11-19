@@ -386,6 +386,11 @@ mod iosurface {
         }
     }
 
+    // SAFETY: an IOSurface may be used from any thread (it is locked around writes); softbuffer already treats its
+    // CALayer the same way (`SendCALayer`).
+    unsafe impl Send for Surface {}
+    unsafe impl Sync for Surface {}
+
     impl Drop for Surface {
         fn drop(&mut self) {
             unsafe { CFRelease(self.raw) }
