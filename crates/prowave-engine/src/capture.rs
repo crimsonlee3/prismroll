@@ -167,6 +167,16 @@ impl Shared {
 
 /// The device callback's work: peaks, then the samples into the ring. Never allocates or
 /// waits.
+/// Most a device callback may claim as its own latency. Real buffers are milliseconds; anything
+/// past this is a timestamp the backend did not fill in, and skipping it would throw away the
+/// whole recording.
+pub const MAX_CALLBACK_LAG_US: u64 = 500_000;
+
+/// The callback lag to trust: anything above [`MAX_CALLBACK_LAG_US`] is clamped to it.
+pub fn clamp_lag_us(lag_us: u128) -> u64 {
+    (lag_us as u64).min(MAX_CALLBACK_LAG_US)
+}
+
 fn push<T: SizedSample>(data: &[T], channels: usize, producer: &mut Producer<f32>, shared: &Shared)
 where
     f32: FromSample<T>,
@@ -697,8 +707,11 @@ impl Capture {
         source: InputSource,
         latency_us: u32,
     ) -> Result<u32, CaptureError> {
-        let total_us =
-            u64::from(latency_us) + u64::from(self.shared.latency_us.load(Ordering::Relaxed));
+        // Second guard, at the point of use: however the two latencies got there, never skip
+        // more than the clamp allows, or the file would be empty.
+        let total_us = (u64::from(latency_us)
+            + u64::from(self.shared.latency_us.load(Ordering::Relaxed)))
+        .min(MAX_CALLBACK_LAG_US);
         let skip = total_us * u64::from(self.sample_rate) / 1_000_000;
         let from_frame = self.shared.frames_pushed.load(Ordering::Acquire) + skip;
         let id = self.next_id;
@@ -761,10 +774,14 @@ where
             config,
             move |data: &[T], info: &InputCallbackInfo| {
                 let ts = info.timestamp();
+                // The device's buffer lag. Clamped: a backend that leaves one of the two
+                // timestamps unset makes the difference enormous, and the recorder then skips
+                // that many frames — a recording that captures nothing while monitoring works.
                 let lag = ts.callback.duration_since(ts.capture).as_micros();
-                cb_shared
-                    .latency_us
-                    .store(lag.min(u128::from(u32::MAX)) as u32, Ordering::Relaxed);
+                cb_shared.latency_us.store(
+                    clamp_lag_us(lag).min(u64::from(u32::MAX)) as u32,
+                    Ordering::Relaxed,
+                );
                 assert_no_alloc::assert_no_alloc(|| {
                     push(data, channels, &mut producer, &cb_shared);
                     push_monitor(data, &mut monitor);
@@ -782,6 +799,22 @@ where
             None,
         )
         .map_err(backend)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod lag_tests {
+    use super::{clamp_lag_us, MAX_CALLBACK_LAG_US};
+
+    /// A backend that leaves `capture` unset makes the difference astronomically large; trusting
+    /// it meant the recorder skipped hours of audio and saved an empty file while monitoring
+    /// still worked (Traven, 2026-11-20: "no audio came from the input").
+    #[test]
+    fn an_unfilled_timestamp_cannot_swallow_the_recording() {
+        assert_eq!(clamp_lag_us(u128::from(u32::MAX)), MAX_CALLBACK_LAG_US);
+        assert_eq!(clamp_lag_us(0), 0);
+        assert_eq!(clamp_lag_us(12_000), 12_000, "a real buffer lag is kept");
+    }
 }
 
 #[cfg(test)]
