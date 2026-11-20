@@ -401,6 +401,7 @@ fn fader_and_meter(
     db: f32,
     editable: bool,
     peaks: (f32, f32),
+    reduction: f32,
     inactive: bool,
 ) -> Moved {
     let top = area.top() + 8.0;
@@ -463,6 +464,26 @@ fn fader_and_meter(
     hold.0 = levels.0.max(hold.0 - 12.0 * dt);
     hold.1 = levels.1.max(hold.1 - 12.0 * dt);
     ui.ctx().data_mut(|d| d.insert_temp(hold_id, hold));
+    // Gain reduction, beside the peak meters by the fader: a third thin well that fills
+    // downward from the top in orange, 24 dB full scale (Pro Tools' pairing).
+    let gr_left = meter_left + 2.0 * bar_w + 7.0;
+    let gr = Rect::from_min_max(pos2(gr_left, top), pos2(gr_left + 4.0, bottom));
+    g.rect_filled(gr, 0.5, Color32::from_gray(0x08));
+    g.rect_stroke(
+        gr,
+        0.5,
+        Stroke::new(1.0, Color32::from_gray(0x2e)),
+        StrokeKind::Inside,
+    );
+    if reduction > 0.05 && !inactive {
+        let f = (reduction / 24.0).clamp(0.0, 1.0);
+        let h = (bottom - top) * f;
+        g.rect_filled(
+            Rect::from_min_max(pos2(gr.left(), top), pos2(gr.right(), top + h)),
+            0.5,
+            Color32::from_rgb(0xe6, 0xa0, 0x2a),
+        );
+    }
     // One dark housing holds both bars (Logic draws L and R side by side in one well).
     let housing = Rect::from_min_max(
         pos2(meter_left - 2.0, top - 1.0),
@@ -1902,6 +1923,7 @@ pub fn channel_strip(
         vol_db,
         fader_free,
         peaks,
+        reduction,
         inactive,
     );
     if let Some(db) = moved.value {
