@@ -292,6 +292,38 @@ fn small_button(
     resp.clicked()
 }
 
+/// Whether a plug-in parameter name looks like a gain-reduction meter. Hosts have no standard
+/// way to ask an AU/VST3/CLAP compressor for its reduction, but most publish it as a meter
+/// parameter ("GR", "Gain Reduction", "Reduction dB", "Compression").
+fn is_reduction_param(name: &str) -> bool {
+    let n = name.trim().to_lowercase();
+    n == "gr"
+        || n.starts_with("gr ")
+        || n.contains("gain red")
+        || n.contains("gainred")
+        || n.contains("reduction")
+}
+
+/// Gain reduction reported by a hosted compressor, in dB. The host only knows the parameter's
+/// position (0..=1), so a full-scale meter is taken as 30 dB — an approximation, and the only
+/// one available without a per-plug-in table.
+fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
+    let track = p.tracks.get(i)?;
+    for fx in &track.inserts {
+        if fx.hosted == 0 || fx.bypass {
+            continue;
+        }
+        let count = crate::hosted_plugins::param_count(fx.hosted);
+        for k in 0..count {
+            if is_reduction_param(&crate::hosted_plugins::param_name(fx.hosted, k)) {
+                let norm = crate::hosted_plugins::param(fx.hosted, k).clamp(0.0, 1.0);
+                return Some(norm * 30.0);
+            }
+        }
+    }
+    None
+}
+
 /// The strip's EQ thumbnail: the curve of its Channel EQ (`params`), or just "EQ" without one.
 fn eq_thumb(
     g: &Painter,
@@ -1543,7 +1575,15 @@ pub fn channel_strip(
         _ => None,
     };
     let reduction = match key {
-        StripKey::Track(i) => meters.reduction.get(i).copied().unwrap_or(0.0),
+        StripKey::Track(i) => {
+            let stock = meters.reduction.get(i).copied().unwrap_or(0.0);
+            if stock > 0.01 {
+                stock
+            } else {
+                // A third-party compressor does not report to the engine; read its meter knob.
+                hosted_reduction(p, i).unwrap_or(0.0)
+            }
+        }
         _ => 0.0,
     };
 
@@ -2781,6 +2821,28 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             "mixer",
             NameStyle::Coloured,
         );
+    }
+}
+
+#[cfg(test)]
+mod reduction_name_tests {
+    use super::is_reduction_param;
+
+    #[test]
+    fn gain_reduction_parameters_are_recognised() {
+        for name in [
+            "GR",
+            "gr",
+            "GR dB",
+            "Gain Reduction",
+            "GainRed",
+            "Reduction dB",
+        ] {
+            assert!(is_reduction_param(name), "{name}");
+        }
+        for name in ["Threshold", "Ratio", "Makeup", "Attack", "Program"] {
+            assert!(!is_reduction_param(name), "{name}");
+        }
     }
 }
 
