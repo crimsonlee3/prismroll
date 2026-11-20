@@ -3613,11 +3613,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     if let Some(pt) = resp.interact_pointer_pos() {
                         v.grab_beats = beat_of(pt.x) - start_beat;
                     }
-                    // Smart Tool: an edge trims the region instead of moving it.
+                    // Smart Tool: an edge trims the region, a top corner sets a fade, the body
+                    // moves. The fade reuses the Fade tool's own drag state.
                     v.trim_drag = resp.interact_pointer_pos().and_then(|pt| {
                         let reg = p.tracks.get(ti)?.regions.get(ri)?;
                         let audio = p.tracks[ti].kind == TrackKind::Audio;
                         match smart_zone(rr, pt, audio) {
+                            SmartZone::FadeIn => {
+                                v.fade_drag = Some(true);
+                                None
+                            }
+                            SmartZone::FadeOut => {
+                                v.fade_drag = Some(false);
+                                None
+                            }
                             SmartZone::TrimStart => {
                                 Some((ti, ri, reg.start_bar, reg.start_bar + reg.len_bars, true))
                             }
@@ -3643,6 +3652,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     v.group_drag = group;
                 }
                 if resp.dragged() {
+                    // A fade corner of the Smart Tool behaves exactly like the Fade tool.
+                    if let (Some(fade_in), Some(pt)) = (v.fade_drag, resp.interact_pointer_pos()) {
+                        let beats = fade_for_drag(beat_of(pt.x), start_beat, len_beats, fade_in);
+                        let params = &mut p.tracks[ti].regions[ri].params;
+                        if fade_in {
+                            params.fade_in = beats;
+                        } else {
+                            params.fade_out = beats;
+                        }
+                        moved = true;
+                        continue;
+                    }
                     if let Some((tt, tr, start0, end0, at_start)) = v.trim_drag {
                         if (tt, tr) == (ti, ri) {
                             if let Some(pt) = resp.interact_pointer_pos() {
@@ -3688,6 +3709,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 }
                 if resp.drag_stopped() {
                     v.trim_drag = None;
+                    v.fade_drag = None;
                     v.group_drag.clear();
                     moved = true;
                     // Dropped on another audio region: X-Fade crossfades them, the other

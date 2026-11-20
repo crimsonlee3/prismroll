@@ -1734,8 +1734,11 @@ pub fn channel_strip(
         }
         let captions = name_style == NameStyle::Plain;
         if captions && inserts.len() < r.fx_rows && !matches!(key, StripKey::Master) {
+            // The empty slot is drawn at half height; the caption must sit in that half, or its
+            // baseline lands below the slot ("hanging over the edge").
             let empty = row(r.fx + inserts.len() as f32 * 17.0, 15.0);
-            caption(g, empty, tr("Audio FX"));
+            let half = Rect::from_min_size(empty.min, vec2(empty.width(), empty.height() / 2.0));
+            caption(g, half, tr("Audio FX"));
         }
         match key {
             // An Aux strip takes its signal from a bus: it has no sends of its own.
