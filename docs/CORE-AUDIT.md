@@ -60,6 +60,18 @@ the sentence says — do not continue down the chain, because a broken link hide
 | 5.3 | Export stems / MP3 | **not implemented** (plan item, `mp3` appears only as an import extension) | 🔴 known gap |
 | 5.4 | Save the project, quit, reopen | everything comes back | 🟡 AU instruments confirmed saved in build 2 |
 
+## Mechanical audit (run 2026-11-20, every app module)
+
+Every module was checked for three things: does anything call it, does it have tests, do those tests
+pass (624 app tests pass locally).
+
+| Finding | Detail |
+|---|---|
+| **~100 modules, all reachable except one** | `takes.rs` (324 lines, 8 tests) has **no caller anywhere** — the take-folder UI code is unreachable, so "record a second take" cannot work through the interface |
+| **Only three tests behind the piano roll** | `piano_roll.rs` is 2,296 lines with **3 tests** — the surface Traven actually uses most is the least guarded |
+| **Mixer: 3,162 lines, 11 tests** | faders, pans, sends, buses, groups, VCA all in this file; 11 tests cover none of the audio routing |
+| **No integration test exists** | not one test drives project -> record -> edit -> mix -> bounce -> reopen. That is why "it compiles and the units pass" never meant "it works", and why this audit cannot be answered from the test suite either |
+
 ## What is verifiable without Traven
 
 - Code that exists but is unreachable (the pattern engine was one; the Logic reader was another).
