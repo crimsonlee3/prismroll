@@ -2552,6 +2552,7 @@ fn volume_slider(
     i: usize,
     hdr: Rect,
     peaks: (f32, f32),
+    reduction: f32,
     silenced: bool,
 ) {
     // Volume slider (dB, -60..+6; double-click resets to 0 dB) and pan knob.
@@ -2598,6 +2599,36 @@ fn volume_slider(
                 g.rect_filled(r, 1.0, color);
             }
             from = edge;
+        }
+    }
+    // Gain reduction beside the level meters (Pro Tools has the same pairing): a thin bar that
+    // grows downward from the top, orange, full scale 24 dB.
+    if t.inserts.iter().any(|fx| {
+        matches!(
+            fx.kind,
+            prowave_engine::FxKind::Compressor | prowave_engine::FxKind::Limiter
+        ) && !fx.bypass
+    }) {
+        let gr = Rect::from_min_max(
+            pos2(sl.left() - 7.0, sl.top() + 1.0),
+            pos2(sl.left() - 3.0, sl.bottom() - 1.0),
+        );
+        g.rect_filled(gr, 1.0, Color32::from_gray(0x22));
+        if reduction > 0.05 {
+            let h = (reduction / 24.0).clamp(0.0, 1.0) * gr.height();
+            g.rect_filled(
+                Rect::from_min_max(gr.min, pos2(gr.right(), gr.top() + h)),
+                1.0,
+                Color32::from_rgb(0xe6, 0xa0, 0x2a),
+            );
+            // The number, so the pushdown is readable at a glance.
+            g.text(
+                pos2(gr.center().x, gr.bottom() + 7.0),
+                Align2::CENTER_CENTER,
+                format!("-{reduction:.1}"),
+                FontId::proportional(7.5),
+                Color32::from_rgb(0xe6, 0xa0, 0x2a),
+            );
         }
     }
     let knob = pos2(
@@ -2648,6 +2679,8 @@ fn stack_band(p: &Project, i: usize) -> Option<(f64, f64)> {
 #[derive(Clone, Copy)]
 struct HeaderState {
     peaks: (f32, f32),
+    /// Gain reduction of the track's compressors, in dB (Pro Tools shows this beside the level).
+    reduction: f32,
     silenced: bool,
     picked: bool,
     /// Automation is shown (the header has the mode and parameter pop-ups).
@@ -2938,6 +2971,7 @@ fn header(
 ) -> egui::Response {
     let HeaderState {
         peaks,
+        reduction,
         silenced,
         picked,
         auto,
@@ -3035,7 +3069,7 @@ fn header(
         // A stack's level scales the tracks inside it; a Summing Stack is a strip, so it has a
         // pan knob too. A folder track has no pan.
         if show_volume {
-            volume_slider(ui, g, &mut p.tracks[i], i, hdr, peaks, silenced);
+            volume_slider(ui, g, &mut p.tracks[i], i, hdr, peaks, reduction, silenced);
         }
         if show_pan && p.tracks[i].kind == TrackKind::Aux {
             pan_knob(ui, g, &mut p.tracks[i], i, hdr);
@@ -3120,7 +3154,7 @@ fn header(
     }
 
     if show_volume {
-        volume_slider(ui, g, t, i, hdr, peaks, silenced);
+        volume_slider(ui, g, t, i, hdr, peaks, reduction, silenced);
     }
     if show_pan {
         pan_knob(ui, g, t, i, hdr);
@@ -3903,6 +3937,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         let peaks = meters.tracks.get(i).copied().unwrap_or((0.0, 0.0));
         let silenced = silenced_by_solo(p, i);
         let state = HeaderState {
+            reduction: meters.reduction.get(i).copied().unwrap_or(0.0),
             peaks,
             silenced,
             picked: v.track_extra.contains(&i),

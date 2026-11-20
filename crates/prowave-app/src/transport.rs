@@ -591,28 +591,40 @@ fn lcd(
     // Logic lets you type the tempo as well as drag it.
     if resp.double_clicked() {
         s.tempo_edit = Some(format!("{:.2}", p.tempo_at(p.position_beats)));
+        s.tempo_edit_fresh = true;
     }
-    if let Some(text) = &mut s.tempo_edit {
+    if s.tempo_edit.is_some() {
         let edit = Rect::from_min_size(
-            pos2(tempo_rect.center().x - 34.0, tempo_rect.top() + 2.0),
-            vec2(68.0, 20.0),
+            pos2(tempo_rect.center().x - 36.0, tempo_rect.top() + 1.0),
+            vec2(72.0, 22.0),
         );
+        let fresh = std::mem::take(&mut s.tempo_edit_fresh);
+        let mut text = s.tempo_edit.take().unwrap_or_default();
+        let mut keep = true;
         let field = ui.put(
             edit,
-            egui::TextEdit::singleline(text)
-                .horizontal_align(egui::Align::Center)
-                .font(egui::TextStyle::Body),
+            egui::TextEdit::singleline(&mut text)
+                .align(egui::Align2::CENTER_CENTER)
+                .font(egui::TextStyle::Body)
+                .desired_width(70.0),
         );
-        field.request_focus();
-        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if entered || field.lost_focus() {
+        if fresh {
+            field.request_focus();
+        }
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape {
+            keep = false;
+        } else if enter {
             if let Ok(bpm) = text.trim().parse::<f32>() {
                 p.set_tempo_at(p.position_beats, bpm.clamp(5.0, 999.0));
             }
-            s.tempo_edit = None;
-        } else if cancelled {
-            s.tempo_edit = None;
+            keep = false;
+        } else if !field.has_focus() && fresh {
+            keep = false;
+        }
+        if keep {
+            s.tempo_edit = Some(text);
         }
     }
     // With a Tempo track, this is the tempo at the playhead, and dragging changes that one.

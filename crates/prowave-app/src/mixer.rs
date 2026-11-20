@@ -1543,6 +1543,14 @@ pub fn channel_strip(
         let gr_bar = row(r.gain_red + 1.0, 6.0);
         g.rect_filled(gr_bar, 1.0, SLOT_EMPTY);
         if reduction > 0.05 {
+            // The amount, so the bar can be read as a number and not only as a length.
+            g.text(
+                pos2(gr_bar.left() - 3.0, gr_bar.center().y),
+                Align2::RIGHT_CENTER,
+                format!("-{reduction:.1}"),
+                FontId::proportional(7.5),
+                Color32::from_rgb(0xe6, 0xa0, 0x2a),
+            );
             // Gain reduction grows from the right, in orange.
             let w = gr_bar.width() * (reduction / 24.0).min(1.0);
             g.rect_filled(

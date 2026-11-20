@@ -128,6 +128,8 @@ pub struct UiState {
     pub window_cmd: Option<crate::menus::WindowCmd>,
     /// The tempo being typed in the control bar (None when not editing).
     pub tempo_edit: Option<String>,
+    /// The field was opened this frame, so it still needs the keyboard focus.
+    pub tempo_edit_fresh: bool,
     /// Help > Check for Updates Automatically.
     pub update_auto: bool,
     pub bottom: Bottom,
@@ -276,6 +278,7 @@ impl UiState {
             update_check: false,
             window_cmd: None,
             tempo_edit: None,
+            tempo_edit_fresh: false,
             update_auto: true,
             bottom: Bottom::Mixer,
             status: None,

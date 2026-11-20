@@ -7,7 +7,7 @@
 //! loop to the project's tempo and key.
 use crate::apple_loops::{self, LoopTags};
 use crate::i18n::tr;
-use egui::Sense;
+use egui::{pos2, vec2, Sense};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -252,22 +252,39 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
             } else {
                 e.name.clone()
             };
-            let row = ui.selectable_label(false, text);
+            // One interactive row: a widget plus a second overlapping interact swallowed the
+            // drag, so nothing could be dragged out of the browser.
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+            let row = ui.interact(
+                rect,
+                egui::Id::unique(("browser_row", &e.path)),
+                Sense::click_and_drag(),
+            );
+            if row.hovered() {
+                ui.painter().rect_filled(
+                    rect,
+                    2.0,
+                    ui.visuals().widgets.hovered.bg_fill.gamma_multiply(0.6),
+                );
+            }
+            ui.painter().text(
+                pos2(rect.left() + 4.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &text,
+                egui::FontId::proportional(12.5),
+                ui.visuals().text_color(),
+            );
             if e.folder && row.clicked() {
                 enter = Some(e.path.clone());
             } else if !e.folder && row.double_clicked() {
                 add = Some(e.path.clone());
             }
-            // Design: drag a file out of the browser onto the tracks area (or anywhere that
-            // takes a path) instead of having to double-click it.
-            if !e.folder {
-                let drag = ui.interact(row.rect, row.id.with("drag"), Sense::drag());
-                if drag.drag_started() {
-                    egui::DragAndDrop::set_payload(ui.ctx(), e.path.display().to_string());
-                }
-                if drag.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                }
+            if !e.folder && row.drag_started() {
+                egui::DragAndDrop::set_payload(ui.ctx(), e.path.display().to_string());
+            }
+            if !e.folder && row.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
             if let Some(line) = v
                 .tags
