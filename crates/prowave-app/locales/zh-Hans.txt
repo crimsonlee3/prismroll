@@ -917,3 +917,6 @@ Hide = 隐藏
 Expression = 表情
 Breath = 呼吸
 Channel Pressure = 通道压力
+Events = 事件
+TrueMIDI = TrueMIDI
+Ruler = 标尺

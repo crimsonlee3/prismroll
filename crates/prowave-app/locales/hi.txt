@@ -917,3 +917,6 @@ Hide = छिपाएँ
 Expression = एक्सप्रेशन
 Breath = ब्रेथ
 Channel Pressure = चैनल प्रेशर
+Events = ईवेंट
+TrueMIDI = TrueMIDI
+Ruler = रूलर

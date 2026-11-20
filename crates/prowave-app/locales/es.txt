@@ -917,3 +917,6 @@ Hide = Ocultar
 Expression = Expresión
 Breath = Aliento
 Channel Pressure = Presión de canal
+Events = Eventos
+TrueMIDI = TrueMIDI
+Ruler = Regla

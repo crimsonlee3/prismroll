@@ -917,3 +917,6 @@ Hide = Sembunyikan
 Expression = Ekspresi
 Breath = Napas
 Channel Pressure = Tekanan Kanal
+Events = Peristiwa
+TrueMIDI = TrueMIDI
+Ruler = Penggaris

@@ -34,6 +34,10 @@ const TOOLBAR_BG: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
 const ROW_WHITE: Color32 = Color32::from_rgb(26, 26, 26);
 const ROW_BLACK: Color32 = Color32::from_rgb(20, 20, 20);
 const NOTE_SEL: Color32 = Color32::from_rgb(0xe4, 0xff, 0xb0);
+/// Design v4's mint: the active panel buttons (and, later, the note colour).
+const MINT: Color32 = Color32::from_rgb(0x7e, 0xf0, 0xc0);
+/// Width of the TrueMIDI dock on the right (design v4).
+const TRUEMIDI_W: f32 = 260.0;
 /// Logic's velocity colours for a note: green when soft, yellow, then red when hard.
 pub(crate) fn velocity_color(vel: u8) -> Color32 {
     let t = (vel as f32 / 127.0).clamp(0.0, 1.0);
@@ -376,6 +380,10 @@ enum Drag {
 }
 
 pub struct PianoView {
+    /// Design v4: the three panel buttons at the top right (⌥O / ⌥E / ⌥T).
+    pub show_ruler: bool,
+    pub show_events: bool,
+    pub show_truemidi: bool,
     /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
     pub fl: crate::fl_tools_ui::FlTools,
     tool: Tool,
@@ -414,6 +422,9 @@ pub struct PianoView {
 impl Default for PianoView {
     fn default() -> Self {
         Self {
+            show_ruler: true,
+            show_events: true,
+            show_truemidi: false,
             tool: Tool::Draw,
             last_len: 0.0,
             lane: None,
@@ -880,11 +891,102 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let mut snap = s.tracks.snap;
     toolbar(ui, bar, &mut s.piano, has_sel, &mut snap, &mut act);
     s.tracks.snap = snap;
+    // Design v4: the panel buttons, and their key commands (⌥O / ⌥E / ⌥T).
+    let (alt_o, alt_e, alt_t) = ui.input(|i| {
+        let alt = i.modifiers.alt;
+        (
+            alt && i.key_pressed(egui::Key::O),
+            alt && i.key_pressed(egui::Key::E),
+            alt && i.key_pressed(egui::Key::T),
+        )
+    });
+    let v0 = &mut s.piano;
+    if alt_o {
+        v0.show_ruler = !v0.show_ruler;
+    }
+    if alt_e {
+        v0.show_events = !v0.show_events;
+    }
+    if alt_t {
+        v0.show_truemidi = !v0.show_truemidi;
+    }
+    let mut panel_btn = |ui: &mut Ui, right: f32, label: &str, on: bool| -> (f32, bool) {
+        let w = 78.0;
+        let r = Rect::from_min_size(
+            pos2(right - w, bar.center().y - 11.0),
+            vec2(w, 22.0),
+        );
+        let resp = ui.interact(r, egui::Id::unique(("panel_btn", label)), Sense::click());
+        let (fill, ink) = if on {
+            (MINT, Color32::from_gray(0x12))
+        } else {
+            (Color32::from_gray(0x2a), TEXT_DIM)
+        };
+        ui.painter().rect_filled(r, 4.0, fill);
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.5),
+            ink,
+        );
+        (r.left() - 6.0, resp.clicked())
+    };
+    let (x, clicked) = panel_btn(ui, bar.right() - 8.0, &tr("TrueMIDI"), s.piano.show_truemidi);
+    if clicked {
+        s.piano.show_truemidi = !s.piano.show_truemidi;
+    }
+    let (x, clicked) = panel_btn(ui, x, &tr("Events"), s.piano.show_events);
+    if clicked {
+        s.piano.show_events = !s.piano.show_events;
+    }
+    let (_, clicked) = panel_btn(ui, x, &tr("Ruler"), s.piano.show_ruler);
+    if clicked {
+        s.piano.show_ruler = !s.piano.show_ruler;
+    }
     if let Some(preset) = act.transform {
         s.transform.open_with(preset);
     }
     if act.undo.is_some() {
         s.undo_cmd = act.undo;
+    }
+
+    if s.piano.show_truemidi {
+        // Design v4's dock. The engine is not wired yet: the panel says so rather than
+        // pretending, and the rest of the layout already makes room for it.
+        let dock = Rect::from_min_max(pos2(body.right() - TRUEMIDI_W, body.top()), body.max);
+        ui.painter().rect_filled(dock, 0.0, Color32::from_gray(0x22));
+        ui.painter().vline(
+            dock.left(),
+            dock.y_range(),
+            Stroke::new(1.0, Color32::from_gray(0x14)),
+        );
+        ui.painter().text(
+            pos2(dock.left() + 12.0, dock.top() + 18.0),
+            Align2::LEFT_TOP,
+            "TrueMIDI",
+            FontId::proportional(15.0),
+            Color32::from_gray(0xe8),
+        );
+        ui.painter().circle_filled(
+            pos2(dock.left() + 96.0, dock.top() + 23.0),
+            4.0,
+            Color32::from_rgb(0xe0, 0x8a, 0x3a),
+        );
+        ui.painter().text(
+            pos2(dock.left() + 106.0, dock.top() + 18.0),
+            Align2::LEFT_TOP,
+            "engine not connected",
+            FontId::proportional(11.0),
+            TEXT_DIM,
+        );
+        ui.painter().text(
+            pos2(dock.left() + 12.0, dock.top() + 48.0),
+            Align2::LEFT_TOP,
+            "Drop audio, or Record from an input.\nThe engine listens on 127.0.0.1:8765.",
+            FontId::proportional(11.5),
+            TEXT_DIM,
+        );
     }
 
     let Some((ti, ri)) = region else {
@@ -922,10 +1024,17 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 
     // Layout.
     let insp = Rect::from_min_size(body.min, vec2(INSPECTOR_W, body.height()));
-    let editor = Rect::from_min_max(pos2(insp.right(), body.top()), body.max);
-    let lower = editor.bottom() - SB_H - VEL_H - 4.0;
+    let dock_w = if s.piano.show_truemidi { TRUEMIDI_W } else { 0.0 };
+    let editor = Rect::from_min_max(
+        pos2(insp.right(), body.top()),
+        pos2(body.right() - dock_w, body.bottom()),
+    );
+    let ruler_h = if s.piano.show_ruler { RULER_H } else { 0.0 };
+    let region_h = if s.piano.show_ruler { REGION_H } else { 0.0 };
+    let vel_h = if s.piano.show_events { VEL_H } else { 0.0 };
+    let lower = editor.bottom() - SB_H - vel_h - 4.0;
     let keys = Rect::from_min_max(
-        pos2(editor.left(), editor.top() + RULER_H + REGION_H),
+        pos2(editor.left(), editor.top() + ruler_h + region_h),
         pos2(editor.left() + KEYS_W, lower),
     );
     let grid = Rect::from_min_max(
@@ -950,7 +1059,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     );
     let ruler = Rect::from_min_max(
         pos2(grid.left(), editor.top()),
-        pos2(editor.right(), editor.top() + RULER_H),
+        pos2(editor.right(), editor.top() + ruler_h),
     );
     let region_bar = Rect::from_min_max(
         pos2(grid.left(), ruler.bottom()),
@@ -2291,5 +2400,20 @@ mod tests {
         // Nothing to scroll, or no size yet.
         assert_eq!(thumb_len(400.0, 0.0, 0.0), 400.0);
         assert_eq!(thumb_len(400.0, f32::NAN, 200.0), 400.0);
+    }
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use crate::piano_roll::PianoView;
+
+    /// Design v4: the roll opens with the ruler and the event panel showing, the TrueMIDI dock
+    /// closed (it is the widest panel and starts hidden).
+    #[test]
+    fn the_panels_start_in_the_designed_state() {
+        let v = PianoView::default();
+        assert!(v.show_ruler, "ruler on");
+        assert!(v.show_events, "events on");
+        assert!(!v.show_truemidi, "truemidi off");
     }
 }

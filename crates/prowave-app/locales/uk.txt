@@ -917,3 +917,6 @@ Hide = Сховати
 Expression = Експресія
 Breath = Дихання
 Channel Pressure = Тиск каналу
+Events = Події
+TrueMIDI = TrueMIDI
+Ruler = Лінійка

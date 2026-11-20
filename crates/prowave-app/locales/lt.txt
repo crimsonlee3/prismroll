@@ -917,3 +917,6 @@ Hide = Slėpti
 Expression = Išraiška
 Breath = Kvėpavimas
 Channel Pressure = Kanalo spaudimas
+Events = Įvykiai
+TrueMIDI = TrueMIDI
+Ruler = Liniuotė

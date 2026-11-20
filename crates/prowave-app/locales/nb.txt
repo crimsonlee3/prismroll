@@ -917,3 +917,6 @@ Hide = Skjul
 Expression = Uttrykk
 Breath = Pust
 Channel Pressure = Kanaltrykk
+Events = Hendelser
+TrueMIDI = TrueMIDI
+Ruler = Linjal

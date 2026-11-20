@@ -917,3 +917,6 @@ Hide = Ausblenden
 Expression = Expression
 Breath = Breath
 Channel Pressure = Kanal-Aftertouch
+Events = Ereignisse
+TrueMIDI = TrueMIDI
+Ruler = Lineal

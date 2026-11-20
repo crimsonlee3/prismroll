@@ -917,3 +917,6 @@ Hide = Itago
 Expression = Expression
 Breath = Breath
 Channel Pressure = Channel Pressure
+Events = Mga Kaganapan
+TrueMIDI = TrueMIDI
+Ruler = Ruler

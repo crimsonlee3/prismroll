@@ -917,3 +917,6 @@ Hide = Ukryj
 Expression = Ekspresja
 Breath = Oddech
 Channel Pressure = Nacisk kanału
+Events = Zdarzenia
+TrueMIDI = TrueMIDI
+Ruler = Linijka

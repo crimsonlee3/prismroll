@@ -917,3 +917,6 @@ Hide = Piilota
 Expression = Ilmaisu
 Breath = Puhallus
 Channel Pressure = Kanavapaine
+Events = Tapahtumat
+TrueMIDI = TrueMIDI
+Ruler = Viivain
