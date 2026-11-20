@@ -10,6 +10,7 @@
 //! drawn but not functional yet.
 //!
 //! [`channel_strip`] is also used by the Inspector's two strips.
+use prowave_engine::FxKind;
 use crate::i18n::{tr, trf};
 use crate::model::{
     AutoMode, AutoTarget, Automation, Insert, Project, SendSlot, TrackKind, MAX_SENDS,
@@ -629,6 +630,7 @@ pub struct Rows {
     setting: f32,
     gain_red: f32,
     eq: f32,
+    comp: f32,
     input: f32,
     fx: f32,
     fx_rows: usize,
@@ -648,7 +650,8 @@ pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
     let setting = top + 6.0;
     let gain_red = setting + 20.0;
     let eq = gain_red + 12.0;
-    let input = eq + 28.0;
+    let comp = eq + 28.0;
+    let input = comp + 20.0;
     let fx = input + 22.0;
     let sends = fx + fx_rows as f32 * 17.0 + 4.0;
     let output = sends + send_rows as f32 * 17.0 + 3.0;
@@ -660,6 +663,7 @@ pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
         setting,
         gain_red,
         eq,
+        comp,
         input,
         fx,
         fx_rows,
@@ -1260,23 +1264,20 @@ fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
 
 /// Logic's channel strip: clicking the EQ slot opens the Channel EQ, inserting the stock one when
 /// the strip has none. Returns nothing; the window is opened through `MixerView::fx_window`.
-fn open_or_insert_channel_eq(p: &mut Project, v: &mut MixerView, i: usize) {
-    let existing = p.tracks.get(i).and_then(|t| {
-        t.inserts
-            .iter()
-            .position(|fx| matches!(fx.kind, prowave_engine::FxKind::ChannelEq | prowave_engine::FxKind::MultiEq))
-    });
+fn open_or_insert(p: &mut Project, v: &mut MixerView, i: usize, kind: FxKind) {
+    let same = |k: FxKind| {
+        k == kind
+            || (kind == FxKind::ChannelEq && k == FxKind::MultiEq)
+    };
+    let existing = p
+        .tracks
+        .get(i)
+        .and_then(|t| t.inserts.iter().position(|fx| same(fx.kind)));
     match existing {
         Some(k) => v.fx_window = Some((i, k)),
         None => {
             let k = p.tracks.get(i).map_or(0, |t| t.inserts.len());
-            apply_insert(
-                p,
-                v,
-                i,
-                k,
-                InsertAct::Add(Insert::new(prowave_engine::FxKind::ChannelEq)),
-            );
+            apply_insert(p, v, i, k, InsertAct::Add(Insert::new(kind)));
         }
     }
 }
@@ -1550,7 +1551,22 @@ pub fn channel_strip(
             // The slot was painted but never interactive, so clicking it did nothing.
             let resp = ui.interact(eq_r, id(ns, (key, "eq")), Sense::click());
             if resp.clicked() {
-                open_or_insert_channel_eq(p, v, i);
+                open_or_insert(p, v, i, FxKind::ChannelEq);
+            }
+            // The Compressor slot Logic puts under the EQ: same behaviour.
+            let comp_r = row(r.comp, 16.0);
+            let comp_name = p
+                .tracks
+                .get(i)
+                .and_then(|t| t.inserts.iter().find(|fx| fx.kind == FxKind::Compressor))
+                .map(|fx| fx.name().to_string());
+            match &comp_name {
+                Some(name) => slot(g, comp_r, name, SLOT_GRAY, TEXT),
+                None => slot(g, comp_r, "", SLOT_EMPTY, TEXT),
+            }
+            let comp_resp = ui.interact(comp_r, id(ns, (key, "comp")), Sense::click());
+            if comp_resp.clicked() {
+                open_or_insert(p, v, i, FxKind::Compressor);
             }
         }
         let input_r = row(r.input, 16.0);
@@ -2730,8 +2746,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 mod tests {
     use super::*;
     use egui::PointerButton;
-    use prowave_engine::FxKind;
-
+    
     /// A project with an audio-style track and an Aux track, and its mixer drawn in a window
     /// 1400 by 700 points.
     fn mixer_project() -> Project {
@@ -2958,13 +2973,20 @@ mod tests {
         let mut p = Project::empty();
         let t = p.add_track(TrackKind::Instrument);
         let mut v = MixerView::default();
-        open_or_insert_channel_eq(&mut p, &mut v, t);
+        open_or_insert(&mut p, &mut v, t, FxKind::ChannelEq);
         assert_eq!(p.tracks[t].inserts.len(), 1, "one Channel EQ inserted");
         assert_eq!(p.tracks[t].inserts[0].kind, FxKind::ChannelEq);
         assert_eq!(v.fx_window, Some((t, 0)), "and its window opened");
         // Clicking again opens the EQ that is there instead of stacking another one.
-        open_or_insert_channel_eq(&mut p, &mut v, t);
+        open_or_insert(&mut p, &mut v, t, FxKind::ChannelEq);
         assert_eq!(p.tracks[t].inserts.len(), 1);
+        // The Compressor slot under it behaves the same way.
+        open_or_insert(&mut p, &mut v, t, FxKind::Compressor);
+        assert_eq!(p.tracks[t].inserts.len(), 2);
+        assert_eq!(p.tracks[t].inserts[1].kind, FxKind::Compressor);
+        assert_eq!(v.fx_window, Some((t, 1)));
+        open_or_insert(&mut p, &mut v, t, FxKind::Compressor);
+        assert_eq!(p.tracks[t].inserts.len(), 2, "no duplicate compressor");
     }
 
     #[test]
