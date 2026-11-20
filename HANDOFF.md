@@ -178,6 +178,11 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
   Reading `+0x10` as a link silently yields a `*Automation` region with zero notes.
 - A `ProjectData` whose root length (`+0x10`) exceeds the file is truncated: return an error, not an
   empty song. Clamping the walk to `data.len()` hides it.
+- **Local builds now work on Traven's Mac** (set up 2026-11-20): `CARGO_HOME` inside the workspace
+  (884 MB, `cargo fetch --locked` through the USTC mirror, git-excluded) gives `cargo build -p
+  prowave-app` in **3 m 10 s** and `cargo test -p prowave-app` in **38 s** — no CI round trip. Run it
+  with full disk access: the Flex tests write a render cache outside the workspace and fail with
+  `EPERM: Operation not permitted` under the sandbox, which looks like a product bug but is not.
 - On this Mac, `cargo` cannot reach crates.io (sparse index transfers 0 bytes), but a USTC sparse
   mirror works: `[source.crates-io] replace-with = "ustc"` → `sparse+https://mirrors.ustc.edu.cn/crates.io-index/`,
   with `CARGO_HOME` inside the workspace so the sandbox allows it. `song.rs` has no dependencies, so
@@ -191,6 +196,9 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
   `chmod +x` on disk, not only in the index.
 
 ## Log
+- 2026-11-20 DeepSeek: local Rust build cache set up (884 MB) — app builds in 3 m 10 s, 623 app tests
+  in 38 s. Found the three "failing" Flex tests were the file sandbox denying the render cache
+  (EPERM), not a code bug; unsandboxed they pass.
 - 2026-11-20 DeepSeek: `xtask status` fixed (counts every `fn from_menu` module → 104 became 118);
   menus batch 1: removed duplicate File > Close, wired Window > Minimize/Zoom/Bring All to Front and
   View > Show Markers → **122 of 180**; CI test job added and green (622 app tests really do pass).
