@@ -2601,35 +2601,45 @@ fn volume_slider(
             from = edge;
         }
     }
-    // Gain reduction beside the level meters (Pro Tools has the same pairing): a thin bar that
-    // grows downward from the top, orange, full scale 24 dB.
-    if t.inserts.iter().any(|fx| {
-        matches!(
-            fx.kind,
-            prowave_engine::FxKind::Compressor | prowave_engine::FxKind::Limiter
-        ) && !fx.bypass
-    }) {
-        let gr = Rect::from_min_max(
-            pos2(sl.left() - 7.0, sl.top() + 1.0),
-            pos2(sl.left() - 3.0, sl.bottom() - 1.0),
+    // Gain reduction beside the level meters (Pro Tools pairs the two): a thin bar that grows
+    // downward from the top, orange, full scale 24 dB. Always drawn, dim at rest — a meter that
+    // only appears when a compressor is inserted is a meter nobody finds.
+    let gr = Rect::from_min_max(
+        pos2(sl.left() - 8.0, hdr.top() + 4.0),
+        pos2(sl.left() - 4.0, hdr.bottom() - 4.0),
+    );
+    // It has to read as a meter at rest: a dark well with a visible outline, not a dark tick
+    // on a dark header (which is why it looked missing).
+    g.rect_filled(gr, 1.0, Color32::from_gray(0x14));
+    g.rect_stroke(
+        gr,
+        1.0,
+        Stroke::new(1.0, Color32::from_gray(0x6a)),
+        StrokeKind::Inside,
+    );
+    // A hairline at the top marks full scale, so an empty meter still shows where it starts.
+    g.line_segment(
+        [pos2(gr.left(), gr.top()), pos2(gr.right(), gr.top())],
+        Stroke::new(1.0, Color32::from_gray(0x8a)),
+    );
+    let pushed = reduction.max(0.0);
+    if pushed > 0.05 {
+        let h = (pushed / 24.0).clamp(0.0, 1.0) * gr.height();
+        g.rect_filled(
+            Rect::from_min_max(gr.min, pos2(gr.right(), gr.top() + h)),
+            1.0,
+            Color32::from_rgb(0xe6, 0xa0, 0x2a),
         );
-        g.rect_filled(gr, 1.0, Color32::from_gray(0x22));
-        if reduction > 0.05 {
-            let h = (reduction / 24.0).clamp(0.0, 1.0) * gr.height();
-            g.rect_filled(
-                Rect::from_min_max(gr.min, pos2(gr.right(), gr.top() + h)),
-                1.0,
-                Color32::from_rgb(0xe6, 0xa0, 0x2a),
-            );
-            // The number, so the pushdown is readable at a glance.
-            g.text(
-                pos2(gr.center().x, gr.bottom() + 7.0),
-                Align2::CENTER_CENTER,
-                format!("-{reduction:.1}"),
-                FontId::proportional(7.5),
-                Color32::from_rgb(0xe6, 0xa0, 0x2a),
-            );
-        }
+    }
+    // The number while it is pushing, so the amount is readable and not only a length.
+    if pushed > 0.05 {
+        g.text(
+            pos2(gr.center().x - 1.0, gr.bottom() + 8.0),
+            Align2::CENTER_CENTER,
+            format!("-{pushed:.1}"),
+            FontId::proportional(8.0),
+            Color32::from_rgb(0xe6, 0xa0, 0x2a),
+        );
     }
     let knob = pos2(
         travel.0 + (travel.1 - travel.0) * db_to_slider(t.volume_db),
