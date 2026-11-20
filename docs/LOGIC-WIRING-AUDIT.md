@@ -39,12 +39,12 @@ Every row is a Logic control. Status from the 2026-11-20 read of `mixer.rs`/`ins
 
 | Control | Logic behaviour | Status |
 |---|---|---|
-| EQ slot | click inserts stock **Channel EQ** and opens it; click again opens | `PAINTED` — fix first |
-| Compressor slot | same, stock **Compressor** | `PAINTED` |
+| EQ slot | click inserts stock **Channel EQ** and opens it; click again opens | **`WIRED` 2026-11-20** (`open_or_insert_channel_eq`, test) |
+| Compressor slot | same, stock **Compressor** | `MISSING` — the strip has no compressor row at all (`Rows`: setting, gain_red, eq, input, fx, …); adding one is a layout change in `Rows`/`row()` |
 | Setting menu | plug-in list for the strip | `WIRED` (`setting_menu`) |
 | Audio FX rows | insert, drag to move, Option-drag copy, bypass | `WIRED` (`insert_slot`) |
 | Instrument slot | pick a plug-in, open its window | `WIRED` (build 2) |
-| Input / Output | routing pickers | `MENU-ONLY` |
+| Input / Output | routing pickers | `WIRED` (checked: both have `ui.interact` ids at mixer.rs 1608 / 1692) |
 | Sends + level knob | send to bus, pre/post | `WIRED` |
 | Group | mix group membership | `WIRED` |
 | VCA | assign to VCA | `WIRED` |
