@@ -136,6 +136,9 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 The pass/fail chain is `docs/CORE-AUDIT.md`. Stop polishing (menus, single controls): they are
 1000 cuts.
 
+0. 🔵 **Logic parity wiring audit** — `docs/LOGIC-WIRING-AUDIT.md`: the method + the channel-strip
+   table. First rows: EQ slot and Compressor slot are `PAINTED` (drawn, never interactive) and must
+   insert the stock plug-in and open it (`s.mixer.fx_window`). Baseline = Logic; GUI polish last.
 1. 🔵 **FL piano roll, to the approved design v4** (in progress, NOT started in code). What exists:
    the Logic-style roll + build 4's nine FL icon tools in FL order with FL keys (P/B/D/T/C/E/X/Z/Y)
    and the FL Tools menu. What design v4 adds and is missing: Logic-style panel show/hide buttons
