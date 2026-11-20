@@ -245,13 +245,22 @@ fn slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
 /// The name of an empty slot, as Logic writes it in the inspector's channel strips ("Audio FX",
 /// "Sends", "Group"): the Mixer has these in its label column, the inspector has no column.
 fn caption(g: &Painter, r: Rect, text: &str) {
-    g.text(
-        r.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(10.0),
-        TEXT_DIM,
-    );
+    // Fit the text to its slot: "Audio FX" at 10 pt is wider than a narrow strip, so it used to
+    // spill over the slot's edge (Traven: "hanging kind of over").
+    let max = (r.width() - 6.0).max(8.0);
+    let mut size = 10.0;
+    let fits = |size: f32| {
+        g.layout_no_wrap(text.to_string(), FontId::proportional(size), TEXT_DIM)
+            .size()
+            .x
+            <= max
+    };
+    while size > 6.0 && !fits(size) {
+        size -= 0.5;
+    }
+    let font = FontId::proportional(size);
+    let shown = elide(g, text, &font, max);
+    g.text(r.center(), Align2::CENTER_CENTER, shown, font, TEXT_DIM);
 }
 
 fn small_button(
