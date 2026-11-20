@@ -23,6 +23,8 @@ const FORMAT_LPCM: u32 = fourcc(b"lpcm");
 const FORMAT_FLAGS: u32 = 1 | 8 | 32;
 
 const SCOPE_GLOBAL: u32 = 0;
+/// `kAudioUnitProperty_MaximumFramesPerSlice`: how many frames the unit must be able to render.
+const PROP_MAXIMUM_FRAMES_PER_SLICE: u32 = 14;
 const SCOPE_INPUT: u32 = 1;
 const SCOPE_OUTPUT: u32 = 2;
 
@@ -133,7 +135,13 @@ extern "C" {}
 #[link(name = "AudioToolbox", kind = "framework")]
 extern "C" {
     fn AudioComponentFindNext(after: Component, desc: *const Description) -> Component;
-    fn MusicDeviceMIDIEvent(unit: Unit, status: u32, data1: u32, data2: u32, offset: u32) -> OsStatus;
+    fn MusicDeviceMIDIEvent(
+        unit: Unit,
+        status: u32,
+        data1: u32,
+        data2: u32,
+        offset: u32,
+    ) -> OsStatus;
     fn AudioComponentGetDescription(component: Component, out: *mut Description) -> OsStatus;
     fn AudioComponentCopyName(component: Component, out: *mut CfRef) -> OsStatus;
     fn AudioComponentInstanceNew(component: Component, out: *mut Unit) -> OsStatus;
@@ -443,6 +451,18 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
         )
     {
         return Err(fail("take an input"));
+    }
+    // Audio Units default MaximumFramesPerSlice to a small number. A unit that is asked for
+    // more returns kAudioUnitErr_TooManyFramesToProcess (the "block size" error third-party
+    // plug-ins report) and some of them then spin, which shows up as a pegged CPU meter.
+    let max_frames: u32 = (block as u32).max(1024);
+    if !set(
+        PROP_MAXIMUM_FRAMES_PER_SLICE,
+        SCOPE_GLOBAL,
+        std::ptr::from_ref(&max_frames).cast(),
+        std::mem::size_of::<u32>(),
+    ) {
+        return Err(fail("block size"));
     }
     // SAFETY: `unit` is a valid, configured unit.
     if unsafe { AudioUnitInitialize(unit) } != 0 {

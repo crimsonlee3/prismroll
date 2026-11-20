@@ -294,7 +294,11 @@ impl Remote {
             .arg(&wake_name)
             .arg(&info.name)
             .arg(&info.path)
-            .arg(if info.instrument { "instrument" } else { "effect" })
+            .arg(if info.instrument {
+                "instrument"
+            } else {
+                "effect"
+            })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -608,9 +612,14 @@ impl RemoteProcessor {
         let events = &events[..events.len().min(MAX_EVENTS)];
         for (slot, e) in shared.events.iter().zip(events) {
             slot[0].store(e.frame, Ordering::Relaxed);
-            slot[1].store(u32::from_le_bytes([e.data[0], e.data[1], e.data[2], 0]), Ordering::Relaxed);
+            slot[1].store(
+                u32::from_le_bytes([e.data[0], e.data[1], e.data[2], 0]),
+                Ordering::Relaxed,
+            );
         }
-        shared.event_count.store(events.len() as u32, Ordering::Relaxed);
+        shared
+            .event_count
+            .store(events.len() as u32, Ordering::Relaxed);
         shared.frames.store(frames as u32, Ordering::Relaxed);
         let asked = asked.wrapping_add(1);
         shared.asked.store(asked, Ordering::Release);
@@ -730,7 +739,12 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, blo
         let count = (shared.event_count.load(Ordering::Relaxed) as usize).min(MAX_EVENTS);
         for (e, slot) in events.iter_mut().zip(&shared.events[..count]) {
             let b = slot[1].load(Ordering::Relaxed).to_le_bytes();
-            *e = MidiEvent { frame: slot[0].load(Ordering::Relaxed).min(frames.saturating_sub(1) as u32), data: [b[0], b[1], b[2]] };
+            *e = MidiEvent {
+                frame: slot[0]
+                    .load(Ordering::Relaxed)
+                    .min(frames.saturating_sub(1) as u32),
+                data: [b[0], b[1], b[2]],
+            };
         }
         processor.process(&mut left[..frames], &mut right[..frames], &events[..count]);
         for i in 0..frames {
