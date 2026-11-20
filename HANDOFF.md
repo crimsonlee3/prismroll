@@ -1,0 +1,95 @@
+# Our DAW — handoff (keep this file current)
+
+**Read this first if you are an agent picking the work up** (Claude, DeepSeek Harness, anyone).
+Update the "Status" and "Next" sections and the log at the bottom every time you finish a step,
+and commit it with the step. Last updated: 2026-11-20 by Claude (Opus 5.5).
+
+## Who and what
+- Owner: **Traven** (music producer; M1 MacBook, 16 GB RAM, macOS; Logic Pro 11.0.1, Studio One 5.5,
+  formerly FL Studio; Universal Audio Apollo; uses Evertone, noshigeSound, FabFilter, some Waves).
+- Goal: **our own DAW** that has *all of Logic Pro's functionality, inside and out*, moves as smoothly
+  as Logic, plus FL Studio's piano roll and workflow, opens FL / Logic / Studio One 5.5 projects,
+  hosts AU / VST3 / CLAP (instruments and effects), and later remote collaboration.
+- Base: **Pro Wave** (Rust, egui, GPL-3.0) — chosen 2026-11-20 because it felt much smoother than
+  ML Studio. ML Studio (branch `our-daw`) is now a parts bin (FL file reader, FL tools, collab, export).
+
+## Where things are
+- Repo: `crimsonlee3/prismroll` (private). Branches:
+  - **`pro-wave`** — the DAW (this file). Forked from `fabox-os/Pro-Wave` @ `ce5bdc5` (0.3.0).
+  - `our-daw` — ML Studio fork (perf fixes, timing log); parts bin.
+  - `fl2logic` — the FL→Logic converter (paused until Traven is back at his Apollo).
+  - `builds/pro-wave` — CI output: `ProWave-macOS-arm64.zip`.
+- CI: `.github/workflows/our-daw-prowave-mac.yml` builds the Mac app (Apple Silicon, ad-hoc signed)
+  on every push to `pro-wave` and force-pushes it to `builds/pro-wave`.
+- Docs in the claude.ai project "Audio Software Development": `claude/OUR-DAW-PLAN.md` (order of work),
+  `claude/OUR-DAW-PERF-AUDIT.md` (ML Studio findings), feature comparison doc
+  https://claude.ai/artifact/D7fhZjRf3SWxJPY9CdeMYw (Logic 13 vs ML Studio vs Pro Wave).
+
+## Build, test, deliver
+```sh
+cargo build -p prowave-app                 # app
+cargo test -p prowave-app -p prowave-engine -p prowave-plugin-host -p prowave-fl-tools
+cargo xtask check                          # fmt, clippy -D warnings, tests, no-alloc check
+```
+- Linux needs `libasound2-dev pkg-config`. Audio Unit code (`crates/prowave-plugin-host/src/au.rs`)
+  only compiles on macOS — the CI build is its check.
+- **Every on-screen `tr("…")` text needs all 16 translations** in `crates/prowave-app/locales/*.txt`
+  or `i18n::tests::every_language_translates_every_text` fails.
+- Deliver to Traven's Mac: put the zip in `~/Downloads`, **quit the running Pro Wave, delete the old
+  `Pro Wave.app` and the old zip** (Traven: "close and delete old version every time"), unzip, then he
+  opens it with right-click > Open (ad-hoc signed).
+
+## Rules from Traven (always)
+1. Never claim something works until Traven has seen/heard it on his Mac ("built, not confirmed").
+2. Close and delete the old version every time a new one is installed.
+3. Work on copies of his projects; never touch originals. Keep repos and music private.
+4. Deletions only with his OK (except old builds — rule 2).
+5. Usage is limited: do the cheapest testable step first; keep this handoff current.
+6. Updates organised and colour-coded: 🟢 confirmed by Traven · 🟡 built, not confirmed · 🔵 in progress · 🔴 not started.
+7. Every fix gets a test (guard) and a line in LESSONS below.
+8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
+
+## Status (newest first)
+- 🟡 **Build 3** (installed in `~/Downloads/Pro Wave.app`): **FL Tools** menu in the Piano Roll —
+  Quantize (FL templates), Arpeggiate, Chop, Strum, Flip, Claw Machine, LFO (velocity), Limit,
+  Randomize, Glue, Chop from Start. Code: `crates/prowave-fl-tools` (ported from Lemon/ML Studio,
+  62 tests incl. FL-verified ones) + `crates/prowave-app/src/fl_tools_ui.rs`.
+- 🟢 **Build 2**: Audio Unit **instrument** plug-ins on software instrument tracks (Traven: "it's
+  working, definitely smoother"). Instrument slot menu with search; saved in projects.
+  Code: `MidiEvent` + `Processor::process_events` (plugin-host), sandbox shared-memory events,
+  `MusicDeviceMIDIEvent` (au.rs), `BlockInstrument` + `SfPlayer::hosted` (engine),
+  `Track::plugin_instrument`, `engine_sync.rs`, `mixer.rs::instrument_slot`.
+- 🔵 Craft Anything 0.6.1: app `.dmg` + CLI zip are in `~/Downloads`; install + connect its MCP server
+  (`craft-anything-cli mcp`) still to do.
+
+## Next (Traven's order, 2026-11-20)
+1. 🔵 **Piano roll from ML Studio / FL Studio** — stage 1 done (tools). Stage 2: FL editing tools
+   (paint, slice, mute, stamp chords, ghost notes), per-note pan / release / fine pitch / colour
+   (extend `model::Note` + `NoteDoc`; ~59 struct literals use `Note { … }`), knob-style dialogs,
+   translations for the FL Tools texts.
+2. 🔴 **Menus to 100%** — `cargo xtask status`: 104 of 181 menu entries work; the list of dead ones is
+   ROADMAP.md §3b "Controls that do nothing yet".
+3. 🔵 **Install Craft Anything** on the Mac and connect its MCP server.
+4. 🔴 **VST3 and CLAP instruments** — `vst3.rs` / `clap.rs` `process` ignore `_events`; add VST3
+   IEventList (NoteOn/NoteOff) and CLAP input events (CLAP_EVENT_NOTE_ON/OFF, MIDI), detect
+   instruments in the scans (VST3 subcategory "Instrument", CLAP feature "instrument"), handle zero
+   audio inputs.
+5. 🔴 **Review everything for bugs** — `cargo xtask check`, then a full read of the new code.
+6. Then (plan doc): FL project import (port `os-flp` from branch `our-daw`), Logic project import
+   (ProjectData decoding from the FL2Logic captures), sidechain, offline bounce / MP3 / stems,
+   freeze, Smart Controls / MIDI learn, Logic-style routing, channel-strip views, Studio One 5.5,
+   interface styles (Logic / Studio One / FL / Pro Tools / custom), performance on all M1 cores.
+
+## Lessons
+- ML Studio felt laggy on Mac because its CPU canvas was copied whole every frame and it polled AU
+  latency every UI tick (heavy AUs block 60–200 ms on the render lock). Never call into plug-in code
+  per frame on the UI thread; Pro Wave runs each plug-in in its own process, which avoids this.
+- Pro Wave instrument plug-ins render 128-frame blocks one block late (2.7 ms at 48 kHz), like its
+  hosted effects.
+- `git commit -a` in the ML Studio clone dropped the +x bit of vendored LAME scripts (CI broke): set
+  `chmod +x` on disk, not only in the index.
+
+## Log
+- 2026-11-20 Claude: build 3 (FL Tools), Craft Anything downloaded, this handoff created.
+- 2026-11-20 Claude: build 2 (AU instruments) confirmed by Traven.
+- 2026-11-20 Claude: base switched from ML Studio to Pro Wave (Traven).
