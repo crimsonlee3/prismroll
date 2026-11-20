@@ -109,3 +109,4 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 - 2026-11-20 Claude: build 3 (FL Tools), Craft Anything downloaded, this handoff created.
 - 2026-11-20 Claude: build 2 (AU instruments) confirmed by Traven.
 - 2026-11-20 Claude: base switched from ML Studio to Pro Wave (Traven).
+- 2026-11-20: Piano roll design v4 — tools are icons (pencil, brush, eraser, muted note, slice, dashed select, stretch, zoom, speaker); Logic-style panel show/hide buttons (Ruler ⌥O, Events ⌥E, TrueMIDI ⌥T) + close X on TrueMIDI. Waiting on Traven approval.
