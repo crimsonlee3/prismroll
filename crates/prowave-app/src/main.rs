@@ -83,6 +83,7 @@ mod transform;
 mod transform_ui;
 mod transport;
 mod truemidi;
+mod truemidi_split;
 mod ui_scale;
 #[cfg(test)]
 mod ui_test;

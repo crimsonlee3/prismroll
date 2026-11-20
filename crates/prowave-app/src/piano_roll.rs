@@ -1250,8 +1250,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                 Rect::from_min_size(pos2(dock.left() + 8.0, y), vec2(dock.width() - 16.0, 30.0));
             let open =
                 Rect::from_min_size(pos2(row.right() - 52.0, row.top() + 4.0), vec2(48.0, 22.0));
+            let split_r =
+                Rect::from_min_size(pos2(row.right() - 108.0, row.top() + 4.0), vec2(52.0, 22.0));
             // Dragging the row (anywhere but the Open button) carries the MIDI file to a track.
-            let drag_r = Rect::from_min_max(row.min, pos2(open.left() - 4.0, row.bottom()));
+            let drag_r = Rect::from_min_max(row.min, pos2(split_r.left() - 4.0, row.bottom()));
             let drag = ui.interact(
                 drag_r,
                 egui::Id::unique(("truemidi_drag", i)),
@@ -1300,6 +1302,26 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                 FontId::proportional(10.5),
                 Color32::from_gray(0xe8),
             );
+            let split_resp = ui.interact(
+                split_r,
+                egui::Id::unique(("truemidi_split", i)),
+                Sense::click(),
+            );
+            ui.painter()
+                .rect_filled(split_r, 3.0, Color32::from_gray(0x3d));
+            ui.painter().text(
+                split_r.center(),
+                Align2::CENTER_CENTER,
+                "Split",
+                FontId::proportional(10.5),
+                Color32::from_gray(0xe8),
+            );
+            if split_resp.clicked() {
+                match crate::truemidi_split::import_split(p, std::path::Path::new(&part.midi)) {
+                    Ok(n) => s.status = Some(format!("TrueMIDI: split into {n} tracks")),
+                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+                }
+            }
             if resp.clicked() {
                 match crate::midi_file::import_path(p, std::path::Path::new(&part.midi)) {
                     Ok(n) => s.status = Some(format!("TrueMIDI: added {n} to the project")),
