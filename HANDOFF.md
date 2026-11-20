@@ -67,7 +67,16 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   Developer → Edit Config → `mcpServers`). **Connected to Claude** (2026-11-20, `craft-anything` in claude_desktop_config.json; tools appear as `craft-anything__*` in sessions linked to the Mac; checked: v0.6.1, clean-room).
 
 ## Next (Traven's order, 2026-11-20)
-1. 🔵 **Piano roll from ML Studio / FL Studio** — stage 1 done (tools). Stage 2: FL editing tools
+1. 🔵 **Piano roll: near-exact FL / ML Studio replica, nicer look, TrueMIDI built in** (Traven 2026-11-20).
+   Design for approval: https://claude.ai/artifact/Q9VbaFHbtMzm2ZXDZ8ShQa (main piano roll + TrueMIDI
+   dock; Strum window with knobs). Layout source: ML Studio `crates/os-app/src/views/piano.rs` (toolbar
+   tools Draw/Paint/Delete/Mute/Slice/Select/Stretch/Zoom/Playback, overview + ruler, keyboard, grid,
+   resizable event panel with Velocity/Pan/Release/Fine pitch/Mod X/Mod Y, key + scale boxes, channel
+   picker). **TrueMIDI** = branch `truemidi` (v0.1.6): JUCE plug-in + local Python engine on
+   `127.0.0.1:8765` — `GET /health`, `POST /jobs {input_path, …Options}` → `{job_id}`, poll
+   `GET /jobs/{id}` → `{status, progress, message, result:{bpm, key, parts:[…], all_parts_midi}}`.
+   Integrate by calling the engine from Pro Wave and importing the per-part MIDI files.
+   Stage 1 done (tools). Stage 2: FL editing tools
    (paint, slice, mute, stamp chords, ghost notes), per-note pan / release / fine pitch / colour
    (extend `model::Note` + `NoteDoc`; ~59 struct literals use `Note { … }`), knob-style dialogs,
    translations for the FL Tools texts.
@@ -94,6 +103,7 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   `chmod +x` on disk, not only in the index.
 
 ## Log
+- 2026-11-20 Claude: piano roll + TrueMIDI design made for Traven's approval.
 - 2026-11-20 Claude: Craft Anything MCP connected and answering.
 - 2026-11-20 Claude: Craft Anything installed in /Applications and set up; build 3 installed (build 2 deleted).
 - 2026-11-20 Claude: build 3 (FL Tools), Craft Anything downloaded, this handoff created.
