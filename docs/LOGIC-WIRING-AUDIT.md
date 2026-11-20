@@ -65,6 +65,14 @@ Logic, which is in scope. It cannot and must not be used to disassemble or decom
 binaries; that is out of scope and agreed. What it is genuinely useful for: enumerating Logic's
 controls per area so step 1 of the method is fast and complete instead of from memory.
 
+## Reported by Traven 2026-11-20 (build 11) — fix next
+
+| Where | Report | Diagnosis to check |
+|---|---|---|
+| Inspector / mixer instrument slot | loading an instrument needs an extra sub-folder/drop-down instead of one list | `instrument_slot()` opens a search menu; Logic shows the instrument list straight away — flatten to one level |
+| Inspector, "Audio FX" row | the label hangs outside/over its bubble | the inspector has no label column (`caption()` draws it centred) — the audio FX caption is drawn at the wrong rect or width |
+| Recording | "messed up a little bit" | fixed in `0344875`: Record now rolls the transport |
+
 ## Beyond parity (later, after the baseline is wired)
 
 - **Stem separation**: Logic's 4-stem splitter is the baseline; the newer open models split drums
