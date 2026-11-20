@@ -2650,7 +2650,7 @@ fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, 
     use crate::automation;
     use crate::model::AutoMode;
     let mode = p.tracks[i].auto.mode;
-    let mr = Rect::from_min_size(pos2(x, y), vec2(52.0, 16.0));
+    let mr = Rect::from_min_size(pos2(x, y), vec2(60.0, 16.0));
     // Read: green text on grey with no data, white on green when the track has automation;
     // the writing modes and Off are filled with their colour.
     let has_data = p.tracks[i].auto.has_lane();
@@ -2658,7 +2658,8 @@ fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, 
         AutoMode::Read if !has_data => (auto_mode_color(mode), None),
         _ => (Color32::WHITE, Some(auto_mode_color(mode))),
     };
-    let resp = header_chip(ui, g, mr, (i, "mode"), tr(mode.label()), ink, fill);
+    let label = automation::mode_label(&p.tracks[i].auto);
+    let resp = header_chip(ui, g, mr, (i, "mode"), &label, ink, fill);
     egui::Popup::menu(&resp).show(|ui| {
         for m in AutoMode::ALL {
             let label = egui::RichText::new(tr(m.label())).color(auto_mode_color(m));
@@ -2667,6 +2668,17 @@ fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, 
                 automation::set_mode(&mut p.tracks[i], m, at);
                 ui.close();
             }
+        }
+        ui.separator();
+        // Logic: Trim works with Touch and Latch.
+        let can_trim = matches!(mode, AutoMode::Touch | AutoMode::Latch);
+        let trim = p.tracks[i].auto.trim;
+        if ui
+            .add_enabled(can_trim, egui::Button::selectable(trim, tr("Trim")))
+            .clicked()
+        {
+            p.tracks[i].auto.trim = !trim;
+            ui.close();
         }
     });
     let mut target = p.tracks[i].auto.shown;

@@ -912,3 +912,4 @@ Search instruments = 搜索乐器
 No instrument plug-ins found = 未找到乐器插件
 Other = 其他
 No Plug-in = 无插件
+Trim = 微调

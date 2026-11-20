@@ -912,3 +912,4 @@ Search instruments = Maghanap ng mga instrumento
 No instrument plug-ins found = Walang nahanap na instrument plug-in
 Other = Iba pa
 No Plug-in = Walang Plug-in
+Trim = Trim

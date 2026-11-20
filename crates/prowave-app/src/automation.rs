@@ -90,6 +90,8 @@ pub fn tick(p: &mut Project) {
             // Latch stops writing when playback stops; the next pass starts afresh.
             if t.auto.mode == AutoMode::Latch {
                 t.auto.held = None;
+                t.auto.trim_offset = 0.0;
+                t.auto.trim_base.clear();
             }
             t.auto.end_pass();
             continue;
@@ -100,9 +102,50 @@ pub fn tick(p: &mut Project) {
             AutoMode::Off | AutoMode::Read => None,
         };
         if let Some(target) = target {
+            if trimming(t, target) {
+                // Trim: the lane that is there, moved by the offset, is what plays and is
+                // written.
+                if let Some(l) = prowave_engine::lane_value(&t.auto.trim_base, beat) {
+                    set_control(t, target, l + t.auto.trim_offset);
+                }
+            }
             let value = current(t, target);
             t.auto.write(target, beat, value, false);
         }
+    }
+}
+
+/// Whether moving `target` on this strip trims its lane (Logic: Trim with Touch or Latch, for
+/// the fader, pan and sends, on a lane that has points).
+pub fn trimming(t: &Track, target: AutoTarget) -> bool {
+    t.auto.trim
+        && matches!(t.auto.mode, AutoMode::Touch | AutoMode::Latch)
+        && matches!(
+            target,
+            AutoTarget::Volume | AutoTarget::Pan | AutoTarget::Send { .. }
+        )
+        && !t.auto.lane(target).is_empty()
+}
+
+/// Trim: the control was moved to `offset` (its centre is no change). The control is held
+/// until it is let go (Touch) or playback stops (Latch).
+pub fn trim_moved(t: &mut Track, target: AutoTarget, offset: f32) {
+    if t.auto.held != Some(target) {
+        t.auto.trim_base = t.auto.lane(target).to_vec();
+    }
+    t.auto.held = Some(target);
+    let (lo, hi) = Automation::range(target);
+    let span = hi - lo;
+    t.auto.trim_offset = offset.clamp(-span, span);
+}
+
+/// What a strip's mode pop-up says: "Touch", or "T-Touch" / "T-Latch" with Trim on.
+pub fn mode_label(a: &Automation) -> String {
+    let base = tr(a.mode.label());
+    if a.trim && matches!(a.mode, AutoMode::Touch | AutoMode::Latch) {
+        format!("T-{base}")
+    } else {
+        base.to_string()
     }
 }
 
@@ -163,6 +206,8 @@ pub fn released(t: &mut Track, target: AutoTarget, beat: f64, playing: bool) {
         }
         t.auto.end_pass();
         t.auto.held = None;
+        t.auto.trim_offset = 0.0;
+        t.auto.trim_base.clear();
     }
 }
 
@@ -1115,6 +1160,34 @@ mod tests {
         assert_eq!(lane_label(&p.tracks[0], gone), "?");
         moved(&mut p.tracks[0], gone, 1.0);
         assert_eq!(current(&p.tracks[0], gone), 0.0);
+    }
+
+    #[test]
+    fn trim_offsets_the_lane_that_is_there() {
+        let mut p = Project::empty();
+        let t = &mut p.tracks[0];
+        t.auto.set_point(AutoTarget::Volume, 0.0, -10.0);
+        t.auto.set_point(AutoTarget::Volume, 8.0, -20.0);
+        t.auto.mode = AutoMode::Touch;
+        t.auto.trim = true;
+        assert!(trimming(t, AutoTarget::Volume));
+        assert_eq!(mode_label(&t.auto), "T-Touch");
+        trim_moved(t, AutoTarget::Volume, 3.0);
+        p.playing = true;
+        for beat in [2.0, 4.0, 6.0] {
+            p.position_beats = beat;
+            tick(&mut p);
+        }
+        let lane = &p.tracks[0].auto.volume;
+        // At beat 4 the lane was -15 dB: now -12.
+        let v4 = prowave_engine::lane_value(lane, 4.0).unwrap_or(0.0);
+        assert!((v4 + 12.0).abs() < 0.2, "{lane:?}");
+        let t = &mut p.tracks[0];
+        released(t, AutoTarget::Volume, 6.0, true);
+        assert_eq!(t.auto.trim_offset, 0.0);
+        assert!(t.auto.held.is_none());
+        // With no lane there is nothing to trim.
+        assert!(!trimming(t, AutoTarget::Pan));
     }
 
     #[test]

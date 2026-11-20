@@ -912,3 +912,4 @@ Search instruments = इंस्ट्रूमेंट खोजें
 No instrument plug-ins found = कोई इंस्ट्रूमेंट प्लग-इन नहीं मिला
 Other = अन्य
 No Plug-in = कोई प्लग-इन नहीं
+Trim = ट्रिम

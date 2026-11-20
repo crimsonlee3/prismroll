@@ -912,3 +912,4 @@ Search instruments = Sök instrument
 No instrument plug-ins found = Inga instrumentplugins hittades
 Other = Övrigt
 No Plug-in = Inget plugin
+Trim = Trim

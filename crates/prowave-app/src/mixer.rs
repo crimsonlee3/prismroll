@@ -1347,7 +1347,8 @@ fn automation_slot(
     uid: egui::Id,
 ) {
     let (mode, held) = (p.tracks[i].auto.mode, p.tracks[i].auto.held.is_some());
-    slot(g, r, tr(mode.label()), SLOT_EMPTY, mode_colour(mode, held));
+    let label = crate::automation::mode_label(&p.tracks[i].auto);
+    slot(g, r, &label, SLOT_EMPTY, mode_colour(mode, held));
     let has_lane = !p.tracks[i].auto.volume.is_empty() || !p.tracks[i].auto.pan.is_empty();
     if has_lane {
         // A small dot: this strip has automation.
@@ -1367,6 +1368,16 @@ fn automation_slot(
                 picked = Some(m);
                 ui.close();
             }
+        }
+        ui.separator();
+        let can_trim = matches!(mode, AutoMode::Touch | AutoMode::Latch);
+        let trim = p.tracks[i].auto.trim;
+        if ui
+            .add_enabled(can_trim, egui::Button::selectable(trim, tr("Trim")))
+            .clicked()
+        {
+            p.tracks[i].auto.trim = !trim;
+            ui.close();
         }
         ui.separator();
         if ui.button(tr("Show Automation")).clicked() {
@@ -1689,10 +1700,25 @@ pub fn channel_strip(
         _ if vca_strip => {}
         StripKey::Track(i) => {
             let t = &p.tracks[i];
-            let shown = crate::automation::shown_value(t, AutoTarget::Pan, beat);
-            let editable = crate::automation::editable(t, AutoTarget::Pan);
+            // Trim: the knob shows the offset (centre = no change).
+            let trim = crate::automation::trimming(t, AutoTarget::Pan);
+            let shown = if trim {
+                if t.auto.held == Some(AutoTarget::Pan) {
+                    t.auto.trim_offset
+                } else {
+                    0.0
+                }
+            } else {
+                crate::automation::shown_value(t, AutoTarget::Pan, beat)
+            };
+            let editable = trim || crate::automation::editable(t, AutoTarget::Pan);
             let m = pan_knob(ui, g, pan_c, id(ns, (key, "pan")), shown, editable);
-            if let Some(value) = m.value {
+            if let (true, Some(value)) = (trim, m.value) {
+                crate::automation::trim_moved(&mut p.tracks[i], AutoTarget::Pan, value);
+                for j in p.group_mates(i, |g| g.pan) {
+                    crate::automation::trim_moved(&mut p.tracks[j], AutoTarget::Pan, value);
+                }
+            } else if let Some(value) = m.value {
                 let delta = value - shown;
                 crate::automation::moved(&mut p.tracks[i], AutoTarget::Pan, value);
                 for j in p.group_mates(i, |g| g.pan) {
@@ -1730,6 +1756,15 @@ pub fn channel_strip(
     let vol_db = match key {
         StripKey::Track(i) => match send_bus {
             Some(bus) => send_db(&p.tracks[i].sends, bus),
+            // Trim: the fader shows the offset, 0 dB (unity) = no change, as Logic centres it.
+            None if crate::automation::trimming(&p.tracks[i], AutoTarget::Volume) => {
+                let a = &p.tracks[i].auto;
+                if a.held == Some(AutoTarget::Volume) {
+                    a.trim_offset
+                } else {
+                    0.0
+                }
+            }
             None => crate::automation::shown_value(&p.tracks[i], AutoTarget::Volume, beat),
         },
         StripKey::StereoOut => lin_to_db(p.master_vol).max(-60.0),
@@ -1778,7 +1813,9 @@ pub fn channel_strip(
     );
     let fader_free = match key {
         StripKey::Track(i) => {
-            send_bus.is_some() || crate::automation::editable(&p.tracks[i], AutoTarget::Volume)
+            send_bus.is_some()
+                || crate::automation::trimming(&p.tracks[i], AutoTarget::Volume)
+                || crate::automation::editable(&p.tracks[i], AutoTarget::Volume)
         }
         StripKey::StereoOut => true,
         StripKey::Master => false,
@@ -1797,6 +1834,12 @@ pub fn channel_strip(
         match key {
             StripKey::Track(i) => match send_bus {
                 Some(bus) => set_send_level(&mut p.tracks[i].sends, bus, db),
+                None if crate::automation::trimming(&p.tracks[i], AutoTarget::Volume) => {
+                    crate::automation::trim_moved(&mut p.tracks[i], AutoTarget::Volume, db);
+                    for j in p.group_mates(i, |g| g.volume) {
+                        crate::automation::trim_moved(&mut p.tracks[j], AutoTarget::Volume, db);
+                    }
+                }
                 None => {
                     let delta = db - vol_db;
                     crate::automation::moved(&mut p.tracks[i], AutoTarget::Volume, db);

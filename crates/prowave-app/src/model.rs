@@ -361,6 +361,14 @@ pub struct Automation {
     pub pan: Vec<AutoPoint>,
     pub fx: Vec<FxLane>,
     pub sends: Vec<SendLane>,
+    /// Logic's Trim (with Touch or Latch): moving the fader, pan or a send offsets the lane
+    /// that is there instead of replacing it. Not saved.
+    pub trim: bool,
+    /// The offset being trimmed in (dB for the fader, pan units, send level). Not saved.
+    pub trim_offset: f32,
+    /// Trim: the lane as it was when the control was grabbed (what the offset applies to).
+    /// Not saved.
+    pub trim_base: Vec<AutoPoint>,
     /// The control held (Touch), or held and let go but still writing (Latch): the strip
     /// plays that control's own value, not its lane. Not saved.
     pub held: Option<AutoTarget>,

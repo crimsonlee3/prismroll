@@ -912,3 +912,4 @@ Search instruments = Szukaj instrumentów
 No instrument plug-ins found = Nie znaleziono wtyczek instrumentów
 Other = Inne
 No Plug-in = Brak wtyczki
+Trim = Korekta
