@@ -161,7 +161,7 @@ The pass/fail chain is `docs/CORE-AUDIT.md`. Stop polishing (menus, single contr
 
 | Where | Function | Why it matters |
 |---|---|---|
-| `model.rs` | `set_mute`, `set_solo` | the only mute/solo setters — the UI must be writing the fields directly; either they are dead or mute/solo bypasses its own model logic (Group/solo-safe rules) |
+| `model.rs` | `set_mute`, `set_solo` | **false positive, checked 2026-11-20:** group Mute/Solo is propagated by a per-frame watcher (`groups.rs::propagate`) wherever the flags are clicked, so these two setters are redundant dead code, not a bug. Delete them or leave them; nothing is broken. |
 | `plugins.rs` | `scan_now` | the plug-in scan entry point; if nothing calls it, a rescan is unreachable |
 | `takes.rs` | (whole module) | 324 lines, 8 tests, no caller at all |
 | `model.rs` | `peaks_part` | waveform peaks helper never used — may mean a redraw path is missing |
