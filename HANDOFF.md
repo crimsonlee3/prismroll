@@ -50,6 +50,27 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Build 6 (pushed, CI builds it; NOT installed — Traven's Mac was offline):** build 5 + automation
+  **Trim** (T-Touch/T-Latch, fader + pan), **automation subtracks** (disclosure triangle, +, ×, parameter
+  pop-up per lane; not saved yet), **plug-in submenus** in the parameter pop-up, **controller lanes in the
+  piano roll event panel** (click the lane label: Velocity / Modulation / Pitch Bend / Expression / Sustain /
+  Volume / Pan / Breath / Channel Pressure; drag draws at snap step, right-drag erases). 622 app tests pass.
+  Install = rule 2 (quit, delete build 3 app + zip, unzip newest `builds/pro-wave` zip into ~/Downloads).
+- 🔵 **Opening Logic projects (.logicx) — IN PROGRESS (Traven: "This needs to load logic files").**
+  `crates/prowave-logicx-import/src/song.rs` is WRITTEN BUT NOT COMPILED OR WIRED (not in lib.rs yet).
+  It reads tempo map, signatures, arrange tracks (karT cluster 0x40000 rows → ivnE strip names), MIDI regions
+  (placement 0x20 in arrange qSvE → region qeSM by id at name_end+0xcc; length name_end+0x3c; notes/CCs in the
+  qSvE with the region's idx), audio regions (placement 0x24 → link/4 = region n → gRuA/lFuA idx n×0x40000;
+  trimIn pay+0x06, frames pay+0x16, file name UTF-16 at lFuA pay+0x08, EVAW rate +0x14, folder EVAW-0x13e).
+  Source of truth: **github.com/jonkubis/LogicProFormatWriter** (MIT) `PROJECTDATA_FORMAT.md` +
+  `logicx/inspect.py` + `logicx/projectdata.py`; its `fixtures/` (F4b_midinotes, F23_av, F2_tempomap, F9_meter,
+  F21_multitrack_regions) are the test projects — copy small ones into `crates/prowave-logicx-import/tests/`
+  with the MIT notice. **Next:** add `pub mod song;` to lib.rs, compile, test on those fixtures (F23_av: 7
+  tracks, 4 MIDI "Inst N" + 3 audio 047/048/049; F4b: notes C1/C3/C5 vel 32/64/100 at beats 1/2/3), then
+  app side: new `logic_project.rs` building a `model::Project` (tempo/signature maps, tracks, regions with
+  notes at ticks/960 beats, audio via `crate::import` file loading + trim), and let File > Open accept a
+  `.logicx` (`file_commands.rs` `dialog()` filter + `open()` branch). Unknowns to check on Traven's real
+  projects: pitch-bend byte order, whether audio region ids always = n×0x40000, markers (names are RTF).
 - 🟡 **Build 5** (not installed — Traven asked to finish this batch first): **Logic automation in the
   Tracks area** (A / Mix > Show Automation / toolbar button; lanes over regions; header Mode +
   Parameter pop-ups in Logic colours; Logic point editing — click on line adds, empty lane click =
@@ -82,6 +103,11 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   Developer → Edit Config → `mcpServers`). **Connected to Claude** (2026-11-20, `craft-anything` in claude_desktop_config.json; tools appear as `craft-anything__*` in sessions linked to the Mac; checked: v0.6.1, clean-room).
 
 ## Next (Traven's order, 2026-11-20)
+**Logic behaviour spec:** `docs/LOGIC-SPEC.md` (also project doc `claude/LOGIC-SPEC.md`) — build every
+Logic detail against it. Still ❌ there: Relative automation mode, Trim on sends, Solo/Mute automation,
+Option-drag copy of automation, Copy/Paste automation, Pencil/Eraser automation tools, mode on several tracks
++ key commands, region-border points, subtracks saved in projects + drag reorder; mixer audit (§2).
+0. 🔵 **Open Logic projects** (see Status).
 **Direction (Traven 2026-11-20):** the piano roll = FL Studio / ML Studio (behaviour first, nicer
 look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; Logic smoothness.
 1. 🔵 **Piano roll: near-exact FL / ML Studio replica, nicer look, TrueMIDI built in** (Traven 2026-11-20).
@@ -131,3 +157,4 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
 - 2026-11-20: Piano roll design v4 — tools are icons (pencil, brush, eraser, muted note, slice, dashed select, stretch, zoom, speaker); Logic-style panel show/hide buttons (Ruler ⌥O, Events ⌥E, TrueMIDI ⌥T) + close X on TrueMIDI. Waiting on Traven approval.
 - 2026-11-20 Claude: build 4 — FL tools as icons + FL mouse behaviour (stage A of the piano roll).
 - 2026-11-20 Claude: Logic spec started (docs/LOGIC-SPEC.md); build 5 = Logic automation lanes + Logic plug-in slots.
+- 2026-11-20 Claude: build 6 pushed (Trim, subtracks, submenus, controller lanes); Logic import parser drafted (song.rs, not wired). Usage ran out — handoff for DeepSeek.
