@@ -180,7 +180,7 @@ impl FlTools {
         let mut keep_open = true;
         let (mut ok, mut cancel) = (false, false);
         egui::Window::new(format!("FL {}", tool.name().trim_end_matches('…')))
-            .id(egui::Id::new("fl_tools_window"))
+            .id(egui::Id::unique("fl_tools_window"))
             .collapsible(false)
             .resizable(false)
             .open(&mut keep_open)

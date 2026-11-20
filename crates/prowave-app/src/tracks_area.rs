@@ -144,6 +144,11 @@ pub struct TracksView {
     pub snap: Snap,
     pub drag_mode: DragMode,
     pub tool: TrackTool,
+    /// Logic's View > Show Automation (A): every track shows its automation lane over its
+    /// regions, and its header the automation mode and parameter.
+    pub show_auto: bool,
+    /// The automation point or handle being dragged, and on which track.
+    auto_drag: Option<(usize, crate::automation::LaneEdit)>,
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
     fade_drag: Option<bool>,
     /// A Flex Time marker being dragged: (track, region, marker, the result's length in
@@ -348,6 +353,8 @@ impl Default for TracksView {
         Self {
             bar_w: 62.0,
             row_h: 56.0,
+            show_auto: false,
+            auto_drag: None,
             scroll_x: 0.0,
             scroll_y: 0.0,
             lanes_w: 1000.0,
@@ -951,7 +958,12 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     let _ = icon_button(ui, &g, r, "list", true, draw_list_icon);
     x += 66.0;
     let r = Rect::from_center_size(pos2(x + 13.0, cy), vec2(26.0, 20.0));
-    let _ = icon_button(ui, &g, r, "automation", false, draw_curve_icon);
+    if icon_button(ui, &g, r, "automation", v.show_auto, draw_curve_icon)
+        .on_hover_text(tr("Show Automation"))
+        .clicked()
+    {
+        v.show_auto = !v.show_auto;
+    }
     let r = Rect::from_center_size(pos2(x + 41.0, cy), vec2(26.0, 20.0));
     let _ = icon_button(ui, &g, r, "flex", false, draw_flex_icon);
     let r = Rect::from_center_size(pos2(x + 69.0, cy), vec2(26.0, 20.0));
@@ -2576,6 +2588,126 @@ struct HeaderState {
     peaks: (f32, f32),
     silenced: bool,
     picked: bool,
+    /// Automation is shown (the header has the mode and parameter pop-ups).
+    auto: bool,
+}
+
+/// Logic's automation colours for the modes.
+/// Logic's Automation Mode pop-up colours: Off grey, Read green, Touch mustard, Latch
+/// orange, Write purple.
+pub(crate) fn auto_mode_color(m: crate::model::AutoMode) -> Color32 {
+    use crate::model::AutoMode;
+    match m {
+        AutoMode::Off => Color32::from_gray(0x5a),
+        AutoMode::Read => Color32::from_rgb(0x4c, 0xb0, 0x3e),
+        AutoMode::Touch => Color32::from_rgb(0xc8, 0xa2, 0x2c),
+        AutoMode::Latch => Color32::from_rgb(0xe8, 0x82, 0x24),
+        AutoMode::Write => Color32::from_rgb(0x9a, 0x5c, 0xd8),
+    }
+}
+
+/// A small pop-up button in a track header ("Read ▾", "Volume ▾").
+fn header_chip(
+    ui: &Ui,
+    g: &Painter,
+    r: Rect,
+    key: (usize, &str),
+    text: &str,
+    col: Color32,
+    fill: Option<Color32>,
+) -> egui::Response {
+    let resp = ui.interact(r, id(("auto_chip", key.0, key.1)), Sense::click());
+    let base = fill.unwrap_or(Color32::from_gray(0x26));
+    g.rect_filled(
+        r,
+        3.0,
+        if resp.hovered() {
+            base.gamma_multiply(1.15)
+        } else {
+            base
+        },
+    );
+    g.rect_stroke(
+        r,
+        3.0,
+        Stroke::new(1.0, Color32::from_gray(0x44)),
+        StrokeKind::Inside,
+    );
+    let clip = g.with_clip_rect(r.shrink2(vec2(4.0, 0.0)).intersect(g.clip_rect()));
+    clip.text(
+        pos2(r.left() + 5.0, r.center().y),
+        Align2::LEFT_CENTER,
+        format!("{text} ▾"),
+        FontId::proportional(10.5),
+        col,
+    );
+    resp
+}
+
+/// Logic: with automation shown, a track header has its automation mode and the parameter
+/// its lane shows, in place of the M S R buttons.
+fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, right: f32) {
+    use crate::automation;
+    use crate::model::AutoMode;
+    let mode = p.tracks[i].auto.mode;
+    let mr = Rect::from_min_size(pos2(x, y), vec2(52.0, 16.0));
+    // Read: green text on grey with no data, white on green when the track has automation;
+    // the writing modes and Off are filled with their colour.
+    let has_data = p.tracks[i].auto.has_lane();
+    let (ink, fill) = match mode {
+        AutoMode::Read if !has_data => (auto_mode_color(mode), None),
+        _ => (Color32::WHITE, Some(auto_mode_color(mode))),
+    };
+    let resp = header_chip(ui, g, mr, (i, "mode"), tr(mode.label()), ink, fill);
+    egui::Popup::menu(&resp).show(|ui| {
+        for m in AutoMode::ALL {
+            let label = egui::RichText::new(tr(m.label())).color(auto_mode_color(m));
+            if ui.selectable_label(mode == m, label).clicked() {
+                let at = p.position_beats;
+                automation::set_mode(&mut p.tracks[i], m, at);
+                ui.close();
+            }
+        }
+    });
+    let mut target = p.tracks[i].auto.shown;
+    if automation::lane_label(&p.tracks[i], target) == "?" {
+        target = crate::model::AutoTarget::Volume;
+        p.tracks[i].auto.shown = target;
+    }
+    let pr = Rect::from_min_max(
+        pos2(mr.right() + 4.0, y),
+        pos2(right.max(mr.right() + 40.0), y + 16.0),
+    );
+    let label = automation::lane_label(&p.tracks[i], target);
+    let resp = header_chip(ui, g, pr, (i, "param"), &label, TEXT, None);
+    egui::Popup::menu(&resp).show(|ui| {
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                let t = &p.tracks[i];
+                let mut picked = None;
+                for c in automation::choices(t) {
+                    let dot = if t.auto.lane(c).is_empty() {
+                        "  "
+                    } else {
+                        "• "
+                    };
+                    if ui
+                        .selectable_label(
+                            c == target,
+                            format!("{dot}{}", automation::lane_label(t, c)),
+                        )
+                        .clicked()
+                    {
+                        picked = Some(c);
+                    }
+                }
+                if let Some(c) = picked {
+                    p.tracks[i].auto.shown = c;
+                    ui.close();
+                }
+            });
+    });
 }
 
 fn header(
@@ -2590,6 +2722,7 @@ fn header(
         peaks,
         silenced,
         picked,
+        auto,
     } = state;
     let selected = p.selected_track == i || picked;
     // Track > Configure Track Header: the parts the user hid are not drawn (their space stays).
@@ -2692,10 +2825,21 @@ fn header(
         return resp;
     }
 
+    if auto && !compact {
+        auto_header(
+            ui,
+            g,
+            p,
+            i,
+            name_x,
+            hdr.center().y + 3.0,
+            hdr.right() - 126.0,
+        );
+    }
     // M S R (I) buttons under the name (compact tracks: hidden, like Logic at small heights).
     let audio = p.tracks[i].kind == TrackKind::Audio;
     let t = &mut p.tracks[i];
-    if !compact && show_buttons {
+    if !compact && show_buttons && !auto {
         let by = hdr.center().y + 3.0;
         let mut bx = name_x;
         let size = vec2(18.0, 15.0);
@@ -3367,6 +3511,55 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         );
     }
 
+    // ---- Automation lanes over the tracks (View > Show Automation, A), registered after the
+    // regions so a click goes to the lane.
+    if v.show_auto {
+        let from = beat_of(lanes.left());
+        let span = (lanes.width() / beat_px) as f64;
+        let left_x = x_of(from);
+        for (ti, &(top, row_h)) in rows.iter().enumerate() {
+            let t = &p.tracks[ti];
+            if row_h <= 0.0 || t.is_stack_parent() {
+                continue;
+            }
+            let y = lanes.top() + top - scroll_y;
+            let base_h = row_h - take_rows_height(t);
+            let rect =
+                Rect::from_min_size(pos2(left_x, y + 2.0), vec2(lanes.width(), base_h - 4.0));
+            let clip = rect.intersect(lanes);
+            if clip.height() <= 4.0 {
+                continue;
+            }
+            let target = if crate::automation::lane_label(t, t.auto.shown) == "?" {
+                crate::model::AutoTarget::Volume
+            } else {
+                t.auto.shown
+            };
+            let mine = v.auto_drag.as_ref().is_some_and(|d| d.0 == ti);
+            let mut edit = match v.auto_drag.take() {
+                Some((t, e)) if t == ti => e,
+                other => {
+                    v.auto_drag = other;
+                    Default::default()
+                }
+            };
+            let view = crate::automation::LaneView {
+                rect,
+                clip,
+                from,
+                span,
+                on_track: true,
+            };
+            crate::automation::lane(ui, p, &mut edit, ti, target, view);
+            // One lane at a time keeps a selection or a drag.
+            if edit.drag.is_some() || !edit.sel.is_empty() {
+                v.auto_drag = Some((ti, edit));
+            } else if mine {
+                v.auto_drag = None;
+            }
+        }
+    }
+
     // ---- keyboard: Delete, Cmd/Ctrl+R
     if !ui.ctx().egui_wants_keyboard_input() && !s.piano_focus {
         let (del, rep) = ui.input(|i| {
@@ -3401,6 +3594,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             peaks,
             silenced,
             picked: v.track_extra.contains(&i),
+            auto: v.show_auto,
         };
         let resp = header(ui, &gh, p, i, hdr, state);
         // Shift and Command keep the other selected tracks; a right-click on an unselected

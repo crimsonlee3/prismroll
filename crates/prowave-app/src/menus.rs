@@ -442,6 +442,7 @@ fn shortcut(label: &str) -> Option<KeyboardShortcut> {
         "Show Inspector" => Key::I,
         "Show List Editors" => Key::D,
         "Show Mixer" => Key::X,
+        "Show Automation" => Key::A,
         // Logic's key command for Musical Typing.
         "Show Musical Typing" => {
             return Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::K));
@@ -531,7 +532,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Join" => crate::region_edit::can_join(p, &s.tracks),
         "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
         // Mix > Show Automation: the Automation editor on the selected track.
-        "Show Automation" => p.tracks.get(p.selected_track).is_some(),
+        "Show Automation" => true,
         // Mix > Delete Automation: the lane the editor shows must have points.
         "Delete Automation" => p
             .tracks
@@ -813,7 +814,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             p.add_track(TrackKind::Aux);
         }
         "Undo" => s.undo_cmd = Some(UndoCmd::Undo),
-        "Show Automation" => s.mixer.auto_editor.track = Some(p.selected_track),
+        // Logic: View > Show Automation (A) shows the lanes on the tracks.
+        "Show Automation" => s.tracks.show_auto = !s.tracks.show_auto,
         "Delete Automation" => {
             if let Some(t) = p.tracks.get_mut(p.selected_track) {
                 let shown = t.auto.shown;
@@ -1122,7 +1124,12 @@ pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState)
     if ctx.egui_wants_keyboard_input() {
         return;
     }
-    for label in ["Show Library", "Show Inspector", "Show Mixer"] {
+    for label in [
+        "Show Library",
+        "Show Inspector",
+        "Show Mixer",
+        "Show Automation",
+    ] {
         // With Musical Typing open the letter keys are notes (Y, I and X included); over the
         // Piano Roll they pick FL Studio's tools (Y Playback, X Stretch).
         if s.typing.open || s.piano_focus {

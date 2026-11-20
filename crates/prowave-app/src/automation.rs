@@ -12,13 +12,27 @@ use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
 use prowave_engine::curve_shape;
 
-/// What is being dragged in the editor.
+/// What is being dragged in a lane (the editor's, or one drawn on a track in the Tracks area).
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Drag {
-    /// A point.
-    Point(usize),
+pub enum Drag {
+    /// The selected points.
+    Points,
+    /// The line between two points (moves both up or down).
+    Line,
     /// The handle in the middle of the stretch that starts at a point (it bends it).
     Curve(usize),
+    /// A range being selected by dragging over the background.
+    Marquee,
+}
+
+/// A lane's editing state: what is dragged, the selected points, and for a drag where it
+/// began and the selected points as they were then (beat, value, curve).
+#[derive(Clone, Debug, Default)]
+pub struct LaneEdit {
+    pub drag: Option<Drag>,
+    pub sel: Vec<usize>,
+    anchor: Option<egui::Pos2>,
+    orig: Vec<(f64, f32, f32)>,
 }
 
 /// The editor window's state.
@@ -29,7 +43,7 @@ pub struct AutoEditor {
     /// The first beat shown and how many beats are shown (0: not set yet).
     pub from: f64,
     pub span: f64,
-    drag: Option<Drag>,
+    edit: LaneEdit,
 }
 
 /// The value of a control in its lane's units: dB, pan, or for an effect parameter its
@@ -351,28 +365,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     .selected_text(lane_label(t, target))
                     .width(190.0)
                     .show_ui(ui, |ui| {
-                        let mut choices = vec![AutoTarget::Volume, AutoTarget::Pan];
-                        for (slot, ins) in t.inserts.iter().enumerate() {
-                            // A lane names its parameter in one byte: a hosted plug-in's
-                            // first 256 can be automated.
-                            let count = if ins.hosted != 0 {
-                                crate::hosted_plugins::param_count(ins.hosted).min(256)
-                            } else {
-                                ins.kind.params().len()
-                            };
-                            for k in 0..count {
-                                choices.push(AutoTarget::Fx {
-                                    slot: slot as u8,
-                                    param: k as u8,
-                                });
-                            }
-                        }
-                        for (slot, send) in t.sends.iter().enumerate() {
-                            if send.bus.is_some() {
-                                choices.push(AutoTarget::Send { slot: slot as u8 });
-                            }
-                        }
-                        for c in choices {
+                        for c in choices(t) {
                             let dot = if t.auto.lane(c).is_empty() {
                                 "  "
                             } else {
@@ -415,19 +408,99 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         });
     if !open {
         s.mixer.auto_editor.track = None;
-        s.mixer.auto_editor.drag = None;
+        s.mixer.auto_editor.edit = LaneEdit::default();
     }
 }
 
-/// The lane's drawing area and its mouse editing.
+/// Every lane a track can have: the fader, the pan, its effects' parameters (a hosted
+/// plug-in's first 256), and its sends that go somewhere.
+pub fn choices(t: &Track) -> Vec<AutoTarget> {
+    let mut choices = vec![AutoTarget::Volume, AutoTarget::Pan];
+    for (slot, ins) in t.inserts.iter().enumerate() {
+        // A lane names its parameter in one byte.
+        let count = if ins.hosted != 0 {
+            crate::hosted_plugins::param_count(ins.hosted).min(256)
+        } else {
+            ins.kind.params().len()
+        };
+        for k in 0..count {
+            choices.push(AutoTarget::Fx {
+                slot: slot as u8,
+                param: k as u8,
+            });
+        }
+    }
+    for (slot, send) in t.sends.iter().enumerate() {
+        if send.bus.is_some() {
+            choices.push(AutoTarget::Send { slot: slot as u8 });
+        }
+    }
+    choices
+}
+
+/// The editor window's drawing area.
 fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: AutoTarget) {
     let width = ui.available_width().max(200.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, CANVAS_H), Sense::click_and_drag());
-    let g = ui.painter_at(rect);
-    g.rect_filled(rect, 3.0, Color32::from_gray(0x24));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, CANVAS_H), Sense::hover());
     let (from, span) = (ed.from, ed.span.max(1.0));
+    let view = LaneView {
+        rect,
+        clip: rect,
+        from,
+        span,
+        on_track: false,
+    };
+    lane(ui, p, &mut ed.edit, ti, target, view);
+}
+
+/// Where a lane is drawn: `rect` covers the beats `from..from + span`; only `clip` is drawn
+/// and clickable. `on_track`: drawn over a track in the Tracks area (see-through, no labels or
+/// bar lines of its own: the Tracks area draws its grid).
+#[derive(Clone, Copy)]
+pub struct LaneView {
+    pub rect: Rect,
+    pub clip: Rect,
+    pub from: f64,
+    pub span: f64,
+    pub on_track: bool,
+}
+
+/// A lane: its line, points and bend handles, and its mouse editing (click or drag on empty
+/// space adds a point, drag a point or a handle, right-click or double-click deletes a point
+/// or straightens a stretch).
+pub fn lane(
+    ui: &Ui,
+    p: &mut Project,
+    edit: &mut LaneEdit,
+    ti: usize,
+    target: AutoTarget,
+    view: LaneView,
+) {
+    let LaneView {
+        rect,
+        clip,
+        from,
+        span,
+        on_track,
+    } = view;
+    let span = span.max(1e-3);
+    let resp = ui.interact(
+        clip,
+        egui::Id::unique(("auto_lane", ti, on_track)),
+        Sense::click_and_drag(),
+    );
+    let g = ui.painter_at(clip);
+    if on_track {
+        g.rect_filled(clip, 0.0, Color32::from_black_alpha(110));
+    } else {
+        g.rect_filled(rect, 3.0, Color32::from_gray(0x24));
+    }
     // Bar lines.
-    for bar in p.bars_in(from, from + span) {
+    for bar in p
+        .bars_in(from, from + span)
+        .into_iter()
+        .filter(|_| !on_track)
+    {
         let x = rect.left() + ((bar.start - from) / span) as f32 * rect.width();
         if x < rect.left() || x > rect.right() {
             continue;
@@ -452,7 +525,7 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         AutoTarget::Pan => &[-1.0, 0.0, 1.0],
         AutoTarget::Fx { .. } | AutoTarget::Send { .. } => &[0.0, 0.25, 0.5, 0.75, 1.0],
     };
-    for m in marks {
+    for m in marks.iter().filter(|_| !on_track) {
         let y = rect.bottom() - frac_of(target, *m) * rect.height();
         g.line_segment(
             [pos2(rect.left(), y), pos2(rect.right(), y)],
@@ -496,7 +569,10 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         }
         let last = points[points.len() - 1];
         line.push(pos2(rect.right(), to_pos(last.beat, last.value).y));
-        g.add(Shape::line(line, Stroke::new(1.6, colour)));
+        g.add(Shape::line(
+            line,
+            Stroke::new(if on_track { 2.0 } else { 1.6 }, colour),
+        ));
         for i in 0..points.len().saturating_sub(1) {
             if points[i].value == points[i + 1].value {
                 continue;
@@ -515,7 +591,7 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
             let bent = points[i].curve != 0.0;
             g.add(Shape::convex_polygon(
                 diamond,
-                if bent || ed.drag == Some(Drag::Curve(i)) {
+                if bent || edit.drag == Some(Drag::Curve(i)) {
                     colour
                 } else {
                     Color32::from_gray(0x24)
@@ -531,7 +607,7 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
             g.circle_filled(
                 c,
                 4.0,
-                if ed.drag == Some(Drag::Point(i)) {
+                if edit.sel.contains(&i) {
                     Color32::WHITE
                 } else {
                     colour
@@ -539,6 +615,13 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
             );
             g.circle_stroke(c, 4.0, Stroke::new(1.0, Color32::from_gray(0x10)));
         }
+    } else if on_track {
+        // Logic: a lane with no points is a grey line at the control's value.
+        let y = to_pos(0.0, current(&p.tracks[ti], target)).y;
+        g.line_segment(
+            [pos2(clip.left(), y), pos2(clip.right(), y)],
+            Stroke::new(1.0, Color32::from_gray(0x80)),
+        );
     } else {
         g.text(
             rect.center(),
@@ -548,22 +631,44 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
             Color32::from_gray(0x78),
         );
     }
-    // The playhead.
+    // The playhead (the Tracks area draws its own).
     let x = rect.left() + ((p.position_beats - from) / span) as f32 * rect.width();
-    if x >= rect.left() && x <= rect.right() {
+    if !on_track && x >= rect.left() && x <= rect.right() {
         g.line_segment(
             [pos2(x, rect.top()), pos2(x, rect.bottom())],
             Stroke::new(1.0, crate::tracks_area::PLAYHEAD_LINE),
         );
     }
-    g.rect_stroke(
-        rect,
-        3.0,
-        Stroke::new(1.0, Color32::from_gray(0x10)),
-        StrokeKind::Inside,
-    );
+    if !on_track {
+        g.rect_stroke(
+            rect,
+            3.0,
+            Stroke::new(1.0, Color32::from_gray(0x10)),
+            StrokeKind::Inside,
+        );
+    }
 
-    // Editing.
+    // Editing (Logic): click on the line adds a point there; click an empty lane adds one at
+    // the project start with the current value; double-click empty space adds a point;
+    // double-click (or right-click) a point deletes it; click selects, Shift-click adds to the
+    // selection; drag the background to select a range; drag points or a line to move them
+    // (Control = fine); Control-Shift-drag a line, or drag its diamond, bends it; Delete
+    // removes the selected points.
+    let mods = ui.input(|i| i.modifiers);
+    let value_at = |beat: f64| -> Option<f32> {
+        let first = points.first()?;
+        if beat <= first.beat {
+            return Some(first.value);
+        }
+        for w in points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if beat < b.beat {
+                let t = ((beat - a.beat) / (b.beat - a.beat).max(1e-9)) as f32;
+                return Some(a.value + (b.value - a.value) * curve_shape(t, a.curve));
+            }
+        }
+        points.last().map(|l| l.value)
+    };
     let near_point = |pos: egui::Pos2| {
         points
             .iter()
@@ -574,57 +679,172 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
             points[*i].value != points[*i + 1].value && handle_pos(*i).distance(pos) <= GRAB
         })
     };
+    // On the line: Some(segment start), or Some(None) before the first / after the last point.
+    let near_line = |pos: egui::Pos2| -> Option<Option<usize>> {
+        let (b, _) = beat_value_at(rect, from, span, target, pos);
+        let v = value_at(b)?;
+        if (to_pos(b, v).y - pos.y).abs() > GRAB * 0.75 {
+            return None;
+        }
+        Some(
+            (0..points.len().saturating_sub(1))
+                .find(|&i| b >= points[i].beat && b < points[i + 1].beat),
+        )
+    };
     if resp.drag_started() {
-        ed.drag = resp.interact_pointer_pos().and_then(|pos| {
-            if let Some(i) = near_point(pos) {
-                Some(Drag::Point(i))
+        if let Some(pos) = ui
+            .input(|i| i.pointer.press_origin())
+            .or(resp.interact_pointer_pos())
+        {
+            edit.anchor = Some(pos);
+            let line = near_line(pos);
+            edit.drag = if let (true, Some(Some(i))) = (mods.ctrl && mods.shift, line) {
+                Some(Drag::Curve(i))
+            } else if let Some(i) = near_point(pos) {
+                if !edit.sel.contains(&i) {
+                    if mods.shift {
+                        edit.sel.push(i);
+                    } else {
+                        edit.sel = vec![i];
+                    }
+                }
+                Some(Drag::Points)
             } else if let Some(i) = near_handle(pos) {
                 Some(Drag::Curve(i))
+            } else if let Some(Some(i)) = line {
+                // Dragging a line moves the two points at its ends.
+                if !mods.shift {
+                    edit.sel.clear();
+                }
+                for k in [i, i + 1] {
+                    if !edit.sel.contains(&k) {
+                        edit.sel.push(k);
+                    }
+                }
+                Some(Drag::Line)
             } else {
-                // Dragging from empty space adds a point and moves it.
-                let (b, v) = beat_value_at(rect, from, span, target, pos);
-                p.tracks[ti].auto.set_point(target, b, v);
-                p.tracks[ti]
-                    .auto
-                    .lane(target)
-                    .iter()
-                    .position(|pt| (pt.beat - b).abs() < 1e-9)
-                    .map(Drag::Point)
-            }
-        });
+                if !mods.shift {
+                    edit.sel.clear();
+                }
+                Some(Drag::Marquee)
+            };
+            edit.sel.retain(|&k| k < points.len());
+            edit.sel.sort_unstable();
+            edit.orig = edit
+                .sel
+                .iter()
+                .map(|&k| (points[k].beat, points[k].value, points[k].curve))
+                .collect();
+        }
     }
-    if let (Some(drag), Some(pos), true) = (ed.drag, resp.interact_pointer_pos(), resp.dragged()) {
-        let (b, v) = beat_value_at(rect, from, span, target, pos);
-        let lane = p.tracks[ti].auto.lane_mut(target);
-        match drag {
-            Drag::Point(i) if i < lane.len() => {
-                // A point stays between its neighbours.
-                let lo = if i == 0 { 0.0 } else { lane[i - 1].beat + 1e-4 };
-                let hi = lane.get(i + 1).map_or(f64::MAX, |n| n.beat - 1e-4);
-                lane[i].beat = b.clamp(lo, hi.max(lo));
-                lane[i].value = v;
-            }
-            Drag::Curve(i) if i + 1 < lane.len() => {
-                let (a, c) = (lane[i], lane[i + 1]);
-                if c.value != a.value {
-                    lane[i].curve = curve_from_fraction((v - a.value) / (c.value - a.value));
+    if let (Some(d), Some(pos), Some(anchor), true) = (
+        edit.drag,
+        resp.interact_pointer_pos(),
+        edit.anchor,
+        resp.dragged(),
+    ) {
+        match d {
+            Drag::Points | Drag::Line => {
+                let fine = if mods.ctrl { 0.2 } else { 1.0 };
+                let dx = if d == Drag::Line {
+                    0.0
+                } else {
+                    ((pos.x - anchor.x) / rect.width()) as f64 * span
+                };
+                let df = (anchor.y - pos.y) / rect.height() * fine;
+                let lane = p.tracks[ti].auto.lane_mut(target);
+                // Take the moved points out, put them back where they go now (keeping the
+                // lane in order), and select them at their new places.
+                let mut idx = edit.sel.clone();
+                idx.sort_unstable_by(|a, b| b.cmp(a));
+                for k in idx {
+                    if k < lane.len() {
+                        lane.remove(k);
+                    }
+                }
+                let mut moved: Vec<AutoPoint> = edit
+                    .orig
+                    .iter()
+                    .map(|&(b, v, c)| AutoPoint {
+                        beat: (b + dx).max(0.0),
+                        value: value_of(target, frac_of(target, v) + df),
+                        curve: c,
+                    })
+                    .collect();
+                moved.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+                edit.sel.clear();
+                for m in moved {
+                    let k = lane.partition_point(|q| q.beat <= m.beat);
+                    lane.insert(k, m);
+                    for s in edit.sel.iter_mut() {
+                        if *s >= k {
+                            *s += 1;
+                        }
+                    }
+                    edit.sel.push(k);
                 }
             }
-            _ => {}
+            Drag::Curve(i) => {
+                let (_, v) = beat_value_at(rect, from, span, target, pos);
+                let lane = p.tracks[ti].auto.lane_mut(target);
+                if i + 1 < lane.len() {
+                    let (a, c) = (lane[i], lane[i + 1]);
+                    if c.value != a.value {
+                        lane[i].curve = curve_from_fraction((v - a.value) / (c.value - a.value));
+                    }
+                }
+            }
+            Drag::Marquee => {
+                let (x0, x1) = (anchor.x.min(pos.x), anchor.x.max(pos.x));
+                edit.sel = points
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, pt)| {
+                        let x = to_pos(pt.beat, pt.value).x;
+                        x >= x0 && x <= x1
+                    })
+                    .map(|(k, _)| k)
+                    .collect();
+                let band = Rect::from_min_max(pos2(x0, clip.top()), pos2(x1, clip.bottom()));
+                g.rect_filled(band, 0.0, Color32::from_white_alpha(18));
+            }
         }
     }
     if resp.drag_stopped() {
-        ed.drag = None;
+        edit.drag = None;
+        edit.anchor = None;
     }
     if resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
-            if near_point(pos).is_none() && near_handle(pos).is_none() {
-                let (b, v) = beat_value_at(rect, from, span, target, pos);
-                p.tracks[ti].auto.set_point(target, b, v);
+            if let Some(i) = near_point(pos) {
+                if mods.shift {
+                    if let Some(k) = edit.sel.iter().position(|&s| s == i) {
+                        edit.sel.remove(k);
+                    } else {
+                        edit.sel.push(i);
+                    }
+                } else {
+                    edit.sel = vec![i];
+                }
+            } else if near_handle(pos).is_some() {
+                // A click on a bend handle does nothing (drag it, or double-click to straighten).
+            } else if points.is_empty() {
+                // An empty lane: the first point goes at the project start, at the value the
+                // control has now.
+                let v = current(&p.tracks[ti], target);
+                p.tracks[ti].auto.set_point(target, 0.0, v);
+            } else if near_line(pos).is_some() {
+                let (b, _) = beat_value_at(rect, from, span, target, pos);
+                if let Some(v) = value_at(b) {
+                    p.tracks[ti].auto.set_point(target, b, v);
+                }
+                edit.sel.clear();
+            } else if !mods.shift {
+                edit.sel.clear();
             }
         }
     }
-    if resp.secondary_clicked() || resp.double_clicked() {
+    if resp.double_clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
             let lane = p.tracks[ti].auto.lane_mut(target);
             if let Some(i) = near_point(pos) {
@@ -636,9 +856,43 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
                 if i < lane.len() {
                     lane[i].curve = 0.0;
                 }
+            } else if near_line(pos).is_none() && !points.is_empty() {
+                let (b, v) = beat_value_at(rect, from, span, target, pos);
+                p.tracks[ti].auto.set_point(target, b, v);
+            }
+            edit.sel.clear();
+        }
+    }
+    if resp.secondary_clicked() {
+        if let Some(i) = resp.interact_pointer_pos().and_then(near_point) {
+            let lane = p.tracks[ti].auto.lane_mut(target);
+            if i < lane.len() {
+                lane.remove(i);
+            }
+            edit.sel.clear();
+        }
+    }
+    // Delete removes the selected points (and nothing else: the key is used up here).
+    let pointer_in = resp.hover_pos().is_some();
+    if pointer_in && !edit.sel.is_empty() && !ui.ctx().egui_wants_keyboard_input() {
+        let del = ui.ctx().input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                | i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+        });
+        if del {
+            let lane = p.tracks[ti].auto.lane_mut(target);
+            let mut idx = std::mem::take(&mut edit.sel);
+            idx.sort_unstable_by(|a, b| b.cmp(a));
+            idx.dedup();
+            for k in idx {
+                if k < lane.len() {
+                    lane.remove(k);
+                }
             }
         }
     }
+    let n = p.tracks[ti].auto.lane(target).len();
+    edit.sel.retain(|&k| k < n);
     p.tracks[ti].auto.prune();
     // Hover: the value under the pointer.
     if let Some(pos) = resp.hover_pos() {
@@ -861,6 +1115,78 @@ mod tests {
         assert_eq!(lane_label(&p.tracks[0], gone), "?");
         moved(&mut p.tracks[0], gone, 1.0);
         assert_eq!(current(&p.tracks[0], gone), 0.0);
+    }
+
+    #[test]
+    fn a_track_lane_edits_points_like_logic() {
+        let mut p = Project::empty();
+        p.tracks[0].volume_db = -3.0;
+        let mut edit = LaneEdit::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 100.0));
+        let view = LaneView {
+            rect,
+            clip: rect,
+            from: 0.0,
+            span: 16.0,
+            on_track: true,
+        };
+        let mut h = crate::ui_test::Harness::new(900.0, 300.0);
+        let t = AutoTarget::Volume;
+        let y_of = |v: f32| 100.0 - frac_of(t, v) * 100.0;
+        // An empty lane: a click puts the first point at the start with the fader's value.
+        h.click(pos2(400.0, 80.0), |ui| {
+            lane(ui, &mut p, &mut edit, 0, t, view)
+        });
+        h.settle(|ui| lane(ui, &mut p, &mut edit, 0, t, view));
+        assert_eq!(p.tracks[0].auto.volume.len(), 1);
+        assert_eq!(p.tracks[0].auto.volume[0].beat, 0.0);
+        assert!((p.tracks[0].auto.volume[0].value + 3.0).abs() < 1e-3);
+        // A click on the line adds a point there, on the line.
+        h.click(pos2(400.0, y_of(-3.0)), |ui| {
+            lane(ui, &mut p, &mut edit, 0, t, view)
+        });
+        h.settle(|ui| lane(ui, &mut p, &mut edit, 0, t, view));
+        assert_eq!(p.tracks[0].auto.volume.len(), 2);
+        assert!((p.tracks[0].auto.volume[1].beat - 8.0).abs() < 0.05);
+        // A click away from the line adds nothing.
+        h.click(pos2(600.0, 95.0), |ui| {
+            lane(ui, &mut p, &mut edit, 0, t, view)
+        });
+        h.settle(|ui| lane(ui, &mut p, &mut edit, 0, t, view));
+        assert_eq!(p.tracks[0].auto.volume.len(), 2);
+        // Dragging a point up raises its value.
+        h.drag(
+            &[
+                pos2(400.0, y_of(-3.0)),
+                pos2(400.0, y_of(-3.0) - 10.0),
+                pos2(400.0, y_of(-3.0) - 20.0),
+            ],
+            egui::PointerButton::Primary,
+            |ui| lane(ui, &mut p, &mut edit, 0, t, view),
+        );
+        h.settle(|ui| lane(ui, &mut p, &mut edit, 0, t, view));
+        assert!(
+            p.tracks[0].auto.volume[1].value > -3.0,
+            "{:?}",
+            p.tracks[0].auto.volume
+        );
+        assert_eq!(edit.sel, vec![1]);
+        // Delete removes the selected point.
+        h.move_to(pos2(200.0, 50.0), |ui| {
+            lane(ui, &mut p, &mut edit, 0, t, view)
+        });
+        h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            |ui| lane(ui, &mut p, &mut edit, 0, t, view),
+        );
+        assert_eq!(p.tracks[0].auto.volume.len(), 1);
+        assert!(edit.sel.is_empty());
     }
 
     #[test]

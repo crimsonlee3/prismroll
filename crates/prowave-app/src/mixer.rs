@@ -1059,9 +1059,13 @@ fn mode_colour(mode: AutoMode, held: bool) -> Color32 {
     match mode {
         AutoMode::Off => TEXT_DIM,
         AutoMode::Read => READ_GREEN,
-        AutoMode::Touch | AutoMode::Latch if held => Color32::from_rgb(0xff, 0xa8, 0x3c),
-        AutoMode::Touch | AutoMode::Latch => Color32::from_rgb(0xe6, 0x9a, 0x2e),
-        AutoMode::Write => Color32::from_rgb(0xff, 0x5a, 0x4a),
+        // Logic: Touch mustard, Latch orange, Write purple (brighter while a control is held).
+        AutoMode::Touch | AutoMode::Latch if held => {
+            crate::tracks_area::auto_mode_color(mode).gamma_multiply(1.3)
+        }
+        AutoMode::Touch | AutoMode::Latch | AutoMode::Write => {
+            crate::tracks_area::auto_mode_color(mode)
+        }
     }
 }
 
