@@ -2,7 +2,7 @@
 
 **Read this first if you are an agent picking the work up** (Claude, DeepSeek Harness, anyone).
 Update the "Status" and "Next" sections and the log at the bottom every time you finish a step,
-and commit it with the step. Last updated: 2026-11-20 by Claude (Opus 5.5).
+and commit it with the step. Last updated: 2026-11-20 by DeepSeek Harness.
 
 ## Who and what
 - Owner: **Traven** (music producer; M1 MacBook, 16 GB RAM, macOS; Logic Pro 11.0.1, Studio One 5.5,
@@ -50,12 +50,28 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
-- 🟡 **Build 6 (pushed, CI builds it; NOT installed — Traven's Mac was offline):** build 5 + automation
+- 🟡 **Build 6 installed** in `~/Downloads/Pro Wave.app` (0.3.0, binary built 14:56; CI run 06:53 UTC
+  passed — but that workflow only *builds*, see LESSONS). Build 3's app, the duplicate `Pro Wave 2.app`
+  and every ML Studio `OurDAW-*` zip were deleted (2026-11-20).
+- 🔵 **Logic project reading (DeepSeek, 2026-11-20):** `song.rs` is now declared in `lib.rs` and
+  **compiles**; it decodes the reference fixture `F4b_midinotes.logicx` exactly — track `Inst 1`, one
+  3840-tick region, notes C1/C3/C5 at velocity 32/64/100 on beats 1/2/3. **17 tests pass**
+  (`tests/song.rs` 6, incl. the real fixture + truncation/corruption guards; `tests/logicx.rs` 9; 2 unit),
+  fmt clean, clippy `-D warnings` clean.
+  **The link bug:** a `0x20` placement's `+0x10` is a *channel object* (`ivnE` slot × 4), NOT the
+  region link — the link is `+0x20 / 4` (child sequence index), and the region's `qeSM`/`qSvE` records
+  carry `idx = child << 18`. Reading `+0x10` as a link silently returns a `*Automation` region with
+  no notes. Also fixed: track is a **u16** at `+0x14`, and the root length at `+0x10` must fit inside
+  the file (a truncated download is now an error, not an empty song).
+  Fixture + MIT notice: `crates/prowave-logicx-import/tests/fixtures/` (`ATTRIBUTION.md`).
+  **Still 🔴:** the app side — nothing builds a `model::Project` from this yet and File > Open does
+  not accept `.logicx`. Audio regions (`gRuA`/`lFuA`) have not been checked against a fixture at all.
+- 🟡 **Build 6 (pushed, CI builds it):** build 5 + automation
   **Trim** (T-Touch/T-Latch, fader + pan), **automation subtracks** (disclosure triangle, +, ×, parameter
   pop-up per lane; not saved yet), **plug-in submenus** in the parameter pop-up, **controller lanes in the
   piano roll event panel** (click the lane label: Velocity / Modulation / Pitch Bend / Expression / Sustain /
-  Volume / Pan / Breath / Channel Pressure; drag draws at snap step, right-drag erases). 622 app tests pass.
-  Install = rule 2 (quit, delete build 3 app + zip, unzip newest `builds/pro-wave` zip into ~/Downloads).
+  Volume / Pan / Breath / Channel Pressure; drag draws at snap step, right-drag erases). "622 app tests
+  pass" is Claude's local count — CI has never run them on this branch (LESSONS, 2026-11-20).
 - 🔵 **Opening Logic projects (.logicx) — IN PROGRESS (Traven: "This needs to load logic files").**
   `crates/prowave-logicx-import/src/song.rs` is WRITTEN BUT NOT COMPILED OR WIRED (not in lib.rs yet).
   It reads tempo map, signatures, arrange tracks (karT cluster 0x40000 rows → ivnE strip names), MIDI regions
@@ -107,7 +123,8 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 Logic detail against it. Still ❌ there: Relative automation mode, Trim on sends, Solo/Mute automation,
 Option-drag copy of automation, Copy/Paste automation, Pencil/Eraser automation tools, mode on several tracks
 + key commands, region-border points, subtracks saved in projects + drag reorder; mixer audit (§2).
-0. 🔵 **Open Logic projects** (see Status).
+0. 🔵 **Open Logic projects** — the reader decodes real projects now (see Status); next is the app
+   side: a `logic_project.rs` that builds a `model::Project`, and File > Open accepting `.logicx`.
 **Direction (Traven 2026-11-20):** the piano roll = FL Studio / ML Studio (behaviour first, nicer
 look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; Logic smoothness.
 1. 🔵 **Piano roll: near-exact FL / ML Studio replica, nicer look, TrueMIDI built in** (Traven 2026-11-20).
@@ -139,6 +156,19 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
    interface styles (Logic / Studio One / FL / Pro Tools / custom), performance on all M1 cores.
 
 ## Lessons
+- **A green CI run on `pro-wave` proves compilation only.** The only workflow that triggers there
+  (`our-daw-prowave-mac.yml`) runs `cargo build --release -p prowave-app`; the workflow that runs
+  tests (`ci.yml`, `cargo xtask check`) triggers on **pull requests and `main`** only. Never report
+  "tests pass" from a `pro-wave` run.
+- Logic `0x20` region placements: `+0x10` is a **channel object** (`ivnE` slot × 4), not the region
+  link. The link is `+0x20 / 4` (child sequence index); the region's records carry `idx = child << 18`.
+  Reading `+0x10` as a link silently yields a `*Automation` region with zero notes.
+- A `ProjectData` whose root length (`+0x10`) exceeds the file is truncated: return an error, not an
+  empty song. Clamping the walk to `data.len()` hides it.
+- On this Mac, `cargo` cannot reach crates.io (sparse index transfers 0 bytes), but a USTC sparse
+  mirror works: `[source.crates-io] replace-with = "ustc"` → `sparse+https://mirrors.ustc.edu.cn/crates.io-index/`,
+  with `CARGO_HOME` inside the workspace so the sandbox allows it. `song.rs` has no dependencies, so
+  `rustc --emit=metadata` type-checks it standalone in under a second.
 - ML Studio felt laggy on Mac because its CPU canvas was copied whole every frame and it polled AU
   latency every UI tick (heavy AUs block 60–200 ms on the render lock). Never call into plug-in code
   per frame on the UI thread; Pro Wave runs each plug-in in its own process, which avoids this.
@@ -148,6 +178,10 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
   `chmod +x` on disk, not only in the index.
 
 ## Log
+- 2026-11-20 DeepSeek: `song.rs` compiled and fixed (region link `+0x20/4`, u16 track, truncated-root
+error); real-fixture test on `F4b_midinotes.logicx` (17 tests, fmt + clippy clean); build 6 installed;
+ML Studio `OurDAW-*` zips + duplicate/old Pro Wave app deleted; Rust 1.100 + USTC mirror set up locally;
+CI workflow on `pro-wave` found to build only, never test.
 - 2026-11-20 Claude: piano roll + TrueMIDI design made for Traven's approval.
 - 2026-11-20 Claude: Craft Anything MCP connected and answering.
 - 2026-11-20 Claude: Craft Anything installed in /Applications and set up; build 3 installed (build 2 deleted).

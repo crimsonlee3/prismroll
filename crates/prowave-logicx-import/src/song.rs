@@ -61,10 +61,20 @@ pub struct Note {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     /// Controller number and value.
-    Cc { tick: u32, number: u8, value: u8 },
+    Cc {
+        tick: u32,
+        number: u8,
+        value: u8,
+    },
     /// 0..=16383, centre 8192.
-    PitchBend { tick: u32, value: u16 },
-    ChannelPressure { tick: u32, value: u8 },
+    PitchBend {
+        tick: u32,
+        value: u16,
+    },
+    ChannelPressure {
+        tick: u32,
+        value: u8,
+    },
 }
 
 /// A MIDI region.
@@ -156,11 +166,17 @@ fn records(data: &[u8]) -> Result<Vec<Record<'_>>, SongError> {
         return Err(SongError::BadMagic);
     }
     let root_len = u32_at(data, 0x10).ok_or(SongError::Corrupt(0x10))? as usize;
-    let end = (ROOT_HEADER + root_len).min(data.len());
+    // The root declares its own length: if the file is shorter than that, it was cut short.
+    let end = ROOT_HEADER
+        .checked_add(root_len)
+        .filter(|end| *end <= data.len())
+        .ok_or(SongError::Corrupt(data.len()))?;
     let mut out = Vec::new();
     let mut pos = ROOT_HEADER;
     while pos + RECORD_HEADER <= end {
-        let tag: [u8; 4] = data[pos..pos + 4].try_into().map_err(|_| SongError::Corrupt(pos))?;
+        let tag: [u8; 4] = data[pos..pos + 4]
+            .try_into()
+            .map_err(|_| SongError::Corrupt(pos))?;
         let size = if tag == MAGIC {
             ROOT_HEADER + u32_at(data, pos + 0x10).ok_or(SongError::Corrupt(pos))? as usize
         } else {
@@ -177,6 +193,11 @@ fn records(data: &[u8]) -> Result<Vec<Record<'_>>, SongError> {
             raw: &data[pos..pos + size],
         });
         pos += size;
+    }
+    // A record walk that stops short of the root's end means the file is cut short (a truncated
+    // download, say), not that the project simply holds fewer records.
+    if pos != end {
+        return Err(SongError::Corrupt(pos));
     }
     Ok(out)
 }
@@ -222,7 +243,9 @@ fn region_content(body: &[u8]) -> (Vec<Note>, Vec<Control>) {
             break;
         };
         let status = body[i];
-        let tick = u32_at(body, i + 4).unwrap_or(0).saturating_sub(EVENT_ORIGIN);
+        let tick = u32_at(body, i + 4)
+            .unwrap_or(0)
+            .saturating_sub(EVENT_ORIGIN);
         let (d1, d2) = (body[i + 0x0c], body[i + 0x0b]);
         match status & 0xF0 {
             0x90 => notes.push(Note {
@@ -362,23 +385,19 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
         })
         .collect();
 
-    // MIDI regions by their link id; their content by cluster index.
-    let mut region_by_id = std::collections::HashMap::new();
+    // MIDI region records by their cluster index: the placement names the index, not an id.
+    let mut region_by_idx = std::collections::HashMap::new();
     for r in recs
         .iter()
-        .filter(|r| &r.tag == b"qeSM" && r.role() == 0x17 && r.raw.len() > 0x120)
+        .filter(|r| &r.tag == b"qeSM" && r.role() == 0x17)
     {
         let Some((name, end)) = name_at(r.raw, 0x34) else {
             continue;
         };
-        let (Some(length), Some(id), Some(start)) = (
-            u32_at(r.raw, end + 0x3c),
-            u32_at(r.raw, end + 0xcc),
-            u32_at(r.raw, end + 0xe0),
-        ) else {
+        let Some(length) = u32_at(r.raw, end + 0x3c) else {
             continue;
         };
-        region_by_id.entry(id).or_insert((r.idx(), name, length, start));
+        region_by_idx.entry(r.idx()).or_insert((name, length));
     }
     let content_of = |idx: u32| {
         recs.iter()
@@ -410,24 +429,30 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
             let status = body[i];
             if matches!(status, 0x20 | 0x24) {
                 regions += 1;
-                let start = u32_at(body, i + 4).unwrap_or(0).saturating_sub(REGION_ORIGIN);
-                let number = body[i + 0x14] as usize;
+                let start = u32_at(body, i + 4)
+                    .unwrap_or(0)
+                    .saturating_sub(REGION_ORIGIN);
+                let number = u16_at(body, i + 0x14).unwrap_or(0) as usize;
                 let track = number
                     .checked_sub(1)
                     .and_then(|t| tracks.get_mut(t))
                     .and_then(|t| t.as_mut());
                 if let Some(track) = track {
                     if status == 0x20 {
-                        let id = u32_at(body, i + 0x10).unwrap_or(0);
-                        if let Some((idx, name, length, _)) = region_by_id.get(&id) {
-                            let (notes, controls) = content_of(*idx);
-                            track.midi.push(MidiRegion {
-                                name: name.clone(),
-                                start,
-                                length: *length,
-                                notes,
-                                controls,
-                            });
+                        // `+0x20 / 4` is the child sequence index; its records carry
+                        // `idx = child << 18`. (`+0x10` is the channel object, not a link.)
+                        let child = u32_at(body, i + 0x20).unwrap_or(0) / 4;
+                        if let Some(idx) = child.checked_mul(0x40000) {
+                            if let Some((name, length)) = region_by_idx.get(&idx) {
+                                let (notes, controls) = content_of(idx);
+                                track.midi.push(MidiRegion {
+                                    name: name.clone(),
+                                    start,
+                                    length: *length,
+                                    notes,
+                                    controls,
+                                });
+                            }
                         }
                     } else {
                         let number = u32_at(body, i + 0x2c).unwrap_or(0) / 4;

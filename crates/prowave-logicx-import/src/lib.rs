@@ -19,6 +19,8 @@
 //! project cannot point the reader at another file.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod song;
+
 use plist::{Dictionary, Value};
 use std::fmt;
 use std::io::Read;
