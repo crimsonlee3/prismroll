@@ -52,3 +52,20 @@ jobs:
           git init -q && git checkout -q -b builds/pro-wave
           git add . && git -c user.name=ci -c user.email=ci@localhost commit -q -m "Pro Wave build ${GITHUB_SHA::8}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds/pro-wave
+  # The documented test suite. Kept as its own job so a red test is visible on the run page
+  # without blocking a delivery build; once it has been green for a while it can gate `mac`.
+  # Until 2026-11-20 this workflow only ran `cargo build`, so "the build passed" never meant
+  # "the tests passed" (see HANDOFF.md, LESSONS).
+  tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cargo test --locked \
+            -p prowave-app -p prowave-engine -p prowave-plugin-host \
+            -p prowave-fl-tools -p prowave-logicx-import
