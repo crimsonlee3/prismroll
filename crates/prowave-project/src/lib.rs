@@ -286,6 +286,8 @@ pub struct TrackDoc {
     pub sampler: Option<SamplerDoc>,
     /// The dials of an Electric Piano the track plays (none: not an Electric Piano).
     pub epiano: Option<Vec<f32>>,
+    /// Our DAW: the instrument plug-in the track plays (Audio Unit, VST3, CLAP), with its state.
+    pub instrument_plugin: Option<PluginDoc>,
     /// The Drum Machine the track plays (none: not a Drum Machine).
     pub drums: Option<DrumsDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
@@ -500,6 +502,7 @@ impl Default for TrackDoc {
             soundfont_program: 0,
             sampler: None,
             epiano: None,
+            instrument_plugin: None,
             drums: None,
             icon: None,
             input: 0,

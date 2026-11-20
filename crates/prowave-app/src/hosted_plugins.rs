@@ -244,7 +244,59 @@ pub fn latency_samples(plugin: u32) -> usize {
 /// (and again, keeping its settings, when the sample rate changed). A plug-in that cannot be
 /// loaded gives an effect that passes the sound through.
 pub fn fx(plugin: u32, bypass: bool, sample_rate: f32) -> Fx {
-    let loaded = with_slot(plugin, |slot| {
+    let loaded = processor(plugin, sample_rate);
+    let mut fx = Fx::new(
+        prowave_engine::FxKind::Plugin,
+        [0.0; prowave_engine::MAX_FX_PARAMS],
+        bypass,
+        sample_rate,
+    );
+    if let Some(processor) = loaded {
+        fx.set_plugin(Box::new(Hosted(processor)));
+    }
+    fx
+}
+
+/// Our DAW: an instrument plug-in as the engine's player for a track (loaded on first use,
+/// with the state the project gave it), or `None` when it cannot be loaded (the track is
+/// silent and the error shows where the plug-in's name does).
+pub fn instrument(plugin: u32, sample_rate: f32) -> Option<prowave_engine::SfPlayer> {
+    let processor = processor(plugin, sample_rate)?;
+    Some(prowave_engine::SfPlayer::hosted(
+        Box::new(HostedInstrument {
+            processor,
+            events: Vec::with_capacity(host::MAX_EVENTS),
+        }),
+        sample_rate,
+    ))
+}
+
+/// Our DAW: a hosted instrument as the engine's: notes in, the plug-in's sound out.
+struct HostedInstrument {
+    processor: host::Processor,
+    events: Vec<host::MidiEvent>,
+}
+
+impl prowave_engine::BlockInstrument for HostedInstrument {
+    fn process(&mut self, events: &[(u32, [u8; 3])], out_l: &mut [f32], out_r: &mut [f32]) {
+        self.events.clear();
+        for (frame, data) in events.iter().take(host::MAX_EVENTS) {
+            self.events.push(host::MidiEvent { frame: *frame, data: *data });
+        }
+        out_l.fill(0.0);
+        out_r.fill(0.0);
+        self.processor.process_events(out_l, out_r, &self.events);
+    }
+
+    fn reset(&mut self) {
+        self.processor.reset();
+    }
+}
+
+/// The plug-in in rack slot `plugin`, loaded at `sample_rate` if it is not yet, for the audio
+/// thread; `None` if it cannot be loaded.
+fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
+    with_slot(plugin, |slot| {
         if slot.instance.is_none() || slot.rate != sample_rate {
             let state = match &slot.instance {
                 Some(old) => old.save_state(),
@@ -269,17 +321,7 @@ pub fn fx(plugin: u32, bypass: bool, sample_rate: f32) -> Fx {
         }
         slot.instance.as_ref().map(Instance::processor)
     })
-    .flatten();
-    let mut fx = Fx::new(
-        prowave_engine::FxKind::Plugin,
-        [0.0; prowave_engine::MAX_FX_PARAMS],
-        bypass,
-        sample_rate,
-    );
-    if let Some(processor) = loaded {
-        fx.set_plugin(Box::new(Hosted(processor)));
-    }
-    fx
+    .flatten()
 }
 
 /// Loads a plug-in in a process of its own, started from this program (`main` hands such a
@@ -461,10 +503,11 @@ fn field(text: &str) -> String {
 
 fn plugin_line(info: &PluginInfo) -> String {
     format!(
-        "plugin\t{}\t{}\t{}",
+        "plugin\t{}\t{}\t{}\t{}",
         field(&info.id),
         field(&info.name),
-        field(&info.vendor)
+        field(&info.vendor),
+        if info.instrument { "instrument" } else { "effect" }
     )
 }
 
@@ -479,6 +522,8 @@ fn parse_plugin_line(line: &str, format: Format, path: &Path) -> Option<PluginIn
         name: parts.next()?.to_string(),
         vendor: parts.next().unwrap_or_default().to_string(),
         path: path.to_path_buf(),
+        // Our DAW: older caches have no fifth field (all effects then).
+        instrument: parts.next() == Some("instrument"),
     })
 }
 
@@ -793,6 +838,7 @@ mod tests {
             name: name.to_string(),
             vendor: "Test\tVendor".to_string(),
             path: PathBuf::from("/plug-ins/test.clap"),
+            instrument: false,
         }
     }
 

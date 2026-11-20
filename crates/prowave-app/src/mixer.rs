@@ -93,6 +93,8 @@ pub struct MixerView {
     pub copied: Option<CopiedStrip>,
     /// The audio input device that the Input slots choose from.
     pub inputs: crate::audio_rec::InputChoice,
+    /// Our DAW: the search typed in an Instrument slot's plug-in menu.
+    pub instrument_search: String,
     /// The text in the Audio FX plug-in picker's search field (see `plugin_picker`).
     pub picker_search: String,
     /// The text in a hosted plug-in window's parameter search field (see `fx_ui`).
@@ -128,6 +130,7 @@ impl Default for MixerView {
             inputs: crate::audio_rec::InputChoice::default(),
             picker_search: String::new(),
             plugin_search: String::new(),
+            instrument_search: String::new(),
             plugin_controls: false,
             plugin_editor: None,
         }
@@ -1240,9 +1243,15 @@ pub fn channel_strip(
         eq_thumb(g, row(r.eq, 24.0), eq_params);
         let input_r = row(r.input, 16.0);
         match (kind, instrument) {
-            (Some(TrackKind::Instrument | TrackKind::Drummer), Some(inst)) => {
-                slot(g, input_r, inst, plug, plug_text)
+            // Our DAW: a software instrument's slot picks an instrument plug-in (click) and
+            // shows its window.
+            (Some(TrackKind::Instrument), _) => {
+                if let StripKey::Track(i) = key {
+                    let slot_id = id(ns, (key, "instrument"));
+                    instrument_slot(ui, g, input_r, p, &mut v.instrument_search, i, slot_id, plug, plug_text);
+                }
             }
+            (Some(TrackKind::Drummer), Some(inst)) => slot(g, input_r, inst, plug, plug_text),
             // An aux strip's input is the bus it listens to: Aux 1 takes Bus 1, and so on.
             (Some(TrackKind::Aux), _) => {
                 let n = match key {
@@ -1691,6 +1700,129 @@ fn output_slot(
 }
 
 /// An audio strip's Input slot: which inputs the track records, and from which device.
+/// Our DAW: the Instrument slot of a software instrument strip. It shows the track's
+/// instrument (a plug-in's name when one is chosen); a click opens a menu with a search field:
+/// the plug-in's window, the installed instrument plug-ins by maker, and back to the built-in
+/// instrument.
+#[allow(clippy::too_many_arguments)]
+fn instrument_slot(
+    ui: &Ui,
+    g: &Painter,
+    r: Rect,
+    p: &mut Project,
+    search: &mut String,
+    i: usize,
+    id: egui::Id,
+    fill: Color32,
+    text: Color32,
+) {
+    let plugin = p.tracks[i].plugin_instrument;
+    let label = match plugin {
+        Some(n) => crate::hosted_plugins::name(n).to_string(),
+        None => p.tracks[i].instrument.unwrap_or("").to_string(),
+    };
+    let fitted = elide(g, &label, &FontId::proportional(10.5), r.width() - 8.0);
+    slot(g, r, &fitted, fill, text);
+    let resp = ui.interact(r, id, Sense::click());
+    if resp.double_clicked() {
+        if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
+            instance.open_editor(&p.tracks[i].name, false);
+        }
+    }
+    if resp.clicked() {
+        crate::hosted_plugins::scan(false);
+    }
+    let mut picked: Option<Option<crate::hosted_plugins::PluginInfo>> = None;
+    let mut show_window = false;
+    egui::Popup::menu(&resp).show(|ui| {
+        ui.set_min_width(220.0);
+        if plugin.is_some() {
+            if ui.button(tr("Show Plug-in Window")).clicked() {
+                show_window = true;
+                ui.close();
+            }
+            if ui.button(tr("No Plug-in (built-in instrument)")).clicked() {
+                picked = Some(None);
+                ui.close();
+            }
+            ui.separator();
+        }
+        ui.add(
+            egui::TextEdit::singleline(search)
+                .hint_text(tr("Search instruments"))
+                .desired_width(f32::INFINITY),
+        );
+        let query = search.trim().to_lowercase();
+        let found: Vec<_> = crate::hosted_plugins::catalog()
+            .into_iter()
+            .filter(|info| info.instrument)
+            .filter(|info| {
+                query.is_empty()
+                    || info.name.to_lowercase().contains(&query)
+                    || info.vendor.to_lowercase().contains(&query)
+            })
+            .collect();
+        if found.is_empty() {
+            ui.label(tr("No instrument plug-ins found"));
+        }
+        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            if query.is_empty() {
+                // By maker, like Logic's Instrument slot menu.
+                let mut vendors: Vec<String> = found.iter().map(|f| f.vendor.clone()).collect();
+                vendors.dedup();
+                for vendor in vendors {
+                    let shown = if vendor.is_empty() { tr("Other").to_string() } else { vendor.clone() };
+                    ui.menu_button(shown, |ui| {
+                        for info in found.iter().filter(|f| f.vendor == vendor) {
+                            let text = format!("{} ({})", info.name, info.format.name());
+                            if ui.button(text).clicked() {
+                                picked = Some(Some(info.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            } else {
+                for info in &found {
+                    let text = format!("{} — {} ({})", info.name, info.vendor, info.format.name());
+                    if ui.button(text).clicked() {
+                        picked = Some(Some(info.clone()));
+                        ui.close();
+                    }
+                }
+            }
+        });
+    });
+    if show_window {
+        if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
+            instance.open_editor(&p.tracks[i].name, false);
+        }
+    }
+    match picked {
+        Some(Some(info)) => {
+            if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
+                old.close_editor();
+            }
+            let n = crate::hosted_plugins::add(&info, None);
+            let t = &mut p.tracks[i];
+            t.plugin_instrument = Some(n);
+            t.instrument = Some(crate::hosted_plugins::name(n));
+            if t.name.starts_with("Inst") || t.name.starts_with(tr("Inst")) {
+                t.name = info.name.clone();
+            }
+            search.clear();
+        }
+        Some(None) => {
+            if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
+                old.close_editor();
+            }
+            p.tracks[i].plugin_instrument = None;
+            p.tracks[i].instrument = None;
+        }
+        None => {}
+    }
+}
+
 fn input_slot(
     ui: &Ui,
     g: &Painter,

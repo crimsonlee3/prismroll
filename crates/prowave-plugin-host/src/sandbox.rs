@@ -16,7 +16,7 @@
 //! a request gets one answer (`r` lines), and the process reports what changes on its own (`e`
 //! lines: a parameter its window moved, its latency, its window closing). The process ends when
 //! its input closes, so it never outlives Pro Wave.
-use crate::{Error, ParamInfo, PluginInfo, MAX_CHANGES};
+use crate::{Error, MidiEvent, ParamInfo, PluginInfo, MAX_CHANGES, MAX_EVENTS};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::ffi::{CString, OsString};
@@ -53,6 +53,9 @@ struct Shared {
     changes: [[AtomicU32; 2]; MAX_CHANGES],
     /// The block: sound in, the plug-in's sound out, as `f32` bits.
     audio: [[AtomicU32; MAX_BLOCK]; 2],
+    /// Our DAW: the block's MIDI events for an instrument: frame, then the three bytes packed.
+    event_count: AtomicU32,
+    events: [[AtomicU32; 2]; MAX_EVENTS],
 }
 
 /// The shared memory, mapped. `owner` made it and takes its name away at the end.
@@ -291,6 +294,7 @@ impl Remote {
             .arg(&wake_name)
             .arg(&info.name)
             .arg(&info.path)
+            .arg(if info.instrument { "instrument" } else { "effect" })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -572,7 +576,7 @@ impl RemoteProcessor {
         unsafe { &mut *self.0.audio.get() }
     }
 
-    pub(crate) fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    pub(crate) fn process(&mut self, left: &mut [f32], right: &mut [f32], events: &[MidiEvent]) {
         let remote = Arc::as_ptr(&self.0);
         let audio = self.audio();
         // SAFETY: `remote` points into the `Arc` this handle holds.
@@ -601,6 +605,12 @@ impl RemoteProcessor {
             shared.audio[0][i].store(l.to_bits(), Ordering::Relaxed);
             shared.audio[1][i].store(r.to_bits(), Ordering::Relaxed);
         }
+        let events = &events[..events.len().min(MAX_EVENTS)];
+        for (slot, e) in shared.events.iter().zip(events) {
+            slot[0].store(e.frame, Ordering::Relaxed);
+            slot[1].store(u32::from_le_bytes([e.data[0], e.data[1], e.data[2], 0]), Ordering::Relaxed);
+        }
+        shared.event_count.store(events.len() as u32, Ordering::Relaxed);
         shared.frames.store(frames as u32, Ordering::Relaxed);
         let asked = asked.wrapping_add(1);
         shared.asked.store(asked, Ordering::Release);
@@ -692,6 +702,7 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, blo
     let shared = map.get();
     let mut left = vec![0.0f32; block];
     let mut right = vec![0.0f32; block];
+    let mut events = vec![MidiEvent::default(); MAX_EVENTS];
     loop {
         wake.wait();
         if shared.quit.load(Ordering::Acquire) != 0 {
@@ -716,7 +727,12 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, blo
             left[i] = f32::from_bits(shared.audio[0][i].load(Ordering::Relaxed));
             right[i] = f32::from_bits(shared.audio[1][i].load(Ordering::Relaxed));
         }
-        processor.process(&mut left[..frames], &mut right[..frames]);
+        let count = (shared.event_count.load(Ordering::Relaxed) as usize).min(MAX_EVENTS);
+        for (e, slot) in events.iter_mut().zip(&shared.events[..count]) {
+            let b = slot[1].load(Ordering::Relaxed).to_le_bytes();
+            *e = MidiEvent { frame: slot[0].load(Ordering::Relaxed).min(frames.saturating_sub(1) as u32), data: [b[0], b[1], b[2]] };
+        }
+        processor.process(&mut left[..frames], &mut right[..frames], &events[..count]);
         for i in 0..frames {
             shared.audio[0][i].store(left[i].to_bits(), Ordering::Relaxed);
             shared.audio[1][i].store(right[i].to_bits(), Ordering::Relaxed);
@@ -898,6 +914,7 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
             .get(7)
             .map(std::path::PathBuf::from)
             .unwrap_or_default(),
+        instrument: text(8) == "instrument",
     };
     let (Some(map), Some(wake)) = (Map::open(&text(4), false), Wake::open(&text(5), false)) else {
         fail("the shared memory is not there")

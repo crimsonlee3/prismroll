@@ -7,6 +7,7 @@
 //! calls [`SfPlayer::note_on`], [`SfPlayer::note_off`] and [`SfPlayer::render`], which do not
 //! allocate.
 
+use crate::plugin::PLUGIN_BLOCK;
 use std::sync::Arc;
 
 use crate::drum_machine::DrumMachine;
@@ -97,6 +98,8 @@ pub struct SfPlayer {
     piano: Option<Box<EPiano>>,
     /// The Drum Machine, when this player is one (`SfPlayer::drum_machine`).
     drums: Option<Box<DrumMachine>>,
+    /// Our DAW: an instrument plug-in, when this player is one (`SfPlayer::hosted`).
+    hosted: Option<Box<HostedInstrument>>,
     channel: i32,
     sample_rate: i32,
 }
@@ -124,6 +127,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: None,
+            hosted: None,
             channel,
             sample_rate: rate,
         })
@@ -137,6 +141,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: Some(Box::new(drums)),
+            hosted: None,
             channel: 0,
             sample_rate: 0,
         }
@@ -158,6 +163,7 @@ impl SfPlayer {
             sampler: Some(Box::new(sampler)),
             piano: None,
             drums: None,
+            hosted: None,
             channel: 0,
             sample_rate: 0,
         }
@@ -180,6 +186,7 @@ impl SfPlayer {
             sampler: None,
             piano: Some(Box::new(EPiano::new(rate as f32, params))),
             drums: None,
+            hosted: None,
             channel: 0,
             sample_rate: rate,
         }
@@ -198,8 +205,32 @@ impl SfPlayer {
         self.sample_rate as f32
     }
 
+    /// Our DAW: a player that plays an instrument plug-in. Its sound comes [`PLUGIN_BLOCK`]
+    /// frames late (the plug-in renders a block at a time), like a hosted effect's.
+    pub fn hosted(plugin: Box<dyn crate::plugin::BlockInstrument>, sample_rate: f32) -> Self {
+        Self {
+            synth: None,
+            sampler: None,
+            piano: None,
+            drums: None,
+            hosted: Some(Box::new(HostedInstrument {
+                plugin,
+                events: [(0, [0; 3]); MAX_HOSTED_EVENTS],
+                count: 0,
+                out_l: [0.0; PLUGIN_BLOCK],
+                out_r: [0.0; PLUGIN_BLOCK],
+                pos: PLUGIN_BLOCK,
+            })),
+            channel: 0,
+            sample_rate: sample_rate.round().clamp(16_000.0, 192_000.0) as i32,
+        }
+    }
+
     /// Starts `pitch` (MIDI note number) at velocity `vel` (1-127; 0 is treated as 1).
     pub fn note_on(&mut self, pitch: u8, vel: u8) {
+        if let Some(h) = self.hosted.as_mut() {
+            h.push([0x90, pitch.min(127), vel.clamp(1, 127)]);
+        }
         let velocity = i32::from(vel.clamp(1, 127));
         if let Some(s) = self.sampler.as_mut() {
             s.note_on(pitch, vel);
@@ -217,6 +248,9 @@ impl SfPlayer {
 
     /// Releases the sounding `pitch`; it fades out with its release time.
     pub fn note_off(&mut self, pitch: u8) {
+        if let Some(h) = self.hosted.as_mut() {
+            h.push([0x80, pitch.min(127), 0]);
+        }
         if let Some(s) = self.sampler.as_mut() {
             s.note_off(pitch);
         }
@@ -235,6 +269,15 @@ impl SfPlayer {
     /// (1 is the modulation wheel, 64 the sustain pedal), [`PITCH_BEND_CONTROL`] is the pitch
     /// bend with a 14-bit `value` (8192 is the centre). Allocation free.
     pub fn control(&mut self, number: u8, value: u16) {
+        if let Some(h) = self.hosted.as_mut() {
+            if number == PITCH_BEND_CONTROL {
+                let v = value.min(16383);
+                h.push([0xE0, (v & 0x7f) as u8, (v >> 7) as u8]);
+            } else if number < 128 {
+                h.push([0xB0, number, value.min(127) as u8]);
+            }
+            return;
+        }
         // Only a SoundFont player takes controllers; the Sampler, Electric Piano and Drum
         // Machine ignore them.
         let Some(synth) = self.synth.as_mut() else {
@@ -255,6 +298,11 @@ impl SfPlayer {
 
     /// Releases every sounding note at once.
     pub fn all_notes_off(&mut self) {
+        if let Some(h) = self.hosted.as_mut() {
+            // Sustain up, then All Notes Off.
+            h.push([0xB0, 64, 0]);
+            h.push([0xB0, 123, 0]);
+        }
         if let Some(s) = self.sampler.as_mut() {
             s.all_notes_off();
         }
@@ -271,6 +319,9 @@ impl SfPlayer {
 
     /// One frame of the instrument's output, `(left, right)`. Does not allocate.
     pub fn render(&mut self) -> (f32, f32) {
+        if let Some(h) = self.hosted.as_mut() {
+            return h.render();
+        }
         if let Some(s) = self.sampler.as_mut() {
             return s.render();
         }
@@ -286,6 +337,46 @@ impl SfPlayer {
             s.render(&mut left, &mut right);
         }
         (left[0], right[0])
+    }
+}
+
+/// The most MIDI events gathered for one plug-in block; later ones in the block are dropped.
+const MAX_HOSTED_EVENTS: usize = 512;
+
+/// Our DAW: an instrument plug-in and the block it renders. Events are stamped with the frame
+/// at which they arrived within the block being played; at the end of that block the plug-in
+/// renders the next one with them at the same frames, so timing inside a block is kept and
+/// everything is [`PLUGIN_BLOCK`] frames late.
+struct HostedInstrument {
+    plugin: Box<dyn crate::plugin::BlockInstrument>,
+    events: [(u32, [u8; 3]); MAX_HOSTED_EVENTS],
+    count: usize,
+    out_l: [f32; PLUGIN_BLOCK],
+    out_r: [f32; PLUGIN_BLOCK],
+    /// The next frame of `out_*` to play; [`PLUGIN_BLOCK`] once played out.
+    pos: usize,
+}
+
+impl HostedInstrument {
+    fn push(&mut self, data: [u8; 3]) {
+        if self.count < MAX_HOSTED_EVENTS {
+            let frame = self.pos.min(PLUGIN_BLOCK - 1) as u32;
+            self.events[self.count] = (frame, data);
+            self.count += 1;
+        }
+    }
+
+    fn render(&mut self) -> (f32, f32) {
+        if self.pos >= PLUGIN_BLOCK {
+            self.plugin
+                .process(&self.events[..self.count], &mut self.out_l, &mut self.out_r);
+            self.count = 0;
+            self.pos = 0;
+        }
+        let out = (self.out_l[self.pos], self.out_r[self.pos]);
+        self.pos += 1;
+        // The next events land after this frame: stamp them with the frame now due.
+        out
     }
 }
 
@@ -549,5 +640,59 @@ mod tests {
         let mut player = SfPlayer::new(&bank, &piano, 48_000.0).unwrap_or_else(|e| panic!("{e}"));
         player.note_on(60, 100);
         assert!(energy(&mut player, 9_600) > 1.0, "the piano sounds");
+    }
+}
+
+#[cfg(test)]
+mod hosted_tests {
+    use super::*;
+
+    /// Writes 1.0 at the frame of each note-on it gets, so the test sees where notes land.
+    struct Marks;
+    impl crate::plugin::BlockInstrument for Marks {
+        fn process(&mut self, events: &[(u32, [u8; 3])], out_l: &mut [f32], out_r: &mut [f32]) {
+            out_l.fill(0.0);
+            out_r.fill(0.0);
+            for (frame, data) in events {
+                if data[0] == 0x90 {
+                    out_l[*frame as usize] = 1.0;
+                    out_r[*frame as usize] = f32::from(data[1]);
+                }
+            }
+        }
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_plugin_instrument_hears_each_note_at_its_frame_one_block_later() {
+        let mut p = SfPlayer::hosted(Box::new(Marks), 48_000.0);
+        let mut out = Vec::new();
+        for i in 0..PLUGIN_BLOCK * 3 {
+            if i == 10 || i == PLUGIN_BLOCK + 77 {
+                p.note_on(60 + (i % 7) as u8, 100);
+            }
+            out.push(p.render());
+        }
+        let hits: Vec<(usize, f32)> = out.iter().enumerate().filter(|(_, o)| o.0 > 0.5).map(|(i, o)| (i, o.1)).collect();
+        assert_eq!(hits, vec![(10 + PLUGIN_BLOCK, 63.0), (2 * PLUGIN_BLOCK + 77, 62.0)]);
+    }
+
+    #[test]
+    fn all_notes_off_reaches_a_plugin_instrument() {
+        struct Seen(std::sync::Arc<std::sync::Mutex<Vec<[u8; 3]>>>);
+        impl crate::plugin::BlockInstrument for Seen {
+            fn process(&mut self, events: &[(u32, [u8; 3])], _: &mut [f32], _: &mut [f32]) {
+                self.0.lock().unwrap().extend(events.iter().map(|e| e.1));
+            }
+            fn reset(&mut self) {}
+        }
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut p = SfPlayer::hosted(Box::new(Seen(seen.clone())), 48_000.0);
+        p.render();
+        p.all_notes_off();
+        for _ in 0..PLUGIN_BLOCK {
+            p.render();
+        }
+        assert!(seen.lock().unwrap().contains(&[0xB0, 123, 0]));
     }
 }

@@ -1237,6 +1237,7 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
                     name: crate::buffer_text(&info.name),
                     vendor,
                     path: path.to_path_buf(),
+                    instrument: false,
                 });
             }
             release(factory2);
@@ -1776,7 +1777,13 @@ impl Backend for Vst3Backend {
         ok
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        _events: &[crate::MidiEvent],
+    ) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
         let audio = unsafe { &mut *self.audio.get() };
         let frames = left.len().min(right.len()).min(audio.block);

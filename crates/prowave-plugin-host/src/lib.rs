@@ -43,6 +43,17 @@ mod vst3;
 const MAX_CHANGES: usize = 128;
 /// The parameter moves that can wait between the main thread and the audio thread.
 const QUEUE: usize = 1024;
+/// The most MIDI events handed to a plug-in in one block; later ones are dropped.
+pub const MAX_EVENTS: usize = 512;
+
+/// A MIDI message for an instrument plug-in, `frame` samples into the block it is given with.
+/// Our DAW: notes for instrument plug-ins (Logic: a software instrument track's notes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MidiEvent {
+    pub frame: u32,
+    /// Status byte, then up to two data bytes (unused ones are 0).
+    pub data: [u8; 3],
+}
 /// The most parameters read from one plug-in.
 pub const MAX_PARAMS: usize = 4096;
 
@@ -83,6 +94,8 @@ pub struct PluginInfo {
     pub vendor: String,
     /// The plug-in's file or bundle (empty for an Audio Unit, which the system finds).
     pub path: PathBuf,
+    /// Whether it is an instrument (takes notes, makes sound) rather than an effect.
+    pub instrument: bool,
 }
 
 /// One parameter of a loaded plug-in.
@@ -140,8 +153,15 @@ pub(crate) trait Backend {
     fn main_load(&self, state: &[u8]) -> bool;
     /// Work the plug-in asked to do on the main thread.
     fn main_idle(&self) {}
-    /// One block in place, after applying `changes` (parameter index, position).
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]);
+    /// One block in place, after applying `changes` (parameter index, position) and with the
+    /// MIDI `events` of the block (instruments; effects get none).
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        events: &[MidiEvent],
+    );
     fn reset(&self);
     /// Whether the plug-in has a window of its own.
     fn main_has_editor(&self) -> bool {
@@ -331,8 +351,9 @@ impl LocalProcessor {
     }
 
     /// One block in place. `left` and `right` must have the same length, at most the block
-    /// size given to [`load`]. No allocation, no lock.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    /// size given to [`load`]; `events` are the block's MIDI messages (an instrument's notes).
+    /// No allocation, no lock.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], events: &[MidiEvent]) {
         let shared = Arc::as_ptr(&self.0);
         let audio = self.audio();
         let mut n = audio.pending;
@@ -353,6 +374,7 @@ impl LocalProcessor {
             &mut left[..frames],
             &mut right[..frames],
             &audio.changes[..n],
+            &events[..events.len().min(MAX_EVENTS)],
         );
     }
 
@@ -545,12 +567,18 @@ impl Instance {
 
 impl Processor {
     /// One block in place. `left` and `right` must have the same length, at most the block
-    /// size given at load. No allocation, no lock.
+    /// size given at load. No allocation, no lock. Effects: see [`Processor::process_events`].
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.process_events(left, right, &[]);
+    }
+
+    /// One block in place with the block's MIDI `events` (an instrument's notes; the input
+    /// sound of an instrument is ignored, so pass silence).
+    pub fn process_events(&mut self, left: &mut [f32], right: &mut [f32], events: &[MidiEvent]) {
         match &mut self.0 {
-            ProcessorKind::Local(p) => p.process(left, right),
+            ProcessorKind::Local(p) => p.process(left, right, events),
             #[cfg(unix)]
-            ProcessorKind::Remote(p) => p.process(left, right),
+            ProcessorKind::Remote(p) => p.process(left, right, events),
         }
     }
 

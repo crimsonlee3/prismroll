@@ -769,6 +769,9 @@ pub struct Track {
     /// The physically modelled Electric Piano the track plays instead of its synth patch or
     /// SoundFont (it wins over a SoundFont).
     pub epiano: Option<EPianoUse>,
+    /// Our DAW: an instrument plug-in (Audio Unit, VST3, CLAP) the track plays, by its number
+    /// in the plug-in rack (`hosted_plugins`). It wins over every built-in instrument.
+    pub plugin_instrument: Option<u32>,
     /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
     /// Sampler and a SoundFont).
     pub drums: Option<crate::drum_kit::DrumsUse>,
@@ -871,6 +874,7 @@ impl Track {
             soundfont: None,
             sampler: None,
             epiano: None,
+            plugin_instrument: None,
             drums: None,
             icon: None,
             midi_channel: 1,
@@ -1098,6 +1102,7 @@ impl Project {
             soundfont: None,
             sampler: None,
             epiano: None,
+            plugin_instrument: None,
             drums: None,
             icon: None,
             summing_stack: false,
@@ -1166,6 +1171,7 @@ impl Project {
             soundfont: None,
             sampler: None,
             epiano: None,
+            plugin_instrument: None,
             drums: None,
             icon: None,
             summing_stack: false,

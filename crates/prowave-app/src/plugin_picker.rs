@@ -69,7 +69,11 @@ pub fn matches(kind: FxKind, query: &str) -> bool {
 pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
     // The first time a picker opens, the installed plug-ins are listed in the background.
     crate::hosted_plugins::scan(false);
-    let catalog = crate::hosted_plugins::catalog();
+    // Our DAW: instruments go in the Instrument slot, not among effects.
+    let catalog: Vec<_> = crate::hosted_plugins::catalog()
+        .into_iter()
+        .filter(|info| !info.instrument)
+        .collect();
     ui.set_min_width(200.0);
     ui.add(
         egui::TextEdit::singleline(search)

@@ -63,6 +63,9 @@ pub struct EngineSync {
     sampler_jobs: std::collections::HashMap<usize, SamplerJob>,
     /// The Electric Piano dials each track was last given (`None`: no Electric Piano), by track.
     pianos: Vec<Option<[f32; prowave_engine::epiano::PARAMS]>>,
+    /// Our DAW: the instrument plug-in each track was last given (rack number), and the rack's
+    /// revision then (a plug-in found again or restarted after a crash is given again).
+    plugin_instruments: Vec<Option<(u32, u64)>>,
     /// Which tracks the engine was told are external, by track.
     externals: Vec<bool>,
     /// The controller changes the engine has.
@@ -636,6 +639,7 @@ impl EngineSync {
             samplers: Vec::new(),
             sampler_jobs: std::collections::HashMap::new(),
             pianos: Vec::new(),
+            plugin_instruments: Vec::new(),
             externals: Vec::new(),
             controls: Vec::new(),
             mtc: None,
@@ -799,6 +803,39 @@ impl EngineSync {
         let sample_rate = self.engine.sample_rate() as f32;
         for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
             let external = t.kind == TrackKind::ExternalMidi;
+            if self.plugin_instruments.len() <= i {
+                self.plugin_instruments.resize(i + 1, None);
+            }
+            // Our DAW: an instrument plug-in wins over every built-in instrument. It is given
+            // again when the rack changes (found again, restarted after a crash).
+            if let Some(plugin) = t.plugin_instrument.filter(|_| !external) {
+                let want = (plugin, crate::hosted_plugins::revision());
+                if self.plugin_instruments[i] != Some(want) {
+                    let player = crate::hosted_plugins::instrument(plugin, sample_rate).map(Box::new);
+                    if !self.send(Command::SetTrackSoundFont {
+                        track: i as u16,
+                        player,
+                    }) {
+                        break;
+                    }
+                    self.plugin_instruments[i] = Some(want);
+                    // Whatever the track plays after the plug-in is sent again.
+                    if let Some(slot) = self.soundfonts.get_mut(i) {
+                        *slot = None;
+                    }
+                    if let Some(slot) = self.pianos.get_mut(i) {
+                        *slot = None;
+                    }
+                    if let Some(slot) = self.samplers.get_mut(i) {
+                        *slot = None;
+                    }
+                    if let Some(slot) = self.drum_kits.get_mut(i) {
+                        *slot = None;
+                    }
+                }
+                continue;
+            }
+            let plugin_was = self.plugin_instruments[i].take().is_some();
             // A Drum Machine wins over a Sampler, an Electric Piano and a SoundFont; its sample
             // pads are read in the background, and its pad settings move while it plays.
             if let Some(drums) = t.drums.as_ref().filter(|_| !external) {
@@ -829,7 +866,9 @@ impl EngineSync {
                 .get_mut(i)
                 .is_some_and(|d| d.take().is_some());
             self.drum_jobs.remove(&i);
-            let force = self.samplers.get_mut(i).is_some_and(|s| s.take().is_some()) || drums_were;
+            let force = self.samplers.get_mut(i).is_some_and(|s| s.take().is_some())
+                || drums_were
+                || plugin_was;
             self.sampler_jobs.remove(&i);
             let want = if external { None } else { t.soundfont.as_ref() };
             let want_piano = if external {
@@ -1495,6 +1534,7 @@ mod tests {
             soundfont: None,
             sampler: None,
             epiano: None,
+            plugin_instrument: None,
             drums: None,
             summing_stack: false,
             midi_channel: 1,

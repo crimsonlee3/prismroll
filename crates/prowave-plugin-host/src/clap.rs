@@ -346,6 +346,7 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
                     id,
                     vendor,
                     path: path.to_path_buf(),
+                    instrument: false,
                 });
             }
         }
@@ -945,7 +946,13 @@ impl Backend for ClapBackend {
         Some((width, height))
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        _events: &[crate::MidiEvent],
+    ) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
         let audio = unsafe { &mut *self.audio.get() };
         let frames = left.len().min(right.len()).min(audio.block);

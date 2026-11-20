@@ -212,6 +212,40 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// One effect as a file keeps it: Pro Wave's own with its settings, a LADSPA plug-in with its
 /// library and settings, a hosted plug-in with what finds it again and its state.
+/// Our DAW: a hosted plug-in in the rack as a file keeps it (format, id, where, state).
+fn plugin_doc(plugin: u32) -> Option<prowave_project::PluginDoc> {
+    crate::hosted_plugins::info(plugin).map(|info| prowave_project::PluginDoc {
+        format: info.format.name().into(),
+        id: info.id,
+        name: info.name,
+        vendor: info.vendor,
+        path: info.path.to_string_lossy().into_owned(),
+        state: crate::hosted_plugins::state(plugin)
+            .map(|state| hex(&state))
+            .unwrap_or_default(),
+        ..Default::default()
+    })
+}
+
+/// Our DAW: the instrument plug-in a file names, put in the rack with its state.
+fn plugin_instrument_of(t: &TrackDoc) -> Option<u32> {
+    let d = t.instrument_plugin.as_ref()?;
+    let format = crate::hosted_plugins::Format::from_name(&d.format)?;
+    let mut info = crate::hosted_plugins::find(format, &d.id).unwrap_or_else(|| {
+        crate::hosted_plugins::PluginInfo {
+            format,
+            id: d.id.clone(),
+            name: d.name.clone(),
+            vendor: d.vendor.clone(),
+            path: std::path::PathBuf::from(&d.path),
+            instrument: true,
+        }
+    });
+    info.instrument = true;
+    let state = unhex(&d.state).filter(|state| !state.is_empty());
+    Some(crate::hosted_plugins::add(&info, state))
+}
+
 fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
     let hosted = crate::hosted_plugins::info(s.hosted).map(|info| prowave_project::PluginDoc {
         format: info.format.name().into(),
@@ -251,6 +285,8 @@ fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate
             name: d.name.clone(),
             vendor: d.vendor.clone(),
             path: std::path::PathBuf::from(&d.path),
+            // An Audio Unit instrument's id starts with its type, `aumu` in hexadecimal.
+            instrument: d.id.starts_with("61756d75:"),
         }
     });
     let state = unhex(&d.state).filter(|state| !state.is_empty());
@@ -506,6 +542,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             soundfont_program: t.soundfont.as_ref().map_or(0, |s| s.program),
             sampler: t.sampler.as_ref().map(sampler_doc),
             epiano: t.epiano.map(|e| e.params.to_vec()),
+            instrument_plugin: t.plugin_instrument.and_then(plugin_doc),
             drums: t.drums.as_ref().map(drums_doc),
             icon: t.icon.map(|k| k.name().to_string()),
             input: match t.input {
@@ -899,6 +936,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
             soundfont: soundfont_of(t),
             sampler: sampler_of(t),
             epiano: epiano_of(t),
+            plugin_instrument: plugin_instrument_of(t),
             drums: drums_of(t),
             icon: t
                 .icon
@@ -2737,6 +2775,7 @@ pub(crate) mod tests {
             name: "Far Away EQ".into(),
             vendor: "Somebody".into(),
             path: std::path::PathBuf::from("/nonexistent/Far Away EQ.vst3"),
+            instrument: false,
         };
         use prowave_engine::FxKind;
         let here = (Path::new("."), egui::Context::default());

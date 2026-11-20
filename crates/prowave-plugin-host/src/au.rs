@@ -1,9 +1,10 @@
-//! Audio Unit hosting (macOS): the AudioToolbox C interface for effect units (`aufx`, `aumf`).
+//! Audio Unit hosting (macOS): the AudioToolbox C interface for effect units (`aufx`, `aumf`)
+//! and, for our DAW, instrument units (`aumu`), which take MIDI through `MusicDeviceMIDIEvent`.
 //!
 //! The system keeps the list of Audio Units, so scanning runs no plug-in code. An effect unit
 //! pulls its input through a callback and is asked for its output with `AudioUnitRender`.
 
-use crate::{Backend, Error, Format, ParamInfo, PluginInfo};
+use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ type CfRef = *const c_void;
 
 const TYPE_EFFECT: u32 = fourcc(b"aufx");
 const TYPE_MUSIC_EFFECT: u32 = fourcc(b"aumf");
+const TYPE_MUSIC_DEVICE: u32 = fourcc(b"aumu");
 const FORMAT_LPCM: u32 = fourcc(b"lpcm");
 /// Float, packed, one buffer for each channel.
 const FORMAT_FLAGS: u32 = 1 | 8 | 32;
@@ -131,6 +133,7 @@ extern "C" {}
 #[link(name = "AudioToolbox", kind = "framework")]
 extern "C" {
     fn AudioComponentFindNext(after: Component, desc: *const Description) -> Component;
+    fn MusicDeviceMIDIEvent(unit: Unit, status: u32, data1: u32, data2: u32, offset: u32) -> OsStatus;
     fn AudioComponentGetDescription(component: Component, out: *mut Description) -> OsStatus;
     fn AudioComponentCopyName(component: Component, out: *mut CfRef) -> OsStatus;
     fn AudioComponentInstanceNew(component: Component, out: *mut Unit) -> OsStatus;
@@ -250,7 +253,7 @@ fn parse_id(id: &str) -> Option<Description> {
 
 pub(crate) fn scan() -> Vec<PluginInfo> {
     let mut out = Vec::new();
-    for kind in [TYPE_EFFECT, TYPE_MUSIC_EFFECT] {
+    for kind in [TYPE_EFFECT, TYPE_MUSIC_EFFECT, TYPE_MUSIC_DEVICE] {
         let wanted = Description {
             kind,
             ..Description::default()
@@ -297,6 +300,7 @@ pub(crate) fn scan() -> Vec<PluginInfo> {
                 name,
                 vendor,
                 path: PathBuf::new(),
+                instrument: desc.kind == TYPE_MUSIC_DEVICE,
             });
         }
     }
@@ -326,6 +330,8 @@ pub(crate) struct AuBackend {
     /// The unit's own view once made (null before), and its size when last looked at.
     view: AtomicPtr<c_void>,
     view_size: AtomicU64,
+    /// An instrument (`aumu`): no input, notes through `MusicDeviceMIDIEvent`.
+    instrument: bool,
 }
 
 /// The unit asks for its input: the block `process` put in `Audio::input`.
@@ -407,7 +413,9 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
     };
     let format_ptr = std::ptr::from_ref(&format).cast::<c_void>();
     let format_size = std::mem::size_of::<StreamFormat>();
-    if !set(PROP_STREAM_FORMAT, SCOPE_INPUT, format_ptr, format_size)
+    // An instrument has no input to format or feed (some have a side input, left alone).
+    let instrument = desc.kind == TYPE_MUSIC_DEVICE;
+    if (!instrument && !set(PROP_STREAM_FORMAT, SCOPE_INPUT, format_ptr, format_size))
         || !set(PROP_STREAM_FORMAT, SCOPE_OUTPUT, format_ptr, format_size)
     {
         fail("");
@@ -426,12 +434,14 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
             .cast_mut()
             .cast(),
     };
-    if !set(
-        PROP_RENDER_CALLBACK,
-        SCOPE_INPUT,
-        std::ptr::from_ref(&callback).cast(),
-        std::mem::size_of::<RenderCallback>(),
-    ) {
+    if !instrument
+        && !set(
+            PROP_RENDER_CALLBACK,
+            SCOPE_INPUT,
+            std::ptr::from_ref(&callback).cast(),
+            std::mem::size_of::<RenderCallback>(),
+        )
+    {
         return Err(fail("take an input"));
     }
     // SAFETY: `unit` is a valid, configured unit.
@@ -526,6 +536,7 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
         audio,
         view: AtomicPtr::new(std::ptr::null_mut()),
         view_size: AtomicU64::new(0),
+        instrument,
     })
 }
 
@@ -647,7 +658,28 @@ impl Backend for AuBackend {
         }
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        events: &[MidiEvent],
+    ) {
+        if self.instrument {
+            for e in events {
+                // SAFETY: `unit` is valid until `drop`; MIDI to a music device is real-time safe
+                // by the Audio Unit contract and lands at `frame` in the next render.
+                unsafe {
+                    MusicDeviceMIDIEvent(
+                        self.unit,
+                        u32::from(e.data[0]),
+                        u32::from(e.data[1]),
+                        u32::from(e.data[2]),
+                        e.frame,
+                    )
+                };
+            }
+        }
         for (index, norm) in changes {
             if let Some(param) = self.params.get(*index as usize) {
                 let value = param.min + (param.max - param.min) * norm;

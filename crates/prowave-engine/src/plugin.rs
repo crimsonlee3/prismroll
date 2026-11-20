@@ -50,6 +50,17 @@ pub trait BlockEffect: Send {
     }
 }
 
+/// Our DAW: an instrument plug-in, as the engine sees it. MIDI in, stereo out, [`PLUGIN_BLOCK`]
+/// frames at a time. Made and dropped off the audio thread like a [`BlockEffect`].
+pub trait BlockInstrument: Send {
+    /// Renders `out_l.len()` frames (always [`PLUGIN_BLOCK`]) with the block's MIDI `events`
+    /// (frame within the block, status and two data bytes). Called on the audio thread.
+    fn process(&mut self, events: &[(u32, [u8; 3])], out_l: &mut [f32], out_r: &mut [f32]);
+
+    /// Clears the plug-in's memory (sounding notes, tails).
+    fn reset(&mut self);
+}
+
 /// The audio thread's side of a hosted effect: the plug-in, and the block it is fed with.
 pub(crate) struct PluginSlot {
     plugin: Option<Box<dyn BlockEffect>>,

@@ -97,6 +97,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         soundfont: None,
         sampler: None,
         epiano: None,
+        plugin_instrument: None,
         drums: None,
         icon: None,
         midi_channel: 1,
