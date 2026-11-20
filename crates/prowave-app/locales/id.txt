@@ -911,3 +911,4 @@ No Plug-in (built-in instrument) = Tanpa Plug-in (instrumen bawaan)
 Search instruments = Cari instrumen
 No instrument plug-ins found = Tidak ada plug-in instrumen yang ditemukan
 Other = Lainnya
+No Plug-in = Tanpa Plug-in

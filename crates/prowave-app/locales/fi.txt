@@ -911,3 +911,4 @@ No Plug-in (built-in instrument) = Ei laajennusta (sisäänrakennettu soitin)
 Search instruments = Hae soittimia
 No instrument plug-ins found = Soitinlaajennuksia ei löytynyt
 Other = Muut
+No Plug-in = Ei laajennusta

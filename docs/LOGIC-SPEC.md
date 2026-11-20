@@ -11,25 +11,25 @@ everything else = Logic, plus ML Studio's extras, with Logic's smoothness. Every
 | Logic | Pro Wave |
 |---|---|
 | Click an empty slot → plug-in menu | ✅ |
-| The last empty slot under the plug-ins is drawn at half height | ❌ |
+| The last empty slot under the plug-ins is drawn at half height | 🟡 |
 | Option-click an empty slot → menu incl. legacy plug-ins | n/a (no legacy list) |
-| Hover a filled slot: **Bypass (power) button on the left**, **arrows on the right** | ❌ (menu only) |
-| Click the centre of a filled slot → opens the plug-in window | ❌ (opens menu; double-click opens) |
-| Arrows → menu: replace with another plug-in, **No Plug-in** removes | 🔵 (menu: Replace With, Remove) |
-| **Drag a plug-in up/down** in the strip, or **to another strip** = move; a **coloured line** shows where it lands | ❌ (Move Up/Down menu items only) |
-| **Option-drag** = copy (to an unused slot, same or other strip) | ❌ |
-| Option-click a filled slot = bypass on/off | ❌ |
-| Click-hold a slot and **swipe up/down** = all swept slots take the same bypass state | ❌ |
+| Hover a filled slot: **Bypass (power) button on the left**, **arrows on the right** | 🟡 |
+| Click the centre of a filled slot → opens the plug-in window | 🟡 |
+| Arrows (or right-click) → menu: **No Plug-in** removes, Replace With, Open, Bypass | 🟡 |
+| **Drag a plug-in up/down** in the strip, or **to another strip** = move; a **coloured line** shows where it lands | 🟡 (blue line; plug-in follows the pointer) |
+| **Option-drag** = copy (to an unused slot, same or other strip) | 🟡 (green line; hosted plug-ins get their own instance with the same settings) |
+| Option-click a filled slot = bypass on/off | 🟡 |
+| Click-hold a slot and **swipe up/down** = all swept slots take the same bypass state | 🟡 (swipe from the Bypass button) |
 | Bypass button also in the plug-in window header | check |
 | Bypassed plug-in: greyed slot, uses no CPU | ✅ (grey) |
-| Automation lanes and the open plug-in window **follow the plug-in** when it moves | ✅ for Move Up/Down (`insert_swapped`); needed for drag/copy |
+| Automation lanes and the open plug-in window **follow the plug-in** when it moves | 🟡 (within a strip; across strips the lanes stay behind — check Logic) |
 | Undo for every plug-in change | check |
 
 ## 2. Channel strip — other controls
 | Logic | Pro Wave |
 |---|---|
-| Option-click fader → 0 dB; Shift-drag fader = fine | ❌ (double-click → 0 dB) |
-| Option-click pan → centre | ❌ (double-click centre) |
+| Option-click fader → 0 dB; Shift-drag fader = fine | 🟡 (double-click also) |
+| Option-click pan → centre | 🟡 (Shift-drag fine too) |
 | Setting button, EQ display (double-click inserts/opens Channel EQ), Input/Instrument, MIDI FX, Audio FX, Sends + level knob, Output, Group, Automation mode, Pan, VCA, peak display (red on clip), volume display, fader, meter, Mute, Solo, Format, Dim, Input Monitoring, Record, Bounce (output strip) | audit each |
 | Solo: button yellow, Mute buttons of the others flash blue | audit |
 | Gain Reduction meter from first compressor/limiter | ✅ |
@@ -37,34 +37,34 @@ everything else = Logic, plus ML Studio's extras, with Logic's smoothness. Every
 ## 3. Automation — showing it (Tracks area)
 | Logic | Pro Wave |
 |---|---|
-| **A** / Mix > Show Automation / toolbar button toggles automation view on all tracks | 🔵 (built 2026-11-20, not compiled yet) |
-| Curves drawn as coloured lines + points **over the regions**, project-long | 🔵 |
-| Track header shows **Automation button** (track ↔ region based), **Parameter pop-up**, **Mode pop-up** | 🔵 (mode + parameter; Automation button ❌) |
-| Parameter menu: Volume, Pan, **Solo, Mute**, a submenu per plug-in "1 ChannelEQ" (by slot), Sends; MIDI section for region automation | 🔵 (flat list; submenus, Solo/Mute ❌) |
+| **A** / Mix > Show Automation / toolbar button toggles automation view on all tracks | 🟡 |
+| Curves drawn as coloured lines + points **over the regions**, project-long | 🟡 |
+| Track header shows **Automation button** (track ↔ region based), **Parameter pop-up**, **Mode pop-up** | 🟡 mode + parameter (Automation button ❌) |
+| Parameter menu: Volume, Pan, **Solo, Mute**, a submenu per plug-in "1 ChannelEQ" (by slot), Sends; MIDI section for region automation | 🟡 flat list (submenus, Solo/Mute ❌) |
 | Control-click the lane → parameter shortcut menu | ❌ |
-| Mode pop-up colours: Off grey · Read green (white on green when data exists) · Touch mustard · Latch orange · Write purple | ❌ (my colours differ — fix) |
+| Mode pop-up colours: Off grey · Read green (white on green when data exists) · Touch mustard · Latch orange · Write purple | 🟡 |
 | Mute a parameter curve: hover the parameter pop-up → On/Off button; muted curve grey | ❌ |
 | **Subtracks**: disclosure triangle (lower left of header) shows lanes under the track; "+" adds a lane (next recorded parameter), "x" hides it; drag to reorder | ❌ |
 | Collapsed Track Stack shows automation of all its tracks | ❌ |
-| Empty lane: grey horizontal line at the current value, project-long | ❌ |
+| Empty lane: grey horizontal line at the current value, project-long | 🟡 |
 | Auto-Select Automation Parameter in Read Mode (click a control → its lane shows) | ❌ |
 | Value shown next to points while dragging | 🔵 (hover tooltip) |
 
 ## 4. Automation — editing points
 | Logic | Pro Wave |
 |---|---|
-| Empty curve: click anywhere → one point at project start with the current value | ❌ (adds at the click) |
-| Existing curve: click **on the curve** adds a point; **double-click empty area** adds a point | ❌ (any click adds) |
+| Empty curve: click anywhere → one point at project start with the current value | 🟡 |
+| Existing curve: click **on the curve** adds a point; **double-click empty area** adds a point | 🟡 |
 | Pencil: click on/outside the curve adds; drag draws a series (Option = stepped) | ❌ |
 | Drag a point up/down = value, left/right = position | ✅ |
-| **Control-drag** = fine adjustment | ❌ |
-| Click selects a point; **Shift-click** adds/removes; **drag on the background** selects a range | ❌ |
-| Drag a selection (points + curves); dragging a **line** between points moves both points | ❌ |
+| **Control-drag** = fine adjustment | 🟡 |
+| Click selects a point; **Shift-click** adds/removes; **drag on the background** selects a range | 🟡 |
+| Drag a selection (points + curves); dragging a **line** between points moves both points | 🟡 |
 | **Option-drag** selection = copy (overwrites what's there) | ❌ |
 | Copy / Paste automation (Cmd-C / Cmd-V) to the selected track at the playhead | ❌ |
-| Delete: **double-click a point**, or select + Delete, or Eraser drag | 🟡 (double-click/right-click) |
+| Delete: **double-click a point**, or select + Delete, or Eraser drag | 🟡 (double-click, right-click, Delete; Eraser ❌) |
 | Mix > Delete Automation: visible on selected track / all on selected track / orphaned / all | 🟡 (visible only) |
-| Bend a line: **Control-Shift-drag** with Pointer, or Automation Curve tool | 🟡 (diamond handle) |
+| Bend a line: **Control-Shift-drag** with Pointer, or Automation Curve tool | 🟡 (Control-Shift-drag + diamond handle) |
 | Create 1 / 2 points at region borders; points at marquee-selection borders | ❌ |
 | Move automation with regions: Never / Always / Ask (lane shortcut menu) | ❌ |
 

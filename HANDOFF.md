@@ -50,6 +50,14 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Build 5** (not installed — Traven asked to finish this batch first): **Logic automation in the
+  Tracks area** (A / Mix > Show Automation / toolbar button; lanes over regions; header Mode +
+  Parameter pop-ups in Logic colours; Logic point editing — click on line adds, empty lane click =
+  point at start, double-click adds/deletes, Shift-click, background drag selects, Control = fine,
+  Control-Shift = bend, Delete key) and **Logic plug-in slots** (hover power button + arrows, click
+  opens plug-in, drag to move with a line, Option-drag copies, Option-click / swipe bypass, half-height
+  empty slot, No Plug-in) + Option-click fader 0 dB / pan centre, Shift = fine.
+  Spec: **`docs/LOGIC-SPEC.md`** (Logic behaviour checklist from Apple's guide, with status).
 - 🟡 **Build 4** (FL piano roll, stage A): toolbar of 9 icon tools in FL order with FL keys —
   Draw P, Paint B, Delete D, Mute T (greyed: needs a muted flag on notes, next), Slice C, Select E,
   Stretch X, Zoom Z (right-click zooms out), Playback Y; Esc = Draw. FL mouse: new notes take the
@@ -122,3 +130,4 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
 - 2026-11-20 Claude: base switched from ML Studio to Pro Wave (Traven).
 - 2026-11-20: Piano roll design v4 — tools are icons (pencil, brush, eraser, muted note, slice, dashed select, stretch, zoom, speaker); Logic-style panel show/hide buttons (Ruler ⌥O, Events ⌥E, TrueMIDI ⌥T) + close X on TrueMIDI. Waiting on Traven approval.
 - 2026-11-20 Claude: build 4 — FL tools as icons + FL mouse behaviour (stage A of the piano roll).
+- 2026-11-20 Claude: Logic spec started (docs/LOGIC-SPEC.md); build 5 = Logic automation lanes + Logic plug-in slots.

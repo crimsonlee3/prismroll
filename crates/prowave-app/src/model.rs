@@ -573,6 +573,32 @@ impl Automation {
         self.drop_stale_state();
     }
 
+    /// The effect in slot `from` was dragged to slot `to` of the same strip (Logic: drag a
+    /// plug-in up or down); the effects between shift by one. Its lanes go with it.
+    pub fn insert_moved(&mut self, from: usize, to: usize) {
+        for l in self.fx.iter_mut() {
+            let s = l.slot as usize;
+            l.slot = if s == from {
+                to
+            } else if from < to && s > from && s <= to {
+                s - 1
+            } else if to < from && s >= to && s < from {
+                s + 1
+            } else {
+                s
+            } as u8;
+        }
+        self.drop_stale_state();
+    }
+
+    /// An effect was put in at `slot` (the ones from there on moved down one).
+    pub fn insert_added(&mut self, slot: usize) {
+        for l in self.fx.iter_mut().filter(|l| l.slot as usize >= slot) {
+            l.slot += 1;
+        }
+        self.drop_stale_state();
+    }
+
     /// The effect in `slot` was replaced by another kind: its lanes mean nothing now.
     pub fn insert_replaced(&mut self, slot: usize) {
         self.fx.retain(|l| l.slot as usize != slot);

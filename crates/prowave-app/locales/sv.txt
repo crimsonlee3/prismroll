@@ -911,3 +911,4 @@ No Plug-in (built-in instrument) = Inget plugin (inbyggt instrument)
 Search instruments = Sök instrument
 No instrument plug-ins found = Inga instrumentplugins hittades
 Other = Övrigt
+No Plug-in = Inget plugin

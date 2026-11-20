@@ -911,3 +911,4 @@ No Plug-in (built-in instrument) = Aucun module (instrument intégré)
 Search instruments = Rechercher des instruments
 No instrument plug-ins found = Aucun module d’instrument trouvé
 Other = Autres
+No Plug-in = Aucun module

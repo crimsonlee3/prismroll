@@ -11,7 +11,9 @@
 //!
 //! [`channel_strip`] is also used by the Inspector's two strips.
 use crate::i18n::{tr, trf};
-use crate::model::{AutoMode, AutoTarget, Insert, Project, SendSlot, TrackKind, MAX_SENDS};
+use crate::model::{
+    AutoMode, AutoTarget, Automation, Insert, Project, SendSlot, TrackKind, MAX_SENDS,
+};
 use crate::widgets::{
     back_chevron, menu_title, popup_button, stroke, todo_item, BLUE, TEXT, TEXT_DIM,
 };
@@ -104,6 +106,19 @@ pub struct MixerView {
     pub plugin_controls: bool,
     /// The hosted plug-in whose own window was asked for (see `fx_ui`).
     pub plugin_editor: Option<crate::fx_ui::EditorWindow>,
+    /// A plug-in being dragged to another slot (Logic: drag = move, Option-drag = copy).
+    pub fx_drag: Option<FxDrag>,
+    /// Where it would land: (strip, the slot it goes in before, when this was seen).
+    pub fx_drop: Option<(usize, usize, f64)>,
+    /// A swipe from a Bypass button: the strip and the bypass state the swept slots take.
+    pub fx_sweep: Option<(usize, bool)>,
+}
+
+/// A plug-in being dragged: from (strip, slot), and whether it is copied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FxDrag {
+    pub from: (usize, usize),
+    pub copy: bool,
 }
 
 /// A channel strip's effects, sends, level and pan, as Copy Channel Strip keeps them.
@@ -133,6 +148,9 @@ impl Default for MixerView {
             instrument_search: String::new(),
             plugin_controls: false,
             plugin_editor: None,
+            fx_drag: None,
+            fx_drop: None,
+            fx_sweep: None,
         }
     }
 }
@@ -332,10 +350,13 @@ fn pan_knob(
     let mut out = Moved::default();
     if editable {
         let resp = ui.interact(r, id, Sense::click_and_drag());
+        let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
         if resp.dragged() {
-            out.value = Some((value - resp.drag_delta().y * 0.01).clamp(-1.0, 1.0));
+            let speed = if shift { 0.002 } else { 0.01 };
+            out.value = Some((value - resp.drag_delta().y * speed).clamp(-1.0, 1.0));
         }
-        if resp.double_clicked() {
+        // Logic: Option-click centres the pan (double-click does too).
+        if resp.double_clicked() || (resp.clicked() && alt) {
             out.value = Some(0.0);
             out.started = true;
             out.stopped = true;
@@ -513,11 +534,15 @@ fn fader_and_meter(
             pos2(fader_x + 14.0, bottom + 17.0),
         );
         let resp = ui.interact(hit, id, Sense::click_and_drag());
+        let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
         if resp.dragged() {
-            let f = db_to_frac(db) - resp.drag_delta().y / h;
+            // Logic: Shift-drag moves the fader in finer steps.
+            let fine = if shift { 0.2 } else { 1.0 };
+            let f = db_to_frac(db) - resp.drag_delta().y / h * fine;
             out.value = Some(frac_to_db(f).clamp(-60.0, 6.0));
         }
-        if resp.double_clicked() {
+        // Logic: Option-click sets 0 dB (double-click does too).
+        if resp.double_clicked() || (resp.clicked() && alt) {
             out.value = Some(0.0);
             out.started = true;
             out.stopped = true;
@@ -894,8 +919,12 @@ fn missing_note(plugin: u32) -> String {
     note
 }
 
-/// One Audio FX slot of track `i`: the effect in it (blue, grey when bypassed or silenced),
-/// or the empty slot after the last. Click for the menu, double-click for the effect's window.
+/// One Audio FX slot of strip `i`, as in Logic: the effect in it (blue, grey when bypassed or
+/// silenced), or the empty slot after the last (half height). Pointing at a filled slot shows
+/// the Bypass button on its left and the menu arrows on its right. Click the middle to open
+/// the plug-in, the arrows (or right-click) for the menu, the Bypass button or Option-click to
+/// bypass; swipe up or down from a Bypass button to set the slots passed over the same way.
+/// Drag the plug-in to another place or strip (a line shows where it goes); Option-drag copies.
 #[allow(clippy::too_many_arguments)]
 fn insert_slot(
     ui: &Ui,
@@ -910,29 +939,180 @@ fn insert_slot(
 ) {
     let have = strip_inserts(p, i).get(k).copied();
     let count = strip_inserts(p, i).len();
+    if k > count || (have.is_none() && count >= prowave_engine::MAX_INSERTS) {
+        return;
+    }
     let off = have.is_some_and(|fx| inactive || fx.bypass);
     let missing =
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
     let ink = if off { TEXT_DIM } else { Color32::WHITE };
+    // Logic draws the empty slot after the last plug-in at half height.
+    let shown = if have.is_none() {
+        Rect::from_min_size(r.min, vec2(r.width(), (r.height() / 2.0).max(7.0)))
+    } else {
+        r
+    };
+    let resp = ui.interact(shown, uid, Sense::click_and_drag());
+    let (alt, pointer, down, frame) = ui.input(|inp| {
+        (
+            inp.modifiers.alt,
+            inp.pointer.hover_pos(),
+            inp.pointer.primary_down(),
+            inp.time,
+        )
+    });
+    let power = Rect::from_min_size(r.min, vec2(14.0, r.height()));
+    let arrows = Rect::from_min_max(pos2(r.right() - 13.0, r.top()), r.max);
+    let hover = resp.hovered() && v.fx_drag.is_none();
     match have {
-        Some(fx) => slot(g, r, fx.name(), insert_fill(off, missing), ink),
-        None => slot(g, r, "", SLOT_EMPTY, TEXT),
+        Some(fx) => {
+            slot(g, r, fx.name(), insert_fill(off, missing), ink);
+            if hover || fx.bypass {
+                // The Bypass (power) button.
+                let c = power.center();
+                let col = if fx.bypass { TEXT_DIM } else { Color32::WHITE };
+                g.rect_filled(power, 3.0, Color32::from_black_alpha(60));
+                g.circle_stroke(c + vec2(0.0, 0.5), 3.6, Stroke::new(1.2, col));
+                g.line_segment(
+                    [c + vec2(0.0, -4.6), c + vec2(0.0, -0.4)],
+                    Stroke::new(1.2, col),
+                );
+            }
+            if hover {
+                // The menu arrows.
+                let c = arrows.center();
+                g.rect_filled(arrows, 3.0, Color32::from_black_alpha(60));
+                for dir in [-1.0f32, 1.0] {
+                    g.add(egui::Shape::convex_polygon(
+                        vec![
+                            c + vec2(-2.8, dir * 1.2),
+                            c + vec2(2.8, dir * 1.2),
+                            c + vec2(0.0, dir * 4.0),
+                        ],
+                        Color32::WHITE,
+                        Stroke::NONE,
+                    ));
+                }
+            }
+        }
+        None => slot(g, shown, "", SLOT_EMPTY, TEXT),
     }
-    if k > count || (have.is_none() && count >= prowave_engine::MAX_INSERTS) {
-        return;
-    }
-    let resp = ui.interact(r, uid, Sense::click());
     if let (true, Some(fx)) = (missing, have) {
         resp.clone().on_hover_text(missing_note(fx.hosted));
     }
-    if have.is_some() && resp.double_clicked() {
-        v.fx_window = Some((i, k));
-        v.plugin_controls = false;
-    }
+    let pos = resp.interact_pointer_pos().or(pointer);
+    let in_power = |pt: Option<egui::Pos2>| pt.is_some_and(|q| power.contains(q));
+    let in_arrows = |pt: Option<egui::Pos2>| pt.is_some_and(|q| arrows.contains(q));
     let mut act = None;
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(150.0);
+    let mut open_menu = false;
+
+    // Drag: from the Bypass button it sweeps the bypass state; from the name it moves.
+    if resp.drag_started() && have.is_some() {
+        let origin = ui.input(|inp| inp.pointer.press_origin());
+        if in_power(origin) {
+            let state = !have.is_some_and(|fx| fx.bypass);
+            v.fx_sweep = Some((i, state));
+        } else {
+            v.fx_drag = Some(FxDrag {
+                from: (i, k),
+                copy: alt,
+            });
+            v.fx_drop = None;
+        }
+    }
+    if let (Some((si, state)), true, Some(fx)) = (v.fx_sweep, down, have) {
+        if si == i && pointer.is_some_and(|q| r.contains(q)) && fx.bypass != state {
+            act = Some(InsertAct::Bypass);
+        }
+    }
+    // Where a dragged plug-in would land: before this slot (upper half) or after it.
+    if let (Some(drag), Some(q), true) = (v.fx_drag, pointer, down) {
+        if r.contains(q) {
+            let before = have.is_none() || q.y < r.center().y;
+            let at = if before { k } else { k + 1 };
+            v.fx_drop = Some((i, at, frame));
+            let y = if before {
+                r.top() - 1.0
+            } else {
+                r.bottom() + 1.0
+            };
+            let col = if drag.copy || alt {
+                Color32::from_rgb(0x5c, 0xd6, 0x6e)
+            } else {
+                Color32::from_rgb(0x4c, 0x9c, 0xff)
+            };
+            g.line_segment(
+                [pos2(r.left() - 2.0, y), pos2(r.right() + 2.0, y)],
+                Stroke::new(2.0, col),
+            );
+        }
+    }
+    if resp.dragged() && v.fx_drag.is_some_and(|d| d.from == (i, k)) {
+        if let (Some(q), Some(fx)) = (pointer, have) {
+            // The plug-in follows the pointer while it is dragged.
+            let ghost = Rect::from_center_size(q + vec2(0.0, -10.0), r.size());
+            let layer = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                egui::Id::unique("fx_drag_ghost"),
+            ));
+            layer.rect_filled(ghost, 3.0, PLUGIN_BLUE.gamma_multiply(0.85));
+            let font = FontId::proportional(10.5);
+            let label = if alt {
+                format!("+ {}", fx.name())
+            } else {
+                fx.name().to_string()
+            };
+            layer.text(
+                ghost.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font,
+                Color32::WHITE,
+            );
+        }
+    }
+    if resp.drag_stopped() {
+        if let Some(drag) = v.fx_drag.take().filter(|d| d.from == (i, k)) {
+            // The drop place is from this frame or the one before (slots after this one in
+            // the frame have not been drawn yet).
+            if let Some((t, at, when)) = v.fx_drop.take() {
+                if frame - when < 0.25 {
+                    move_insert(p, v, drag.from, (t, at), drag.copy || alt);
+                }
+            }
+        }
+        v.fx_sweep = None;
+        return;
+    }
+    if !down {
+        v.fx_sweep = None;
+    }
+
+    if resp.clicked() {
+        match have {
+            Some(_) if alt || in_power(pos) => act = Some(InsertAct::Bypass),
+            Some(_) if in_arrows(pos) => open_menu = true,
+            Some(_) => act = Some(InsertAct::Open),
+            None => open_menu = true,
+        }
+    }
+    if resp.secondary_clicked() {
+        open_menu = true;
+    }
+    let menu = egui::Popup::menu(&resp).open_memory(if open_menu {
+        Some(egui::SetOpenCommand::Toggle)
+    } else {
+        None
+    });
+    menu.show(|ui| {
+        ui.set_min_width(170.0);
         if let Some(fx) = have {
+            // Logic's slot menu: No Plug-in, then the plug-ins to replace it with.
+            if ui.button(tr("No Plug-in")).clicked() {
+                act = Some(InsertAct::Remove);
+                ui.close();
+            }
+            ui.separator();
             if ui.button(tr("Open")).clicked() {
                 act = Some(InsertAct::Open);
                 ui.close();
@@ -978,6 +1158,92 @@ fn insert_slot(
     if let Some(act) = act {
         apply_insert(p, v, i, k, act);
     }
+}
+
+/// The effects of strip `i` (a track, or the Stereo Out) and its automation (the Stereo Out has
+/// none).
+fn strip_parts(p: &mut Project, i: usize) -> Option<(&mut Vec<Insert>, Option<&mut Automation>)> {
+    if i == MASTER_STRIP {
+        Some((&mut p.master_inserts, None))
+    } else {
+        p.tracks
+            .get_mut(i)
+            .map(|t| (&mut t.inserts, Some(&mut t.auto)))
+    }
+}
+
+/// A copy of an effect: a hosted plug-in gets an instance of its own with the same settings.
+fn duplicate_insert(fx: &Insert) -> Insert {
+    let mut copy = *fx;
+    if fx.hosted != 0 {
+        if let Some(info) = crate::hosted_plugins::info(fx.hosted) {
+            copy.hosted =
+                crate::hosted_plugins::add(&info, crate::hosted_plugins::state(fx.hosted));
+        }
+    }
+    copy
+}
+
+/// Logic: drag a plug-in to another place in its strip or to another strip (Option: a copy).
+/// `to` is (strip, the slot it goes in before). Its automation lanes go with it within a strip;
+/// the open plug-in window follows it. Returns where it ended up.
+pub(crate) fn move_insert(
+    p: &mut Project,
+    v: &mut MixerView,
+    from: (usize, usize),
+    to: (usize, usize),
+    copy: bool,
+) -> Option<(usize, usize)> {
+    let fx = *strip_parts(p, from.0)?.0.get(from.1)?;
+    let room = strip_parts(p, to.0)?.0.len() < prowave_engine::MAX_INSERTS;
+    if from.0 == to.0 && !copy {
+        let (inserts, auto) = strip_parts(p, from.0)?;
+        // Dropping it just above or below itself leaves it where it is.
+        let dest = if to.1 > from.1 { to.1 - 1 } else { to.1 }.min(inserts.len() - 1);
+        if dest == from.1 {
+            return Some(from);
+        }
+        let moved = inserts.remove(from.1);
+        inserts.insert(dest, moved);
+        if let Some(a) = auto {
+            a.insert_moved(from.1, dest);
+        }
+        v.fx_window = match v.fx_window {
+            Some((t, k)) if t == from.0 && k == from.1 => Some((t, dest)),
+            Some((t, _)) if t == from.0 => None,
+            other => other,
+        };
+        return Some((from.0, dest));
+    }
+    if !room {
+        return None;
+    }
+    let new = if copy { duplicate_insert(&fx) } else { fx };
+    let (inserts, auto) = strip_parts(p, to.0)?;
+    let dest = to.1.min(inserts.len());
+    inserts.insert(dest, new);
+    if let Some(a) = auto {
+        a.insert_added(dest);
+    }
+    let mut from_slot = from.1;
+    if from.0 == to.0 && dest <= from.1 {
+        from_slot += 1;
+    }
+    if !copy {
+        let (inserts, auto) = strip_parts(p, from.0)?;
+        inserts.remove(from_slot);
+        if let Some(a) = auto {
+            a.insert_removed(from_slot);
+        }
+    }
+    let was_open = v.fx_window == Some(from);
+    if v.fx_window.is_some_and(|(t, _)| t == from.0 || t == to.0) {
+        v.fx_window = None;
+    }
+    if was_open && !copy {
+        v.fx_window = Some((to.0, dest));
+    }
+    Some((to.0, dest))
 }
 
 /// A new effect for a picker choice: one of Pro Wave's own, or a hosted plug-in, which joins
@@ -2541,6 +2807,74 @@ mod tests {
         );
         assert!(p.tracks[0].volume_db < moved);
         assert_eq!(p.tracks[second].volume_db, before);
+    }
+
+    #[test]
+    fn plug_ins_move_and_copy_like_logic_and_their_lanes_follow() {
+        let mut p = mixer_project();
+        let mut v = MixerView::default();
+        for kind in [FxKind::ChannelEq, FxKind::Compressor, FxKind::Reverb] {
+            apply_insert(&mut p, &mut v, 0, 99, InsertAct::Add(Insert::new(kind)));
+        }
+        let kinds = |p: &Project, t: usize| {
+            p.tracks[t]
+                .inserts
+                .iter()
+                .map(|x| x.kind)
+                .collect::<Vec<_>>()
+        };
+        // A lane on the compressor's first setting.
+        let comp = AutoTarget::Fx { slot: 1, param: 0 };
+        p.tracks[0].auto.set_point(comp, 1.0, 0.4);
+        v.fx_window = Some((0, 1));
+        // Drag the compressor below the reverb (drop before slot 3 = the end).
+        assert_eq!(
+            move_insert(&mut p, &mut v, (0, 1), (0, 3), false),
+            Some((0, 2))
+        );
+        assert_eq!(
+            kinds(&p, 0),
+            [FxKind::ChannelEq, FxKind::Reverb, FxKind::Compressor]
+        );
+        assert_eq!(
+            p.tracks[0]
+                .auto
+                .lane(AutoTarget::Fx { slot: 2, param: 0 })
+                .len(),
+            1,
+            "lane went with it"
+        );
+        assert_eq!(v.fx_window, Some((0, 2)), "its window follows it");
+        // Dropping it right next to itself leaves it there.
+        assert_eq!(
+            move_insert(&mut p, &mut v, (0, 2), (0, 2), false),
+            Some((0, 2))
+        );
+        // Drag it to the top.
+        move_insert(&mut p, &mut v, (0, 2), (0, 0), false);
+        assert_eq!(
+            kinds(&p, 0),
+            [FxKind::Compressor, FxKind::ChannelEq, FxKind::Reverb]
+        );
+        assert_eq!(
+            p.tracks[0]
+                .auto
+                .lane(AutoTarget::Fx { slot: 0, param: 0 })
+                .len(),
+            1
+        );
+        // Option-drag copies, to the same strip or to another one.
+        move_insert(&mut p, &mut v, (0, 0), (0, 3), true);
+        assert_eq!(kinds(&p, 0).len(), 4);
+        assert_eq!(kinds(&p, 0)[3], FxKind::Compressor);
+        if p.tracks.len() > 1 {
+            move_insert(&mut p, &mut v, (0, 2), (1, 0), false);
+            assert_eq!(kinds(&p, 1)[0], FxKind::Reverb);
+            assert_eq!(
+                kinds(&p, 0),
+                [FxKind::Compressor, FxKind::ChannelEq, FxKind::Compressor]
+            );
+        }
     }
 
     #[test]

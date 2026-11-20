@@ -1265,7 +1265,7 @@ mod tests {
                     s.export_track_cmd,
                     s.bounce_region_cmd,
                     s.bounce_join_cmd,
-                    s.mixer.auto_editor.track,
+                    (s.mixer.auto_editor.track, s.tracks.show_auto),
                     // (a tuple holds twelve at most to print)
                     (
                         s.show_undo_history,
