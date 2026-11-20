@@ -139,6 +139,11 @@ The pass/fail chain is `docs/CORE-AUDIT.md`. Stop polishing (menus, single contr
 0. 🔵 **Logic parity wiring audit** — `docs/LOGIC-WIRING-AUDIT.md`: the method + the channel-strip
    table. First rows: EQ slot and Compressor slot are `PAINTED` (drawn, never interactive) and must
    insert the stock plug-in and open it (`s.mixer.fx_window`). Baseline = Logic; GUI polish last.
+0b. 🔵 **Studio One Smart Tool** (Traven 2026-11-20): `smart_zone()` in `tracks_area.rs` decides
+   fade/trim/move by hover position (done, tested). **Next:** branch the drag on drag_started —
+   moving exists (`v.group_drag` + `v.grab_beats`, ~3535), so TrimStart/TrimEnd must adjust
+   `start_bar`/`len_bars` instead of moving, FadeIn/FadeOut set the region fade, and the cursor
+   follows the zone on hover (`ctx.set_cursor_icon`).
 1. 🔵 **FL piano roll, to the approved design v4** (in progress, NOT started in code). What exists:
    the Logic-style roll + build 4's nine FL icon tools in FL order with FL keys (P/B/D/T/C/E/X/Z/Y)
    and the FL Tools menu. What design v4 adds and is missing: Logic-style panel show/hide buttons
