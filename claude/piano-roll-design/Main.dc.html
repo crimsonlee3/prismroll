@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Piano Roll with TrueMIDI</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d0f12}
+a{color:#7fe7c4}a:hover{color:#b5f3dd}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0d0f12; color: #d9dee6; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+
+  <!-- Title bar -->
+  <div style="height: 40px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: #15181d; border-bottom: 1px solid #23272e">
+    <div style="display: flex; gap: 7px" aria-hidden="true">
+      <span style="width: 11px; height: 11px; border-radius: 50%; background: #3a3f48"></span>
+      <span style="width: 11px; height: 11px; border-radius: 50%; background: #3a3f48"></span>
+      <span style="width: 11px; height: 11px; border-radius: 50%; background: #3a3f48"></span>
+    </div>
+    <span style="font-weight: 600; letter-spacing: 0.2px">Piano roll</span>
+    <span style="color: #8a93a0">—</span>
+    <span style="color: #b9c1cc">Serum 2 · Lead</span>
+    <span style="margin-left: auto; color: #8a93a0; font-family: 'JetBrains Mono', monospace; font-size: 12px">140.000 BPM · 4/4 · F minor</span>
+  </div>
+
+  <!-- Toolbar -->
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px; background: #121418; border-bottom: 1px solid #23272e">
+    <button type="button" aria-label="Piano roll menu" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #2b3038; background: #1a1d23; color: #d9dee6; display: flex; align-items: center; gap: 6px; cursor: pointer">
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 4h10M2 7h10M2 10h10" stroke="#b9c1cc" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span>Tools</span>
+    </button>
+
+    <div role="group" aria-label="Edit tools" style="display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #1a1d23; border: 1px solid #2b3038">
+      <sc-for list="{{ tools }}" as="t" hint-placeholder-count="9">
+        <button type="button" onClick="{{ t.pick }}" aria-label="{{ t.name }}" title="{{ t.name }} ({{ t.key }})" style="{{ t.style }}">
+          <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="{{ t.d }}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </sc-for>
+    </div>
+
+    <label style="display: flex; align-items: center; gap: 6px; color: #8a93a0">Snap
+      <select aria-label="Snap" style="height: 32px; border-radius: 8px; border: 1px solid #2b3038; background: #1a1d23; color: #d9dee6; padding: 0 8px">
+        <option>Line</option><option selected>1/4 step</option><option>1/2 step</option><option>Step</option><option>Beat</option><option>Bar</option><option>None</option>
+      </select>
+    </label>
+
+    <div style="display: flex; gap: 6px; align-items: center">
+      <span style="height: 32px; display: flex; align-items: center; padding: 0 10px; border-radius: 8px; background: #1a1d23; border: 1px solid #2b3038">F</span>
+      <span style="height: 32px; display: flex; align-items: center; padding: 0 10px; border-radius: 8px; background: #1a1d23; border: 1px solid #2b3038">Natural minor</span>
+      <button type="button" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #2b3038; background: #1a1d23; color: #b9c1cc; cursor: pointer">Stamp</button>
+      <button type="button" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #2b3038; background: #1a1d23; color: #b9c1cc; cursor: pointer">Ghost notes</button>
+    </div>
+
+    <div style="margin-left: auto; display: flex; gap: 8px; align-items: center">
+      <span style="color: #8a93a0">Channel</span>
+      <span style="height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; background: #1a1d23; border: 1px solid #2b3038">
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: #5fe3b4" aria-hidden="true"></span>Serum 2 · Lead
+      </span>
+      <div role="group" aria-label="Show or hide panels" style="display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #1a1d23; border: 1px solid #2b3038">
+        <sc-for list="{{ views }}" as="v" hint-placeholder-count="3">
+          <button type="button" onClick="{{ v.flip }}" aria-label="{{ v.name }}" aria-pressed="{{ v.on }}" title="{{ v.name }} ({{ v.key }})" style="{{ v.style }}">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="{{ v.d }}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>{{ v.label }}</span>
+          </button>
+        </sc-for>
+      </div>
+    </div>
+  </div>
+
+  <!-- Body: editor + TrueMIDI dock -->
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+
+    <div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column">
+
+      <!-- Overview + ruler -->
+      <sc-if value="{{ showOverview }}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; height: 52px; border-bottom: 1px solid #23272e">
+        <div style="width: 84px; flex: none; background: #121418; border-right: 1px solid #23272e; display: flex; align-items: center; justify-content: center; color: #8a93a0; font-size: 11px">Key C5 = 60</div>
+        <div style="flex: 1; display: flex; flex-direction: column">
+          <div style="height: 16px; background: #15181d; position: relative; border-bottom: 1px solid #23272e">
+            <div style="position: absolute; left: 0; width: 46%; top: 3px; bottom: 3px; border-radius: 6px; background: #2a3a35"></div>
+          </div>
+          <div style="flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: #121418">
+            <sc-for list="{{ bars }}" as="b" hint-placeholder-count="4">
+              <div style="border-left: 1px solid #343a44; padding: 6px 8px; color: #b9c1cc; font-family: 'JetBrains Mono', monospace; font-size: 12px">{{ b }}</div>
+            </sc-for>
+          </div>
+        </div>
+      </div>
+
+      </sc-if>
+
+      <!-- Keyboard + grid -->
+      <div style="display: flex; position: relative; flex: 1; min-height: 448px; overflow: hidden">
+        <div style="width: 84px; flex: none; position: relative; background: #e9ecf1; border-right: 1px solid #23272e">
+          <sc-for list="{{ keys }}" as="k" hint-placeholder-count="28">
+            <div style="{{ k.style }}">{{ k.label }}</div>
+          </sc-for>
+        </div>
+        <div style="flex: 1; position: relative; background: #16191e">
+          <sc-for list="{{ rows }}" as="r" hint-placeholder-count="28">
+            <div style="{{ r.style }}"></div>
+          </sc-for>
+          <sc-for list="{{ lines }}" as="l" hint-placeholder-count="16">
+            <div style="{{ l.style }}"></div>
+          </sc-for>
+          <sc-for list="{{ ghosts }}" as="n" hint-placeholder-count="6">
+            <div style="{{ n.style }}"></div>
+          </sc-for>
+          <sc-for list="{{ notes }}" as="n" hint-placeholder-count="16">
+            <div style="{{ n.style }}"><span style="padding-left: 5px; font-size: 10px; font-weight: 600; color: #0c2a20; white-space: nowrap; overflow: hidden">{{ n.name }}</span></div>
+          </sc-for>
+          <div style="position: absolute; top: 0; bottom: 0; left: 37.5%; width: 2px; background: #ffb84d; box-shadow: 0 0 8px #ffb84d88"></div>
+        </div>
+      </div>
+
+      <!-- Event panel -->
+      <sc-if value="{{ showEvents }}" hint-placeholder-val="{{ true }}">
+      <div style="height: 6px; background: #1a1d23; border-top: 1px solid #23272e; border-bottom: 1px solid #23272e; cursor: row-resize" aria-hidden="true"></div>
+      <div style="display: flex; flex: 1; min-height: 170px">
+        <div style="width: 84px; flex: none; background: #121418; border-right: 1px solid #23272e; padding: 10px 8px; display: flex; flex-direction: column; gap: 6px">
+          <label for="lane" style="color: #8a93a0; font-size: 11px">Control</label>
+          <select id="lane" style="height: 28px; border-radius: 6px; border: 1px solid #2b3038; background: #1a1d23; color: #d9dee6; font-size: 12px">
+            <option>Velocity</option><option>Pan</option><option>Release</option><option>Fine pitch</option><option>Mod X</option><option>Mod Y</option>
+          </select>
+        </div>
+        <div style="flex: 1; position: relative; background: #121418">
+          <sc-for list="{{ lines }}" as="l" hint-placeholder-count="16">
+            <div style="{{ l.style }}"></div>
+          </sc-for>
+          <sc-for list="{{ vels }}" as="v" hint-placeholder-count="16">
+            <div style="{{ v.style }}"><span style="position: absolute; top: -5px; left: -3px; width: 9px; height: 9px; border-radius: 50%; background: #5fe3b4"></span></div>
+          </sc-for>
+        </div>
+      </div>
+      </sc-if>
+    </div>
+
+    <!-- TrueMIDI dock -->
+    <sc-if value="{{ showTrue }}" hint-placeholder-val="{{ true }}">
+      <aside aria-label="TrueMIDI" style="flex: 1 1 340px; max-width: 380px; background: #121418; border-left: 1px solid #23272e; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <span style="font-size: 18px; font-weight: 700">TrueMIDI</span>
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: #3ddc97" aria-hidden="true"></span>
+          <span style="color: #8a93a0">Engine ready · MuScriptor Medium</span>
+          <button type="button" onClick="{{ toggleTrue }}" aria-label="Hide TrueMIDI" title="Hide TrueMIDI (⌥T)" style="margin-left: auto; width: 28px; height: 28px; border-radius: 7px; border: 1px solid #2b3038; background: #1a1d23; color: #b9c1cc; cursor: pointer; display: flex; align-items: center; justify-content: center">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+
+        <div style="border: 1.5px dashed #343a44; border-radius: 12px; padding: 22px 14px; text-align: center; background: #15181d">
+          <div style="font-weight: 600; margin-bottom: 4px">Drop audio or a region here</div>
+          <div style="color: #8a93a0; font-size: 12px">WAV, AIFF, MP3, FLAC, M4A or MIDI — or drag an audio region from the Tracks area</div>
+          <div style="display: flex; gap: 8px; justify-content: center; margin-top: 12px">
+            <button type="button" style="height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #2b3038; background: #1f232a; color: #d9dee6; cursor: pointer">Choose file…</button>
+            <button type="button" style="height: 34px; padding: 0 14px; border-radius: 8px; border: none; background: #e5484d; color: #fff; font-weight: 600; cursor: pointer">Record</button>
+          </div>
+        </div>
+
+        <div style="height: 6px; border-radius: 3px; background: #23272e; overflow: hidden"><div style="width: 100%; height: 100%; background: #5b8cff"></div></div>
+        <div style="color: #8a93a0; font-size: 12px; margin-top: -8px">Done — Sad boi_3 vocal bounce.wav</div>
+
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+          <div style="background: #1a1d23; border-radius: 10px; padding: 10px"><div style="color: #8a93a0; font-size: 11px">KEY</div><div style="font-weight: 600; margin-top: 2px">F minor</div></div>
+          <div style="background: #1a1d23; border-radius: 10px; padding: 10px"><div style="color: #8a93a0; font-size: 11px">TEMPO</div><div style="font-weight: 600; margin-top: 2px; font-family: 'JetBrains Mono', monospace">140.0</div></div>
+          <div style="background: #1a1d23; border-radius: 10px; padding: 10px"><div style="color: #8a93a0; font-size: 11px">METER</div><div style="font-weight: 600; margin-top: 2px">4/4</div></div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 10px">
+          <label for="tq" style="color: #8a93a0">Quantize</label>
+          <input id="tq" type="range" min="0" max="100" value="50" style="flex: 1; accent-color: #5fe3b4">
+          <span style="font-family: 'JetBrains Mono', monospace; color: #b9c1cc">50%</span>
+        </div>
+        <label style="display: flex; align-items: center; gap: 8px; color: #b9c1cc"><input type="checkbox" checked style="accent-color: #5fe3b4"> Line up with project tempo</label>
+        <label style="display: flex; align-items: center; gap: 8px; color: #b9c1cc"><input type="checkbox" checked style="accent-color: #5fe3b4"> Velocity from audio</label>
+
+        <div style="color: #8a93a0; font-size: 11px; letter-spacing: 0.6px; margin-top: 4px">PARTS — click to open in this piano roll, drag to a track</div>
+        <sc-for list="{{ parts }}" as="p" hint-placeholder-count="4">
+          <div style="{{ p.style }}">
+            <span style="{{ p.bar }}" aria-hidden="true"></span>
+            <div style="flex: 1; min-width: 0">
+              <div style="font-weight: 600">{{ p.name }}</div>
+              <div style="color: #8a93a0; font-size: 12px">{{ p.info }}</div>
+            </div>
+            <button type="button" aria-label="Send {{ p.name }} to the piano roll" style="{{ p.btn }}">Open</button>
+          </div>
+        </sc-for>
+      </aside>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tool: 0, showTrue: true, showOverview: true, showEvents: true };
+  }
+  renderVals() {
+    const toolDefs = [
+      ['Draw', 'P', 'M3 13l.8-3L11 2.8l2.2 2.2L6 12.2 3 13zM9.6 4.2l2.2 2.2'],
+      ['Paint', 'B', 'M13.5 2.5L8 8M8 8c-1.8-.6-3.6.4-3.8 2.4-.1 1.2-.9 2-2.2 2.1 2.6 1.4 6.4.9 6.6-2.1M6.6 6.6l2.8 2.8'],
+      ['Delete', 'D', 'M2.5 9.8L8.8 3.5l4 4-5.6 5.6H4.6zM6 6.3l4 4M7 13.1h6.5'],
+      ['Mute', 'T', 'M6.5 11.5V4.2l5.5-1.4v7.4M6.5 11.5a1.7 1.7 0 1 1-3.4 0 1.7 1.7 0 0 1 3.4 0zM2 2l12 12'],
+      ['Slice', 'C', 'M8 1.5v13M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5'],
+      ['Select', 'E', 'M2 4.5V2h2.5M7 2h2M11.5 2H14v2.5M14 7v2M14 11.5V14h-2.5M9 14H7M4.5 14H2v-2.5M2 9V7'],
+      ['Stretch', 'X', 'M1.5 3v10M14.5 3v10M4 8h8M4 8l2-2M4 8l2 2M12 8l-2-2M12 8l-2 2'],
+      ['Zoom', 'Z', 'M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM10.6 10.6L14 14M5 7h4M7 5v4'],
+      ['Playback', 'Y', 'M2 6h2.8L8.5 3v10L4.8 10H2zM11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4']
+    ];
+    const tools = toolDefs.map((d, i) => {
+      const on = this.state.tool === i;
+      return {
+        name: d[0], key: d[1], d: d[2],
+        pick: () => this.setState({ tool: i }),
+        style: 'width:34px;height:30px;border-radius:7px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;' +
+          (on ? 'background:#5fe3b4;color:#0c2a20;' : 'background:transparent;color:#b9c1cc;')
+      };
+    });
+    const ROW = 16, TOP = 77, ROWS = 28; // key numbers TOP..TOP-ROWS+1 (F5 down)
+    const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const black = (k) => [1, 3, 6, 8, 10].includes(k % 12);
+    const scale = [5, 7, 8, 10, 0, 1, 3]; // F natural minor
+    const keys = [], rows = [];
+    for (let i = 0; i < ROWS; i++) {
+      const k = TOP - i, y = i * ROW, isB = black(k), isC = k % 12 === 0;
+      keys.push({
+        label: isC ? 'C' + Math.floor(k / 12) : '',
+        style: 'position:absolute;left:0;top:' + y + 'px;height:' + ROW + 'px;box-sizing:border-box;font-size:10px;color:#3a3f48;padding-left:44px;line-height:' + ROW + 'px;border-bottom:1px solid #c9ced6;' +
+          (isB ? 'width:54px;background:#20242b;border-radius:0 3px 3px 0;z-index:1;' : 'width:84px;background:#eef1f5;')
+      });
+      const inScale = scale.includes(k % 12);
+      rows.push({ style: 'position:absolute;left:0;right:0;top:' + y + 'px;height:' + ROW + 'px;box-sizing:border-box;border-bottom:1px solid #1d2026;background:' + (isB ? '#13161a' : (inScale ? '#1a1e23' : '#171a1f')) + ';' });
+    }
+    const lines = [];
+    for (let s = 0; s <= 64; s += 4) {
+      const bar = s % 16 === 0;
+      lines.push({ style: 'position:absolute;top:0;bottom:0;left:' + (s / 64 * 100) + '%;width:1px;background:' + (bar ? '#3a404a' : '#24282f') + ';' });
+    }
+    const pos = (step, len, key) => 'left:calc(' + (step / 64 * 100) + '% + 1px);width:calc(' + (len / 64 * 100) + '% - 2px);top:' + ((TOP - key) * ROW + 1) + 'px;height:' + (ROW - 2) + 'px;';
+    const seq = [[0, 4, 65, 110], [4, 2, 68, 96], [6, 2, 70, 88], [8, 6, 72, 120], [14, 2, 70, 80], [16, 4, 68, 104], [20, 4, 65, 92],
+      [24, 8, 63, 115], [32, 4, 65, 108], [36, 2, 68, 90], [38, 2, 72, 84], [40, 6, 75, 122], [46, 2, 72, 86], [48, 6, 70, 112], [54, 2, 68, 78], [56, 8, 65, 118]];
+    const notes = seq.map((n, i) => ({
+      name: names[n[2] % 12] + Math.floor(n[2] / 12),
+      style: 'position:absolute;' + pos(n[0], n[1], n[2]) + 'box-sizing:border-box;border-radius:4px;display:flex;align-items:center;overflow:hidden;' +
+        (i === 3 || i === 11 ? 'background:#9af2d2;border:1px solid #ffffff;box-shadow:0 0 0 2px #5fe3b455;' : 'background:linear-gradient(180deg,#6ff0c1,#4fd3a3);border:1px solid #2fa77e;')
+    }));
+    const ghostSeq = [[0, 16, 53], [16, 16, 56], [32, 16, 51], [48, 16, 53], [0, 16, 60], [32, 16, 58]];
+    const ghosts = ghostSeq.map((n) => ({ style: 'position:absolute;' + pos(n[0], n[1], n[2]) + 'box-sizing:border-box;border-radius:4px;background:#2a2f37;border:1px solid #353b45;opacity:0.85;' }));
+    const vels = seq.map((n) => ({ style: 'position:absolute;bottom:10px;left:calc(' + (n[0] / 64 * 100) + '% + 4px);width:2px;height:' + Math.round(n[3] / 127 * 140) + 'px;background:#5fe3b4;' }));
+    const partDefs = [['All parts', '3 instruments, one track each', '#e9ecf1'], ['Lead vocal → melody', '42 notes · C4 to G5', '#5fe3b4'], ['Bass', '11 notes · F1 to C2', '#5b8cff'], ['Drums', '29 hits', '#ff9b5b']];
+    const parts = partDefs.map((p) => ({
+      name: p[0], info: p[1],
+      style: 'display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:#1a1d23;border:1px solid #23272e;',
+      bar: 'width:4px;align-self:stretch;border-radius:2px;background:' + p[2] + ';',
+      btn: 'height:30px;padding:0 12px;border-radius:7px;border:1px solid #2b3038;background:#1f232a;color:' + p[2] + ';font-weight:600;cursor:pointer;'
+    }));
+    const on = this.state.showTrue;
+    const viewDefs = [
+      ['showOverview', 'Overview and ruler', '⌥O', 'Ruler', 'M1.5 3.5h13v4h-13zM4 7.5V6M6.5 7.5V5.5M9 7.5V6M11.5 7.5V5.5M1.5 11h13'],
+      ['showEvents', 'Event panel (velocity, pan…)', '⌥E', 'Events', 'M1.5 13.5h13M3.5 13.5V8M6.5 13.5V5M9.5 13.5V9.5M12.5 13.5V3.5'],
+      ['showTrue', 'TrueMIDI panel', '⌥T', 'TrueMIDI', 'M1 8c1.6-4.4 3.2-4.4 4.8 0s3.2 4.4 4.8 0 2.4-3.4 3.6-2.2']
+    ];
+    const views = viewDefs.map((d) => {
+      const lit = this.state[d[0]];
+      return {
+        name: d[1], key: d[2], label: d[3], d: d[4], on: lit ? 'true' : 'false',
+        flip: () => this.setState({ [d[0]]: !lit }),
+        style: 'height:30px;padding:0 10px;border-radius:7px;border:none;cursor:pointer;display:flex;align-items:center;gap:6px;font-weight:600;' +
+          (lit ? 'background:#5fe3b4;color:#0c2a20;' : 'background:transparent;color:#8a93a0;')
+      };
+    });
+    return {
+      views, showOverview: this.state.showOverview, showEvents: this.state.showEvents,
+      tools, keys, rows, lines, notes, ghosts, vels, parts,
+      bars: ['1', '2', '3', '4'],
+      showTrue: on,
+      toggleTrue: () => this.setState({ showTrue: !on }),
+      trueBtnStyle: 'height:32px;padding:0 12px;border-radius:8px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;' +
+        (on ? 'background:#5fe3b4;color:#0c2a20;border:1px solid #5fe3b4;' : 'background:#1a1d23;color:#d9dee6;border:1px solid #2b3038;')
+    };
+  }
+}
+</script>
+</body>
+</html>
