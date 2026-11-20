@@ -388,6 +388,10 @@ pub struct PianoView {
     pub truemidi_health: Option<crate::truemidi::Health>,
     /// The transcription job the dock is watching, if any.
     pub truemidi_job: Option<crate::truemidi::Tracking>,
+    /// Dock options, as in design v4.
+    pub truemidi_quantize: f32,
+    pub truemidi_align: bool,
+    pub truemidi_from_audio: bool,
     /// When that was asked, so the dock polls a few times a second at most.
     pub truemidi_checked: Option<f64>,
     /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
@@ -433,6 +437,9 @@ impl Default for PianoView {
             show_truemidi: false,
             truemidi_health: None,
             truemidi_job: None,
+            truemidi_quantize: 0.5,
+            truemidi_align: true,
+            truemidi_from_audio: true,
             truemidi_checked: None,
             tool: Tool::Draw,
             last_len: 0.0,
@@ -1070,17 +1077,131 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         if let Some(path) = start_from {
             let options = crate::truemidi::Options {
                 bpm_hint: Some(f64::from(p.tempo)),
-                ..crate::truemidi::Options::default()
+                quantize: s.piano.truemidi_quantize,
+                align_to_daw: s.piano.truemidi_align,
+                estimate_velocity: s.piano.truemidi_from_audio,
             };
             match crate::truemidi::start(&path, options, now) {
                 Ok(tracking) => {
                     s.piano.truemidi_job = Some(tracking);
-                    s.status = Some(tr("TrueMIDI: transcribing…").into());
+                    s.status = Some("TrueMIDI: transcribing…".to_string());
                 }
                 Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
             }
         }
         y += 32.0;
+
+        // Progress bar, as in design v4.
+        let bar = Rect::from_min_size(pos2(dock.left() + 12.0, y), vec2(dock.width() - 24.0, 4.0));
+        ui.painter().rect_filled(bar, 2.0, Color32::from_gray(0x30));
+        let frac = match s
+            .piano
+            .truemidi_job
+            .as_ref()
+            .and_then(|j| j.progress.as_ref())
+        {
+            Some(crate::truemidi::Progress::Running { fraction, .. }) => *fraction,
+            Some(crate::truemidi::Progress::Done(_)) => 1.0,
+            _ => 0.0,
+        };
+        if frac > 0.0 {
+            let done = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
+            ui.painter().rect_filled(done, 2.0, MINT);
+        }
+        y += 12.0;
+
+        // KEY / TEMPO / METER, from the finished job when there is one.
+        let (bpm, key) = match s
+            .piano
+            .truemidi_job
+            .as_ref()
+            .and_then(|j| j.progress.as_ref())
+        {
+            Some(crate::truemidi::Progress::Done(r)) => (r.bpm, r.key.clone()),
+            _ => (f64::from(p.tempo), String::new()),
+        };
+        let (num, den) = p
+            .sigs()
+            .signature_of_bar(p.beats_to_bar(p.position_beats) as u32);
+        let meter = format!("{num}/{den}");
+        let box_w = (dock.width() - 24.0 - 16.0) / 3.0;
+        for (i, (label, value)) in [
+            (
+                "KEY",
+                if key.is_empty() {
+                    "—".to_string()
+                } else {
+                    key
+                },
+            ),
+            ("TEMPO", format!("{bpm:.1}")),
+            ("METER", meter),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::from_min_size(
+                pos2(dock.left() + 12.0 + i as f32 * (box_w + 8.0), y),
+                vec2(box_w, 34.0),
+            );
+            ui.painter().rect_filled(r, 4.0, Color32::from_gray(0x2c));
+            ui.painter().text(
+                pos2(r.left() + 6.0, r.top() + 3.0),
+                Align2::LEFT_TOP,
+                label,
+                FontId::proportional(8.5),
+                TEXT_DIM,
+            );
+            ui.painter().text(
+                pos2(r.left() + 6.0, r.top() + 15.0),
+                Align2::LEFT_TOP,
+                value,
+                FontId::proportional(12.0),
+                Color32::from_gray(0xe8),
+            );
+        }
+        y += 44.0;
+
+        // Quantize.
+        ui.painter().text(
+            pos2(dock.left() + 12.0, y),
+            Align2::LEFT_TOP,
+            "Quantize",
+            FontId::proportional(11.0),
+            TEXT_DIM,
+        );
+        let q_r = Rect::from_min_size(
+            pos2(dock.left() + 70.0, y - 4.0),
+            vec2(dock.width() - 70.0 - 52.0, 18.0),
+        );
+        ui.put(
+            q_r,
+            egui::Slider::new(&mut s.piano.truemidi_quantize, 0.0..=1.0).show_value(false),
+        );
+        ui.painter().text(
+            pos2(dock.right() - 46.0, y),
+            Align2::LEFT_TOP,
+            format!("{:.0}%", s.piano.truemidi_quantize * 100.0),
+            FontId::proportional(11.0),
+            Color32::from_gray(0xe8),
+        );
+        y += 24.0;
+
+        // The two switches from the design.
+        let align_r =
+            Rect::from_min_size(pos2(dock.left() + 8.0, y), vec2(dock.width() - 16.0, 18.0));
+        ui.put(
+            align_r,
+            egui::Checkbox::new(&mut s.piano.truemidi_align, "Line up with project tempo"),
+        );
+        y += 22.0;
+        let vel_r =
+            Rect::from_min_size(pos2(dock.left() + 8.0, y), vec2(dock.width() - 16.0, 18.0));
+        ui.put(
+            vel_r,
+            egui::Checkbox::new(&mut s.piano.truemidi_from_audio, "Velocity from audio"),
+        );
+        y += 26.0;
 
         // The job, if there is one.
         if let Some(job) = &mut s.piano.truemidi_job {
@@ -1177,11 +1298,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             );
             if resp.clicked() {
                 match crate::midi_file::import_path(p, std::path::Path::new(&part.midi)) {
-                    Ok(n) => {
-                        s.status = Some(
-                            trf("TrueMIDI: added {} to the project", &[&format!("{n}")]).into(),
-                        )
-                    }
+                    Ok(n) => s.status = Some(format!("TrueMIDI: added {n} to the project")),
                     Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
                 }
             }
