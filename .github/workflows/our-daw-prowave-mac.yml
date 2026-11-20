@@ -68,4 +68,4 @@ jobs:
         run: |
           cargo test --locked \
             -p prowave-app -p prowave-engine -p prowave-plugin-host \
-            -p prowave-fl-tools -p prowave-logicx-import
+            -p prowave-fl-tools -p prowave-logicx-import -p xtask

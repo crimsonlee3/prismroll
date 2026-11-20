@@ -62,13 +62,27 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
     rest.find(to).map_or("", |end| &rest[..end])
 }
 
+/// The labels a module maps from a menu entry: the arms of its `fn from_menu`. Menu actions live
+/// outside `menus.rs` (`FileCmd` in `file_commands.rs`, `SettingsTab` in `project_settings.rs`, and
+/// whatever comes next), so every such module has to be scanned or its entries look dead.
+fn from_menu_labels(text: &str) -> Vec<&str> {
+    let Some(at) = text.find("fn from_menu") else {
+        return Vec::new();
+    };
+    let rest = &text[at..];
+    let body = rest.find("\n    }\n").map_or(rest, |end| &rest[..end]);
+    quoted(body)
+}
+
 /// Each menu of `menus.rs` with its entries, submenus opened. A menu entry that opens the list
 /// of languages or of recent projects is left out: it says nothing about the work done.
-fn menu_groups(menus: &str, file_commands: &str) -> Vec<Group> {
+fn menu_groups(menus: &str, dispatchers: &[&str]) -> Vec<Group> {
     let enabled = between(menus, "pub(crate) fn enabled", "/// Start of every region");
-    let from_menu = between(file_commands, "pub fn from_menu", "pub fn pressed");
-    let works =
-        |label: &str| quoted(enabled).contains(&label) || quoted(from_menu).contains(&label);
+    let handled: Vec<&str> = dispatchers
+        .iter()
+        .flat_map(|t| from_menu_labels(t))
+        .collect();
+    let works = |label: &str| quoted(enabled).contains(&label) || handled.contains(&label);
     let submenus = between(menus, "const SUBMENUS", "/// What is in the submenu");
     let children = |title: &str| -> Option<Vec<&str>> {
         submenus
@@ -395,9 +409,13 @@ pub fn run(root: &Path) -> Result<(), String> {
             .map(|t| t.replace("\r\n", "\n"))
             .map_err(|e| format!("{path}: {e}"))
     };
+    let dispatchers = [
+        read("crates/prowave-app/src/file_commands.rs")?,
+        read("crates/prowave-app/src/project_settings.rs")?,
+    ];
     let menus = menu_groups(
         &read("crates/prowave-app/src/menus.rs")?,
-        &read("crates/prowave-app/src/file_commands.rs")?,
+        &dispatchers.iter().map(String::as_str).collect::<Vec<_>>(),
     );
     let roadmap = roadmap_groups(&read("ROADMAP.md")?);
     if total(&menus) == 0 || total(&roadmap) == 0 {
@@ -463,7 +481,7 @@ pub fn pressed()
 
     #[test]
     fn menus_count_what_is_enabled_and_open_their_submenus() {
-        let groups = menu_groups(MENUS, FILES);
+        let groups = menu_groups(MENUS, &[FILES]);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].name, "File");
         assert_eq!(
@@ -475,6 +493,39 @@ pub fn pressed()
             groups[1].items,
             [State::Todo],
             "the language list is left out"
+        );
+    }
+
+    /// `SettingsTab::from_menu` lives in `project_settings.rs`, not in `file_commands.rs`:
+    /// scanning only the latter counted all fourteen Project Settings entries as dead.
+    #[test]
+    fn entries_handled_by_a_dispatcher_outside_menus_rs_count_as_working() {
+        let menus = r#"
+pub(crate) const MENUS: [(&str, &[&str]); 1] = [
+    ("File", FILE),
+];
+const FILE: &[&str] = &[
+    "General…",
+    "Print",
+];
+pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool { false }
+/// Start of every region
+"#;
+        let settings = r#"
+impl SettingsTab {
+    pub fn from_menu(label: &str) -> Option<Self> {
+        Some(match label {
+            "General…" => Self::General,
+            _ => return None,
+        })
+    }
+}
+"#;
+        let groups = menu_groups(menus, &["", settings]);
+        assert_eq!(
+            groups[0].items,
+            [State::Done, State::Todo],
+            "General… is handled in another module; Print is not"
         );
     }
 

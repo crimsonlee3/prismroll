@@ -17,7 +17,6 @@ const FILE: &[&str] = &[
     "Open…",
     "Open Recent",
     "-",
-    "Close",
     "Close Project",
     "Save",
     "Save As…",
@@ -320,6 +319,15 @@ const LANGUAGE: &[&str] = &[
     "Lietuvių",
 ];
 
+/// Window > Minimize / Zoom / Bring All to Front: the update loop turns these into viewport
+/// commands, so a menu entry never needs the egui context to act.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WindowCmd {
+    Minimize,
+    Zoom,
+    BringAllToFront,
+}
+
 /// The menus in bar order, used by the in-window bar and the macOS menu bar.
 pub(crate) const MENUS: [(&str, &[&str]); 9] = [
     ("File", FILE),
@@ -517,6 +525,10 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
         "Plugin Manager" => true,
+        // Window: the update loop applies these, so they always work.
+        "Minimize" | "Zoom" | "Bring All to Front" => true,
+        // View > Show Markers: the marker lane of the Tracks area.
+        "Show Markers" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
         // mastering presets go on the Stereo Out strip (the master bus).
         "Show" => p
@@ -864,6 +876,10 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 p.position_beats = b;
             }
         }
+        "Minimize" => s.window_cmd = Some(WindowCmd::Minimize),
+        "Zoom" => s.window_cmd = Some(WindowCmd::Zoom),
+        "Bring All to Front" => s.window_cmd = Some(WindowCmd::BringAllToFront),
+        "Show Markers" => s.tracks.show_markers = !s.tracks.show_markers,
         "Zoom In" => s.tracks.bar_w = (s.tracks.bar_w * 1.25).min(600.0),
         "Zoom Out" => s.tracks.bar_w = (s.tracks.bar_w / 1.25).max(6.0),
         "Zoom to Fit" => {
@@ -1273,6 +1289,7 @@ mod tests {
                         s.import_audio_cmd,
                         s.export_xml_cmd,
                         s.open_band_cmd,
+                        s.window_cmd,
                     ),
                 ),
                 (
@@ -1366,9 +1383,45 @@ mod tests {
             );
         }
         // And unimplemented ones are greyed, like the ones from the GitHub report.
-        for label in ["Close", "Export", "Stem Splitter…"] {
+        for label in ["Export", "Stem Splitter…"] {
             assert!(!enabled(label, &p, &s), "{label}");
         }
+    }
+
+    #[test]
+    fn window_entries_queue_a_viewport_command() {
+        let (mut p, mut s) = (Project::demo(), crate::UiState::new());
+        for (label, cmd) in [
+            ("Minimize", WindowCmd::Minimize),
+            ("Zoom", WindowCmd::Zoom),
+            ("Bring All to Front", WindowCmd::BringAllToFront),
+        ] {
+            assert!(enabled(label, &p, &s), "{label} must be enabled");
+            apply(label, &mut p, &mut s);
+            assert_eq!(s.window_cmd, Some(cmd), "{label}");
+        }
+    }
+
+    #[test]
+    fn show_markers_toggles_the_marker_lane() {
+        let (mut p, mut s) = (Project::demo(), crate::UiState::new());
+        let before = s.tracks.show_markers;
+        assert!(enabled("Show Markers", &p, &s));
+        apply("Show Markers", &mut p, &mut s);
+        assert_eq!(s.tracks.show_markers, !before);
+    }
+
+    /// The File menu carried a bare "Close" beside "Close Project". It mapped to nothing, and
+    /// Logic only has "Close Project" — a dead entry the status picture counted as work to do.
+    #[test]
+    fn the_file_menu_has_no_dead_close_entry() {
+        let file = MENUS
+            .iter()
+            .find(|(name, _)| *name == "File")
+            .map(|(_, entries)| *entries)
+            .expect("the File menu");
+        assert!(file.contains(&"Close Project"));
+        assert!(!file.contains(&"Close"));
     }
 
     #[test]

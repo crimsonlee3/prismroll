@@ -122,6 +122,8 @@ pub struct UiState {
     pub open_paths: Vec<std::path::PathBuf>,
     /// Help > Check for Updates… was chosen.
     pub update_check: bool,
+    /// Window > Minimize / Zoom / Bring All to Front, applied by the update loop.
+    pub window_cmd: Option<crate::menus::WindowCmd>,
     /// Help > Check for Updates Automatically.
     pub update_auto: bool,
     pub bottom: Bottom,
@@ -263,6 +265,7 @@ impl UiState {
             browser: file_browser::BrowserView::default(),
             open_paths: Vec::new(),
             update_check: false,
+            window_cmd: None,
             update_auto: true,
             bottom: Bottom::Mixer,
             status: None,
@@ -1182,6 +1185,13 @@ impl eframe::App for App {
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
         ui_scale::apply(&ctx, self.ui.ui_scale);
+        if let Some(cmd) = self.ui.window_cmd.take() {
+            ctx.send_viewport_cmd(match cmd {
+                menus::WindowCmd::Minimize => egui::ViewportCommand::Minimized(true),
+                menus::WindowCmd::Zoom => egui::ViewportCommand::Maximized(true),
+                menus::WindowCmd::BringAllToFront => egui::ViewportCommand::Focus,
+            });
+        }
         tracks_area::poll_normalize(&ctx, &mut self.project, &mut self.ui);
         smart_tempo::poll(&ctx, &mut self.project, &mut self.ui);
         flex_edit::poll(&ctx, &mut self.project, &mut self.ui);
