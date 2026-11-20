@@ -913,3 +913,4 @@ No instrument plug-ins found = Instrumentų papildinių nerasta
 Other = Kita
 No Plug-in = Be papildinio
 Trim = Koregavimas
+Hide = Slėpti

@@ -361,6 +361,10 @@ pub struct Automation {
     pub pan: Vec<AutoPoint>,
     pub fx: Vec<FxLane>,
     pub sends: Vec<SendLane>,
+    /// Logic's automation subtracks: the lanes shown under the track (Tracks area, automation
+    /// shown), and whether they are open (the disclosure triangle). Not saved.
+    pub sub_lanes: Vec<AutoTarget>,
+    pub sub_open: bool,
     /// Logic's Trim (with Touch or Latch): moving the fader, pan or a send offsets the lane
     /// that is there instead of replacing it. Not saved.
     pub trim: bool,

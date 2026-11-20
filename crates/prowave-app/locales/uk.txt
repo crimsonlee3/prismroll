@@ -913,3 +913,4 @@ No instrument plug-ins found = Плагінів інструментів не з
 Other = Інше
 No Plug-in = Без плагіна
 Trim = Корекція
+Hide = Сховати

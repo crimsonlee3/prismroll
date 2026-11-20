@@ -913,3 +913,4 @@ No instrument plug-ins found = Fant ingen instrument-plugins
 Other = Annet
 No Plug-in = Ingen plugin
 Trim = Trim
+Hide = Skjul

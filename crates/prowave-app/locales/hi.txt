@@ -913,3 +913,4 @@ No instrument plug-ins found = कोई इंस्ट्रूमेंट �
 Other = अन्य
 No Plug-in = कोई प्लग-इन नहीं
 Trim = ट्रिम
+Hide = छिपाएँ

@@ -913,3 +913,4 @@ No instrument plug-ins found = 音源プラグインが見つかりません
 Other = その他
 No Plug-in = プラグインなし
 Trim = トリム
+Hide = 隠す

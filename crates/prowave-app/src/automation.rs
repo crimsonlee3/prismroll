@@ -139,6 +139,17 @@ pub fn trim_moved(t: &mut Track, target: AutoTarget, offset: f32) {
     t.auto.trim_offset = offset.clamp(-span, span);
 }
 
+/// Logic's "+" on a track header: the next lane to show under the track: a lane with points
+/// that is not shown yet, else the next parameter that is not shown.
+pub fn next_sub_lane(t: &Track) -> Option<AutoTarget> {
+    let shown = |c: &AutoTarget| *c == t.auto.shown || t.auto.sub_lanes.contains(c);
+    let all = choices(t);
+    all.iter()
+        .copied()
+        .find(|c| !shown(c) && !t.auto.lane(*c).is_empty())
+        .or_else(|| all.iter().copied().find(|c| !shown(c)))
+}
+
 /// What a strip's mode pop-up says: "Touch", or "T-Touch" / "T-Latch" with Trim on.
 pub fn mode_label(a: &Automation) -> String {
     let base = tr(a.mode.label());
@@ -494,6 +505,7 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         from,
         span,
         on_track: false,
+        key: 0,
     };
     lane(ui, p, &mut ed.edit, ti, target, view);
 }
@@ -508,6 +520,8 @@ pub struct LaneView {
     pub from: f64,
     pub span: f64,
     pub on_track: bool,
+    /// Which of a track's lanes this is (0: the main one, 1…: subtracks), for its id.
+    pub key: usize,
 }
 
 /// A lane: its line, points and bend handles, and its mouse editing (click or drag on empty
@@ -527,11 +541,12 @@ pub fn lane(
         from,
         span,
         on_track,
+        key,
     } = view;
     let span = span.max(1e-3);
     let resp = ui.interact(
         clip,
-        egui::Id::unique(("auto_lane", ti, on_track)),
+        egui::Id::unique(("auto_lane", ti, on_track, key)),
         Sense::click_and_drag(),
     );
     let g = ui.painter_at(clip);
@@ -1163,6 +1178,21 @@ mod tests {
     }
 
     #[test]
+    fn the_plus_button_shows_recorded_lanes_first() {
+        let mut p = Project::empty();
+        let t = &mut p.tracks[0];
+        t.auto.set_point(AutoTarget::Pan, 1.0, 0.5);
+        // Volume is the main lane; Pan has points, so it comes next.
+        assert_eq!(next_sub_lane(t), Some(AutoTarget::Pan));
+        t.auto.sub_lanes.push(AutoTarget::Pan);
+        // Nothing else to show on a track with no effects or sends...
+        assert_eq!(next_sub_lane(t), None);
+        // ...then an effect's first parameter.
+        t.inserts = vec![crate::model::Insert::new(prowave_engine::FxKind::Limiter)];
+        assert_eq!(next_sub_lane(t), Some(AutoTarget::Fx { slot: 0, param: 0 }));
+    }
+
+    #[test]
     fn trim_offsets_the_lane_that_is_there() {
         let mut p = Project::empty();
         let t = &mut p.tracks[0];
@@ -1202,6 +1232,7 @@ mod tests {
             from: 0.0,
             span: 16.0,
             on_track: true,
+            key: 0,
         };
         let mut h = crate::ui_test::Harness::new(900.0, 300.0);
         let t = AutoTarget::Volume;

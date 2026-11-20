@@ -913,3 +913,4 @@ No instrument plug-ins found = Soitinlaajennuksia ei löytynyt
 Other = Muut
 No Plug-in = Ei laajennusta
 Trim = Trimmaus
+Hide = Piilota

@@ -148,7 +148,7 @@ pub struct TracksView {
     /// regions, and its header the automation mode and parameter.
     pub show_auto: bool,
     /// The automation point or handle being dragged, and on which track.
-    auto_drag: Option<(usize, crate::automation::LaneEdit)>,
+    auto_drag: Option<((usize, usize), crate::automation::LaneEdit)>,
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
     fade_drag: Option<bool>,
     /// A Flex Time marker being dragged: (track, region, marker, the result's length in
@@ -431,7 +431,7 @@ const RESIZE_GRIP: f32 = 3.0;
 
 /// `(top, height)` of every track row in points, from the top of the first track (unscrolled):
 /// the global track zoom `row_h` times each track's own height factor.
-fn row_layout(p: &Project, row_h: f32) -> Vec<(f32, f32)> {
+fn row_layout(p: &Project, row_h: f32, show_auto: bool) -> Vec<(f32, f32)> {
     let mut top = 0.0;
     p.tracks
         .iter()
@@ -441,7 +441,7 @@ fn row_layout(p: &Project, row_h: f32) -> Vec<(f32, f32)> {
             let h = if p.hidden_by_fold(i) {
                 0.0
             } else {
-                (row_h * t.height).round().max(1.0) + take_rows_height(t)
+                (row_h * t.height).round().max(1.0) + extra_height(t, show_auto)
             };
             let row = (top, h);
             top += h;
@@ -1810,6 +1810,22 @@ const FOLDER_HEAD_H: f32 = 14.0;
 const FOLDER_YELLOW: Color32 = Color32::from_rgb(253, 197, 0);
 
 /// Extra height a track's row needs for its opened take folders (one row per take).
+/// Height of a track's automation subtracks (Logic: under the track while automation is shown
+/// and the track's disclosure triangle is open).
+const SUB_LANE_H: f32 = 44.0;
+fn sub_lanes_height(t: &Track, show_auto: bool) -> f32 {
+    if show_auto && t.auto.sub_open && !t.is_stack_parent() {
+        t.auto.sub_lanes.len() as f32 * SUB_LANE_H
+    } else {
+        0.0
+    }
+}
+
+/// What a track has under its own row: open take folders, then automation subtracks.
+fn extra_height(t: &Track, show_auto: bool) -> f32 {
+    take_rows_height(t) + sub_lanes_height(t, show_auto)
+}
+
 fn take_rows_height(t: &Track) -> f32 {
     t.regions
         .iter()
@@ -2644,11 +2660,176 @@ fn header_chip(
     resp
 }
 
+/// Logic's automation subtracks in the track header: the disclosure triangle at the lower left
+/// opens them (with one lane if there were none), "+" adds the next lane, and each subtrack
+/// has its parameter pop-up and an "×" that hides it (its points stay).
+fn sub_lane_headers(ui: &Ui, g: &Painter, p: &mut Project, i: usize, hdr: Rect, sub_h: f32) {
+    let open = p.tracks[i].auto.sub_open;
+    let tri = Rect::from_center_size(
+        pos2(hdr.left() + 12.0, hdr.bottom() - 9.0),
+        vec2(14.0, 14.0),
+    );
+    if ui
+        .interact(tri, id(("sub_tri", i)), Sense::click())
+        .on_hover_text(tr("Show Automation"))
+        .clicked()
+    {
+        let a = &mut p.tracks[i].auto;
+        a.sub_open = !open;
+        if a.sub_open && a.sub_lanes.is_empty() {
+            if let Some(c) = crate::automation::next_sub_lane(&p.tracks[i]) {
+                p.tracks[i].auto.sub_lanes.push(c);
+            }
+        }
+    }
+    disclosure_triangle(g, tri.center(), open, TEXT_DIM);
+    if open {
+        let plus =
+            Rect::from_center_size(pos2(tri.right() + 10.0, tri.center().y), vec2(14.0, 14.0));
+        let resp = ui.interact(plus, id(("sub_plus", i)), Sense::click());
+        g.text(
+            plus.center(),
+            Align2::CENTER_CENTER,
+            "+",
+            FontId::proportional(13.0),
+            if resp.hovered() { TEXT } else { TEXT_DIM },
+        );
+        if resp.clicked() {
+            if let Some(c) = crate::automation::next_sub_lane(&p.tracks[i]) {
+                p.tracks[i].auto.sub_lanes.push(c);
+            }
+        }
+    }
+    if sub_h <= 0.0 {
+        return;
+    }
+    let mut remove = None;
+    let mut change = None;
+    for k in 0..p.tracks[i].auto.sub_lanes.len() {
+        let top = hdr.bottom() + k as f32 * SUB_LANE_H;
+        let row = Rect::from_min_size(pos2(hdr.left(), top), vec2(hdr.width(), SUB_LANE_H));
+        g.rect_filled(row, 0.0, Color32::from_gray(0x30));
+        g.line_segment(
+            [row.left_bottom(), row.right_bottom()],
+            Stroke::new(1.0, Color32::from_gray(0x2a)),
+        );
+        let target = p.tracks[i].auto.sub_lanes[k];
+        let label = crate::automation::lane_label(&p.tracks[i], target);
+        let chip = Rect::from_min_size(
+            pos2(row.left() + NUM_W + 30.0, row.center().y - 8.0),
+            vec2((row.width() - NUM_W - 150.0).max(80.0), 16.0),
+        );
+        let resp = header_chip(ui, g, chip, (i, &format!("sub{k}")), &label, TEXT, None);
+        egui::Popup::menu(&resp).show(|ui| {
+            if let Some(c) = param_menu(ui, &p.tracks[i], target) {
+                change = Some((k, c));
+                ui.close();
+            }
+        });
+        let x =
+            Rect::from_center_size(pos2(chip.right() + 14.0, chip.center().y), vec2(16.0, 16.0));
+        let xr = ui.interact(x, id(("sub_x", i, k)), Sense::click());
+        g.text(
+            x.center(),
+            Align2::CENTER_CENTER,
+            "×",
+            FontId::proportional(13.0),
+            if xr.hovered() { TEXT } else { TEXT_DIM },
+        );
+        if xr.on_hover_text(tr("Hide")).clicked() {
+            remove = Some(k);
+        }
+    }
+    let a = &mut p.tracks[i].auto;
+    if let Some((k, c)) = change {
+        a.sub_lanes[k] = c;
+    }
+    if let Some(k) = remove {
+        a.sub_lanes.remove(k);
+        if a.sub_lanes.is_empty() {
+            a.sub_open = false;
+        }
+    }
+}
+
+/// Logic's Automation Parameter pop-up: Volume and Pan, a submenu per plug-in ("1 Channel EQ",
+/// by slot) with its parameters, then the sends. A dot marks a lane with points. Returns the
+/// parameter picked.
+fn param_menu(
+    ui: &mut egui::Ui,
+    t: &Track,
+    target: crate::model::AutoTarget,
+) -> Option<crate::model::AutoTarget> {
+    use crate::automation;
+    use crate::model::AutoTarget;
+    // Logic: Volume and Pan, then a submenu per plug-in ("1 Channel EQ", by slot) with
+    // its parameters, then the sends. A dot marks a lane with points.
+    let mut picked = None;
+    let all = automation::choices(t);
+    let item = |ui: &mut egui::Ui, c: AutoTarget, text: String, picked: &mut Option<AutoTarget>| {
+        let dot = if t.auto.lane(c).is_empty() {
+            "   "
+        } else {
+            "• "
+        };
+        if ui
+            .selectable_label(c == target, format!("{dot}{text}"))
+            .clicked()
+        {
+            *picked = Some(c);
+        }
+    };
+    for c in [AutoTarget::Volume, AutoTarget::Pan] {
+        item(ui, c, automation::lane_label(t, c), &mut picked);
+    }
+    for (slot, ins) in t.inserts.iter().enumerate() {
+        let params: Vec<AutoTarget> = all
+            .iter()
+            .copied()
+            .filter(|c| matches!(c, AutoTarget::Fx { slot: s, .. } if *s as usize == slot))
+            .collect();
+        if params.is_empty() {
+            continue;
+        }
+        let used = params.iter().any(|c| !t.auto.lane(*c).is_empty());
+        let title = format!(
+            "{}{} {}",
+            if used { "• " } else { "" },
+            slot + 1,
+            ins.name()
+        );
+        ui.menu_button(title, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    for c in params {
+                        let label = automation::lane_label(t, c);
+                        // The parameter's own name, without the plug-in's in front.
+                        let short = label.rsplit(" · ").next().unwrap_or(&label).to_string();
+                        item(ui, c, short, &mut picked);
+                    }
+                });
+        });
+    }
+    let sends: Vec<AutoTarget> = all
+        .iter()
+        .copied()
+        .filter(|c| matches!(c, AutoTarget::Send { .. }))
+        .collect();
+    if !sends.is_empty() {
+        ui.separator();
+        for c in sends {
+            item(ui, c, automation::lane_label(t, c), &mut picked);
+        }
+    }
+    picked
+}
+
 /// Logic: with automation shown, a track header has its automation mode and the parameter
 /// its lane shows, in place of the M S R buttons.
 fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, right: f32) {
     use crate::automation;
-    use crate::model::AutoMode;
+    use crate::model::{AutoMode, AutoTarget};
     let mode = p.tracks[i].auto.mode;
     let mr = Rect::from_min_size(pos2(x, y), vec2(60.0, 16.0));
     // Read: green text on grey with no data, white on green when the track has automation;
@@ -2683,7 +2864,7 @@ fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, 
     });
     let mut target = p.tracks[i].auto.shown;
     if automation::lane_label(&p.tracks[i], target) == "?" {
-        target = crate::model::AutoTarget::Volume;
+        target = AutoTarget::Volume;
         p.tracks[i].auto.shown = target;
     }
     let pr = Rect::from_min_max(
@@ -2693,32 +2874,11 @@ fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, 
     let label = automation::lane_label(&p.tracks[i], target);
     let resp = header_chip(ui, g, pr, (i, "param"), &label, TEXT, None);
     egui::Popup::menu(&resp).show(|ui| {
-        egui::ScrollArea::vertical()
-            .max_height(360.0)
-            .show(ui, |ui| {
-                let t = &p.tracks[i];
-                let mut picked = None;
-                for c in automation::choices(t) {
-                    let dot = if t.auto.lane(c).is_empty() {
-                        "  "
-                    } else {
-                        "• "
-                    };
-                    if ui
-                        .selectable_label(
-                            c == target,
-                            format!("{dot}{}", automation::lane_label(t, c)),
-                        )
-                        .clicked()
-                    {
-                        picked = Some(c);
-                    }
-                }
-                if let Some(c) = picked {
-                    p.tracks[i].auto.shown = c;
-                    ui.close();
-                }
-            });
+        let picked = param_menu(ui, &p.tracks[i], target);
+        if let Some(c) = picked {
+            p.tracks[i].auto.shown = c;
+            ui.close();
+        }
     });
 }
 
@@ -3034,7 +3194,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             v.scroll_y -= delta.y;
         }
     }
-    let rows = row_layout(p, v.row_h);
+    let rows = row_layout(p, v.row_h, v.show_auto);
     let content_h = rows.last().map_or(0.0, |(top, h)| top + h);
     v.scroll_y = v
         .scroll_y
@@ -3202,7 +3362,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         if y + row_h < lanes.top() || y > lanes.bottom() {
             continue;
         }
-        let base_h = row_h - take_rows_height(&p.tracks[ti]);
+        let base_h = row_h - extra_height(&p.tracks[ti], v.show_auto);
         for ri in 0..p.tracks[ti].regions.len() {
             let start_beat = p.region_start_beats(&p.tracks[ti].regions[ri]);
             let len_beats = p.region_len_beats(&p.tracks[ti].regions[ri]);
@@ -3535,39 +3695,66 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 continue;
             }
             let y = lanes.top() + top - scroll_y;
-            let base_h = row_h - take_rows_height(t);
-            let rect =
-                Rect::from_min_size(pos2(left_x, y + 2.0), vec2(lanes.width(), base_h - 4.0));
-            let clip = rect.intersect(lanes);
-            if clip.height() <= 4.0 {
-                continue;
-            }
-            let target = if crate::automation::lane_label(t, t.auto.shown) == "?" {
+            let sub_h = sub_lanes_height(t, true);
+            let base_h = row_h - extra_height(t, true);
+            let main_target = if crate::automation::lane_label(t, t.auto.shown) == "?" {
                 crate::model::AutoTarget::Volume
             } else {
                 t.auto.shown
             };
-            let mine = v.auto_drag.as_ref().is_some_and(|d| d.0 == ti);
-            let mut edit = match v.auto_drag.take() {
-                Some((t, e)) if t == ti => e,
-                other => {
-                    v.auto_drag = other;
-                    Default::default()
+            // The main lane over the regions, then the subtracks under the track.
+            let mut lanes_of = vec![(
+                0usize,
+                main_target,
+                Rect::from_min_size(pos2(left_x, y + 2.0), vec2(lanes.width(), base_h - 4.0)),
+            )];
+            if sub_h > 0.0 {
+                for (k, target) in t.auto.sub_lanes.iter().enumerate() {
+                    let ly = y + row_h - sub_h + k as f32 * SUB_LANE_H;
+                    lanes_of.push((
+                        k + 1,
+                        *target,
+                        Rect::from_min_size(
+                            pos2(left_x, ly + 2.0),
+                            vec2(lanes.width(), SUB_LANE_H - 4.0),
+                        ),
+                    ));
                 }
-            };
-            let view = crate::automation::LaneView {
-                rect,
-                clip,
-                from,
-                span,
-                on_track: true,
-            };
-            crate::automation::lane(ui, p, &mut edit, ti, target, view);
-            // One lane at a time keeps a selection or a drag.
-            if edit.drag.is_some() || !edit.sel.is_empty() {
-                v.auto_drag = Some((ti, edit));
-            } else if mine {
-                v.auto_drag = None;
+            }
+            for (key, target, rect) in lanes_of {
+                let clip = rect.intersect(lanes);
+                if clip.height() <= 4.0
+                    || crate::automation::lane_label(&p.tracks[ti], target) == "?"
+                {
+                    continue;
+                }
+                if key > 0 {
+                    let gl = ui.painter_at(lanes);
+                    gl.rect_filled(clip.expand2(vec2(0.0, 2.0)), 0.0, Color32::from_gray(0x26));
+                }
+                let mine = v.auto_drag.as_ref().is_some_and(|d| d.0 == (ti, key));
+                let mut edit = match v.auto_drag.take() {
+                    Some((t, e)) if t == (ti, key) => e,
+                    other => {
+                        v.auto_drag = other;
+                        Default::default()
+                    }
+                };
+                let view = crate::automation::LaneView {
+                    rect,
+                    clip,
+                    from,
+                    span,
+                    on_track: true,
+                    key,
+                };
+                crate::automation::lane(ui, p, &mut edit, ti, target, view);
+                // One lane at a time keeps a selection or a drag.
+                if edit.drag.is_some() || !edit.sel.is_empty() {
+                    v.auto_drag = Some(((ti, key), edit));
+                } else if mine {
+                    v.auto_drag = None;
+                }
             }
         }
     }
@@ -3599,7 +3786,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         if y + row_h < headers.top() || y > headers.bottom() {
             continue;
         }
-        let hdr = Rect::from_min_size(pos2(headers.left(), y), vec2(HEADER_W, row_h));
+        // The subtracks' headers go under the track's own.
+        let sub_h = sub_lanes_height(&p.tracks[i], v.show_auto);
+        let hdr = Rect::from_min_size(pos2(headers.left(), y), vec2(HEADER_W, row_h - sub_h));
         let peaks = meters.tracks.get(i).copied().unwrap_or((0.0, 0.0));
         let silenced = silenced_by_solo(p, i);
         let state = HeaderState {
@@ -3609,6 +3798,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             auto: v.show_auto,
         };
         let resp = header(ui, &gh, p, i, hdr, state);
+        if v.show_auto && !p.tracks[i].is_stack_parent() {
+            sub_lane_headers(ui, &gh, p, i, hdr, sub_h);
+        }
         // Shift and Command keep the other selected tracks; a right-click on an unselected
         // track selects it alone, as Logic does.
         if resp.clicked() && !crate::widgets::context_click(&resp) {
@@ -3661,7 +3853,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             .on_hover_cursor(egui::CursorIcon::ResizeVertical);
         if resp.dragged() {
             if let (Some(pt), Some(t)) = (resp.interact_pointer_pos(), p.tracks.get_mut(i)) {
-                let wanted = pt.y - (bottom - row_h) - take_rows_height(t);
+                let wanted = pt.y - (bottom - row_h) - extra_height(t, v.show_auto);
                 t.height = (wanted / v.row_h).clamp(Track::MIN_HEIGHT, Track::MAX_HEIGHT);
             }
         }
@@ -3986,7 +4178,7 @@ mod row_tests {
         p.tracks.truncate(3);
         p.tracks[1].height = 2.0;
         p.tracks[2].height = 0.5;
-        let rows = row_layout(&p, 56.0);
+        let rows = row_layout(&p, 56.0, false);
         assert_eq!(rows, vec![(0.0, 56.0), (56.0, 112.0), (168.0, 28.0)]);
         assert_eq!(row_at(&rows, 0.0), Some(0));
         assert_eq!(row_at(&rows, 167.9), Some(1));
@@ -4001,12 +4193,12 @@ mod row_tests {
         p.tracks.truncate(4);
         let folder = p.create_track_stack(&[1], false); // wraps track 1: [t0, F, t1, t2, t3]
         assert_eq!(folder, Some(1));
-        let open = row_layout(&p, 56.0);
+        let open = row_layout(&p, 56.0, false);
         assert_eq!(open.len(), 5);
         assert!(open.iter().all(|&(_, h)| h == 56.0));
 
         p.tracks[1].folded = true;
-        let folded = row_layout(&p, 56.0);
+        let folded = row_layout(&p, 56.0, false);
         assert_eq!(folded[2].1, 0.0, "the wrapped track is hidden");
         assert_eq!(
             folded[3],
