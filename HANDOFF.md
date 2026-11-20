@@ -10,6 +10,10 @@ and commit it with the step. Last updated: 2026-11-20 by DeepSeek Harness.
 - Goal: **our own DAW** that has *all of Logic Pro's functionality, inside and out*, moves as smoothly
   as Logic, plus FL Studio's piano roll and workflow, opens FL / Logic / Studio One 5.5 projects,
   hosts AU / VST3 / CLAP (instruments and effects), and later remote collaboration.
+- **Direction (Traven, 2026-11-20, after seeing builds 6-8): "merge the FL Studio workflow into Logic"** —
+  the piano roll is FL's, so the *workflow* has to be FL's too, not just the roll: patterns as named,
+  reusable objects (FL's pattern list + channel rack) placed as clips in a Logic-style arrangement.
+  Logic's track/region/mixer model stays. This is now the top architectural decision; see Next.
 - Base: **Pro Wave** (Rust, egui, GPL-3.0) — chosen 2026-11-20 because it felt much smoother than
   ML Studio. ML Studio (branch `our-daw`) is now a parts bin (FL file reader, FL tools, collab, export).
 
