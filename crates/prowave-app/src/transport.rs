@@ -959,6 +959,11 @@ pub fn control_bar(
     );
     if clicked(ui, rec_r, "rec") {
         p.recording = !p.recording;
+        // Logic rolls the transport when Record is pressed: the recorders only run while the
+        // song is playing, so arming without playing recorded nothing.
+        if p.recording {
+            p.playing = true;
+        }
     }
     // Capture Recording: red dot inside a ring.
     let cap_r = Rect::from_center_size(tx(-48.0), vec2(30.0, 26.0));

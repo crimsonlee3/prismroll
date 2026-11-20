@@ -811,7 +811,12 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Track as Audio File…" => s.export_track_cmd = true,
         "Regions in Place…" | "Bounce In Place" => s.bounce_region_cmd = true,
         "Bounce and Join" => s.bounce_join_cmd = true,
-        "Record Toggle" => p.recording = !p.recording,
+        "Record Toggle" => {
+            p.recording = !p.recording;
+            if p.recording {
+                p.playing = true;
+            }
+        }
         "Record Enable" => {
             if let Some(t) = p.tracks.get_mut(p.selected_track) {
                 t.rec = !t.rec;
@@ -846,6 +851,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 p.position_beats = p.cycle_start;
             }
             p.recording = true;
+            p.playing = true;
         }
         "Undo History…" => s.show_undo_history = true,
         "Redo" => s.undo_cmd = Some(UndoCmd::Redo),
@@ -934,7 +940,12 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             }
         }
         "Go to Beginning" => p.position_beats = 0.0,
-        "Record" => p.recording = !p.recording,
+        "Record" => {
+            p.recording = !p.recording;
+            if p.recording {
+                p.playing = true;
+            }
+        }
         _ => {
             if let Some(cmd) = FileCmd::from_menu(label) {
                 s.file_cmd = Some(cmd);
@@ -1430,6 +1441,19 @@ mod tests {
         // Asking again opens the region that is there instead of piling up new ones.
         apply("Show Step Sequencer", &mut p, &mut s);
         assert_eq!(p.tracks[0].regions.len(), before + 1);
+    }
+
+    /// Record only armed the track; the recorders run while the song plays, so pressing it left
+    /// them doing nothing. Logic rolls the transport.
+    #[test]
+    fn record_rolls_the_transport() {
+        let (mut p, mut s) = (Project::demo(), crate::UiState::new());
+        p.playing = false;
+        apply("Record", &mut p, &mut s);
+        assert!(p.recording, "armed");
+        assert!(p.playing, "and rolling");
+        apply("Record", &mut p, &mut s);
+        assert!(!p.recording, "pressed again disarms");
     }
 
     #[test]
