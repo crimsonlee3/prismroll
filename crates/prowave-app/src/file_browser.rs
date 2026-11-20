@@ -7,6 +7,7 @@
 //! loop to the project's tempo and key.
 use crate::apple_loops::{self, LoopTags};
 use crate::i18n::tr;
+use egui::Sense;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -256,6 +257,17 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 enter = Some(e.path.clone());
             } else if !e.folder && row.double_clicked() {
                 add = Some(e.path.clone());
+            }
+            // Design: drag a file out of the browser onto the tracks area (or anywhere that
+            // takes a path) instead of having to double-click it.
+            if !e.folder {
+                let drag = ui.interact(row.rect, row.id.with("drag"), Sense::drag());
+                if drag.drag_started() {
+                    egui::DragAndDrop::set_payload(ui.ctx(), e.path.display().to_string());
+                }
+                if drag.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
             }
             if let Some(line) = v
                 .tags
