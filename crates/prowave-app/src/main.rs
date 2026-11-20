@@ -125,6 +125,8 @@ pub struct UiState {
     pub update_check: bool,
     /// Window > Minimize / Zoom / Bring All to Front, applied by the update loop.
     pub window_cmd: Option<crate::menus::WindowCmd>,
+    /// The tempo being typed in the control bar (None when not editing).
+    pub tempo_edit: Option<String>,
     /// Help > Check for Updates Automatically.
     pub update_auto: bool,
     pub bottom: Bottom,
@@ -218,6 +220,11 @@ pub struct UiState {
     pub recent: recent_files::Recent,
     /// DSP load shown by the LCD's CPU meter (1.0 = full budget); peak-held, falls slowly.
     pub cpu_load: f32,
+    /// Clicking the CPU meter opens this: per-core usage of the whole machine.
+    pub show_cores: bool,
+    pub cores: Vec<f32>,
+    pub cores_at: f64,
+    pub cores_system: sysinfo::System,
     /// Disk streaming load shown by the LCD's HD meter (1.0 = the thread busy all the time).
     pub hd_load: f32,
     /// Light (white) menu bar and menus, toggled by the Smart Controls button.
@@ -267,6 +274,7 @@ impl UiState {
             open_paths: Vec::new(),
             update_check: false,
             window_cmd: None,
+            tempo_edit: None,
             update_auto: true,
             bottom: Bottom::Mixer,
             status: None,
@@ -320,6 +328,10 @@ impl UiState {
             recent_pick: None,
             recent: recent_files::Recent::default(),
             cpu_load: 0.0,
+            show_cores: false,
+            cores: Vec::new(),
+            cores_at: 0.0,
+            cores_system: sysinfo::System::new(),
             hd_load: 0.0,
             light_menus: false,
             chooser: None,
@@ -401,6 +413,40 @@ struct App {
 }
 
 impl App {
+    /// The window a click on the CPU meter opens: how the machine's cores are being used.
+    fn cores_window(&mut self, ctx: &egui::Context) {
+        if !self.ui.show_cores {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("CPU cores")
+            .open(&mut open)
+            .default_pos([80.0, 140.0])
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(format!("Audio DSP load: {:.0}%", self.ui.cpu_load * 100.0));
+                ui.separator();
+                if self.ui.cores.is_empty() {
+                    ui.label("reading the cores…");
+                }
+                for (i, load) in self.ui.cores.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.monospace(format!("core {i:>2}"));
+                        ui.add(
+                            egui::ProgressBar::new((load / 100.0).clamp(0.0, 1.0))
+                                .desired_width(150.0)
+                                .text(format!("{load:.0}%")),
+                        );
+                    });
+                }
+                ui.separator();
+                ui.label(format!("{} cores", self.ui.cores.len()));
+            });
+        if !open {
+            self.ui.show_cores = false;
+        }
+    }
+
     /// Project Settings > Audio chose another output device or buffer size: the engine restarts
     /// on it. Playback stops and the playhead stays where it was; the MIDI sender and the audio
     /// input are started again on the new engine. Refused while recording or bouncing. If the
@@ -1247,6 +1293,7 @@ impl eframe::App for App {
             self.ui.file_cmd = Some(cmd);
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
+        self.cores_window(&ctx);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1274,6 +1321,17 @@ impl eframe::App for App {
             groups::propagate(&mut self.project, &mut self.ui.group_watch);
             if sync.needs_retry() {
                 ctx.request_repaint();
+            }
+            if self.ui.show_cores && ctx.input(|i| i.time) - self.ui.cores_at > 0.5 {
+                self.ui.cores_at = ctx.input(|i| i.time);
+                self.ui.cores_system.refresh_cpu_usage();
+                self.ui.cores = self
+                    .ui
+                    .cores_system
+                    .cpus()
+                    .iter()
+                    .map(|c| c.cpu_usage())
+                    .collect();
             }
             let load = sync.take_dsp_load();
             self.ui.cpu_load = load.max(self.ui.cpu_load - dt as f32 * 0.8);

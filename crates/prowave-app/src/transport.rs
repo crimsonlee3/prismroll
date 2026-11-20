@@ -526,7 +526,15 @@ fn take_steps(leftover: &mut f32, delta_px: f32, px_per_step: f32) -> i32 {
     steps as i32
 }
 
-fn lcd(ui: &Ui, g: &Painter, p: &mut Project, rect: Rect, cpu_load: f32, hd_load: f32) {
+fn lcd(
+    ui: &mut Ui,
+    g: &Painter,
+    p: &mut Project,
+    s: &mut UiState,
+    rect: Rect,
+    cpu_load: f32,
+    hd_load: f32,
+) {
     let pal = LcdColors::new(p.recording);
     g.rect_filled(rect, 6.0, pal.bg);
     g.rect_stroke(
@@ -578,8 +586,35 @@ fn lcd(ui: &Ui, g: &Painter, p: &mut Project, rect: Rect, cpu_load: f32, hd_load
     let resp = ui.interact(
         tempo_rect,
         egui::Id::unique(("control_bar", "tempo")),
-        Sense::drag(),
+        Sense::click_and_drag(),
     );
+    // Logic lets you type the tempo as well as drag it.
+    if resp.double_clicked() {
+        s.tempo_edit = Some(format!("{:.2}", p.tempo_at(p.position_beats)));
+    }
+    if let Some(text) = &mut s.tempo_edit {
+        let edit = Rect::from_min_size(
+            pos2(tempo_rect.center().x - 34.0, tempo_rect.top() + 2.0),
+            vec2(68.0, 20.0),
+        );
+        let field = ui.put(
+            edit,
+            egui::TextEdit::singleline(text)
+                .horizontal_align(egui::Align::Center)
+                .font(egui::TextStyle::Body),
+        );
+        field.request_focus();
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if entered || field.lost_focus() {
+            if let Ok(bpm) = text.trim().parse::<f32>() {
+                p.set_tempo_at(p.position_beats, bpm.clamp(5.0, 999.0));
+            }
+            s.tempo_edit = None;
+        } else if cancelled {
+            s.tempo_edit = None;
+        }
+    }
     // With a Tempo track, this is the tempo at the playhead, and dragging changes that one.
     let tempo_now = p.tempo_at(p.position_beats);
     if resp.dragged() {
@@ -588,7 +623,7 @@ fn lcd(ui: &Ui, g: &Painter, p: &mut Project, rect: Rect, cpu_load: f32, hd_load
     g.text(
         pos2(tempo_rect.center().x, top),
         Align2::CENTER_TOP,
-        format!("{:.4}", p.tempo_at(p.position_beats)),
+        format!("{:.2}", p.tempo_at(p.position_beats)),
         FontId::proportional(18.0),
         pal.text,
     );
@@ -683,6 +718,15 @@ fn lcd(ui: &Ui, g: &Painter, p: &mut Project, rect: Rect, cpu_load: f32, hd_load
             pal.dim,
         );
         let m = Rect::from_min_size(pos2(x0 + 490.0, y - 2.0), vec2(40.0, 4.0));
+        if label == "CPU" {
+            // Clicking the CPU meter shows how the machine's cores are being used.
+            let hit = Rect::from_min_size(pos2(x0 + 470.0, y - 7.0), vec2(64.0, 14.0));
+            let r = ui.interact(hit, egui::Id::unique("control_bar_cores"), Sense::click());
+            if r.clicked() {
+                s.show_cores = !s.show_cores;
+            }
+            r.on_hover_text("CPU load: click for the cores");
+        }
         g.rect_filled(m, 1.0, Color32::from_gray(0x2c));
         let load = load.clamp(0.0, 1.0);
         let fill = Rect::from_min_size(m.min, vec2(m.width() * load, m.height()));
@@ -914,7 +958,7 @@ pub fn control_bar(
     // Centre: LCD, transport to its left, count-in & co. to its right.
     let lcd_w = LCD_WIDTH;
     let lcd_rect = Rect::from_center_size(pos2(lcd_center_x(bar), cy), vec2(lcd_w, 44.0));
-    lcd(ui, &g, p, lcd_rect, s.cpu_load, s.hd_load);
+    lcd(ui, &g, p, s, lcd_rect, s.cpu_load, s.hd_load);
 
     let tx = |dx: f32| pos2(lcd_rect.left() + dx, cy);
     if tbutton(ui, &g, tx(-198.0), "rew", icon_rewind, None, ICON) {

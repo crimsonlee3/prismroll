@@ -1078,7 +1078,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
         if let Some(path) = start_from {
             let options = crate::truemidi::Options {
-                bpm_hint: Some(f64::from(p.tempo)),
+                // No hint: the engine treats a close hint as the truth (within 4%), which turned
+                // a 150 BPM sample into the project's 152 BPM.
+                bpm_hint: None,
                 quantize: s.piano.truemidi_quantize,
                 align_to_daw: s.piano.truemidi_align,
                 estimate_velocity: s.piano.truemidi_from_audio,
