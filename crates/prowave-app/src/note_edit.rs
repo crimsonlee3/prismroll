@@ -99,9 +99,97 @@ pub fn hit_note(notes: &[Note], beat: f32, pitch: u8, edge: f32) -> Option<(usiz
         .map(|(i, n)| (i, beat >= n.start + n.len - edge.min(n.len * 0.5)))
 }
 
+/// FL Studio Slice tool: cut every note between `pitch0` and `pitch1` that crosses `beat` into
+/// two notes at that beat. Returns how many notes were cut.
+pub fn slice(notes: &mut Vec<Note>, beat: f32, pitch0: u8, pitch1: u8) -> usize {
+    let (p0, p1) = (pitch0.min(pitch1), pitch0.max(pitch1));
+    let mut cut = 0;
+    for i in 0..notes.len() {
+        let n = notes[i];
+        if n.pitch >= p0 && n.pitch <= p1 && beat > n.start + 1e-4 && beat < n.start + n.len - 1e-4
+        {
+            notes[i].len = beat - n.start;
+            notes.push(Note {
+                start: beat,
+                len: n.start + n.len - beat,
+                ..n
+            });
+            cut += 1;
+        }
+    }
+    cut
+}
+
+/// FL Studio Stretch: scale the notes in `orig` (index, start, length as they were when the
+/// drag began) around their earliest start by `factor`.
+pub fn stretch(notes: &mut [Note], orig: &[(usize, f32, f32)], factor: f32) {
+    let anchor = orig.iter().map(|o| o.1).fold(f32::MAX, f32::min);
+    let factor = factor.max(0.05);
+    for &(i, start, len) in orig {
+        if let Some(n) = notes.get_mut(i) {
+            n.start = anchor + (start - anchor) * factor;
+            n.len = (len * factor).max(1.0 / 64.0);
+        }
+    }
+}
+
+/// Start and end (beats) of a group of notes.
+pub fn span(notes: &[Note], sel: &[usize]) -> Option<(f32, f32)> {
+    let mut it = sel.iter().filter_map(|&i| notes.get(i));
+    let first = it.next()?;
+    Some(
+        it.fold((first.start, first.start + first.len), |(a, b), n| {
+            (a.min(n.start), b.max(n.start + n.len))
+        }),
+    )
+}
+
+/// Highest note sounding at `beat` (the Playback tool plays it).
+pub fn top_note_at(notes: &[Note], beat: f32) -> Option<usize> {
+    notes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| beat >= n.start && beat < n.start + n.len)
+        .max_by_key(|(_, n)| n.pitch)
+        .map(|(i, _)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_cuts_only_crossing_notes_in_range() {
+        let mut n = vec![note(0.0, 60), note(0.0, 64), note(1.0, 60)];
+        n[0].len = 1.0;
+        n[1].len = 1.0;
+        assert_eq!(slice(&mut n, 0.5, 59, 61), 1);
+        assert_eq!(n.len(), 4);
+        assert_eq!((n[0].start, n[0].len), (0.0, 0.5));
+        assert_eq!((n[3].start, n[3].len, n[3].pitch), (0.5, 0.5, 60));
+        assert_eq!(n[1].len, 1.0);
+    }
+
+    #[test]
+    fn stretch_doubles_around_first_start() {
+        let mut n = vec![note(1.0, 60), note(2.0, 62)];
+        let orig: Vec<_> = n
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (i, x.start, x.len))
+            .collect();
+        stretch(&mut n, &orig, 2.0);
+        assert_eq!((n[0].start, n[0].len), (1.0, 1.0));
+        assert_eq!((n[1].start, n[1].len), (3.0, 1.0));
+        assert_eq!(span(&n, &[0, 1]), Some((1.0, 4.0)));
+    }
+
+    #[test]
+    fn playback_picks_highest_sounding_note() {
+        let n = vec![note(0.0, 60), note(0.0, 67), note(1.0, 72)];
+        assert_eq!(top_note_at(&n, 0.25), Some(1));
+        assert_eq!(top_note_at(&n, 0.75), None);
+    }
 
     fn note(start: f32, pitch: u8) -> Note {
         Note {

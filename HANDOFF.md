@@ -50,6 +50,13 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Build 4** (FL piano roll, stage A): toolbar of 9 icon tools in FL order with FL keys —
+  Draw P, Paint B, Delete D, Mute T (greyed: needs a muted flag on notes, next), Slice C, Select E,
+  Stretch X, Zoom Z (right-click zooms out), Playback Y; Esc = Draw. FL mouse: new notes take the
+  length/velocity of the last note touched, a drawn note follows the mouse, right-click/right-drag
+  deletes, Cmd/Ctrl-drag selects, Shift-drag copies, Option/Alt = no snap. Over the piano roll the
+  global Y/X/I view keys are skipped (menus.rs handle_keys). Code: `piano_roll.rs` (Tool, Drag),
+  `note_edit.rs` (slice, stretch, span, top_note_at + tests).
 - 🟡 **Build 3** (installed in `~/Downloads/Pro Wave.app`): **FL Tools** menu in the Piano Roll —
   Quantize (FL templates), Arpeggiate, Chop, Strum, Flip, Claw Machine, LFO (velocity), Limit,
   Randomize, Glue, Chop from Start. Code: `crates/prowave-fl-tools` (ported from Lemon/ML Studio,
@@ -67,6 +74,8 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   Developer → Edit Config → `mcpServers`). **Connected to Claude** (2026-11-20, `craft-anything` in claude_desktop_config.json; tools appear as `craft-anything__*` in sessions linked to the Mac; checked: v0.6.1, clean-room).
 
 ## Next (Traven's order, 2026-11-20)
+**Direction (Traven 2026-11-20):** the piano roll = FL Studio / ML Studio (behaviour first, nicer
+look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; Logic smoothness.
 1. 🔵 **Piano roll: near-exact FL / ML Studio replica, nicer look, TrueMIDI built in** (Traven 2026-11-20).
    Design for approval: https://claude.ai/artifact/Q9VbaFHbtMzm2ZXDZ8ShQa (main piano roll + TrueMIDI
    dock; Strum window with knobs). Layout source: ML Studio `crates/os-app/src/views/piano.rs` (toolbar
@@ -88,6 +97,8 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
    instruments in the scans (VST3 subcategory "Instrument", CLAP feature "instrument"), handle zero
    audio inputs.
 5. 🔴 **Review everything for bugs** — `cargo xtask check`, then a full read of the new code.
+   Known: `prowave-fl-tools` fails clippy -D warnings (dead fields `session`, `len_of`, `MENU_COLUMN`,
+   doc-comment blank line) — leftovers from the port.
 6. Then (plan doc): FL project import (port `os-flp` from branch `our-daw`), Logic project import
    (ProjectData decoding from the FL2Logic captures), sidechain, offline bounce / MP3 / stems,
    freeze, Smart Controls / MIDI learn, Logic-style routing, channel-strip views, Studio One 5.5,
@@ -110,3 +121,4 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 - 2026-11-20 Claude: build 2 (AU instruments) confirmed by Traven.
 - 2026-11-20 Claude: base switched from ML Studio to Pro Wave (Traven).
 - 2026-11-20: Piano roll design v4 — tools are icons (pencil, brush, eraser, muted note, slice, dashed select, stretch, zoom, speaker); Logic-style panel show/hide buttons (Ruler ⌥O, Events ⌥E, TrueMIDI ⌥T) + close X on TrueMIDI. Waiting on Traven approval.
+- 2026-11-20 Claude: build 4 — FL tools as icons + FL mouse behaviour (stage A of the piano roll).

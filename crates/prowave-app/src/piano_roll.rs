@@ -76,18 +76,225 @@ pub enum Audition {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// FL Studio's piano roll tools, in FL's toolbar order, with FL's shortcut keys.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tool {
-    Pointer,
-    Pencil,
+    Draw,
+    Paint,
+    Delete,
+    Mute,
+    Slice,
+    Select,
+    Stretch,
+    Zoom,
+    Playback,
 }
 
+impl Tool {
+    const ALL: [Tool; 9] = [
+        Tool::Draw,
+        Tool::Paint,
+        Tool::Delete,
+        Tool::Mute,
+        Tool::Slice,
+        Tool::Select,
+        Tool::Stretch,
+        Tool::Zoom,
+        Tool::Playback,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Tool::Draw => "Draw",
+            Tool::Paint => "Paint",
+            Tool::Delete => "Delete",
+            Tool::Mute => "Mute (coming next)",
+            Tool::Slice => "Slice",
+            Tool::Select => "Select",
+            Tool::Stretch => "Stretch",
+            Tool::Zoom => "Zoom (right-click zooms out)",
+            Tool::Playback => "Playback",
+        }
+    }
+
+    fn key(self) -> Key {
+        match self {
+            Tool::Draw => Key::P,
+            Tool::Paint => Key::B,
+            Tool::Delete => Key::D,
+            Tool::Mute => Key::T,
+            Tool::Slice => Key::C,
+            Tool::Select => Key::E,
+            Tool::Stretch => Key::X,
+            Tool::Zoom => Key::Z,
+            Tool::Playback => Key::Y,
+        }
+    }
+
+    /// Mute needs a muted flag on notes (next step).
+    fn enabled(self) -> bool {
+        self != Tool::Mute
+    }
+
+    /// Tools where dragging a note moves it and dragging its end resizes it.
+    fn moves_notes(self) -> bool {
+        matches!(self, Tool::Draw | Tool::Paint | Tool::Select)
+    }
+
+    fn cursor(self) -> egui::CursorIcon {
+        use egui::CursorIcon as C;
+        match self {
+            Tool::Draw | Tool::Paint => C::Crosshair,
+            Tool::Delete => C::NotAllowed,
+            Tool::Mute => C::Default,
+            Tool::Slice => C::VerticalText,
+            Tool::Select => C::Default,
+            Tool::Stretch => C::ResizeHorizontal,
+            Tool::Zoom => C::ZoomIn,
+            Tool::Playback => C::PointingHand,
+        }
+    }
+
+    /// The icon, as lines in a 16 × 16 box.
+    fn icon(self) -> &'static [&'static [(f32, f32)]] {
+        match self {
+            Tool::Draw => &[
+                &[
+                    (3.0, 13.0),
+                    (3.8, 10.0),
+                    (11.0, 2.8),
+                    (13.2, 5.0),
+                    (6.0, 12.2),
+                    (3.0, 13.0),
+                ],
+                &[(9.6, 4.2), (11.8, 6.4)],
+            ],
+            Tool::Paint => &[
+                &[(13.5, 2.5), (8.0, 8.0)],
+                &[
+                    (8.0, 8.0),
+                    (6.0, 7.6),
+                    (4.4, 8.6),
+                    (4.2, 10.4),
+                    (3.6, 12.0),
+                    (2.0, 12.5),
+                    (4.5, 13.6),
+                    (7.2, 13.0),
+                    (8.4, 11.2),
+                    (8.0, 8.0),
+                ],
+            ],
+            Tool::Delete => &[
+                &[
+                    (2.5, 9.8),
+                    (8.8, 3.5),
+                    (12.8, 7.5),
+                    (7.2, 13.1),
+                    (4.6, 13.1),
+                    (2.5, 9.8),
+                ],
+                &[(6.0, 6.3), (10.0, 10.3)],
+                &[(7.2, 13.1), (13.5, 13.1)],
+            ],
+            Tool::Mute => &[
+                &[(6.5, 11.5), (6.5, 4.2), (12.0, 2.8), (12.0, 10.2)],
+                &[
+                    (6.5, 11.5),
+                    (5.6, 13.0),
+                    (3.8, 13.0),
+                    (3.1, 11.5),
+                    (4.0, 10.0),
+                    (5.6, 10.0),
+                    (6.5, 11.5),
+                ],
+                &[(2.0, 2.0), (14.0, 14.0)],
+            ],
+            Tool::Slice => &[
+                &[(8.0, 1.5), (8.0, 14.5)],
+                &[(4.5, 5.5), (2.0, 8.0), (4.5, 10.5)],
+                &[(11.5, 5.5), (14.0, 8.0), (11.5, 10.5)],
+            ],
+            Tool::Select => &[
+                &[(2.0, 4.5), (2.0, 2.0), (4.5, 2.0)],
+                &[(7.0, 2.0), (9.0, 2.0)],
+                &[(11.5, 2.0), (14.0, 2.0), (14.0, 4.5)],
+                &[(14.0, 7.0), (14.0, 9.0)],
+                &[(14.0, 11.5), (14.0, 14.0), (11.5, 14.0)],
+                &[(9.0, 14.0), (7.0, 14.0)],
+                &[(4.5, 14.0), (2.0, 14.0), (2.0, 11.5)],
+                &[(2.0, 9.0), (2.0, 7.0)],
+            ],
+            Tool::Stretch => &[
+                &[(1.5, 3.0), (1.5, 13.0)],
+                &[(14.5, 3.0), (14.5, 13.0)],
+                &[(4.0, 8.0), (12.0, 8.0)],
+                &[(6.0, 6.0), (4.0, 8.0), (6.0, 10.0)],
+                &[(10.0, 6.0), (12.0, 8.0), (10.0, 10.0)],
+            ],
+            Tool::Zoom => &[
+                &[
+                    (12.0, 7.0),
+                    (10.5, 3.5),
+                    (7.0, 2.0),
+                    (3.5, 3.5),
+                    (2.0, 7.0),
+                    (3.5, 10.5),
+                    (7.0, 12.0),
+                    (10.5, 10.5),
+                    (12.0, 7.0),
+                ],
+                &[(10.6, 10.6), (14.0, 14.0)],
+                &[(5.0, 7.0), (9.0, 7.0)],
+                &[(7.0, 5.0), (7.0, 9.0)],
+            ],
+            Tool::Playback => &[
+                &[
+                    (2.0, 6.0),
+                    (4.8, 6.0),
+                    (8.5, 3.0),
+                    (8.5, 13.0),
+                    (4.8, 10.0),
+                    (2.0, 10.0),
+                    (2.0, 6.0),
+                ],
+                &[
+                    (11.0, 5.5),
+                    (12.3, 6.6),
+                    (12.5, 8.0),
+                    (12.3, 9.4),
+                    (11.0, 10.5),
+                ],
+                &[
+                    (12.8, 3.8),
+                    (14.4, 6.0),
+                    (14.7, 8.0),
+                    (14.4, 10.0),
+                    (12.8, 12.2),
+                ],
+            ],
+        }
+    }
+}
 enum Drag {
     None,
-    /// Pencil: a note was just created; dragging sets its length.
-    Create {
-        index: usize,
+    /// Paint tool: notes are laid down along the drag; `last` is the start of the newest one.
+    Paint {
+        last: f32,
     },
+    /// Delete tool: notes under the pointer are deleted while dragging.
+    Erase,
+    /// Slice tool: a line from `from` cuts the notes it crosses when the mouse is let go.
+    Slice {
+        from: Pos2,
+    },
+    /// Stretch tool: notes (index, start, length) scaled around their earliest start.
+    Stretch {
+        anchor_beat: f32,
+        width: f32,
+        orig: Vec<(usize, f32, f32)>,
+    },
+    /// Playback tool: plays the notes under the pointer.
+    Play,
     Move {
         anchor_beat: f32,
         anchor_pitch: i32,
@@ -106,6 +313,10 @@ pub struct PianoView {
     /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
     pub fl: crate::fl_tools_ui::FlTools,
     tool: Tool,
+    /// FL: length of the note touched last (new notes get it); 0 = one snap step.
+    last_len: f32,
+    /// A right-button drag that is deleting notes.
+    right_erase: bool,
     /// Pitch currently sounding because of the mouse (key press or note edit).
     held: Option<u8>,
     /// Fit the region to the width of the editor on the next frame.
@@ -134,7 +345,9 @@ pub struct PianoView {
 impl Default for PianoView {
     fn default() -> Self {
         Self {
-            tool: Tool::Pointer,
+            tool: Tool::Draw,
+            last_len: 0.0,
+            right_erase: false,
             held: None,
             fit: true,
             vel_drag: None,
@@ -445,53 +658,29 @@ fn toolbar(
         todo_item(ui, tr("Note Colors"));
     });
 
-    // Tool buttons: Pointer / Pencil (shortcuts: Esc and P).
-    for (i, tool) in [Tool::Pointer, Tool::Pencil].into_iter().enumerate() {
-        let r = Rect::from_min_size(pos2(x + i as f32 * 30.0, cy - 10.0), vec2(26.0, 20.0));
-        let resp = ui.interact(
-            r,
-            uid(if i == 0 {
-                "tool_pointer"
-            } else {
-                "tool_pencil"
-            }),
-            Sense::click(),
-        );
+    // FL Studio's tool buttons, drawn as icons (shortcut keys P B D T C E X Z Y).
+    for (i, tool) in Tool::ALL.into_iter().enumerate() {
+        let r = Rect::from_min_size(pos2(x + i as f32 * 28.0, cy - 11.0), vec2(26.0, 22.0));
+        let resp = ui
+            .interact(r, uid(&format!("tool_{i}")), Sense::click())
+            .on_hover_text(format!("{} ({:?})", tool.name(), tool.key()));
         let on = v.tool == tool;
         if on {
-            g.rect_filled(r, 4.0, BLUE);
-        } else if resp.hovered() {
-            g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
+            g.rect_filled(r, 5.0, BLUE);
+        } else if resp.hovered() && tool.enabled() {
+            g.rect_filled(r, 5.0, Color32::from_white_alpha(14));
         }
-        let col = if on { Color32::WHITE } else { TEXT };
-        let c = r.center();
-        if i == 0 {
-            g.add(Shape::line(
-                vec![
-                    c + vec2(-3.0, -6.0),
-                    c + vec2(5.0, 2.0),
-                    c + vec2(1.0, 2.5),
-                    c + vec2(-1.0, 7.0),
-                    c + vec2(-3.0, -6.0),
-                ],
-                Stroke::new(1.3, col),
-            ));
-        } else {
-            g.line_segment(
-                [c + vec2(5.0, -6.0), c + vec2(-4.0, 3.0)],
-                Stroke::new(2.4, col),
-            );
-            g.add(Shape::convex_polygon(
-                vec![
-                    c + vec2(-4.0, 3.0),
-                    c + vec2(-6.0, 7.0),
-                    c + vec2(-2.0, 5.0),
-                ],
-                col,
-                Stroke::NONE,
-            ));
+        let col = match (on, tool.enabled()) {
+            (true, _) => Color32::WHITE,
+            (false, true) => TEXT,
+            (false, false) => Color32::from_gray(0x55),
+        };
+        let o = r.center() - vec2(8.0, 8.0);
+        for line in tool.icon() {
+            let pts: Vec<Pos2> = line.iter().map(|&(px, py)| o + vec2(px, py)).collect();
+            g.add(Shape::line(pts, Stroke::new(1.3, col)));
         }
-        if resp.clicked() {
+        if resp.clicked() && tool.enabled() {
             v.tool = tool;
         }
     }
@@ -907,26 +1096,52 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
     }
 
-    // ---- Interaction
+    // ---- Interaction (FL Studio behaviour: Draw, Paint, Delete, Slice, Select, Stretch, Zoom,
+    // Playback; right-click or right-drag deletes; Cmd/Ctrl-drag selects; Shift-drag on a note
+    // copies; Option/Alt turns snap off; new notes take the length of the last note touched).
     let resp = ui.interact(grid, id("grid"), Sense::click_and_drag());
-    let shift = ui.input(|i| i.modifiers.shift);
+    let (shift, alt, marquee_key) = ui.input(|i| {
+        (
+            i.modifiers.shift,
+            i.modifiers.alt,
+            i.modifiers.command || i.modifiers.ctrl,
+        )
+    });
+    let step = if alt { 1.0 / 240.0 } else { step };
+    let new_len = if v.last_len > 0.0 {
+        v.last_len
+    } else {
+        step.max(0.0625)
+    };
     let edge_beats = 10.0 / beat_px;
     let notes = &mut p.tracks[ti].regions[ri].notes;
-    // Right-click deletes the note under the pointer.
-    let (secondary, hover, down_now) = ui.input(|i| {
+    let (secondary, secondary_down, hover, down_now) = ui.input(|i| {
         (
             i.pointer.button_pressed(egui::PointerButton::Secondary),
+            i.pointer.button_down(egui::PointerButton::Secondary),
             i.pointer.hover_pos(),
             i.pointer.primary_down(),
         )
     });
+    let tool = v.tool;
+    let mut zoom_by: Option<(f32, f32)> = None;
     if let Some(pt) = hover.filter(|pt| grid.contains(*pt) && resp.hovered()) {
         let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
         let over_note = note_edit::hit_note(notes, beat, pitch as u8, edge_beats);
-        if over_note.is_some_and(|(_, on_edge)| on_edge) || matches!(v.drag, Drag::Resize { .. }) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        if secondary {
+        let on_edge = over_note.is_some_and(|(_, e)| e) && tool.moves_notes();
+        ui.ctx()
+            .set_cursor_icon(if on_edge || matches!(v.drag, Drag::Resize { .. }) {
+                egui::CursorIcon::ResizeHorizontal
+            } else {
+                tool.cursor()
+            });
+        if tool == Tool::Zoom {
+            if secondary {
+                zoom_by = Some((1.0 / 1.5, pt.x));
+            }
+        } else if secondary || (secondary_down && v.right_erase) {
+            // FL: right-click deletes, and keeps deleting while the button is held.
+            v.right_erase = true;
             if let Some((i, _)) = over_note {
                 notes.remove(i);
                 v.selected.clear();
@@ -934,23 +1149,44 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             }
         }
     }
-    if let Drag::Create { index } = v.drag {
-        if down_now {
-            if let (Some(n), Some(pt)) = (notes.get_mut(index), hover) {
-                let len = snap_to((beat_at(pt.x) - n.start) as f64, step as f64) as f32;
-                n.len = len.max(step.max(0.0625));
-            }
-        } else {
-            v.drag = Drag::None;
-            v.dirty = true;
-        }
+    if !secondary_down {
+        v.right_erase = false;
     }
-    if resp.drag_started() && !matches!(v.drag, Drag::Create { .. }) {
+    if resp.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin());
         if let Some(pt) = origin.or(resp.interact_pointer_pos()) {
             let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
-            match note_edit::hit_note(notes, beat, pitch as u8, edge_beats) {
-                Some((i, on_edge)) => {
+            let hit = note_edit::hit_note(notes, beat, pitch as u8, edge_beats);
+            v.drag = match (tool, hit) {
+                _ if marquee_key => {
+                    if !shift {
+                        v.selected.clear();
+                    }
+                    Drag::Marquee { from: pt }
+                }
+                (Tool::Delete, _) => Drag::Erase,
+                (Tool::Slice, _) => Drag::Slice { from: pt },
+                (Tool::Playback, _) => Drag::Play,
+                (Tool::Zoom | Tool::Mute, _) => Drag::None,
+                (Tool::Stretch, _) => {
+                    let sel: Vec<usize> = if v.selected.is_empty() {
+                        (0..notes.len()).collect()
+                    } else {
+                        v.selected.clone()
+                    };
+                    match note_edit::span(notes, &sel) {
+                        Some((a, b)) if b > a => Drag::Stretch {
+                            anchor_beat: beat,
+                            width: b - a,
+                            orig: sel
+                                .iter()
+                                .map(|&k| (k, notes[k].start, notes[k].len))
+                                .collect(),
+                        },
+                        _ => Drag::None,
+                    }
+                }
+                (_, Some((i, on_edge))) => {
                     audition(
                         &mut s.audition,
                         &mut v.held,
@@ -959,14 +1195,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                         track_u8,
                     );
                     v.release_at = None;
+                    // FL: the note touched last sets the length and velocity of new notes.
+                    v.last_len = notes[i].len;
+                    v.new_velocity = notes[i].vel;
                     if !v.selected.contains(&i) {
-                        if shift {
-                            v.selected.push(i);
-                        } else {
-                            v.selected = vec![i];
-                        }
+                        v.selected = vec![i];
                     }
-                    v.drag = if on_edge {
+                    if shift && !on_edge {
+                        // FL: Shift-drag moves a copy and leaves the originals in place.
+                        let copies: Vec<Note> = v.selected.iter().map(|&k| notes[k]).collect();
+                        let first = notes.len();
+                        notes.extend(copies);
+                        v.selected = (first..notes.len()).collect();
+                        v.dirty = true;
+                    }
+                    if on_edge {
                         Drag::Resize {
                             anchor_beat: beat,
                             orig: v.selected.iter().map(|&k| (k, notes[k].len)).collect(),
@@ -981,19 +1224,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                                 .map(|&k| (k, notes[k].start, notes[k].pitch))
                                 .collect(),
                         }
-                    };
+                    }
                 }
-                None if v.tool == Tool::Pencil && beat >= 0.0 => {
+                (Tool::Draw | Tool::Paint, None) if beat >= 0.0 => {
                     let start = (beat / step).floor() * step;
                     notes.push(Note {
                         start,
-                        len: step.max(0.0625),
+                        len: new_len,
                         pitch: pitch as u8,
                         vel: v.new_velocity,
                     });
                     let index = notes.len() - 1;
                     v.selected = vec![index];
-                    v.drag = Drag::Create { index };
                     audition(
                         &mut s.audition,
                         &mut v.held,
@@ -1003,81 +1245,176 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     );
                     v.release_at = None;
                     v.dirty = true;
+                    if tool == Tool::Paint {
+                        Drag::Paint { last: start }
+                    } else {
+                        // FL: a new note follows the mouse until it is let go.
+                        Drag::Move {
+                            anchor_beat: beat,
+                            anchor_pitch: pitch,
+                            orig: vec![(index, start, pitch as u8)],
+                        }
+                    }
                 }
-                None => {
+                (_, None) => {
                     if !shift {
                         v.selected.clear();
                     }
-                    v.drag = Drag::Marquee { from: pt };
+                    Drag::Marquee { from: pt }
                 }
-            }
+            };
         }
     }
     if resp.dragged() {
         if let Some(pt) = resp.interact_pointer_pos() {
             let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
-            match &v.drag {
+            match &mut v.drag {
                 Drag::Move {
                     anchor_beat,
                     anchor_pitch,
                     orig,
                 } => {
-                    let delta = snap_to((beat - anchor_beat) as f64, step as f64) as f32;
-                    let dp = pitch - anchor_pitch;
-                    for &(i, start, pc) in orig {
-                        notes[i].start = (start + delta).max(0.0);
-                        notes[i].pitch = (pc as i32 + dp).clamp(0, 127) as u8;
+                    let delta = snap_to((beat - *anchor_beat) as f64, step as f64) as f32;
+                    let dp = pitch - *anchor_pitch;
+                    for &(i, start, pc) in orig.iter() {
+                        if let Some(n) = notes.get_mut(i) {
+                            n.start = (start + delta).max(0.0);
+                            n.pitch = (pc as i32 + dp).clamp(0, 127) as u8;
+                        }
                     }
+                    let first = orig.first().map(|o| o.2 as i32).unwrap_or(0);
+                    let now_pitch = (first + dp).clamp(0, 127) as u8;
+                    audition(
+                        &mut s.audition,
+                        &mut v.held,
+                        Some(now_pitch),
+                        v.new_velocity,
+                        track_u8,
+                    );
                 }
                 Drag::Resize { anchor_beat, orig } => {
-                    let delta = snap_to((beat - anchor_beat) as f64, step as f64) as f32;
-                    for &(i, len) in orig {
-                        notes[i].len = (len + delta).max(0.0625);
+                    let delta = snap_to((beat - *anchor_beat) as f64, step as f64) as f32;
+                    for &(i, len) in orig.iter() {
+                        if let Some(n) = notes.get_mut(i) {
+                            n.len = (len + delta).max(1.0 / 64.0);
+                            v.last_len = n.len;
+                        }
                     }
                 }
                 Drag::Marquee { from } => {
                     let (b0, p0) = (beat_at(from.x), pitch_at(from.y));
                     v.selected = note_edit::marquee(notes, b0, beat, p0 as u8, pitch as u8);
                 }
-                Drag::Create { index } => {
-                    if let Some(n) = notes.get_mut(*index) {
-                        n.len = (snap_to((beat - n.start) as f64, step as f64) as f32)
-                            .max(step.max(0.0625));
+                Drag::Paint { last } => {
+                    let cell = (beat / new_len).floor() * new_len;
+                    let pitch = pitch as u8;
+                    let taken = notes.iter().any(|n| {
+                        n.pitch == pitch
+                            && n.start < cell + new_len - 1e-4
+                            && n.start + n.len > cell + 1e-4
+                    });
+                    if beat >= 0.0 && (cell - *last).abs() > 1e-4 && !taken {
+                        notes.push(Note {
+                            start: cell,
+                            len: new_len,
+                            pitch,
+                            vel: v.new_velocity,
+                        });
+                        *last = cell;
+                        v.dirty = true;
+                        audition(
+                            &mut s.audition,
+                            &mut v.held,
+                            Some(pitch),
+                            v.new_velocity,
+                            track_u8,
+                        );
                     }
                 }
-                Drag::None => {}
-            }
-            if let Drag::Move {
-                orig, anchor_pitch, ..
-            } = &v.drag
-            {
-                let first = orig.first().map(|o| o.2 as i32).unwrap_or(0);
-                let now_pitch = (first + pitch - anchor_pitch).clamp(0, 127) as u8;
-                audition(&mut s.audition, &mut v.held, Some(now_pitch), 100, track_u8);
+                Drag::Erase => {
+                    if let Some((i, _)) = note_edit::hit_note(notes, beat, pitch as u8, 0.0) {
+                        notes.remove(i);
+                        v.selected.clear();
+                        v.dirty = true;
+                    }
+                }
+                Drag::Stretch {
+                    anchor_beat,
+                    width,
+                    orig,
+                } => {
+                    let delta = snap_to((beat - *anchor_beat) as f64, step as f64) as f32;
+                    note_edit::stretch(notes, orig, (*width + delta) / *width);
+                }
+                Drag::Play => {
+                    let at =
+                        note_edit::top_note_at(notes, beat).map(|i| (notes[i].pitch, notes[i].vel));
+                    audition(
+                        &mut s.audition,
+                        &mut v.held,
+                        at.map(|a| a.0),
+                        at.map_or(100, |a| a.1),
+                        track_u8,
+                    );
+                }
+                Drag::Slice { .. } | Drag::None => {}
             }
         }
     }
     if resp.drag_stopped() {
-        if matches!(
-            v.drag,
-            Drag::Move { .. } | Drag::Resize { .. } | Drag::Create { .. }
-        ) {
+        if let (Drag::Slice { from }, Some(pt)) = (&v.drag, resp.interact_pointer_pos()) {
+            let at = snap_to(beat_at(from.x) as f64, step as f64) as f32;
+            if note_edit::slice(notes, at, pitch_at(from.y) as u8, pitch_at(pt.y) as u8) > 0 {
+                v.selected.clear();
+            }
+        }
+        if !matches!(v.drag, Drag::Marquee { .. } | Drag::None) {
             v.dirty = true;
         }
         v.drag = Drag::None;
     }
     if resp.clicked() {
         if let Some(pt) = resp.interact_pointer_pos() {
-            match note_edit::hit_note(notes, beat_at(pt.x), pitch_at(pt.y) as u8, 0.0) {
-                Some((i, _)) if shift => {
+            let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
+            let hit = note_edit::hit_note(notes, beat, pitch as u8, 0.0);
+            match (tool, hit) {
+                (Tool::Zoom, _) => zoom_by = Some((1.5, pt.x)),
+                (Tool::Mute | Tool::Stretch, _) => {}
+                (Tool::Delete, Some((i, _))) => {
+                    notes.remove(i);
+                    v.selected.clear();
+                    v.dirty = true;
+                }
+                (Tool::Slice, _) => {
+                    let at = snap_to(beat as f64, step as f64) as f32;
+                    if note_edit::slice(notes, at, pitch as u8, pitch as u8) > 0 {
+                        v.selected.clear();
+                        v.dirty = true;
+                    }
+                }
+                (Tool::Playback, _) => {
+                    if let Some(i) = note_edit::top_note_at(notes, beat) {
+                        audition(
+                            &mut s.audition,
+                            &mut v.held,
+                            Some(notes[i].pitch),
+                            notes[i].vel,
+                            track_u8,
+                        );
+                        v.release_at = Some(now + 0.25);
+                    }
+                }
+                (_, Some((i, _))) if shift || marquee_key => {
                     if let Some(k) = v.selected.iter().position(|x| *x == i) {
                         v.selected.remove(k);
                     } else {
                         v.selected.push(i);
                     }
                 }
-                Some((i, _)) => {
+                (_, Some((i, _))) => {
                     v.selected = vec![i];
+                    v.last_len = notes[i].len;
+                    v.new_velocity = notes[i].vel;
                     audition(
                         &mut s.audition,
                         &mut v.held,
@@ -1087,32 +1424,36 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     );
                     v.release_at = Some(now + 0.25);
                 }
-                // A click (press and release without dragging) on empty space creates a note.
-                None if !shift => {
-                    let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
-                    if beat >= 0.0 {
-                        let start = (beat / step).floor() * step;
-                        notes.push(Note {
-                            start,
-                            len: step.max(0.0625),
-                            pitch: pitch as u8,
-                            vel: v.new_velocity,
-                        });
-                        v.selected = vec![notes.len() - 1];
-                        audition(
-                            &mut s.audition,
-                            &mut v.held,
-                            Some(pitch as u8),
-                            v.new_velocity,
-                            track_u8,
-                        );
-                        v.release_at = Some(now + 0.25);
-                        v.dirty = true;
-                    }
+                // Draw and Paint: a click on empty space adds a note.
+                (Tool::Draw | Tool::Paint, None) if !shift && beat >= 0.0 => {
+                    let start = (beat / step).floor() * step;
+                    notes.push(Note {
+                        start,
+                        len: new_len,
+                        pitch: pitch as u8,
+                        vel: v.new_velocity,
+                    });
+                    v.selected = vec![notes.len() - 1];
+                    audition(
+                        &mut s.audition,
+                        &mut v.held,
+                        Some(pitch as u8),
+                        v.new_velocity,
+                        track_u8,
+                    );
+                    v.release_at = Some(now + 0.25);
+                    v.dirty = true;
                 }
-                None => {}
+                (Tool::Select, None) if !shift => v.selected.clear(),
+                _ => {}
             }
         }
+    }
+    if let Some((f, x)) = zoom_by {
+        // Zoom around the pointer, so the beat under it stays put.
+        let b = beat_at(x);
+        v.beat_px = (v.beat_px * f).clamp(12.0, 400.0);
+        v.scroll_x = (b * v.beat_px - (x - grid.left())).max(0.0);
     }
     // ---- Velocity lane (FL Studio style): drag a stem up or down to set that note's velocity.
     let vresp = ui.interact(vel_rect, id("vel_lane"), Sense::click_and_drag());
@@ -1174,11 +1515,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                 i.modifiers.shift,
             )
         });
-        if ui.input(|i| i.key_pressed(Key::P) && !i.modifiers.command) {
-            v.tool = Tool::Pencil;
-        }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            v.tool = Tool::Pointer;
+        // FL Studio tool keys (not while Musical Typing turns letters into notes).
+        if !s.typing.open {
+            let picked = ui.input(|i| {
+                if i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt {
+                    return None;
+                }
+                if i.key_pressed(Key::Escape) {
+                    return Some(Tool::Draw);
+                }
+                Tool::ALL
+                    .into_iter()
+                    .find(|t| t.enabled() && i.key_pressed(t.key()))
+            });
+            if let Some(t) = picked {
+                v.tool = t;
+            }
         }
         act.delete |= del;
         act.select_all |= all;

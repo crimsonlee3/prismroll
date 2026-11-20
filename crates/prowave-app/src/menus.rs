@@ -1123,8 +1123,9 @@ pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState)
         return;
     }
     for label in ["Show Library", "Show Inspector", "Show Mixer"] {
-        // With Musical Typing open the letter keys are notes (Y, I and X included).
-        if s.typing.open {
+        // With Musical Typing open the letter keys are notes (Y, I and X included); over the
+        // Piano Roll they pick FL Studio's tools (Y Playback, X Stretch).
+        if s.typing.open || s.piano_focus {
             break;
         }
         if let Some(k) = shortcut(label) {
