@@ -220,6 +220,9 @@ pub struct TracksView {
     /// A drag of selected regions in progress: each one's (track, region, start in beats) when it
     /// began, so they all move by the same distance.
     group_drag: Vec<(usize, usize, f64)>,
+    /// Studio One's Smart Tool: a drag on a region edge trims it. (region, start bar, end bar,
+    /// true = the start edge is held).
+    trim_drag: Option<(usize, usize, f32, f32, bool)>,
     cycle_anchor: Option<f64>,
     /// A swipe on a take row in progress: the comp as it was and where the swipe began.
     swipe: Option<(Vec<crate::model::CompSegment>, f32)>,
@@ -414,6 +417,7 @@ impl Default for TracksView {
             track_extra: Vec::new(),
             grab_beats: 0.0,
             group_drag: Vec::new(),
+            trim_drag: None,
             cycle_anchor: None,
             swipe: None,
             normalize_jobs: Vec::new(),
@@ -3417,6 +3421,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 continue;
             }
             let resp = ui.interact(rr, id(("region", ti, ri)), Sense::click_and_drag());
+            // Smart Tool: the pointer shows what a drag here would do.
+            if resp.hovered() {
+                if let Some(pt) = resp.hover_pos() {
+                    let audio = p.tracks[ti].kind == TrackKind::Audio;
+                    let icon = match smart_zone(rr, pt, audio) {
+                        SmartZone::TrimStart | SmartZone::TrimEnd => egui::CursorIcon::ResizeHorizontal,
+                        SmartZone::FadeIn | SmartZone::FadeOut => egui::CursorIcon::PointingHand,
+                        SmartZone::Move => egui::CursorIcon::Grab,
+                    };
+                    ui.ctx().set_cursor_icon(icon);
+                }
+            }
             // Shift or Command click adds to the selection (or takes the region out of it). A
             // plain click or drag on a region that is selected keeps the whole selection.
             if resp.clicked() && ui.input(|i| i.modifiers.shift || i.modifiers.command) {
@@ -3515,6 +3531,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     if let Some(pt) = resp.interact_pointer_pos() {
                         v.grab_beats = beat_of(pt.x) - start_beat;
                     }
+                    // Smart Tool: an edge trims the region instead of moving it.
+                    v.trim_drag = resp.interact_pointer_pos().and_then(|pt| {
+                        let reg = p.tracks.get(ti)?.regions.get(ri)?;
+                        let audio = p.tracks[ti].kind == TrackKind::Audio;
+                        match smart_zone(rr, pt, audio) {
+                            SmartZone::TrimStart => {
+                                Some((ti, ri, reg.start_bar, reg.start_bar + reg.len_bars, true))
+                            }
+                            SmartZone::TrimEnd => {
+                                Some((ti, ri, reg.start_bar, reg.start_bar + reg.len_bars, false))
+                            }
+                            _ => None,
+                        }
+                    });
                     // Every selected region moves with the one being dragged: each remembers
                     // where it started.
                     let mut group: Vec<(usize, usize, f64)> = v
@@ -3531,6 +3561,26 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     v.group_drag = group;
                 }
                 if resp.dragged() {
+                    if let Some((tt, tr, start0, end0, at_start)) = v.trim_drag {
+                        if (tt, tr) == (ti, ri) {
+                            if let Some(pt) = resp.interact_pointer_pos() {
+                                let bar = p.beats_to_bar(snap_pos(beat_of(pt.x).max(0.0))) as f32;
+                                let min = p.beats_to_bar(step) as f32;
+                                let (start, end) = if at_start {
+                                    let s = bar.min(end0 - min).max(0.0);
+                                    (s, end0)
+                                } else {
+                                    (start0, bar.max(start0 + min))
+                                };
+                                if let Some(reg) = p.tracks[ti].regions.get_mut(ri) {
+                                    reg.start_bar = start + 1.0;
+                                    reg.len_bars = (end - start).max(min);
+                                }
+                            }
+                            moved = true;
+                            continue;
+                        }
+                    }
                     if let Some(pt) = resp.interact_pointer_pos() {
                         let nb = snap_pos((beat_of(pt.x) - v.grab_beats).max(0.0));
                         let grabbed = v
@@ -3555,6 +3605,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     }
                 }
                 if resp.drag_stopped() {
+                    v.trim_drag = None;
                     v.group_drag.clear();
                     moved = true;
                     // Dropped on another audio region: X-Fade crossfades them, the other
