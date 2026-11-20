@@ -59,8 +59,12 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   Code: `MidiEvent` + `Processor::process_events` (plugin-host), sandbox shared-memory events,
   `MusicDeviceMIDIEvent` (au.rs), `BlockInstrument` + `SfPlayer::hosted` (engine),
   `Track::plugin_instrument`, `engine_sync.rs`, `mixer.rs::instrument_slot`.
-- 🔵 Craft Anything 0.6.1: app `.dmg` + CLI zip are in `~/Downloads`; install + connect its MCP server
-  (`craft-anything-cli mcp`) still to do.
+- 🟡 **Craft Anything 0.6.1 installed** in `/Applications/Craft Anything.app` (first-run setup done:
+  Advanced mode, builder = Codex (detected), purpose "make things work together", Clean room mode).
+  Its CLI is inside the app: `/Applications/Craft Anything.app/Contents/MacOS/craft-anything-cli`
+  (`commands`, `mcp`, `rebuild`, `setup`). **To give an agent its tools**, add it as a local MCP server
+  in that agent's app: command = the CLI path above, args = `["mcp"]` (Claude desktop: Settings →
+  Developer → Edit Config → `mcpServers`). Not connected to Claude yet (Traven's step).
 
 ## Next (Traven's order, 2026-11-20)
 1. 🔵 **Piano roll from ML Studio / FL Studio** — stage 1 done (tools). Stage 2: FL editing tools
@@ -69,7 +73,7 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
    translations for the FL Tools texts.
 2. 🔴 **Menus to 100%** — `cargo xtask status`: 104 of 181 menu entries work; the list of dead ones is
    ROADMAP.md §3b "Controls that do nothing yet".
-3. 🔵 **Install Craft Anything** on the Mac and connect its MCP server.
+3. 🟡 **Craft Anything** installed; connect its MCP server (Traven, in the Claude desktop app).
 4. 🔴 **VST3 and CLAP instruments** — `vst3.rs` / `clap.rs` `process` ignore `_events`; add VST3
    IEventList (NoteOn/NoteOff) and CLAP input events (CLAP_EVENT_NOTE_ON/OFF, MIDI), detect
    instruments in the scans (VST3 subcategory "Instrument", CLAP feature "instrument"), handle zero
@@ -90,6 +94,7 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   `chmod +x` on disk, not only in the index.
 
 ## Log
+- 2026-11-20 Claude: Craft Anything installed in /Applications and set up; build 3 installed (build 2 deleted).
 - 2026-11-20 Claude: build 3 (FL Tools), Craft Anything downloaded, this handoff created.
 - 2026-11-20 Claude: build 2 (AU instruments) confirmed by Traven.
 - 2026-11-20 Claude: base switched from ML Studio to Pro Wave (Traven).
