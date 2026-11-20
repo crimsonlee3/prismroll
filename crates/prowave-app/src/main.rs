@@ -93,7 +93,7 @@ mod window_chrome;
 
 use model::Project;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bottom {
     Mixer,
     PianoRoll,

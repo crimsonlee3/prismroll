@@ -529,6 +529,11 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Minimize" | "Zoom" | "Bring All to Front" => true,
         // View > Show Markers: the marker lane of the Tracks area.
         "Show Markers" => true,
+        // View > Show Step Sequencer / Window > Step Sequencer: the track must hold regions.
+        "Show Step Sequencer" | "Step Sequencer" => p
+            .tracks
+            .get(p.selected_track)
+            .is_some_and(|t| t.kind.has_regions() && t.kind != crate::model::TrackKind::Audio),
         // Opens the Space Designer on the selected track (adding one when it has none). The
         // mastering presets go on the Stereo Out strip (the master bus).
         "Show" => p
@@ -874,6 +879,27 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             let at = p.position_beats - 1e-6;
             if let Some(b) = region_starts(p).into_iter().rev().find(|b| *b < at) {
                 p.position_beats = b;
+            }
+        }
+        // The Step Sequencer needs a Pattern region to show; make one when the track has none,
+        // then open it in the bottom panel (the editor switches to the grid for these regions).
+        "Show Step Sequencer" | "Step Sequencer" => {
+            let t = p.selected_track;
+            let existing = p
+                .tracks
+                .get(t)
+                .and_then(|track| track.regions.iter().position(|r| r.generated.is_some()));
+            let after_last = p.tracks.get(t).map_or(1.0, |track| {
+                track
+                    .regions
+                    .iter()
+                    .map(|r| r.start_bar + r.len_bars)
+                    .fold(1.0, f32::max)
+            });
+            let index = existing.or_else(|| p.add_generated_region(t, false, after_last));
+            if let Some(index) = index {
+                s.tracks.selected = Some((t, index));
+                s.bottom = Bottom::PianoRoll;
             }
         }
         "Minimize" => s.window_cmd = Some(WindowCmd::Minimize),
@@ -1386,6 +1412,24 @@ mod tests {
         for label in ["Export", "Stem Splitter…"] {
             assert!(!enabled(label, &p, &s), "{label}");
         }
+    }
+
+    /// The pattern engine (pattern.rs, step_editor.rs) is ~2,800 lines that nothing could reach:
+    /// no code anywhere made a Pattern region, so the step editor never opened.
+    #[test]
+    fn show_step_sequencer_makes_a_pattern_region_and_selects_it() {
+        let (mut p, mut s) = (Project::demo(), crate::UiState::new());
+        let before = p.tracks[0].regions.len();
+        assert!(enabled("Show Step Sequencer", &p, &s), "an instrument track");
+        apply("Show Step Sequencer", &mut p, &mut s);
+        assert_eq!(p.tracks[0].regions.len(), before + 1);
+        let (t, r) = s.tracks.selected.expect("the new region is selected");
+        assert_eq!((t, r), (0, before));
+        assert!(p.tracks[0].regions[r].generated.is_some(), "a Pattern region");
+        assert_eq!(s.bottom, Bottom::PianoRoll, "the editor is opened");
+        // Asking again opens the region that is there instead of piling up new ones.
+        apply("Show Step Sequencer", &mut p, &mut s);
+        assert_eq!(p.tracks[0].regions.len(), before + 1);
     }
 
     #[test]
