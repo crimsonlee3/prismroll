@@ -50,6 +50,14 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Menus 122 of 180 (68%)** — DeepSeek, 2026-11-20. The counter itself was wrong: `xtask status`
+  scanned only `menus.rs` + `file_commands.rs`, so the fourteen **Project Settings** entries (which
+  `SettingsTab::from_menu` has handled all along, in `project_settings.rs`) were counted dead.
+  The counter now counts *every* module with a `fn from_menu`. Then four genuinely dead entries:
+  File > **Close** was a stray duplicate next to "Close Project" (removed), and
+  Window > **Minimize / Zoom / Bring All to Front** (via `ui.window_cmd` → viewport commands) and
+  View > **Show Markers** now work. CI green on both jobs. Remaining dead list by menu is in
+  `ROADMAP.md` §3b; the biggest clusters are View (20) and File (24).
 - 🟡 **Build 6 installed** in `~/Downloads/Pro Wave.app` (0.3.0, binary built 14:56; CI run 06:53 UTC
   passed — but that workflow only *builds*, see LESSONS). Build 3's app, the duplicate `Pro Wave 2.app`
   and every ML Studio `OurDAW-*` zip were deleted (2026-11-20).
@@ -140,8 +148,10 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
    (paint, slice, mute, stamp chords, ghost notes), per-note pan / release / fine pitch / colour
    (extend `model::Note` + `NoteDoc`; ~59 struct literals use `Note { … }`), knob-style dialogs,
    translations for the FL Tools texts.
-2. 🔴 **Menus to 100%** — `cargo xtask status`: 104 of 181 menu entries work; the list of dead ones is
-   ROADMAP.md §3b "Controls that do nothing yet".
+2. 🔵 **Menus to 100%** — `cargo xtask status`: **122 of 180** work (68%). Cheap remaining wins:
+   Help > About Pro Wave, Navigate > Go to Position…, View > Show Track Header / Show Colors /
+   Show Grid / Show Ruler, File > Save as Template…. The heavy ones need new data or windows
+   (Score Editor, Step Sequencer, Smart Tempo, Movie, Alternatives). Dead list: ROADMAP.md §3b.
 3. 🟢 **Craft Anything** installed and connected to Claude.
 4. 🔴 **VST3 and CLAP instruments** — `vst3.rs` / `clap.rs` `process` ignore `_events`; add VST3
    IEventList (NoteOn/NoteOff) and CLAP input events (CLAP_EVENT_NOTE_ON/OFF, MIDI), detect
@@ -156,6 +166,9 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
    interface styles (Logic / Studio One / FL / Pro Tools / custom), performance on all M1 cores.
 
 ## Lessons
+- **`cargo xtask status` undercounted by 14.** Menu dispatch lives in more than `menus.rs` and
+  `file_commands.rs` (`SettingsTab::from_menu` is in `project_settings.rs`); a label is "working"
+  only if some module maps it. Before believing a coverage number, check what the counter scans.
 - **A green CI run on `pro-wave` proves compilation only.** The only workflow that triggers there
   (`our-daw-prowave-mac.yml`) runs `cargo build --release -p prowave-app`; the workflow that runs
   tests (`ci.yml`, `cargo xtask check`) triggers on **pull requests and `main`** only. Never report
@@ -178,6 +191,9 @@ look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; L
   `chmod +x` on disk, not only in the index.
 
 ## Log
+- 2026-11-20 DeepSeek: `xtask status` fixed (counts every `fn from_menu` module → 104 became 118);
+  menus batch 1: removed duplicate File > Close, wired Window > Minimize/Zoom/Bring All to Front and
+  View > Show Markers → **122 of 180**; CI test job added and green (622 app tests really do pass).
 - 2026-11-20 DeepSeek: `song.rs` compiled and fixed (region link `+0x20/4`, u16 track, truncated-root
 error); real-fixture test on `F4b_midinotes.logicx` (17 tests, fmt + clippy clean); build 6 installed;
 ML Studio `OurDAW-*` zips + duplicate/old Pro Wave app deleted; Rust 1.100 + USTC mirror set up locally;
