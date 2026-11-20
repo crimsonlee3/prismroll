@@ -19,6 +19,7 @@ mod engine_sync;
 mod event_list;
 mod file_browser;
 mod file_commands;
+mod fl_tools_ui;
 mod flex_edit;
 mod fx_ui;
 mod garageband;

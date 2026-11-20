@@ -3436,6 +3436,7 @@ dependencies = [
  "muda",
  "prowave-engine",
  "prowave-exs",
+ "prowave-fl-tools",
  "prowave-garageband-import",
  "prowave-ladspa",
  "prowave-plugin-host",
@@ -3486,6 +3487,10 @@ version = "0.1.0"
 dependencies = [
  "tempfile",
 ]
+
+[[package]]
+name = "prowave-fl-tools"
+version = "0.1.0"
 
 [[package]]
 name = "prowave-garageband-import"

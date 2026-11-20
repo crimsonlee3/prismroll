@@ -103,6 +103,8 @@ enum Drag {
 }
 
 pub struct PianoView {
+    /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
+    pub fl: crate::fl_tools_ui::FlTools,
     tool: Tool,
     /// Pitch currently sounding because of the mouse (key press or note edit).
     held: Option<u8>,
@@ -151,6 +153,7 @@ impl Default for PianoView {
             drag: Drag::None,
             centered_for: None,
             dirty: false,
+            fl: Default::default(),
         }
     }
 }
@@ -310,6 +313,9 @@ struct Actions {
     can_undo: bool,
     can_redo: bool,
     undo: Option<crate::undo::UndoCmd>,
+    /// Our DAW: an FL tool's window to open, or a one-click FL edit to run.
+    fl_open: Option<crate::fl_tools_ui::Tool>,
+    fl_quick: Option<crate::fl_tools_ui::Quick>,
 }
 
 fn toolbar(
@@ -397,6 +403,27 @@ fn toolbar(
             }
         }
         todo_item(ui, tr("Note Repeat…"));
+    });
+    // Our DAW: FL Studio's piano roll tools.
+    let (fl_menu, w) = menu_title(ui, &g, x, cy, "FL Tools", uid("FL Tools"));
+    x += w + 2.0;
+    egui::Popup::menu(&fl_menu).show(|ui| {
+        ui.set_min_width(200.0);
+        for tool in crate::fl_tools_ui::Tool::ALL {
+            if ui.button(tool.name()).clicked() {
+                act.fl_open = Some(tool);
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Glue").clicked() {
+            act.fl_quick = Some(crate::fl_tools_ui::Quick::Glue);
+            ui.close();
+        }
+        if ui.button("Chop from Start").clicked() {
+            act.fl_quick = Some(crate::fl_tools_ui::Quick::ChopFromStart);
+            ui.close();
+        }
     });
     let (view, w) = menu_title(ui, &g, x, cy, tr("View"), uid("View"));
     x += w + 14.0;
@@ -585,6 +612,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         quantize: false,
         scale: false,
         transform: None,
+        fl_open: None,
+        fl_quick: None,
         can_undo: s.can_undo,
         can_redo: s.can_redo,
         undo: None,
@@ -1416,6 +1445,19 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         hint_font,
         Color32::from_gray(0x88),
     );
+
+    // ---- Our DAW: FL Tools (window preview, one-click edits)
+    if let Some(tool) = act.fl_open {
+        v.fl.open(tool, notes, &v.selected);
+    }
+    if let Some(q) = act.fl_quick {
+        if v.fl.quick(q, notes, &mut v.selected) {
+            v.dirty = true;
+        }
+    }
+    if v.fl.is_open() && v.fl.window(ui.ctx(), notes, &mut v.selected, len_beats) {
+        v.dirty = true;
+    }
 
     // ---- Apply toolbar/inspector actions
     let targets: Vec<usize> = if v.selected.is_empty() {

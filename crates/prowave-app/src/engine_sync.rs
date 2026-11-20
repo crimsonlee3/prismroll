@@ -811,7 +811,8 @@ impl EngineSync {
             if let Some(plugin) = t.plugin_instrument.filter(|_| !external) {
                 let want = (plugin, crate::hosted_plugins::revision());
                 if self.plugin_instruments[i] != Some(want) {
-                    let player = crate::hosted_plugins::instrument(plugin, sample_rate).map(Box::new);
+                    let player =
+                        crate::hosted_plugins::instrument(plugin, sample_rate).map(Box::new);
                     if !self.send(Command::SetTrackSoundFont {
                         track: i as u16,
                         player,

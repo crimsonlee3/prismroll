@@ -281,7 +281,10 @@ impl prowave_engine::BlockInstrument for HostedInstrument {
     fn process(&mut self, events: &[(u32, [u8; 3])], out_l: &mut [f32], out_r: &mut [f32]) {
         self.events.clear();
         for (frame, data) in events.iter().take(host::MAX_EVENTS) {
-            self.events.push(host::MidiEvent { frame: *frame, data: *data });
+            self.events.push(host::MidiEvent {
+                frame: *frame,
+                data: *data,
+            });
         }
         out_l.fill(0.0);
         out_r.fill(0.0);
@@ -507,7 +510,11 @@ fn plugin_line(info: &PluginInfo) -> String {
         field(&info.id),
         field(&info.name),
         field(&info.vendor),
-        if info.instrument { "instrument" } else { "effect" }
+        if info.instrument {
+            "instrument"
+        } else {
+            "effect"
+        }
     )
 }
 

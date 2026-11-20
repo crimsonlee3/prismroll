@@ -1,0 +1,8 @@
+[package]
+name = "prowave-fl-tools"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "FL Studio-style piano roll tools (from Lemon Studio / ML Studio) for Pro Wave"
+
+[dependencies]

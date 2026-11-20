@@ -19,6 +19,7 @@ x11 = ["eframe/x11", "winit/x11"]
 accessibility = ["eframe/accesskit"]
 
 [dependencies]
+prowave-fl-tools = { path = "../prowave-fl-tools" }
 assert_no_alloc = "1.1.2"
 # The defaults are listed one by one so that `x11` can stay optional: an eframe default build
 # always pulls winit's X11 backend.

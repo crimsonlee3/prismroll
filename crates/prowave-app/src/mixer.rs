@@ -1248,7 +1248,17 @@ pub fn channel_strip(
             (Some(TrackKind::Instrument), _) => {
                 if let StripKey::Track(i) = key {
                     let slot_id = id(ns, (key, "instrument"));
-                    instrument_slot(ui, g, input_r, p, &mut v.instrument_search, i, slot_id, plug, plug_text);
+                    instrument_slot(
+                        ui,
+                        g,
+                        input_r,
+                        p,
+                        &mut v.instrument_search,
+                        i,
+                        slot_id,
+                        plug,
+                        plug_text,
+                    );
                 }
             }
             (Some(TrackKind::Drummer), Some(inst)) => slot(g, input_r, inst, plug, plug_text),
@@ -1765,33 +1775,40 @@ fn instrument_slot(
         if found.is_empty() {
             ui.label(tr("No instrument plug-ins found"));
         }
-        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-            if query.is_empty() {
-                // By maker, like Logic's Instrument slot menu.
-                let mut vendors: Vec<String> = found.iter().map(|f| f.vendor.clone()).collect();
-                vendors.dedup();
-                for vendor in vendors {
-                    let shown = if vendor.is_empty() { tr("Other").to_string() } else { vendor.clone() };
-                    ui.menu_button(shown, |ui| {
-                        for info in found.iter().filter(|f| f.vendor == vendor) {
-                            let text = format!("{} ({})", info.name, info.format.name());
-                            if ui.button(text).clicked() {
-                                picked = Some(Some(info.clone()));
-                                ui.close();
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                if query.is_empty() {
+                    // By maker, like Logic's Instrument slot menu.
+                    let mut vendors: Vec<String> = found.iter().map(|f| f.vendor.clone()).collect();
+                    vendors.dedup();
+                    for vendor in vendors {
+                        let shown = if vendor.is_empty() {
+                            tr("Other").to_string()
+                        } else {
+                            vendor.clone()
+                        };
+                        ui.menu_button(shown, |ui| {
+                            for info in found.iter().filter(|f| f.vendor == vendor) {
+                                let text = format!("{} ({})", info.name, info.format.name());
+                                if ui.button(text).clicked() {
+                                    picked = Some(Some(info.clone()));
+                                    ui.close();
+                                }
                             }
+                        });
+                    }
+                } else {
+                    for info in &found {
+                        let text =
+                            format!("{} — {} ({})", info.name, info.vendor, info.format.name());
+                        if ui.button(text).clicked() {
+                            picked = Some(Some(info.clone()));
+                            ui.close();
                         }
-                    });
-                }
-            } else {
-                for info in &found {
-                    let text = format!("{} — {} ({})", info.name, info.vendor, info.format.name());
-                    if ui.button(text).clicked() {
-                        picked = Some(Some(info.clone()));
-                        ui.close();
                     }
                 }
-            }
-        });
+            });
     });
     if show_window {
         if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
