@@ -3400,6 +3400,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         }
     };
     let mut moved = false;
+    // A TrueMIDI part dragged out of the piano roll's dock and let go here becomes a track.
+    if ui.input(|i| i.pointer.any_released()) {
+        if let Some(pt) = ui.ctx().pointer_interact_pos() {
+            if lanes.contains(pt) {
+                if let Some(path) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
+                    match crate::midi_file::import_path(p, std::path::Path::new(path.as_str())) {
+                        Ok(n) => {
+                            s.status = Some(format!("TrueMIDI: added {n} to the project"));
+                        }
+                        Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+                    }
+                    moved = true;
+                }
+            }
+        }
+    }
     for (ti, &(top, row_h)) in rows.iter().enumerate() {
         if row_h <= 0.0 {
             continue;

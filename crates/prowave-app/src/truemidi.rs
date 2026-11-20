@@ -118,6 +118,27 @@ pub fn progress(job: &str) -> Result<Progress, Error> {
     parse_progress(&answer)
 }
 
+/// A job this client started and is watching.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tracking {
+    pub id: String,
+    pub input: std::path::PathBuf,
+    pub progress: Option<Progress>,
+    /// When `/jobs/{id}` was last asked, so the dock polls a few times a second.
+    pub checked: f64,
+}
+
+/// Submits `input` and returns the job to watch.
+pub fn start(input: &Path, options: Options, now: f64) -> Result<Tracking, Error> {
+    let id = submit(input, options)?;
+    Ok(Tracking {
+        id,
+        input: input.to_path_buf(),
+        progress: None,
+        checked: now,
+    })
+}
+
 /// What to ask the engine for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {

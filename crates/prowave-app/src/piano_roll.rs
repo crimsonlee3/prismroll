@@ -386,6 +386,8 @@ pub struct PianoView {
     pub show_truemidi: bool,
     /// What the TrueMIDI engine last said about itself (None: not running).
     pub truemidi_health: Option<crate::truemidi::Health>,
+    /// The transcription job the dock is watching, if any.
+    pub truemidi_job: Option<crate::truemidi::Tracking>,
     /// When that was asked, so the dock polls a few times a second at most.
     pub truemidi_checked: Option<f64>,
     /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
@@ -430,6 +432,7 @@ impl Default for PianoView {
             show_events: true,
             show_truemidi: false,
             truemidi_health: None,
+            truemidi_job: None,
             truemidi_checked: None,
             tool: Tool::Draw,
             last_len: 0.0,
@@ -960,7 +963,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
 
     if s.piano.show_truemidi {
-        // Poll the engine at most every few seconds: it answers instantly when it is running.
         let now = ui.input(|i| i.time);
         if s.piano.truemidi_checked.is_none_or(|t| now - t > 3.0) {
             s.piano.truemidi_checked = Some(now);
@@ -974,8 +976,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             dock.y_range(),
             Stroke::new(1.0, Color32::from_gray(0x14)),
         );
+        let mut y = dock.top() + 12.0;
         ui.painter().text(
-            pos2(dock.left() + 12.0, dock.top() + 16.0),
+            pos2(dock.left() + 12.0, y),
             Align2::LEFT_TOP,
             "TrueMIDI",
             FontId::proportional(15.0),
@@ -1002,21 +1005,188 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             ),
         };
         ui.painter()
-            .circle_filled(pos2(dock.left() + 96.0, dock.top() + 22.0), 4.0, dot);
+            .circle_filled(pos2(dock.left() + 96.0, y + 6.0), 4.0, dot);
         ui.painter().text(
-            pos2(dock.left() + 106.0, dock.top() + 16.0),
+            pos2(dock.left() + 106.0, y),
             Align2::LEFT_TOP,
             line,
             FontId::proportional(11.0),
             TEXT_DIM,
         );
-        ui.painter().text(
-            pos2(dock.left() + 12.0, dock.top() + 48.0),
-            Align2::LEFT_TOP,
-            "Drop audio, or Record from an input.\nTranscription comes next.",
-            FontId::proportional(11.5),
-            TEXT_DIM,
+        y += 30.0;
+
+        // Choose a file, or drop one on the dock.
+        let ready = s.piano.truemidi_health.is_some();
+        let btn = Rect::from_min_size(pos2(dock.left() + 12.0, y), vec2(dock.width() - 24.0, 24.0));
+        let resp = ui.interact(btn, egui::Id::unique("truemidi_choose"), Sense::click());
+        ui.painter().rect_filled(
+            btn,
+            4.0,
+            if ready {
+                Color32::from_gray(0x33)
+            } else {
+                Color32::from_gray(0x2a)
+            },
         );
+        ui.painter().text(
+            btn.center(),
+            Align2::CENTER_CENTER,
+            "Choose audio…  (or drop it here)",
+            FontId::proportional(11.5),
+            if ready {
+                Color32::from_gray(0xe8)
+            } else {
+                TEXT_DIM
+            },
+        );
+        let mut start_from: Option<std::path::PathBuf> = None;
+        if resp.clicked() && ready {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(
+                    "Audio",
+                    &["wav", "aif", "aiff", "mp3", "flac", "m4a", "caf"],
+                )
+                .pick_file()
+            {
+                start_from = Some(path);
+            }
+        }
+        // A file dropped anywhere over the dock starts a job.
+        let hovered = ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|pt| dock.contains(pt));
+        let dropped = ui.ctx().input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect::<Vec<_>>()
+        });
+        if hovered {
+            if let Some(path) = dropped.into_iter().next() {
+                start_from = Some(path);
+            }
+        }
+        if let Some(path) = start_from {
+            let options = crate::truemidi::Options {
+                bpm_hint: Some(f64::from(p.tempo)),
+                ..crate::truemidi::Options::default()
+            };
+            match crate::truemidi::start(&path, options, now) {
+                Ok(tracking) => {
+                    s.piano.truemidi_job = Some(tracking);
+                    s.status = Some(tr("TrueMIDI: transcribing…").into());
+                }
+                Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+            }
+        }
+        y += 32.0;
+
+        // The job, if there is one.
+        if let Some(job) = &mut s.piano.truemidi_job {
+            if now - job.checked > 0.5 {
+                job.checked = now;
+                if let Ok(progress) = crate::truemidi::progress(&job.id) {
+                    job.progress = Some(progress);
+                }
+            }
+            let text = match &job.progress {
+                None | Some(crate::truemidi::Progress::Queued) => "queued".to_string(),
+                Some(crate::truemidi::Progress::Running { fraction, message }) => {
+                    format!("{message} · {:.0}%", fraction * 100.0)
+                }
+                Some(crate::truemidi::Progress::Done(r)) => {
+                    format!("done · {} BPM · {}", r.bpm, r.key)
+                }
+                Some(crate::truemidi::Progress::Failed(e)) => format!("failed · {e}"),
+            };
+            ui.painter().text(
+                pos2(dock.left() + 12.0, y),
+                Align2::LEFT_TOP,
+                text,
+                FontId::proportional(11.0),
+                TEXT_DIM,
+            );
+            y += 18.0;
+        }
+
+        // Parts: click Open to add one to the project.
+        let parts: Vec<crate::truemidi::Part> = s
+            .piano
+            .truemidi_job
+            .as_ref()
+            .and_then(|j| match &j.progress {
+                Some(crate::truemidi::Progress::Done(r)) => Some(r.parts.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        for (i, part) in parts.iter().enumerate() {
+            let row =
+                Rect::from_min_size(pos2(dock.left() + 8.0, y), vec2(dock.width() - 16.0, 30.0));
+            let open =
+                Rect::from_min_size(pos2(row.right() - 52.0, row.top() + 4.0), vec2(48.0, 22.0));
+            // Dragging the row (anywhere but the Open button) carries the MIDI file to a track.
+            let drag_r = Rect::from_min_max(row.min, pos2(open.left() - 4.0, row.bottom()));
+            let drag = ui.interact(
+                drag_r,
+                egui::Id::unique(("truemidi_drag", i)),
+                Sense::drag(),
+            );
+            if drag.drag_started() {
+                egui::DragAndDrop::set_payload(ui.ctx(), part.midi.clone());
+            }
+            if drag.dragged() {
+                if let Some(pt) = ui.ctx().pointer_interact_pos() {
+                    ui.painter().text(
+                        pt + vec2(12.0, -8.0),
+                        Align2::LEFT_TOP,
+                        &part.name,
+                        FontId::proportional(12.0),
+                        MINT,
+                    );
+                }
+            }
+            ui.painter().rect_filled(row, 3.0, Color32::from_gray(0x2c));
+            ui.painter().text(
+                pos2(row.left() + 6.0, row.top() + 3.0),
+                Align2::LEFT_TOP,
+                &part.name,
+                FontId::proportional(11.5),
+                Color32::from_gray(0xe8),
+            );
+            let detail = match part.range {
+                Some((lo, hi)) => format!("{} notes · {lo}–{hi}", part.notes),
+                None => format!("{} notes", part.notes),
+            };
+            ui.painter().text(
+                pos2(row.left() + 6.0, row.top() + 15.0),
+                Align2::LEFT_TOP,
+                detail,
+                FontId::proportional(10.0),
+                TEXT_DIM,
+            );
+            let resp = ui.interact(open, egui::Id::unique(("truemidi_part", i)), Sense::click());
+            ui.painter()
+                .rect_filled(open, 3.0, Color32::from_gray(0x3d));
+            ui.painter().text(
+                open.center(),
+                Align2::CENTER_CENTER,
+                "Open",
+                FontId::proportional(10.5),
+                Color32::from_gray(0xe8),
+            );
+            if resp.clicked() {
+                match crate::midi_file::import_path(p, std::path::Path::new(&part.midi)) {
+                    Ok(n) => {
+                        s.status = Some(
+                            trf("TrueMIDI: added {} to the project", &[&format!("{n}")]).into(),
+                        )
+                    }
+                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+                }
+            }
+            y += 34.0;
+        }
     }
 
     let Some((ti, ri)) = region else {
