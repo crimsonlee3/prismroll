@@ -36,6 +36,8 @@ const ROW_BLACK: Color32 = Color32::from_rgb(20, 20, 20);
 const NOTE_SEL: Color32 = Color32::from_rgb(0xe4, 0xff, 0xb0);
 /// Design v4's mint: the active panel buttons (and, later, the note colour).
 const MINT: Color32 = Color32::from_rgb(0x7e, 0xf0, 0xc0);
+/// Height of the overview strip above the ruler (design v4): the whole region at a glance.
+const OVERVIEW_H: f32 = 14.0;
 /// Width of the TrueMIDI dock on the right (design v4).
 const TRUEMIDI_W: f32 = 260.0;
 /// Logic's velocity colours for a note: green when soft, yellow, then red when hard.
@@ -1352,10 +1354,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     );
     let ruler_h = if s.piano.show_ruler { RULER_H } else { 0.0 };
     let region_h = if s.piano.show_ruler { REGION_H } else { 0.0 };
+    let overview_h = if s.piano.show_ruler { OVERVIEW_H } else { 0.0 };
     let vel_h = if s.piano.show_events { VEL_H } else { 0.0 };
     let lower = editor.bottom() - SB_H - vel_h - 4.0;
     let keys = Rect::from_min_max(
-        pos2(editor.left(), editor.top() + ruler_h + region_h),
+        pos2(
+            editor.left(),
+            editor.top() + overview_h + ruler_h + region_h,
+        ),
         pos2(editor.left() + KEYS_W, lower),
     );
     let grid = Rect::from_min_max(
@@ -1378,9 +1384,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(keys.left(), vel_rect.top()),
         pos2(keys.right(), vel_rect.bottom()),
     );
-    let ruler = Rect::from_min_max(
+    let overview = Rect::from_min_max(
         pos2(grid.left(), editor.top()),
-        pos2(editor.right(), editor.top() + ruler_h),
+        pos2(editor.right(), editor.top() + overview_h),
+    );
+    let ruler = Rect::from_min_max(
+        pos2(grid.left(), overview.bottom()),
+        pos2(editor.right(), overview.bottom() + ruler_h),
     );
     let region_bar = Rect::from_min_max(
         pos2(grid.left(), ruler.bottom()),
@@ -2575,6 +2585,44 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         0.0,
         Color32::from_gray(0x1f),
     );
+    // Design v4's overview strip: the whole region as thin marks, and a click scrolls there.
+    if overview.height() > 1.0 {
+        gi.rect_filled(overview, 0.0, Color32::from_gray(0x2c));
+        let len = p.region_end_beats(&p.tracks[ti].regions[ri]).max(1.0);
+        let x_of = |beat: f64| overview.left() + (beat / len) as f32 * overview.width();
+        for n in &p.tracks[ti].regions[ri].notes {
+            let x = x_of(f64::from(n.start));
+            let y = overview.bottom()
+                - 1.0
+                - (f32::from(n.pitch.min(127)) / 127.0) * (overview.height() - 2.0);
+            gi.line_segment(
+                [pos2(x, y), pos2(x + 1.5, y)],
+                Stroke::new(1.0, Color32::from_gray(0xb0)),
+            );
+        }
+        // The part of the region in view.
+        let beat_px = v.beat_px.max(1.0);
+        let vis0 = (v.scroll_x / beat_px) as f64;
+        let vis1 = vis0 + f64::from(grid.width()) / f64::from(beat_px);
+        let window = Rect::from_min_max(
+            pos2(x_of(vis0), overview.top()),
+            pos2(x_of(vis1.min(len)), overview.bottom()),
+        );
+        gi.rect_stroke(window, 0.0, Stroke::new(1.0, MINT), StrokeKind::Inside);
+        let resp = ui.interact(
+            overview,
+            egui::Id::unique("pr_overview"),
+            Sense::click_and_drag(),
+        );
+        if resp.dragged() || resp.clicked() {
+            if let Some(pt) = resp.interact_pointer_pos() {
+                let f = ((pt.x - overview.left()) / overview.width()).clamp(0.0, 1.0);
+                let target =
+                    (f as f64 * len - f64::from(grid.width()) / f64::from(beat_px) / 2.0).max(0.0);
+                v.scroll_x = (target * f64::from(beat_px)) as f32;
+            }
+        }
+    }
     // The part of the ruler over the region is gold, as in Logic.
     let ruler_gold = Color32::from_rgb(
         (region_color.r() as f32 * 0.66) as u8,
