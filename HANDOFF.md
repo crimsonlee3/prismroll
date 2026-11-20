@@ -54,6 +54,13 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Overnight batch** (Traven asleep, 2026-11-21 00:20): for the next test build —
+  **recording confirmed working by Traven** (the timestamp clamp was the bug), **Smart Tool complete**
+  for regions (top corners = fades, edges = trim, body = move, cursor follows), **third-party GR**
+  (a hosted compressor's meter parameter is read when the stock one reports nothing), **AU block
+  size** (`MaximumFramesPerSlice` declared before initialise — the "block size error" from
+  third-party plug-ins, which also pegged the CPU), **input format ring** (click flips mono/stereo,
+  Logic-style), **Audio FX caption** inside its half-height slot. 642 app tests pass.
 - 🟡 **Build 16** (`2eea79c`, installed): the batch from Traven's build-11..15 reports —
   **recording fixed** (device timestamps: the callback stored a bogus huge lag, `start()` skipped
   4295 s of frames and saved an empty file while monitoring worked; clamped to 500 ms in both
