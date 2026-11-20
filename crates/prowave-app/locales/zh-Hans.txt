@@ -914,3 +914,6 @@ Other = 其他
 No Plug-in = 无插件
 Trim = 微调
 Hide = 隐藏
+Expression = 表情
+Breath = 呼吸
+Channel Pressure = 通道压力

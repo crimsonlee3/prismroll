@@ -914,3 +914,6 @@ Other = Outros
 No Plug-in = Sem plug-in
 Trim = Ajustar
 Hide = Ocultar
+Expression = Expressão
+Breath = Sopro
+Channel Pressure = Pressão de canal

@@ -914,3 +914,6 @@ Other = その他
 No Plug-in = プラグインなし
 Trim = トリム
 Hide = 隠す
+Expression = エクスプレッション
+Breath = ブレス
+Channel Pressure = チャンネルプレッシャー

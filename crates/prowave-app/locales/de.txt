@@ -914,3 +914,6 @@ Other = Andere
 No Plug-in = Kein Plug-in
 Trim = Trimmen
 Hide = Ausblenden
+Expression = Expression
+Breath = Breath
+Channel Pressure = Kanal-Aftertouch

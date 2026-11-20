@@ -76,6 +76,72 @@ pub enum Audition {
     },
 }
 
+/// The event panel's lanes, as FL's event editor and Logic's MIDI Draw list them.
+const EVENT_LANES: [Option<u8>; 9] = [
+    None,
+    Some(1),
+    Some(crate::model::PITCH_BEND),
+    Some(11),
+    Some(64),
+    Some(7),
+    Some(10),
+    Some(2),
+    Some(crate::model::CHANNEL_PRESSURE),
+];
+
+/// The name of an event panel lane.
+fn event_lane_name(lane: Option<u8>) -> String {
+    match lane {
+        None => tr("Velocity").to_string(),
+        Some(1) => tr("Modulation").to_string(),
+        Some(crate::model::PITCH_BEND) => tr("Pitch Bend").to_string(),
+        Some(11) => tr("Expression").to_string(),
+        Some(64) => tr("Sustain").to_string(),
+        Some(7) => tr("Volume").to_string(),
+        Some(10) => tr("Pan").to_string(),
+        Some(2) => tr("Breath").to_string(),
+        Some(crate::model::CHANNEL_PRESSURE) => tr("Channel Pressure").to_string(),
+        Some(n) => format!("CC {n}"),
+    }
+}
+
+/// The largest value of a lane: 16383 for pitch bend, 127 for the others.
+fn lane_max(num: u8) -> u16 {
+    if num == crate::model::PITCH_BEND {
+        16383
+    } else {
+        127
+    }
+}
+
+/// Draws (`Some(value)`) or erases (`None`) controller `num` in the step that starts at `cell`:
+/// the events already in that step go, and the new one is put in order. Returns whether
+/// anything changed.
+fn paint_control(
+    controls: &mut Vec<crate::model::Control>,
+    num: u8,
+    cell: f32,
+    step: f32,
+    value: Option<u16>,
+) -> bool {
+    let before = controls.len();
+    controls.retain(|c| !(c.num == num && c.start >= cell - 1e-4 && c.start < cell + step - 1e-4));
+    let mut changed = controls.len() != before;
+    if let Some(val) = value {
+        let at = controls.partition_point(|c| c.start <= cell);
+        controls.insert(
+            at,
+            crate::model::Control {
+                start: cell,
+                num,
+                val,
+            },
+        );
+        changed = true;
+    }
+    changed
+}
+
 /// FL Studio's piano roll tools, in FL's toolbar order, with FL's shortcut keys.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tool {
@@ -313,6 +379,9 @@ pub struct PianoView {
     /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
     pub fl: crate::fl_tools_ui::FlTools,
     tool: Tool,
+    /// The event panel's lane: None = velocity, else a controller number (or `PITCH_BEND`,
+    /// `CHANNEL_PRESSURE`).
+    lane: Option<u8>,
     /// FL: length of the note touched last (new notes get it); 0 = one snap step.
     last_len: f32,
     /// A right-button drag that is deleting notes.
@@ -347,6 +416,7 @@ impl Default for PianoView {
         Self {
             tool: Tool::Draw,
             last_len: 0.0,
+            lane: None,
             right_erase: false,
             held: None,
             fit: true,
@@ -1114,7 +1184,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         step.max(0.0625)
     };
     let edge_beats = 10.0 / beat_px;
-    let notes = &mut p.tracks[ti].regions[ri].notes;
+    let (notes, region_controls) = {
+        let r = &mut p.tracks[ti].regions[ri];
+        (&mut r.notes, &mut r.controls)
+    };
     let (secondary, secondary_down, hover, down_now) = ui.input(|i| {
         (
             i.pointer.button_pressed(egui::PointerButton::Secondary),
@@ -1455,8 +1528,60 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         v.beat_px = (v.beat_px * f).clamp(12.0, 400.0);
         v.scroll_x = (b * v.beat_px - (x - grid.left())).max(0.0);
     }
+    // ---- Controller lanes in the event panel (FL Studio's event editor; Logic's region
+    // automation / MIDI Draw): drag to draw values at the snap step, right-drag to erase. The
+    // label on the left picks the lane.
+    let lresp = ui.interact(vel_label, id("lane_pick"), Sense::click());
+    let mut picked_lane = None;
+    egui::Popup::menu(&lresp).show(|ui| {
+        for num in EVENT_LANES {
+            if ui
+                .selectable_label(v.lane == num, event_lane_name(num))
+                .clicked()
+            {
+                picked_lane = Some(num);
+                ui.close();
+            }
+        }
+    });
+    if let Some(l) = picked_lane {
+        v.lane = l;
+    }
+    if let Some(num) = v.lane {
+        let cresp = ui.interact(vel_rect, id("cc_lane"), Sense::click_and_drag());
+        let (prim, sec, pt) = ui.input(|i| {
+            (
+                i.pointer.primary_down(),
+                i.pointer.secondary_down(),
+                i.pointer.hover_pos(),
+            )
+        });
+        let active = cresp.is_pointer_button_down_on() || cresp.dragged() || cresp.clicked();
+        if let (true, Some(pt)) = (active || (cresp.hovered() && (prim || sec)), pt) {
+            if vel_rect.expand(2.0).contains(pt) || cresp.dragged() {
+                let max = lane_max(num) as f32;
+                let cell = ((beat_at(pt.x) / step).floor() * step).max(0.0);
+                let val = (((vel_rect.bottom() - pt.y) / vel_rect.height()) * max)
+                    .round()
+                    .clamp(0.0, max) as u16;
+                let draw = (prim && !sec && cell < len_beats).then_some(val);
+                if paint_control(region_controls, num, cell, step, draw) {
+                    v.dirty = true;
+                }
+            }
+        }
+    }
+
     // ---- Velocity lane (FL Studio style): drag a stem up or down to set that note's velocity.
-    let vresp = ui.interact(vel_rect, id("vel_lane"), Sense::click_and_drag());
+    let vresp = ui.interact(
+        vel_rect,
+        id("vel_lane"),
+        if v.lane.is_none() {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        },
+    );
     if vresp.drag_started() || vresp.clicked() {
         let origin = ui.input(|i| i.pointer.press_origin());
         if let Some(pt) = origin.or(vresp.interact_pointer_pos()) {
@@ -1922,10 +2047,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     // Velocity lane.
     let gv = ui.painter_at(Rect::from_min_max(vel_label.min, vel_rect.max));
     gv.rect_filled(vel_label, 0.0, Color32::from_gray(0x2c));
+    let lane_name = event_lane_name(v.lane);
     gv.text(
         vel_label.center(),
         Align2::CENTER_CENTER,
-        tr("Velocity"),
+        format!("{lane_name} ▾"),
         FontId::proportional(10.5),
         TEXT_DIM,
     );
@@ -1944,7 +2070,49 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             Stroke::new(1.0, Color32::from_gray(0x44)),
         );
     }
-    for (i, n) in p.tracks[ti].regions[ri].notes.iter().enumerate() {
+    if let Some(num) = v.lane {
+        // The controller's events as stems, each held until the next (as they play).
+        let max = lane_max(num) as f32;
+        let ys = |val: u16| vel_rect.bottom() - val as f32 / max * (vel_rect.height() - 6.0);
+        if num == crate::model::PITCH_BEND {
+            let mid = ys(8192);
+            gv.line_segment(
+                [pos2(vel_rect.left(), mid), pos2(vel_rect.right(), mid)],
+                Stroke::new(1.0, Color32::from_gray(0x60)),
+            );
+        }
+        let events: Vec<_> = p.tracks[ti].regions[ri]
+            .controls
+            .iter()
+            .filter(|c| c.num == num)
+            .copied()
+            .collect();
+        let col = Color32::from_rgb(0xff, 0xa8, 0x3c);
+        for (k, c) in events.iter().enumerate() {
+            let x = x_of(c.start);
+            let next = events.get(k + 1).map_or(len_beats, |n| n.start);
+            let x2 = x_of(next);
+            if x2 < vel_rect.left() || x > vel_rect.right() {
+                continue;
+            }
+            let y = ys(c.val);
+            gv.line_segment(
+                [pos2(x, vel_rect.bottom()), pos2(x, y)],
+                Stroke::new(1.5, col),
+            );
+            gv.line_segment(
+                [pos2(x, y), pos2(x2, y)],
+                Stroke::new(1.0, col.gamma_multiply(0.6)),
+            );
+            gv.circle_filled(pos2(x, y), 2.5, col);
+        }
+    }
+    for (i, n) in p.tracks[ti].regions[ri]
+        .notes
+        .iter()
+        .enumerate()
+        .filter(|_| v.lane.is_none())
+    {
         let x = x_of(n.start);
         if x < vel_rect.left() - 4.0 || x > vel_rect.right() + 4.0 {
             continue;
@@ -2064,6 +2232,43 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawing_a_controller_replaces_its_step_and_keeps_order() {
+        use crate::model::Control;
+        let mut c = vec![
+            Control {
+                start: 0.0,
+                num: 1,
+                val: 10,
+            },
+            Control {
+                start: 0.5,
+                num: 7,
+                val: 100,
+            },
+            Control {
+                start: 1.0,
+                num: 1,
+                val: 20,
+            },
+        ];
+        assert!(paint_control(&mut c, 1, 0.5, 0.25, Some(64)));
+        assert_eq!(
+            c.iter()
+                .map(|x| (x.start, x.num, x.val))
+                .collect::<Vec<_>>(),
+            [(0.0, 1, 10), (0.5, 7, 100), (0.5, 1, 64), (1.0, 1, 20)]
+        );
+        // Drawing the same step again replaces it; other controllers stay.
+        paint_control(&mut c, 1, 0.5, 0.25, Some(90));
+        assert_eq!(c.iter().filter(|x| x.num == 1).count(), 3);
+        // Erasing takes it away; erasing an empty step changes nothing.
+        assert!(paint_control(&mut c, 1, 0.5, 0.25, None));
+        assert!(!paint_control(&mut c, 1, 0.5, 0.25, None));
+        assert_eq!(c.len(), 3);
+        assert_eq!(lane_max(crate::model::PITCH_BEND), 16383);
+    }
 
     #[test]
     fn zoomed_out_smart_snap_uses_the_signature_beat() {

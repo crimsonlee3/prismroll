@@ -914,3 +914,6 @@ Other = अन्य
 No Plug-in = कोई प्लग-इन नहीं
 Trim = ट्रिम
 Hide = छिपाएँ
+Expression = एक्सप्रेशन
+Breath = ब्रेथ
+Channel Pressure = चैनल प्रेशर

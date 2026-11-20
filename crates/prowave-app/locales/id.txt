@@ -914,3 +914,6 @@ Other = Lainnya
 No Plug-in = Tanpa Plug-in
 Trim = Pangkas
 Hide = Sembunyikan
+Expression = Ekspresi
+Breath = Napas
+Channel Pressure = Tekanan Kanal

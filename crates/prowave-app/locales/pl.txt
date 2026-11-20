@@ -914,3 +914,6 @@ Other = Inne
 No Plug-in = Brak wtyczki
 Trim = Korekta
 Hide = Ukryj
+Expression = Ekspresja
+Breath = Oddech
+Channel Pressure = Nacisk kanału

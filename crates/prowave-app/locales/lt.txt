@@ -914,3 +914,6 @@ Other = Kita
 No Plug-in = Be papildinio
 Trim = Koregavimas
 Hide = Slėpti
+Expression = Išraiška
+Breath = Kvėpavimas
+Channel Pressure = Kanalo spaudimas

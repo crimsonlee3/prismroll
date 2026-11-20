@@ -914,3 +914,6 @@ Other = Інше
 No Plug-in = Без плагіна
 Trim = Корекція
 Hide = Сховати
+Expression = Експресія
+Breath = Дихання
+Channel Pressure = Тиск каналу

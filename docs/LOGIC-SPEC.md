@@ -40,11 +40,11 @@ everything else = Logic, plus ML Studio's extras, with Logic's smoothness. Every
 | **A** / Mix > Show Automation / toolbar button toggles automation view on all tracks | 🟡 |
 | Curves drawn as coloured lines + points **over the regions**, project-long | 🟡 |
 | Track header shows **Automation button** (track ↔ region based), **Parameter pop-up**, **Mode pop-up** | 🟡 mode + parameter (Automation button ❌) |
-| Parameter menu: Volume, Pan, **Solo, Mute**, a submenu per plug-in "1 ChannelEQ" (by slot), Sends; MIDI section for region automation | 🟡 flat list (submenus, Solo/Mute ❌) |
+| Parameter menu: Volume, Pan, **Solo, Mute**, a submenu per plug-in "1 ChannelEQ" (by slot), Sends; MIDI section for region automation | 🟡 Volume, Pan, plug-in submenus, sends (Solo/Mute ❌) |
 | Control-click the lane → parameter shortcut menu | ❌ |
 | Mode pop-up colours: Off grey · Read green (white on green when data exists) · Touch mustard · Latch orange · Write purple | 🟡 |
 | Mute a parameter curve: hover the parameter pop-up → On/Off button; muted curve grey | ❌ |
-| **Subtracks**: disclosure triangle (lower left of header) shows lanes under the track; "+" adds a lane (next recorded parameter), "x" hides it; drag to reorder | ❌ |
+| **Subtracks**: disclosure triangle (lower left of header) shows lanes under the track; "+" adds a lane (next recorded parameter), "x" hides it; drag to reorder | 🟡 (drag to reorder ❌; not saved yet) |
 | Collapsed Track Stack shows automation of all its tracks | ❌ |
 | Empty lane: grey horizontal line at the current value, project-long | 🟡 |
 | Auto-Select Automation Parameter in Read Mode (click a control → its lane shows) | ❌ |
@@ -72,7 +72,7 @@ everything else = Logic, plus ML Studio's extras, with Logic's smoothness. Every
 | Logic | Pro Wave |
 |---|---|
 | Off, Read, Touch, Latch, Write with Logic's behaviour | ✅ |
-| **Trim** (with Touch/Latch): fader goes to centre, transparent; moves offset existing Volume/Pan/Send data; shows T-Touch / T-Latch | ❌ |
+| **Trim** (with Touch/Latch): fader goes to centre, transparent; moves offset existing Volume/Pan/Send data; shows T-Touch / T-Latch | 🟡 fader + pan (sends ❌; fader not drawn transparent) |
 | **Relative** (with Touch/Latch/Write): secondary curve offsetting the primary; R-Touch etc. | ❌ |
 | Setting a mode on several selected tracks at once | ❌ |
 | Key commands: Toggle Current Track Off/Read, Set Read, Toggle Touch/Read, Latch/Read, Write/Read; Set All Tracks to Off/Read/Touch/Latch/Write | ❌ |
@@ -82,7 +82,7 @@ everything else = Logic, plus ML Studio's extras, with Logic's smoothness. Every
 | Logic | Pro Wave |
 |---|---|
 | Automation button in the header switches to region-based | ❌ |
-| MIDI CC / pitch bend / aftertouch lanes inside the region, MIDI data created where the drawn line crosses notes | ❌ |
+| MIDI CC / pitch bend / aftertouch lanes inside the region, MIDI data created where the drawn line crosses notes | 🟡 FL-style in the piano roll's event panel: lane picker (Velocity, Modulation, Pitch Bend, Expression, Sustain, Volume, Pan, Breath, Channel Pressure), drag draws at the snap step, right-drag erases |
 | Region split adds points at the split on both sides | ❌ |
 
 ## Still to study (next passes)

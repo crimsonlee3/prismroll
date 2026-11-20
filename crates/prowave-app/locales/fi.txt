@@ -914,3 +914,6 @@ Other = Muut
 No Plug-in = Ei laajennusta
 Trim = Trimmaus
 Hide = Piilota
+Expression = Ilmaisu
+Breath = Puhallus
+Channel Pressure = Kanavapaine

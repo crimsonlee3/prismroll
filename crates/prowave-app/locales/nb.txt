@@ -914,3 +914,6 @@ Other = Annet
 No Plug-in = Ingen plugin
 Trim = Trim
 Hide = Skjul
+Expression = Uttrykk
+Breath = Pust
+Channel Pressure = Kanaltrykk

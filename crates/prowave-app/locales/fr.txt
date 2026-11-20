@@ -914,3 +914,6 @@ Other = Autres
 No Plug-in = Aucun module
 Trim = Ajuster
 Hide = Masquer
+Expression = Expression
+Breath = Souffle
+Channel Pressure = Pression par canal
