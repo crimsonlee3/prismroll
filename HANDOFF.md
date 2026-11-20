@@ -64,7 +64,7 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   Its CLI is inside the app: `/Applications/Craft Anything.app/Contents/MacOS/craft-anything-cli`
   (`commands`, `mcp`, `rebuild`, `setup`). **To give an agent its tools**, add it as a local MCP server
   in that agent's app: command = the CLI path above, args = `["mcp"]` (Claude desktop: Settings →
-  Developer → Edit Config → `mcpServers`). Not connected to Claude yet (Traven's step).
+  Developer → Edit Config → `mcpServers`). **Connected to Claude** (2026-11-20, `craft-anything` in claude_desktop_config.json; tools appear as `craft-anything__*` in sessions linked to the Mac; checked: v0.6.1, clean-room).
 
 ## Next (Traven's order, 2026-11-20)
 1. 🔵 **Piano roll from ML Studio / FL Studio** — stage 1 done (tools). Stage 2: FL editing tools
@@ -73,7 +73,7 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
    translations for the FL Tools texts.
 2. 🔴 **Menus to 100%** — `cargo xtask status`: 104 of 181 menu entries work; the list of dead ones is
    ROADMAP.md §3b "Controls that do nothing yet".
-3. 🟡 **Craft Anything** installed; connect its MCP server (Traven, in the Claude desktop app).
+3. 🟢 **Craft Anything** installed and connected to Claude.
 4. 🔴 **VST3 and CLAP instruments** — `vst3.rs` / `clap.rs` `process` ignore `_events`; add VST3
    IEventList (NoteOn/NoteOff) and CLAP input events (CLAP_EVENT_NOTE_ON/OFF, MIDI), detect
    instruments in the scans (VST3 subcategory "Instrument", CLAP feature "instrument"), handle zero
@@ -94,6 +94,7 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   `chmod +x` on disk, not only in the index.
 
 ## Log
+- 2026-11-20 Claude: Craft Anything MCP connected and answering.
 - 2026-11-20 Claude: Craft Anything installed in /Applications and set up; build 3 installed (build 2 deleted).
 - 2026-11-20 Claude: build 3 (FL Tools), Craft Anything downloaded, this handoff created.
 - 2026-11-20 Claude: build 2 (AU instruments) confirmed by Traven.
