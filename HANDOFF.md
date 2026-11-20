@@ -130,44 +130,29 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
   in that agent's app: command = the CLI path above, args = `["mcp"]` (Claude desktop: Settings →
   Developer → Edit Config → `mcpServers`). **Connected to Claude** (2026-11-20, `craft-anything` in claude_desktop_config.json; tools appear as `craft-anything__*` in sessions linked to the Mac; checked: v0.6.1, clean-room).
 
-## Next (Traven's order, 2026-11-20)
-**Logic behaviour spec:** `docs/LOGIC-SPEC.md` (also project doc `claude/LOGIC-SPEC.md`) — build every
-Logic detail against it. Still ❌ there: Relative automation mode, Trim on sends, Solo/Mute automation,
-Option-drag copy of automation, Copy/Paste automation, Pencil/Eraser automation tools, mode on several tracks
-+ key commands, region-border points, subtracks saved in projects + drag reorder; mixer audit (§2).
-0. 🔵 **Open Logic projects** — the reader decodes real projects now (see Status); next is the app
-   side: a `logic_project.rs` that builds a `model::Project`, and File > Open accepting `.logicx`.
-**Direction (Traven 2026-11-20):** the piano roll = FL Studio / ML Studio (behaviour first, nicer
-look); mixing and almost everything else = Logic Pro, plus ML Studio's extras; Logic smoothness.
-1. 🔵 **Piano roll: near-exact FL / ML Studio replica, nicer look, TrueMIDI built in** (Traven 2026-11-20).
-   Design for approval: https://claude.ai/artifact/Q9VbaFHbtMzm2ZXDZ8ShQa (main piano roll + TrueMIDI
-   dock; Strum window with knobs). Layout source: ML Studio `crates/os-app/src/views/piano.rs` (toolbar
-   tools Draw/Paint/Delete/Mute/Slice/Select/Stretch/Zoom/Playback, overview + ruler, keyboard, grid,
-   resizable event panel with Velocity/Pan/Release/Fine pitch/Mod X/Mod Y, key + scale boxes, channel
-   picker). **TrueMIDI** = branch `truemidi` (v0.1.6): JUCE plug-in + local Python engine on
-   `127.0.0.1:8765` — `GET /health`, `POST /jobs {input_path, …Options}` → `{job_id}`, poll
-   `GET /jobs/{id}` → `{status, progress, message, result:{bpm, key, parts:[…], all_parts_midi}}`.
-   Integrate by calling the engine from Pro Wave and importing the per-part MIDI files.
-   Stage 1 done (tools). Stage 2: FL editing tools
-   (paint, slice, mute, stamp chords, ghost notes), per-note pan / release / fine pitch / colour
-   (extend `model::Note` + `NoteDoc`; ~59 struct literals use `Note { … }`), knob-style dialogs,
-   translations for the FL Tools texts.
-2. 🔵 **Menus to 100%** — `cargo xtask status`: **122 of 180** work (68%). Cheap remaining wins:
-   Help > About Pro Wave, Navigate > Go to Position…, View > Show Track Header / Show Colors /
-   Show Grid / Show Ruler, File > Save as Template…. The heavy ones need new data or windows
-   (Score Editor, Step Sequencer, Smart Tempo, Movie, Alternatives). Dead list: ROADMAP.md §3b.
-3. 🟢 **Craft Anything** installed and connected to Claude.
-4. 🔴 **VST3 and CLAP instruments** — `vst3.rs` / `clap.rs` `process` ignore `_events`; add VST3
-   IEventList (NoteOn/NoteOff) and CLAP input events (CLAP_EVENT_NOTE_ON/OFF, MIDI), detect
-   instruments in the scans (VST3 subcategory "Instrument", CLAP feature "instrument"), handle zero
-   audio inputs.
-5. 🔴 **Review everything for bugs** — `cargo xtask check`, then a full read of the new code.
-   Known: `prowave-fl-tools` fails clippy -D warnings (dead fields `session`, `len_of`, `MENU_COLUMN`,
-   doc-comment blank line) — leftovers from the port.
-6. Then (plan doc): FL project import (port `os-flp` from branch `our-daw`), Logic project import
-   (ProjectData decoding from the FL2Logic captures), sidechain, offline bounce / MP3 / stems,
-   freeze, Smart Controls / MIDI learn, Logic-style routing, channel-strip views, Studio One 5.5,
-   interface styles (Logic / Studio One / FL / Pro Tools / custom), performance on all M1 cores.
+## Next (Traven's order, revised 2026-11-20 after build 8)
+
+**The bar (Traven):** open it, record, produce, mix, master, export — one session, no dead ends.
+The pass/fail chain is `docs/CORE-AUDIT.md`. Stop polishing (menus, single controls): they are
+1000 cuts.
+
+1. 🔵 **FL piano roll, to the approved design v4** (in progress, NOT started in code). What exists:
+   the Logic-style roll + build 4's nine FL icon tools in FL order with FL keys (P/B/D/T/C/E/X/Z/Y)
+   and the FL Tools menu. What design v4 adds and is missing: Logic-style panel show/hide buttons
+   (**Ruler ⌥O**, **Events ⌥E**, **TrueMIDI ⌥T**) with their key commands, a close X on TrueMIDI,
+   and the TrueMIDI dock. `PianoView` (piano_roll.rs:378) has no visibility flags yet; add
+   `show_ruler` / `show_events` (default true), gate what draws at piano_roll.rs ~1531 (event panel)
+   and ~2135 (ruler + region strip), add the key handling beside the tool keys (~188), and tests.
+2. 🔴 **Wire `takes.rs`** — 324 lines, 8 tests, **no caller anywhere**: recording a second take is
+   unreachable. Find the record path (`recorder.rs`) and give take folders a door.
+3. 🔴 **Chain test** `crates/prowave-app/tests/core_chain.rs`: new project → tracks → record
+   (simulated) → edit → instrument + EQ → fader/pan/send → bounce WAV → save → reopen. It should
+   fail at the first broken link, so the report reads "record works, mix dies at sends".
+4. 🔴 **Unwired sweep** — list every module whose code no user action reaches; wire or delete.
+5. 🔴 Then the gaps the chain proves: MP3 / stems / offline bounce (WAV bounce only today), mixer
+   reflow below ~1280 px (mixer and ruler clip at 1024×700), Logic reader → `File > Open` (.logicx).
+
+**Not now:** menu coverage (122/180), single-control polish, VST3/CLAP instruments, FL project import.
 
 ## Lessons
 - **`cargo xtask status` undercounted by 14.** Menu dispatch lives in more than `menus.rs` and
