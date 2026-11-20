@@ -154,6 +154,21 @@ The pass/fail chain is `docs/CORE-AUDIT.md`. Stop polishing (menus, single contr
 
 **Not now:** menu coverage (122/180), single-control polish, VST3/CLAP instruments, FL project import.
 
+## Unwired sweep (2026-11-20, mechanical)
+
+43 non-test functions have no caller. Filtered for the ones that are *not* obvious false positives
+(icon painters are called through function pointers; `main`; trait methods):
+
+| Where | Function | Why it matters |
+|---|---|---|
+| `model.rs` | `set_mute`, `set_solo` | the only mute/solo setters — the UI must be writing the fields directly; either they are dead or mute/solo bypasses its own model logic (Group/solo-safe rules) |
+| `plugins.rs` | `scan_now` | the plug-in scan entry point; if nothing calls it, a rescan is unreachable |
+| `takes.rs` | (whole module) | 324 lines, 8 tests, no caller at all |
+| `model.rs` | `peaks_part` | waveform peaks helper never used — may mean a redraw path is missing |
+
+To re-run the sweep, see the python one-liner in the 2026-11-20 log entry (exclude `#[test]`
+functions first, or it reports ~670 false positives).
+
 ## Lessons
 - **`cargo xtask status` undercounted by 14.** Menu dispatch lives in more than `menus.rs` and
   `file_commands.rs` (`SettingsTab::from_menu` is in `project_settings.rs`); a label is "working"
