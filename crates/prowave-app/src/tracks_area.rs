@@ -3434,16 +3434,36 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         }
     };
     let mut moved = false;
-    // A TrueMIDI part dragged out of the piano roll's dock and let go here becomes a track.
-    if ui.input(|i| i.pointer.any_released()) {
-        if let Some(pt) = ui.ctx().pointer_interact_pos() {
+    // A path dragged in from the file browser or the TrueMIDI dock, let go over the lanes.
+    let dragging = egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
+    let pointer = ui.ctx().pointer_latest_pos();
+    if dragging {
+        if let Some(pt) = pointer {
             if lanes.contains(pt) {
-                if let Some(path) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
-                    match crate::midi_file::import_path(p, std::path::Path::new(path.as_str())) {
-                        Ok(n) => {
-                            s.status = Some(format!("TrueMIDI: added {n} to the project"));
+                // Show where it would land.
+                g.rect_stroke(
+                    lanes,
+                    0.0,
+                    Stroke::new(1.5, Color32::from_rgb(0x7e, 0xf0, 0xc0)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        if ui.input(|i| i.pointer.any_released()) {
+            if let Some(path) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
+                let over = pointer.is_some_and(|pt| lanes.contains(pt));
+                if over {
+                    let file = std::path::Path::new(path.as_str());
+                    if crate::midi_file::is_midi_path(file) {
+                        match crate::midi_file::import_path(p, file) {
+                            Ok(n) => s.status = Some(format!("added {n} tracks")),
+                            Err(e) => s.status = Some(format!("cannot import: {e}")),
                         }
-                        Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+                    } else {
+                        match crate::import::import_audio(p, file, ui.ctx()) {
+                            Ok(()) => s.status = Some("imported the audio file".to_string()),
+                            Err(e) => s.status = Some(format!("cannot import: {e}")),
+                        }
                     }
                     moved = true;
                 }

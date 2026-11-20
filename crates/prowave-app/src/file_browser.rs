@@ -283,6 +283,18 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
             if !e.folder && row.drag_started() {
                 egui::DragAndDrop::set_payload(ui.ctx(), e.path.display().to_string());
             }
+            if !e.folder && row.dragged() {
+                // Something must move with the pointer, or the drag looks like a click.
+                if let Some(pt) = ui.ctx().pointer_latest_pos() {
+                    ui.painter().text(
+                        pt + vec2(14.0, -8.0),
+                        egui::Align2::LEFT_TOP,
+                        &e.name,
+                        egui::FontId::proportional(12.0),
+                        egui::Color32::from_rgb(0x7e, 0xf0, 0xc0),
+                    );
+                }
+            }
             if !e.folder && row.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
