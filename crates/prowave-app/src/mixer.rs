@@ -858,6 +858,19 @@ fn send_slot(
     if kresp.double_clicked() {
         send.level = 0.0;
     }
+    // Logic's send knob has a green ring that grows with the amount: without it you cannot see
+    // whether a send is actually up (Traven, 2026-11-20).
+    if send.level > 0.005 {
+        const STEPS: usize = 18;
+        let from = -std::f32::consts::FRAC_PI_2 - 2.3;
+        let pts: Vec<egui::Pos2> = (0..=STEPS)
+            .map(|k| {
+                let a = from + send.level * 4.6 * k as f32 / STEPS as f32;
+                knob_c + vec2(a.cos(), a.sin()) * 7.6
+            })
+            .collect();
+        g.add(egui::Shape::line(pts, Stroke::new(2.0, READ_GREEN)));
+    }
     g.circle_filled(knob_c, 6.5, Color32::from_gray(0x5e));
     g.circle_stroke(knob_c, 6.5, Stroke::new(1.0, Color32::from_gray(0x26)));
     let a = -std::f32::consts::FRAC_PI_2 - 2.3 + send.level * 4.6;

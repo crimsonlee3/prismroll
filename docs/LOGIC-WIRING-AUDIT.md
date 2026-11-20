@@ -73,6 +73,15 @@ controls per area so step 1 of the method is fast and complete instead of from m
 | Inspector, "Audio FX" row | the label hangs outside/over its bubble | the inspector has no label column (`caption()` draws it centred) — the audio FX caption is drawn at the wrong rect or width |
 | Recording | "messed up a little bit" | fixed in `0344875`: Record now rolls the transport |
 
+## Traven's build-13 reports (2026-11-20, 22:10) — queue
+
+| Report | Plan |
+|---|---|
+| Double-click a send → open its bus (Aux strip) to the right | needs mixer selection/focus semantics: `send_slot`'s `resp.double_clicked()` → select the Aux strip for that bus and bring it into view |
+| Send knob had no colour, "can't tell if I'm inputting more" | **done**: Logic's green ring around the knob, arc length = send level (`send_slot`, READ_GREEN) |
+| A mono WAV stays mono: no way to switch the channel to stereo | channel-format switch (mono/stereo) on the strip: model + engine, a real feature not a wire |
+| Pro Tools-style gain reduction: a vertical GR meter beside the peak meter, and a number on the horizontal GR bar | the horizontal bar exists (`r.gain_red`); add the number there first, then a vertical GR meter next to the peak meter with the same ballistics |
+
 ## Beyond parity (later, after the baseline is wired)
 
 - **Stem separation**: Logic's 4-stem splitter is the baseline; the newer open models split drums
