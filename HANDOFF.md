@@ -54,6 +54,16 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Build 16** (`2eea79c`, installed): the batch from Traven's build-11..15 reports —
+  **recording fixed** (device timestamps: the callback stored a bogus huge lag, `start()` skipped
+  4295 s of frames and saved an empty file while monitoring worked; clamped to 500 ms in both
+  places), **TrueMIDI** dock (health, Choose/drop, progress, KEY/TEMPO/METER, quantize + two
+  switches, parts with Open/Split, drag a part onto the tracks), **role splitting**
+  (`truemidi_split.rs`: bass/chords/melody/counter, 7 tests), **no BPM hint** (the engine returns
+  a hint within 4%, which turned 150 into 152), **tempo typeable** with two decimals, **CPU meter
+  opens a per-core window** (sysinfo), **drag & drop** from the file browser, piano roll panel
+  buttons (⌥O/⌥E/⌥T), overview strip, send-knob ring, EQ + Compressor slots, Return starts from
+  bar 1. 640 app tests pass.
 - 🟡 **Menus 122 of 180 (68%)** — DeepSeek, 2026-11-20. The counter itself was wrong: `xtask status`
   scanned only `menus.rs` + `file_commands.rs`, so the fourteen **Project Settings** entries (which
   `SettingsTab::from_menu` has handled all along, in `project_settings.rs`) were counted dead.
@@ -208,6 +218,9 @@ functions first, or it reports ~670 false positives).
   `chmod +x` on disk, not only in the index.
 
 ## Log
+- 2026-11-20 DeepSeek: recording bug found and fixed (timestamp lag swallowed every take); TrueMIDI
+  dock end-to-end against the real engine (verified: 3 s test WAV → done, 140 BPM, A minor) plus
+  role splitting; tempo typing; per-core CPU window; browser drag and drop; EQ/Compressor slots.
 - 2026-11-20 DeepSeek: local Rust build cache set up (884 MB) — app builds in 3 m 10 s, 623 app tests
   in 38 s. Found the three "failing" Flex tests were the file sandbox denying the render cache
   (EPERM), not a code bug; unsandboxed they pass.
