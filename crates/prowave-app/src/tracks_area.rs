@@ -134,6 +134,48 @@ pub enum TrackTool {
     Fade,
 }
 
+/// Studio One's Smart Tool: one pointer whose meaning depends on where it hovers a region.
+/// Corners of an audio region set fades, edges trim, the body moves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)]
+pub enum SmartZone {
+    FadeIn,
+    FadeOut,
+    TrimStart,
+    TrimEnd,
+    Move,
+}
+
+/// How close to an edge trims, and how close to the top sets a fade, in points.
+#[allow(dead_code)]
+pub const SMART_TRIM: f32 = 6.0;
+#[allow(dead_code)]
+pub const SMART_FADE: f32 = 12.0;
+
+/// What a drag at `pointer` would do on `region`. Audio regions get fade corners; MIDI regions
+/// do not, so a corner there trims.
+// Not read by the drag handlers yet: the zones and their tests land first (next: cursor + drags).
+#[allow(dead_code)]
+pub fn smart_zone(region: egui::Rect, pointer: egui::Pos2, audio: bool) -> SmartZone {
+    let at_start = (pointer.x - region.left()).abs() <= SMART_TRIM;
+    let at_end = (region.right() - pointer.x).abs() <= SMART_TRIM;
+    if audio && (pointer.y - region.top()).abs() <= SMART_FADE {
+        if at_start {
+            return SmartZone::FadeIn;
+        }
+        if at_end {
+            return SmartZone::FadeOut;
+        }
+    }
+    if at_start {
+        return SmartZone::TrimStart;
+    }
+    if at_end {
+        return SmartZone::TrimEnd;
+    }
+    SmartZone::Move
+}
+
 pub struct TracksView {
     /// Width of one bar in points (horizontal zoom).
     pub bar_w: f32,
@@ -4675,5 +4717,30 @@ mod waveform_scale_tests {
         assert_eq!(display_amp(f32::NAN), 0.0);
         assert_eq!(display_amp(f32::INFINITY), 0.0);
         assert!(display_amp(100.0).is_finite() && display_amp(100.0) > 1.0);
+    }
+}
+
+#[cfg(test)]
+mod smart_tool_tests {
+    use crate::tracks_area::{smart_zone, SmartZone};
+    use egui::{pos2, vec2, Rect};
+
+    fn region() -> Rect {
+        Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 40.0))
+    }
+
+    #[test]
+    fn the_body_moves_and_the_edges_trim() {
+        assert_eq!(smart_zone(region(), pos2(200.0, 70.0), false), SmartZone::Move);
+        assert_eq!(smart_zone(region(), pos2(102.0, 70.0), false), SmartZone::TrimStart);
+        assert_eq!(smart_zone(region(), pos2(298.0, 70.0), false), SmartZone::TrimEnd);
+    }
+
+    #[test]
+    fn the_corners_of_an_audio_region_set_fades() {
+        assert_eq!(smart_zone(region(), pos2(102.0, 53.0), true), SmartZone::FadeIn);
+        assert_eq!(smart_zone(region(), pos2(298.0, 53.0), true), SmartZone::FadeOut);
+        // MIDI has no fades, so the same corner trims.
+        assert_eq!(smart_zone(region(), pos2(102.0, 53.0), false), SmartZone::TrimStart);
     }
 }
