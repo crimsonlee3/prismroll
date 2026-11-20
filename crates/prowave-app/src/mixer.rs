@@ -1258,6 +1258,29 @@ fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
     }
 }
 
+/// Logic's channel strip: clicking the EQ slot opens the Channel EQ, inserting the stock one when
+/// the strip has none. Returns nothing; the window is opened through `MixerView::fx_window`.
+fn open_or_insert_channel_eq(p: &mut Project, v: &mut MixerView, i: usize) {
+    let existing = p.tracks.get(i).and_then(|t| {
+        t.inserts
+            .iter()
+            .position(|fx| matches!(fx.kind, prowave_engine::FxKind::ChannelEq | prowave_engine::FxKind::MultiEq))
+    });
+    match existing {
+        Some(k) => v.fx_window = Some((i, k)),
+        None => {
+            let k = p.tracks.get(i).map_or(0, |t| t.inserts.len());
+            apply_insert(
+                p,
+                v,
+                i,
+                k,
+                InsertAct::Add(Insert::new(prowave_engine::FxKind::ChannelEq)),
+            );
+        }
+    }
+}
+
 /// Carries out what the user chose in the menu of Audio FX slot `k` of track `i`. Choices that
 /// do not fit (a slot that is not there) do nothing.
 fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: InsertAct) {
@@ -1521,7 +1544,15 @@ pub fn channel_strip(
                 },
             );
         }
-        eq_thumb(g, row(r.eq, 24.0), eq_params);
+        let eq_r = row(r.eq, 24.0);
+        eq_thumb(g, eq_r, eq_params);
+        if let StripKey::Track(i) = key {
+            // The slot was painted but never interactive, so clicking it did nothing.
+            let resp = ui.interact(eq_r, id(ns, (key, "eq")), Sense::click());
+            if resp.clicked() {
+                open_or_insert_channel_eq(p, v, i);
+            }
+        }
         let input_r = row(r.input, 16.0);
         match (kind, instrument) {
             // Our DAW: a software instrument's slot picks an instrument plug-in (click) and
@@ -2918,6 +2949,22 @@ mod tests {
                 [FxKind::Compressor, FxKind::ChannelEq, FxKind::Compressor]
             );
         }
+    }
+
+    /// The EQ slot used to be painted with no `ui.interact`, so clicking it did nothing at all.
+    /// Logic's behaviour: the stock Channel EQ is inserted and its window opens.
+    #[test]
+    fn the_eq_slot_inserts_the_stock_channel_eq_and_opens_it() {
+        let mut p = Project::empty();
+        let t = p.add_track(TrackKind::Instrument);
+        let mut v = MixerView::default();
+        open_or_insert_channel_eq(&mut p, &mut v, t);
+        assert_eq!(p.tracks[t].inserts.len(), 1, "one Channel EQ inserted");
+        assert_eq!(p.tracks[t].inserts[0].kind, FxKind::ChannelEq);
+        assert_eq!(v.fx_window, Some((t, 0)), "and its window opened");
+        // Clicking again opens the EQ that is there instead of stacking another one.
+        open_or_insert_channel_eq(&mut p, &mut v, t);
+        assert_eq!(p.tracks[t].inserts.len(), 1);
     }
 
     #[test]
