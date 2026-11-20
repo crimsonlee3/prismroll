@@ -1431,12 +1431,18 @@ mod tests {
     fn show_step_sequencer_makes_a_pattern_region_and_selects_it() {
         let (mut p, mut s) = (Project::demo(), crate::UiState::new());
         let before = p.tracks[0].regions.len();
-        assert!(enabled("Show Step Sequencer", &p, &s), "an instrument track");
+        assert!(
+            enabled("Show Step Sequencer", &p, &s),
+            "an instrument track"
+        );
         apply("Show Step Sequencer", &mut p, &mut s);
         assert_eq!(p.tracks[0].regions.len(), before + 1);
         let (t, r) = s.tracks.selected.expect("the new region is selected");
         assert_eq!((t, r), (0, before));
-        assert!(p.tracks[0].regions[r].generated.is_some(), "a Pattern region");
+        assert!(
+            p.tracks[0].regions[r].generated.is_some(),
+            "a Pattern region"
+        );
         assert_eq!(s.bottom, Bottom::PianoRoll, "the editor is opened");
         // Asking again opens the region that is there instead of piling up new ones.
         apply("Show Step Sequencer", &mut p, &mut s);

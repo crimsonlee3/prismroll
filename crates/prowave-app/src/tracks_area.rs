@@ -3426,7 +3426,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 if let Some(pt) = resp.hover_pos() {
                     let audio = p.tracks[ti].kind == TrackKind::Audio;
                     let icon = match smart_zone(rr, pt, audio) {
-                        SmartZone::TrimStart | SmartZone::TrimEnd => egui::CursorIcon::ResizeHorizontal,
+                        SmartZone::TrimStart | SmartZone::TrimEnd => {
+                            egui::CursorIcon::ResizeHorizontal
+                        }
                         SmartZone::FadeIn | SmartZone::FadeOut => egui::CursorIcon::PointingHand,
                         SmartZone::Move => egui::CursorIcon::Grab,
                     };
@@ -4782,16 +4784,34 @@ mod smart_tool_tests {
 
     #[test]
     fn the_body_moves_and_the_edges_trim() {
-        assert_eq!(smart_zone(region(), pos2(200.0, 70.0), false), SmartZone::Move);
-        assert_eq!(smart_zone(region(), pos2(102.0, 70.0), false), SmartZone::TrimStart);
-        assert_eq!(smart_zone(region(), pos2(298.0, 70.0), false), SmartZone::TrimEnd);
+        assert_eq!(
+            smart_zone(region(), pos2(200.0, 70.0), false),
+            SmartZone::Move
+        );
+        assert_eq!(
+            smart_zone(region(), pos2(102.0, 70.0), false),
+            SmartZone::TrimStart
+        );
+        assert_eq!(
+            smart_zone(region(), pos2(298.0, 70.0), false),
+            SmartZone::TrimEnd
+        );
     }
 
     #[test]
     fn the_corners_of_an_audio_region_set_fades() {
-        assert_eq!(smart_zone(region(), pos2(102.0, 53.0), true), SmartZone::FadeIn);
-        assert_eq!(smart_zone(region(), pos2(298.0, 53.0), true), SmartZone::FadeOut);
+        assert_eq!(
+            smart_zone(region(), pos2(102.0, 53.0), true),
+            SmartZone::FadeIn
+        );
+        assert_eq!(
+            smart_zone(region(), pos2(298.0, 53.0), true),
+            SmartZone::FadeOut
+        );
         // MIDI has no fades, so the same corner trims.
-        assert_eq!(smart_zone(region(), pos2(102.0, 53.0), false), SmartZone::TrimStart);
+        assert_eq!(
+            smart_zone(region(), pos2(102.0, 53.0), false),
+            SmartZone::TrimStart
+        );
     }
 }

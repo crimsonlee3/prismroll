@@ -10,7 +10,6 @@
 //! drawn but not functional yet.
 //!
 //! [`channel_strip`] is also used by the Inspector's two strips.
-use prowave_engine::FxKind;
 use crate::i18n::{tr, trf};
 use crate::model::{
     AutoMode, AutoTarget, Automation, Insert, Project, SendSlot, TrackKind, MAX_SENDS,
@@ -22,6 +21,7 @@ use crate::UiState;
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
 };
+use prowave_engine::FxKind;
 use std::collections::HashMap;
 
 const TOOLBAR_H: f32 = 30.0;
@@ -1278,10 +1278,7 @@ fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
 /// Logic's channel strip: clicking the EQ slot opens the Channel EQ, inserting the stock one when
 /// the strip has none. Returns nothing; the window is opened through `MixerView::fx_window`.
 fn open_or_insert(p: &mut Project, v: &mut MixerView, i: usize, kind: FxKind) {
-    let same = |k: FxKind| {
-        k == kind
-            || (kind == FxKind::ChannelEq && k == FxKind::MultiEq)
-    };
+    let same = |k: FxKind| k == kind || (kind == FxKind::ChannelEq && k == FxKind::MultiEq);
     let existing = p
         .tracks
         .get(i)
@@ -2759,7 +2756,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 mod tests {
     use super::*;
     use egui::PointerButton;
-    
+
     /// A project with an audio-style track and an Aux track, and its mixer drawn in a window
     /// 1400 by 700 points.
     fn mixer_project() -> Project {

@@ -82,6 +82,7 @@ mod tracks_area;
 mod transform;
 mod transform_ui;
 mod transport;
+mod truemidi;
 mod ui_scale;
 #[cfg(test)]
 mod ui_test;

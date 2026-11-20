@@ -384,6 +384,10 @@ pub struct PianoView {
     pub show_ruler: bool,
     pub show_events: bool,
     pub show_truemidi: bool,
+    /// What the TrueMIDI engine last said about itself (None: not running).
+    pub truemidi_health: Option<crate::truemidi::Health>,
+    /// When that was asked, so the dock polls a few times a second at most.
+    pub truemidi_checked: Option<f64>,
     /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
     pub fl: crate::fl_tools_ui::FlTools,
     tool: Tool,
@@ -425,6 +429,8 @@ impl Default for PianoView {
             show_ruler: true,
             show_events: true,
             show_truemidi: false,
+            truemidi_health: None,
+            truemidi_checked: None,
             tool: Tool::Draw,
             last_len: 0.0,
             lane: None,
@@ -912,10 +918,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
     let mut panel_btn = |ui: &mut Ui, right: f32, label: &str, on: bool| -> (f32, bool) {
         let w = 78.0;
-        let r = Rect::from_min_size(
-            pos2(right - w, bar.center().y - 11.0),
-            vec2(w, 22.0),
-        );
+        let r = Rect::from_min_size(pos2(right - w, bar.center().y - 11.0), vec2(w, 22.0));
         let resp = ui.interact(r, egui::Id::unique(("panel_btn", label)), Sense::click());
         let (fill, ink) = if on {
             (MINT, Color32::from_gray(0x12))
@@ -932,7 +935,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         );
         (r.left() - 6.0, resp.clicked())
     };
-    let (x, clicked) = panel_btn(ui, bar.right() - 8.0, &tr("TrueMIDI"), s.piano.show_truemidi);
+    let (x, clicked) = panel_btn(
+        ui,
+        bar.right() - 8.0,
+        &tr("TrueMIDI"),
+        s.piano.show_truemidi,
+    );
     if clicked {
         s.piano.show_truemidi = !s.piano.show_truemidi;
     }
@@ -952,38 +960,60 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
 
     if s.piano.show_truemidi {
-        // Design v4's dock. The engine is not wired yet: the panel says so rather than
-        // pretending, and the rest of the layout already makes room for it.
+        // Poll the engine at most every few seconds: it answers instantly when it is running.
+        let now = ui.input(|i| i.time);
+        if s.piano.truemidi_checked.is_none_or(|t| now - t > 3.0) {
+            s.piano.truemidi_checked = Some(now);
+            s.piano.truemidi_health = crate::truemidi::health().ok().flatten();
+        }
         let dock = Rect::from_min_max(pos2(body.right() - TRUEMIDI_W, body.top()), body.max);
-        ui.painter().rect_filled(dock, 0.0, Color32::from_gray(0x22));
+        ui.painter()
+            .rect_filled(dock, 0.0, Color32::from_gray(0x22));
         ui.painter().vline(
             dock.left(),
             dock.y_range(),
             Stroke::new(1.0, Color32::from_gray(0x14)),
         );
         ui.painter().text(
-            pos2(dock.left() + 12.0, dock.top() + 18.0),
+            pos2(dock.left() + 12.0, dock.top() + 16.0),
             Align2::LEFT_TOP,
             "TrueMIDI",
             FontId::proportional(15.0),
             Color32::from_gray(0xe8),
         );
-        ui.painter().circle_filled(
-            pos2(dock.left() + 96.0, dock.top() + 23.0),
-            4.0,
-            Color32::from_rgb(0xe0, 0x8a, 0x3a),
-        );
+        let (dot, line) = match &s.piano.truemidi_health {
+            Some(h) if h.muscriptor => (
+                Color32::from_rgb(0x6c, 0xd0, 0x5a),
+                format!(
+                    "engine ready · MuScriptor{}",
+                    if h.busy { " · busy" } else { "" }
+                ),
+            ),
+            Some(_) => (
+                Color32::from_rgb(0xd8, 0xc0, 0x40),
+                "engine ready · Classic only".to_string(),
+            ),
+            None => (
+                Color32::from_rgb(0xe0, 0x8a, 0x3a),
+                format!(
+                    "engine not running · {}",
+                    crate::truemidi::ENDPOINT.trim_start_matches("http://")
+                ),
+            ),
+        };
+        ui.painter()
+            .circle_filled(pos2(dock.left() + 96.0, dock.top() + 22.0), 4.0, dot);
         ui.painter().text(
-            pos2(dock.left() + 106.0, dock.top() + 18.0),
+            pos2(dock.left() + 106.0, dock.top() + 16.0),
             Align2::LEFT_TOP,
-            "engine not connected",
+            line,
             FontId::proportional(11.0),
             TEXT_DIM,
         );
         ui.painter().text(
             pos2(dock.left() + 12.0, dock.top() + 48.0),
             Align2::LEFT_TOP,
-            "Drop audio, or Record from an input.\nThe engine listens on 127.0.0.1:8765.",
+            "Drop audio, or Record from an input.\nTranscription comes next.",
             FontId::proportional(11.5),
             TEXT_DIM,
         );
@@ -1024,7 +1054,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 
     // Layout.
     let insp = Rect::from_min_size(body.min, vec2(INSPECTOR_W, body.height()));
-    let dock_w = if s.piano.show_truemidi { TRUEMIDI_W } else { 0.0 };
+    let dock_w = if s.piano.show_truemidi {
+        TRUEMIDI_W
+    } else {
+        0.0
+    };
     let editor = Rect::from_min_max(
         pos2(insp.right(), body.top()),
         pos2(body.right() - dock_w, body.bottom()),
