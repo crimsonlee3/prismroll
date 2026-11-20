@@ -1234,6 +1234,11 @@ impl eframe::App for App {
         if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             self.project.playing = !self.project.playing;
         }
+        // Logic: Return starts the song from the beginning (not while typing).
+        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.project.position_beats = 0.0;
+            self.project.playing = true;
+        }
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(&ctx, &mut self.project, &mut self.ui);
         }
