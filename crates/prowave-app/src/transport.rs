@@ -582,7 +582,7 @@ fn lcd(
     );
 
     // Column 3: tempo (drag vertically to change it, like Logic).
-    let tempo_rect = Rect::from_min_size(pos2(x0 + 252.0, rect.top()), vec2(84.0, rect.height()));
+    let tempo_rect = Rect::from_min_size(pos2(x0 + 248.0, rect.top()), vec2(76.0, rect.height()));
     let resp = ui.interact(
         tempo_rect,
         egui::Id::unique(("control_bar", "tempo")),
@@ -643,13 +643,13 @@ fn lcd(
         pos2(tempo_rect.center().x, bot + 2.0),
         Align2::CENTER_TOP,
         tr("Keep Tempo"),
-        fitting_font(g, tr("Keep Tempo"), 13.5, 82.0),
+        fitting_font(g, tr("Keep Tempo"), 12.0, 70.0),
         pal.text,
     );
 
     // Column 4: time signature / division. Drag the numerator or the denominator up or down,
     // like the tempo.
-    let sig_x = x0 + 360.0;
+    let sig_x = x0 + 352.0;
     let half = vec2(24.0, bot - rect.top());
     for (part, left) in [
         (SigPart::Numerator, sig_x - 24.0),
@@ -690,29 +690,37 @@ fn lcd(
         pal.text,
     );
     g.text(
-        pos2(sig_x + 3.0, bot + 1.0),
+        pos2(sig_x, bot + 2.0),
         Align2::CENTER_TOP,
-        "/16",
-        FontId::proportional(16.0),
+        "1/16",
+        FontId::proportional(13.0),
         pal.text,
     );
 
     // Column 5: MIDI in/out activity.
     g.text(
-        pos2(x0 + 386.0, top + 3.0),
+        pos2(x0 + 392.0, top + 3.0),
         Align2::LEFT_TOP,
         tr("No In"),
-        fitting_font(g, tr("No In"), 13.5, 84.0),
+        fitting_font(g, tr("No In"), 11.5, 44.0),
         pal.text,
     );
     g.text(
-        pos2(x0 + 386.0, bot + 2.0),
+        pos2(x0 + 392.0, bot + 2.0),
         Align2::LEFT_TOP,
         tr("No Out"),
-        fitting_font(g, tr("No Out"), 13.5, 84.0),
+        fitting_font(g, tr("No Out"), 11.5, 44.0),
         pal.text,
     );
 
+    // A hairline between the timing values and the load meters.
+    g.line_segment(
+        [
+            pos2(rect.right() - 128.0, rect.top() + 6.0),
+            pos2(rect.right() - 128.0, rect.bottom() - 6.0),
+        ],
+        Stroke::new(1.0, Color32::from_black_alpha(90)),
+    );
     // Column 6: CPU (audio-callback DSP load) and HD (disk streaming load) meters.
     for (i, (label, load, hint)) in [
         ("CPU", cpu_load, tr("Audio DSP load: {}%")),
@@ -721,18 +729,19 @@ fn lcd(
     .into_iter()
     .enumerate()
     {
-        let y = rect.top() + 12.0 + i as f32 * 18.0;
+        let y = rect.top() + 13.0 + i as f32 * 19.0;
+        let label_x = rect.right() - 118.0;
         g.text(
-            pos2(x0 + 474.0, y),
+            pos2(label_x, y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(7.0),
+            FontId::proportional(8.5),
             pal.dim,
         );
-        let m = Rect::from_min_size(pos2(x0 + 490.0, y - 2.0), vec2(40.0, 4.0));
+        let m = Rect::from_min_size(pos2(label_x + 26.0, y - 3.0), vec2(58.0, 6.0));
         if label == "CPU" {
             // Clicking the CPU meter shows how the machine's cores are being used.
-            let hit = Rect::from_min_size(pos2(x0 + 470.0, y - 7.0), vec2(64.0, 14.0));
+            let hit = Rect::from_min_size(pos2(label_x - 6.0, y - 8.0), vec2(96.0, 16.0));
             let r = ui.interact(hit, egui::Id::unique("control_bar_cores"), Sense::click());
             if r.clicked() {
                 s.show_cores = !s.show_cores;
@@ -740,7 +749,13 @@ fn lcd(
             r.on_hover_text("CPU load: click for the cores");
         }
         g.rect_filled(m, 1.0, Color32::from_gray(0x2c));
-        let load = load.clamp(0.0, 1.0);
+        // A load that is not a real number must not paint an overload: the meter read 100% red
+        // while idle, which is the worst possible lie for a CPU meter.
+        let load = if load.is_finite() {
+            load.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let fill = Rect::from_min_size(m.min, vec2(m.width() * load, m.height()));
         let color = if load >= 0.9 {
             Color32::from_rgb(0xe0, 0x40, 0x30)
@@ -748,7 +763,14 @@ fn lcd(
             pal.text
         };
         g.rect_filled(fill, 1.0, color);
-        let hover = m.expand2(vec2(14.0, 4.0)).with_min_x(x0 + 470.0);
+        g.text(
+            pos2(m.right() + 5.0, y),
+            Align2::LEFT_CENTER,
+            format!("{:.0}%", load * 100.0),
+            FontId::proportional(8.0),
+            pal.dim,
+        );
+        let hover = m.expand2(vec2(14.0, 4.0)).with_min_x(label_x - 6.0);
         ui.interact(
             hover,
             egui::Id::unique(("lcd", "meter", label)),
