@@ -2285,6 +2285,14 @@ fn instrument_slot(
     }
 }
 
+/// The other format on the same channel: what a click on the format ring does.
+pub(crate) fn toggled_format(source: prowave_engine::InputSource) -> prowave_engine::InputSource {
+    match source {
+        prowave_engine::InputSource::Mono(c) => prowave_engine::InputSource::Stereo(c),
+        prowave_engine::InputSource::Stereo(c) => prowave_engine::InputSource::Mono(c),
+    }
+}
+
 fn input_slot(
     ui: &Ui,
     g: &Painter,
@@ -2304,7 +2312,16 @@ fn input_slot(
     if matches!(source, InputSource::Stereo(_)) {
         g.circle_stroke(ring + vec2(3.0, 0.0), 3.5, stroke(TEXT));
     }
-    let resp = ui.interact(r, id, Sense::click());
+    // Logic's format ring: one click switches between mono and stereo on the same channel,
+    // instead of digging through the menu for it.
+    let ring_r = Rect::from_min_size(r.min, vec2(18.0, r.height()));
+    let menu_r = Rect::from_min_max(pos2(r.left() + 18.0, r.top()), r.max);
+    let ring_resp = ui.interact(ring_r, id.with("format"), Sense::click());
+    if ring_resp.clicked() {
+        p.tracks[i].input = toggled_format(source);
+    }
+    ring_resp.on_hover_text("Click to switch between mono and stereo");
+    let resp = ui.interact(menu_r, id, Sense::click());
     if resp.clicked() {
         inputs.refresh();
     }
@@ -2824,6 +2841,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             "mixer",
             NameStyle::Coloured,
         );
+    }
+}
+
+#[cfg(test)]
+mod format_toggle_tests {
+    use super::toggled_format;
+    use prowave_engine::InputSource;
+
+    /// Logic's input format ring: one click flips mono/stereo on the same channel.
+    #[test]
+    fn the_ring_switches_between_mono_and_stereo_on_the_same_channel() {
+        assert_eq!(toggled_format(InputSource::Mono(0)), InputSource::Stereo(0));
+        assert_eq!(toggled_format(InputSource::Stereo(0)), InputSource::Mono(0));
+        assert_eq!(toggled_format(InputSource::Mono(3)), InputSource::Stereo(3));
     }
 }
 
