@@ -5,6 +5,7 @@
 //! Every control is automatable: moving one while the project plays writes it, and it moves by
 //! itself when its lane is played.
 use crate::automation;
+use crate::fx_look;
 use crate::i18n::{tr, trf};
 use crate::mixer::Meters;
 use crate::model::{AutoTarget, Insert, Project, Track};
@@ -22,21 +23,16 @@ const CURVE_RATE: f32 = 48_000.0;
 const AMP_W: f32 = 470.0;
 const AMP_H: f32 = 146.0;
 
-// The window palette: a warm charcoal rack, one signal accent per effect family.
-const WIN_BG: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x1e);
-const HEAD_BG: Color32 = Color32::from_rgb(0x23, 0x25, 0x2a);
-const INSET: Color32 = Color32::from_rgb(0x12, 0x13, 0x16);
-const LINE: Color32 = Color32::from_rgb(0x30, 0x33, 0x3a);
-const TXT: Color32 = Color32::from_rgb(0xe8, 0xe6, 0xe1);
-const DIM: Color32 = Color32::from_rgb(0x96, 0x9d, 0xa8);
-const FAINT: Color32 = Color32::from_rgb(0x5f, 0x66, 0x70);
-
-const EQ_BLUE: Color32 = Color32::from_rgb(0x6f, 0xb2, 0xff);
-const DYN_AMBER: Color32 = Color32::from_rgb(0xe8, 0xb4, 0x5a);
-const SPACE_VIOLET: Color32 = Color32::from_rgb(0xa9, 0x8b, 0xf5);
-const TIME_BLUE: Color32 = Color32::from_rgb(0x8f, 0x9c, 0xff);
-const DRIVE_RUST: Color32 = Color32::from_rgb(0xe0, 0x7a, 0x5f);
-const FILTER_TEAL: Color32 = Color32::from_rgb(0x5f, 0xd1, 0xc5);
+// The window palette: the design system's dark theme (see `fx_look::tokens`).
+const WIN_BG: Color32 = fx_look::tokens::BG_BOTTOM;
+const HEAD_BG: Color32 = fx_look::tokens::BAR;
+const INSET: Color32 = fx_look::tokens::BG_BOTTOM;
+const LINE: Color32 = fx_look::tokens::EDGE;
+const TXT: Color32 = fx_look::tokens::TEXT;
+const DIM: Color32 = fx_look::tokens::LABEL;
+const FAINT: Color32 = fx_look::tokens::FAINT;
+/// The one signal accent of the stock plug-in windows: Pro Wave blue.
+const ACCENT: Color32 = fx_look::tokens::ACCENT;
 
 /// A slider the user moved: parameter number, new value, and whether the gesture ended.
 pub(crate) struct Edit {
@@ -57,27 +53,37 @@ enum Family {
 }
 
 fn family(kind: FxKind) -> (Family, &'static str, Color32) {
-    match kind {
+    let (family, name) = match kind {
         // A plug-in has its own window (a LADSPA one `plugin_rack`, a hosted one `plugin_window`).
-        FxKind::Plugin => (Family::Filter, "Plug-in", FILTER_TEAL),
-        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq => (Family::Eq, "EQ", EQ_BLUE),
+        FxKind::Plugin => (Family::Filter, "Plug-in"),
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq => (Family::Eq, "EQ"),
         FxKind::Compressor | FxKind::MultiComp | FxKind::Gate | FxKind::Limiter => {
-            (Family::Dynamics, "Dynamics", DYN_AMBER)
+            (Family::Dynamics, "Dynamics")
         }
-        FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
-        FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time", TIME_BLUE),
-        FxKind::Overdrive | FxKind::Amp => (Family::Drive, "Drive", DRIVE_RUST),
-        FxKind::Filter => (Family::Filter, "Filter", FILTER_TEAL),
+        FxKind::Reverb => (Family::Space, "Space"),
+        FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time"),
+        FxKind::Overdrive | FxKind::Amp => (Family::Drive, "Drive"),
+        FxKind::Filter => (Family::Filter, "Filter"),
+    };
+    // The design system has one accent, Pro Wave blue, in every window.
+    (family, name, ACCENT)
+}
+
+/// The window size of a stock plug-in, from the design mockups: 820×520 for the dynamics
+/// windows, 920×560 for the EQ, filter, delay and multi-band windows.
+fn window_size(kind: FxKind) -> egui::Vec2 {
+    match kind {
+        FxKind::Compressor | FxKind::Gate | FxKind::Limiter => egui::vec2(820.0, 520.0),
+        _ => egui::vec2(920.0, 560.0),
     }
 }
 
-fn window_width(kind: FxKind) -> f32 {
-    match kind {
-        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq => 632.0,
-        FxKind::Amp => AMP_W + 28.0,
-        FxKind::MultiComp => 604.0,
-        _ => 560.0,
-    }
+/// The strip between the top and bottom bars: where a display draws.
+fn display_rect(win: Rect) -> Rect {
+    Rect::from_min_max(
+        pos2(win.left(), win.top() + fx_look::TOP_BAR_H),
+        pos2(win.right(), win.bottom() - fx_look::BOTTOM_BAR_H),
+    )
 }
 
 /// Draws the effect window for the insert the Mixer opened, if any.
@@ -121,7 +127,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     };
     if insert.kind == FxKind::Reverb {
         #[allow(deprecated)]
-        let id = egui::Id::new(("space_designer", ti, slot));
+        let id = egui::Id::unique(("space_designer", ti, slot));
         let (edited, edits, open) = crate::space_designer_ui::window(
             ctx,
             &insert,
@@ -135,49 +141,1257 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         return;
     }
     let mut open = true;
-    let title = if master {
-        format!("{} · {}", tr("Stereo Out"), insert.label())
+    let mut close = false;
+    let owner = if master {
+        tr("Stereo Out").to_string()
     } else {
-        format!("{} · {}", p.tracks[ti].name, insert.label())
+        p.tracks[ti].name.clone()
     };
+    let title = format!("{} · {}", owner, insert.label());
     let beat = p.position_beats;
     let mut edited = insert;
     let mut edits: Vec<Edit> = Vec::new();
     let (_, family_name, accent) = family(edited.kind);
-    let frame = egui::Frame::NONE
-        .fill(WIN_BG)
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::ZERO);
+    let frame = fx_look::window_chrome();
+    let mut win_rect = Rect::NOTHING;
     egui::Window::new(title)
         .id(egui::Id::unique("fx_window"))
+        .title_bar(false)
         .open(&mut open)
         .resizable(false)
         .frame(frame)
         .show(ctx, |ui| {
-            header(ui, &mut edited, &mut edits, family_name, accent);
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| {
-                    ui.set_width(window_width(edited.kind));
-                    visual(ui, &edited, reduction, beat, accent);
-                    ui.add_space(10.0);
-                    if edited.kind == FxKind::Amp {
-                        amp_faceplate(ui, &mut edited, track, slot, beat, &mut edits);
-                    } else if edited.kind == FxKind::Plugin {
-                        plugin_rack(ui, &edited, track, slot, beat, accent, &mut edits);
-                    } else {
-                        knob_rack(ui, &mut edited, track, slot, beat, accent, &mut edits);
-                    }
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new("Drag a knob to adjust · double-click to reset")
-                            .size(9.5)
-                            .color(FAINT),
-                    );
-                });
+            let size = window_size(edited.kind);
+            let body = fx_look::window_frame(ui);
+            body.show(ui, |ui| {
+                let (win, _) = ui.allocate_exact_size(size, Sense::hover());
+                win_rect = win;
+                display(
+                    ui,
+                    win,
+                    &edited,
+                    track,
+                    slot,
+                    beat,
+                    reduction,
+                    input_level,
+                    accent,
+                    &mut edits,
+                );
+                top_bar(ui, win, &mut edited, family_name, &owner, &mut close);
+                if edited.kind != FxKind::Amp {
+                    control_panel(ui, win, &mut edited, track, slot, beat, accent, &mut edits);
+                }
+                bottom_bar(ui, win, &mut edited, input_level, reduction);
+            });
+            fx_look::finish_window(ui, win_rect);
         });
+    if close {
+        open = false;
+    }
     finish(p, s, ti, slot, insert, edited, edits, open);
+}
+
+/// The single translucent top bar of the mockups: mark and name on the left, the preset field
+/// in the middle, and the window buttons on the right.
+fn top_bar(
+    ui: &mut Ui,
+    win: Rect,
+    edited: &mut Insert,
+    _family_name: &str,
+    owner: &str,
+    close: &mut bool,
+) {
+    let bar = Rect::from_min_size(win.min, egui::vec2(win.width(), fx_look::TOP_BAR_H));
+    let painter = &ui.painter_at(win);
+    fx_look::paint_bar(painter, bar, true);
+
+    // Logo: 22×22, 12 px from the left, vertically centred.
+    let logo = Rect::from_center_size(
+        pos2(bar.left() + 12.0 + 11.0, bar.center().y),
+        egui::vec2(22.0, 22.0),
+    );
+    fx_look::logo(painter, logo);
+    painter.text(
+        pos2(logo.right() + 9.0, bar.center().y),
+        Align2::LEFT_CENTER,
+        edited.label(),
+        FontId::proportional(14.0),
+        fx_look::tokens::TEXT,
+    );
+
+    // The preset field: 300×28, radius 9, with the usual chevrons and star. Presets are not
+    // implemented yet, so the field shows the track the plug-in sits on.
+    let pill = Rect::from_center_size(
+        pos2(bar.center().x, bar.center().y),
+        egui::vec2(300.0, 28.0),
+    );
+    painter.rect_filled(
+        pill,
+        CornerRadius::same(9),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 82),
+    );
+    painter.rect_stroke(
+        pill,
+        CornerRadius::same(9),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 13)),
+        StrokeKind::Inside,
+    );
+    chevron(
+        painter,
+        pos2(pill.left() + 17.0, pill.center().y),
+        -1.0,
+        fx_look::tokens::LABEL,
+    );
+    let owner_galley = painter.layout_no_wrap(
+        owner.to_string(),
+        FontId::proportional(12.0),
+        fx_look::tokens::TEXT,
+    );
+    painter.galley(
+        pos2(
+            pill.center().x - owner_galley.size().x / 2.0,
+            pill.center().y - owner_galley.size().y / 2.0,
+        ),
+        owner_galley,
+        fx_look::tokens::TEXT,
+    );
+    star(
+        painter,
+        pos2(pill.right() - 25.0, pill.center().y),
+        6.5,
+        fx_look::tokens::WARN,
+    );
+    chevron(
+        painter,
+        pos2(pill.right() - 11.0, pill.center().y),
+        1.0,
+        fx_look::tokens::LABEL,
+    );
+
+    // Buttons, right to left: close, settings, help, A/B, redo, reset.
+    let mut right = bar.right() - 12.0;
+    let close_rect = Rect::from_min_size(
+        pos2(right - 26.0, bar.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    if fx_look::icon_button(ui, close_rect, ui.make_persistent_id("fx_close")).clicked() {
+        *close = true;
+    }
+    close_glyph(painter, close_rect.center(), fx_look::tokens::LABEL);
+    right -= 30.0;
+
+    let settings_rect = Rect::from_min_size(
+        pos2(right - 26.0, bar.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    fx_look::icon_button(ui, settings_rect, ui.make_persistent_id("fx_settings"));
+    gear_glyph(painter, settings_rect.center(), fx_look::tokens::LABEL);
+    right -= 30.0;
+
+    let help_rect = Rect::from_min_size(
+        pos2(right - 26.0, bar.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    fx_look::icon_button(ui, help_rect, ui.make_persistent_id("fx_help"));
+    help_glyph(painter, help_rect.center(), fx_look::tokens::LABEL);
+    right -= 30.0;
+
+    // A/B: two 26×26 buttons; A is the lit one.
+    let ab_b = Rect::from_min_size(
+        pos2(right - 26.0, bar.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    let ab_a = Rect::from_min_size(
+        pos2(right - 56.0, bar.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    painter.rect_filled(
+        ab_b,
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 9),
+    );
+    painter.add(fx_look::gradient_shape(
+        ab_a,
+        Color32::from_rgba_unmultiplied(91, 155, 255, 220),
+        Color32::from_rgba_unmultiplied(47, 111, 216, 220),
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+    ));
+    painter.text(
+        ab_a.center(),
+        Align2::CENTER_CENTER,
+        "A",
+        FontId::proportional(11.0),
+        fx_look::tokens::TEXT,
+    );
+    painter.text(
+        ab_b.center(),
+        Align2::CENTER_CENTER,
+        "B",
+        FontId::proportional(11.0),
+        fx_look::tokens::LABEL,
+    );
+    right -= 60.0;
+
+    let redo_rect = Rect::from_min_size(
+        pos2(right - 26.0, bar.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    fx_look::icon_button(ui, redo_rect, ui.make_persistent_id("fx_redo"));
+    redo_glyph(painter, redo_rect.center(), fx_look::tokens::LABEL);
+    right -= 30.0;
+
+    // Undo doubles as Reset until the plug-in has its own undo history.
+    let reset_rect = Rect::from_min_size(
+        pos2(right - 26.0, bar.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    if fx_look::icon_button(ui, reset_rect, ui.make_persistent_id("fx_reset"))
+        .on_hover_text(tr("Reset"))
+        .clicked()
+    {
+        edited.params = edited.kind.defaults();
+    }
+    undo_glyph(painter, reset_rect.center(), fx_look::tokens::LABEL);
+}
+
+/// The bottom bar: the processing context on the left, Bypass, and the size buttons on the
+/// right. Items whose engine feature does not exist yet are drawn quiet and do nothing.
+fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, reduction: f32) {
+    let bar = Rect::from_min_size(
+        pos2(win.left(), win.bottom() - fx_look::BOTTOM_BAR_H),
+        egui::vec2(win.width(), fx_look::BOTTOM_BAR_H),
+    );
+    let painter = &ui.painter_at(win);
+    fx_look::paint_bar(painter, bar, false);
+    let cy = bar.center().y;
+    let mut x = bar.left() + 12.0;
+
+    midi_glyph(painter, pos2(x + 6.0, cy), fx_look::tokens::LABEL);
+    fx_look::label_text(
+        painter,
+        pos2(x + 16.0, cy),
+        "MIDI Learn",
+        fx_look::tokens::LABEL,
+        fx_look::TrackAlign::Left,
+    );
+    x += 88.0;
+    divider(painter, pos2(x, cy), bar.height());
+    x += 12.0;
+
+    fx_look::label_text(
+        painter,
+        pos2(x, cy),
+        "Channel",
+        fx_look::tokens::LABEL,
+        fx_look::TrackAlign::Left,
+    );
+    x += 50.0;
+    fx_look::mono_text(
+        painter,
+        pos2(x, cy),
+        "Stereo",
+        11.0,
+        fx_look::tokens::TEXT,
+        fx_look::TrackAlign::Left,
+    );
+    x += 52.0;
+
+    if edited.kind == FxKind::Compressor {
+        divider(painter, pos2(x, cy), bar.height());
+        x += 12.0;
+        let in_db = level_db(input_level);
+        let out_db = in_db - reduction.clamp(0.0, 24.0) + edited.params[4];
+        for (label, value) in [("In", in_db), ("Out", out_db)] {
+            fx_look::label_text(
+                painter,
+                pos2(x, cy),
+                label,
+                fx_look::tokens::LABEL,
+                fx_look::TrackAlign::Left,
+            );
+            x += 22.0;
+            let text = format!("{value:.1} dB");
+            let galley =
+                painter.layout_no_wrap(text, FontId::monospace(11.0), fx_look::tokens::TEXT);
+            painter.galley(
+                pos2(x, cy - galley.size().y / 2.0),
+                galley,
+                fx_look::tokens::TEXT,
+            );
+            x += 58.0;
+        }
+    }
+
+    divider(painter, pos2(x, cy), bar.height());
+    x += 12.0;
+    let bypass_rect = Rect::from_min_size(pos2(x, cy - 10.0), egui::vec2(66.0, 20.0));
+    if ui
+        .interact(
+            bypass_rect,
+            ui.make_persistent_id("fx_bypass"),
+            Sense::click(),
+        )
+        .clicked()
+    {
+        edited.bypass = !edited.bypass;
+    }
+    let bypass_ink = if edited.bypass {
+        fx_look::tokens::ACCENT
+    } else {
+        fx_look::tokens::LABEL
+    };
+    power_glyph(painter, pos2(x + 5.0, cy), 6.0, bypass_ink);
+    fx_look::label_text(
+        painter,
+        pos2(x + 16.0, cy),
+        "Bypass",
+        bypass_ink,
+        fx_look::TrackAlign::Left,
+    );
+
+    // S M L XL, M lit, as the mockups' size selector, then the full-screen glyph.
+    let mut right = bar.right() - 12.0 - 20.0;
+    for (label, lit) in [("XL", false), ("L", false), ("M", true), ("S", false)] {
+        let galley = painter.layout_no_wrap(
+            label.to_string(),
+            FontId::proportional(11.0),
+            if lit {
+                fx_look::tokens::TEXT
+            } else {
+                fx_look::tokens::LABEL
+            },
+        );
+        let w = galley.size().x.max(12.0) + 10.0;
+        let rect = Rect::from_min_size(pos2(right - w, cy - 9.0), egui::vec2(w, 18.0));
+        if lit {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(5),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+            );
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(5),
+                Stroke::new(1.0, fx_look::tokens::EDGE),
+                StrokeKind::Inside,
+            );
+        }
+        painter.galley(
+            pos2(
+                rect.center().x - galley.size().x / 2.0,
+                cy - galley.size().y / 2.0,
+            ),
+            galley,
+            if lit {
+                fx_look::tokens::TEXT
+            } else {
+                fx_look::tokens::LABEL
+            },
+        );
+        right -= w + 4.0;
+    }
+    let fs = Rect::from_center_size(pos2(bar.right() - 15.0, cy), egui::vec2(12.0, 12.0));
+    for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let corner = fs.center() + egui::vec2(dx * 5.0, dy * 5.0);
+        painter.line_segment(
+            [corner, corner + egui::vec2(-dx * 3.5, 0.0)],
+            Stroke::new(1.2, fx_look::tokens::LABEL),
+        );
+        painter.line_segment(
+            [corner, corner + egui::vec2(0.0, -dy * 3.5)],
+            Stroke::new(1.2, fx_look::tokens::LABEL),
+        );
+    }
+}
+
+/// Draws the effect's display, behind the bars and the floating control panel.
+#[allow(clippy::too_many_arguments)]
+fn display(
+    ui: &mut Ui,
+    win: Rect,
+    insert: &Insert,
+    track: &Track,
+    slot: usize,
+    beat: f64,
+    reduction: f32,
+    input_level: f32,
+    accent: Color32,
+    edits: &mut Vec<Edit>,
+) {
+    let params = insert.kind.clamp_params(insert.params);
+    match insert.kind {
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq => {
+            eq_display(ui, win, insert.kind, &params, accent)
+        }
+        FxKind::Compressor | FxKind::Gate | FxKind::Limiter => dynamics_display(
+            ui,
+            win,
+            insert.kind,
+            &params,
+            reduction,
+            input_level,
+            accent,
+        ),
+        FxKind::Amp => {
+            let area = Rect::from_center_size(
+                pos2(win.center().x, win.center().y - 30.0),
+                egui::vec2(AMP_W + 40.0, AMP_H + 90.0),
+            );
+            let mut amp_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(area)
+                    .id_salt(("fx_amp", slot)),
+            );
+            let mut amp_insert = *insert;
+            amp_faceplate(&mut amp_ui, &mut amp_insert, track, slot, beat, edits);
+        }
+        FxKind::Plugin => {}
+        _ => {
+            let area = Rect::from_min_max(
+                pos2(win.left() + 24.0, win.top() + fx_look::TOP_BAR_H + 8.0),
+                pos2(
+                    win.right() - 24.0,
+                    win.bottom() - fx_look::BOTTOM_BAR_H - fx_look::CONTROL_PANEL_H - 20.0,
+                ),
+            );
+            let mut visual_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(area)
+                    .id_salt(("fx_visual", slot)),
+            );
+            visual(&mut visual_ui, insert, reduction, beat, accent);
+        }
+    }
+}
+
+/// The glass control panel at the bottom: the 2–5 main knobs, plus an Advanced reveal for the
+/// effects with more parameters than fit on the face.
+#[allow(clippy::too_many_arguments)]
+fn control_panel(
+    ui: &mut Ui,
+    win: Rect,
+    insert: &mut Insert,
+    track: &Track,
+    slot: usize,
+    beat: f64,
+    accent: Color32,
+    edits: &mut Vec<Edit>,
+) {
+    if insert.kind == FxKind::Plugin {
+        let panel = Rect::from_min_max(
+            pos2(win.left() + 14.0, win.bottom() - 48.0 - 124.0),
+            pos2(win.right() - 14.0, win.bottom() - 48.0),
+        );
+        fx_look::glass(&ui.painter_at(win), panel, fx_look::RADIUS_PANEL);
+        let mut cui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(panel.shrink2(egui::vec2(18.0, 10.0)))
+                .id_salt(("fx_plugin_rack", slot)),
+        );
+        plugin_rack(&mut cui, insert, track, slot, beat, accent, edits);
+        return;
+    }
+
+    let params = insert.kind.params();
+    let n = params.len();
+    if n == 0 {
+        return;
+    }
+    let advanced_id = egui::Id::unique(("fx_advanced", slot, insert.kind.name()));
+    let mut advanced = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<bool>(advanced_id).unwrap_or(false));
+    let cols = 5;
+    let visible = if advanced { n } else { n.min(cols) };
+    let rows = visible.div_ceil(cols);
+    let extra = rows.saturating_sub(1) as f32 * 110.0;
+    let panel = Rect::from_min_max(
+        pos2(
+            win.left() + fx_look::CONTROL_PANEL_SIDE,
+            win.bottom() - fx_look::CONTROL_PANEL_BOTTOM - fx_look::CONTROL_PANEL_H - extra,
+        ),
+        pos2(
+            win.right() - fx_look::CONTROL_PANEL_SIDE,
+            win.bottom() - fx_look::CONTROL_PANEL_BOTTOM,
+        ),
+    );
+    let painter = &ui.painter_at(win);
+    fx_look::glass(painter, panel, fx_look::RADIUS_PANEL);
+    fx_look::tracked_text(
+        painter,
+        pos2(panel.left() + 18.0, panel.top() + 16.0),
+        "CONTROLS",
+        FontId::proportional(9.0),
+        fx_look::tokens::LABEL,
+        fx_look::SECTION_TRACKING,
+        fx_look::TrackAlign::Left,
+    );
+
+    if n > cols {
+        let rect = Rect::from_min_size(
+            pos2(panel.right() - 18.0 - 96.0, panel.top() + 10.0),
+            egui::vec2(96.0, 24.0),
+        );
+        let mut button_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::left_to_right(Align::Center))
+                .id_salt(("fx_advanced_ui", slot)),
+        );
+        if fx_look::button_sized(&mut button_ui, "Advanced", 11.0, 24.0).clicked() {
+            advanced = !advanced;
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(advanced_id, advanced));
+        }
+    }
+
+    let size = fx_look::KNOB_SIZE;
+    let gap = 10.0;
+    let row_h = size + 27.0;
+    let mut first_cell = Rect::NOTHING;
+    for row in 0..rows {
+        let first = row * cols;
+        let count = visible.saturating_sub(first).min(cols);
+        if count == 0 {
+            break;
+        }
+        let width = count as f32 * size + (count - 1) as f32 * gap;
+        let left = panel.center().x - width / 2.0;
+        let top = panel.bottom() - 8.0 - row_h - (rows - 1 - row) as f32 * (row_h + 3.0);
+        for i in 0..count {
+            let k = first + i;
+            let info = &params[k];
+            let mut renamed;
+            let info = if insert.kind == FxKind::Compressor && k == 4 {
+                renamed = *info;
+                renamed.name = "Output";
+                &renamed
+            } else {
+                info
+            };
+            let target = AutoTarget::Fx {
+                slot: slot as u8,
+                param: k as u8,
+            };
+            let played = track.auto.played(target, beat);
+            let value = played
+                .map(|n| info.from_norm(n))
+                .unwrap_or(insert.params[k]);
+            let locked = played.is_some() || !automation::editable(track, target);
+            let automated = !track.auto.lane(target).is_empty();
+            let cell = Rect::from_min_size(
+                pos2(left + i as f32 * (size + gap), top),
+                egui::vec2(size, row_h),
+            );
+            if row == 0 && i == 0 {
+                first_cell = cell;
+            }
+            let mut knob_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(cell)
+                    .layout(Layout::top_down(Align::Center))
+                    .id_salt(("fx_knob", slot, k)),
+            );
+            let change = param_knob(
+                &mut knob_ui,
+                info,
+                value,
+                locked,
+                automated,
+                accent,
+                insert.kind,
+                None,
+                size,
+            );
+            if let Some((value, ended)) = change {
+                edits.push(Edit {
+                    param: k,
+                    value,
+                    ended,
+                });
+            }
+        }
+    }
+    // The compressor's Threshold reads its value in a bubble above the knob, as the mockup
+    // does (the mockups use it as the drag value bubble).
+    if insert.kind == FxKind::Compressor && first_cell != Rect::NOTHING {
+        let info = &params[0];
+        let text = param_text(insert.kind, info, insert.params[0]);
+        let bubble = Rect::from_center_size(
+            pos2(first_cell.center().x, panel.top() - 6.0),
+            egui::vec2(132.0, 28.0),
+        );
+        painter.rect_filled(
+            bubble,
+            CornerRadius::same(fx_look::RADIUS_BUTTON),
+            Color32::from_rgba_unmultiplied(9, 12, 18, 235),
+        );
+        painter.rect_stroke(
+            bubble,
+            CornerRadius::same(fx_look::RADIUS_BUTTON),
+            Stroke::new(1.0, fx_look::tokens::ACCENT),
+            StrokeKind::Inside,
+        );
+        fx_look::mono_text(
+            painter,
+            bubble.center(),
+            &text,
+            11.0,
+            fx_look::tokens::TEXT,
+            fx_look::TrackAlign::Center,
+        );
+    }
+}
+
+/// The EQ display: the mockup's full-bleed curve over a 20 Hz–20 kHz grid, with band orbs.
+fn eq_display(
+    ui: &mut Ui,
+    win: Rect,
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    accent: Color32,
+) {
+    let painter = &ui.painter_at(win);
+    let plot = display_rect(win);
+    let x_of = |hz: f32| win.left() + (hz / 20.0).log10() / 3.0 * win.width();
+    let zero_y = plot.center().y;
+    let y_of = |db: f32| zero_y - db / 12.0 * (plot.height() * 0.42);
+
+    // Frequency grid and labels, as in the mockup.
+    const FREQS: [(f32, &str, bool); 10] = [
+        (20.0, "20", false),
+        (50.0, "50", false),
+        (100.0, "100", true),
+        (200.0, "200", false),
+        (500.0, "500", false),
+        (1_000.0, "1k", true),
+        (2_000.0, "2k", false),
+        (5_000.0, "5k", false),
+        (10_000.0, "10k", true),
+        (20_000.0, "20k", false),
+    ];
+    for (hz, label, strong) in FREQS {
+        let x = x_of(hz);
+        painter.line_segment(
+            [pos2(x, plot.top()), pos2(x, plot.bottom())],
+            Stroke::new(
+                1.0,
+                if strong {
+                    fx_look::tokens::GRID_STRONG
+                } else {
+                    fx_look::tokens::GRID
+                },
+            ),
+        );
+        if hz > 20.0 && hz < 20_000.0 {
+            painter.text(
+                pos2(x + 4.0, plot.bottom() - 6.0),
+                Align2::LEFT_BOTTOM,
+                label,
+                FontId::monospace(9.5),
+                fx_look::tokens::FAINT,
+            );
+        }
+    }
+    for db in [-12.0, -9.0, -6.0, -3.0, 3.0, 6.0, 9.0, 12.0] {
+        let y = y_of(db);
+        painter.line_segment(
+            [pos2(plot.left(), y), pos2(plot.right(), y)],
+            Stroke::new(
+                1.0,
+                if db == 0.0 {
+                    fx_look::tokens::GRID_STRONG
+                } else {
+                    fx_look::tokens::GRID
+                },
+            ),
+        );
+        painter.text(
+            pos2(win.right() - 8.0, y),
+            Align2::RIGHT_CENTER,
+            format!("{db:+.0}"),
+            FontId::monospace(9.0),
+            fx_look::tokens::FAINT,
+        );
+    }
+    // The 0 dB line is a little brighter, as the mockup's yellow band-3 line.
+    painter.line_segment(
+        [pos2(plot.left(), zero_y), pos2(plot.right(), zero_y)],
+        Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
+    );
+
+    // The summed curve, with a soft bloom and a fill that fades to the 0 dB line.
+    let n = 240;
+    let freqs: Vec<f32> = (0..=n)
+        .map(|i| 20.0 * 1000f32.powf(i as f32 / n as f32))
+        .collect();
+    let curve = prowave_engine::response_db(kind, *params, &freqs, CURVE_RATE);
+    let points: Vec<Pos2> = freqs
+        .iter()
+        .zip(&curve)
+        .map(|(hz, db)| pos2(x_of(*hz), y_of(db.clamp(-18.0, 18.0))))
+        .collect();
+    fill_to(&painter, &points, zero_y, accent.gamma_multiply(0.12));
+    for (width, alpha) in [(10.0f32, 0.10f32), (5.0, 0.18)] {
+        painter.add(Shape::line(
+            points.clone(),
+            Stroke::new(width, accent.gamma_multiply(alpha)),
+        ));
+    }
+    painter.add(Shape::line(
+        points,
+        Stroke::new(2.4, fx_look::tokens::CURVE),
+    ));
+
+    // Band orbs.
+    let bands: Vec<(f32, f32, usize)> = match kind {
+        FxKind::ChannelEq => vec![
+            (70.0, params[0], 0),
+            (params[2], params[1], 2),
+            (11_000.0, params[4], 4),
+        ],
+        FxKind::MultiEq => vec![
+            (params[0], params[1], 0),
+            (params[2], params[3], 1),
+            (params[5], params[6], 2),
+            (params[8], params[9], 3),
+            (params[11], params[12], 4),
+            (params[14], params[15], 5),
+        ],
+        _ => vec![
+            (70.0, params[0], 0),
+            (1_000.0, params[6], 2),
+            (11_000.0, params[12], 4),
+        ],
+    };
+    for (number, (hz, db, colour)) in bands.into_iter().enumerate() {
+        let c = pos2(x_of(hz), y_of(db.clamp(-18.0, 18.0)));
+        let colour = fx_look::tokens::BANDS[colour.min(5)];
+        painter.circle_filled(c, 13.0, colour.gamma_multiply(0.18));
+        painter.circle_filled(c, 9.0, fx_look::tokens::BG_BOTTOM);
+        painter.circle_stroke(c, 9.0, Stroke::new(2.0, colour));
+        painter.text(
+            c,
+            Align2::CENTER_CENTER,
+            (number + 1).to_string(),
+            FontId::monospace(9.0),
+            colour,
+        );
+    }
+
+    // Sketch and Grab pills, top left (visual placeholders: the sketch tools come later).
+    let sketch = Rect::from_min_size(
+        pos2(win.left() + 14.0, win.top() + fx_look::TOP_BAR_H + 12.0),
+        egui::vec2(92.0, 26.0),
+    );
+    let grab = Rect::from_min_size(
+        pos2(sketch.right() + 8.0, sketch.top()),
+        egui::vec2(86.0, 26.0),
+    );
+    for (rect, label, lit) in [(sketch, "Sketch", false), (grab, "Grab", true)] {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(8),
+            if lit {
+                Color32::from_rgba_unmultiplied(91, 155, 255, 40)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 9)
+            },
+        );
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(
+                1.0,
+                if lit {
+                    fx_look::tokens::ACCENT
+                } else {
+                    fx_look::tokens::GLASS_EDGE
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.0),
+            if lit {
+                fx_look::tokens::TEXT
+            } else {
+                fx_look::tokens::LABEL
+            },
+        );
+    }
+    // The range pills, top right: 3 / 6 / 12 / 30 dB (12 lit).
+    let range = Rect::from_min_size(
+        pos2(
+            win.right() - 14.0 - 232.0,
+            win.top() + fx_look::TOP_BAR_H + 12.0,
+        ),
+        egui::vec2(232.0, 26.0),
+    );
+    let mut range_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(range)
+            .layout(Layout::right_to_left(Align::Center))
+            .id_salt("fx_eq_range"),
+    );
+    fx_look::segmented(
+        &mut range_ui,
+        egui::Id::unique("fx_eq_range_seg"),
+        &["3", "6", "12", "30", "dB"],
+        2,
+    );
+}
+
+/// The dynamics display: the mockup's horizontal dB grid, threshold line, knee/transfer panel
+/// and IN/GR/OUT meters.
+fn dynamics_display(
+    ui: &mut Ui,
+    win: Rect,
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    reduction: f32,
+    input_level: f32,
+    accent: Color32,
+) {
+    let painter = &ui.painter_at(win);
+    let plot = display_rect(win);
+    let span = if kind == FxKind::Gate { 80.0 } else { 60.0 };
+    let shown = if kind == FxKind::Gate { 80.0 } else { 48.0 };
+    let y_of = |db: f32| plot.top() + (-db) / shown * plot.height();
+    let labels = (6..=(shown as i32)).step_by(6);
+    for db in labels.map(|d| -(d as f32)) {
+        let y = y_of(db);
+        painter.line_segment(
+            [pos2(win.left(), y), pos2(win.right(), y)],
+            Stroke::new(1.0, fx_look::tokens::GRID),
+        );
+        painter.text(
+            pos2(win.right() - 10.0, y - 2.0),
+            Align2::RIGHT_BOTTOM,
+            format!("{db:.0}"),
+            FontId::monospace(9.5),
+            fx_look::tokens::FAINT,
+        );
+    }
+
+    let threshold = params[0].clamp(-span, 0.0);
+    let threshold_y = y_of(threshold);
+    dashed_line(
+        &painter,
+        [
+            pos2(win.left(), threshold_y),
+            pos2(win.right(), threshold_y),
+        ],
+        6.0,
+        5.0,
+        fx_look::tokens::ACCENT,
+        1.2,
+    );
+    // Keep the threshold bubble above the control panel and its knob value bubble.
+    let bubble_top = (threshold_y - 32.0)
+        .min(win.bottom() - 234.0)
+        .max(win.top() + 58.0);
+    let bubble = Rect::from_min_size(
+        pos2(win.left() + 176.0, bubble_top),
+        egui::vec2(138.0, 28.0),
+    );
+    painter.rect_filled(
+        bubble,
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+        Color32::from_rgba_unmultiplied(9, 12, 18, 235),
+    );
+    painter.rect_stroke(
+        bubble,
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+        Stroke::new(1.0, fx_look::tokens::ACCENT),
+        StrokeKind::Inside,
+    );
+    fx_look::tracked_text(
+        painter,
+        pos2(bubble.left() + 10.0, bubble.center().y),
+        "THRESHOLD",
+        FontId::proportional(9.0),
+        fx_look::tokens::LABEL,
+        fx_look::SECTION_TRACKING,
+        fx_look::TrackAlign::Left,
+    );
+    fx_look::mono_text(
+        painter,
+        pos2(bubble.right() - 10.0, bubble.center().y),
+        &format!("{threshold:.1} dB"),
+        11.0,
+        fx_look::tokens::TEXT,
+        fx_look::TrackAlign::Right,
+    );
+
+    // The knee / transfer panel, top left: 148×172 at (14, 58).
+    let knee = Rect::from_min_size(
+        pos2(win.left() + 14.0, win.top() + 58.0),
+        egui::vec2(148.0, 172.0),
+    );
+    let body = fx_look::panel(ui, knee, "Knee · Transfer");
+    transfer_plot(
+        &painter,
+        body.shrink2(egui::vec2(0.0, 0.0)),
+        kind,
+        params,
+        accent,
+    );
+
+    // Meters, top right: 116×242 at (right-14-116, 58).
+    let meters_rect = Rect::from_min_size(
+        pos2(win.right() - 14.0 - 116.0, win.top() + 58.0),
+        egui::vec2(116.0, 242.0),
+    );
+    fx_look::glass(&painter, meters_rect, fx_look::RADIUS_FLOAT);
+    let in_db = level_db(input_level);
+    let out_db = in_db - reduction.clamp(0.0, 24.0) + params.get(4).copied().unwrap_or(0.0);
+    let gr = reduction.clamp(0.0, 30.0);
+    let meter_w = 12.0;
+    let meter_h = 180.0;
+    let top = meters_rect.top() + 30.0;
+    for (i, (value, color, label, downward)) in [
+        (in_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "IN", false),
+        (gr, fx_look::tokens::REDUCTION, "GR", true),
+        (out_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "OUT", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Three 32 px columns inside the 116 px panel, centred.
+        let cx = meters_rect.left() + 26.0 + i as f32 * 32.0;
+        let shown = if value.abs() >= 9.95 {
+            format!("{value:.0}")
+        } else {
+            format!("{value:.1}")
+        };
+        fx_look::mono_text(
+            painter,
+            pos2(cx, meters_rect.top() + 14.0),
+            &shown,
+            9.5,
+            if downward {
+                color
+            } else {
+                fx_look::tokens::TEXT
+            },
+            fx_look::TrackAlign::Center,
+        );
+        painter.rect_filled(
+            Rect::from_center_size(pos2(cx, top + meter_h / 2.0), egui::vec2(meter_w, meter_h)),
+            CornerRadius::same(3),
+            Color32::from_black_alpha(115),
+        );
+        let bar = Rect::from_center_size(
+            pos2(cx, top + meter_h / 2.0),
+            egui::vec2(meter_w - 4.0, meter_h - 4.0),
+        );
+        if downward {
+            let h = (gr / 30.0).clamp(0.0, 1.0) * bar.height();
+            painter.rect_filled(
+                Rect::from_min_size(bar.min, egui::vec2(bar.width(), h)),
+                CornerRadius::same(2),
+                color,
+            );
+        } else {
+            let norm = ((value.clamp(-60.0, 0.0) + 60.0) / 60.0).clamp(0.0, 1.0);
+            let h = norm * bar.height();
+            painter.rect_filled(
+                Rect::from_min_max(pos2(bar.left(), bar.bottom() - h), bar.max),
+                CornerRadius::same(2),
+                color,
+            );
+            // Peak tick.
+            painter.line_segment(
+                [
+                    pos2(bar.left(), bar.bottom() - h),
+                    pos2(bar.right(), bar.bottom() - h),
+                ],
+                Stroke::new(1.6, fx_look::tokens::TEXT),
+            );
+        }
+        fx_look::tracked_text(
+            painter,
+            pos2(cx, top + meter_h + 9.0),
+            label,
+            FontId::proportional(9.0),
+            fx_look::tokens::LABEL,
+            fx_look::SECTION_TRACKING,
+            fx_look::TrackAlign::Center,
+        );
+    }
+
+    // The range pills: 9 / 18 / 30 / 48 / 90 (48 lit).
+    let range = Rect::from_min_size(
+        pos2(win.left() + 176.0, win.top() + 58.0),
+        egui::vec2(230.0, 26.0),
+    );
+    let mut range_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(range)
+            .layout(Layout::left_to_right(Align::Center))
+            .id_salt("fx_dyn_range"),
+    );
+    fx_look::segmented(
+        &mut range_ui,
+        egui::Id::unique("fx_dyn_range_seg"),
+        &["9", "18", "30", "48", "90"],
+        3,
+    );
+}
+
+/// The knee panel's transfer curve, mapped into `rect`.
+fn transfer_plot(
+    painter: &egui::Painter,
+    rect: Rect,
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    accent: Color32,
+) {
+    let plot = rect.shrink2(egui::vec2(4.0, 0.0));
+    let span = 60.0f32;
+    let to_point = |x: f32, y: f32| {
+        pos2(
+            plot.left() + (x.clamp(-span, 0.0) + span) / span * plot.width(),
+            plot.bottom() - (y.clamp(-span, 0.0) + span) / span * plot.height(),
+        )
+    };
+    // Unity reference.
+    dashed_line(
+        painter,
+        [to_point(-span, -span), to_point(0.0, 0.0)],
+        4.0,
+        4.0,
+        fx_look::tokens::GRID_STRONG,
+        1.0,
+    );
+    let threshold = params[0];
+    let points: Vec<Pos2> = (0..=80)
+        .map(|i| {
+            let x = -span + span * i as f32 / 80.0;
+            let y = match kind {
+                FxKind::Compressor => {
+                    let ratio = params[1].max(1.0);
+                    let makeup = params[4];
+                    (if x <= threshold {
+                        x
+                    } else {
+                        threshold + (x - threshold) / ratio
+                    }) + makeup
+                }
+                FxKind::Gate => {
+                    let range = params[1];
+                    if x >= threshold {
+                        x
+                    } else {
+                        x + range
+                    }
+                }
+                _ => (x + params[0]).min(params[1]),
+            };
+            to_point(x, y)
+        })
+        .collect();
+    painter.add(Shape::line(
+        points.clone(),
+        Stroke::new(6.0, accent.gamma_multiply(0.12)),
+    ));
+    painter.add(Shape::line(
+        points,
+        Stroke::new(2.0, fx_look::tokens::CURVE),
+    ));
+    let dot = to_point(threshold, threshold);
+    painter.circle_filled(dot, 5.0, accent);
+    painter.circle_stroke(dot, 5.0, Stroke::new(1.0, fx_look::tokens::CURVE));
+}
+
+/// Fills the area between a curve and a horizontal line (any shape: thin vertical strips).
+fn fill_to(painter: &egui::Painter, points: &[Pos2], base_y: f32, color: Color32) {
+    if points.len() < 2 {
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    for p in points {
+        let i = mesh.vertices.len() as u32;
+        for y in [p.y, base_y] {
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: pos2(p.x, y),
+                uv: egui::epaint::WHITE_UV,
+                color,
+            });
+        }
+        if i >= 2 {
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i, i + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+fn dashed_line(
+    painter: &egui::Painter,
+    from_to: [Pos2; 2],
+    dash: f32,
+    gap: f32,
+    color: Color32,
+    width: f32,
+) {
+    let (a, b) = (from_to[0], from_to[1]);
+    let length = (b - a).length();
+    if length <= 0.0 {
+        return;
+    }
+    let dir = (b - a) / length;
+    let mut travelled = 0.0;
+    while travelled < length {
+        let end = (travelled + dash).min(length);
+        painter.line_segment(
+            [a + dir * travelled, a + dir * end],
+            Stroke::new(width, color),
+        );
+        travelled = end + gap;
+    }
+}
+
+/// A value in dB from a linear meter level.
+fn level_db(level: f32) -> f32 {
+    if level > 0.000_001 {
+        20.0 * level.log10()
+    } else {
+        -60.0
+    }
+}
+
+fn divider(painter: &egui::Painter, at: Pos2, height: f32) {
+    painter.line_segment(
+        [
+            at - egui::vec2(0.0, height * 0.2),
+            at + egui::vec2(0.0, height * 0.2),
+        ],
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+    );
+}
+
+fn chevron(painter: &egui::Painter, c: Pos2, direction: f32, color: Color32) {
+    let d = egui::vec2(3.5 * direction, 0.0);
+    painter.add(Shape::line(
+        vec![
+            c + egui::vec2(0.0, -4.0) - d,
+            c + egui::vec2(0.0, 0.0),
+            c + egui::vec2(0.0, 4.0) - d,
+        ],
+        Stroke::new(1.5, color),
+    ));
+}
+
+fn star(painter: &egui::Painter, c: Pos2, r: f32, color: Color32) {
+    let mut points = Vec::with_capacity(10);
+    for i in 0..10 {
+        let angle = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+        let radius = if i % 2 == 0 { r } else { r * 0.45 };
+        points.push(c + egui::vec2(angle.cos(), angle.sin()) * radius);
+    }
+    painter.add(Shape::closed_line(points, Stroke::new(1.4, color)));
+}
+
+fn close_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    painter.line_segment(
+        [c + egui::vec2(-4.5, -4.5), c + egui::vec2(4.5, 4.5)],
+        Stroke::new(1.5, color),
+    );
+    painter.line_segment(
+        [c + egui::vec2(-4.5, 4.5), c + egui::vec2(4.5, -4.5)],
+        Stroke::new(1.5, color),
+    );
+}
+
+fn help_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    painter.circle_stroke(c, 6.0, Stroke::new(1.4, color));
+    painter.text(
+        c + egui::vec2(0.0, 0.5),
+        Align2::CENTER_CENTER,
+        "?",
+        FontId::proportional(9.0),
+        color,
+    );
+}
+
+fn gear_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    painter.circle_stroke(c, 2.4, Stroke::new(1.3, color));
+    for i in 0..8 {
+        let a = i as f32 / 8.0 * std::f32::consts::TAU;
+        let dir = egui::vec2(a.cos(), a.sin());
+        painter.line_segment([c + dir * 4.6, c + dir * 6.4], Stroke::new(1.3, color));
+    }
+}
+
+/// The mockups' undo arrow: `M5 6H10a3 3 0 0 1 0 6H6` plus the arrowhead at the left.
+fn undo_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let ink = Stroke::new(1.4, color);
+    painter.line_segment([c + egui::vec2(-4.5, -3.0), c + egui::vec2(1.5, -3.0)], ink);
+    let arc: Vec<Pos2> = (0..=12)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 / 12.0 * std::f32::consts::PI;
+            c + egui::vec2(1.5 + 3.0 * a.cos(), 3.0 * a.sin())
+        })
+        .collect();
+    painter.add(Shape::line(arc, ink));
+    painter.line_segment([c + egui::vec2(1.5, 3.0), c + egui::vec2(-3.0, 3.0)], ink);
+    painter.line_segment(
+        [c + egui::vec2(-4.5, -3.0), c + egui::vec2(-1.5, -5.5)],
+        ink,
+    );
+    painter.line_segment(
+        [c + egui::vec2(-4.5, -3.0), c + egui::vec2(-1.5, -0.5)],
+        ink,
+    );
+}
+
+fn redo_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let ink = Stroke::new(1.4, color);
+    painter.line_segment([c + egui::vec2(4.5, -3.0), c + egui::vec2(-1.5, -3.0)], ink);
+    let arc: Vec<Pos2> = (0..=12)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 / 12.0 * std::f32::consts::PI;
+            c + egui::vec2(-1.5 - 3.0 * a.cos(), 3.0 * a.sin())
+        })
+        .collect();
+    painter.add(Shape::line(arc, ink));
+    painter.line_segment([c + egui::vec2(-1.5, 3.0), c + egui::vec2(3.0, 3.0)], ink);
+    painter.line_segment([c + egui::vec2(4.5, -3.0), c + egui::vec2(1.5, -5.5)], ink);
+    painter.line_segment([c + egui::vec2(4.5, -3.0), c + egui::vec2(1.5, -0.5)], ink);
+}
+
+fn power_glyph(painter: &egui::Painter, c: Pos2, r: f32, color: Color32) {
+    painter.circle_stroke(c, r, Stroke::new(1.4, color));
+    painter.line_segment(
+        [c + egui::vec2(0.0, -r + 1.0), c + egui::vec2(0.0, -1.0)],
+        Stroke::new(1.4, color),
+    );
+    painter.circle_filled(c + egui::vec2(0.0, -r + 1.0), 1.6, color);
+}
+
+fn midi_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let r = Rect::from_center_size(c, egui::vec2(12.0, 8.0));
+    painter.rect_stroke(
+        r,
+        CornerRadius::same(2),
+        Stroke::new(1.2, color),
+        StrokeKind::Inside,
+    );
+    for i in 0..3 {
+        painter.line_segment(
+            [
+                egui::pos2(r.left() + 3.0 + i as f32 * 3.0, r.top() + 3.0),
+                egui::pos2(r.left() + 3.0 + i as f32 * 3.0, r.bottom() - 3.0),
+            ],
+            Stroke::new(1.0, color),
+        );
+    }
 }
 
 /// Logic's blue of a plug-in that is on (its power button, its slot in the Mixer).
@@ -273,22 +1487,34 @@ fn plugin_window(
             bypass = !bypass;
             instance.open_editor(&owner, bypass);
         }
-        let editor = s.mixer.plugin_editor.get_or_insert_with(|| {
-            instance.open_editor(&owner, bypass);
-            EditorWindow {
-                plugin: insert.hosted,
-                asked: now,
-                seen: false,
+        let mut stale = false;
+        let (seen, waiting) = {
+            let editor = s.mixer.plugin_editor.get_or_insert_with(|| {
+                instance.open_editor(&owner, bypass);
+                EditorWindow {
+                    plugin: insert.hosted,
+                    asked: now,
+                    seen: false,
+                }
+            });
+            if instance.editor_open() {
+                editor.seen = true;
+            } else if editor.seen {
+                // Closed in its own window: the plug-in is no longer open here either, and the
+                // record must go too — otherwise the next double-click finds a stale editor and
+                // never asks for a window again.
+                open = false;
+                stale = true;
             }
-        });
-        if instance.editor_open() {
-            editor.seen = true;
-        } else if editor.seen {
-            // Closed in its own window: the plug-in is no longer open here either.
-            open = false;
+            (
+                editor.seen,
+                !editor.seen && now - editor.asked < EDITOR_GRACE,
+            )
+        };
+        if stale {
+            s.mixer.plugin_editor = None;
         }
-        let waiting = !editor.seen && now - editor.asked < EDITOR_GRACE;
-        if editor.seen || waiting {
+        if seen || waiting {
             // The window is in another process: look again soon for its close or power button.
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             apply_plugin_window(p, s, ti, slot, insert, bypass, open, false);
@@ -549,58 +1775,6 @@ fn plugin_controls(
 }
 
 /// The title strip: the effect's family, Bypass and Reset.
-fn header(
-    ui: &mut Ui,
-    edited: &mut Insert,
-    _edits: &mut [Edit],
-    family_name: &str,
-    accent: Color32,
-) {
-    egui::Frame::NONE
-        .fill(HEAD_BG)
-        .inner_margin(egui::Margin::symmetric(14, 7))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(family_name).size(9.5).color(accent));
-                ui.label(RichText::new("·").size(10.0).color(FAINT));
-                ui.label(RichText::new(edited.label()).size(13.5).color(TXT));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(tr("Reset")).size(10.5))
-                                .min_size(vec2(48.0, 20.0)),
-                        )
-                        .clicked()
-                    {
-                        edited.params = edited.kind.defaults();
-                    }
-                    let mut bypass = edited.bypass;
-                    let response = ui.add(
-                        egui::Button::new(
-                            RichText::new(tr("Bypass")).size(10.5).color(if bypass {
-                                Color32::BLACK
-                            } else {
-                                DIM
-                            }),
-                        )
-                        .fill(if bypass {
-                            accent
-                        } else {
-                            Color32::from_gray(0x2f)
-                        })
-                        .min_size(vec2(52.0, 20.0)),
-                    );
-                    if response.clicked() {
-                        bypass = !bypass;
-                        edited.bypass = bypass;
-                    }
-                });
-            });
-        });
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, LINE);
-}
-
 /// The bespoke visualization of each effect.
 fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color32) {
     let params = insert.kind.clamp_params(insert.params);
@@ -619,51 +1793,6 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         FxKind::Filter => filter_panel(ui, &params, accent),
         FxKind::Amp | FxKind::Reverb | FxKind::Plugin => {}
     }
-}
-
-/// The knob rack: every parameter as a knob, in rows that fit the window.
-fn knob_rack(
-    ui: &mut Ui,
-    insert: &mut Insert,
-    track: &Track,
-    slot: usize,
-    beat: f64,
-    accent: Color32,
-    edits: &mut Vec<Edit>,
-) {
-    let cells = insert.kind.params().len();
-    ui.horizontal_wrapped(|ui| {
-        for k in 0..cells {
-            let info = &insert.kind.params()[k];
-            let target = AutoTarget::Fx {
-                slot: slot as u8,
-                param: k as u8,
-            };
-            let played = track.auto.played(target, beat);
-            let value = played
-                .map(|n| info.from_norm(n))
-                .unwrap_or(insert.params[k]);
-            let locked = played.is_some() || !automation::editable(track, target);
-            let automated = !track.auto.lane(target).is_empty();
-            let change = param_knob(
-                ui,
-                info,
-                value,
-                locked,
-                automated,
-                accent,
-                insert.kind,
-                None,
-            );
-            if let Some((value, ended)) = change {
-                edits.push(Edit {
-                    param: k,
-                    value,
-                    ended,
-                });
-            }
-        }
-    });
 }
 
 /// The names of a plug-in's controls as `&'static str`, for [`ParamInfo`]: each distinct name is
@@ -739,6 +1868,7 @@ fn plugin_rack(
                 accent,
                 FxKind::Plugin,
                 Some(&text),
+                56.0,
             );
             if let Some((v, ended)) = change {
                 edits.push(Edit {
@@ -762,58 +1892,38 @@ fn param_knob(
     accent: Color32,
     kind: FxKind,
     text: Option<&dyn Fn(f32) -> String>,
+    size: f32,
 ) -> Option<(f32, bool)> {
+    // The knob edits a local copy; the caller turns the change into an `Edit`, exactly as the
+    // sliders do, so automation, played lanes and the Stereo Out path are untouched.
+    let mut edited = value;
+    let format = |v: f32| match text {
+        Some(f) => f(v),
+        None => param_text(kind, info, v),
+    };
+    let spec = fx_look::KnobSpec::new(info.name, &mut edited, info.min, info.max, info.default)
+        .log(info.log)
+        .unit(info.unit)
+        .text(&format)
+        .enabled(!locked)
+        .automated(automated)
+        .accent(accent)
+        .size(size)
+        .width(size);
+    let response = fx_look::knob(ui, spec);
+    if automated {
+        response.clone().on_hover_text(tr("Automated"));
+    }
     let mut change = None;
-    ui.allocate_ui_with_layout(vec2(94.0, 74.0), Layout::top_down(Align::Center), |ui| {
-        ui.add_space(1.0);
-        let label =
-            ui.label(
-                RichText::new(info.name)
-                    .size(9.5)
-                    .color(if locked { FAINT } else { DIM }),
-            );
-        if automated {
-            label.on_hover_text(tr("Automated"));
-        }
-        let (rect, response) = ui.allocate_exact_size(vec2(44.0, 38.0), Sense::click_and_drag());
-        let norm = info.to_norm(value);
-        let painter = ui.painter_at(rect);
-        let c = rect.center();
-        // The value arc behind the knob.
-        arc(
-            &painter,
-            c,
-            17.0,
-            -225f32.to_radians(),
-            (-225.0 + 270.0 * norm).to_radians(),
-            accent.gamma_multiply(0.75),
-            2.2,
-        );
-        crate::widgets::draw_knob(&painter, c, 13.0, norm * 2.0 - 1.0);
-        if automated {
-            painter.circle_filled(pos2(rect.left() + 2.0, rect.top() + 3.0), 2.2, accent);
-        }
-        if !locked {
-            if response.dragged() {
-                let n = (norm - response.drag_delta().y * 0.006).clamp(0.0, 1.0);
-                change = Some((info.from_norm(n), false));
-            } else if response.drag_stopped() {
-                change = Some((value, true));
-            } else if response.double_clicked() {
-                change = Some((info.default, true));
-            }
-        }
-        let v = change.map_or(value, |(v, _)| v);
-        ui.label(
-            RichText::new(match text {
-                Some(f) => f(v),
-                None => param_text(kind, info, v),
-            })
-            .monospace()
-            .size(9.5)
-            .color(if locked { FAINT } else { TXT }),
-        );
-    });
+    if response.changed() {
+        change = Some((edited, false));
+    }
+    if response.drag_stopped() {
+        change = Some((edited, true));
+    }
+    if response.double_clicked() {
+        change = Some((edited, true));
+    }
     change
 }
 
@@ -857,29 +1967,12 @@ fn pult_text(name: &str, v: f32) -> Option<String> {
     }
 }
 
-/// Draws an arc between two angles (radians, screen space) around `c`.
-fn arc(g: &egui::Painter, c: Pos2, r: f32, from: f32, to: f32, color: Color32, width: f32) {
-    let n = 28;
-    let mut pts = Vec::with_capacity(n + 1);
-    for i in 0..=n {
-        let a = from + (to - from) * i as f32 / n as f32;
-        pts.push(c + vec2(a.cos(), a.sin()) * r);
-    }
-    g.add(Shape::line(pts, Stroke::new(width, color)));
-}
-
-/// A panel with the window's inset background and a hairline border.
-fn inset(ui: &mut Ui, height: f32, add: impl FnOnce(&egui::Painter, Rect)) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let g = ui.painter_at(rect);
-    g.rect_filled(rect, CornerRadius::same(5), INSET);
-    g.rect_stroke(
-        rect,
-        CornerRadius::same(5),
-        Stroke::new(1.0, LINE),
-        StrokeKind::Inside,
-    );
-    add(&g, rect.shrink(1.0));
+/// The plot area of the display: `fx_look::panel` has already drawn the panel's gradient and
+/// edge behind it, so this only reserves the space and hands the painter to the effect.
+fn inset(ui: &mut Ui, add: impl FnOnce(&egui::Painter, Rect)) {
+    let size = ui.available_size();
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    add(&ui.painter_at(rect), rect.shrink(1.0));
 }
 
 fn graph_grid(g: &egui::Painter, rect: Rect, xs: &[f32], ys: &[f32], color: Color32) {
@@ -1203,7 +2296,7 @@ fn eq_curve(
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
     accent: Color32,
 ) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let x_of = |hz: f32| rect.left() + (hz / 20.0).log10() / 3.0 * rect.width();
         let y_of = |db: f32| rect.center().y - db / 18.0 * rect.height() / 2.0;
         graph_grid(
@@ -1223,12 +2316,12 @@ fn eq_curve(
             .map(|x| (x - rect.left()) / rect.width())
             .collect::<Vec<_>>(),
             &[0.1667, 0.3333, 0.5, 0.6667, 0.8333],
-            Color32::from_gray(0x25),
+            fx_look::tokens::GRID,
         );
         // The 0 dB line is brighter.
         g.line_segment(
             [pos2(rect.left(), y_of(0.0)), pos2(rect.right(), y_of(0.0))],
-            Stroke::new(1.0, Color32::from_gray(0x44)),
+            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
         );
         let n = 180;
         let freqs: Vec<f32> = (0..=n)
@@ -1299,7 +2392,7 @@ fn transfer_curve(
     reduction: f32,
     accent: Color32,
 ) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let plot = Rect::from_min_max(
             pos2(rect.left() + 10.0, rect.top() + 12.0),
             pos2(rect.right() - 58.0, rect.bottom() - 12.0),
@@ -1309,12 +2402,12 @@ fn transfer_curve(
             plot,
             &[0.0, 0.25, 0.5, 0.75, 1.0],
             &[0.0, 0.25, 0.5, 0.75, 1.0],
-            Color32::from_gray(0x25),
+            fx_look::tokens::GRID,
         );
         // The unity diagonal, faint.
         g.line_segment(
             [plot.left_bottom(), plot.right_top()],
-            Stroke::new(1.0, Color32::from_gray(0x38)),
+            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
         );
         // A gate's threshold can sit at -80 dB, so it gets the wider scale.
         let span = if kind == FxKind::Gate { 80.0 } else { 60.0 };
@@ -1394,7 +2487,7 @@ fn transfer_curve(
             pos2(meter.left(), meter.top()),
             pos2(meter.right(), meter.top() + meter.height() * amount),
         );
-        g.rect_filled(fill, CornerRadius::same(2), accent);
+        g.rect_filled(fill, CornerRadius::same(2), fx_look::tokens::REDUCTION);
         g.text(
             pos2(rect.left() + 12.0, rect.bottom() - 6.0),
             Align2::LEFT_BOTTOM,
@@ -1429,7 +2522,7 @@ fn multicomp(
     reduction: f32,
     accent: Color32,
 ) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let plot = rect.shrink2(vec2(12.0, 18.0));
         let low_mid = params[3].clamp(20.0, 20_000.0);
         let mid_high = params[7].clamp(low_mid, 20_000.0);
@@ -1493,14 +2586,14 @@ fn multicomp(
                 pos2(meter.right(), meter.top() + meter.height() * amount),
             ),
             CornerRadius::same(2),
-            accent,
+            fx_look::tokens::REDUCTION,
         );
     });
 }
 
 /// The delay line: taps at multiples of the delay, with feedback fading them out.
 fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let time = params[0].max(1.0);
         let feedback = params[1].clamp(0.0, 0.95);
         let ping = params[3] >= 0.5;
@@ -1511,7 +2604,7 @@ fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
                 pos2(rect.left() + 16.0, mid),
                 pos2(rect.right() - 16.0, mid),
             ],
-            Stroke::new(1.0, Color32::from_gray(0x3a)),
+            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
         );
         g.text(
             pos2(rect.left() + 16.0, mid - 10.0),
@@ -1557,7 +2650,7 @@ fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
 
 /// Chorus: two slow LFOs, one per side.
 fn chorus_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let rate = params[0].max(0.01);
         let depth = params[1].clamp(0.0, 8.0) / 8.0;
         let mid = rect.center().y;
@@ -1583,7 +2676,7 @@ fn chorus_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
                 pos2(rect.left() + 10.0, mid),
                 pos2(rect.right() - 10.0, mid),
             ],
-            Stroke::new(1.0, Color32::from_gray(0x30)),
+            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
         );
         g.text(
             pos2(rect.left() + 12.0, rect.bottom() - 8.0),
@@ -1602,7 +2695,7 @@ fn phaser_panel(
     beat: f64,
     accent: Color32,
 ) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let rate = params[0].max(0.01);
         let depth = params[1].clamp(0.0, 1.0);
         let phase = ((beat * f64::from(rate)) as f32).fract() * std::f32::consts::TAU;
@@ -1636,18 +2729,18 @@ fn phaser_panel(
 
 /// Overdrive: the waveshaper's transfer curve, from the drive and tone.
 fn drive_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let plot = rect.shrink2(vec2(24.0, 14.0));
         graph_grid(
             g,
             plot,
             &[0.0, 0.25, 0.5, 0.75, 1.0],
             &[0.0, 0.25, 0.5, 0.75, 1.0],
-            Color32::from_gray(0x25),
+            fx_look::tokens::GRID,
         );
         g.line_segment(
             [plot.left_bottom(), plot.right_top()],
-            Stroke::new(1.0, Color32::from_gray(0x38)),
+            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
         );
         let drive = 10f32.powf(params[0].clamp(0.0, 40.0) / 20.0);
         let norm = drive.tanh().max(1e-3);
@@ -1674,7 +2767,7 @@ fn drive_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
 
 /// Filter: the magnitude response of the selected mode, with a marker at the cutoff.
 fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    inset(ui, 150.0, |g, rect| {
+    inset(ui, |g, rect| {
         let plot = rect.shrink2(vec2(10.0, 12.0));
         let cutoff = params[0].clamp(20.0, 20_000.0);
         let resonance = params[1].clamp(0.5, 10.0);
@@ -1684,7 +2777,7 @@ fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
             plot,
             &[0.0, 0.25, 0.5, 0.75, 1.0],
             &[0.0, 0.25, 0.5, 0.75, 1.0],
-            Color32::from_gray(0x25),
+            fx_look::tokens::GRID,
         );
         let x_of = |hz: f32| plot.left() + (hz / 20.0).log10() / 3.0 * plot.width();
         let pts: Vec<Pos2> = (0..=160)

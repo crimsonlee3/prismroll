@@ -354,7 +354,9 @@ fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
         let count = crate::hosted_plugins::param_count(fx.hosted);
         for k in 0..count {
             if is_reduction_param(&crate::hosted_plugins::param_name(fx.hosted, k)) {
-                let norm = crate::hosted_plugins::param(fx.hosted, k).clamp(0.0, 1.0);
+                // Read it from the plug-in: a meter parameter is changed by the plug-in alone,
+                // so the host's cached value would sit at whatever was last written (or 0).
+                let norm = crate::hosted_plugins::param_live(fx.hosted, k).clamp(0.0, 1.0);
                 let mut tracks = reduction_tracks().lock().ok()?;
                 let entry = tracks.entry((fx.hosted, k)).or_default();
                 return reduction_from(entry, norm);

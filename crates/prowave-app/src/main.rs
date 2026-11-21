@@ -21,6 +21,7 @@ mod file_browser;
 mod file_commands;
 mod fl_tools_ui;
 mod flex_edit;
+mod fx_look;
 mod fx_ui;
 mod garageband;
 mod graphics;
