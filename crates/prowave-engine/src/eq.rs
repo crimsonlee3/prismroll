@@ -12,12 +12,17 @@
 //!   is 3 dB down at its corner and rolls off at n x 6 dB/octave).
 //! - **Frequency**, **gain** and **Q**: the usual parameters. A shelf uses Q for its corner
 //!   shape as well; the cuts ignore gain (and use Butterworth Qs for their slope).
-//! - **Dynamic range**: a per-band compressor on that band's gain, with threshold, range and
-//!   attack/release. Positive range compresses the band downward while its level is above the
-//!   threshold; negative range lifts it upward while it is *below* the threshold. The detector
-//!   is a band-pass filter at the band's frequency, followed by a peak follower; the gain is
-//!   recomputed sample by sample, so the dynamics are sample accurate and the plugin adds no
-//!   latency (zero samples: the filter cascade and the detector are IIR).
+//! - **Dynamic range** (the Pro-Q way): how far the band's gain moves while the band's own part
+//!   of the input is above the threshold. Negative range compresses (the gain goes down, as a
+//!   de-esser or a resonance tamer does), positive range expands (the gain goes up on the
+//!   hits). 0 is a static band. The threshold is **Auto** by default (its top value,
+//!   [`AUTO_THRESHOLD`]): it follows the band's own running level, so the band reacts to what
+//!   stands out of the material instead of to an absolute level. The detector is a band-pass
+//!   filter at the band's frequency, followed by a peak follower; the gain is recomputed
+//!   sample by sample, so the dynamics are sample accurate and the plugin adds no latency
+//!   (zero samples: the filter cascade and the detector are IIR). Projects written before this
+//!   (format version 2 and older) used the opposite sign and an upward-below-threshold mode;
+//!   [`legacy::migrate_dynamics`] rewrites them.
 //!
 //! Everything is allocated when the effect is made; [`EqState::process`] allocates nothing.
 //!
@@ -50,9 +55,10 @@ pub mod field {
     pub const Q: usize = 4;
     /// Slope in dB/octave for cuts and shelves (6, 12, 18, 24 or 48).
     pub const SLOPE: usize = 5;
-    /// Dynamic range in dB: 0 is a static band, positive compresses down, negative lifts up.
+    /// Dynamic range in dB: 0 is a static band, negative compresses (the gain goes down while
+    /// the band is loud), positive expands (the gain goes up while it is loud).
     pub const DYN_RANGE: usize = 6;
-    /// Dynamic threshold, in dBFS.
+    /// Dynamic threshold, in dBFS; its top value ([`super::AUTO_THRESHOLD`]) is Auto.
     pub const DYN_THRESHOLD: usize = 7;
     /// Dynamic attack, in milliseconds.
     pub const DYN_ATTACK: usize = 8;
@@ -61,6 +67,25 @@ pub mod field {
     /// Settings in one band.
     pub const COUNT: usize = 10;
 }
+
+/// The Dyn Thresh value that means Auto (the top of its range, as in Pro-Q's threshold slider):
+/// the threshold follows the band's own running level.
+pub const AUTO_THRESHOLD: f32 = 0.0;
+
+/// Whether a Dyn Thresh value is the Auto setting.
+pub fn is_auto_threshold(value: f32) -> bool {
+    value >= AUTO_THRESHOLD - 0.005
+}
+
+/// How far above the band's running level the Auto threshold sits, in dB: steady material
+/// passes untouched and what stands out of it (a hit, a sibilant, a resonance) moves the band.
+pub const AUTO_THRESHOLD_OFFSET_DB: f32 = 2.0;
+/// The lowest running level the Auto threshold follows down to (dBFS), so the band does not
+/// treat the first note after silence as a 100 dB overshoot.
+pub const AUTO_THRESHOLD_FLOOR_DB: f32 = -70.0;
+/// How fast the Auto threshold follows a rising level (ms) and a falling one.
+const AUTO_RISE_MS: f32 = 300.0;
+const AUTO_FALL_MS: f32 = 1_500.0;
 
 /// The flat parameter index of `field` of `band`.
 pub const fn index(band: usize, field: usize) -> usize {
@@ -359,7 +384,13 @@ const fn make_info() -> [ParamInfo; PARAMS] {
         a[base + field::Q] = pl(BAND_Q[b], 0.1, 40.0, 1.0, "");
         a[base + field::SLOPE] = p(BAND_SLOPE[b], 6.0, 48.0, 12.0, "dB/oct");
         a[base + field::DYN_RANGE] = p(BAND_RANGE[b], -30.0, 30.0, 0.0, "dB");
-        a[base + field::DYN_THRESHOLD] = p(BAND_THRESHOLD[b], -60.0, 0.0, -30.0, "dB");
+        a[base + field::DYN_THRESHOLD] = p(
+            BAND_THRESHOLD[b],
+            -60.0,
+            AUTO_THRESHOLD,
+            AUTO_THRESHOLD,
+            "dB",
+        );
         a[base + field::DYN_ATTACK] = pl(BAND_ATTACK[b], 0.1, 500.0, 10.0, "ms");
         a[base + field::DYN_RELEASE] = pl(BAND_RELEASE[b], 5.0, 5_000.0, 150.0, "ms");
         b += 1;
@@ -798,30 +829,24 @@ fn shelf_sections(
     }
 }
 
-/// The gain change (dB) of a dynamic band for its level: a soft-knee compressor (positive
-/// range) or upward compressor (negative range) with the range as its limit.
+/// The gain change (dB) of a dynamic band for its level: how far the level is over the
+/// threshold (through a 6 dB soft knee), capped at the range. Negative range is that change
+/// downward (compression), positive upward (expansion).
 fn dynamic_change(level_db: f32, threshold: f32, range: f32) -> f32 {
     let knee = 6.0;
-    if range > 0.0 {
-        let over = level_db - threshold;
-        if over <= -knee * 0.5 {
-            0.0
-        } else if over >= knee * 0.5 {
-            -over.min(range)
-        } else {
-            let x = over + knee * 0.5;
-            -(x * x / (2.0 * knee)).min(range)
-        }
-    } else if range < 0.0 {
-        let under = threshold - level_db;
-        if under <= -knee * 0.5 {
-            0.0
-        } else if under >= knee * 0.5 {
-            under.min(-range)
-        } else {
-            let x = under + knee * 0.5;
-            (x * x / (2.0 * knee)).min(-range)
-        }
+    let over = level_db - threshold;
+    let amount = if over <= -knee * 0.5 {
+        0.0
+    } else if over >= knee * 0.5 {
+        over
+    } else {
+        let x = over + knee * 0.5;
+        x * x / (2.0 * knee)
+    };
+    if range < 0.0 {
+        -amount.min(-range)
+    } else if range > 0.0 {
+        amount.min(range)
     } else {
         0.0
     }
@@ -839,6 +864,12 @@ struct BandDsp {
     /// The dynamic range: 0 for a static band.
     dyn_range: f32,
     threshold: f32,
+    /// The threshold follows the band's running level ([`AUTO_THRESHOLD`]).
+    auto: bool,
+    /// The running level the Auto threshold sits above (dBFS).
+    avg_db: f32,
+    auto_rise_k: f32,
+    auto_fall_k: f32,
     attack_k: f32,
     release_k: f32,
     dyn_active: bool,
@@ -859,6 +890,10 @@ impl BandDsp {
             gain_db: 0.0,
             dyn_range: 0.0,
             threshold: -30.0,
+            auto: false,
+            avg_db: AUTO_THRESHOLD_FLOOR_DB,
+            auto_rise_k: 0.0,
+            auto_fall_k: 0.0,
             attack_k: 0.0,
             release_k: 0.0,
             dyn_active: false,
@@ -877,7 +912,11 @@ impl BandDsp {
         let kind = kind_of(pr[base + field::TYPE]);
         self.kind = kind;
         self.dyn_range = pr[base + field::DYN_RANGE].clamp(-30.0, 30.0);
-        self.threshold = pr[base + field::DYN_THRESHOLD].clamp(-60.0, 0.0);
+        let threshold = pr[base + field::DYN_THRESHOLD];
+        self.auto = is_auto_threshold(threshold);
+        self.threshold = threshold.clamp(-60.0, AUTO_THRESHOLD);
+        self.auto_rise_k = rate(AUTO_RISE_MS, sr);
+        self.auto_fall_k = rate(AUTO_FALL_MS, sr);
         let attack_ms = pr[base + field::DYN_ATTACK].clamp(0.1, 500.0);
         let release_ms = pr[base + field::DYN_RELEASE].clamp(5.0, 5_000.0);
         self.attack_k = rate(attack_ms, sr);
@@ -928,8 +967,20 @@ impl BandDsp {
             };
             self.env += (level - self.env) * k;
             let level_db = 20.0 * self.env.max(1e-6).log10();
-            let target =
-                self.static_gain + dynamic_change(level_db, self.threshold, self.dyn_range);
+            let threshold = if self.auto {
+                // The running level, rising faster than it falls, floored so silence does not
+                // drag it to -120 dB.
+                let k = if level_db > self.avg_db {
+                    self.auto_rise_k
+                } else {
+                    self.auto_fall_k
+                };
+                self.avg_db += (level_db.max(AUTO_THRESHOLD_FLOOR_DB) - self.avg_db) * k;
+                self.avg_db + AUTO_THRESHOLD_OFFSET_DB
+            } else {
+                self.threshold
+            };
+            let target = self.static_gain + dynamic_change(level_db, threshold, self.dyn_range);
             if (target - self.gain_db).abs() > 0.001 {
                 self.gain_db = target;
                 let p = self.proto;
@@ -1002,6 +1053,7 @@ impl EqState {
             }
             band.det = band.det.cleared();
             band.env = 0.0;
+            band.avg_db = AUTO_THRESHOLD_FLOOR_DB;
             band.gain_db = band.static_gain;
         }
     }
@@ -1014,6 +1066,19 @@ impl EqState {
             .filter(|b| b.on && b.dyn_active)
             .map(|b| (b.static_gain - b.gain_db).max(0.0))
             .fold(0.0, f32::max)
+    }
+
+    /// Each band's dynamic gain change now (dB; negative while compressing, positive while
+    /// expanding, 0 for a static or off band), for the display's moving range.
+    pub(crate) fn band_dynamics(&self) -> [f32; BANDS] {
+        std::array::from_fn(|i| {
+            let b = &self.bands[i];
+            if b.on && b.dyn_active {
+                b.gain_db - b.static_gain
+            } else {
+                0.0
+            }
+        })
     }
 }
 
@@ -1275,6 +1340,67 @@ pub mod legacy {
             }
         }
         clamp(&p)
+    }
+
+    /// The highest fixed threshold an old project's band is given: an old 0 dBFS threshold
+    /// was a real level, and 0 now means Auto.
+    pub const OLD_TOP_THRESHOLD: f32 = -0.01;
+
+    /// Rewrites the dynamics of an EQ parameter list saved before the Pro-Q dynamics (project
+    /// format 2 and older, and presets from then), so it sounds the same:
+    ///
+    /// - An old positive range compressed the band while it was above the threshold: that is
+    ///   the new negative range, with exactly the same curve.
+    /// - An old negative range lifted the band while it was *below* the threshold. That is the
+    ///   same as a band lifted by the range at rest that is compressed back by the range above a
+    ///   threshold lower by the range: the static gain goes up by the range, the threshold down
+    ///   by it, and the range becomes negative. The two only differ inside the 6 dB knees
+    ///   (at most 0.75 dB, where the old soft knee and hard corner swap ends).
+    /// - A dynamic band's old threshold of 0 dBFS (now the Auto setting) becomes
+    ///   [`OLD_TOP_THRESHOLD`].
+    pub fn migrate_dynamics(p: &mut [f32; MAX_FX_PARAMS]) {
+        for band in 0..BANDS {
+            let ri = index(band, field::DYN_RANGE);
+            let ti = index(band, field::DYN_THRESHOLD);
+            let gi = index(band, field::GAIN);
+            let r = p[ri];
+            // A static band's threshold made no sound, so it is left alone (an old 0 dBFS one
+            // turns into Auto the day the band is made dynamic, like a new band's).
+            if !r.is_finite() || r == 0.0 {
+                continue;
+            }
+            if p[ti].is_finite() && is_auto_threshold(p[ti]) {
+                p[ti] = OLD_TOP_THRESHOLD;
+            }
+            if r > 0.0 {
+                p[ri] = -r;
+            } else if uses_gain(kind_of(p[index(band, field::TYPE)])) {
+                let lift = -r;
+                let gain = &INFO[gi];
+                let thr = &INFO[ti];
+                p[gi] = (p[gi] + lift).clamp(gain.min, gain.max);
+                p[ti] = (p[ti] - lift).clamp(thr.min, OLD_TOP_THRESHOLD);
+            }
+        }
+    }
+
+    /// For an automation lane written before the Pro-Q dynamics: the new normalised value of
+    /// an old Dyn Range or Dyn Thresh point (see [`migrate_dynamics`]); `None` for every other
+    /// parameter, which keeps its value.
+    pub fn migrate_dynamics_norm(param: usize, norm: f32) -> Option<f32> {
+        let info = INFO.get(param)?;
+        match param % FIELDS {
+            field::DYN_RANGE => Some(info.to_norm(-info.from_norm(norm).abs())),
+            field::DYN_THRESHOLD => {
+                let v = info.from_norm(norm);
+                Some(info.to_norm(if is_auto_threshold(v) {
+                    OLD_TOP_THRESHOLD
+                } else {
+                    v
+                }))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -1538,7 +1664,7 @@ mod tests {
     fn a_dynamic_band_turns_down_by_its_range_and_recovers() {
         // Static gain 0: the bell's gain is entirely the dynamic change.
         let mut p = one_band(BandKind::Bell, 1_000.0, 0.0, 1.0, 12.0);
-        p[index(0, field::DYN_RANGE)] = 12.0;
+        p[index(0, field::DYN_RANGE)] = -12.0;
         p[index(0, field::DYN_THRESHOLD)] = -30.0;
         p[index(0, field::DYN_ATTACK)] = 1.0;
         p[index(0, field::DYN_RELEASE)] = 50.0;
@@ -1566,18 +1692,169 @@ mod tests {
     }
 
     #[test]
-    fn a_dynamic_band_lifts_quiet_sound_upward() {
+    fn a_positive_range_expands_the_band_on_loud_sound() {
         let mut p = one_band(BandKind::Bell, 1_000.0, 0.0, 1.0, 12.0);
-        p[index(0, field::DYN_RANGE)] = -12.0;
-        p[index(0, field::DYN_THRESHOLD)] = -20.0;
+        p[index(0, field::DYN_RANGE)] = 12.0;
+        p[index(0, field::DYN_THRESHOLD)] = -30.0;
         p[index(0, field::DYN_ATTACK)] = 1.0;
         p[index(0, field::DYN_RELEASE)] = 50.0;
-        // -46 dB is 26 dB below the threshold, so it is lifted by the full 12 dB.
-        let quiet = tone_gain_db(&p, 1_000.0, SR, 0.005);
-        assert!((quiet - 12.0).abs() < 0.8, "{quiet}");
-        // Well above the threshold there is no lift.
+        // -6 dB is 24 dB over the threshold, so the band goes up by the whole range.
         let loud = tone_gain_db(&p, 1_000.0, SR, 0.5);
-        assert!(loud.abs() < 0.3, "{loud}");
+        assert!((loud - 12.0).abs() < 0.8, "{loud}");
+        // Below the threshold the band stays where its static gain is.
+        let quiet = tone_gain_db(&p, 1_000.0, SR, 0.005);
+        assert!(quiet.abs() < 0.3, "{quiet}");
+    }
+
+    /// The output level (dB) of a 1 kHz tone through `p` over `[from, to)` seconds, with the
+    /// tone's amplitude given by `amp(seconds)`.
+    fn level_over(p: &[f32; MAX_FX_PARAMS], amp: &dyn Fn(f32) -> f32, from: f32, to: f32) -> f32 {
+        let mut fx = Fx::new(FxKind::ChannelEq, *p, false, SR);
+        let (mut e_in, mut e_out) = (0f64, 0f64);
+        for i in 0..(to * SR) as usize {
+            let t = i as f32 / SR;
+            let x = amp(t) * (TAU * 1_000.0 * t).sin();
+            let (y, _) = fx.process(x, x);
+            if t >= from {
+                e_in += f64::from(x * x);
+                e_out += f64::from(y * y);
+            }
+        }
+        (10.0 * (e_out / e_in.max(1e-20)).log10()) as f32
+    }
+
+    #[test]
+    fn the_auto_threshold_leaves_steady_sound_and_catches_what_stands_out() {
+        // A new band's threshold is Auto.
+        assert!(is_auto_threshold(
+            defaults()[index(3, field::DYN_THRESHOLD)]
+        ));
+        let mut p = one_band(BandKind::Bell, 1_000.0, 0.0, 1.0, 12.0);
+        p[index(0, field::DYN_RANGE)] = -12.0;
+        assert!(is_auto_threshold(p[index(0, field::DYN_THRESHOLD)]));
+        // A steady tone, at any level, settles back to (nearly) the static gain: the threshold
+        // has followed it.
+        for amp in [0.5, 0.05, 0.005] {
+            let steady = level_over(&p, &|_| amp, 2.5, 3.0);
+            assert!(steady > -1.0, "steady {amp}: {steady} dB");
+        }
+        // A burst 12 dB over a steady bed is turned down while it lasts.
+        let burst = |t: f32| if (2.0..2.15).contains(&t) { 0.4 } else { 0.1 };
+        let hit = level_over(&p, &burst, 2.03, 2.15);
+        assert!(hit < -6.0, "burst only {hit} dB");
+        // And the expansion mirror image lifts it.
+        p[index(0, field::DYN_RANGE)] = 12.0;
+        let lifted = level_over(&p, &burst, 2.03, 2.15);
+        assert!(lifted > 6.0, "burst only {lifted} dB");
+        // The first note after silence is not treated as a 100 dB overshoot for long.
+        p[index(0, field::DYN_RANGE)] = -12.0;
+        let after_silence = level_over(&p, &|t| if t < 1.0 { 0.0 } else { 0.1 }, 3.0, 3.5);
+        assert!(after_silence > -1.0, "{after_silence}");
+    }
+
+    /// The dynamics curve of the engine before the Pro-Q dynamics: positive range compressed
+    /// above the threshold, negative range lifted below it.
+    fn old_dynamic_change(level_db: f32, threshold: f32, range: f32) -> f32 {
+        let knee = 6.0;
+        if range > 0.0 {
+            let over = level_db - threshold;
+            if over <= -knee * 0.5 {
+                0.0
+            } else if over >= knee * 0.5 {
+                -over.min(range)
+            } else {
+                let x = over + knee * 0.5;
+                -(x * x / (2.0 * knee)).min(range)
+            }
+        } else if range < 0.0 {
+            let under = threshold - level_db;
+            if under <= -knee * 0.5 {
+                0.0
+            } else if under >= knee * 0.5 {
+                under.min(-range)
+            } else {
+                let x = under + knee * 0.5;
+                (x * x / (2.0 * knee)).min(-range)
+            }
+        } else {
+            0.0
+        }
+    }
+
+    #[test]
+    fn old_dynamic_bands_migrate_to_the_same_gain() {
+        for (gain, range, threshold) in [
+            (0.0, 12.0, -30.0),
+            (-4.0, 6.0, -20.0),
+            (3.0, -9.0, -25.0),
+            (0.0, -12.0, -20.0),
+        ] {
+            let mut old = one_band(BandKind::Bell, 1_000.0, gain, 1.0, 12.0);
+            old[index(0, field::DYN_RANGE)] = range;
+            old[index(0, field::DYN_THRESHOLD)] = threshold;
+            let mut new = old;
+            legacy::migrate_dynamics(&mut new);
+            let ng = new[index(0, field::GAIN)];
+            let nr = new[index(0, field::DYN_RANGE)];
+            let nt = new[index(0, field::DYN_THRESHOLD)];
+            assert!(nr < 0.0, "every old band is a compressing band now");
+            let mut worst = 0f32;
+            for step in 0..=1_200 {
+                let level = -80.0 + step as f32 * 0.1;
+                let before = gain + old_dynamic_change(level, threshold, range);
+                let after = ng + dynamic_change(level, nt, nr);
+                let d = (before - after).abs();
+                worst = worst.max(d);
+                // Outside the knees the gains are identical.
+                let near = |at: f32| (level - at).abs() < 3.01;
+                if !near(threshold) && !near(threshold - range.abs()) {
+                    assert!(d < 1e-4, "{gain} {range} {threshold} at {level}: {d}");
+                }
+            }
+            if range > 0.0 {
+                assert!(worst < 1e-4, "a compressing band is exact: {worst}");
+            } else {
+                assert!(worst <= 0.751, "a lift differs only in its knees: {worst}");
+            }
+        }
+        // An old 0 dBFS threshold stays a fixed threshold, not Auto; the automation points
+        // move the same way.
+        let mut old = defaults();
+        old[index(2, field::DYN_THRESHOLD)] = 0.0;
+        old[index(2, field::DYN_RANGE)] = 6.0;
+        legacy::migrate_dynamics(&mut old);
+        assert!(!is_auto_threshold(old[index(2, field::DYN_THRESHOLD)]));
+        assert_eq!(old[index(2, field::DYN_RANGE)], -6.0);
+        let ri = index(2, field::DYN_RANGE);
+        let rinfo = &info()[ri];
+        let n = legacy::migrate_dynamics_norm(ri, rinfo.to_norm(6.0)).unwrap();
+        assert!((rinfo.from_norm(n) + 6.0).abs() < 1e-4);
+        let ti = index(2, field::DYN_THRESHOLD);
+        let tinfo = &info()[ti];
+        let n = legacy::migrate_dynamics_norm(ti, 1.0).unwrap();
+        assert!(!is_auto_threshold(tinfo.from_norm(n)));
+        assert_eq!(
+            legacy::migrate_dynamics_norm(index(2, field::GAIN), 0.3),
+            None
+        );
+    }
+
+    #[test]
+    fn the_band_dynamics_report_the_moving_gain() {
+        let mut p = one_band(BandKind::Bell, 1_000.0, 0.0, 1.0, 12.0);
+        p[index(0, field::DYN_RANGE)] = -10.0;
+        p[index(0, field::DYN_THRESHOLD)] = -40.0;
+        let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+        assert_eq!(fx.band_dynamics(), Some([0.0; BANDS]));
+        for i in 0..24_000 {
+            let x = 0.5 * (TAU * 1_000.0 * i as f32 / SR).sin();
+            fx.process(x, x);
+        }
+        let moved = fx.band_dynamics().unwrap();
+        assert!((moved[0] + 10.0).abs() < 0.5, "{moved:?}");
+        assert!(moved[1..].iter().all(|m| *m == 0.0));
+        let other = Fx::new(FxKind::Compressor, FxKind::Compressor.defaults(), false, SR);
+        assert_eq!(other.band_dynamics(), None);
     }
 
     #[test]
@@ -1591,8 +1868,8 @@ mod tests {
         // With a range set, the detector is fed but the filters stay static while the level is
         // under the threshold.
         let mut p = one_band(BandKind::Bell, 1_000.0, 6.0, 1.0, 12.0);
-        p[index(0, field::DYN_RANGE)] = 10.0;
-        p[index(0, field::DYN_THRESHOLD)] = 0.0;
+        p[index(0, field::DYN_RANGE)] = -10.0;
+        p[index(0, field::DYN_THRESHOLD)] = -0.01;
         assert!((tone_gain_db(&p, 1_000.0, SR, 0.05) - 6.0).abs() < 0.5);
     }
 

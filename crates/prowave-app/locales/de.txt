@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Synchron zum Tempo
 The echoes follow the project tempo; the Division sets the note value. = Die Echos folgen dem Projekttempo; die Division legt den Notenwert fest.
 The note value the echoes repeat at. = Der Notenwert, in dem die Echos wiederholen.
+Make dynamic = Dynamisch machen
+Clear dynamics = Dynamik entfernen
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynamikbereich {} dB: nach oben oder unten ziehen, um ihn zu ändern; Doppelklick auf den Ring macht das Band statisch.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Ring nach oben oder unten ziehen, um das Band dynamisch zu machen: nach unten komprimiert es bei lauten Signalen, nach oben expandiert es.

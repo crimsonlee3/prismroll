@@ -98,6 +98,8 @@ struct MeterSample {
     output_peak: f32,
     output_rms: f32,
     reduction_db: f32,
+    /// An EQ's per-band dynamic gain change (dB, the largest move of each band in the record).
+    band_dyn: [f32; crate::eq::BANDS],
 }
 
 /// A published history snapshot: the ring in chronological order (oldest first), the number of
@@ -263,6 +265,13 @@ impl History {
         self.frame.latest.reduction_db
     }
 
+    /// Newest per-band dynamic gain change of a watched EQ (dB; negative while a band
+    /// compresses, positive while it expands, 0 for a static band or another effect), for the
+    /// EQ display's moving dynamic range.
+    pub fn band_dynamics(&self) -> [f32; crate::eq::BANDS] {
+        self.frame.latest.band_dyn
+    }
+
     /// Newest output peak (linear), after the insert.
     pub fn output_peak(&self) -> f32 {
         self.frame.latest.output_peak
@@ -397,6 +406,7 @@ pub struct AnalyzerTap {
     output_peak: f32,
     output_sum: f32,
     reduction: f32,
+    band_dyn: [f32; crate::eq::BANDS],
     frames: u32,
     history_hop: usize,
     history: [MeterSample; HISTORY_LEN],
@@ -435,6 +445,7 @@ impl AnalyzerTap {
             output_peak: 0.0,
             output_sum: 0.0,
             reduction: 0.0,
+            band_dyn: [0.0; crate::eq::BANDS],
             frames: 0,
             history_hop,
             history: [MeterSample::default(); HISTORY_LEN],
@@ -484,6 +495,7 @@ impl AnalyzerTap {
         self.output_peak = 0.0;
         self.output_sum = 0.0;
         self.reduction = 0.0;
+        self.band_dyn = [0.0; crate::eq::BANDS];
         self.frames = 0;
         self.history = [MeterSample::default(); HISTORY_LEN];
         self.history_head = 0;
@@ -527,6 +539,18 @@ impl AnalyzerTap {
 
         if self.frames as usize >= self.history_hop {
             self.finish_history_tick();
+        }
+    }
+
+    /// The watched EQ's per-band dynamic gain change for the frame just pushed (call right
+    /// after [`AnalyzerTap::push`]). Each band keeps its largest move until the next 60 Hz
+    /// record. Wait-free and allocation-free.
+    #[inline]
+    pub fn push_bands(&mut self, bands: &[f32; crate::eq::BANDS]) {
+        for (held, now) in self.band_dyn.iter_mut().zip(bands) {
+            if now.is_finite() && now.abs() > held.abs() {
+                *held = *now;
+            }
         }
     }
 
@@ -586,6 +610,7 @@ impl AnalyzerTap {
             output_peak: self.output_peak,
             output_rms: (self.output_sum / (2.0 * frames)).sqrt(),
             reduction_db: self.reduction,
+            band_dyn: self.band_dyn,
         };
         self.history[self.history_head] = sample;
         self.history_head += 1;
@@ -598,6 +623,7 @@ impl AnalyzerTap {
         self.output_peak = 0.0;
         self.output_sum = 0.0;
         self.reduction = 0.0;
+        self.band_dyn = [0.0; crate::eq::BANDS];
         self.frames = 0;
         self.publish_history();
     }
@@ -742,9 +768,33 @@ mod tests {
             for n in 0..20_000 {
                 let s = 0.5 * sine(48_000.0, 1000.0, n);
                 tap.push((s, s), (s, s), 3.0);
+                let mut bands = [0.0; crate::eq::BANDS];
+                bands[2] = -4.0 * s.abs();
+                tap.push_bands(&bands);
             }
             tap.reset();
         });
+    }
+
+    #[test]
+    fn the_history_carries_each_eq_bands_largest_dynamic_move() {
+        let (mut tap, mut gui) = AnalyzerTap::new(48_000.0);
+        // One 60 Hz record: band 1 dips to -6 dB and comes back, band 4 expands by 3 dB.
+        for n in 0..800 {
+            tap.push((0.1, 0.1), (0.1, 0.1), 0.0);
+            let mut bands = [0.0; crate::eq::BANDS];
+            bands[1] = if n == 400 { -6.0 } else { -1.0 };
+            bands[4] = 3.0;
+            tap.push_bands(&bands);
+        }
+        assert!(gui.update());
+        let moved = gui.history.band_dynamics();
+        assert_eq!(moved[1], -6.0);
+        assert_eq!(moved[4], 3.0);
+        assert_eq!(moved[0], 0.0);
+        tap.reset();
+        gui.update();
+        assert_eq!(gui.history.band_dynamics(), [0.0; crate::eq::BANDS]);
     }
 
     #[test]

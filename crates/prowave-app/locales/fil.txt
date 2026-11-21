@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = I-sync sa tempo
 The echoes follow the project tempo; the Division sets the note value. = Sinusundan ng mga echo ang tempo ng project; ang Division ang nagtatakda ng note value.
 The note value the echoes repeat at. = Ang note value kung saan umuulit ang mga echo.
+Make dynamic = Gawing dynamic
+Clear dynamics = Alisin ang dynamic
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynamic range {} dB: i-drag pataas o pababa para baguhin ito, i-double-click ang ring para gawing static ang band.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = I-drag ang ring pataas o pababa para gawing dynamic ang band: pababa ay nagko-compress kapag malakas, pataas ay nagpapalawak.

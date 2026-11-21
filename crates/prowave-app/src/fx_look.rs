@@ -522,6 +522,8 @@ pub mod analysis {
         trace: Vec<(f32, f32)>,
         /// (time in seconds, input peak in dB), oldest first, same convention.
         levels: Vec<(f32, f32)>,
+        /// A watched EQ's per-band dynamic gain change now (dB; negative while compressing).
+        bands: [f32; prowave_engine::eq::BANDS],
     }
 
     impl History {
@@ -532,7 +534,14 @@ pub mod analysis {
                 reduction_db,
                 trace,
                 levels: Vec::new(),
+                bands: [0.0; prowave_engine::eq::BANDS],
             }
+        }
+
+        /// A watched EQ's per-band dynamic gain change now (dB; negative while a band
+        /// compresses, positive while it expands, 0 for a static band).
+        pub fn band_dynamics(&self) -> &[f32; prowave_engine::eq::BANDS] {
+            &self.bands
         }
 
         /// The level history: (time in seconds, input peak in dB), oldest first.
@@ -565,6 +574,7 @@ pub mod analysis {
                 reduction_db: history.reduction_db(),
                 trace,
                 levels,
+                bands: history.band_dynamics(),
             }
         }
 
@@ -613,6 +623,9 @@ pub mod analysis {
             let peak = 10f32.powf(last_db / 20.0);
             let mut history = Self::new(peak, peak * 0.45, last_gr, trace);
             history.levels = levels;
+            // A dynamic EQ band caught mid-move: 4.5 dB of compression (or expansion; the
+            // display holds the move inside each band's own range).
+            history.bands = [-4.5; prowave_engine::eq::BANDS];
             history
         }
     }
@@ -1351,7 +1364,14 @@ fn arc_points(center: Pos2, radius: f32, from: f32, to: f32) -> Vec<Pos2> {
 }
 
 /// A round-capped arc, as the mockups' `stroke-linecap="round"`.
-fn painted_arc(painter: &Painter, center: Pos2, radius: f32, from: f32, to: f32, stroke: Stroke) {
+pub(crate) fn painted_arc(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    from: f32,
+    to: f32,
+    stroke: Stroke,
+) {
     if (to - from).abs() < 0.001 {
         return;
     }

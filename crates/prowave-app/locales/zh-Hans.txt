@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = 同步到速度
 The echoes follow the project tempo; the Division sets the note value. = 回声跟随项目速度；Division 决定音符时值。
 The note value the echoes repeat at. = 回声重复所用的音符时值。
+Make dynamic = 设为动态
+Clear dynamics = 清除动态
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = 动态范围 {} dB：上下拖动可更改，双击圆环可让频段恢复静态。
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = 上下拖动圆环可使频段变为动态：向下在声音大时压缩，向上则扩展。

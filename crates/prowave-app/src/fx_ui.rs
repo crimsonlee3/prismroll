@@ -1966,6 +1966,92 @@ fn drag_band(
     writes
 }
 
+/// The dynamic range a fresh "Make dynamic" gives a band (dB): a gentle compression.
+const MAKE_DYNAMIC_DB: f32 = -6.0;
+
+/// What a vertical drag of `dy` px on a band's dynamic ring (on its node, on the Gain knob's
+/// outer ring, or on the range handle) writes: the new range at `db_per_px` (a quarter with
+/// Shift), passing cleanly through 0. A band that turns dynamic gets the Auto threshold, as a
+/// new Pro-Q dynamic band does; one that goes back to 0 is static again. Pure, so the gesture
+/// can be tested.
+fn drag_dyn_range(
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    infos: &[ParamInfo],
+    dy: f32,
+    db_per_px: f32,
+    fine: bool,
+) -> Vec<(usize, f32)> {
+    use prowave_engine::eq::{field, AUTO_THRESHOLD};
+    if !shape_uses_gain(spec.kind(params)) {
+        return Vec::new();
+    }
+    let rp = spec.idx(field::DYN_RANGE);
+    let info = &infos[rp];
+    let speed = if fine { 0.25 } else { 1.0 };
+    let before = params[rp];
+    let mut after = (before - dy * db_per_px * speed).clamp(info.min, info.max);
+    // Crossing zero stops on it for a moment, so "static" is easy to land on.
+    if before != 0.0 && after != 0.0 && before.signum() != after.signum() {
+        after = 0.0;
+    }
+    if after.abs() < 0.05 {
+        after = 0.0;
+    }
+    let mut writes = vec![(rp, after)];
+    if before.abs() < 0.01 && after != 0.0 {
+        writes.push((spec.idx(field::DYN_THRESHOLD), AUTO_THRESHOLD));
+    }
+    writes
+}
+
+/// The dynamic move shown for a band: the engine's newest move, held inside the band's range
+/// (and 0 for a static band), so a stale meter never draws past the ring.
+fn live_dyn(range: f32, moved: f32) -> f32 {
+    if !moved.is_finite() {
+        0.0
+    } else if range < 0.0 {
+        moved.clamp(range, 0.0)
+    } else if range > 0.0 {
+        moved.clamp(0.0, range)
+    } else {
+        0.0
+    }
+}
+
+/// The writes of the band menu's "Make dynamic": a gentle compressing range with the Auto
+/// threshold (the default dynamics of a new Pro-Q band).
+fn make_dynamic(spec: &BandSpec) -> [(usize, f32); 2] {
+    use prowave_engine::eq::{field, AUTO_THRESHOLD};
+    [
+        (spec.idx(field::DYN_RANGE), MAKE_DYNAMIC_DB),
+        (spec.idx(field::DYN_THRESHOLD), AUTO_THRESHOLD),
+    ]
+}
+
+/// Whether a band is dynamic: on, a shape with a gain, and a range.
+fn band_dynamic(spec: &BandSpec, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> bool {
+    spec.on(params)
+        && shape_uses_gain(spec.kind(params))
+        && params[spec.idx(prowave_engine::eq::field::DYN_RANGE)].abs() >= 0.01
+}
+
+/// The summed EQ curve with each band's gain moved by `deltas` (dB), for the dynamic range's
+/// shaded band and the curve that moves with the audio.
+fn curve_moved(
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    deltas: &[f32; prowave_engine::eq::BANDS],
+    freqs: &[f32],
+) -> Vec<f32> {
+    let mut moved = *params;
+    for (band, delta) in deltas.iter().enumerate() {
+        let gp = prowave_engine::eq::index(band, prowave_engine::eq::field::GAIN);
+        moved[gp] += *delta;
+    }
+    prowave_engine::response_db(kind, moved, freqs, CURVE_RATE)
+}
+
 /// The analyzer's vertical scale for the EQ displays: 0 dBFS at the top, -60 dBFS at the
 /// bottom, tilted by the design's 4.5 dB/octave around 1 kHz. The gain axis of the EQ itself
 /// (±3/6/12/30 dB) is a different scale and does not move the spectrum.
@@ -2613,9 +2699,71 @@ fn eq_display(
         ));
     }
     painter.add(Shape::line(
-        points,
+        points.clone(),
         Stroke::new(2.4, fx_look::tokens::curve()),
     ));
+
+    // -------------------------------------------------------------------------------------
+    // Dynamic bands: the range each one can move through, shaded in its colour between the
+    // curve at rest and the curve with the whole range applied, and the curve the audio is
+    // moving it to now (the engine's per-band move, published by the analyzer tap).
+    // -------------------------------------------------------------------------------------
+    let to_points = |values: &[f32]| -> Vec<Pos2> {
+        freqs
+            .iter()
+            .zip(values)
+            .map(|(hz, db)| {
+                pos2(
+                    x_of_hz(*hz, plot),
+                    y_of_db(db.clamp(-range, range), plot, range),
+                )
+            })
+            .collect()
+    };
+    let moved_now = live
+        .history
+        .as_ref()
+        .map(|h| *h.band_dynamics())
+        .unwrap_or([0.0; prowave_engine::eq::BANDS]);
+    let mut live_deltas = [0.0; prowave_engine::eq::BANDS];
+    let mut any_dynamic = false;
+    for spec in specs {
+        if !band_dynamic(spec, &params) {
+            continue;
+        }
+        any_dynamic = true;
+        let dyn_range = params[spec.idx(prowave_engine::eq::field::DYN_RANGE)];
+        live_deltas[spec.number] = live_dyn(dyn_range, moved_now[spec.number]);
+        let mut deltas = [0.0; prowave_engine::eq::BANDS];
+        deltas[spec.number] = dyn_range;
+        let edge = to_points(&curve_moved(kind, &params, &deltas, &freqs));
+        // The shaded range is drawn as thin quads between the two curves (a single concave
+        // polygon would not fill reliably).
+        let fill = spec.colour().gamma_multiply(0.22);
+        for i in 0..points.len().saturating_sub(1) {
+            let quad = vec![points[i], points[i + 1], edge[i + 1], edge[i]];
+            if (points[i].y - edge[i].y).abs() + (points[i + 1].y - edge[i + 1].y).abs() > 0.3 {
+                painter.add(Shape::convex_polygon(quad, fill, Stroke::NONE));
+            }
+        }
+        painter.add(Shape::dashed_line(
+            &edge,
+            Stroke::new(1.2, spec.colour().gamma_multiply(0.75)),
+            5.0,
+            3.0,
+        ));
+    }
+    if any_dynamic {
+        if live_deltas.iter().any(|d| d.abs() > 0.05) {
+            let now_curve = to_points(&curve_moved(kind, &params, &live_deltas, &freqs));
+            painter.add(Shape::line(
+                now_curve,
+                Stroke::new(2.0, fx_look::tokens::warn()),
+            ));
+        }
+        // The move follows the audio: keep drawing while a dynamic band is on screen.
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
 
     // -------------------------------------------------------------------------------------
     // Nodes. Each one is a real drag target: frequency + gain by dragging, Q on the wheel (or
@@ -2725,6 +2873,50 @@ fn eq_display(
             hovered = Some(index);
         }
         let radius = if selected { 11.0 } else { 9.0 };
+        // The dynamic ring around the node (bells, shelves and tilt): drag it up or down for
+        // the band's dynamic range. A dynamic band also shows its range as a bar from the node
+        // to where the range takes the gain, with a handle at its end, and the move the audio
+        // makes now in the meter colour.
+        let can_dyn = on && shape_uses_gain(shape) && view.eq_tool == EqTool::Grab;
+        let dyn_range = params[spec.idx(field::DYN_RANGE)];
+        let dynamic = can_dyn && dyn_range.abs() >= 0.01;
+        let gain_now = if shape_uses_gain(shape) {
+            spec.gain(&display)
+        } else {
+            0.0
+        };
+        let ring_r = radius + 6.0;
+        let ring_hover = pointer.is_some_and(|p| {
+            let d = p.distance(c);
+            d > 13.0 && d <= ring_r + 6.0
+        });
+        let range_end = pos2(
+            c.x,
+            y_of_db((gain_now + dyn_range).clamp(-range, range), plot, range),
+        );
+        if dynamic {
+            painter.line_segment([c, range_end], Stroke::new(2.0, colour.gamma_multiply(0.8)));
+            let moved = live_dyn(dyn_range, moved_now[spec.number]);
+            if moved.abs() > 0.05 {
+                let now_at = pos2(
+                    c.x,
+                    y_of_db((gain_now + moved).clamp(-range, range), plot, range),
+                );
+                painter.line_segment([c, now_at], Stroke::new(3.5, fx_look::tokens::warn()));
+            }
+            painter.circle_filled(range_end, 4.0, colour);
+            painter.circle_stroke(range_end, 4.0, Stroke::new(1.0, win_bg()));
+        }
+        if can_dyn && (dynamic || selected || ring_hover) {
+            let (width, alpha) = if ring_hover {
+                (2.0, 0.9)
+            } else if dynamic {
+                (1.6, 0.75)
+            } else {
+                (1.0, 0.35)
+            };
+            painter.circle_stroke(c, ring_r, Stroke::new(width, colour.gamma_multiply(alpha)));
+        }
         painter.circle_filled(
             c,
             radius + 5.0,
@@ -2761,6 +2953,74 @@ fn eq_display(
                 colour.gamma_multiply(0.5)
             },
         );
+        if can_dyn {
+            let ring_resp = ui.interact(
+                Rect::from_center_size(c, egui::vec2(2.0 * ring_r + 12.0, 2.0 * ring_r + 12.0)),
+                egui::Id::unique(("fx_band_ring", slot, kind.name(), index)),
+                Sense::click_and_drag(),
+            );
+            let handle_resp = dynamic.then(|| {
+                ui.interact(
+                    Rect::from_center_size(range_end, egui::vec2(14.0, 14.0)),
+                    egui::Id::unique(("fx_band_range_end", slot, kind.name(), index)),
+                    Sense::drag(),
+                )
+            });
+            let db_per_px = range / (plot.height() * 0.42).max(1.0);
+            if ring_resp.double_clicked() && dynamic {
+                // Double-clicking the ring clears the dynamics, as Pro-Q's clear button does.
+                edits.push(Edit {
+                    param: spec.idx(field::DYN_RANGE),
+                    value: 0.0,
+                    ended: true,
+                });
+                record_change(view, insert.params, now);
+            }
+            for resp in std::iter::once(ring_resp).chain(handle_resp) {
+                if resp.hovered() || resp.dragged() {
+                    ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+                if resp.clicked() || resp.drag_started() {
+                    view.selected_band = Some(index);
+                }
+                if resp.dragged() {
+                    let dy = resp.drag_delta().y;
+                    if dy != 0.0 {
+                        let fine = ctx.input(|i| i.modifiers.shift);
+                        for (p, value) in drag_dyn_range(spec, &params, infos, dy, db_per_px, fine)
+                        {
+                            if automation::editable(
+                                track,
+                                AutoTarget::Fx {
+                                    slot: slot as u8,
+                                    param: p as u8,
+                                },
+                            ) {
+                                edits.push(Edit {
+                                    param: p,
+                                    value,
+                                    ended: false,
+                                });
+                            }
+                        }
+                        view.used_band(index);
+                    }
+                }
+                if resp.drag_stopped() {
+                    record_change(view, insert.params, now);
+                }
+                if resp.hovered() && !resp.dragged() {
+                    resp.on_hover_text(if dynamic {
+                        trf(
+                            "Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static.",
+                            &[&format!("{dyn_range:+.1}")],
+                        )
+                    } else {
+                        tr("Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it.").to_string()
+                    });
+                }
+            }
+        }
         // The node's own interact area on top of the display's. With the Sketch pencil out the
         // node only answers the pointer with its read-out, so the drag reaches the drawing.
         let node_sense = if view.eq_tool == EqTool::Grab {
@@ -2843,7 +3103,31 @@ fn eq_display(
         // The wheel: Q for bells and cuts, gain for shelves; Shift for finer steps.
         if (resp.hovered() || selected) && ctx.memory(|m| m.focused().is_none()) {
             let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 {
+            let alt = ctx.input(|i| i.modifiers.alt);
+            if scroll != 0.0 && alt && can_dyn {
+                // Alt+wheel is the dynamic range, as in Pro-Q.
+                let fine = ctx.input(|i| i.modifiers.shift);
+                let step = if fine { 0.1 } else { 0.5 };
+                for (p, value) in
+                    drag_dyn_range(spec, &params, infos, -scroll.signum(), step, false)
+                {
+                    if automation::editable(
+                        track,
+                        AutoTarget::Fx {
+                            slot: slot as u8,
+                            param: p as u8,
+                        },
+                    ) {
+                        edits.push(Edit {
+                            param: p,
+                            value,
+                            ended: false,
+                        });
+                    }
+                }
+                record_change(view, insert.params, now);
+                view.used_band(index);
+            } else if scroll != 0.0 {
                 let fine = ctx.input(|i| i.modifiers.shift);
                 let (p, value) = if shape_uses_q(shape) {
                     let p = spec.idx(field::Q);
@@ -3304,6 +3588,28 @@ fn band_menu(
                         }
                     },
                 );
+            }
+            if shape_uses_gain(shape) {
+                let dynamic = params[spec.idx(field::DYN_RANGE)].abs() >= 0.01;
+                if !dynamic && ui.button(tr("Make dynamic")).clicked() {
+                    for (param, value) in make_dynamic(spec) {
+                        edits.push(Edit {
+                            param,
+                            value,
+                            ended: true,
+                        });
+                    }
+                    view.used_band(spec.number);
+                    ui.close();
+                }
+                if dynamic && ui.button(tr("Clear dynamics")).clicked() {
+                    edits.push(Edit {
+                        param: spec.idx(field::DYN_RANGE),
+                        value: 0.0,
+                        ended: true,
+                    });
+                    ui.close();
+                }
             }
             ui.separator();
             if ui.button(tr("Reset band")).clicked() {

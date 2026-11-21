@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Синхронізація з темпом
 The echoes follow the project tempo; the Division sets the note value. = Відлуння йдуть за темпом проєкту; поділ задає значення ноти.
 The note value the echoes repeat at. = Значення ноти, з яким повторюються відлуння.
+Make dynamic = Зробити динамічною
+Clear dynamics = Очистити динаміку
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Динамічний діапазон {} дБ: перетягніть угору або вниз, щоб змінити його; двічі клацніть кільце, щоб зробити смугу статичною.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Перетягніть кільце вгору або вниз, щоб зробити смугу динамічною: вниз стискає, коли гучно, вгору розширює.

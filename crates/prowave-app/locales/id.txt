@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Sinkron ke tempo
 The echoes follow the project tempo; the Division sets the note value. = Gema mengikuti tempo proyek; Divisi menetapkan nilai not.
 The note value the echoes repeat at. = Nilai not tempat gema berulang.
+Make dynamic = Jadikan dinamis
+Clear dynamics = Hapus dinamis
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Rentang dinamis {} dB: seret ke atas atau ke bawah untuk mengubahnya, klik dua kali cincin untuk membuat band statis.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Seret cincin ke atas atau ke bawah untuk membuat band dinamis: ke bawah menekan saat keras, ke atas memperluas.

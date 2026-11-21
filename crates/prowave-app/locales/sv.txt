@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Synka till tempo
 The echoes follow the project tempo; the Division sets the note value. = Ekon följer projektets tempo; divisionen anger notvärdet.
 The note value the echoes repeat at. = Notvärdet som ekon upprepas vid.
+Make dynamic = Gör dynamisk
+Clear dynamics = Rensa dynamik
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynamiskt område {} dB: dra upp eller ner för att ändra det, dubbelklicka på ringen för att göra bandet statiskt.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Dra ringen upp eller ner för att göra bandet dynamiskt: ner komprimerar när det är starkt, upp expanderar.

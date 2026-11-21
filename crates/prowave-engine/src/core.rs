@@ -956,6 +956,9 @@ fn process_chain(
                 if i == slot {
                     if let Some(t) = tap.as_deref_mut() {
                         t.push(pre, (xl, xr), fx.reduction_db());
+                        if let Some(bands) = fx.band_dynamics() {
+                            t.push_bands(&bands);
+                        }
                     }
                 }
             }

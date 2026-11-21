@@ -184,13 +184,39 @@ fn signature(sig: (u8, u8)) -> (u8, u8) {
 /// layout. Values from older files are migrated; newer ones are read as they are.
 const EQ_LAYOUT_VERSION: u32 = 2;
 
+/// The format version where the EQ's dynamic bands changed to the Pro-Q convention (negative
+/// range compresses, positive expands, the top threshold is Auto). Older files' dynamics are
+/// rewritten by [`prowave_engine::FxKind::migrate_dynamics`] so they sound the same.
+const EQ_DYNAMICS_VERSION: u32 = 3;
+
 /// The effects of a track in a file: the detailed list, else (older files) the names.
-fn inserts_from_doc(t: &prowave_project::TrackDoc, legacy: bool) -> Vec<crate::model::Insert> {
+fn inserts_from_doc(t: &prowave_project::TrackDoc, version: u32) -> Vec<crate::model::Insert> {
     if t.fx.is_empty() {
         let names: Vec<&str> = t.inserts.iter().map(String::as_str).collect();
         return crate::model::inserts_from_names(&names);
     }
-    inserts_from_fx_docs(&t.fx, legacy)
+    inserts_from_fx_docs(&t.fx, version)
+}
+
+/// A saved parameter list of `kind` in the current layout, migrated from the file's `version`.
+fn params_from_saved(
+    kind: prowave_engine::FxKind,
+    values: &[f32],
+    version: u32,
+) -> [f32; prowave_engine::MAX_FX_PARAMS] {
+    let mut params = if version < EQ_LAYOUT_VERSION {
+        kind.migrate_params(values)
+    } else {
+        let mut params = kind.defaults();
+        for (slot, v) in params.iter_mut().zip(values) {
+            *slot = *v;
+        }
+        params
+    };
+    if version < EQ_DYNAMICS_VERSION {
+        kind.migrate_dynamics(&mut params);
+    }
+    params
 }
 
 /// The largest plug-in state read from a project file (64 MiB, as the host reads).
@@ -316,8 +342,9 @@ fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate
 /// The effects of a detailed list in a file (a track's or the master bus's).
 fn inserts_from_fx_docs(
     fx: &[prowave_project::InsertDoc],
-    legacy: bool,
+    version: u32,
 ) -> Vec<crate::model::Insert> {
+    let legacy = version < EQ_LAYOUT_VERSION;
     fx.iter()
         .filter_map(|d| {
             if let Some(plugin) = d.plugin.as_ref().filter(|p| is_hosted_doc(p)) {
@@ -332,15 +359,7 @@ fn inserts_from_fx_docs(
             // Files from before the twelve-band EQ layout stored 5 (Channel EQ) or 16
             // (Multi-Band EQ) numbers; those are mapped onto the new bands (and the automation
             // lanes below are rewritten to match). Every other effect keeps its indices.
-            let mut params = if legacy {
-                kind.migrate_params(&d.params)
-            } else {
-                let mut params = kind.defaults();
-                for (slot, v) in params.iter_mut().zip(&d.params) {
-                    *slot = *v;
-                }
-                params
-            };
+            let mut params = params_from_saved(kind, &d.params, version);
             // Space D of earlier versions was a four-setting reverb (Size, Damping, Width, Mix):
             // it opens as Space Designer with the same balance of dry and reverb.
             if legacy && kind == prowave_engine::FxKind::Reverb && d.params.len() <= 4 {
@@ -408,7 +427,8 @@ fn sends_from_doc(t: &prowave_project::TrackDoc) -> Vec<SendSlot> {
 }
 
 /// The automation of a track in a file, with every point made safe.
-fn automation_from_doc(t: &prowave_project::TrackDoc, legacy: bool) -> crate::model::Automation {
+fn automation_from_doc(t: &prowave_project::TrackDoc, version: u32) -> crate::model::Automation {
+    let legacy = version < EQ_LAYOUT_VERSION;
     use crate::model::{AutoMode, AutoTarget, Automation};
     let mut a = Automation {
         mode: AutoMode::ALL
@@ -446,6 +466,22 @@ fn automation_from_doc(t: &prowave_project::TrackDoc, legacy: bool) -> crate::mo
                         kind.migrate_param_index(d.params.len(), usize::from(l.param))
                     {
                         param = new_param as u8;
+                    }
+                }
+            }
+        }
+        // A lane on an EQ's dynamic range or threshold from before the Pro-Q dynamics: the
+        // range's sign flips (and an old lift becomes a compression), an old 0 dBFS threshold
+        // stays a fixed one rather than meaning Auto.
+        if version < EQ_DYNAMICS_VERSION {
+            if let Some(kind) =
+                t.fx.get(usize::from(l.slot))
+                    .and_then(|d| prowave_engine::FxKind::from_name(&d.kind))
+            {
+                for p in points_doc.iter_mut() {
+                    if let Some(norm) = kind.migrate_dynamics_norm(usize::from(param), p[1] as f32)
+                    {
+                        p[1] = f64::from(norm);
                     }
                 }
             }
@@ -892,8 +928,9 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
 }
 
 pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Project, Vec<String>) {
-    // Files from before the twelve-band EQ layout store the old parameter meanings.
-    let legacy = doc.format_version < EQ_LAYOUT_VERSION;
+    // Files from before the twelve-band EQ layout (and the Pro-Q dynamics) store the old
+    // parameter meanings.
+    let version = doc.format_version;
     let mut warnings = Vec::new();
     let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
     let mut tracks = Vec::new();
@@ -988,7 +1025,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
             monitor: false,
             volume_db: t.volume_db.clamp(-60.0, 6.0),
             pan: t.pan.clamp(-1.0, 1.0),
-            inserts: inserts_from_doc(t, legacy),
+            inserts: inserts_from_doc(t, version),
             instrument: t.instrument.as_deref().map(intern),
             regions,
             params: TrackParams {
@@ -1000,7 +1037,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
                 follow_groove: t.follow_groove && !t.groove,
             },
             sends: sends_from_doc(t),
-            auto: automation_from_doc(t, legacy),
+            auto: automation_from_doc(t, version),
             group: t.group,
             category: t.category.as_deref().map(intern),
             height: finite_in(t.height, Track::MIN_HEIGHT, Track::MAX_HEIGHT, 1.0),
@@ -1120,7 +1157,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
         .take(crate::side_panes::MAX_NOTES)
         .collect();
     p.master_vol = doc.master_vol.clamp(0.0, 2.0);
-    p.master_inserts = inserts_from_fx_docs(&doc.master_fx, legacy);
+    p.master_inserts = inserts_from_fx_docs(&doc.master_fx, version);
     p.groups = doc
         .groups
         .iter()
@@ -1577,15 +1614,7 @@ fn restore_fx_state(doc: &ProjectDoc, p: &Project) {
                     if values.is_empty() {
                         continue; // a slot the file says was never used
                     }
-                    let params = if legacy {
-                        insert.kind.migrate_params(values)
-                    } else {
-                        let mut params = insert.kind.defaults();
-                        for (slot_value, value) in params.iter_mut().zip(values) {
-                            *slot_value = *value;
-                        }
-                        params
-                    };
+                    let params = params_from_saved(insert.kind, values, doc.format_version);
                     state.snapshots[index] = Some(insert.kind.clamp_params(params));
                 }
                 state.active = usize::from(d.snapshot).min(crate::fx_presets::SNAPSHOT_COUNT - 1);
@@ -3535,7 +3564,7 @@ mod stack_io_tests {
     }
 
     #[test]
-    fn a_version_2_file_is_not_migrated_and_a_saved_old_project_upgrades_to_it() {
+    fn a_version_2_file_is_not_layout_migrated_and_a_saved_old_project_upgrades() {
         use prowave_engine::eq;
         // A version 2 file already holds the twelve-band layout. If one is short (hand edited)
         // the missing values are defaults, not the old layout.
@@ -3562,10 +3591,69 @@ mod stack_io_tests {
         let (p, _) = from_doc(&old_eq_doc(), Path::new("."), &egui::Context::default());
         let (doc, _) = to_doc(&p);
         assert_eq!(doc.format_version, prowave_project::FORMAT_VERSION);
-        assert_eq!(doc.format_version, 2);
+        assert_eq!(doc.format_version, 3);
         let channel = &doc.tracks[0].fx[0];
         assert_eq!(channel.kind, "Channel EQ");
         assert_eq!(channel.params.len(), eq::PARAMS);
         assert!((channel.params[eq::index(0, eq::field::GAIN)] - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_version_2_dynamic_band_and_its_lane_keep_their_sound() {
+        use prowave_engine::eq;
+        let kind = prowave_engine::FxKind::ChannelEq;
+        let mut params = kind.defaults();
+        params[eq::index(0, eq::field::GAIN)] = -2.0;
+        params[eq::index(0, eq::field::DYN_RANGE)] = 6.0; // old: compress by up to 6 dB
+        params[eq::index(0, eq::field::DYN_THRESHOLD)] = -20.0;
+        params[eq::index(1, eq::field::DYN_THRESHOLD)] = -30.0; // a static band
+        let used = kind.params().len();
+        let range = eq::index(0, eq::field::DYN_RANGE);
+        let info = kind.params()[range];
+        let doc = ProjectDoc {
+            format_version: 2,
+            tracks: vec![prowave_project::TrackDoc {
+                fx: vec![prowave_project::InsertDoc {
+                    kind: "Channel EQ".into(),
+                    params: params[..used].to_vec(),
+                    snapshots: vec![params[..used].to_vec()],
+                    ..Default::default()
+                }],
+                auto_fx: vec![prowave_project::AutoFxDoc {
+                    slot: 0,
+                    param: range as u8,
+                    points: vec![[0.0, f64::from(info.to_norm(9.0)), 0.0]],
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let loaded = p.tracks[0].inserts[0].params;
+        let mut want = params;
+        eq::legacy::migrate_dynamics(&mut want);
+        assert_eq!(loaded, kind.clamp_params(want));
+        assert_eq!(
+            loaded[range], -6.0,
+            "the old compression is a negative range now"
+        );
+        assert_eq!(loaded[eq::index(0, eq::field::GAIN)], -2.0);
+        assert_eq!(loaded[eq::index(0, eq::field::DYN_THRESHOLD)], -20.0);
+        assert_eq!(loaded[eq::index(1, eq::field::DYN_THRESHOLD)], -30.0);
+        // The lane drove +9 dB of compression; it drives -9 dB now.
+        let t = &p.tracks[0];
+        let target = crate::model::AutoTarget::Fx {
+            slot: 0,
+            param: range as u8,
+        };
+        let lane = t.auto.lane(target);
+        assert_eq!(lane.len(), 1);
+        let natural = crate::automation::natural(t, target, lane[0].value);
+        assert!((natural + 9.0).abs() < 1e-3, "{natural}");
+        // A version 3 file is read as it is.
+        let mut doc3 = doc.clone();
+        doc3.format_version = 3;
+        let (p3, _) = from_doc(&doc3, Path::new("."), &egui::Context::default());
+        assert_eq!(p3.tracks[0].inserts[0].params[range], 6.0);
     }
 }

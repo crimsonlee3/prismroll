@@ -645,7 +645,13 @@ struct PresetFile {
     kind: String,
     name: String,
     params: Vec<f32>,
+    /// The file's `version` (1 when it has none).
+    version: u32,
 }
+
+/// The preset file version where an EQ's dynamics changed to the Pro-Q convention (negative
+/// range compresses, the top threshold is Auto). Older EQ presets are migrated when read.
+const PRESET_DYNAMICS_VERSION: u32 = 2;
 
 /// Reads and checks one preset file; `None` for anything unreadable, oversized, or not a preset.
 fn read_preset(path: &Path) -> Option<PresetFile> {
@@ -667,13 +673,22 @@ fn read_preset(path: &Path) -> Option<PresetFile> {
         .map(|value| value as f32)
         .take(MAX_FX_PARAMS)
         .collect();
-    Some(PresetFile { kind, name, params })
+    let version = value
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .map_or(1, |v| v.min(u64::from(u32::MAX)) as u32);
+    Some(PresetFile {
+        kind,
+        name,
+        params,
+        version,
+    })
 }
 
 /// The JSON text of one user preset file.
 fn preset_json(kind: FxKind, name: &str, params: &[f32]) -> Vec<u8> {
     let value = serde_json::json!({
-        "version": 1,
+        "version": PRESET_DYNAMICS_VERSION,
         "kind": kind.name(),
         "name": name,
         "params": params,
@@ -685,8 +700,13 @@ fn preset_json(kind: FxKind, name: &str, params: &[f32]) -> Vec<u8> {
 /// A saved preset's parameter list, put into the engine's current layout: a preset written with
 /// the pre-twelve-band EQ layout (or any other effect's older layout) is migrated, and the
 /// result is clamped to the kind's ranges.
-fn params_from_values(kind: FxKind, values: &[f32]) -> [f32; MAX_FX_PARAMS] {
-    kind.migrate_params(values)
+fn params_from_values(kind: FxKind, values: &[f32], version: u32) -> [f32; MAX_FX_PARAMS] {
+    let mut params = kind.migrate_params(values);
+    if version < PRESET_DYNAMICS_VERSION {
+        kind.migrate_dynamics(&mut params);
+        params = kind.clamp_params(params);
+    }
+    params
 }
 
 /// A folder of user presets. [`new`](Self::new) is the real one in the app's config folder;
@@ -798,7 +818,7 @@ impl PresetStore {
         let file = read_preset(&path)?;
         Some(InsertParams {
             kind,
-            params: params_from_values(kind, &file.params),
+            params: params_from_values(kind, &file.params, file.version),
         })
     }
 
@@ -880,7 +900,9 @@ impl PresetStore {
         let new_path = self.file_for(kind, to)?;
         let dir = new_path.parent().ok_or(PresetError::NoConfigDir)?;
         std::fs::create_dir_all(dir).map_err(|e| PresetError::Io(e.to_string()))?;
-        let json = preset_json(kind, to, &file.params);
+        // The renamed file is written in the current version, so its values move with it.
+        let params = params_from_values(kind, &file.params, file.version);
+        let json = preset_json(kind, to, &params[..kind.params().len()]);
         std::fs::write(&new_path, json).map_err(|e| PresetError::Io(e.to_string()))?;
         std::fs::remove_file(&old_path).map_err(|e| PresetError::Io(e.to_string()))?;
         Ok(true)

@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Sinchronizuoti su tempu
 The echoes follow the project tempo; the Division sets the note value. = Aidas seka projekto tempą; padala nustato natos vertę.
 The note value the echoes repeat at. = Natos vertė, kuria kartojasi aidas.
+Make dynamic = Padaryti dinamišką
+Clear dynamics = Išvalyti dinamiką
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dinaminis diapazonas {} dB: vilkite aukštyn arba žemyn, kad pakeistumėte; dukart spustelėkite žiedą, kad juosta būtų statiška.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Vilkite žiedą aukštyn arba žemyn, kad juosta taptų dinamiška: žemyn suspaudžia, kai garsu, aukštyn išplečia.

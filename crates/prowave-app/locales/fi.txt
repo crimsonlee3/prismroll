@@ -1034,3 +1034,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Synkronoi tempoon
 The echoes follow the project tempo; the Division sets the note value. = Kaiut seuraavat projektin tempoa; divisioona asettaa nuotin arvon.
 The note value the echoes repeat at. = Nuotin arvo, jolla kaiut toistuvat.
+Make dynamic = Tee dynaaminen
+Clear dynamics = Poista dynamiikka
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynaaminen alue {} dB: muuta vetämällä ylös tai alas, tee kaistasta staattinen kaksoisklikkaamalla rengasta.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Tee kaistasta dynaaminen vetämällä rengasta ylös tai alas: alas kompressoi, kun ääni on kova, ylös laajentaa.

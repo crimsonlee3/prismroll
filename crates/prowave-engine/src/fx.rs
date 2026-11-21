@@ -605,6 +605,22 @@ impl FxKind {
         crate::eq::legacy::migrate_normalized(layout, old_index, norm)
     }
 
+    /// Rewrites an EQ's dynamics saved before the Pro-Q dynamics (project format 2 and older)
+    /// so it sounds the same; nothing for every other effect. See
+    /// [`crate::eq::legacy::migrate_dynamics`].
+    pub fn migrate_dynamics(self, params: &mut [f32; MAX_FX_PARAMS]) {
+        if crate::eq::legacy::Layout::of(self).is_some() {
+            crate::eq::legacy::migrate_dynamics(params);
+        }
+    }
+
+    /// For an automation point written before the Pro-Q dynamics: the new normalised value of
+    /// an EQ's Dyn Range or Dyn Thresh point; `None` when the point keeps its value.
+    pub fn migrate_dynamics_norm(self, param: usize, norm: f32) -> Option<f32> {
+        crate::eq::legacy::Layout::of(self)?;
+        crate::eq::legacy::migrate_dynamics_norm(param, norm)
+    }
+
     /// For a MIDI Learn mapping or similar index written against an old EQ layout: the new
     /// flat parameter index.
     pub fn migrate_param_index(self, saved_len: usize, old_index: usize) -> Option<usize> {
@@ -1672,6 +1688,16 @@ impl Fx {
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
             _ => 0.0,
+        }
+    }
+
+    /// An EQ's per-band dynamic gain change now (dB, negative while a band compresses), for
+    /// the display's moving dynamic range; `None` for every other effect.
+    pub fn band_dynamics(&self) -> Option<[f32; crate::eq::BANDS]> {
+        match &self.state {
+            State::Eq(s) if !self.bypass => Some(s.band_dynamics()),
+            State::Eq(_) => Some([0.0; crate::eq::BANDS]),
+            _ => None,
         }
     }
 
@@ -3437,7 +3463,7 @@ mod tests {
     fn the_eq_dynamics_and_oversampling_do_not_allocate_while_playing() {
         use crate::eq::field;
         let mut eq = FxKind::ChannelEq.defaults();
-        eq[crate::eq::index(0, field::DYN_RANGE)] = 12.0;
+        eq[crate::eq::index(0, field::DYN_RANGE)] = -12.0;
         eq[crate::eq::index(0, field::DYN_THRESHOLD)] = -30.0;
         let mut eq = Fx::new(FxKind::ChannelEq, eq, false, SR);
         let mut p = FxKind::Overdrive.defaults();
