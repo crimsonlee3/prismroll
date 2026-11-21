@@ -75,6 +75,7 @@ Updated 2026-11-22 01:05, build 38 installed (`6346894`).
 | Ask | State |
 |---|---|
 | Quick Sampler as a pickable instrument, with a window | ✅ build 26–28 |
+| Auto Sampler overhaul (core done, window not on the design system) | 🔵 queued: team `autosampler` |
 | Quick Sampler filter | ❌ (engine has no filter stage; ticket G) |
 | Mute tool in the piano roll | ✅ build 21 |
 | Piano roll: ghost notes, per-note pan/release/fine pitch, Stamp, key/scale boxes | ❌ |
