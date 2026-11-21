@@ -3741,7 +3741,12 @@ fn band_panel(
     if specs.is_empty() {
         return;
     }
-    let index = view.selected_band.unwrap_or(0).min(specs.len() - 1);
+    // Pro-Q's empty EQ shows no band panel: it belongs to a band, and appears when one is
+    // selected (a placed band is selected as it appears).
+    let Some(index) = view.selected_band else {
+        return;
+    };
+    let index = index.min(specs.len() - 1);
     let spec = specs[index];
     let panel = Rect::from_min_max(
         pos2(
