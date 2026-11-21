@@ -47,7 +47,7 @@ session is the execution line.
 | Layer | Who | Decides | Does not |
 |---|---|---|---|
 | **Sponsor** | Traven | scope, money, names, artwork, anything user-visible | day-to-day engineering |
-| **PMO** | the other session | priorities, portfolio order, cross-fork coordination, gate policy, what a wave contains | write feature code in this line |
+| **PMO** | the other session | priorities, portfolio order, cross-fork coordination, gate policy, what a wave contains, **and special projects** (see below) | write feature code in this line |
 | **Execution (this session)** | lead | tasks, teams, verification, merges, builds, the queue | change priorities or scope on its own |
 | **Independent assurance** | `qc` | PASS/FAIL with evidence | fix code, or soften a verdict |
 
@@ -59,6 +59,15 @@ How the layers talk:
   with one owner each.
 - **Sideways:** QC reports to both. A FAIL is a FAIL in either direction; the exec line cannot
   overrule it, only fix and resubmit.
+
+**Special projects** belong to the PMO too: work that is not the core product line — converters
+(the FL2Logic app, Logic project transfer tools), research spikes, experimental features,
+one-off tooling, anything that may or may not become product. Rules for them:
+- they run in their **own branch or their own repo**, never on `pro-wave`;
+- they are allowed to fail: a spike that ends "this cannot work, here is why" is a result;
+- if a special project becomes product, it enters **this** line as a normal task with an owner,
+  a test and a QC gate — promotion is explicit, never by drifting into the product branch;
+- this session's teams do not build special projects unless the PMO asks and a task is assigned.
 
 Conflict rule: if a PMO priority and a measured fact disagree (e.g. "this is done" vs a failing
 test), **the measurement wins and the disagreement is escalated up with the evidence**, not
