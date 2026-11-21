@@ -39,6 +39,26 @@ instead of editing it.
 Shared, read-only for everyone except its owner: `crates/prowave-app/locales/*` (everyone *adds*
 a line for their own `tr()`; only qa reformats).
 
+## 2a. Two lines of Pro Wave
+
+There are two long-lived branches, and they have different jobs:
+
+| Line | Purpose | Who may push | What runs on it |
+|---|---|---|---|
+| **`pro-wave`** | the stable line Traven runs. Fixes, builds, the daily driver | lead only | CI builds `ProWave-macOS-arm64.zip` as today |
+| **`plugins`** | the integration line for the stock plug-in overhaul. Everything the teams build lands here first | integration team | CI builds a separate `Plugins` zip, never replaces the stable one |
+
+Teams fork from **`plugins`**, never from `pro-wave`. The integration team:
+1. merges `team/<x>` into `plugins` after the lead has verified the work;
+2. rebases `plugins` onto `pro-wave` after every stable release, so the two lines never drift far;
+3. runs the full suite plus the null tests on `plugins` before anything is promoted;
+4. promotes `plugins` → `pro-wave` in **reviewed batches** (a wave, not a trickle), with Traven's
+   sign-off, and never mid-wave.
+
+The point of the two lines: Traven's daily builds stay working while an overhaul measured in
+hundreds of agent-days is in flight, and "it broke my session" can never be caused by work he
+hasn't approved yet.
+
 ## 3. Branch and merge discipline
 
 - Branch `team/<name>`; squash-merge one plug-in per PR.
@@ -58,6 +78,7 @@ cross-team code changes — never a direct edit, never "I'll just patch it quick
 | Team | Scope now | First deliverable |
 |---|---|---|
 | **lead** | coordination, merges, Step 0 reports, approvals with Traven | this file; the plug-in plan |
+| **integration** | owns the `plugins` line: merges team branches, rebases onto `pro-wave`, runs the promotion gate, cuts `Plugins` builds | `plugins` only | a merged wave, verified, ready for Traven |
 | **ui-look** | design system, reskin every window | mockup-exact effect window |
 | **ui-blocks** | shared component library | tempo sync, envelope editor, keyboard strip |
 | **fx-static** | EQ family, filters, saturation, imaging | One Band EQ, Graphic EQ, Console EQ |
