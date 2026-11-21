@@ -520,10 +520,10 @@ folder. Mapping:
 | Pro-C 2 | Compressor (this round) |
 | Timeless 3 | Tape Delay (this round) |
 | Pro-L 2 | Limiter — 🟡 `Limiter-2`: waveform history with GR band from the top, ceiling line, GR / true-peak / LUFS meters; panel GAIN (58), STYLE, LOOKAHEAD, ATTACK, RELEASE, CHANNEL LINKING transients/release, OUTPUT (ceiling, amber); bottom bar True peak, Oversampling, Dither, DC, 1:1, Audition, Int/Short LUFS |
-| Pro-G | Noise Gate |
+| Pro-G | Noise Gate — 🟡 `NoiseGate-2`: waveform history, closed spans dimmed, green open-lane under it, transfer curve square on the left; THRESHOLD, RATIO, RANGE, STYLE, ATTACK, HOLD, RELEASE, KNEE/LOOKAHEAD sliders, Advanced, Side chain |
 | Pro-MB | Multipressor — 🟡 `Multipressor-2`: bands as tinted regions over the spectrum (20 Hz–20 kHz), crossover handles, node per band (y = threshold), per-band GR bar hanging from the top, S/M per band, click empty space to add a band; panel for the selected band: power, Compress/Expand, THRESHOLD, RANGE, ATTACK, RELEASE, RATIO/KNEE/LOOKAHEAD sliders, OUTPUT, Advanced, Side chain |
-| Pro-DS | DeEsser |
-| Pro-R 2 | Space Designer-class reverb |
+| Pro-DS | DeEsser — 🟡 `DeEsser-2`: waveform history with removed sibilance drawn red, detection-band strip 2–20 kHz with two handles; THRESHOLD/RANGE (red), MODE Single vocal/Allround, Wide/Split band, STEREO LINK, LOOKAHEAD, Audition, Side chain |
+| Pro-R 2 | Reverb — 🟡 `Reverb-2`: knob row PREDELAY, CHARACTER, THICKNESS, DISTANCE, SPACE (big), BRIGHTNESS, WIDTH, DUCKING+Gate, MIX; display with decay-rate EQ (blue) and post EQ (orange) over the live spectrum, piano strip under it |
 | Saturn 2 | multiband saturation |
 | Volcano 3 | filter |
 | Simplon | simple dual filter |
@@ -531,7 +531,7 @@ folder. Mapping:
 | Twin 3 | synth (instrument) |
 | One | simple synth (instrument) |
 
-**Status:** Limiter and Multipressor 🟡 designed (boards above). The rest 🔴 not designed yet; the v3 boards from round 1 stand until then.
+**Status:** Limiter, Multipressor, Noise Gate, DeEsser, Reverb 🟡 designed (boards above). The rest 🔴 not designed yet; the v3 boards from round 1 stand until then.
 
 ## 10. Analog set and Logic import mapping (faceplates 🟡 designed; importer 🔴)
 
