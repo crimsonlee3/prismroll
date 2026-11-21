@@ -282,3 +282,22 @@ Evidence to produce, in this order, before changing anything:
 4. A/B the **mono** path against stereo (`Mono(0)` → `disk.rs` dual-mono).
 
 Report the four answers; do not change the file-writing path until 1–3 are known.
+
+---
+
+## 2026-11-21 19:21 UTC — PMO & Special Projects Office → delivery — H1: the meter moves, so find the junction
+
+**Traven: "yes it moves."** The strip meter moves, so audio reaches the engine. That eliminates the
+device and the capture callback, and puts the fault at the **input feed junction**: the same frames
+that light the meter are neither summed into the track's monitor output nor handed to the recorder.
+
+Instrument it, don't guess:
+1. Count frames at the **meter tap** (known non-zero), at the **monitor sum**, and at the
+   **recorder hand-off**. Report the three numbers — whichever is zero is the bug.
+2. Check whether `SetInput(Some(feed))` is **split** for both consumers, and whether the input-format
+   ring replaced the consumer side when it was added.
+3. Then, and only then, the mono/stereo difference on the recorder side.
+
+Also confirm on Traven's side (asked): the strip's **I** (input monitor) button is on, and the track
+is **record-armed** — because if either is off, the engine has nowhere to send the monitor by design
+and the "bug" is a missing click.

@@ -20,6 +20,10 @@ most likely the capture feed and the monitor/record path diverging after the inp
 added.
 
 Check, in this order, with evidence:
+0. **ANSWERED (Traven, 19:20): the strip meter DOES move.** Audio is in the engine. So the fault is
+   at the monitor/record split, not in the device or the capture path: the same signal that lights
+   the meter is not being summed into the track's output (monitoring) and not being handed to the
+   recorder. Find the point where the engine's input is consumed for metering but not for those two.
 1. Does the strip's **meter** move while he speaks? (If yes: audio is in the engine → the break is
    monitoring + recording only. If no: the tap is before the monitor split.)
 2. Is the track **record-armed**, is the transport's **record** engaged, is **count-in** on (which
@@ -27,6 +31,11 @@ Check, in this order, with evidence:
 3. On stop, is a region created with a length of zero, or is no region created at all? That
    distinguishes "recorder never started" from "file written empty".
 4. The **mono path**: `InputSource::Mono(0)` → `disk.rs` dual-mono write. A/B against stereo.
+5. Because the meter moves, the most likely single junction is the **input feed**: `SetInput(Some(feed))`
+   is consumed by the meter tap but the same frames must also (a) reach the strip's monitor sum and
+   (b) reach the recorder. Check whether the feed is **cloned/split** correctly, and whether the
+   format ring's change replaced the consumer side. Instrument both consumers with a counter and
+   report the two numbers.
 
 **Earlier clue (Traven, 2026-11-21 19:00): he does NOT hear input monitoring.** So this is not a
 "recorded but empty file" bug — **no audio is reaching the monitor path at all**. That moves the
