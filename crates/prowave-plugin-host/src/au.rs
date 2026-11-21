@@ -455,7 +455,11 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
     // Audio Units default MaximumFramesPerSlice to a small number. A unit that is asked for
     // more returns kAudioUnitErr_TooManyFramesToProcess (the "block size" error third-party
     // plug-ins report) and some of them then spin, which shows up as a pegged CPU meter.
-    let max_frames: u32 = (block as u32).max(1024);
+    // 4096, not merely `block`: an Audio Unit that renders on the GPU sizes its work buffers
+    // from this number and refuses the GPU path (showing its own "block size" complaint while
+    // falling back to the CPU) when it is too small. It only bounds an allocation, so a
+    // generous value costs nothing and asks for nothing more than we might ever send.
+    let max_frames: u32 = (block as u32).max(4096);
     if !set(
         PROP_MAXIMUM_FRAMES_PER_SLICE,
         SCOPE_GLOBAL,
