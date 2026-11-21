@@ -506,8 +506,23 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         span,
         on_track: false,
         key: 0,
+        mode: LaneMode::Normal,
     };
     lane(ui, p, &mut ed.edit, ti, target, view);
+}
+
+/// Which Tracks area tool edits a lane (Logic Pro: Automation Select and Automation Curve
+/// tools, https://support.apple.com/guide/logicpro/lgcp9b92f74c/mac).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LaneMode {
+    /// The Pointer: click adds points, drag moves them, drag the background selects.
+    #[default]
+    Normal,
+    /// Automation Select: a drag anywhere selects the points in its range (a drag that starts
+    /// on a point moves the selection); a click never adds a point.
+    Select,
+    /// Automation Curve: dragging a stretch between two points bends it.
+    Curve,
 }
 
 /// Where a lane is drawn: `rect` covers the beats `from..from + span`; only `clip` is drawn
@@ -522,6 +537,8 @@ pub struct LaneView {
     pub on_track: bool,
     /// Which of a track's lanes this is (0: the main one, 1…: subtracks), for its id.
     pub key: usize,
+    /// The tool that edits it.
+    pub mode: LaneMode,
 }
 
 /// A lane: its line, points and bend handles, and its mouse editing (click or drag on empty
@@ -542,6 +559,7 @@ pub fn lane(
         span,
         on_track,
         key,
+        mode,
     } = view;
     let span = span.max(1e-3);
     let resp = ui.interact(
@@ -758,8 +776,15 @@ pub fn lane(
         {
             edit.anchor = Some(pos);
             let line = near_line(pos);
-            edit.drag = if let (true, Some(Some(i))) = (mods.ctrl && mods.shift, line) {
+            let curve_tool = mode == LaneMode::Curve;
+            edit.drag = if let (true, Some(Some(i))) = (mods.ctrl && mods.shift || curve_tool, line)
+            {
                 Some(Drag::Curve(i))
+            } else if let (true, Some(i)) = (curve_tool, near_handle(pos)) {
+                Some(Drag::Curve(i))
+            } else if curve_tool {
+                // The Curve tool only bends.
+                None
             } else if let Some(i) = near_point(pos) {
                 if !edit.sel.contains(&i) {
                     if mods.shift {
@@ -771,7 +796,7 @@ pub fn lane(
                 Some(Drag::Points)
             } else if let Some(i) = near_handle(pos) {
                 Some(Drag::Curve(i))
-            } else if let Some(Some(i)) = line {
+            } else if let (LaneMode::Normal, Some(Some(i))) = (mode, line) {
                 // Dragging a line moves the two points at its ends.
                 if !mods.shift {
                     edit.sel.clear();
@@ -886,8 +911,12 @@ pub fn lane(
                 } else {
                     edit.sel = vec![i];
                 }
-            } else if near_handle(pos).is_some() {
-                // A click on a bend handle does nothing (drag it, or double-click to straighten).
+            } else if near_handle(pos).is_some() || mode != LaneMode::Normal {
+                // A click on a bend handle does nothing (drag it, or double-click to straighten),
+                // and the Select and Curve tools never add points.
+                if mode == LaneMode::Select && !mods.shift {
+                    edit.sel.clear();
+                }
             } else if points.is_empty() {
                 // An empty lane: the first point goes at the project start, at the value the
                 // control has now.
@@ -1233,6 +1262,7 @@ mod tests {
             span: 16.0,
             on_track: true,
             key: 0,
+            mode: LaneMode::Normal,
         };
         let mut h = crate::ui_test::Harness::new(900.0, 300.0);
         let t = AutoTarget::Volume;

@@ -175,13 +175,12 @@ fn cut_frames(p: &Project, region: &Region, a: &AudioRegion, at: f64) -> Option<
     ((1.0..=(len as f64 - 1.0)).contains(&before)).then_some(before as u64)
 }
 
-/// Whether the playhead is inside region `r` of track `t`, away from its edges, and the region
+/// Whether beat `at` is inside region `r` of track `t`, away from its edges, and the region
 /// can be cut there.
-fn can_split_at(p: &Project, t: usize, r: usize) -> bool {
+fn can_split_at(p: &Project, t: usize, r: usize, at: f64) -> bool {
     let Some(region) = p.tracks.get(t).and_then(|tr| tr.regions.get(r)) else {
         return false;
     };
-    let at = p.position_beats;
     editable(region)
         && at > p.region_start_beats(region) + MIN_PIECE
         && at < p.region_end_beats(region) - MIN_PIECE
@@ -195,7 +194,7 @@ fn can_split_at(p: &Project, t: usize, r: usize) -> bool {
 pub(crate) fn can_split(p: &Project, v: &TracksView) -> bool {
     v.selection()
         .into_iter()
-        .any(|(t, r)| can_split_at(p, t, r))
+        .any(|(t, r)| can_split_at(p, t, r, p.position_beats))
 }
 
 /// Cuts region `r` of track `t` in two at beat `at`. The left piece stays at `r`; the right one
@@ -272,6 +271,16 @@ fn split_region(p: &mut Project, t: usize, r: usize, at: f64) -> Option<usize> {
     Some(track.regions.len() - 1)
 }
 
+/// Cuts region `r` of track `t` at beat `at` (the Scissors tool and the Marquee tool), as Split
+/// at Playhead cuts at the playhead. Returns the right piece's index; `None` when `at` is not
+/// inside the region or the region cannot be cut (nothing changes then).
+pub(crate) fn split_at(p: &mut Project, t: usize, r: usize, at: f64) -> Option<usize> {
+    if !can_split_at(p, t, r, at) {
+        return None;
+    }
+    split_region(p, t, r, at)
+}
+
 /// Split at Playhead: every selected region the playhead is inside of is cut. The right pieces
 /// become the selection.
 pub(crate) fn split_at_playhead(p: &mut Project, v: &mut TracksView) {
@@ -279,7 +288,7 @@ pub(crate) fn split_at_playhead(p: &mut Project, v: &mut TracksView) {
     let mut targets: Vec<(usize, usize)> = v
         .selection()
         .into_iter()
-        .filter(|&(t, r)| can_split_at(p, t, r))
+        .filter(|&(t, r)| can_split_at(p, t, r, at))
         .collect();
     // Highest index first on each track: a cut appends its right piece, so lower indexes stay
     // valid.

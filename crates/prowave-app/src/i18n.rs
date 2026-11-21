@@ -405,7 +405,7 @@ pub(crate) mod tests {
                 add(it);
             }
         }
-        for t in crate::tracks_area::TOOLS {
+        for t in crate::track_tools::TOOLS {
             add(t);
         }
         for (_, t, _, _) in crate::inspector::SAMPLER_ROWS {

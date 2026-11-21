@@ -85,6 +85,7 @@ mod theme;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
+mod track_tools;
 mod tracks_area;
 mod transform;
 mod transform_ui;
@@ -289,7 +290,12 @@ impl UiState {
             update_auto: true,
             bottom: Bottom::Mixer,
             status: None,
-            tracks: tracks_area::TracksView::default(),
+            tracks: {
+                // Logic's two Tool menus: the tools chosen last time.
+                let mut tracks = tracks_area::TracksView::default();
+                tracks.load_tools();
+                tracks
+            },
             region_clip: Vec::new(),
             mixer: mixer::MixerView {
                 inputs: audio_rec::InputChoice::load(),
@@ -372,7 +378,13 @@ impl UiState {
     /// into the old project, keeping which panels are shown.
     fn reset_views(&mut self) {
         self.status = None;
+        // The Tool menus are a preference, not a project setting: they survive a new project.
+        let (tool, cmd_tool, save_tools) =
+            (self.tracks.tool, self.tracks.cmd_tool, self.tracks.save_tools);
         self.tracks = tracks_area::TracksView::default();
+        self.tracks.tool = tool;
+        self.tracks.cmd_tool = cmd_tool;
+        self.tracks.save_tools = save_tools;
         self.mixer = mixer::MixerView::default();
         self.group_watch.reset();
         self.inspector = inspector::InspectorView::default();
@@ -2519,6 +2531,40 @@ fn main() -> eframe::Result {
                 }
                 if let Some(kind) = scene.strip_prefix("mix") {
                     shot_mixer_scene(&mut app, kind);
+                }
+                // `tools`: an audio region hovered by the Pointer, with the Smart Tool's fade
+                // handles, trim brackets and move light drawn; `tools-menu`: the Left-click Tool
+                // menu open, all 14 tools selectable.
+                if scene == "tools" || scene == "tools-menu" || scene == "tools-menu-r" {
+                    // A real drum loop as an audio region, moved to the first track so the
+                    // pictures see it.
+                    shot_flex_scene(&mut app, &cc.egui_ctx, "");
+                    let pr = &mut app.project;
+                    if pr.tracks.len() > 5 {
+                        let track = pr.tracks.remove(5);
+                        pr.tracks.insert(0, track);
+                    }
+                    if let Some(reg) = pr.tracks.first_mut().and_then(|t| t.regions.first_mut()) {
+                        reg.params.fade_in = 1.0;
+                        reg.params.fade_out = 0.75;
+                        // Flex markers every half beat would sit under the pictured pointer;
+                        // the picture is of the Pointer's own click zones.
+                        if let Some(flex) = reg.audio.as_mut().and_then(|a| a.flex.as_mut()) {
+                            flex.markers.clear();
+                        }
+                    }
+                    pr.selected_track = 0;
+                    app.ui.tracks.select_only(0, 0);
+                    // Zoomed in enough that the handles are legible.
+                    app.ui.tracks.bar_w = 200.0;
+                    app.ui.tracks.row_h = 60.0;
+                    app.ui.tracks.scroll_x = 8.0 * (200.0 / pr.bar_len(0) as f32) - 60.0;
+                    app.ui.tracks.scroll_y = 0.0;
+                    match scene.as_str() {
+                        "tools" => app.ui.tracks.shot_hover = Some((0, 0, 0.5, 0.2)),
+                        "tools-menu" => app.ui.tracks.shot_tools_menu = true,
+                        _ => app.ui.tracks.shot_menu_command = true,
+                    }
                 }
                 if scene == "pattern" || scene == "drummer" {
                     let pr = &mut app.project;
