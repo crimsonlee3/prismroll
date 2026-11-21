@@ -121,6 +121,18 @@ origin/plugins`). The two running today share the tree only because they are spl
 
 ---
 
+## 6a. The flow Traven set
+
+**Do not ask "are you ready" unless it is an approval or an issue.** Work continues: lead splits →
+team builds → lead reviews → **QC verifies** → build → Traven. He sees verified work only.
+QC can reject; a rejected batch is not shipped and not argued into `pro-wave`.
+
+| Gate | Who | Must do |
+|---|---|---|
+| review | lead | build, full suite, read the diff, look at the PNG |
+| **QC** | qa team | clean build, full workspace suite, **reproduce the case**, regression hunt, mockup comparison, verdict PASS/FAIL |
+| ship | lead | cut the build, say what is in it and what is not |
+
 ## 7. What the lead does every step
 
 1. Write/split the task with an owner and a definition of done.

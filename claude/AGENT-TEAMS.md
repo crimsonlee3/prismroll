@@ -89,6 +89,35 @@ cross-team code changes — never a direct edit, never "I'll just patch it quick
 | **import** | Logic projects, converters | plug-in settings + automation mapping (Plan 2 §3) |
 | **qa** | null tests, screenshots-vs-mockup, alloc checks | the verification harness |
 
+## 5a. The flow: work never waits for permission
+
+Traven's rule (2026-11-21): **do not ask "are you ready" unless it is an approval or an issue.**
+Work continues on its own. The only two things that stop the line are:
+
+1. **An approval** — a decision only he can make (names, artwork, purchases, scope).
+2. **An issue** — a bug or a measured miss that needs his answer or his machine.
+
+Everything else flows without him: the lead splits the next task, a team builds it, QC verifies it,
+and the lead keeps going. He sees work when it is verified, not when it is started.
+
+### The gate every change passes before Traven sees it
+
+```
+team branch  →  lead review  →  QC (qa team)  →  build  →  Traven
+```
+
+- **Lead review:** builds it, runs the suite, reads the diff for out-of-scope edits, looks at the
+  rendered PNG. A "done" from a team is a claim, not evidence.
+- **QC (`qa` team):** the independent check before a push reaches him. It must, for every batch:
+  1. build from a clean checkout and run **the full workspace** suite (not just the app crate);
+  2. test the actual behaviour, not the claim — play the case that failed, or measure it;
+  3. hunt regressions in the areas the change touches (audio thread, project file, i18n, latency);
+  4. compare any UI against the approved mockup at the same scale;
+  5. write a verdict: **PASS**, or **FAIL with the exact reproduction**.
+- **QC may reject.** A rejected batch goes back to its team through the lead; the lead does not
+  ship it and does not argue it into `pro-wave`.
+- Only after PASS does the lead cut a build and tell Traven what is in it and what is *not*.
+
 ## 6. What the lead does at each step
 
 1. Approves the plan with Traven; splits into PR-sized tasks with an owner.
