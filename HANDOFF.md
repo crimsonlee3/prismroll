@@ -53,6 +53,10 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 7. Every fix gets a test (guard) and a line in LESSONS below.
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
+> **Start here:** `claude/TEAM-BOARD.md` — teams, branches, build ledger, decisions needed,
+> open issues and the plug-in plan in one file. This handoff is the running log; the board is
+> the summary.
+
 ## Status (newest first)
 - 🟢 **Build 34**: **GPU engines engage.** Hosted plug-ins process in 1024-sample blocks
   (`PLUGIN_BLOCK`); noshigeSound's changelog says its GPU path "no longer stays on the CPU path
