@@ -8,6 +8,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 mod apple_loops;
 mod audio_prefs;
 mod audio_rec;
+mod auto_sampler;
 mod automation;
 mod bench;
 mod bounce;
@@ -1373,6 +1374,7 @@ impl eframe::App for App {
             }
         }
         crate::quick_sampler_ui::show(&ctx, &mut self.project, &mut self.ui.mixer.quick_sampler);
+        crate::auto_sampler::window(&ctx, &mut self.project, &mut self.ui.mixer.auto_sampler);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files

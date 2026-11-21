@@ -102,6 +102,8 @@ pub struct MixerView {
     pub picker_search: String,
     /// The Quick Sampler window, while it is open (see `quick_sampler_ui`).
     pub quick_sampler: Option<crate::quick_sampler_ui::QuickSamplerWindow>,
+    /// The Auto Sampler window, while it is open (see `auto_sampler`).
+    pub auto_sampler: Option<crate::auto_sampler::Window>,
     /// The text in a hosted plug-in window's parameter search field (see `fx_ui`).
     pub plugin_search: String,
     /// A hosted plug-in is shown as its Controls (the sliders) and not in its own window:
@@ -153,6 +155,7 @@ impl Default for MixerView {
             plugin_editor: None,
             fx_drag: None,
             quick_sampler: None,
+            auto_sampler: None,
             fx_drop: None,
             fx_sweep: None,
         }
@@ -1718,6 +1721,7 @@ pub fn channel_strip(
                         p,
                         &mut v.instrument_search,
                         &mut v.quick_sampler,
+                        &mut v.auto_sampler,
                         i,
                         slot_id,
                         plug,
@@ -2222,6 +2226,7 @@ fn instrument_slot(
     p: &mut Project,
     search: &mut String,
     quick_sampler: &mut Option<crate::quick_sampler_ui::QuickSamplerWindow>,
+    auto_sampler: &mut Option<crate::auto_sampler::Window>,
     i: usize,
     id: egui::Id,
     fill: Color32,
@@ -2269,6 +2274,10 @@ fn instrument_slot(
             ui.label(egui::RichText::new("Pro Wave").size(9.5).weak());
             if ui.button("Quick Sampler").clicked() {
                 quick_sampler_picked = true;
+                ui.close();
+            }
+            if ui.button("Auto Sample…").clicked() {
+                *auto_sampler = Some(crate::auto_sampler::Window::new(i));
                 ui.close();
             }
             ui.separator();
