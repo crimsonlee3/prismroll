@@ -1354,6 +1354,23 @@ impl eframe::App for App {
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
         self.cores_window(&ctx);
+        // Feed the open effect window's analyzer from the engine tap: the spectrum, level
+        // history and gain reduction the design system draws. Cheap when no window is open.
+        if let (Some(sync), Some((ti, slot))) = (self.sync.as_mut(), self.ui.mixer.fx_window) {
+            let track = if ti == crate::mixer::MASTER_STRIP {
+                u16::MAX
+            } else {
+                ti as u16
+            };
+            if let Some(a) = sync.engine.analyzer(track) {
+                a.set_enabled(true);
+                a.watch_slot(slot);
+                crate::fx_look::analysis::publish(crate::fx_look::analysis::Live::from_engine(
+                    a.spectrum(),
+                    a.history(),
+                ));
+            }
+        }
         crate::quick_sampler_ui::show(&ctx, &mut self.project, &mut self.ui.mixer.quick_sampler);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw

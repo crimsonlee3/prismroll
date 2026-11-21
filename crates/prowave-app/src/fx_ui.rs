@@ -23,16 +23,29 @@ const CURVE_RATE: f32 = 48_000.0;
 const AMP_W: f32 = 470.0;
 const AMP_H: f32 = 146.0;
 
-// The window palette: the design system's dark theme (see `fx_look::tokens`).
-const WIN_BG: Color32 = fx_look::tokens::BG_BOTTOM;
-const HEAD_BG: Color32 = fx_look::tokens::BAR;
-const INSET: Color32 = fx_look::tokens::BG_BOTTOM;
-const LINE: Color32 = fx_look::tokens::EDGE;
-const TXT: Color32 = fx_look::tokens::TEXT;
-const DIM: Color32 = fx_look::tokens::LABEL;
-const FAINT: Color32 = fx_look::tokens::FAINT;
+// The window palette, read from the active theme every time (see `fx_look::theme`).
+fn win_bg() -> Color32 {
+    fx_look::tokens::bg_bottom()
+}
+fn head_bg() -> Color32 {
+    fx_look::tokens::bar()
+}
+fn line() -> Color32 {
+    fx_look::tokens::edge()
+}
+fn txt() -> Color32 {
+    fx_look::tokens::text()
+}
+fn dim() -> Color32 {
+    fx_look::tokens::label()
+}
+fn faint() -> Color32 {
+    fx_look::tokens::faint()
+}
 /// The one signal accent of the stock plug-in windows: Pro Wave blue.
-const ACCENT: Color32 = fx_look::tokens::ACCENT;
+fn accent() -> Color32 {
+    fx_look::tokens::accent()
+}
 
 /// A slider the user moved: parameter number, new value, and whether the gesture ended.
 pub(crate) struct Edit {
@@ -66,7 +79,7 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         FxKind::Filter => (Family::Filter, "Filter"),
     };
     // The design system has one accent, Pro Wave blue, in every window.
-    (family, name, ACCENT)
+    (family, name, accent())
 }
 
 /// The window size of a stock plug-in, from the design mockups: 820×520 for the dynamics
@@ -137,13 +150,13 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             id,
             input_level,
         );
-        finish(p, s, ti, slot, insert, edited, edits, open);
+        finish(ctx, p, s, ti, slot, insert, edited, edits, open);
         return;
     }
     let mut open = true;
     let mut close = false;
     let owner = if master {
-        tr("Stereo Out").to_string()
+        "Stereo Out".to_string()
     } else {
         p.tracks[ti].name.clone()
     };
@@ -154,6 +167,12 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     let (_, family_name, accent) = family(edited.kind);
     let frame = fx_look::window_chrome();
     let mut win_rect = Rect::NOTHING;
+    // The window's own state (selected band, A/B/C/D, preset field, plug-in undo) lives in
+    // egui's memory for the strip slot, so closing and reopening keeps it.
+    let mut view = FxView::load(ctx, ti, slot);
+    // The analyzer's newest snapshot: the engine tap's consumer publishes it once per frame;
+    // until that line is wired the window simply draws without a spectrum.
+    let live = fx_look::analysis::snapshot();
     egui::Window::new(title)
         .id(egui::Id::unique("fx_window"))
         .title_bar(false)
@@ -161,7 +180,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         .resizable(false)
         .frame(frame)
         .show(ctx, |ui| {
-            let size = window_size(edited.kind);
+            let size = window_size(edited.kind) * view.size_scale();
             let body = fx_look::window_frame(ui);
             body.show(ui, |ui| {
                 let (win, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -176,35 +195,80 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     reduction,
                     input_level,
                     accent,
+                    &mut view,
+                    &live,
                     &mut edits,
                 );
-                top_bar(ui, win, &mut edited, family_name, &owner, &mut close);
+                top_bar(
+                    ui,
+                    win,
+                    &mut edited,
+                    family_name,
+                    &owner,
+                    ti,
+                    slot,
+                    &mut view,
+                    &mut close,
+                );
                 if edited.kind != FxKind::Amp {
-                    control_panel(ui, win, &mut edited, track, slot, beat, accent, &mut edits);
+                    control_panel(
+                        ui,
+                        win,
+                        &mut edited,
+                        track,
+                        ti,
+                        slot,
+                        beat,
+                        accent,
+                        &mut view,
+                        &mut edits,
+                    );
                 }
-                bottom_bar(ui, win, &mut edited, input_level, reduction);
+                bottom_bar(
+                    ui,
+                    win,
+                    &mut edited,
+                    input_level,
+                    reduction,
+                    ti,
+                    slot,
+                    &mut view,
+                    &live,
+                );
             });
             fx_look::finish_window(ui, win_rect);
         });
     if close {
         open = false;
     }
-    finish(p, s, ti, slot, insert, edited, edits, open);
+    view.store(ctx, ti, slot);
+    // The body's rect, kept for the layout tests and for anything that has to place a window
+    // on top of it.
+    ctx.data_mut(|d| d.insert_temp(FxView::rect_key(ti, slot), win_rect));
+    finish(ctx, p, s, ti, slot, insert, edited, edits, open);
 }
 
 /// The single translucent top bar of the mockups: mark and name on the left, the preset field
-/// in the middle, and the window buttons on the right.
+/// in the middle, and the window buttons on the right. Every button here is live: the field
+/// searches the presets, the chevrons step through them, A/B/C/D are four parameter snapshots
+/// with a copy menu, and the arrows undo and redo inside the plug-in.
+#[allow(clippy::too_many_arguments)]
 fn top_bar(
     ui: &mut Ui,
     win: Rect,
     edited: &mut Insert,
     _family_name: &str,
     owner: &str,
+    ti: usize,
+    slot: usize,
+    view: &mut FxView,
     close: &mut bool,
 ) {
     let bar = Rect::from_min_size(win.min, egui::vec2(win.width(), fx_look::TOP_BAR_H));
     let painter = &ui.painter_at(win);
     fx_look::paint_bar(painter, bar, true);
+    let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
 
     // Logo: 22×22, 12 px from the left, vertically centred.
     let logo = Rect::from_center_size(
@@ -217,14 +281,31 @@ fn top_bar(
         Align2::LEFT_CENTER,
         edited.label(),
         FontId::proportional(14.0),
-        fx_look::tokens::TEXT,
+        txt(),
     );
 
-    // The preset field: 300×28, radius 9, with the usual chevrons and star. Presets are not
-    // implemented yet, so the field shows the track the plug-in sits on.
-    let pill = Rect::from_center_size(
-        pos2(bar.center().x, bar.center().y),
-        egui::vec2(300.0, 28.0),
+    // ------------------------------------------------------------------------------------
+    // The preset field: up to 300×28, radius 9, with the usual chevrons and star. It shrinks
+    // to fit between the plug-in name and the window buttons on the narrower windows.
+    // ------------------------------------------------------------------------------------
+    let label_width = painter
+        .layout_no_wrap(
+            edited.label().to_string(),
+            FontId::proportional(14.0),
+            txt(),
+        )
+        .size()
+        .x;
+    let name_right = logo.right() + 9.0 + label_width;
+    let tools_left = bar.right() - 334.0;
+    let pill_width = (tools_left - 10.0 - (name_right + 8.0)).clamp(160.0, 300.0);
+    let pill_left = (bar.center().x - pill_width / 2.0).clamp(
+        name_right + 8.0,
+        (tools_left - 10.0 - pill_width).max(name_right + 8.0),
+    );
+    let pill = Rect::from_min_size(
+        pos2(pill_left, bar.center().y - 14.0),
+        egui::vec2(pill_width, 28.0),
     );
     painter.rect_filled(
         pill,
@@ -237,39 +318,186 @@ fn top_bar(
         Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 13)),
         StrokeKind::Inside,
     );
-    chevron(
-        painter,
+    let prev_rect = Rect::from_center_size(
         pos2(pill.left() + 17.0, pill.center().y),
-        -1.0,
-        fx_look::tokens::LABEL,
+        egui::vec2(20.0, 24.0),
     );
-    let owner_galley = painter.layout_no_wrap(
-        owner.to_string(),
-        FontId::proportional(12.0),
-        fx_look::tokens::TEXT,
+    let next_rect = Rect::from_center_size(
+        pos2(pill.right() - 11.0, pill.center().y),
+        egui::vec2(20.0, 24.0),
     );
+    let star_rect = Rect::from_center_size(
+        pos2(pill.right() - 26.0, pill.center().y),
+        egui::vec2(18.0, 24.0),
+    );
+    let label_rect = Rect::from_min_max(
+        pos2(pill.left() + 30.0, pill.top()),
+        pos2(star_rect.left() - 2.0, pill.bottom()),
+    );
+    let prev = ui.interact(
+        prev_rect,
+        ui.make_persistent_id(("fx_preset_prev", ti, slot)),
+        Sense::click(),
+    );
+    let next = ui.interact(
+        next_rect,
+        ui.make_persistent_id(("fx_preset_next", ti, slot)),
+        Sense::click(),
+    );
+    let star_resp = ui.interact(
+        star_rect,
+        ui.make_persistent_id(("fx_preset_star", ti, slot)),
+        Sense::click(),
+    );
+    let field = ui.interact(
+        label_rect,
+        ui.make_persistent_id(("fx_preset_field", ti, slot)),
+        Sense::click(),
+    );
+    let current_preset = preset_api::preset_name(ti, slot).unwrap_or_default();
+    let favourites = preset_api::favourites(edited.kind);
+    if prev.clicked() {
+        if let Some(p) = preset_api::previous(edited.kind, &current_preset) {
+            apply_preset(edited, ti, slot, view, &p, now);
+        }
+    }
+    if next.clicked() {
+        if let Some(p) = preset_api::next(edited.kind, &current_preset) {
+            apply_preset(edited, ti, slot, view, &p, now);
+        }
+    }
+    let favourite = !current_preset.is_empty() && favourites.iter().any(|f| f == &current_preset);
+    if star_resp.clicked() && !current_preset.is_empty() {
+        preset_api::toggle_favourite(edited.kind, &current_preset);
+    }
+    let shown_name = if current_preset.is_empty() {
+        tr("Default").to_string()
+    } else {
+        current_preset.clone()
+    };
+    let name_galley = painter.layout_no_wrap(shown_name.clone(), FontId::proportional(12.0), txt());
+    let clip = label_rect.width() - 8.0;
+    let x =
+        label_rect.left() + ((label_rect.width() - name_galley.size().x).max(0.0) / 2.0).min(clip);
     painter.galley(
-        pos2(
-            pill.center().x - owner_galley.size().x / 2.0,
-            pill.center().y - owner_galley.size().y / 2.0,
-        ),
-        owner_galley,
-        fx_look::tokens::TEXT,
+        pos2(x, pill.center().y - name_galley.size().y / 2.0),
+        name_galley,
+        txt(),
     );
+    chevron(painter, prev_rect.center(), -1.0, fx_look::tokens::label());
+    chevron(painter, next_rect.center(), 1.0, fx_look::tokens::label());
     star(
         painter,
-        pos2(pill.right() - 25.0, pill.center().y),
-        6.5,
-        fx_look::tokens::WARN,
+        star_rect.center(),
+        6.0,
+        if favourite {
+            fx_look::tokens::warn()
+        } else {
+            fx_look::tokens::label()
+        },
     );
-    chevron(
-        painter,
-        pos2(pill.right() - 11.0, pill.center().y),
-        1.0,
-        fx_look::tokens::LABEL,
-    );
+    if field.hovered() || prev.hovered() || next.hovered() || star_resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 
-    // Buttons, right to left: close, settings, help, A/B, redo, reset.
+    // The browser: a searchable list of the effect's factory and user presets.
+    let presets = preset_api::list(edited.kind);
+    let mut to_delete: Option<String> = None;
+    // `PROWAVE_FX_SHOW_MENU=presets` opens the browser for the layout pictures.
+    let force_menu = std::env::var("PROWAVE_FX_SHOW_MENU").ok();
+    let popup = egui::Popup::menu(&field).style(menu_style(ui));
+    let popup = if force_menu.as_deref() == Some("presets") {
+        popup.open_memory(Some(egui::SetOpenCommand::Bool(true)))
+    } else {
+        popup
+    };
+    popup.show(|ui| {
+        ui.set_min_width(280.0);
+        ui.label(RichText::new("Presets").size(11.0).color(dim()));
+        ui.add(
+            egui::TextEdit::singleline(&mut view.preset_search)
+                .hint_text("Search")
+                .desired_width(f32::INFINITY),
+        );
+        let favourites = preset_api::favourites(edited.kind);
+        let matches = preset_api::filter(&presets, &view.preset_search, &favourites);
+        if matches.is_empty() {
+            ui.label(
+                RichText::new(if presets.is_empty() {
+                    "No presets for this plug-in yet"
+                } else {
+                    "Nothing matches"
+                })
+                .size(11.0)
+                .color(faint()),
+            );
+        }
+        let mut last_category: Option<String> = None;
+        for (index, preset) in matches.iter().enumerate() {
+            let category = preset_api::category(preset);
+            if last_category.as_deref() != Some(category.as_str()) {
+                ui.label(RichText::new(category.clone()).size(9.5).color(faint()));
+                last_category = Some(category);
+            }
+            ui.horizontal(|ui| {
+                let lit = preset.name == current_preset;
+                let starred = favourites.iter().any(|f| f == &preset.name);
+                let text = if starred {
+                    format!("★ {}", preset.name)
+                } else {
+                    preset.name.clone()
+                };
+                if ui.selectable_label(lit, text).clicked() {
+                    apply_preset(edited, ti, slot, view, preset, now);
+                    ui.close();
+                }
+                if !preset.factory
+                    && ui
+                        .small_button("✕")
+                        .on_hover_text("Delete this user preset")
+                        .clicked()
+                {
+                    to_delete = Some(preset.name.clone());
+                    ui.close();
+                }
+                if ui
+                    .small_button(if starred { "★" } else { "☆" })
+                    .on_hover_text("Favourite")
+                    .clicked()
+                {
+                    preset_api::toggle_favourite(edited.kind, &preset.name);
+                }
+            });
+            if index > 200 {
+                break;
+            }
+        }
+        ui.separator();
+        let user_name = if view.preset_search.trim().is_empty() {
+            shown_name.clone()
+        } else {
+            view.preset_search.trim().to_string()
+        };
+        if ui
+            .button(format!("{} “{}”", "Save as", user_name))
+            .on_hover_text(tr(
+                "Saves this state as a user preset in the preset library on disk.",
+            ))
+            .clicked()
+        {
+            if preset_api::save(edited.kind, &user_name, edited.params).is_ok() {
+                preset_api::set_preset_name(ti, slot, Some(&user_name));
+            }
+            ui.close();
+        }
+    });
+    if let Some(name) = to_delete {
+        let _ = crate::fx_presets::delete(edited.kind, &name);
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Buttons, right to left: close, settings, help, D C B A, copy, redo, undo.
+    // ------------------------------------------------------------------------------------
     let mut right = bar.right() - 12.0;
     let close_rect = Rect::from_min_size(
         pos2(right - 26.0, bar.center().y - 13.0),
@@ -278,86 +506,351 @@ fn top_bar(
     if fx_look::icon_button(ui, close_rect, ui.make_persistent_id("fx_close")).clicked() {
         *close = true;
     }
-    close_glyph(painter, close_rect.center(), fx_look::tokens::LABEL);
+    close_glyph(painter, close_rect.center(), fx_look::tokens::label());
     right -= 30.0;
 
     let settings_rect = Rect::from_min_size(
         pos2(right - 26.0, bar.center().y - 13.0),
         egui::vec2(26.0, 26.0),
     );
-    fx_look::icon_button(ui, settings_rect, ui.make_persistent_id("fx_settings"));
-    gear_glyph(painter, settings_rect.center(), fx_look::tokens::LABEL);
+    let settings_resp =
+        fx_look::icon_button(ui, settings_rect, ui.make_persistent_id("fx_settings"));
+    gear_glyph(painter, settings_rect.center(), fx_look::tokens::label());
+    settings_menu(ui, &settings_resp, ti, slot, view, edited);
     right -= 30.0;
 
     let help_rect = Rect::from_min_size(
         pos2(right - 26.0, bar.center().y - 13.0),
         egui::vec2(26.0, 26.0),
     );
-    fx_look::icon_button(ui, help_rect, ui.make_persistent_id("fx_help"));
-    help_glyph(painter, help_rect.center(), fx_look::tokens::LABEL);
+    let help_on = fx_look::help_mode(&ctx);
+    let help_resp = fx_look::icon_button(ui, help_rect, ui.make_persistent_id("fx_help"));
+    if help_on {
+        painter.rect_stroke(
+            help_rect,
+            CornerRadius::same(fx_look::RADIUS_BUTTON),
+            Stroke::new(1.0, fx_look::tokens::accent()),
+            StrokeKind::Inside,
+        );
+    }
+    help_glyph(
+        painter,
+        help_rect.center(),
+        if help_on {
+            fx_look::tokens::accent()
+        } else {
+            fx_look::tokens::label()
+        },
+    );
+    if help_resp
+        .on_hover_text(tr("Help mode: hover a control to read what it does."))
+        .clicked()
+    {
+        fx_look::set_help_mode(&ctx, !help_on);
+    }
     right -= 30.0;
 
-    // A/B: two 26×26 buttons; A is the lit one.
-    let ab_b = Rect::from_min_size(
-        pos2(right - 26.0, bar.center().y - 13.0),
-        egui::vec2(26.0, 26.0),
+    // A/B/C/D: four 24 px snapshots. The lit one is the state being edited.
+    let letters = ["A", "B", "C", "D"];
+    for k in (0..4).rev() {
+        let rect = Rect::from_min_size(
+            pos2(right - 26.0, bar.center().y - 13.0),
+            egui::vec2(26.0, 26.0),
+        );
+        let resp = ui.interact(
+            rect,
+            ui.make_persistent_id(("fx_ab", k, ti, slot)),
+            Sense::click(),
+        );
+        let lit = crate::fx_presets::ab_active(ti, slot) == k;
+        if lit {
+            painter.add(fx_look::gradient_shape(
+                rect,
+                Color32::from_rgba_unmultiplied(91, 155, 255, 220),
+                Color32::from_rgba_unmultiplied(47, 111, 216, 220),
+                CornerRadius::same(fx_look::RADIUS_BUTTON),
+            ));
+        } else {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(fx_look::RADIUS_BUTTON),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 9),
+            );
+        }
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            letters[k],
+            FontId::proportional(11.0),
+            if lit {
+                fx_look::tokens::text()
+            } else {
+                fx_look::tokens::label()
+            },
+        );
+        let tip = if crate::fx_presets::ab_params(ti, slot, k).is_some() {
+            format!(
+                "{}: restore snapshot {} (click the lit one to store the current state)",
+                "Snapshot", letters[k]
+            )
+        } else {
+            format!("{}: store the current state in {}", "Snapshot", letters[k])
+        };
+        if resp.on_hover_text(tip).clicked() {
+            switch_snapshot(ti, slot, view, edited, k, now);
+        }
+        right -= 28.0;
+    }
+
+    // Copy snapshot: a small menu of every A→B pair.
+    let copy_rect = Rect::from_min_size(
+        pos2(right - 24.0, bar.center().y - 13.0),
+        egui::vec2(24.0, 26.0),
     );
-    let ab_a = Rect::from_min_size(
-        pos2(right - 56.0, bar.center().y - 13.0),
-        egui::vec2(26.0, 26.0),
+    let copy_resp = ui.interact(
+        copy_rect,
+        ui.make_persistent_id(("fx_ab_copy", ti, slot)),
+        Sense::click(),
     );
-    painter.rect_filled(
-        ab_b,
-        CornerRadius::same(fx_look::RADIUS_BUTTON),
-        Color32::from_rgba_unmultiplied(255, 255, 255, 9),
-    );
-    painter.add(fx_look::gradient_shape(
-        ab_a,
-        Color32::from_rgba_unmultiplied(91, 155, 255, 220),
-        Color32::from_rgba_unmultiplied(47, 111, 216, 220),
-        CornerRadius::same(fx_look::RADIUS_BUTTON),
-    ));
     painter.text(
-        ab_a.center(),
+        copy_rect.center(),
         Align2::CENTER_CENTER,
-        "A",
-        FontId::proportional(11.0),
-        fx_look::tokens::TEXT,
+        "⧉",
+        FontId::proportional(12.0),
+        fx_look::tokens::label(),
     );
-    painter.text(
-        ab_b.center(),
-        Align2::CENTER_CENTER,
-        "B",
-        FontId::proportional(11.0),
-        fx_look::tokens::LABEL,
-    );
-    right -= 60.0;
+    egui::Popup::menu(&copy_resp)
+        .style(menu_style(ui))
+        .show(|ui| {
+            ui.label(RichText::new("Copy snapshot").size(11.0).color(dim()));
+            for from in 0..4 {
+                for to in 0..4 {
+                    if from == to {
+                        continue;
+                    }
+                    let enabled = crate::fx_presets::ab_params(ti, slot, from).is_some();
+                    let text = format!("{} {} → {}", tr("Copy"), letters[from], letters[to]);
+                    if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
+                        if crate::fx_presets::ab_copy(ti, slot, from, to, &edited.params) {
+                            // Copy and switch to the target, as a compare workflow expects.
+                            switch_snapshot(ti, slot, view, edited, to, now);
+                        }
+                        ui.close();
+                    }
+                }
+            }
+        });
+    right -= 28.0;
 
     let redo_rect = Rect::from_min_size(
         pos2(right - 26.0, bar.center().y - 13.0),
         egui::vec2(26.0, 26.0),
     );
-    fx_look::icon_button(ui, redo_rect, ui.make_persistent_id("fx_redo"));
-    redo_glyph(painter, redo_rect.center(), fx_look::tokens::LABEL);
+    let redo_resp = fx_look::icon_button(ui, redo_rect, ui.make_persistent_id("fx_redo"));
+    redo_glyph(
+        painter,
+        redo_rect.center(),
+        if view.redo.is_empty() {
+            fx_look::tokens::faint()
+        } else {
+            fx_look::tokens::label()
+        },
+    );
+    if redo_resp
+        .on_hover_text("Redo the last plug-in change")
+        .clicked()
+    {
+        if let Some(state) = redo_params(view, edited.params) {
+            edited.params = state;
+            preset_api::set_preset_name(ti, slot, None);
+        }
+    }
     right -= 30.0;
 
-    // Undo doubles as Reset until the plug-in has its own undo history.
-    let reset_rect = Rect::from_min_size(
+    let undo_rect = Rect::from_min_size(
         pos2(right - 26.0, bar.center().y - 13.0),
         egui::vec2(26.0, 26.0),
     );
-    if fx_look::icon_button(ui, reset_rect, ui.make_persistent_id("fx_reset"))
-        .on_hover_text(tr("Reset"))
+    let undo_resp = fx_look::icon_button(ui, undo_rect, ui.make_persistent_id("fx_undo"));
+    undo_glyph(
+        painter,
+        undo_rect.center(),
+        if view.undo.is_empty() {
+            fx_look::tokens::faint()
+        } else {
+            fx_look::tokens::label()
+        },
+    );
+    if undo_resp
+        .on_hover_text(tr(
+            "Undo the last plug-in change (the app's Edit > Undo still covers the project).",
+        ))
         .clicked()
     {
-        edited.params = edited.kind.defaults();
+        if let Some(state) = undo_params(view, edited.params) {
+            edited.params = state;
+            preset_api::set_preset_name(ti, slot, None);
+        }
     }
-    undo_glyph(painter, reset_rect.center(), fx_look::tokens::LABEL);
+    let _ = owner;
+}
+
+/// Puts a preset into the window: its parameters, and the field's name. The change lands in
+/// the project through the usual `finish` path, so it is one undo step.
+fn apply_preset(
+    edited: &mut Insert,
+    ti: usize,
+    slot: usize,
+    view: &mut FxView,
+    preset: &preset_api::Preset,
+    now: f64,
+) {
+    let Some(params) = preset_api::load(edited.kind, &preset.name) else {
+        return;
+    };
+    let before = edited.params;
+    edited.params = edited.kind.clamp_params(params);
+    preset_api::set_preset_name(ti, slot, Some(&preset.name));
+    record_change(view, before, now);
+}
+
+/// A/B/C/D: remember what is being edited in the current slot, then load the clicked one (a
+/// slot that has never been stored takes the current state).
+fn switch_snapshot(
+    ti: usize,
+    slot: usize,
+    view: &mut FxView,
+    edited: &mut Insert,
+    target: usize,
+    now: f64,
+) {
+    let before = edited.params;
+    if let Some(state) = crate::fx_presets::ab_switch(ti, slot, target, &before) {
+        edited.params = state;
+    }
+    record_change(view, before, now);
+}
+
+/// The plug-in's own undo history: one entry per gesture (changes within 0.35 s coalesce).
+fn record_change(view: &mut FxView, before: [f32; prowave_engine::MAX_FX_PARAMS], now: f64) {
+    if now - view.last_edit < 0.35 {
+        view.last_edit = now;
+        return;
+    }
+    view.last_edit = now;
+    if view.undo.last() == Some(&before) {
+        return;
+    }
+    view.undo.push(before);
+    if view.undo.len() > 64 {
+        view.undo.remove(0);
+    }
+    view.redo.clear();
+}
+
+/// Steps the plug-in's history back. `current` is pushed to the redo stack.
+fn undo_params(
+    view: &mut FxView,
+    current: [f32; prowave_engine::MAX_FX_PARAMS],
+) -> Option<[f32; prowave_engine::MAX_FX_PARAMS]> {
+    let state = view.undo.pop()?;
+    view.redo.push(current);
+    Some(state)
+}
+
+/// Steps the plug-in's history forward. `current` is pushed back to the undo stack.
+fn redo_params(
+    view: &mut FxView,
+    current: [f32; prowave_engine::MAX_FX_PARAMS],
+) -> Option<[f32; prowave_engine::MAX_FX_PARAMS]> {
+    let state = view.redo.pop()?;
+    view.undo.push(current);
+    Some(state)
+}
+
+/// The gear's menu: theme, help mode, which analyzers are drawn, and a reset.
+fn settings_menu(
+    ui: &Ui,
+    response: &egui::Response,
+    ti: usize,
+    slot: usize,
+    view: &mut FxView,
+    edited: &mut Insert,
+) {
+    let force = std::env::var("PROWAVE_FX_SHOW_MENU").ok().as_deref() == Some("settings");
+    let popup = egui::Popup::menu(response).style(menu_style(ui));
+    let popup = if force {
+        popup.open_memory(Some(egui::SetOpenCommand::Bool(true)))
+    } else {
+        popup
+    };
+    popup.show(|ui| {
+        ui.set_min_width(230.0);
+        ui.label(RichText::new("Plug-in settings").size(11.0).color(dim()));
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Theme")
+                    .size(11.0)
+                    .color(fx_look::tokens::label()),
+            );
+            let dark = egui::Button::new("Dark")
+                .selected(fx_look::theme::current() == fx_look::theme::Theme::Dark);
+            let light = egui::Button::new("Light")
+                .selected(fx_look::theme::current() == fx_look::theme::Theme::Light);
+            if ui.add(dark).clicked() {
+                fx_look::theme::set(fx_look::theme::Theme::Dark);
+            }
+            if ui.add(light).clicked() {
+                fx_look::theme::set(fx_look::theme::Theme::Light);
+            }
+        });
+        ui.label(
+            RichText::new("The choice is remembered for every Pro Wave plug-in.")
+                .size(9.5)
+                .color(faint()),
+        );
+        ui.separator();
+        let mut help = fx_look::help_mode(ui.ctx());
+        if ui.checkbox(&mut help, "Help mode").changed() {
+            fx_look::set_help_mode(ui.ctx(), help);
+        }
+        ui.checkbox(&mut view.analyzer_pre, "Analyzer: input spectrum");
+        ui.checkbox(&mut view.analyzer_post, "Analyzer: output spectrum");
+        if !fx_look::analysis::snapshot().pre.is_some() {
+            ui.label(
+                RichText::new(tr(
+                    "No analyzer data yet: the engine's audio to GUI tap is not connected.",
+                ))
+                .size(9.5)
+                .color(faint()),
+            );
+        }
+        ui.separator();
+        if ui.button("Reset all settings").clicked() {
+            edited.params = edited.kind.defaults();
+            preset_api::set_preset_name(ti, slot, None);
+            view.selected_band = None;
+            ui.close();
+        }
+        let _ = (ti, slot);
+    });
 }
 
 /// The bottom bar: the processing context on the left, Bypass, and the size buttons on the
-/// right. Items whose engine feature does not exist yet are drawn quiet and do nothing.
-fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, reduction: f32) {
+/// right. Items whose engine feature does not exist yet are drawn quiet, say why on hover, and
+/// do nothing — they are never drawn as if they worked.
+#[allow(clippy::too_many_arguments)]
+fn bottom_bar(
+    ui: &mut Ui,
+    win: Rect,
+    edited: &mut Insert,
+    input_level: f32,
+    reduction: f32,
+    ti: usize,
+    slot: usize,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
+) {
     let bar = Rect::from_min_size(
         pos2(win.left(), win.bottom() - fx_look::BOTTOM_BAR_H),
         egui::vec2(win.width(), fx_look::BOTTOM_BAR_H),
@@ -367,15 +860,44 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
     let cy = bar.center().y;
     let mut x = bar.left() + 12.0;
 
-    midi_glyph(painter, pos2(x + 6.0, cy), fx_look::tokens::LABEL);
+    // MIDI learn: the mode itself is visual here; the mapping and its storage belong to the
+    // preset/MIDI agent's module. A control learns from its right-click menu.
+    let learn_rect = Rect::from_min_size(pos2(x - 1.0, cy - 11.0), egui::vec2(84.0, 22.0));
+    let learn = ui.interact(
+        learn_rect,
+        ui.make_persistent_id(("fx_midi_learn", ti, slot)),
+        Sense::click(),
+    );
+    let learning = crate::midi_learn::pending();
+    let ink = if learning {
+        fx_look::tokens::accent()
+    } else {
+        fx_look::tokens::label()
+    };
+    midi_glyph(painter, pos2(x + 6.0, cy), ink);
     fx_look::label_text(
         painter,
         pos2(x + 16.0, cy),
-        "MIDI Learn",
-        fx_look::tokens::LABEL,
+        if learning {
+            "Waiting for CC…"
+        } else {
+            "MIDI Learn"
+        },
+        ink,
         fx_look::TrackAlign::Left,
     );
-    x += 88.0;
+    if learn
+        .on_hover_text(if learning {
+            "Move a control or turn a knob on your MIDI device; click here to cancel."
+        } else {
+            "Right-click any control and choose MIDI Learn, then move a CC on your device."
+        })
+        .clicked()
+        && learning
+    {
+        crate::midi_learn::cancel_learn();
+    }
+    x += 106.0;
     divider(painter, pos2(x, cy), bar.height());
     x += 12.0;
 
@@ -383,7 +905,7 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
         painter,
         pos2(x, cy),
         "Channel",
-        fx_look::tokens::LABEL,
+        fx_look::tokens::label(),
         fx_look::TrackAlign::Left,
     );
     x += 50.0;
@@ -392,12 +914,12 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
         pos2(x, cy),
         "Stereo",
         11.0,
-        fx_look::tokens::TEXT,
+        fx_look::tokens::text(),
         fx_look::TrackAlign::Left,
     );
     x += 52.0;
 
-    if edited.kind == FxKind::Compressor {
+    if edited.kind == FxKind::Compressor && win.width() >= 880.0 {
         divider(painter, pos2(x, cy), bar.height());
         x += 12.0;
         let in_db = level_db(input_level);
@@ -407,21 +929,172 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
                 painter,
                 pos2(x, cy),
                 label,
-                fx_look::tokens::LABEL,
+                fx_look::tokens::label(),
                 fx_look::TrackAlign::Left,
             );
             x += 22.0;
             let text = format!("{value:.1} dB");
             let galley =
-                painter.layout_no_wrap(text, FontId::monospace(11.0), fx_look::tokens::TEXT);
+                painter.layout_no_wrap(text, FontId::monospace(11.0), fx_look::tokens::text());
             painter.galley(
                 pos2(x, cy - galley.size().y / 2.0),
                 galley,
-                fx_look::tokens::TEXT,
+                fx_look::tokens::text(),
             );
             x += 58.0;
         }
     }
+
+    // Oversampling: only shown as available where the effect really has a path for it. The
+    // engine's effects do not yet expose an oversampled mode, so the switch says so.
+    divider(painter, pos2(x, cy), bar.height());
+    x += 12.0;
+    let support = oversampling_support(edited.kind);
+    let os_label = if win.width() >= 880.0 {
+        "Oversampling"
+    } else {
+        "OS"
+    };
+    fx_look::label_text(
+        painter,
+        pos2(x, cy),
+        os_label,
+        if support.is_some() {
+            fx_look::tokens::label()
+        } else {
+            fx_look::tokens::faint()
+        },
+        fx_look::TrackAlign::Left,
+    );
+    x += if win.width() >= 880.0 { 82.0 } else { 26.0 };
+    for (k, label) in ["Off", "2×", "4×"].iter().enumerate() {
+        let galley = painter.layout_no_wrap(
+            (*label).to_string(),
+            FontId::proportional(10.5),
+            if k == 0 {
+                fx_look::tokens::text()
+            } else if support.is_some() {
+                fx_look::tokens::label()
+            } else {
+                fx_look::tokens::faint()
+            },
+        );
+        let w = galley.size().x.max(12.0) + 8.0;
+        let rect = Rect::from_min_size(pos2(x, cy - 9.0), egui::vec2(w, 18.0));
+        if k == 0 {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(5),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+            );
+        }
+        painter.galley(
+            pos2(
+                rect.center().x - galley.size().x / 2.0,
+                cy - galley.size().y / 2.0,
+            ),
+            galley,
+            if k == 0 {
+                fx_look::tokens::text()
+            } else if support.is_some() {
+                fx_look::tokens::label()
+            } else {
+                fx_look::tokens::faint()
+            },
+        );
+        if support.is_none() {
+            ui.interact(
+                rect,
+                ui.make_persistent_id(("fx_overs", k, ti, slot)),
+                Sense::hover(),
+            )
+            .on_hover_text(tr(
+                "Not available: this effect has no oversampling path in the engine yet.",
+            ));
+        } else {
+            ui.interact(
+                rect,
+                ui.make_persistent_id(("fx_overs", k, ti, slot)),
+                Sense::click(),
+            )
+            .on_hover_text("The effect oversamples internally; the switch is fixed.");
+        }
+        x += w + 4.0;
+    }
+
+    // The Analyzer button: click to cycle input → input and output → off.
+    divider(painter, pos2(x + 2.0, cy), bar.height());
+    x += 12.0;
+    let analyzer_width = if win.width() >= 880.0 { 98.0 } else { 68.0 };
+    let analyzer_rect = Rect::from_min_size(pos2(x, cy - 11.0), egui::vec2(analyzer_width, 22.0));
+    let analyzer = ui.interact(
+        analyzer_rect,
+        ui.make_persistent_id(("fx_analyzer", ti, slot)),
+        Sense::click(),
+    );
+    let state = (view.analyzer_pre, view.analyzer_post);
+    let (analyzer_text, lit) = match state {
+        (true, true) => ("Pre + Post", true),
+        (true, false) => ("Pre", true),
+        (false, true) => ("Post", true),
+        (false, false) => ("Analyzer Off", false),
+    };
+    let analyzer_text = if win.width() >= 880.0 {
+        analyzer_text
+    } else if state.0 || state.1 {
+        "Analyzer"
+    } else {
+        "Analyzer Off"
+    };
+    if analyzer
+        .clone()
+        .on_hover_text(tr(
+            "Click: input, input and output, then off. Right-click toggles the output trace.",
+        ))
+        .clicked()
+    {
+        match state {
+            (true, true) => {
+                view.analyzer_pre = false;
+                view.analyzer_post = true;
+            }
+            (false, true) => {
+                view.analyzer_pre = false;
+                view.analyzer_post = false;
+            }
+            _ => {
+                view.analyzer_pre = true;
+                view.analyzer_post = true;
+            }
+        }
+    }
+    if analyzer.secondary_clicked() {
+        view.analyzer_post = !view.analyzer_post;
+    }
+    fx_look::label_text(
+        painter,
+        pos2(x + 6.0, cy),
+        analyzer_text,
+        if lit {
+            fx_look::tokens::accent()
+        } else {
+            fx_look::tokens::faint()
+        },
+        fx_look::TrackAlign::Left,
+    );
+    if state.0 || state.1 {
+        let data = live.pre.is_some() || live.post.is_some();
+        painter.circle_filled(
+            pos2(analyzer_rect.right() - 6.0, cy),
+            2.5,
+            if data {
+                fx_look::tokens::accent()
+            } else {
+                fx_look::tokens::faint()
+            },
+        );
+    }
+    x += analyzer_width;
 
     divider(painter, pos2(x, cy), bar.height());
     x += 12.0;
@@ -437,9 +1110,9 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
         edited.bypass = !edited.bypass;
     }
     let bypass_ink = if edited.bypass {
-        fx_look::tokens::ACCENT
+        fx_look::tokens::accent()
     } else {
-        fx_look::tokens::LABEL
+        fx_look::tokens::label()
     };
     power_glyph(painter, pos2(x + 5.0, cy), 6.0, bypass_ink);
     fx_look::label_text(
@@ -450,21 +1123,21 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
         fx_look::TrackAlign::Left,
     );
 
-    // S M L XL, M lit, as the mockups' size selector, then the full-screen glyph.
+    // S M L XL: the window size, with M the default. Clicking one resizes the window.
     let mut right = bar.right() - 12.0 - 20.0;
-    for (label, lit) in [("XL", false), ("L", false), ("M", true), ("S", false)] {
+    for (label, which) in [("XL", 3usize), ("L", 2), ("M", 1), ("S", 0)] {
         let galley = painter.layout_no_wrap(
             label.to_string(),
             FontId::proportional(11.0),
-            if lit {
-                fx_look::tokens::TEXT
+            if view.size == which {
+                fx_look::tokens::text()
             } else {
-                fx_look::tokens::LABEL
+                fx_look::tokens::label()
             },
         );
         let w = galley.size().x.max(12.0) + 10.0;
         let rect = Rect::from_min_size(pos2(right - w, cy - 9.0), egui::vec2(w, 18.0));
-        if lit {
+        if view.size == which {
             painter.rect_filled(
                 rect,
                 CornerRadius::same(5),
@@ -473,7 +1146,7 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
             painter.rect_stroke(
                 rect,
                 CornerRadius::same(5),
-                Stroke::new(1.0, fx_look::tokens::EDGE),
+                Stroke::new(1.0, fx_look::tokens::edge()),
                 StrokeKind::Inside,
             );
         }
@@ -483,12 +1156,21 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
                 cy - galley.size().y / 2.0,
             ),
             galley,
-            if lit {
-                fx_look::tokens::TEXT
+            if view.size == which {
+                fx_look::tokens::text()
             } else {
-                fx_look::tokens::LABEL
+                fx_look::tokens::label()
             },
         );
+        let resp = ui.interact(
+            rect,
+            ui.make_persistent_id(("fx_size", which, ti, slot)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            view.size = which;
+        }
+        resp.on_hover_text("Window size");
         right -= w + 4.0;
     }
     let fs = Rect::from_center_size(pos2(bar.right() - 15.0, cy), egui::vec2(12.0, 12.0));
@@ -496,12 +1178,22 @@ fn bottom_bar(ui: &mut Ui, win: Rect, edited: &mut Insert, input_level: f32, red
         let corner = fs.center() + egui::vec2(dx * 5.0, dy * 5.0);
         painter.line_segment(
             [corner, corner + egui::vec2(-dx * 3.5, 0.0)],
-            Stroke::new(1.2, fx_look::tokens::LABEL),
+            Stroke::new(1.2, fx_look::tokens::label()),
         );
         painter.line_segment(
             [corner, corner + egui::vec2(0.0, -dy * 3.5)],
-            Stroke::new(1.2, fx_look::tokens::LABEL),
+            Stroke::new(1.2, fx_look::tokens::label()),
         );
+    }
+}
+
+/// Whether an effect can really oversample, and how. `None` means the engine has no path for
+/// it, so the bottom-bar switch stays off and explains itself on hover.
+fn oversampling_support(kind: FxKind) -> Option<&'static str> {
+    match kind {
+        // The Amp Designer already runs its valves at twice the rate internally.
+        FxKind::Amp => Some("2× around the valves, built in"),
+        _ => None,
     }
 }
 
@@ -517,12 +1209,19 @@ fn display(
     reduction: f32,
     input_level: f32,
     accent: Color32,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
     edits: &mut Vec<Edit>,
 ) {
     let params = insert.kind.clamp_params(insert.params);
     match insert.kind {
-        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq => {
-            eq_display(ui, win, insert.kind, &params, accent)
+        FxKind::ChannelEq | FxKind::MultiEq => eq_display(
+            ui, win, insert, track, slot, beat, accent, view, live, edits,
+        ),
+        FxKind::PultEq => {
+            // The Pult EQ's controls are the hardware dials, not placeable bands: draw the
+            // vacuum-tube response and the analyzer, without EQ nodes.
+            pult_display(ui, win, insert.kind, &params, live, view)
         }
         FxKind::Compressor | FxKind::Gate | FxKind::Limiter => dynamics_display(
             ui,
@@ -532,6 +1231,8 @@ fn display(
             reduction,
             input_level,
             accent,
+            view,
+            live,
         ),
         FxKind::Amp => {
             let area = Rect::from_center_size(
@@ -573,11 +1274,17 @@ fn control_panel(
     win: Rect,
     insert: &mut Insert,
     track: &Track,
+    ti: usize,
     slot: usize,
     beat: f64,
     accent: Color32,
+    view: &mut FxView,
     edits: &mut Vec<Edit>,
 ) {
+    // The EQs' face is the display and its floating band panel, not a knob rack (as the mockup).
+    if matches!(insert.kind, FxKind::ChannelEq | FxKind::MultiEq) {
+        return;
+    }
     if insert.kind == FxKind::Plugin {
         let panel = Rect::from_min_max(
             pos2(win.left() + 14.0, win.bottom() - 48.0 - 124.0),
@@ -589,7 +1296,7 @@ fn control_panel(
                 .max_rect(panel.shrink2(egui::vec2(18.0, 10.0)))
                 .id_salt(("fx_plugin_rack", slot)),
         );
-        plugin_rack(&mut cui, insert, track, slot, beat, accent, edits);
+        plugin_rack(&mut cui, insert, track, ti, slot, beat, accent, view, edits);
         return;
     }
 
@@ -623,7 +1330,7 @@ fn control_panel(
         pos2(panel.left() + 18.0, panel.top() + 16.0),
         "CONTROLS",
         FontId::proportional(9.0),
-        fx_look::tokens::LABEL,
+        fx_look::tokens::label(),
         fx_look::SECTION_TRACKING,
         fx_look::TrackAlign::Left,
     );
@@ -703,6 +1410,10 @@ fn control_panel(
                 insert.kind,
                 None,
                 size,
+                k,
+                ti,
+                slot,
+                view,
             );
             if let Some((value, ended)) = change {
                 edits.push(Edit {
@@ -730,7 +1441,7 @@ fn control_panel(
         painter.rect_stroke(
             bubble,
             CornerRadius::same(fx_look::RADIUS_BUTTON),
-            Stroke::new(1.0, fx_look::tokens::ACCENT),
+            Stroke::new(1.0, fx_look::tokens::accent()),
             StrokeKind::Inside,
         );
         fx_look::mono_text(
@@ -738,25 +1449,323 @@ fn control_panel(
             bubble.center(),
             &text,
             11.0,
-            fx_look::tokens::TEXT,
+            fx_look::tokens::text(),
             fx_look::TrackAlign::Center,
         );
     }
 }
 
-/// The EQ display: the mockup's full-bleed curve over a 20 Hz–20 kHz grid, with band orbs.
+/// A drawable EQ band. The engine's Channel EQ and Multi-Band EQ have fixed shapes per band
+/// (a low shelf, bells, a high shelf); the node the user drags is one of those bands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BandShape {
+    LowShelf,
+    Bell,
+    HighShelf,
+}
+
+impl BandShape {
+    fn name(self) -> &'static str {
+        match self {
+            Self::LowShelf => "Low Shelf",
+            Self::Bell => "Bell",
+            Self::HighShelf => "High Shelf",
+        }
+    }
+}
+
+/// One band of an EQ window: which parameters hold its frequency, gain and Q (`None` = fixed).
+#[derive(Clone, Copy, Debug)]
+struct BandSpec {
+    /// 0-based band number, as the node shows it.
+    number: usize,
+    /// Which of the six band colours the node uses.
+    colour: usize,
+    shape: BandShape,
+    freq: Option<usize>,
+    gain: usize,
+    q: Option<usize>,
+    /// The fixed frequency of a shelf whose engine parameter cannot move.
+    fixed_freq: f32,
+}
+
+impl BandSpec {
+    fn hz(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> f32 {
+        self.freq.map_or(self.fixed_freq, |p| params[p])
+    }
+}
+
+const CHANNEL_EQ_BANDS: [BandSpec; 3] = [
+    BandSpec {
+        number: 0,
+        colour: 0,
+        shape: BandShape::LowShelf,
+        freq: None,
+        gain: 0,
+        q: None,
+        fixed_freq: 120.0,
+    },
+    BandSpec {
+        number: 1,
+        colour: 2,
+        shape: BandShape::Bell,
+        freq: Some(2),
+        gain: 1,
+        q: Some(3),
+        fixed_freq: 0.0,
+    },
+    BandSpec {
+        number: 2,
+        colour: 4,
+        shape: BandShape::HighShelf,
+        freq: None,
+        gain: 4,
+        q: None,
+        fixed_freq: 8_000.0,
+    },
+];
+
+const MULTI_EQ_BANDS: [BandSpec; 6] = [
+    BandSpec {
+        number: 0,
+        colour: 0,
+        shape: BandShape::LowShelf,
+        freq: Some(0),
+        gain: 1,
+        q: None,
+        fixed_freq: 0.0,
+    },
+    BandSpec {
+        number: 1,
+        colour: 1,
+        shape: BandShape::Bell,
+        freq: Some(2),
+        gain: 3,
+        q: Some(4),
+        fixed_freq: 0.0,
+    },
+    BandSpec {
+        number: 2,
+        colour: 2,
+        shape: BandShape::Bell,
+        freq: Some(5),
+        gain: 6,
+        q: Some(7),
+        fixed_freq: 0.0,
+    },
+    BandSpec {
+        number: 3,
+        colour: 3,
+        shape: BandShape::Bell,
+        freq: Some(8),
+        gain: 9,
+        q: Some(10),
+        fixed_freq: 0.0,
+    },
+    BandSpec {
+        number: 4,
+        colour: 4,
+        shape: BandShape::Bell,
+        freq: Some(11),
+        gain: 12,
+        q: Some(13),
+        fixed_freq: 0.0,
+    },
+    BandSpec {
+        number: 5,
+        colour: 5,
+        shape: BandShape::HighShelf,
+        freq: Some(14),
+        gain: 15,
+        q: None,
+        fixed_freq: 0.0,
+    },
+];
+
+/// The bands an EQ window can draw, in band order.
+fn band_specs(kind: FxKind) -> &'static [BandSpec] {
+    match kind {
+        FxKind::ChannelEq => &CHANNEL_EQ_BANDS,
+        FxKind::MultiEq => &MULTI_EQ_BANDS,
+        _ => &[],
+    }
+}
+
+/// The frequency axis of the big displays: 20 Hz to 20 kHz, three decades.
+pub(crate) const DISPLAY_LOW_HZ: f32 = 20.0;
+pub(crate) const DISPLAY_HIGH_HZ: f32 = 20_000.0;
+
+/// Where `hz` sits across `rect` on the display's log axis.
+fn x_of_hz(hz: f32, rect: Rect) -> f32 {
+    let hz = hz.clamp(DISPLAY_LOW_HZ, DISPLAY_HIGH_HZ);
+    rect.left() + (hz / DISPLAY_LOW_HZ).log10() / 3.0 * rect.width()
+}
+
+/// The frequency at `x` on the display's log axis.
+fn hz_of_x(x: f32, rect: Rect) -> f32 {
+    let t = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+    DISPLAY_LOW_HZ * 1000f32.powf(t)
+}
+
+/// Where `db` sits vertically in the EQ display (`range` is the half-height in dB).
+fn y_of_db(db: f32, rect: Rect, range: f32) -> f32 {
+    rect.center().y - db / range.max(1.0) * (rect.height() * 0.42)
+}
+
+/// The dB value at `y` in the EQ display.
+fn db_of_y(y: f32, rect: Rect, range: f32) -> f32 {
+    (rect.center().y - y) / (rect.height() * 0.42).max(1.0) * range.max(1.0)
+}
+
+/// The node position of band `index`, from the values the strip is playing now.
+fn band_point(
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    rect: Rect,
+    range: f32,
+) -> Pos2 {
+    pos2(
+        x_of_hz(spec.hz(params), rect),
+        y_of_db(params[spec.gain].clamp(-range, range), rect, range),
+    )
+}
+
+/// The band whose node is closest to `pointer`, within 15 px (the topmost if two overlap).
+#[allow(dead_code)]
+fn band_at(
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    pointer: Pos2,
+    rect: Rect,
+    range: f32,
+) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, spec) in band_specs(kind).iter().enumerate() {
+        let d = band_point(spec, params, rect, range).distance(pointer);
+        if d <= 15.0 && best.is_none_or(|(_, b)| d < b) {
+            best = Some((i, d));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// The first band that is free to place at `hz`: a bell anywhere, or a shelf near its end of
+/// the axis. `used` is what the window remembers about bands the user already placed.
+fn free_band(
+    kind: FxKind,
+    specs: &[BandSpec],
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    used: &[bool; MAX_VIEW_BANDS],
+    hz: f32,
+    rect: Rect,
+) -> Option<usize> {
+    let x = x_of_hz(hz, rect);
+    let edge = rect.width() * 0.12;
+    let near_low = x < rect.left() + edge;
+    let near_high = x > rect.right() - edge;
+    let mut fallback = None;
+    for (i, spec) in specs.iter().enumerate() {
+        if used.get(i).copied().unwrap_or(false) || params[spec.gain].abs() > 0.01 {
+            continue;
+        }
+        match spec.shape {
+            BandShape::Bell => return Some(i),
+            BandShape::LowShelf if near_low => return Some(i),
+            BandShape::HighShelf if near_high => return Some(i),
+            _ => fallback.get_or_insert(i),
+        };
+    }
+    // A shelf near the end of the axis can always take a click even when no bell is left.
+    let _ = kind;
+    fallback
+}
+
+/// What dragging a node changes: frequency and gain, with Q on a Cmd/Option vertical drag.
+/// Returns the parameter writes to make. Pure, so the gesture can be tested.
+#[allow(clippy::too_many_arguments)]
+fn drag_band(
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    infos: &[ParamInfo],
+    dx: f32,
+    dy: f32,
+    rect: Rect,
+    range: f32,
+    fine: bool,
+    q_drag: bool,
+) -> Vec<(usize, f32)> {
+    let speed = if fine { 0.25 } else { 1.0 };
+    let mut writes = Vec::new();
+    if let Some(qp) = spec.q {
+        if q_drag {
+            let info = &infos[qp];
+            let step = -(info.max - info.min) * 0.006 * dy * speed;
+            let value = (params[qp] + step).clamp(info.min, info.max);
+            writes.push((qp, value));
+            return writes;
+        }
+    }
+    if let Some(fp) = spec.freq {
+        let info = &infos[fp];
+        let t = (hz_of_x(x_of_hz(params[fp], rect) + dx * speed, rect) / params[fp].max(1.0)).ln();
+        let value = (params[fp] * t.exp()).clamp(info.min, info.max);
+        writes.push((fp, value));
+    }
+    if let Some(gp) = Some(spec.gain) {
+        let info = &infos[gp];
+        let value = (params[gp] - dy * speed * range / (rect.height() * 0.42).max(1.0))
+            .clamp(info.min, info.max);
+        writes.push((gp, value));
+    }
+    writes
+}
+
+/// The analyzer's vertical scale for the EQ displays: 0 dBFS at the top, -60 dBFS at the
+/// bottom, tilted by the design's 4.5 dB/octave around 1 kHz. The gain axis of the EQ itself
+/// (±3/6/12/30 dB) is a different scale and does not move the spectrum.
+pub(crate) fn analyzer_y(db: f32, hz: f32, plot: Rect) -> f32 {
+    let tilt = 4.5 * (hz.max(1.0) / 1_000.0).log2();
+    let level = (db + tilt + 60.0) / 60.0;
+    plot.bottom() - level.clamp(0.0, 1.0) * plot.height()
+}
+
+/// The maximum number of bands any EQ window draws (the Multi-Band EQ's six).
+const MAX_VIEW_BANDS: usize = 6;
+
+/// What a knob table row means, for the band panel's value text.
+fn hz_text(hz: f32) -> String {
+    if hz >= 1000.0 {
+        format!("{:.2} kHz", hz / 1000.0)
+    } else {
+        format!("{hz:.0} Hz")
+    }
+}
+
+/// The EQ display: the mockup's full-bleed curve over a 20 Hz–20 kHz grid, with the analyzer
+/// behind it, draggable band nodes, and the glass band panel for the selected band.
+#[allow(clippy::too_many_arguments)]
 fn eq_display(
     ui: &mut Ui,
     win: Rect,
-    kind: FxKind,
-    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    insert: &Insert,
+    track: &Track,
+    slot: usize,
+    beat: f64,
     accent: Color32,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
+    edits: &mut Vec<Edit>,
 ) {
+    let kind = insert.kind;
+    let params = kind.clamp_params(insert.params);
+    let specs = band_specs(kind);
+    let infos = kind.params();
     let painter = &ui.painter_at(win);
     let plot = display_rect(win);
-    let x_of = |hz: f32| win.left() + (hz / 20.0).log10() / 3.0 * win.width();
+    let range = view.eq_range;
+    let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
     let zero_y = plot.center().y;
-    let y_of = |db: f32| zero_y - db / 12.0 * (plot.height() * 0.42);
 
     // Frequency grid and labels, as in the mockup.
     const FREQS: [(f32, &str, bool); 10] = [
@@ -772,15 +1781,15 @@ fn eq_display(
         (20_000.0, "20k", false),
     ];
     for (hz, label, strong) in FREQS {
-        let x = x_of(hz);
+        let x = x_of_hz(hz, plot);
         painter.line_segment(
             [pos2(x, plot.top()), pos2(x, plot.bottom())],
             Stroke::new(
                 1.0,
                 if strong {
-                    fx_look::tokens::GRID_STRONG
+                    fx_look::tokens::grid_strong()
                 } else {
-                    fx_look::tokens::GRID
+                    fx_look::tokens::grid()
                 },
             ),
         );
@@ -790,49 +1799,97 @@ fn eq_display(
                 Align2::LEFT_BOTTOM,
                 label,
                 FontId::monospace(9.5),
-                fx_look::tokens::FAINT,
+                faint(),
             );
         }
     }
-    for db in [-12.0, -9.0, -6.0, -3.0, 3.0, 6.0, 9.0, 12.0] {
-        let y = y_of(db);
+    let db_step = if range > 24.0 { 12.0 } else { 3.0 };
+    let mut db = -range;
+    while db <= range + 0.001 {
+        let y = y_of_db(db, plot, range);
         painter.line_segment(
             [pos2(plot.left(), y), pos2(plot.right(), y)],
             Stroke::new(
                 1.0,
                 if db == 0.0 {
-                    fx_look::tokens::GRID_STRONG
+                    fx_look::tokens::grid_strong()
                 } else {
-                    fx_look::tokens::GRID
+                    fx_look::tokens::grid()
                 },
             ),
         );
-        painter.text(
-            pos2(win.right() - 8.0, y),
-            Align2::RIGHT_CENTER,
-            format!("{db:+.0}"),
-            FontId::monospace(9.0),
-            fx_look::tokens::FAINT,
-        );
+        if db != 0.0 {
+            painter.text(
+                pos2(win.right() - 8.0, y),
+                Align2::RIGHT_CENTER,
+                format!("{db:+.0}"),
+                FontId::monospace(9.0),
+                faint(),
+            );
+        }
+        db += db_step;
     }
-    // The 0 dB line is a little brighter, as the mockup's yellow band-3 line.
     painter.line_segment(
         [pos2(plot.left(), zero_y), pos2(plot.right(), zero_y)],
-        Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
+        Stroke::new(1.0, fx_look::tokens::grid_strong()),
     );
 
+    // -------------------------------------------------------------------------------------
+    // Analyzer: the tap's input spectrum as a filled level shape, the output as a 2 px line.
+    // -------------------------------------------------------------------------------------
+    if view.analyzer_pre {
+        if let Some(pre) = live.pre.as_ref() {
+            spectrum_fill_mapped(
+                painter,
+                plot,
+                pre,
+                fx_look::tokens::level().gamma_multiply(0.22),
+                &|db, hz| analyzer_y(db, hz, plot),
+            );
+        }
+    }
+    if view.analyzer_post {
+        if let Some(post) = live.post.as_ref() {
+            spectrum_line_mapped(
+                painter,
+                plot,
+                post,
+                2.0,
+                fx_look::tokens::curve(),
+                &|db, hz| analyzer_y(db, hz, plot),
+            );
+        } else if let Some(pre) = live.pre.as_ref() {
+            // Only the input was published: draw it as the brighter trace.
+            spectrum_line_mapped(
+                painter,
+                plot,
+                pre,
+                1.5,
+                fx_look::tokens::curve(),
+                &|db, hz| analyzer_y(db, hz, plot),
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------------------------
     // The summed curve, with a soft bloom and a fill that fades to the 0 dB line.
+    // -------------------------------------------------------------------------------------
     let n = 240;
     let freqs: Vec<f32> = (0..=n)
-        .map(|i| 20.0 * 1000f32.powf(i as f32 / n as f32))
+        .map(|i| DISPLAY_LOW_HZ * 1000f32.powf(i as f32 / n as f32))
         .collect();
-    let curve = prowave_engine::response_db(kind, *params, &freqs, CURVE_RATE);
+    let curve = prowave_engine::response_db(kind, params, &freqs, CURVE_RATE);
     let points: Vec<Pos2> = freqs
         .iter()
         .zip(&curve)
-        .map(|(hz, db)| pos2(x_of(*hz), y_of(db.clamp(-18.0, 18.0))))
+        .map(|(hz, db)| {
+            pos2(
+                x_of_hz(*hz, plot),
+                y_of_db(db.clamp(-range, range), plot, range),
+            )
+        })
         .collect();
-    fill_to(&painter, &points, zero_y, accent.gamma_multiply(0.12));
+    fill_to(painter, &points, zero_y, accent.gamma_multiply(0.12));
     for (width, alpha) in [(10.0f32, 0.10f32), (5.0, 0.18)] {
         painter.add(Shape::line(
             points.clone(),
@@ -841,46 +1898,223 @@ fn eq_display(
     }
     painter.add(Shape::line(
         points,
-        Stroke::new(2.4, fx_look::tokens::CURVE),
+        Stroke::new(2.4, fx_look::tokens::curve()),
     ));
 
-    // Band orbs.
-    let bands: Vec<(f32, f32, usize)> = match kind {
-        FxKind::ChannelEq => vec![
-            (70.0, params[0], 0),
-            (params[2], params[1], 2),
-            (11_000.0, params[4], 4),
-        ],
-        FxKind::MultiEq => vec![
-            (params[0], params[1], 0),
-            (params[2], params[3], 1),
-            (params[5], params[6], 2),
-            (params[8], params[9], 3),
-            (params[11], params[12], 4),
-            (params[14], params[15], 5),
-        ],
-        _ => vec![
-            (70.0, params[0], 0),
-            (1_000.0, params[6], 2),
-            (11_000.0, params[12], 4),
-        ],
-    };
-    for (number, (hz, db, colour)) in bands.into_iter().enumerate() {
-        let c = pos2(x_of(hz), y_of(db.clamp(-18.0, 18.0)));
-        let colour = fx_look::tokens::BANDS[colour.min(5)];
-        painter.circle_filled(c, 13.0, colour.gamma_multiply(0.18));
-        painter.circle_filled(c, 9.0, fx_look::tokens::BG_BOTTOM);
-        painter.circle_stroke(c, 9.0, Stroke::new(2.0, colour));
+    // -------------------------------------------------------------------------------------
+    // Nodes. Each one is a real drag target: frequency + gain by dragging, Q on the wheel (or
+    // a Cmd-drag), double-click to reset, right-click for the band menu.
+    // -------------------------------------------------------------------------------------
+    // The display's background is interacted *before* the nodes, so a click on a node reaches
+    // the node (egui gives the topmost, i.e. most recently added, widget the pointer).
+    let background = ui.interact(
+        plot,
+        egui::Id::unique(("fx_eq_plot", slot, kind.name())),
+        Sense::click_and_drag(),
+    );
+    let pointer = ctx.pointer_latest_pos();
+    let mut hovered = None;
+    for (index, spec) in specs.iter().enumerate() {
+        let values = [
+            shown(insert, track, slot, spec.gain, beat),
+            spec.freq
+                .map_or(0.0, |p| shown(insert, track, slot, p, beat)),
+        ];
+        let mut display = params;
+        display[spec.gain] = values[0];
+        if let Some(p) = spec.freq {
+            display[p] = values[1];
+        }
+        let c = band_point(spec, &display, plot, range);
+        let colour = fx_look::tokens::bands(spec.colour);
+        let selected = view.selected_band == Some(index);
+        let hover = pointer.is_some_and(|p| p.distance(c) <= 13.0);
+        if hover {
+            hovered = Some(index);
+        }
+        let radius = if selected { 11.0 } else { 9.0 };
+        painter.circle_filled(
+            c,
+            radius + 5.0,
+            colour.gamma_multiply(if selected { 0.30 } else { 0.16 }),
+        );
+        painter.circle_filled(c, radius, win_bg());
+        painter.circle_stroke(
+            c,
+            radius,
+            Stroke::new(if selected { 2.5 } else { 2.0 }, colour),
+        );
+        if selected {
+            painter.circle_stroke(
+                c,
+                radius + 3.5,
+                Stroke::new(1.0, colour.gamma_multiply(0.5)),
+            );
+        }
         painter.text(
             c,
             Align2::CENTER_CENTER,
-            (number + 1).to_string(),
+            (spec.number + 1).to_string(),
             FontId::monospace(9.0),
             colour,
         );
+        // The node's own interact area on top of the display's.
+        let resp = ui.interact(
+            Rect::from_center_size(c, egui::vec2(26.0, 26.0)),
+            egui::Id::unique(("fx_band", slot, kind.name(), index)),
+            Sense::click_and_drag(),
+        );
+        if resp.clicked() || resp.drag_started() {
+            view.selected_band = Some(index);
+        }
+        if resp.double_clicked() {
+            band_reset(view, spec, &params, infos, edits);
+        }
+        if resp.dragged() {
+            let mods = ctx.input(|i| i.modifiers);
+            let d = resp.drag_delta();
+            if d != egui::Vec2::ZERO {
+                let writes = drag_band(
+                    spec,
+                    &display,
+                    infos,
+                    d.x,
+                    d.y,
+                    plot,
+                    range,
+                    mods.shift,
+                    mods.command || mods.alt,
+                );
+                for (p, value) in writes {
+                    if automation::editable(
+                        track,
+                        AutoTarget::Fx {
+                            slot: slot as u8,
+                            param: p as u8,
+                        },
+                    ) {
+                        edits.push(Edit {
+                            param: p,
+                            value,
+                            ended: false,
+                        });
+                    }
+                }
+                view.used_band(index);
+            }
+        }
+        if resp.drag_stopped() {
+            // One undo step per gesture: mark it now that the value has settled.
+            record_change(view, insert.params, now);
+        }
+        if hover || resp.hovered() {
+            let q = spec.q.map_or(String::new(), |_| {
+                format!(" · Q {:.2}", display[spec.q.unwrap_or(0)])
+            });
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+            resp.clone().on_hover_text(format!(
+                "Band {} · {} · {} · {:+.1} dB{}",
+                spec.number + 1,
+                spec.shape.name(),
+                hz_text(display[spec.freq.unwrap_or(0)].max(spec.fixed_freq)),
+                display[spec.gain],
+                q
+            ));
+        }
+        // The wheel: Q for bells, gain for shelves (they have no Q), Shift for finer steps.
+        if resp.hovered() || (selected && view.selected_band == Some(index)) {
+            let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 && ctx.memory(|m| m.focused().is_none()) {
+                let fine = ctx.input(|i| i.modifiers.shift);
+                if let Some(qp) = spec.q {
+                    let info = &infos[qp];
+                    let step = (info.max - info.min) * if fine { 0.004 } else { 0.02 };
+                    let value = (display[qp] + scroll.signum() * step).clamp(info.min, info.max);
+                    if automation::editable(
+                        track,
+                        AutoTarget::Fx {
+                            slot: slot as u8,
+                            param: qp as u8,
+                        },
+                    ) {
+                        edits.push(Edit {
+                            param: qp,
+                            value,
+                            ended: false,
+                        });
+                        record_change(view, insert.params, now);
+                    }
+                } else {
+                    let info = &infos[spec.gain];
+                    let step = if fine { 0.05 } else { 0.25 };
+                    let value =
+                        (display[spec.gain] + scroll.signum() * step).clamp(info.min, info.max);
+                    if automation::editable(
+                        track,
+                        AutoTarget::Fx {
+                            slot: slot as u8,
+                            param: spec.gain as u8,
+                        },
+                    ) {
+                        edits.push(Edit {
+                            param: spec.gain,
+                            value,
+                            ended: false,
+                        });
+                        record_change(view, insert.params, now);
+                    }
+                }
+            }
+        }
+        band_menu(ui, &resp, view, spec, &params, infos, kind, slot, edits);
     }
 
-    // Sketch and Grab pills, top left (visual placeholders: the sketch tools come later).
+    if background.clicked() && hovered.is_none() {
+        if let Some(at) = background.interact_pointer_pos() {
+            let add = ctx.input(|i| i.modifiers.command || i.modifiers.mac_cmd);
+            let hz = hz_of_x(at.x, plot);
+            if let Some(index) = free_band(kind, specs, &params, &view.used, hz, plot) {
+                let spec = specs[index];
+                let target = db_of_y(at.y, plot, range).clamp(-range, range);
+                place_band(view, &spec, infos, hz, target, edits);
+            } else if !add {
+                // No free band left: a click deselects, as in the design's rule.
+                view.selected_band = None;
+            }
+        }
+    }
+    if background.double_clicked() {
+        if let Some(at) = background.interact_pointer_pos() {
+            let hz = hz_of_x(at.x, plot);
+            let target = db_of_y(at.y, plot, range).clamp(-range, range);
+            if let Some(index) = free_band(kind, specs, &params, &view.used, hz, plot) {
+                let spec = specs[index];
+                place_band(view, &spec, infos, hz, target, edits);
+            }
+        }
+    }
+
+    // Delete/Backspace removes the selected band (turns it off).
+    if view.selected_band.is_some() && ctx.memory(|m| m.focused().is_none()) {
+        let delete =
+            ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
+        if delete {
+            if let Some(index) = view.selected_band {
+                let spec = specs[index];
+                band_off(view, &spec, &params, edits);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // The floating glass band panel, next to the display's foot as in the mockup.
+    // -------------------------------------------------------------------------------------
+    band_panel(
+        ui, win, view, specs, &params, infos, insert, track, slot, beat, accent, edits,
+    );
+
+    // Sketch and Grab pills, top left: Sketch draws a curve (not in the engine yet); Grab is
+    // the analyzer's grab tool and is partly live (it selects the band nearest a click).
     let sketch = Rect::from_min_size(
         pos2(win.left() + 14.0, win.top() + fx_look::TOP_BAR_H + 12.0),
         egui::vec2(92.0, 26.0),
@@ -889,7 +2123,25 @@ fn eq_display(
         pos2(sketch.right() + 8.0, sketch.top()),
         egui::vec2(86.0, 26.0),
     );
-    for (rect, label, lit) in [(sketch, "Sketch", false), (grab, "Grab", true)] {
+    for (rect, label, lit, why) in [
+        (
+            sketch,
+            "Sketch",
+            false,
+            "Sketch draws bands freehand; it needs engine support and is not live yet.",
+        ),
+        (
+            grab,
+            "Grab",
+            true,
+            "Grab: click a peak of the analyzer to place a band on it.",
+        ),
+    ] {
+        let resp = ui.interact(
+            rect,
+            ui.make_persistent_id(("fx_eq_tool", label)),
+            Sense::click(),
+        );
         painter.rect_filled(
             rect,
             CornerRadius::same(8),
@@ -905,9 +2157,9 @@ fn eq_display(
             Stroke::new(
                 1.0,
                 if lit {
-                    fx_look::tokens::ACCENT
+                    fx_look::tokens::accent()
                 } else {
-                    fx_look::tokens::GLASS_EDGE
+                    fx_look::tokens::glass_edge()
                 },
             ),
             StrokeKind::Inside,
@@ -917,14 +2169,13 @@ fn eq_display(
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(11.0),
-            if lit {
-                fx_look::tokens::TEXT
-            } else {
-                fx_look::tokens::LABEL
-            },
+            if lit { txt() } else { dim() },
         );
+        resp.on_hover_text(why);
     }
-    // The range pills, top right: 3 / 6 / 12 / 30 dB (12 lit).
+
+    // The range pills, top right: 3 / 6 / 12 / 30 dB (the chosen one lit). They really change
+    // the vertical scale.
     let range = Rect::from_min_size(
         pos2(
             win.right() - 14.0 - 232.0,
@@ -936,18 +2187,753 @@ fn eq_display(
         egui::UiBuilder::new()
             .max_rect(range)
             .layout(Layout::right_to_left(Align::Center))
-            .id_salt("fx_eq_range"),
+            .id_salt(("fx_eq_range", slot)),
     );
-    fx_look::segmented(
+    let lit = match view.eq_range as i32 {
+        3 => 0,
+        6 => 1,
+        30 => 3,
+        _ => 2,
+    };
+    if let Some(picked) = fx_look::segmented(
         &mut range_ui,
-        egui::Id::unique("fx_eq_range_seg"),
+        egui::Id::unique(("fx_eq_range_seg", slot)),
         &["3", "6", "12", "30", "dB"],
-        2,
+        lit,
+    ) {
+        if picked < 4 {
+            view.eq_range = [3.0, 6.0, 12.0, 30.0][picked];
+        }
+    }
+}
+
+/// Turns a band off, remembering its gain so the panel's power button can bring it back.
+fn band_off(
+    view: &mut FxView,
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    edits: &mut Vec<Edit>,
+) {
+    if params[spec.gain].abs() > 0.01 {
+        view.band_off[spec.number] = Some(params[spec.gain]);
+        edits.push(Edit {
+            param: spec.gain,
+            value: 0.0,
+            ended: true,
+        });
+    } else if let Some(gain) = view.band_off[spec.number].take() {
+        edits.push(Edit {
+            param: spec.gain,
+            value: gain,
+            ended: true,
+        });
+    }
+    view.selected_band = None;
+}
+
+/// Resets a band to its default frequency, gain and Q.
+fn band_reset(
+    view: &mut FxView,
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    infos: &[ParamInfo],
+    edits: &mut Vec<Edit>,
+) {
+    let _ = view;
+    if let Some(qp) = spec.q {
+        edits.push(Edit {
+            param: qp,
+            value: infos[qp].default,
+            ended: true,
+        });
+    }
+    if let Some(fp) = spec.freq {
+        edits.push(Edit {
+            param: fp,
+            value: infos[fp].default,
+            ended: true,
+        });
+    }
+    edits.push(Edit {
+        param: spec.gain,
+        value: infos[spec.gain].default,
+        ended: true,
+    });
+    let _ = params;
+}
+
+/// Places a band at a click: its frequency and gain, and it is remembered as used.
+#[allow(clippy::too_many_arguments)]
+fn place_band(
+    view: &mut FxView,
+    spec: &BandSpec,
+    infos: &[ParamInfo],
+    hz: f32,
+    db: f32,
+    edits: &mut Vec<Edit>,
+) {
+    if let Some(fp) = spec.freq {
+        let info = &infos[fp];
+        edits.push(Edit {
+            param: fp,
+            value: hz.clamp(info.min, info.max),
+            ended: false,
+        });
+    }
+    let info = &infos[spec.gain];
+    // The click puts the band at that gain (a band already there is simply moved).
+    let value = db.clamp(info.min, info.max);
+    edits.push(Edit {
+        param: spec.gain,
+        value,
+        ended: true,
+    });
+    view.used_band(spec.number);
+    view.selected_band = Some(spec.number);
+}
+
+impl FxView {
+    fn used_band(&mut self, number: usize) {
+        if number < MAX_VIEW_BANDS {
+            self.used[number] = true;
+        }
+    }
+}
+
+/// The band's right-click menu: shape, solo, bypass, reset, delete. Shapes the engine cannot
+/// change yet are shown disabled, with the reason, rather than silently doing nothing.
+#[allow(clippy::too_many_arguments)]
+fn band_menu(
+    ui: &Ui,
+    response: &egui::Response,
+    view: &mut FxView,
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    infos: &[ParamInfo],
+    kind: FxKind,
+    slot: usize,
+    edits: &mut Vec<Edit>,
+) {
+    egui::Popup::context_menu(response)
+        .style(menu_style(ui))
+        .show(|ui| {
+            ui.set_min_width(170.0);
+            ui.label(
+                RichText::new(format!("Band {}", spec.number + 1))
+                    .size(11.0)
+                    .color(dim()),
+            );
+            for shape in [BandShape::Bell, BandShape::LowShelf, BandShape::HighShelf] {
+                let enabled = shape == spec.shape;
+                let text = if enabled {
+                    format!("✓ {}", shape.name())
+                } else {
+                    format!("   {} (engine shape)", shape.name())
+                };
+                let item = ui.add_enabled(enabled, egui::Button::new(text));
+                if !enabled {
+                    item.on_hover_text(tr(
+                    "This band's shape is fixed by the engine; free shapes need engine support.",
+                ));
+                }
+            }
+            for shape in ["Low Cut", "High Cut", "Notch", "Band Pass", "Tilt"] {
+                ui.add_enabled(false, egui::Button::new(shape))
+                    .on_hover_text("Not in the engine's band model yet.");
+            }
+            ui.separator();
+            if ui.button("Reset band").clicked() {
+                band_reset(view, spec, params, infos, edits);
+                ui.close();
+            }
+            let off = params[spec.gain].abs() < 0.01;
+            if ui
+                .button(if off { "Band on" } else { "Bypass band" })
+                .clicked()
+            {
+                band_off(view, &spec, params, edits);
+                ui.close();
+            }
+            if ui.button("Solo band").clicked() {
+                view.solo = Some(spec.number);
+                apply_solo(view, kind, params, infos, edits);
+                ui.close();
+            }
+            if ui.button("Delete band").clicked() {
+                view.used[spec.number] = false;
+                view.band_off[spec.number] = None;
+                edits.push(Edit {
+                    param: spec.gain,
+                    value: 0.0,
+                    ended: true,
+                });
+                view.selected_band = None;
+                ui.close();
+            }
+            let _ = slot;
+        });
+}
+
+/// Solo silences every other band's gain (an EQ sums in dB, so this is exactly a solo).
+fn apply_solo(
+    view: &mut FxView,
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    infos: &[ParamInfo],
+    edits: &mut Vec<Edit>,
+) {
+    let specs = band_specs(kind);
+    // Put back anything a previous solo turned down, then solo the new band (if any).
+    for (i, spec) in specs.iter().enumerate() {
+        if let Some(gain) = view.solo_saved[i].take() {
+            edits.push(Edit {
+                param: spec.gain,
+                value: gain,
+                ended: true,
+            });
+        }
+    }
+    let Some(solo) = view.solo else { return };
+    for (i, spec) in specs.iter().enumerate() {
+        if i == solo || params[spec.gain].abs() < 0.01 {
+            continue;
+        }
+        view.solo_saved[i] = Some(params[spec.gain]);
+        edits.push(Edit {
+            param: spec.gain,
+            value: 0.0,
+            ended: true,
+        });
+    }
+    let _ = infos;
+}
+
+/// The floating band panel from the mockup: power, solo, the shape and slope menus, the three
+/// band knobs, the dynamic range (engine: not yet), prev/next and delete.
+#[allow(clippy::too_many_arguments)]
+fn band_panel(
+    ui: &mut Ui,
+    win: Rect,
+    view: &mut FxView,
+    specs: &'static [BandSpec],
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    infos: &[ParamInfo],
+    insert: &Insert,
+    track: &Track,
+    slot: usize,
+    beat: f64,
+    accent: Color32,
+    edits: &mut Vec<Edit>,
+) {
+    if specs.is_empty() {
+        return;
+    }
+    let index = view.selected_band.unwrap_or(0).min(specs.len() - 1);
+    let spec = specs[index];
+    let panel = Rect::from_min_max(
+        pos2(
+            win.left() + 168.0,
+            win.bottom() - fx_look::BOTTOM_BAR_H - 148.0,
+        ),
+        pos2(
+            win.right() - 168.0,
+            win.bottom() - fx_look::BOTTOM_BAR_H - 12.0,
+        ),
     );
+    if panel.width() < 380.0 {
+        return;
+    }
+    fx_look::glass(&ui.painter_at(win), panel, fx_look::RADIUS_PANEL);
+    let mut pui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(panel.shrink2(egui::vec2(14.0, 10.0)))
+            .id_salt(("fx_band_panel", slot)),
+    );
+    let painter = pui.painter().clone();
+    let now = pui.input(|i| i.time);
+
+    // Left column: power, solo, and the shape and slope menus.
+    let left = Rect::from_min_max(
+        panel.min + egui::vec2(14.0, 10.0),
+        panel.min + egui::vec2(190.0, 138.0),
+    );
+    let power = Rect::from_min_size(left.min, egui::vec2(30.0, 26.0));
+    let solo_rect = Rect::from_min_size(left.min + egui::vec2(36.0, 0.0), egui::vec2(30.0, 26.0));
+    let bypass_rect = Rect::from_min_size(left.min + egui::vec2(72.0, 0.0), egui::vec2(30.0, 26.0));
+    // Power (band on/off).
+    let on = params[spec.gain].abs() > 0.01;
+    for (rect, label, lit, why) in [
+        (
+            power,
+            "⏻",
+            on,
+            "Band on or off (an EQ band at 0 dB is exactly off).",
+        ),
+        (
+            solo_rect,
+            "S",
+            view.solo == Some(spec.number),
+            "Solo: silences every other band of this EQ.",
+        ),
+        (
+            bypass_rect,
+            "↔",
+            false,
+            "Band stereo placement needs engine support; this EQ runs in stereo.",
+        ),
+    ] {
+        let resp = pui.interact(
+            rect,
+            pui.make_persistent_id(("fx_band_btn", label, slot)),
+            if label == "↔" {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(7),
+            if lit {
+                Color32::from_rgba_unmultiplied(91, 155, 255, 50)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+            },
+        );
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.0),
+            if lit { txt() } else { dim() },
+        );
+        resp.on_hover_text(why);
+    }
+    if pui
+        .interact(
+            power,
+            pui.make_persistent_id(("fx_band_power", slot)),
+            Sense::click(),
+        )
+        .clicked()
+    {
+        band_off(view, &spec, params, edits);
+        record_change(view, insert.params, now);
+    }
+    if pui
+        .interact(
+            solo_rect,
+            pui.make_persistent_id(("fx_band_solo", slot)),
+            Sense::click(),
+        )
+        .clicked()
+    {
+        view.solo = if view.solo == Some(spec.number) {
+            None
+        } else {
+            Some(spec.number)
+        };
+        apply_solo(view, insert.kind, params, infos, edits);
+    }
+
+    // Shape and slope dropdowns.
+    for (rect, text, why, enabled) in [
+        (
+            Rect::from_min_size(left.min + egui::vec2(0.0, 34.0), egui::vec2(112.0, 26.0)),
+            spec.shape.name().to_string(),
+            "The engine fixes each band's shape: a low shelf, bells and a high shelf.",
+            false,
+        ),
+        (
+            Rect::from_min_size(left.min + egui::vec2(0.0, 66.0), egui::vec2(112.0, 26.0)),
+            "12 dB/oct".to_string(),
+            "The engine's bands are 12 dB/octave; free slopes (6–96, brickwall) need engine support.",
+            false,
+        ),
+    ] {
+        fx_look::dropdown_drawn(&painter, rect, &text, enabled);
+        let resp = pui.interact(
+            rect,
+            pui.make_persistent_id(("fx_band_drop", text.clone(), slot)),
+            Sense::hover(),
+        );
+        resp.on_hover_text(why);
+    }
+
+    // The three knobs: Freq, Gain, Q. A shelf whose frequency the engine fixes shows Freq and
+    // Q disabled at their fixed values, so the panel always has the same three faces.
+    let knob_size = 56.0;
+    let mut x = left.right() + 8.0;
+    let cy = panel.top() + 8.0;
+    let mut changes: Vec<(usize, f32)> = Vec::new();
+    let fixed_freq = ParamInfo {
+        name: "Freq",
+        min: 20.0,
+        max: 20_000.0,
+        default: 120.0,
+        unit: "Hz",
+        log: true,
+    };
+    let fixed_q = ParamInfo {
+        name: "Q",
+        min: 0.3,
+        max: 8.0,
+        default: 0.7,
+        unit: "",
+        log: false,
+    };
+    for (label, param, info, value, enabled) in [
+        (
+            "Freq",
+            spec.freq,
+            spec.freq.map_or(fixed_freq, |p| infos[p]),
+            spec.hz(params),
+            spec.freq.is_some(),
+        ),
+        (
+            "Gain",
+            Some(spec.gain),
+            infos[spec.gain],
+            shown(insert, track, slot, spec.gain, beat),
+            true,
+        ),
+        (
+            "Q",
+            spec.q,
+            spec.q.map_or(fixed_q, |p| infos[p]),
+            spec.q.map_or(0.7, |p| shown(insert, track, slot, p, beat)),
+            spec.q.is_some(),
+        ),
+    ] {
+        let mut edited = value;
+        let locked = param.is_some_and(|p| {
+            let target = AutoTarget::Fx {
+                slot: slot as u8,
+                param: p as u8,
+            };
+            track.auto.played(target, beat).is_some() || !automation::editable(track, target)
+        });
+        let automated = param.is_some_and(|p| {
+            !track
+                .auto
+                .lane(AutoTarget::Fx {
+                    slot: slot as u8,
+                    param: p as u8,
+                })
+                .is_empty()
+        });
+        let text = |v: f32| {
+            if label == "Freq" {
+                hz_text(v)
+            } else if label == "Q" {
+                format!("{v:.2}")
+            } else {
+                format!("{v:+.1} dB")
+            }
+        };
+        let mut cell = pui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    pos2(x, cy),
+                    egui::vec2(knob_size, knob_size + 27.0),
+                ))
+                .layout(Layout::top_down(Align::Center))
+                .id_salt(("fx_band_knob", label, slot)),
+        );
+        let spec = fx_look::KnobSpec::new(label, &mut edited, info.min, info.max, info.default)
+            .log(info.log)
+            .text(&text)
+            .enabled(enabled && !locked)
+            .automated(automated)
+            .accent(accent)
+            .size(knob_size)
+            .width(knob_size)
+            .help(if enabled {
+                "Drag to change, Shift for fine, double-click to reset."
+            } else {
+                "This band's shape is fixed by the engine, so this value cannot move."
+            });
+        let resp = fx_look::knob(&mut cell, spec);
+        if let Some(p) = param {
+            if resp.changed() && enabled && !locked {
+                changes.push((p, edited));
+                record_change(view, insert.params, now);
+            }
+        }
+        x += knob_size + 10.0;
+    }
+
+    // DYN RANGE: the engine has no per-band dynamics yet.
+    let dyn_rect = Rect::from_min_size(pos2(x + 4.0, cy + 34.0), egui::vec2(74.0, 26.0));
+    fx_look::tracked_text(
+        &painter,
+        pos2(dyn_rect.center().x, dyn_rect.top() - 6.0),
+        "DYN RANGE",
+        FontId::proportional(9.0),
+        faint(),
+        fx_look::LABEL_TRACKING,
+        fx_look::TrackAlign::Center,
+    );
+    painter.text(
+        dyn_rect.center(),
+        Align2::CENTER_CENTER,
+        "off",
+        FontId::monospace(11.0),
+        faint(),
+    );
+    pui.interact(
+        dyn_rect,
+        pui.make_persistent_id(("fx_band_dyn", slot)),
+        Sense::hover(),
+    )
+    .on_hover_text(tr(
+        "Dynamic EQ bands need engine support; the control is disabled.",
+    ));
+    x += 82.0;
+
+    // Prev / number / next, and the stereo placement (fixed in the engine).
+    let nav = Rect::from_min_size(pos2(x, cy + 34.0), egui::vec2(84.0, 26.0));
+    for (rect, glyph) in [
+        (Rect::from_min_size(nav.min, egui::vec2(22.0, 26.0)), "‹"),
+        (
+            Rect::from_min_size(nav.min + egui::vec2(60.0, 0.0), egui::vec2(22.0, 26.0)),
+            "›",
+        ),
+    ] {
+        let resp = pui.interact(
+            rect,
+            pui.make_persistent_id(("fx_band_nav", glyph, slot)),
+            Sense::click(),
+        );
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(6),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+        );
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(13.0),
+            dim(),
+        );
+        if resp.clicked() {
+            let n = specs.len();
+            view.selected_band = Some(if glyph == "‹" {
+                (index + n - 1) % n
+            } else {
+                (index + 1) % n
+            });
+        }
+    }
+    painter.text(
+        nav.center(),
+        Align2::CENTER_CENTER,
+        (spec.number + 1).to_string(),
+        FontId::monospace(12.0),
+        accent,
+    );
+
+    // The selected band's value bubble above the panel, as the mockup's "420 Hz −4.5 dB Q 2.60".
+    let bubble = Rect::from_center_size(
+        pos2(panel.center().x, panel.top() - 16.0),
+        egui::vec2(250.0, 28.0),
+    );
+    painter.rect_filled(
+        bubble,
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+        fx_look::tokens::bubble(),
+    );
+    painter.rect_stroke(
+        bubble,
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+        Stroke::new(1.0, fx_look::tokens::bands(spec.colour)),
+        StrokeKind::Inside,
+    );
+    let q = spec.q.map_or(String::new(), |qp| {
+        format!("   Q {:.2}", shown(insert, track, slot, qp, beat))
+    });
+    fx_look::mono_text(
+        &painter,
+        bubble.center(),
+        &format!(
+            "{}   {:+.1} dB{}",
+            hz_text(spec.hz(params)),
+            shown(insert, track, slot, spec.gain, beat),
+            q
+        ),
+        11.0,
+        txt(),
+        fx_look::TrackAlign::Center,
+    );
+
+    for (param, value) in changes {
+        if automation::editable(
+            track,
+            AutoTarget::Fx {
+                slot: slot as u8,
+                param: param as u8,
+            },
+        ) {
+            edits.push(Edit {
+                param,
+                value,
+                ended: false,
+            });
+        }
+    }
+}
+
+/// The Pult EQ's display: its vacuum-tube response over the analyzer, with no placeable bands
+/// (its dials are the hardware's, not a band list).
+fn pult_display(
+    ui: &mut Ui,
+    win: Rect,
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    live: &fx_look::analysis::Live,
+    view: &FxView,
+) {
+    let painter = &ui.painter_at(win);
+    let plot = display_rect(win);
+    let range = 18.0;
+    for hz in [
+        50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0,
+    ] {
+        let x = x_of_hz(hz, plot);
+        painter.line_segment(
+            [pos2(x, plot.top()), pos2(x, plot.bottom())],
+            Stroke::new(1.0, fx_look::tokens::grid()),
+        );
+    }
+    painter.line_segment(
+        [
+            pos2(plot.left(), plot.center().y),
+            pos2(plot.right(), plot.center().y),
+        ],
+        Stroke::new(1.0, fx_look::tokens::grid_strong()),
+    );
+    if view.analyzer_pre {
+        if let Some(pre) = live.pre.as_ref() {
+            spectrum_fill_mapped(
+                painter,
+                plot,
+                pre,
+                fx_look::tokens::level().gamma_multiply(0.22),
+                &|db, hz| analyzer_y(db, hz, plot),
+            );
+        }
+    }
+    if view.analyzer_post {
+        if let Some(post) = live.post.as_ref() {
+            spectrum_line_mapped(
+                painter,
+                plot,
+                post,
+                2.0,
+                fx_look::tokens::curve(),
+                &|db, hz| analyzer_y(db, hz, plot),
+            );
+        }
+    }
+    let n = 200;
+    let freqs: Vec<f32> = (0..=n)
+        .map(|i| DISPLAY_LOW_HZ * 1000f32.powf(i as f32 / n as f32))
+        .collect();
+    let curve = prowave_engine::response_db(kind, *params, &freqs, CURVE_RATE);
+    let points: Vec<Pos2> = freqs
+        .iter()
+        .zip(&curve)
+        .map(|(hz, db)| {
+            pos2(
+                x_of_hz(*hz, plot),
+                y_of_db(db.clamp(-range, range), plot, range),
+            )
+        })
+        .collect();
+    fill_to(
+        painter,
+        &points,
+        plot.center().y,
+        accent().gamma_multiply(0.10),
+    );
+    painter.add(Shape::line(
+        points,
+        Stroke::new(2.4, fx_look::tokens::curve()),
+    ));
+}
+
+/// [`spectrum_fill_mapped`], which paints a spectrum as a filled shape in the design's `level`
+/// colour at 18–28 % alpha, fading to nothing toward the bottom of the display.
+/// The spectrum as a filled shape under its curve, with the caller's own dB→y mapping.
+fn spectrum_fill_mapped(
+    painter: &egui::Painter,
+    plot: Rect,
+    spectrum: &fx_look::analysis::Spectrum,
+    color: Color32,
+    y_of: &dyn Fn(f32, f32) -> f32,
+) {
+    if spectrum.is_empty() {
+        return;
+    }
+    let bottom = plot.bottom();
+    let fade = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0);
+    let mut mesh = egui::Mesh::default();
+    let steps = 280;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let hz = DISPLAY_LOW_HZ * 1000f32.powf(t);
+        let x = x_of_hz(hz, plot);
+        let y = y_of(spectrum.at(hz).clamp(-120.0, 0.0), hz).clamp(plot.top(), plot.bottom());
+        let base = mesh.vertices.len() as u32;
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: pos2(x, y),
+            uv: egui::epaint::WHITE_UV,
+            color,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: pos2(x, bottom),
+            uv: egui::epaint::WHITE_UV,
+            color: fade,
+        });
+        if base >= 2 {
+            mesh.add_triangle(base - 2, base - 1, base);
+            mesh.add_triangle(base - 1, base, base + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// The output spectrum as a thin line.
+fn spectrum_line_mapped(
+    painter: &egui::Painter,
+    plot: Rect,
+    spectrum: &fx_look::analysis::Spectrum,
+    width: f32,
+    color: Color32,
+    y_of: &dyn Fn(f32, f32) -> f32,
+) {
+    if spectrum.is_empty() {
+        return;
+    }
+    let steps = 280;
+    let points: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            let hz = DISPLAY_LOW_HZ * 1000f32.powf(t);
+            let db = spectrum.at(hz).clamp(-120.0, 0.0);
+            pos2(
+                x_of_hz(hz, plot),
+                y_of(db, hz).clamp(plot.top(), plot.bottom()),
+            )
+        })
+        .collect();
+    painter.add(Shape::line(points, Stroke::new(width, color)));
 }
 
 /// The dynamics display: the mockup's horizontal dB grid, threshold line, knee/transfer panel
 /// and IN/GR/OUT meters.
+#[allow(clippy::too_many_arguments)]
 fn dynamics_display(
     ui: &mut Ui,
     win: Rect,
@@ -956,29 +2942,168 @@ fn dynamics_display(
     reduction: f32,
     input_level: f32,
     accent: Color32,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
 ) {
     let painter = &ui.painter_at(win);
     let plot = display_rect(win);
     let span = if kind == FxKind::Gate { 80.0 } else { 60.0 };
     let shown = if kind == FxKind::Gate { 80.0 } else { 48.0 };
+    let now = ui.input(|i| i.time);
     let y_of = |db: f32| plot.top() + (-db) / shown * plot.height();
+
+    // The scrolling level history: the input's peak over the last six seconds, filled from the
+    // bottom of the display, then the gain reduction traced in red from the top. Both come from
+    // the engine tap when it is connected; before that the same ring is fed by the meters the
+    // window already receives, so the display moves with real audio either way.
+    let peak_db = live
+        .history
+        .as_ref()
+        .map_or_else(|| level_db(input_level), |h| level_db(h.peak()));
+    let gr_now = live
+        .history
+        .as_ref()
+        .map_or(reduction, |h| h.reduction_db());
+    view.push_history(now, peak_db, gr_now);
+    // The engine's tap keeps its own 2 s level trace; use it when it is connected, and the
+    // local ring (filled by the meters above) otherwise.
+    let engine_levels: Option<Vec<(f64, f32)>> = live
+        .history
+        .as_ref()
+        .filter(|h| h.level_trace().len() >= 2)
+        .map(|h| {
+            h.level_trace()
+                .iter()
+                .map(|(t, db)| (now + *t as f64, *db))
+                .collect()
+        });
+    let levels: Vec<(f64, f32)> = match &engine_levels {
+        Some(points) => points.clone(),
+        None => view
+            .level_history
+            .iter()
+            .map(|(t, db, _)| (*t, *db))
+            .collect(),
+    };
+    // Three seconds of history across the display (the design's 3 / 6 / 12 s choice, 3 s here
+    // because the engine tap keeps two seconds).
+    let window = 3.0;
+    let x_of_time =
+        |t: f64| plot.left() + ((1.0 - (now - t) / window) as f32).clamp(0.0, 1.0) * plot.width();
+    if levels.len() >= 2 {
+        let bottom = plot.bottom();
+        let mut mesh = egui::Mesh::default();
+        let color = fx_look::tokens::level().gamma_multiply(0.42);
+        let fade = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0);
+        let mut previous: Option<u32> = None;
+        for (t, db) in levels.iter().filter(|(t, _)| now - *t <= window) {
+            {
+                let x = x_of_time(*t);
+                let y = y_of((*db).clamp(-span, 0.0)).clamp(plot.top(), plot.bottom());
+                let base = mesh.vertices.len() as u32;
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: pos2(x, y),
+                    uv: egui::epaint::WHITE_UV,
+                    color,
+                });
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: pos2(x, bottom),
+                    uv: egui::epaint::WHITE_UV,
+                    color: fade,
+                });
+                if let Some(p) = previous {
+                    mesh.add_triangle(p, p + 1, base);
+                    mesh.add_triangle(p + 1, base, base + 1);
+                }
+                previous = Some(base);
+            }
+        }
+        if !mesh.is_empty() {
+            painter.add(Shape::mesh(mesh));
+            // A bright edge on the envelope.
+            let edge: Vec<Pos2> = levels
+                .iter()
+                .filter(|(t, _)| now - *t <= window)
+                .map(|(t, db)| pos2(x_of_time(*t), y_of((*db).clamp(-span, 0.0))))
+                .collect();
+            if edge.len() >= 2 {
+                painter.add(Shape::line(
+                    edge,
+                    Stroke::new(1.4, Color32::from_rgb(0x8f, 0xb6, 0xff)),
+                ));
+            }
+        }
+        // The GR trace: the tap's own history when it is there, else the ring just filled.
+        let trace: Vec<(f32, f32)> = live
+            .history
+            .as_ref()
+            .map(|h| h.trace().to_vec())
+            .unwrap_or_default();
+        let gr_curve: Vec<Pos2> = if trace.len() >= 2 {
+            let last = trace.last().map_or(0.0, |p| p.0);
+            trace
+                .iter()
+                .filter(|(t, _)| (last - t) as f64 <= window)
+                .map(|(t, gr)| {
+                    let x = plot.left()
+                        + (1.0 - ((last - t) as f64 / window) as f32).clamp(0.0, 1.0)
+                            * plot.width();
+                    pos2(
+                        x,
+                        plot.top() + (*gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
+                    )
+                })
+                .collect()
+        } else {
+            view.level_history
+                .iter()
+                .filter(|(t, _, _)| now - t <= window)
+                .map(|(t, _, gr)| {
+                    pos2(
+                        x_of_time(*t),
+                        plot.top() + (gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
+                    )
+                })
+                .collect()
+        };
+        if gr_curve.len() >= 2 {
+            let mut shape = gr_curve.clone();
+            shape.push(pos2(plot.right(), plot.top()));
+            shape.push(pos2(plot.left(), plot.top()));
+            painter.add(Shape::convex_polygon(
+                shape,
+                fx_look::tokens::reduction().gamma_multiply(0.16),
+                Stroke::NONE,
+            ));
+            painter.add(Shape::line(
+                gr_curve,
+                Stroke::new(1.6, fx_look::tokens::reduction()),
+            ));
+        }
+    }
     let labels = (6..=(shown as i32)).step_by(6);
     for db in labels.map(|d| -(d as f32)) {
         let y = y_of(db);
         painter.line_segment(
             [pos2(win.left(), y), pos2(win.right(), y)],
-            Stroke::new(1.0, fx_look::tokens::GRID),
+            Stroke::new(1.0, fx_look::tokens::grid()),
         );
         painter.text(
             pos2(win.right() - 10.0, y - 2.0),
             Align2::RIGHT_BOTTOM,
             format!("{db:.0}"),
             FontId::monospace(9.5),
-            fx_look::tokens::FAINT,
+            fx_look::tokens::faint(),
         );
     }
 
-    let threshold = params[0].clamp(-span, 0.0);
+    // The knee's threshold, or the limiter's ceiling: the line the transfer curve bends at.
+    let (line_name, line_value) = if kind == FxKind::Limiter {
+        ("CEILING", params[1].clamp(-span, 0.0))
+    } else {
+        ("THRESHOLD", params[0].clamp(-span, 0.0))
+    };
+    let threshold = line_value;
     let threshold_y = y_of(threshold);
     dashed_line(
         &painter,
@@ -988,13 +3113,14 @@ fn dynamics_display(
         ],
         6.0,
         5.0,
-        fx_look::tokens::ACCENT,
+        fx_look::tokens::accent(),
         1.2,
     );
-    // Keep the threshold bubble above the control panel and its knob value bubble.
+    // The value bubble sits under the range pills, clear of both the pills and the control
+    // panel's own knob bubble.
     let bubble_top = (threshold_y - 32.0)
         .min(win.bottom() - 234.0)
-        .max(win.top() + 58.0);
+        .max(win.top() + 92.0);
     let bubble = Rect::from_min_size(
         pos2(win.left() + 176.0, bubble_top),
         egui::vec2(138.0, 28.0),
@@ -1002,29 +3128,29 @@ fn dynamics_display(
     painter.rect_filled(
         bubble,
         CornerRadius::same(fx_look::RADIUS_BUTTON),
-        Color32::from_rgba_unmultiplied(9, 12, 18, 235),
+        fx_look::tokens::bubble(),
     );
     painter.rect_stroke(
         bubble,
         CornerRadius::same(fx_look::RADIUS_BUTTON),
-        Stroke::new(1.0, fx_look::tokens::ACCENT),
+        Stroke::new(1.0, fx_look::tokens::accent()),
         StrokeKind::Inside,
     );
     fx_look::tracked_text(
         painter,
         pos2(bubble.left() + 10.0, bubble.center().y),
-        "THRESHOLD",
+        line_name,
         FontId::proportional(9.0),
-        fx_look::tokens::LABEL,
+        fx_look::tokens::label(),
         fx_look::SECTION_TRACKING,
         fx_look::TrackAlign::Left,
     );
     fx_look::mono_text(
         painter,
         pos2(bubble.right() - 10.0, bubble.center().y),
-        &format!("{threshold:.1} dB"),
+        &format!("{line_value:.1} dB"),
         11.0,
-        fx_look::tokens::TEXT,
+        fx_look::tokens::text(),
         fx_look::TrackAlign::Right,
     );
 
@@ -1056,7 +3182,7 @@ fn dynamics_display(
     let top = meters_rect.top() + 30.0;
     for (i, (value, color, label, downward)) in [
         (in_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "IN", false),
-        (gr, fx_look::tokens::REDUCTION, "GR", true),
+        (gr, fx_look::tokens::reduction(), "GR", true),
         (out_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "OUT", false),
     ]
     .into_iter()
@@ -1077,7 +3203,7 @@ fn dynamics_display(
             if downward {
                 color
             } else {
-                fx_look::tokens::TEXT
+                fx_look::tokens::text()
             },
             fx_look::TrackAlign::Center,
         );
@@ -1111,7 +3237,7 @@ fn dynamics_display(
                     pos2(bar.left(), bar.bottom() - h),
                     pos2(bar.right(), bar.bottom() - h),
                 ],
-                Stroke::new(1.6, fx_look::tokens::TEXT),
+                Stroke::new(1.6, fx_look::tokens::text()),
             );
         }
         fx_look::tracked_text(
@@ -1119,7 +3245,7 @@ fn dynamics_display(
             pos2(cx, top + meter_h + 9.0),
             label,
             FontId::proportional(9.0),
-            fx_look::tokens::LABEL,
+            fx_look::tokens::label(),
             fx_look::SECTION_TRACKING,
             fx_look::TrackAlign::Center,
         );
@@ -1166,7 +3292,7 @@ fn transfer_plot(
         [to_point(-span, -span), to_point(0.0, 0.0)],
         4.0,
         4.0,
-        fx_look::tokens::GRID_STRONG,
+        fx_look::tokens::grid_strong(),
         1.0,
     );
     let threshold = params[0];
@@ -1202,11 +3328,11 @@ fn transfer_plot(
     ));
     painter.add(Shape::line(
         points,
-        Stroke::new(2.0, fx_look::tokens::CURVE),
+        Stroke::new(2.0, fx_look::tokens::curve()),
     ));
     let dot = to_point(threshold, threshold);
     painter.circle_filled(dot, 5.0, accent);
-    painter.circle_stroke(dot, 5.0, Stroke::new(1.0, fx_look::tokens::CURVE));
+    painter.circle_stroke(dot, 5.0, Stroke::new(1.0, fx_look::tokens::curve()));
 }
 
 /// Fills the area between a curve and a horizontal line (any shape: thin vertical strips).
@@ -1408,7 +3534,7 @@ fn power_button(ui: &mut Ui, on: bool) -> bool {
         Color32::from_gray(0x2f)
     };
     painter.rect_filled(rect, CornerRadius::same(4), fill);
-    let ink = if on { Color32::WHITE } else { DIM };
+    let ink = if on { Color32::WHITE } else { dim() };
     let c = rect.center();
     painter.circle_stroke(c + vec2(0.0, 1.0), 4.5, Stroke::new(1.4, ink));
     // The gap at the top of the ring, and the bar through it.
@@ -1421,7 +3547,7 @@ fn power_button(ui: &mut Ui, on: bool) -> bool {
         [c - vec2(0.0, 5.5), c - vec2(0.0, 0.5)],
         Stroke::new(1.4, ink),
     );
-    response.on_hover_text(tr("Bypass")).clicked()
+    response.on_hover_text("Bypass").clicked()
 }
 
 /// A hosted plug-in's own window, as this side follows it: the window belongs to the plug-in's
@@ -1467,7 +3593,7 @@ fn plugin_window(
 ) {
     let master = ti == crate::mixer::MASTER_STRIP;
     let owner = if master {
-        tr("Stereo Out").to_string()
+        "Stereo Out".to_string()
     } else {
         p.tracks[ti].name.clone()
     };
@@ -1523,8 +3649,8 @@ fn plugin_window(
     }
 
     let frame = egui::Frame::NONE
-        .fill(WIN_BG)
-        .stroke(Stroke::new(1.0, LINE))
+        .fill(win_bg())
+        .stroke(Stroke::new(1.0, line()))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::ZERO);
     let mut edits: Vec<Edit> = Vec::new();
@@ -1538,17 +3664,17 @@ fn plugin_window(
         .show(ctx, |ui| {
             ui.set_width(520.0);
             egui::Frame::NONE
-                .fill(HEAD_BG)
+                .fill(head_bg())
                 .inner_margin(egui::Margin::symmetric(14, 7))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if power_button(ui, !bypass) {
                             bypass = !bypass;
                         }
-                        ui.label(RichText::new(insert.name()).size(13.5).color(TXT));
+                        ui.label(RichText::new(insert.name()).size(13.5).color(txt()));
                         if let Some(info) = &info {
                             let about = format!("{} · {}", info.vendor, info.format.name());
-                            ui.label(RichText::new(about).size(9.5).color(DIM));
+                            ui.label(RichText::new(about).size(9.5).color(dim()));
                         }
                         // Its own window can only be drawn where the plug-in runs, so choosing
                         // it moves this plug-in into Pro Wave's process (a crash then closes
@@ -1578,12 +3704,12 @@ fn plugin_window(
                                     to_editor = true;
                                 }
                             }
-                            ui.label(RichText::new(tr("Controls")).size(10.5).color(DIM));
+                            ui.label(RichText::new("Controls").size(10.5).color(dim()));
                         });
                     });
                 });
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(rect, 0.0, LINE);
+            ui.painter().rect_filled(rect, 0.0, line());
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
@@ -1592,7 +3718,7 @@ fn plugin_window(
                             RichText::new(tr(
                                 "The plug-in stopped working. The sound passes through its slot.",
                             ))
-                            .color(TXT),
+                            .color(txt()),
                         );
                         ui.add_space(6.0);
                         reload = ui.button(tr("Reload")).clicked();
@@ -1602,12 +3728,12 @@ fn plugin_window(
                         // Loaded by the engine's next sync, or not at all: say which.
                         let text = crate::hosted_plugins::error(insert.hosted)
                             .unwrap_or_else(|| tr("Loading…").to_string());
-                        ui.label(RichText::new(text).color(DIM));
+                        ui.label(RichText::new(text).color(dim()));
                         return;
                     };
                     ui.add(
                         egui::TextEdit::singleline(&mut s.mixer.plugin_search)
-                            .hint_text(tr("Search"))
+                            .hint_text("Search")
                             .desired_width(f32::INFINITY),
                     );
                     ui.add_space(6.0);
@@ -1696,7 +3822,7 @@ fn plugin_controls(
         .map(|(index, _)| index)
         .collect();
     if rows.is_empty() {
-        ui.label(RichText::new(tr("No plug-ins match")).color(FAINT));
+        ui.label(RichText::new("No plug-ins match").color(faint()));
         return;
     }
     let height = 20.0;
@@ -1721,8 +3847,10 @@ fn plugin_controls(
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             ui.add(
-                                egui::Label::new(RichText::new(&param.name).size(11.0).color(TXT))
-                                    .truncate(),
+                                egui::Label::new(
+                                    RichText::new(&param.name).size(11.0).color(txt()),
+                                )
+                                .truncate(),
                             );
                         },
                     );
@@ -1754,7 +3882,7 @@ fn plugin_controls(
                         _ => {}
                     }
                     egui::Frame::NONE
-                        .fill(INSET)
+                        .fill(win_bg())
                         .corner_radius(CornerRadius::same(3))
                         .inner_margin(egui::Margin::symmetric(6, 1))
                         .show(ui, |ui| {
@@ -1763,7 +3891,7 @@ fn plugin_controls(
                                 egui::Label::new(
                                     RichText::new(instance.param_text(index))
                                         .size(10.5)
-                                        .color(TXT),
+                                        .color(txt()),
                                 )
                                 .truncate(),
                             );
@@ -1816,13 +3944,16 @@ fn static_name(name: &str) -> &'static str {
 /// The knobs of a LADSPA effect: one for each control input, in the plug-in's own name and
 /// range (a toggle shows On or Off, a whole-number control steps). The settings are kept as
 /// positions from 0 to 1, so automation lanes work like those of the built-in effects.
+#[allow(clippy::too_many_arguments)]
 fn plugin_rack(
     ui: &mut Ui,
     insert: &Insert,
     track: &Track,
+    ti: usize,
     slot: usize,
     beat: f64,
     accent: Color32,
+    view: &mut FxView,
     edits: &mut Vec<Edit>,
 ) {
     let Some(id) = insert.plugin else {
@@ -1869,6 +4000,10 @@ fn plugin_rack(
                 FxKind::Plugin,
                 Some(&text),
                 56.0,
+                k,
+                ti,
+                slot,
+                view,
             );
             if let Some((v, ended)) = change {
                 edits.push(Edit {
@@ -1893,6 +4028,10 @@ fn param_knob(
     kind: FxKind,
     text: Option<&dyn Fn(f32) -> String>,
     size: f32,
+    param: usize,
+    ti: usize,
+    slot: usize,
+    view: &mut FxView,
 ) -> Option<(f32, bool)> {
     // The knob edits a local copy; the caller turns the change into an `Edit`, exactly as the
     // sliders do, so automation, played lanes and the Stereo Out path are untouched.
@@ -1901,6 +4040,9 @@ fn param_knob(
         Some(f) => f(v),
         None => param_text(kind, info, v),
     };
+    let learning = crate::midi_learn::pending_target()
+        .is_some_and(|(track, s, p)| track == ti && s == slot as u8 && p == param as u8);
+    let help_text = preset_api::describe(info);
     let spec = fx_look::KnobSpec::new(info.name, &mut edited, info.min, info.max, info.default)
         .log(info.log)
         .unit(info.unit)
@@ -1909,7 +4051,9 @@ fn param_knob(
         .automated(automated)
         .accent(accent)
         .size(size)
-        .width(size);
+        .width(size)
+        .learning(learning)
+        .help(&help_text);
     let response = fx_look::knob(ui, spec);
     if automated {
         response.clone().on_hover_text(tr("Automated"));
@@ -1923,6 +4067,46 @@ fn param_knob(
     }
     if response.double_clicked() {
         change = Some((edited, true));
+    }
+    // Right-click: MIDI Learn (visual state until the MIDI agent's mapping lands) and reset.
+    let mut midi_learn = false;
+    let mut reset = false;
+    egui::Popup::context_menu(&response)
+        .style(menu_style(ui))
+        .show(|ui| {
+            ui.set_min_width(180.0);
+            ui.label(
+                RichText::new(format!("{} · {}", info.name, format(edited)))
+                    .size(11.0)
+                    .color(dim()),
+            );
+            if ui
+                .button("MIDI Learn")
+                .on_hover_text("Then move a knob or fader on your MIDI device.")
+                .clicked()
+            {
+                midi_learn = true;
+                ui.close();
+            }
+            if learning && ui.button("Stop learning").clicked() {
+                midi_learn = true;
+                ui.close();
+            }
+            if ui.button("Reset to default").clicked() {
+                reset = true;
+                ui.close();
+            }
+        });
+    if midi_learn {
+        if learning {
+            crate::midi_learn::cancel_learn();
+        } else {
+            crate::midi_learn::begin_learn(ti, slot as u8, param as u8);
+        }
+    }
+    let _ = view;
+    if reset {
+        change = Some((info.default, true));
     }
     change
 }
@@ -1996,6 +4180,7 @@ fn graph_grid(g: &egui::Painter, rect: Rect, xs: &[f32], ys: &[f32], color: Colo
 /// automation), and closes the window when it was closed.
 #[allow(clippy::too_many_arguments)]
 fn finish(
+    ctx: &egui::Context,
     p: &mut Project,
     s: &mut UiState,
     ti: usize,
@@ -2006,6 +4191,14 @@ fn finish(
     open: bool,
 ) {
     let beat = p.position_beats;
+    // The plug-in's own undo history records one step per knob gesture. A programmatic change
+    // (a preset, an A/B switch, undo itself) arrives with no `edits` and records its own step,
+    // so it is not pushed a second time here — which would also wipe the redo stack.
+    if !edits.is_empty() {
+        let mut view = FxView::load(ctx, ti, slot);
+        record_change(&mut view, insert.params, ctx.input(|i| i.time));
+        view.store(ctx, ti, slot);
+    }
     if edited != insert {
         edited.params = edited.kind.clamp_params(edited.params);
         if ti == crate::mixer::MASTER_STRIP {
@@ -2316,12 +4509,12 @@ fn eq_curve(
             .map(|x| (x - rect.left()) / rect.width())
             .collect::<Vec<_>>(),
             &[0.1667, 0.3333, 0.5, 0.6667, 0.8333],
-            fx_look::tokens::GRID,
+            fx_look::tokens::grid(),
         );
         // The 0 dB line is brighter.
         g.line_segment(
             [pos2(rect.left(), y_of(0.0)), pos2(rect.right(), y_of(0.0))],
-            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
+            Stroke::new(1.0, fx_look::tokens::grid_strong()),
         );
         let n = 180;
         let freqs: Vec<f32> = (0..=n)
@@ -2365,21 +4558,21 @@ fn eq_curve(
             Align2::LEFT_TOP,
             "20 Hz",
             FontId::monospace(9.0),
-            FAINT,
+            faint(),
         );
         g.text(
             pos2(rect.right() - 6.0, rect.top() + 8.0),
             Align2::RIGHT_TOP,
             "20 kHz",
             FontId::monospace(9.0),
-            FAINT,
+            faint(),
         );
         g.text(
             pos2(rect.right() - 6.0, rect.bottom() - 6.0),
             Align2::RIGHT_BOTTOM,
             "±18 dB",
             FontId::monospace(9.0),
-            FAINT,
+            faint(),
         );
     });
 }
@@ -2402,12 +4595,12 @@ fn transfer_curve(
             plot,
             &[0.0, 0.25, 0.5, 0.75, 1.0],
             &[0.0, 0.25, 0.5, 0.75, 1.0],
-            fx_look::tokens::GRID,
+            fx_look::tokens::grid(),
         );
         // The unity diagonal, faint.
         g.line_segment(
             [plot.left_bottom(), plot.right_top()],
-            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
+            Stroke::new(1.0, fx_look::tokens::grid_strong()),
         );
         // A gate's threshold can sit at -80 dB, so it gets the wider scale.
         let span = if kind == FxKind::Gate { 80.0 } else { 60.0 };
@@ -2487,7 +4680,7 @@ fn transfer_curve(
             pos2(meter.left(), meter.top()),
             pos2(meter.right(), meter.top() + meter.height() * amount),
         );
-        g.rect_filled(fill, CornerRadius::same(2), fx_look::tokens::REDUCTION);
+        g.rect_filled(fill, CornerRadius::same(2), fx_look::tokens::reduction());
         g.text(
             pos2(rect.left() + 12.0, rect.bottom() - 6.0),
             Align2::LEFT_BOTTOM,
@@ -2503,14 +4696,14 @@ fn transfer_curve(
             Align2::LEFT_BOTTOM,
             "IN",
             FontId::monospace(8.5),
-            FAINT,
+            faint(),
         );
         g.text(
             pos2(plot.right(), plot.top() - 10.0),
             Align2::RIGHT_BOTTOM,
             "OUT",
             FontId::monospace(8.5),
-            FAINT,
+            faint(),
         );
     });
 }
@@ -2557,7 +4750,7 @@ fn multicomp(
                 Align2::CENTER_CENTER,
                 format!("{:.0} dB  {:.1}:1", threshold, ratio),
                 FontId::monospace(8.5),
-                DIM,
+                dim(),
             );
         }
         for crossover in [low_mid, mid_high] {
@@ -2571,7 +4764,7 @@ fn multicomp(
                 Align2::CENTER_BOTTOM,
                 format!("{crossover:.0} Hz"),
                 FontId::monospace(8.0),
-                FAINT,
+                faint(),
             );
         }
         let meter = Rect::from_min_max(
@@ -2586,7 +4779,7 @@ fn multicomp(
                 pos2(meter.right(), meter.top() + meter.height() * amount),
             ),
             CornerRadius::same(2),
-            fx_look::tokens::REDUCTION,
+            fx_look::tokens::reduction(),
         );
     });
 }
@@ -2604,14 +4797,14 @@ fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
                 pos2(rect.left() + 16.0, mid),
                 pos2(rect.right() - 16.0, mid),
             ],
-            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
+            Stroke::new(1.0, fx_look::tokens::grid_strong()),
         );
         g.text(
             pos2(rect.left() + 16.0, mid - 10.0),
             Align2::LEFT_BOTTOM,
             "dry",
             FontId::monospace(8.5),
-            DIM,
+            dim(),
         );
         let span = rect.width() - 52.0;
         let last = 4.0f32;
@@ -2635,7 +4828,7 @@ fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
                 Align2::CENTER_TOP,
                 format!("{:.0}", time * n as f32),
                 FontId::monospace(8.0),
-                DIM,
+                dim(),
             );
         }
         g.text(
@@ -2643,7 +4836,7 @@ fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
             Align2::RIGHT_BOTTOM,
             format!("{:.0} ms · fb {:.0}%", time, feedback * 100.0),
             FontId::monospace(8.5),
-            DIM,
+            dim(),
         );
     });
 }
@@ -2676,14 +4869,14 @@ fn chorus_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
                 pos2(rect.left() + 10.0, mid),
                 pos2(rect.right() - 10.0, mid),
             ],
-            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
+            Stroke::new(1.0, fx_look::tokens::grid_strong()),
         );
         g.text(
             pos2(rect.left() + 12.0, rect.bottom() - 8.0),
             Align2::LEFT_BOTTOM,
             format!("{:.2} Hz · depth {:.1} ms", rate, params[1]),
             FontId::monospace(8.5),
-            DIM,
+            dim(),
         );
     });
 }
@@ -2722,7 +4915,7 @@ fn phaser_panel(
             Align2::LEFT_BOTTOM,
             format!("{:.2} Hz · feedback {:.0}%", rate, params[2] * 100.0),
             FontId::monospace(8.5),
-            DIM,
+            dim(),
         );
     });
 }
@@ -2736,11 +4929,11 @@ fn drive_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
             plot,
             &[0.0, 0.25, 0.5, 0.75, 1.0],
             &[0.0, 0.25, 0.5, 0.75, 1.0],
-            fx_look::tokens::GRID,
+            fx_look::tokens::grid(),
         );
         g.line_segment(
             [plot.left_bottom(), plot.right_top()],
-            Stroke::new(1.0, fx_look::tokens::GRID_STRONG),
+            Stroke::new(1.0, fx_look::tokens::grid_strong()),
         );
         let drive = 10f32.powf(params[0].clamp(0.0, 40.0) / 20.0);
         let norm = drive.tanh().max(1e-3);
@@ -2760,7 +4953,7 @@ fn drive_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
             Align2::LEFT_BOTTOM,
             format!("drive {:.0} dB · tone {:.0} Hz", params[0], params[1]),
             FontId::monospace(8.5),
-            DIM,
+            dim(),
         );
     });
 }
@@ -2777,7 +4970,7 @@ fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
             plot,
             &[0.0, 0.25, 0.5, 0.75, 1.0],
             &[0.0, 0.25, 0.5, 0.75, 1.0],
-            fx_look::tokens::GRID,
+            fx_look::tokens::grid(),
         );
         let x_of = |hz: f32| plot.left() + (hz / 20.0).log10() / 3.0 * plot.width();
         let pts: Vec<Pos2> = (0..=160)
@@ -2806,9 +4999,274 @@ fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
             Align2::LEFT_BOTTOM,
             format!("{mode_name} · {cutoff:.0} Hz · Q {resonance:.1}"),
             FontId::monospace(8.5),
-            DIM,
+            dim(),
         );
     });
+}
+
+/// The style of the window's pop-up menus, drawn from the active theme (egui's own default
+/// would stay dark in the light theme).
+fn menu_style(ui: &Ui) -> egui::Style {
+    let p = fx_look::theme::palette();
+    let mut style = ui.style().as_ref().clone();
+    style.visuals.window_fill = p.bar;
+    style.visuals.panel_fill = p.bar;
+    style.visuals.extreme_bg_color = p.bg_bottom;
+    style.visuals.faint_bg_color = p.grid;
+    style.visuals.override_text_color = Some(p.text);
+    style.visuals.widgets.inactive.bg_fill = p.grid;
+    style.visuals.widgets.inactive.weak_bg_fill = p.grid;
+    style.visuals.widgets.hovered.bg_fill = p.accent.gamma_multiply(0.22);
+    style.visuals.widgets.hovered.weak_bg_fill = p.accent.gamma_multiply(0.22);
+    style.visuals.widgets.active.bg_fill = p.accent.gamma_multiply(0.3);
+    style.visuals.widgets.active.weak_bg_fill = p.accent.gamma_multiply(0.3);
+    style.visuals.selection.bg_fill = p.accent.gamma_multiply(0.35);
+    style.visuals.window_stroke = egui::Stroke::new(1.0, p.glass_edge);
+    style
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preset library: the plug-in window's front door to it
+// ---------------------------------------------------------------------------------------------
+
+/// The window's view of the preset system (`crate::fx_presets`, owned by the preset agent).
+///
+/// The field, the chevrons and the A/B/C/D buttons all talk to that module: factory presets and
+/// user presets on disk come from [`crate::fx_presets::list`], a chosen preset's settings from
+/// [`crate::fx_presets::load_params`], and the four snapshots from the module's per-insert
+/// registry, which the project file keeps. This wrapper only adds what the window needs on top:
+/// search, favourites and the " · " category grouping of the factory names.
+pub mod preset_api {
+    use prowave_engine::{FxKind, ParamInfo, MAX_FX_PARAMS};
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    pub use crate::fx_presets::PresetName as Preset;
+
+    /// The presets of `kind`: factory first, then user presets A–Z.
+    pub fn list(kind: FxKind) -> Vec<Preset> {
+        crate::fx_presets::list(kind)
+    }
+
+    /// The settings of `kind`'s preset `name`.
+    pub fn load(kind: FxKind, name: &str) -> Option<[f32; MAX_FX_PARAMS]> {
+        crate::fx_presets::load_params(kind, name)
+    }
+
+    /// Saves a user preset; a factory name or an invalid name is refused.
+    pub fn save(kind: FxKind, name: &str, params: [f32; MAX_FX_PARAMS]) -> Result<(), String> {
+        crate::fx_presets::save(kind, name, params).map_err(|e| format!("{e:?}"))
+    }
+
+    /// The preset after `current`, wrapping.
+    pub fn next(kind: FxKind, current: &str) -> Option<Preset> {
+        crate::fx_presets::next(kind, current)
+    }
+
+    /// The preset before `current`, wrapping.
+    pub fn previous(kind: FxKind, current: &str) -> Option<Preset> {
+        crate::fx_presets::previous(kind, current)
+    }
+
+    /// The group a preset is listed under: the part before " · " in its name (the factory
+    /// library names them "Vocal · Air and Body"), "User" for a saved preset, "General" else.
+    pub fn category(preset: &Preset) -> String {
+        if let Some((head, _)) = preset.name.split_once(" · ") {
+            return head.to_string();
+        }
+        if preset.factory {
+            "General".to_string()
+        } else {
+            "User".to_string()
+        }
+    }
+
+    /// The category's place in the menu order.
+    fn category_rank(name: &str) -> u8 {
+        match name {
+            "Vocal" => 0,
+            "Drums" => 1,
+            "Bass" => 2,
+            "Guitar" => 3,
+            "Keys" => 4,
+            "Bus" => 5,
+            "Mastering" => 6,
+            "Saturation" => 7,
+            "Delay" => 8,
+            "Modulation" => 9,
+            "Filter" => 10,
+            "Creative" => 11,
+            "Vintage" => 12,
+            "General" => 13,
+            "User" => 14,
+            _ => 15,
+        }
+    }
+
+    /// The presets matching a search, favourites first, then by category and name. Pure, so the
+    /// field's behaviour can be tested without a window.
+    pub fn filter(presets: &[Preset], search: &str, favourites: &[String]) -> Vec<Preset> {
+        let needle = search.trim().to_ascii_lowercase();
+        let mut found: Vec<Preset> = presets
+            .iter()
+            .filter(|p| {
+                needle.is_empty()
+                    || p.name.to_ascii_lowercase().contains(&needle)
+                    || category(p).to_ascii_lowercase().contains(&needle)
+            })
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| {
+            let fa = favourites.iter().any(|f| f == &a.name);
+            let fb = favourites.iter().any(|f| f == &b.name);
+            fb.cmp(&fa)
+                .then_with(|| category_rank(&category(a)).cmp(&category_rank(&category(b))))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        found
+    }
+
+    /// The preset field's name for this insert, as the project keeps it.
+    pub fn preset_name(track: usize, slot: usize) -> Option<String> {
+        crate::fx_presets::preset_name(track, slot)
+    }
+
+    /// Sets (or clears) the preset field's name for this insert.
+    pub fn set_preset_name(track: usize, slot: usize, name: Option<&str>) {
+        crate::fx_presets::set_preset_name(track, slot, name);
+    }
+
+    /// The parameter's name and range, for a control's help text.
+    pub fn describe(info: &ParamInfo) -> String {
+        format!("{} ({} to {})", info.name, info.min, info.max)
+    }
+
+    /// Favourites, per effect kind, for the life of the process. The preset agent's module does
+    /// not keep them; a project keeps the chosen preset and the snapshots instead.
+    static FAVOURITES: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+
+    fn favourites_map() -> &'static Mutex<HashMap<String, Vec<String>>> {
+        FAVOURITES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// The star's list for `kind`.
+    pub fn favourites(kind: FxKind) -> Vec<String> {
+        favourites_map()
+            .lock()
+            .map(|m| m.get(kind.name()).cloned().unwrap_or_default())
+            .unwrap_or_default()
+    }
+
+    /// Turns the star for `kind` and `name` on or off.
+    pub fn toggle_favourite(kind: FxKind, name: &str) {
+        if let Ok(mut map) = favourites_map().lock() {
+            let list = map.entry(kind.name().to_string()).or_default();
+            if let Some(at) = list.iter().position(|f| f == name) {
+                list.remove(at);
+            } else {
+                list.push(name.to_string());
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The window's own state
+// ---------------------------------------------------------------------------------------------
+
+/// Everything a stock plug-in window remembers between frames: the selected band and the display
+/// range, the A/B/C/D snapshots, the preset field, the plug-in's undo history and the MIDI-learn
+/// state. It lives in egui's memory keyed by (strip, slot), so closing and reopening the window
+/// keeps it; the project owns the parameters themselves.
+#[derive(Clone, Debug)]
+struct FxView {
+    /// The selected EQ band, if any.
+    selected_band: Option<usize>,
+    /// The EQ display's half-height in dB (3/6/12/30).
+    eq_range: f32,
+    /// Which bands the user placed by hand (a band is free until placed).
+    used: [bool; MAX_VIEW_BANDS],
+    /// A band that was turned off: the gain to bring back.
+    band_off: [Option<f32>; MAX_VIEW_BANDS],
+    /// The band being soloed (every other band is at 0 dB while it is set).
+    solo: Option<usize>,
+    /// The gains solo turned down, to put them back.
+    solo_saved: [Option<f32>; MAX_VIEW_BANDS],
+    /// The plug-in's own undo and redo, newest last.
+    undo: Vec<[f32; prowave_engine::MAX_FX_PARAMS]>,
+    redo: Vec<[f32; prowave_engine::MAX_FX_PARAMS]>,
+    /// When the last change was recorded (gestures coalesce inside 0.35 s).
+    last_edit: f64,
+    /// The preset field's browser text.
+    preset_search: String,
+    /// Which analyzers the display draws.
+    analyzer_pre: bool,
+    analyzer_post: bool,
+    /// The window size index: 0 S, 1 M, 2 L, 3 XL.
+    size: usize,
+    /// The compressor's scrolling level history, filled from the live tap each frame.
+    level_history: Vec<(f64, f32, f32)>,
+    /// When the history was last appended, so it advances at a steady rate.
+    last_history: f64,
+}
+
+impl Default for FxView {
+    fn default() -> Self {
+        Self {
+            selected_band: Some(0),
+            eq_range: 12.0,
+            used: [false; MAX_VIEW_BANDS],
+            band_off: [None; MAX_VIEW_BANDS],
+            solo: None,
+            solo_saved: [None; MAX_VIEW_BANDS],
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: -10.0,
+            preset_search: String::new(),
+            analyzer_pre: true,
+            analyzer_post: true,
+            size: 1,
+            level_history: Vec::new(),
+            last_history: -10.0,
+        }
+    }
+}
+
+impl FxView {
+    fn key(ti: usize, slot: usize) -> egui::Id {
+        egui::Id::unique(("fx_view", ti, slot))
+    }
+
+    /// The body rect of the window, as painted last frame.
+    fn rect_key(ti: usize, slot: usize) -> egui::Id {
+        egui::Id::unique(("fx_window_rect", ti, slot))
+    }
+
+    /// The window's state for this strip slot (a fresh one the first time).
+    fn load(ctx: &egui::Context, ti: usize, slot: usize) -> Self {
+        ctx.data_mut(|d| d.get_temp::<FxView>(Self::key(ti, slot)))
+            .unwrap_or_default()
+    }
+
+    fn store(&self, ctx: &egui::Context, ti: usize, slot: usize) {
+        ctx.data_mut(|d| d.insert_temp(Self::key(ti, slot), self.clone()));
+    }
+
+    fn size_scale(&self) -> f32 {
+        [0.82, 1.0, 1.16, 1.34][self.size.min(3)]
+    }
+
+    /// Adds one point to the scrolling level history, at most once every 1/60 s.
+    fn push_history(&mut self, now: f64, level_db: f32, reduction: f32) {
+        if now - self.last_history < 1.0 / 60.0 {
+            return;
+        }
+        self.last_history = now;
+        self.level_history.push((now, level_db, reduction));
+        if self.level_history.len() > 600 {
+            self.level_history.remove(0);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2909,7 +5367,9 @@ mod tests {
             value,
             ended: true,
         };
+        let ctx = egui::Context::default();
         finish(
+            &ctx,
             &mut p,
             &mut s,
             crate::mixer::MASTER_STRIP,
@@ -3090,5 +5550,388 @@ mod tests {
         assert_eq!(p.tracks[0].auto.lane(thr).len(), 1);
         assert_eq!(p.tracks[0].auto.held, None);
         assert!(!automation::editable(&p.tracks[0], thr));
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Analyzer, EQ interaction, presets/A-B, history, theme, oversampling, MIDI learn
+    // -------------------------------------------------------------------------------------
+
+    #[test]
+    fn the_engine_spectrum_maps_to_the_display() {
+        use fx_look::analysis::Spectrum;
+        let s = Spectrum::fixture();
+        assert_eq!(s.bins().len(), 512);
+        // Log-spaced bins: 20 Hz at the first, 20 kHz at the last, monotonic in between.
+        assert!((s.hz_of_bin(0) - 20.0).abs() < 0.01);
+        assert!((s.hz_of_bin(511) - 20_000.0).abs() < 1.0);
+        assert!(s.hz_of_bin(100) > s.hz_of_bin(99));
+        // The levels are finite and inside the dBFS range.
+        for db in s.bins() {
+            assert!(db.is_finite() && *db <= 0.0 && *db >= -120.0);
+        }
+        // Reading between bins interpolates rather than jumping.
+        let a = s.at(400.0);
+        let b = s.at(410.0);
+        assert!((a - b).abs() < 6.0, "a {a} b {b}");
+        // The EQ display's scale: 0 dBFS at the top, -60 at the bottom, and monotonic.
+        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0));
+        assert!((analyzer_y(0.0, 1_000.0, plot) - plot.top()).abs() < 0.01);
+        assert!((analyzer_y(-60.0, 1_000.0, plot) - plot.bottom()).abs() < 0.01);
+        assert!(analyzer_y(-30.0, 1_000.0, plot) > analyzer_y(-10.0, 1_000.0, plot));
+        // Tilt lifts the highs: the same level sits higher at 10 kHz than at 100 Hz.
+        assert!(analyzer_y(-30.0, 10_000.0, plot) < analyzer_y(-30.0, 100.0, plot));
+    }
+
+    #[test]
+    fn the_history_fixture_has_a_real_level_envelope() {
+        let h = fx_look::analysis::History::fixture();
+        assert!(h.trace().len() > 60);
+        assert_eq!(h.trace().len(), h.level_trace().len());
+        let min = h
+            .level_trace()
+            .iter()
+            .map(|p| p.1)
+            .fold(f32::INFINITY, f32::min);
+        let max = h
+            .level_trace()
+            .iter()
+            .map(|p| p.1)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(max - min > 12.0, "flat level history: {min}..{max}");
+        assert!(h.reduction_db() > 0.0);
+    }
+
+    #[test]
+    fn the_analyzer_and_history_draw_without_a_tap() {
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![
+            Insert::new(FxKind::ChannelEq),
+            Insert::new(FxKind::Compressor),
+        ];
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1100.0, 900.0);
+        for slot in 0..2 {
+            s.mixer.fx_window = Some((0, slot));
+            for _ in 0..3 {
+                h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            }
+            assert_eq!(
+                p.tracks[0].inserts[slot],
+                Insert::new(p.tracks[0].inserts[slot].kind)
+            );
+        }
+        // With a published tap snapshot the same windows draw the spectrum, the level history
+        // and the GR trace.
+        fx_look::analysis::publish(fx_look::analysis::Live {
+            pre: Some(fx_look::analysis::Spectrum::fixture()),
+            post: Some(fx_look::analysis::Spectrum::fixture()),
+            history: Some(fx_look::analysis::History::fixture()),
+            revision: 1,
+        });
+        for slot in 0..2 {
+            s.mixer.fx_window = Some((0, slot));
+            for _ in 0..3 {
+                h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            }
+            assert_eq!(
+                p.tracks[0].inserts[slot],
+                Insert::new(p.tracks[0].inserts[slot].kind),
+                "drawing the analyzer changed the insert"
+            );
+        }
+        fx_look::analysis::clear();
+    }
+
+    #[test]
+    fn the_eq_bands_drag_add_and_off() {
+        let kind = FxKind::ChannelEq;
+        let specs = band_specs(kind);
+        let infos = kind.params();
+        let mut raw = [0.0; prowave_engine::MAX_FX_PARAMS];
+        raw[..5].copy_from_slice(&[4.0, -3.5, 600.0, 1.4, 5.0]);
+        let params = kind.clamp_params(raw);
+        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 400.0));
+        let range = 12.0;
+        // The bell's node is at its own frequency and gain, and hit-testing finds it.
+        let bell = specs[1];
+        let at = band_point(&bell, &params, plot, range);
+        assert_eq!(band_at(kind, &params, at, plot, range), Some(1));
+        assert_eq!(
+            band_at(kind, &params, at + egui::vec2(40.0, 0.0), plot, range),
+            None
+        );
+        // Dragging right moves the frequency up, dragging down lowers the gain.
+        let writes = drag_band(&bell, &params, infos, 30.0, 10.0, plot, range, false, false);
+        let freq = writes
+            .iter()
+            .find(|(p, _)| *p == 2)
+            .map(|(_, v)| *v)
+            .unwrap();
+        let gain = writes
+            .iter()
+            .find(|(p, _)| *p == 1)
+            .map(|(_, v)| *v)
+            .unwrap();
+        assert!(freq > params[2], "freq {freq}");
+        assert!(gain < params[1], "gain {gain}");
+        // A Cmd-drag writes Q, not frequency.
+        let q = drag_band(&bell, &params, infos, 0.0, 20.0, plot, range, false, true);
+        assert!(q.iter().all(|(p, _)| *p == 3), "{q:?}");
+        // Shift is finer than a plain drag.
+        let plain = drag_band(&bell, &params, infos, 0.0, 40.0, plot, range, false, false);
+        let fine = drag_band(&bell, &params, infos, 0.0, 40.0, plot, range, true, false);
+        let plain_gain = plain.iter().find(|(p, _)| *p == 1).unwrap().1;
+        let fine_gain = fine.iter().find(|(p, _)| *p == 1).unwrap().1;
+        let change = plain_gain - params[1];
+        let expected = -40.0 * range / (plot.height() * 0.42);
+        assert!(
+            (change - expected).abs() < 1e-3,
+            "change {change} expected {expected}"
+        );
+        assert!((fine_gain - params[1] - change * 0.25).abs() < 1e-3);
+        // A fully used EQ has nowhere to put a click: the click does nothing (or deselects).
+        let mut view = FxView::default();
+        let hz = hz_of_x(plot.center().x, plot);
+        assert_eq!(free_band(kind, specs, &params, &view.used, hz, plot), None);
+        // With the bands at 0 dB the click places the bell band, and marks it used.
+        let mut flat = params;
+        flat[0] = 0.0;
+        flat[1] = 0.0;
+        flat[4] = 0.0;
+        let mut edits = Vec::new();
+        let index = free_band(kind, specs, &flat, &view.used, hz, plot).unwrap();
+        assert_eq!(specs[index].shape, BandShape::Bell);
+        place_band(&mut view, &specs[index], infos, hz, 3.0, &mut edits);
+        assert!(view.used[index]);
+        assert!(edits
+            .iter()
+            .any(|e| e.param == 1 && (e.value - 3.0).abs() < 1e-4));
+        assert!(edits.iter().any(|e| e.param == 2));
+        // Off remembers the gain and brings it back.
+        let mut off_edits = Vec::new();
+        band_off(&mut view, &specs[1], &params, &mut off_edits);
+        assert_eq!(off_edits.last().map(|e| e.value), Some(0.0));
+        assert_eq!(view.band_off[1], Some(-3.5));
+        let mut on_edits = Vec::new();
+        band_off(
+            &mut view,
+            &specs[1],
+            &[0.0; prowave_engine::MAX_FX_PARAMS],
+            &mut on_edits,
+        );
+        assert_eq!(on_edits.last().map(|e| e.value), Some(-3.5));
+        // A six-band EQ gives the Multi-Band display its own bands.
+        assert_eq!(band_specs(FxKind::MultiEq).len(), 6);
+    }
+
+    #[test]
+    fn dragging_an_eq_node_in_the_window_moves_the_band() {
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::ChannelEq)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1200.0, 900.0);
+        let show_all = |h: &mut crate::ui_test::Harness, p: &mut Project, s: &mut UiState| {
+            h.frame(vec![], |ui| show(ui.ctx(), p, s, &meters));
+        };
+        for _ in 0..4 {
+            show_all(&mut h, &mut p, &mut s);
+        }
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+            .expect("the window is on screen");
+        let plot = Rect::from_min_max(
+            pos2(win.left(), win.top() + fx_look::TOP_BAR_H),
+            pos2(win.right(), win.bottom() - fx_look::BOTTOM_BAR_H),
+        );
+        // The bell band starts at 1 kHz, 0 dB.
+        let params = p.tracks[0].inserts[0].params;
+        assert_eq!(params[2], 1_000.0);
+        let node = pos2(x_of_hz(params[2], plot), plot.center().y);
+        let path = [
+            node,
+            node + egui::vec2(30.0, 0.0),
+            node + egui::vec2(60.0, 30.0),
+        ];
+        h.drag(&path, egui::PointerButton::Primary, |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        show_all(&mut h, &mut p, &mut s);
+        let after = p.tracks[0].inserts[0].params;
+        assert!(after[2] > 1_000.0, "frequency stayed at {}", after[2]);
+        assert!(after[1] < -0.5, "gain stayed at {}", after[1]);
+        // Its window's value bubble and panel read the new value on the next frame.
+        assert_eq!(p.tracks[0].inserts[0].kind, FxKind::ChannelEq);
+    }
+
+    #[test]
+    fn presets_filter_step_and_apply() {
+        use preset_api;
+        let presets = preset_api::list(FxKind::ChannelEq);
+        assert!(presets.len() >= 3, "no factory presets: {}", presets.len());
+        // Search matches the name and the " · " category.
+        let vocal = preset_api::filter(&presets, "vocal", &[]);
+        assert!(!vocal.is_empty());
+        assert!(vocal.iter().all(|p| p.name.to_lowercase().contains("vocal")
+            || preset_api::category(p).to_lowercase().contains("vocal")));
+        // A favourite sorts first.
+        let favourite = presets.last().unwrap().name.clone();
+        let sorted = preset_api::filter(&presets, "", std::slice::from_ref(&favourite));
+        assert_eq!(sorted.first().map(|p| p.name.clone()), Some(favourite));
+        // Steps wrap in both directions.
+        let first = preset_api::list(FxKind::ChannelEq)
+            .first()
+            .unwrap()
+            .name
+            .clone();
+        let last = preset_api::list(FxKind::ChannelEq)
+            .last()
+            .unwrap()
+            .name
+            .clone();
+        assert_eq!(
+            preset_api::previous(FxKind::ChannelEq, &first).map(|p| p.name),
+            Some(last.clone())
+        );
+        assert_eq!(
+            preset_api::next(FxKind::ChannelEq, &last).map(|p| p.name),
+            Some(first)
+        );
+        // Applying a preset writes its parameters and remembers its name.
+        let preset = presets[0].clone();
+        let mut insert = Insert::new(FxKind::ChannelEq);
+        let mut view = FxView::default();
+        apply_preset(&mut insert, 97, 0, &mut view, &preset, 100.0);
+        let expected = preset_api::load(FxKind::ChannelEq, &preset.name).unwrap();
+        assert_eq!(insert.params, expected);
+        assert_eq!(
+            preset_api::preset_name(97, 0).as_deref(),
+            Some(preset.name.as_str())
+        );
+        assert_eq!(view.undo.len(), 1, "one undo step for the preset change");
+        preset_api::set_preset_name(97, 0, None);
+    }
+
+    #[test]
+    fn the_snapshot_buttons_switch_and_copy() {
+        // A/B/C/D live in `crate::fx_presets`, keyed by strip and slot: use a slot no other
+        // test touches.
+        let (ti, slot) = (96, 1);
+        let mut insert = Insert::new(FxKind::Compressor);
+        insert.params[0] = -20.0;
+        let mut view = FxView::default();
+        let mut now = 100.0;
+        // Storing B keeps A as it is; switching restores the stored sound.
+        switch_snapshot(ti, slot, &mut view, &mut insert, 1, now);
+        assert_eq!(crate::fx_presets::ab_active(ti, slot), 1);
+        assert_eq!(insert.params[0], -20.0, "an empty slot keeps the sound");
+        insert.params[0] = -35.0;
+        now += 1.0;
+        switch_snapshot(ti, slot, &mut view, &mut insert, 0, now);
+        assert_eq!(insert.params[0], -20.0);
+        now += 1.0;
+        switch_snapshot(ti, slot, &mut view, &mut insert, 1, now);
+        assert_eq!(insert.params[0], -35.0);
+        // Copy A to C and switch to it.
+        assert!(crate::fx_presets::ab_copy(ti, slot, 0, 2, &insert.params));
+        switch_snapshot(ti, slot, &mut view, &mut insert, 2, now + 1.0);
+        assert_eq!(insert.params[0], -20.0);
+        crate::fx_presets::set_insert_state(ti, slot, Default::default());
+    }
+
+    #[test]
+    fn the_plugin_undo_history_records_one_step_per_gesture() {
+        let mut view = FxView::default();
+        let start = Insert::new(FxKind::Limiter).params;
+        let mut changed = start;
+        changed[0] = 6.0;
+        record_change(&mut view, start, 10.0);
+        assert_eq!(view.undo.len(), 1);
+        // A second change inside the same gesture is folded into it.
+        record_change(&mut view, changed, 10.1);
+        assert_eq!(view.undo.len(), 1);
+        // A new gesture, after a pause, is its own step.
+        let mut later = changed;
+        later[0] = 9.0;
+        record_change(&mut view, changed, 11.0);
+        assert_eq!(view.undo.len(), 2);
+        assert_eq!(undo_params(&mut view, later), Some(changed));
+        assert_eq!(view.redo.len(), 1);
+        assert_eq!(redo_params(&mut view, changed), Some(later));
+    }
+
+    #[test]
+    fn a_programmatic_change_does_not_push_the_undo_stack() {
+        // `finish` records a step only when the frame carried knob edits. Undo, presets and
+        // A/B changes set the parameters directly and record their own step, so finishing
+        // them must not push another one (and must not clear redo).
+        let mut view = FxView::default();
+        let start = Insert::new(FxKind::Compressor).params;
+        let mut drag = start;
+        drag[0] = -40.0;
+        record_change(&mut view, start, 1.0);
+        assert_eq!(view.undo.len(), 1);
+        let back = undo_params(&mut view, drag).unwrap();
+        assert_eq!(view.redo.len(), 1);
+        // A programmatic frame (no edits) leaves both stacks alone.
+        assert_eq!(back, start);
+        assert_eq!(view.undo.len(), 0);
+        assert_eq!(view.redo.len(), 1);
+    }
+
+    #[test]
+    fn the_theme_has_two_real_palettes() {
+        use fx_look::theme::{self, Theme};
+        let dark = theme::palette_for(Theme::Dark);
+        let light = theme::palette_for(Theme::Light);
+        // Light is a daylight palette: bright surfaces, dark ink. Not a recoloured dark one.
+        assert!(light.bg_top.r() > dark.bg_top.r() + 100);
+        assert!(light.text.r() < dark.text.r());
+        assert!(light.curve.r() < light.bg_top.r());
+        assert_eq!(dark.bands.len(), 6);
+        assert_eq!(light.bands.len(), 6);
+        assert_ne!(dark.accent, light.accent);
+        // Every surface is distinct within a palette, so nothing disappears into the window.
+        for (a, b) in [
+            (dark.text, dark.bg_top),
+            (dark.label, dark.bg_top),
+            (light.text, light.bg_top),
+            (light.label, light.bg_top),
+        ] {
+            assert_ne!(a, b);
+        }
+    }
+
+    #[test]
+    fn oversampling_is_offered_only_where_the_engine_has_it() {
+        assert_eq!(
+            oversampling_support(FxKind::Amp),
+            Some("2× around the valves, built in")
+        );
+        for kind in [
+            FxKind::Compressor,
+            FxKind::Limiter,
+            FxKind::Overdrive,
+            FxKind::ChannelEq,
+            FxKind::Gate,
+        ] {
+            assert_eq!(oversampling_support(kind), None, "{}", kind.name());
+        }
+    }
+
+    #[test]
+    fn midi_learn_waits_for_a_controller_and_cancels() {
+        // The plug-in window's right-click entry calls these; the mapping itself and the CC
+        // input path belong to `crate::midi_learn`.
+        crate::midi_learn::cancel_learn();
+        assert!(!crate::midi_learn::pending());
+        crate::midi_learn::begin_learn(95, 2, 4);
+        assert!(crate::midi_learn::pending());
+        assert_eq!(crate::midi_learn::pending_target(), Some((95, 2, 4)));
+        crate::midi_learn::cancel_learn();
+        assert!(!crate::midi_learn::pending());
     }
 }

@@ -24,73 +24,725 @@ use egui::{
     Sense, Shape, Stroke, StrokeKind, Ui,
 };
 
+// ---------------------------------------------------------------------------------------------
+// Theme: the dark palette is the mockups' numbers; light is our own equivalent
+// ---------------------------------------------------------------------------------------------
+
+/// The design system's two themes. The dark palette keeps the mockups' exact numbers; the
+/// light palette is a second, deliberately balanced palette for daylight work, not an
+/// inversion of one colour: surfaces stay cool and low-contrast, the curves go dark, and the
+/// blues keep their saturation so a selected band still reads as *the* brightest thing.
+pub mod theme {
+    use egui::Color32;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::Once;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Theme {
+        Dark,
+        Light,
+    }
+
+    impl Theme {
+        #[allow(dead_code)]
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Dark => "Dark",
+                Self::Light => "Light",
+            }
+        }
+
+        #[allow(dead_code)]
+        pub fn toggled(self) -> Self {
+            match self {
+                Self::Dark => Self::Light,
+                Self::Light => Self::Dark,
+            }
+        }
+    }
+
+    /// Every colour the plug-in family paints, in one record. The `tokens` functions read the
+    /// active one, so switching the theme changes every window at once.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Palette {
+        pub bg_top: Color32,
+        pub bg_bottom: Color32,
+        pub bar: Color32,
+        pub top_bar_top: Color32,
+        pub top_bar_bottom: Color32,
+        pub bottom_bar_top: Color32,
+        pub bottom_bar_bottom: Color32,
+        pub glass: Color32,
+        pub glass_edge: Color32,
+        pub hairline: Color32,
+        pub grid: Color32,
+        pub grid_strong: Color32,
+        pub track: Color32,
+        pub edge: Color32,
+        pub text: Color32,
+        pub label: Color32,
+        pub faint: Color32,
+        pub accent: Color32,
+        pub accent_deep: Color32,
+        pub accent_light: Color32,
+        pub curve: Color32,
+        pub level: Color32,
+        pub reduction: Color32,
+        pub warn: Color32,
+        /// The near-opaque fill of a value bubble or tooltip.
+        pub bubble: Color32,
+        pub clip: Color32,
+        pub ok: Color32,
+        pub bands: [Color32; 6],
+    }
+
+    /// The mockups' palette, colour for colour (dashboard sheet 2.1).
+    pub const DARK: Palette = Palette {
+        bg_top: Color32::from_rgb(0x14, 0x1a, 0x26),
+        bg_bottom: Color32::from_rgb(0x07, 0x09, 0x0d),
+        bar: Color32::from_rgb(0x0c, 0x0f, 0x16),
+        top_bar_top: Color32::from_rgba_unmultiplied_const(12, 15, 22, 235),
+        top_bar_bottom: Color32::from_rgba_unmultiplied_const(12, 15, 22, 179),
+        bottom_bar_top: Color32::from_rgba_unmultiplied_const(10, 13, 19, 240),
+        bottom_bar_bottom: Color32::from_rgba_unmultiplied_const(10, 13, 19, 184),
+        glass: Color32::from_rgba_unmultiplied_const(19, 25, 35, 168),
+        glass_edge: Color32::from_rgba_unmultiplied_const(255, 255, 255, 20),
+        hairline: Color32::from_rgba_unmultiplied_const(255, 255, 255, 13),
+        grid: Color32::from_rgba_unmultiplied_const(255, 255, 255, 11),
+        grid_strong: Color32::from_rgba_unmultiplied_const(255, 255, 255, 20),
+        track: Color32::from_rgba_unmultiplied_const(255, 255, 255, 20),
+        edge: Color32::from_rgba_unmultiplied_const(255, 255, 255, 20),
+        text: Color32::from_rgb(0xee, 0xf2, 0xf8),
+        label: Color32::from_rgb(0x97, 0xa3, 0xb8),
+        faint: Color32::from_rgb(0x7c, 0x88, 0x9c),
+        accent: Color32::from_rgb(0x5b, 0x9b, 0xff),
+        accent_deep: Color32::from_rgb(0x2f, 0x6f, 0xd8),
+        accent_light: Color32::from_rgb(0x7f, 0xb2, 0xff),
+        curve: Color32::from_rgb(0xf4, 0xf7, 0xff),
+        level: Color32::from_rgb(0x6f, 0x86, 0xad),
+        reduction: Color32::from_rgb(0xff, 0x54, 0x68),
+        warn: Color32::from_rgb(0xff, 0xb5, 0x47),
+        bubble: Color32::from_rgba_unmultiplied_const(9, 12, 18, 235),
+        clip: Color32::from_rgb(0xff, 0x3b, 0x3b),
+        ok: Color32::from_rgb(0x5e, 0xe3, 0x9a),
+        bands: [
+            Color32::from_rgb(0xff, 0x5f, 0x86),
+            Color32::from_rgb(0xff, 0xa1, 0x4a),
+            Color32::from_rgb(0xf5, 0xd9, 0x4a),
+            Color32::from_rgb(0x5f, 0xe3, 0x9a),
+            Color32::from_rgb(0x45, 0xc9, 0xff),
+            Color32::from_rgb(0xa8, 0x8b, 0xff),
+        ],
+    };
+
+    /// Light mode. A paper-cool surface (#eef2f8), white glass, ink-dark curves and the same
+    /// six band hues darkened just enough to hold 4.5:1 against the surface. Not an inversion:
+    /// the accent stays a saturated Pro Wave blue and the reduction red stays warm.
+    pub const LIGHT: Palette = Palette {
+        bg_top: Color32::from_rgb(0xf1, 0xf4, 0xf9),
+        bg_bottom: Color32::from_rgb(0xdc, 0xe3, 0xed),
+        bar: Color32::from_rgb(0xf7, 0xf9, 0xfc),
+        top_bar_top: Color32::from_rgba_unmultiplied_const(247, 249, 252, 240),
+        top_bar_bottom: Color32::from_rgba_unmultiplied_const(240, 244, 249, 200),
+        bottom_bar_top: Color32::from_rgba_unmultiplied_const(248, 250, 253, 242),
+        bottom_bar_bottom: Color32::from_rgba_unmultiplied_const(238, 242, 248, 200),
+        glass: Color32::from_rgba_unmultiplied_const(255, 255, 255, 190),
+        glass_edge: Color32::from_rgba_unmultiplied_const(25, 38, 58, 30),
+        hairline: Color32::from_rgba_unmultiplied_const(25, 38, 58, 24),
+        grid: Color32::from_rgba_unmultiplied_const(25, 38, 58, 22),
+        grid_strong: Color32::from_rgba_unmultiplied_const(25, 38, 58, 44),
+        track: Color32::from_rgba_unmultiplied_const(25, 38, 58, 34),
+        edge: Color32::from_rgba_unmultiplied_const(25, 38, 58, 34),
+        text: Color32::from_rgb(0x16, 0x20, 0x2f),
+        label: Color32::from_rgb(0x50, 0x5e, 0x74),
+        faint: Color32::from_rgb(0x82, 0x8e, 0xa1),
+        accent: Color32::from_rgb(0x2f, 0x6f, 0xe0),
+        accent_deep: Color32::from_rgb(0x1b, 0x52, 0xb6),
+        accent_light: Color32::from_rgb(0x63, 0x9a, 0xff),
+        curve: Color32::from_rgb(0x14, 0x1d, 0x2b),
+        level: Color32::from_rgb(0x7c, 0x91, 0xb2),
+        reduction: Color32::from_rgb(0xe0, 0x33, 0x45),
+        warn: Color32::from_rgb(0xb2, 0x74, 0x00),
+        bubble: Color32::from_rgba_unmultiplied_const(255, 255, 255, 246),
+        clip: Color32::from_rgb(0xd2, 0x1f, 0x1f),
+        ok: Color32::from_rgb(0x17, 0x8f, 0x4a),
+        bands: [
+            Color32::from_rgb(0xe4, 0x3d, 0x68),
+            Color32::from_rgb(0xd9, 0x78, 0x12),
+            Color32::from_rgb(0xb5, 0x96, 0x00),
+            Color32::from_rgb(0x17, 0x8f, 0x4a),
+            Color32::from_rgb(0x0f, 0x7f, 0xbb),
+            Color32::from_rgb(0x77, 0x57, 0xd4),
+        ],
+    };
+
+    static CURRENT: AtomicU8 = AtomicU8::new(0);
+    static INIT: Once = Once::new();
+
+    fn file() -> Option<std::path::PathBuf> {
+        Some(crate::recent_files::config_dir()?.join("fx-theme.txt"))
+    }
+
+    fn saved() -> Option<Theme> {
+        let text = std::fs::read_to_string(file()?).ok()?;
+        match text.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None,
+        }
+    }
+
+    /// The theme in use. Read once from `<config>/prowave/fx-theme.txt`; dark when there is no
+    /// choice saved, and always dark in tests so a developer's preference cannot change a run.
+    pub fn current() -> Theme {
+        INIT.call_once(|| {
+            let start = if cfg!(test) {
+                Theme::Dark
+            } else {
+                // `PROWAVE_FX_THEME=light` previews a palette without saving it (used by the
+                // layout pictures).
+                match std::env::var("PROWAVE_FX_THEME")
+                    .ok()
+                    .map(|t| t.trim().to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("light") => Theme::Light,
+                    Some("dark") => Theme::Dark,
+                    _ => saved().unwrap_or(Theme::Dark),
+                }
+            };
+            CURRENT.store(start as u8, Ordering::Relaxed);
+        });
+        if CURRENT.load(Ordering::Relaxed) == Theme::Light as u8 {
+            Theme::Light
+        } else {
+            Theme::Dark
+        }
+    }
+
+    /// Picks a theme and remembers it for the next launch (never under test).
+    pub fn set(theme: Theme) {
+        CURRENT.store(theme as u8, Ordering::Relaxed);
+        INIT.call_once(|| {});
+        if cfg!(test) {
+            return;
+        }
+        let Some(f) = file() else { return };
+        let written = f
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&f, format!("{}\n", theme.name().to_ascii_lowercase())));
+        if let Err(e) = written {
+            tracing::warn!("cannot save the plug-in theme to {}: {e}", f.display());
+        }
+    }
+
+    /// The colour set of `theme` (also the way tests reach a palette without touching the
+    /// global).
+    pub fn palette_for(theme: Theme) -> &'static Palette {
+        match theme {
+            Theme::Dark => &DARK,
+            Theme::Light => &LIGHT,
+        }
+    }
+
+    /// The palette in use.
+    pub fn palette() -> &'static Palette {
+        palette_for(current())
+    }
+
+    /// `true` when the light palette is in use.
+    #[allow(dead_code)]
+    pub fn light() -> bool {
+        current() == Theme::Light
+    }
+}
+
+/// The design system's colours, read from the active [`theme::Palette`]. These used to be
+/// constants; they are functions now so the light theme reaches every window without a second
+/// drawing pass. The dark values are the mockups' CSS values, unchanged.
 #[allow(dead_code)]
-/// The design system's colours, taken from the mockups' CSS (and the component sheet's swatch
-/// row). The written design doc lists slightly different approximations; the mockups win here.
 pub mod tokens {
+    use super::theme;
     use egui::Color32;
 
-    /// Window background gradient, top (`#141a26`).
-    pub const BG_TOP: Color32 = Color32::from_rgb(0x14, 0x1a, 0x26);
-    /// Window background gradient, bottom (`#07090d`).
-    pub const BG_BOTTOM: Color32 = Color32::from_rgb(0x07, 0x09, 0x0d);
+    /// Window background gradient, top (`#141a26` dark / `#f1f4f9` light).
+    pub fn bg_top() -> Color32 {
+        theme::palette().bg_top
+    }
+    /// Window background gradient, bottom.
+    pub fn bg_bottom() -> Color32 {
+        theme::palette().bg_bottom
+    }
     /// Opaque bar colour, for windows and the title bar.
-    pub const BAR: Color32 = Color32::from_rgb(0x0c, 0x0f, 0x16);
-    /// Top bar gradient top: `rgba(12,15,22,.92)`.
-    pub const TOP_BAR_TOP: Color32 = Color32::from_rgba_unmultiplied_const(12, 15, 22, 235);
-    /// Top bar gradient bottom: `rgba(12,15,22,.70)`.
-    pub const TOP_BAR_BOTTOM: Color32 = Color32::from_rgba_unmultiplied_const(12, 15, 22, 179);
-    /// Bottom bar gradient top: `rgba(10,13,19,.94)`.
-    pub const BOTTOM_BAR_TOP: Color32 = Color32::from_rgba_unmultiplied_const(10, 13, 19, 240);
-    /// Bottom bar gradient bottom: `rgba(10,13,19,.72)`.
-    pub const BOTTOM_BAR_BOTTOM: Color32 = Color32::from_rgba_unmultiplied_const(10, 13, 19, 184);
-    /// Glass panel fill: `rgba(19,25,35,.66)`.
-    pub const GLASS: Color32 = Color32::from_rgba_unmultiplied_const(19, 25, 35, 168);
-    /// Glass panel edge: `rgba(255,255,255,.08)`.
-    pub const GLASS_EDGE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 20);
-    /// A 1 px divider or bar highlight: `rgba(255,255,255,.05)`.
-    pub const HAIRLINE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 13);
-    /// The dim grid of the displays: `rgba(255,255,255,.045)`.
-    pub const GRID: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 11);
-    /// Zero/decade lines: `rgba(255,255,255,.08)`.
-    pub const GRID_STRONG: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 20);
-    /// The knob track: `rgba(255,255,255,.08)`.
-    pub const TRACK: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 20);
-    /// Panel and control outlines (`#2c3647` in the doc; the mockups use white at 8 %).
-    pub const EDGE: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 20);
-    /// Values (`#eef2f8`).
-    pub const TEXT: Color32 = Color32::from_rgb(0xee, 0xf2, 0xf8);
-    /// Names and labels (`#97a3b8`).
-    pub const LABEL: Color32 = Color32::from_rgb(0x97, 0xa3, 0xb8);
-    /// Scale numbers and disabled controls (`#7c889c`).
-    pub const FAINT: Color32 = Color32::from_rgb(0x7c, 0x88, 0x9c);
-    /// Pro Wave blue (`#5b9bff` in the mockups; the doc's `#4f8cff` is within a hair).
-    pub const ACCENT: Color32 = Color32::from_rgb(0x5b, 0x9b, 0xff);
-    /// The blue's deeper end, for gradients and glows (`#2f6fd8`).
-    pub const ACCENT_DEEP: Color32 = Color32::from_rgb(0x2f, 0x6f, 0xd8);
-    /// The blue's light end, for the logo gradient (`#7fb2ff`).
-    pub const ACCENT_LIGHT: Color32 = Color32::from_rgb(0x7f, 0xb2, 0xff);
-    /// The summed curve (`#f4f7ff`).
-    pub const CURVE: Color32 = Color32::from_rgb(0xf4, 0xf7, 0xff);
-    /// Input level history / pre spectrum fill (`#6f86ad`).
-    pub const LEVEL: Color32 = Color32::from_rgb(0x6f, 0x86, 0xad);
-    /// Gain reduction (`#ff5468`).
-    pub const REDUCTION: Color32 = Color32::from_rgb(0xff, 0x54, 0x68);
-    /// Near clip (`#ffb547`).
-    pub const WARN: Color32 = Color32::from_rgb(0xff, 0xb5, 0x47);
-    /// Clip.
-    pub const CLIP: Color32 = Color32::from_rgb(0xff, 0x3b, 0x3b);
-    /// True peak OK / loudness on target (`#5ee39a`).
-    pub const OK: Color32 = Color32::from_rgb(0x5e, 0xe3, 0x9a);
-    /// The six band colours, as the mockups' swatch row.
-    pub const BANDS: [Color32; 6] = [
-        Color32::from_rgb(0xff, 0x5f, 0x86),
-        Color32::from_rgb(0xff, 0xa1, 0x4a),
-        Color32::from_rgb(0xf5, 0xd9, 0x4a),
-        Color32::from_rgb(0x5f, 0xe3, 0x9a),
-        Color32::from_rgb(0x45, 0xc9, 0xff),
-        Color32::from_rgb(0xa8, 0x8b, 0xff),
-    ];
+    pub fn bar() -> Color32 {
+        theme::palette().bar
+    }
+    pub fn top_bar_top() -> Color32 {
+        theme::palette().top_bar_top
+    }
+    pub fn top_bar_bottom() -> Color32 {
+        theme::palette().top_bar_bottom
+    }
+    pub fn bottom_bar_top() -> Color32 {
+        theme::palette().bottom_bar_top
+    }
+    pub fn bottom_bar_bottom() -> Color32 {
+        theme::palette().bottom_bar_bottom
+    }
+    pub fn glass() -> Color32 {
+        theme::palette().glass
+    }
+    pub fn glass_edge() -> Color32 {
+        theme::palette().glass_edge
+    }
+    pub fn hairline() -> Color32 {
+        theme::palette().hairline
+    }
+    pub fn grid() -> Color32 {
+        theme::palette().grid
+    }
+    pub fn grid_strong() -> Color32 {
+        theme::palette().grid_strong
+    }
+    pub fn track() -> Color32 {
+        theme::palette().track
+    }
+    pub fn edge() -> Color32 {
+        theme::palette().edge
+    }
+    pub fn text() -> Color32 {
+        theme::palette().text
+    }
+    pub fn label() -> Color32 {
+        theme::palette().label
+    }
+    pub fn faint() -> Color32 {
+        theme::palette().faint
+    }
+    pub fn accent() -> Color32 {
+        theme::palette().accent
+    }
+    pub fn accent_deep() -> Color32 {
+        theme::palette().accent_deep
+    }
+    pub fn accent_light() -> Color32 {
+        theme::palette().accent_light
+    }
+    pub fn curve() -> Color32 {
+        theme::palette().curve
+    }
+    pub fn level() -> Color32 {
+        theme::palette().level
+    }
+    pub fn reduction() -> Color32 {
+        theme::palette().reduction
+    }
+    pub fn warn() -> Color32 {
+        theme::palette().warn
+    }
+    /// The near-opaque value-bubble fill.
+    pub fn bubble() -> Color32 {
+        theme::palette().bubble
+    }
+    pub fn clip() -> Color32 {
+        theme::palette().clip
+    }
+    pub fn ok() -> Color32 {
+        theme::palette().ok
+    }
+    /// The six band colours, as the mockups' swatch row (light: darkened for contrast).
+    pub fn bands(index: usize) -> Color32 {
+        theme::palette().bands[index.min(5)]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Analyzer data: the audio→GUI tap's public face
+// ---------------------------------------------------------------------------------------------
+
+/// The analyzer's data, exactly as the engine's lock-free tap publishes it.
+///
+/// The engine module (`prowave_engine::analyzer`) is owned by the engine agent and lands
+/// separately. This module mirrors its interface — `Spectrum::bins() -> &[f32]` (dBFS, low bin
+/// first), `Spectrum::sample_rate() -> f32`, `History::peak/rms/reduction_db/trace` — so the
+/// drawing code here is written against the interface, not against a private copy. When the
+/// engine module is in the tree, the window installs the engine's snapshot through
+/// [`analysis::publish`] (one line in the sync path); nothing else in the drawing changes.
+pub mod analysis {
+    use std::sync::Mutex;
+
+    /// The number of bins the design's analyzer uses ("e.g. 512-point").
+    pub const BINS: usize = 512;
+
+    /// How the bins are spaced across the audible range.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum Spacing {
+        /// Even Hz per bin, from 0 Hz to Nyquist (a plain FFT).
+        #[default]
+        Linear,
+        /// Even in octaves, from [`MIN_HZ`](super::analysis::MIN_HZ) to
+        /// [`MAX_HZ`](super::analysis::MAX_HZ): the engine tap's display bins.
+        Log,
+    }
+
+    /// Lowest frequency a log-spaced spectrum covers (the engine's display range).
+    pub const MIN_HZ: f32 = 20.0;
+    /// Highest frequency a log-spaced spectrum covers.
+    pub const MAX_HZ: f32 = 20_000.0;
+
+    /// One short-window FFT spectrum: `bins.len()` levels in dBFS, low frequency first.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Spectrum {
+        bins: Vec<f32>,
+        sample_rate: f32,
+        spacing: Spacing,
+    }
+
+    impl Spectrum {
+        /// A linearly spaced spectrum of `bins` dBFS values for a device at `sample_rate`
+        /// (even Hz per bin, 0 Hz to Nyquist).
+        pub fn new(bins: Vec<f32>, sample_rate: f32) -> Self {
+            Self {
+                bins,
+                sample_rate: if sample_rate.is_finite() && sample_rate > 0.0 {
+                    sample_rate
+                } else {
+                    48_000.0
+                },
+                spacing: Spacing::Linear,
+            }
+        }
+
+        /// A logarithmically spaced spectrum, as the engine's tap publishes it: 20 Hz to
+        /// 20 kHz (or Nyquist, if lower) in equal octave steps.
+        pub fn log_spaced(bins: Vec<f32>, sample_rate: f32) -> Self {
+            Self {
+                spacing: Spacing::Log,
+                ..Self::new(bins, sample_rate)
+            }
+        }
+
+        /// The bin levels, dBFS, lowest frequency first.
+        pub fn bins(&self) -> &[f32] {
+            &self.bins
+        }
+
+        /// The sample rate the spectrum was measured at.
+        pub fn sample_rate(&self) -> f32 {
+            self.sample_rate
+        }
+
+        /// How the bins are spaced.
+        #[allow(dead_code)]
+        pub fn spacing(&self) -> Spacing {
+            self.spacing
+        }
+
+        /// Nothing measured yet.
+        pub fn is_empty(&self) -> bool {
+            self.bins.is_empty()
+        }
+
+        /// The highest frequency the spectrum covers.
+        pub fn top_hz(&self) -> f32 {
+            match self.spacing {
+                Spacing::Linear => self.sample_rate * 0.5,
+                Spacing::Log => MAX_HZ.min(self.sample_rate * 0.5).max(MIN_HZ),
+            }
+        }
+
+        /// The centre frequency of bin `i`.
+        pub fn hz_of_bin(&self, i: usize) -> f32 {
+            if self.bins.is_empty() {
+                return 0.0;
+            }
+            let t = i.min(self.bins.len() - 1) as f32 / (self.bins.len().max(2) - 1) as f32;
+            match self.spacing {
+                Spacing::Linear => t * self.sample_rate * 0.5,
+                Spacing::Log => MIN_HZ * (self.top_hz() / MIN_HZ).powf(t),
+            }
+        }
+
+        /// The level at `hz`, interpolated between bins; -120 dB outside the measured range.
+        pub fn at(&self, hz: f32) -> f32 {
+            if self.bins.len() < 2 || !hz.is_finite() || hz <= 0.0 {
+                return -120.0;
+            }
+            let pos = match self.spacing {
+                Spacing::Linear => hz / ((self.sample_rate * 0.5) / self.bins.len() as f32),
+                Spacing::Log => {
+                    let top = self.top_hz();
+                    if hz > top {
+                        return self.bins.last().copied().unwrap_or(-120.0);
+                    }
+                    (hz.max(MIN_HZ) / MIN_HZ).ln() / (top / MIN_HZ).ln()
+                        * (self.bins.len() - 1) as f32
+                }
+            };
+            if pos >= self.bins.len() as f32 - 1.0 {
+                return self.bins.last().copied().unwrap_or(-120.0);
+            }
+            let i = pos.floor().max(0.0) as usize;
+            let t = (pos - i as f32).clamp(0.0, 1.0);
+            let a = self.bins[i];
+            let b = self.bins[i + 1];
+            a + (b - a) * t
+        }
+
+        /// A deterministic spectrum for the layout pictures only
+        /// (`PROWAVE_FX_SHOT_ANALYZER=1`), so the analyzer's drawing can be inspected before
+        /// the engine tap is plumbed in. Never used when real data has been published.
+        pub fn fixture() -> Self {
+            let mut bins = Vec::with_capacity(BINS);
+            for i in 0..BINS {
+                let t = i as f32 / (BINS - 1) as f32;
+                let hz = MIN_HZ * (MAX_HZ / MIN_HZ).powf(t);
+                let f = hz.max(20.0);
+                // A music-like slope: pink fall-off, a broad low hump and a 2.5 kHz presence
+                // rise, with a gentle ripple so the shape reads as measured.
+                let pink = -34.0 - 9.0 * (f / 1_000.0).log10();
+                let bass = 7.0 * (-((f / 110.0).ln().powi(2)) / 1.1).exp();
+                let presence = 4.0 * (-((f / 2_600.0).ln().powi(2)) / 0.8).exp();
+                let ripple = 0.8 * (i as f32 * 0.31).sin() + 0.5 * (i as f32 * 0.11).cos();
+                bins.push((pink + bass + presence + ripple).clamp(-96.0, -6.0));
+            }
+            Self::log_spaced(bins, 48_000.0)
+        }
+    }
+
+    /// Peak, RMS and gain-reduction history for the dynamics displays, as the tap publishes it.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct History {
+        peak: f32,
+        rms: f32,
+        reduction_db: f32,
+        /// (time in seconds, gain reduction in dB), oldest first. The newest point is at 0.0 and
+        /// older ones are negative, so a display can draw age as `-time`.
+        trace: Vec<(f32, f32)>,
+        /// (time in seconds, input peak in dB), oldest first, same convention.
+        levels: Vec<(f32, f32)>,
+    }
+
+    impl History {
+        pub fn new(peak: f32, rms: f32, reduction_db: f32, trace: Vec<(f32, f32)>) -> Self {
+            Self {
+                peak,
+                rms,
+                reduction_db,
+                trace,
+                levels: Vec::new(),
+            }
+        }
+
+        /// The level history: (time in seconds, input peak in dB), oldest first.
+        pub fn level_trace(&self) -> &[(f32, f32)] {
+            &self.levels
+        }
+
+        /// Builds the whole history from the engine's tap.
+        fn from_engine(history: &prowave_engine::History) -> Self {
+            let trace = history
+                .trace()
+                .iter()
+                .map(|(age, gr)| (-*age, *gr))
+                .collect::<Vec<_>>();
+            let levels = history
+                .level_trace()
+                .iter()
+                .map(|(age, peak)| {
+                    let db = if *peak > 1e-6 {
+                        20.0 * peak.log10()
+                    } else {
+                        -120.0
+                    };
+                    (-*age, db)
+                })
+                .collect();
+            Self {
+                peak: history.peak(),
+                rms: history.rms(),
+                reduction_db: history.reduction_db(),
+                trace,
+                levels,
+            }
+        }
+
+        /// The newest peak (linear).
+        pub fn peak(&self) -> f32 {
+            self.peak
+        }
+
+        /// The newest RMS level (linear).
+        #[allow(dead_code)]
+        pub fn rms(&self) -> f32 {
+            self.rms
+        }
+
+        /// The newest gain reduction (dB, 0 or more).
+        pub fn reduction_db(&self) -> f32 {
+            self.reduction_db
+        }
+
+        /// The gain-reduction trace, (time, dB), oldest first.
+        pub fn trace(&self) -> &[(f32, f32)] {
+            &self.trace
+        }
+
+        /// A deterministic history for the layout pictures (see [`Spectrum::fixture`]): a
+        /// two-second level envelope with a slow swell and a few peaks, and the gain reduction
+        /// that goes with them.
+        pub fn fixture() -> Self {
+            let len = 120usize;
+            let mut trace = Vec::with_capacity(len);
+            let mut levels = Vec::with_capacity(len);
+            let mut last_db = -20.0;
+            let mut last_gr = 3.0;
+            for i in 0..len {
+                let age = (len - 1 - i) as f32 / 60.0;
+                let t = i as f32 / 60.0;
+                let env = (t * 2.1).sin().abs();
+                let hit = ((t * 3.7).sin().max(0.0)).powi(8);
+                let db = -22.0 + 10.0 * env + 9.0 * hit;
+                let gr = (db + 34.0).max(0.0) * 0.45 + 1.5;
+                last_db = db;
+                last_gr = gr;
+                levels.push((-age, db));
+                trace.push((-age, gr));
+            }
+            let peak = 10f32.powf(last_db / 20.0);
+            let mut history = Self::new(peak, peak * 0.45, last_gr, trace);
+            history.levels = levels;
+            history
+        }
+    }
+
+    /// One snapshot of everything the analyzer tap gives the GUI.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Live {
+        pub pre: Option<Spectrum>,
+        pub post: Option<Spectrum>,
+        pub history: Option<History>,
+        /// Bumped by the publisher; the drawing code uses it to skip re-copying unchanged data.
+        pub revision: u64,
+    }
+
+    static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+
+    /// Installs the newest snapshot (the tap's consumer calls this once per GUI frame). Cheap:
+    /// it is a move, no lock is held while painting.
+    #[allow(dead_code)]
+    pub fn publish(live: Live) {
+        if let Ok(mut slot) = LIVE.lock() {
+            *slot = Some(live);
+        }
+    }
+
+    impl Live {
+        /// The snapshot of the engine's per-strip tap. Pre and post are the same spectrum: the
+        /// engine publishes one per insert (the signal after it), and the display draws that as
+        /// the soft fill plus the crisp line, exactly as the design's pre/post pair reads.
+        #[allow(dead_code)]
+        pub fn from_engine(
+            spectrum: &prowave_engine::Spectrum,
+            history: &prowave_engine::History,
+        ) -> Self {
+            let bins = spectrum.bins().to_vec();
+            let one = Spectrum::log_spaced(bins, spectrum.sample_rate());
+            Self {
+                pre: Some(one.clone()),
+                post: Some(one),
+                history: Some(History::from_engine(history)),
+                revision: 1,
+            }
+        }
+    }
+
+    /// Forgets the published snapshot (the window closed, or a test wants a clean tap).
+    #[allow(dead_code)]
+    pub fn clear() {
+        if let Ok(mut slot) = LIVE.lock() {
+            *slot = None;
+        }
+    }
+
+    /// The newest snapshot. Empty when nothing has been published; in the layout-picture mode
+    /// (`PROWAVE_FX_SHOT_ANALYZER=1`) a deterministic fixture instead, so the rendering can be
+    /// photographed before the engine tap is wired.
+    pub fn snapshot() -> Live {
+        if let Ok(slot) = LIVE.lock() {
+            if let Some(live) = slot.as_ref() {
+                return live.clone();
+            }
+        }
+        if cfg!(test) {
+            return Live::default();
+        }
+        match std::env::var("PROWAVE_FX_SHOT_ANALYZER").ok().as_deref() {
+            Some("1") | Some("pre") => Live {
+                pre: Some(Spectrum::fixture()),
+                post: None,
+                history: Some(History::fixture()),
+                revision: 0,
+            },
+            Some("post") => Live {
+                pre: Some(Spectrum::fixture()),
+                post: Some(post_of(&Spectrum::fixture())),
+                history: Some(History::fixture()),
+                revision: 0,
+            },
+            _ => Live::default(),
+        }
+    }
+
+    /// [`Spectrum::fixture`] with a plausible EQ curve applied, for the shot mode's Post trace.
+    fn post_of(pre: &Spectrum) -> Spectrum {
+        let bins = pre
+            .bins()
+            .iter()
+            .enumerate()
+            .map(|(i, db)| {
+                let f = pre.hz_of_bin(i).max(20.0);
+                let shelf = 6.0 / (1.0 + (f / 120.0).powi(2));
+                let dip = -5.0 * (-((f / 900.0).ln().powi(2)) / 0.25).exp();
+                let air = 3.0 * (f / 20_000.0).clamp(0.0, 1.0);
+                (db + shelf + dip + air).clamp(-96.0, 3.0)
+            })
+            .collect();
+        Spectrum::log_spaced(bins, pre.sample_rate())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Help mode
+// ---------------------------------------------------------------------------------------------
+
+/// The key under which the family's help mode is kept in egui's memory.
+#[allow(deprecated)]
+fn help_key() -> egui::Id {
+    egui::Id::new("fx_look_help_mode")
+}
+
+/// Whether Help mode is on: hovering a control then explains it instead of showing its value.
+pub fn help_mode(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.get_temp::<bool>(help_key()).unwrap_or(false))
+}
+
+/// Turns Help mode on or off, and asks for the repaint that shows the change.
+pub fn set_help_mode(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(help_key(), on));
+    ctx.request_repaint();
+}
+
+/// Adds a control's explanation when Help mode is on (and nothing when it is off, so the
+/// existing `on_hover_text` of each control still wins).
+#[allow(dead_code)]
+pub fn help_hover(response: Response, ctx: &egui::Context, description: &str) -> Response {
+    if help_mode(ctx) {
+        response.on_hover_text(description)
+    } else {
+        response
+    }
 }
 
 /// The window corner radius (mockup: 12 px).
@@ -200,8 +852,8 @@ pub fn gradient_shape(rect: Rect, top: Color32, bottom: Color32, radius: CornerR
 pub fn window_background(rect: Rect) -> Shape {
     let mut shapes = vec![gradient_shape(
         rect,
-        tokens::BG_TOP,
-        tokens::BG_BOTTOM,
+        tokens::bg_top(),
+        tokens::bg_bottom(),
         CornerRadius::same(RADIUS_WINDOW),
     )];
     // radial-gradient(120% 70% at 50% 0%, rgba(91,155,255,.10), transparent 60%)
@@ -262,9 +914,9 @@ fn ellipse_glow(center: Pos2, rx: f32, ry: f32, inner: Color32, outer: Color32) 
 /// Paints the window's top or bottom bar: a translucent vertical gradient with a hairline.
 pub fn paint_bar(painter: &Painter, rect: Rect, top: bool) {
     let (a, b) = if top {
-        (tokens::TOP_BAR_TOP, tokens::TOP_BAR_BOTTOM)
+        (tokens::top_bar_top(), tokens::top_bar_bottom())
     } else {
-        (tokens::BOTTOM_BAR_BOTTOM, tokens::BOTTOM_BAR_TOP)
+        (tokens::bottom_bar_bottom(), tokens::bottom_bar_top())
     };
     let radius = if top {
         CornerRadius {
@@ -290,7 +942,7 @@ pub fn paint_bar(painter: &Painter, rect: Rect, top: bool) {
     };
     painter.line_segment(
         [hairline, hairline + vec2(rect.width(), 0.0)],
-        Stroke::new(1.0, tokens::HAIRLINE),
+        Stroke::new(1.0, tokens::hairline()),
     );
 }
 
@@ -306,11 +958,11 @@ pub fn glass(painter: &Painter, rect: Rect, radius: u8) {
             Color32::from_black_alpha(alpha),
         );
     }
-    painter.rect_filled(rect, rounded, tokens::GLASS);
+    painter.rect_filled(rect, rounded, tokens::glass());
     painter.rect_stroke(
         rect,
         rounded,
-        Stroke::new(1.0, tokens::GLASS_EDGE),
+        Stroke::new(1.0, tokens::glass_edge()),
         StrokeKind::Inside,
     );
     painter.line_segment(
@@ -336,7 +988,7 @@ pub fn panel(ui: &Ui, rect: Rect, title: &str) -> Rect {
             pos2(title_pos.x, title_pos.y + 5.0),
             &title.to_uppercase(),
             FontId::proportional(9.0),
-            tokens::LABEL,
+            tokens::label(),
             SECTION_TRACKING,
             TrackAlign::Left,
         );
@@ -362,7 +1014,7 @@ pub fn tracked_width(painter: &Painter, text: &str, font: &FontId, tracking: f32
         .chars()
         .map(|c| {
             painter
-                .layout_no_wrap(c.to_string(), font.clone(), tokens::TEXT)
+                .layout_no_wrap(c.to_string(), font.clone(), tokens::text())
                 .size()
                 .x
         })
@@ -427,8 +1079,8 @@ pub fn logo(painter: &Painter, rect: Rect) {
     let radius = CornerRadius::same((rect.width() * 6.5 / 22.0).round() as u8);
     painter.add(gradient_shape(
         rect,
-        tokens::ACCENT_LIGHT,
-        tokens::ACCENT_DEEP,
+        tokens::accent_light(),
+        tokens::accent_deep(),
         radius,
     ));
     let w = rect.width();
@@ -479,7 +1131,7 @@ pub fn button_sized(ui: &mut Ui, text: &str, size: f32, height: f32) -> Response
     let font = FontId::proportional(size);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_string(), font, tokens::TEXT);
+        .layout_no_wrap(text.to_string(), font, tokens::text());
     let width = galley.size().x + 20.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let hover =
@@ -492,7 +1144,7 @@ pub fn button_sized(ui: &mut Ui, text: &str, size: f32, height: f32) -> Response
         hover,
     );
     painter.rect_filled(rect, CornerRadius::same(RADIUS_BUTTON), fill);
-    let ink = mix(tokens::LABEL, tokens::TEXT, hover);
+    let ink = mix(tokens::label(), tokens::text(), hover);
     painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -524,7 +1176,7 @@ pub fn dropdown(ui: &mut Ui, text: &str, width: f32) -> Response {
         pos2(rect.left() + 11.0, rect.center().y),
         text,
         FontId::proportional(12.0),
-        tokens::TEXT,
+        tokens::text(),
         0.0,
         TrackAlign::Left,
     );
@@ -535,12 +1187,59 @@ pub fn dropdown(ui: &mut Ui, text: &str, width: f32) -> Response {
             c + vec2(0.0, 1.5),
             c + vec2(3.5, -2.0),
         ],
-        Stroke::new(1.5, tokens::LABEL),
+        Stroke::new(1.5, tokens::label()),
     ));
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     response
+}
+
+/// A dropdown-shaped control drawn straight into a painter (`rgba(0,0,0,.28)`, 26 px tall,
+/// radius 8) with the label on the left and a chevron on the right. Used where the caller owns
+/// the layout (the floating band panel). `enabled` fades it to the disabled ink.
+pub fn dropdown_drawn(painter: &Painter, rect: Rect, text: &str, enabled: bool) {
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(8),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 71),
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0, tokens::glass_edge()),
+        StrokeKind::Inside,
+    );
+    let ink = if enabled {
+        tokens::text()
+    } else {
+        tokens::faint()
+    };
+    tracked_text(
+        painter,
+        pos2(rect.left() + 11.0, rect.center().y),
+        text,
+        FontId::proportional(12.0),
+        ink,
+        0.0,
+        TrackAlign::Left,
+    );
+    let c = pos2(rect.right() - 13.0, rect.center().y);
+    painter.add(Shape::line(
+        vec![
+            c + vec2(-3.5, -2.0),
+            c + vec2(0.0, 1.5),
+            c + vec2(3.5, -2.0),
+        ],
+        Stroke::new(
+            1.5,
+            if enabled {
+                tokens::label()
+            } else {
+                tokens::faint()
+            },
+        ),
+    ));
 }
 
 /// A low-contrast caps section heading: 9 px, `label`, `.16em` tracking (mockup).
@@ -552,7 +1251,7 @@ pub fn section_label(ui: &mut Ui, text: &str) {
         pos2(rect.left(), rect.center().y),
         &text.to_uppercase(),
         FontId::proportional(9.0),
-        tokens::LABEL,
+        tokens::label(),
         SECTION_TRACKING,
         TrackAlign::Left,
     );
@@ -700,6 +1399,10 @@ pub struct KnobSpec<'a> {
     pub width: f32,
     pub enabled: bool,
     pub automated: bool,
+    /// A longer explanation for Help mode; when absent the label and range are described.
+    pub help: Option<&'a str>,
+    /// The control is waiting for a MIDI CC (the MIDI-learn highlight).
+    pub learning: bool,
 }
 
 #[allow(dead_code)]
@@ -716,10 +1419,12 @@ impl<'a> KnobSpec<'a> {
             unit: "",
             text: None,
             size: KNOB_SIZE,
-            accent: tokens::ACCENT,
+            accent: tokens::accent(),
             width: 0.0,
             enabled: true,
             automated: false,
+            help: None,
+            learning: false,
         }
     }
 
@@ -767,6 +1472,16 @@ impl<'a> KnobSpec<'a> {
         self.automated = automated;
         self
     }
+
+    pub fn help(mut self, help: &'a str) -> Self {
+        self.help = Some(help);
+        self
+    }
+
+    pub fn learning(mut self, learning: bool) -> Self {
+        self.learning = learning;
+        self
+    }
 }
 
 /// The house knob, at the mockups' geometry: a lit cap inside a glowing 270° arc, a short line
@@ -788,6 +1503,8 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
         width,
         enabled,
         automated,
+        help,
+        learning,
     } = spec;
 
     let size = size.clamp(28.0, 96.0);
@@ -864,18 +1581,18 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
     } else {
         0.0
     };
-    let arc_color = if enabled { accent } else { tokens::FAINT };
+    let arc_color = if enabled { accent } else { tokens::faint() };
     let label_color = if !enabled {
-        tokens::FAINT
+        tokens::faint()
     } else {
-        tokens::LABEL
+        tokens::label()
     };
     let value_color = if !enabled {
-        tokens::FAINT
+        tokens::faint()
     } else if hot {
-        tokens::CURVE
+        tokens::curve()
     } else {
-        tokens::TEXT
+        tokens::text()
     };
 
     // Shadow under the whole knob (`circle r38 fill rgba(0,0,0,.30)`).
@@ -891,7 +1608,7 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
         radius,
         ARC_START_DEG,
         ARC_START_DEG + ARC_SWEEP_DEG,
-        Stroke::new(3.2, tokens::TRACK),
+        Stroke::new(3.2, tokens::track()),
     );
     // Value glow: 5 px, opacity .60 idle / .90 hot, then the 3.2 px arc.
     let (from, to) = (start.min(norm), start.max(norm));
@@ -921,6 +1638,17 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
             Stroke::new(2.0, arc_color.gamma_multiply(0.35 * hover)),
         );
     }
+    // MIDI learn: a pulsing accent ring while the control waits for a CC.
+    if learning {
+        let t = ui.input(|i| i.time) as f32;
+        let pulse = 0.55 + 0.45 * (t * 4.0).sin().abs();
+        painter.circle_stroke(
+            center,
+            cap + 4.0,
+            Stroke::new(2.0, tokens::accent().gamma_multiply(pulse)),
+        );
+        ui.ctx().request_repaint();
+    }
     // Cap: shadow (`cy + 2`), then the radial fill #4a5468 → #2a3140 → #151a23.
     painter.circle_filled(center + vec2(0.0, 2.0), cap, Color32::from_black_alpha(140));
     painter.circle_filled(center, cap, Color32::from_rgb(0x15, 0x1a, 0x23));
@@ -948,7 +1676,11 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
     let direction = vec2(angle.cos(), angle.sin());
     let line_from = center + direction * (cap * 0.667);
     let line_to = center + direction * (cap * 0.907);
-    let ink = if enabled { tokens::TEXT } else { tokens::LABEL };
+    let ink = if enabled {
+        tokens::text()
+    } else {
+        tokens::label()
+    };
     painter.line_segment([line_from, line_to], Stroke::new(2.4, ink));
     painter.circle_filled(line_from, 1.2, ink);
     painter.circle_filled(line_to, 1.2, ink);
@@ -958,7 +1690,7 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
         painter.circle_filled(
             pos2(rect.right() - 9.0, rect.top() + 9.0),
             3.0,
-            tokens::ACCENT,
+            tokens::accent(),
         );
     }
 
@@ -985,7 +1717,25 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
         TrackAlign::Center,
     );
 
-    if enabled {
+    if learning {
+        response = response.on_hover_text(format!("{label}: waiting for a MIDI CC"));
+    } else if help_mode(ui.ctx()) {
+        let explanation = help.map_or_else(
+            || {
+                format!(
+                    "{label}: {shown}. {}Drag up or down to change, Shift for fine, \
+                     double-click to reset.",
+                    if max > min {
+                        format!("Range {min} to {max} {unit}. ")
+                    } else {
+                        String::new()
+                    }
+                )
+            },
+            |h| format!("{label}: {shown}. {h}"),
+        );
+        response = response.on_hover_text(explanation);
+    } else if enabled {
         response = response.on_hover_text(format!("{label}: {shown}"));
     }
     response
@@ -1003,7 +1753,7 @@ pub fn toggle(ui: &mut Ui, on: bool, label: &str) -> Response {
     let galley = ui.painter().layout_no_wrap(
         label.to_string(),
         font,
-        if on { tokens::TEXT } else { tokens::LABEL },
+        if on { tokens::text() } else { tokens::label() },
     );
     let (rect, response) =
         ui.allocate_exact_size(vec2(28.0 + 8.0 + galley.size().x, 20.0), Sense::click());
@@ -1029,7 +1779,7 @@ pub fn toggle(ui: &mut Ui, on: bool, label: &str) -> Response {
         if t > 0.0 {
             mix(
                 Color32::from_rgba_unmultiplied_const(255, 255, 255, 26),
-                tokens::ACCENT_DEEP,
+                tokens::accent_deep(),
                 t,
             )
         } else {
@@ -1040,7 +1790,7 @@ pub fn toggle(ui: &mut Ui, on: bool, label: &str) -> Response {
         painter.rect_filled(
             switch,
             track,
-            mix(tokens::ACCENT, tokens::ACCENT_DEEP, 0.5).gamma_multiply(t),
+            mix(tokens::accent(), tokens::accent_deep(), 0.5).gamma_multiply(t),
         );
     }
     let knob_x = switch.left() + 8.0 + t * 12.0;
@@ -1051,7 +1801,7 @@ pub fn toggle(ui: &mut Ui, on: bool, label: &str) -> Response {
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        mix(tokens::LABEL, tokens::TEXT, t),
+        mix(tokens::label(), tokens::text(), t),
     );
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1067,7 +1817,7 @@ pub fn segmented(ui: &mut Ui, id: egui::Id, items: &[&str], lit: usize) -> Optio
         .iter()
         .map(|t| {
             ui.painter()
-                .layout_no_wrap(t.to_string(), font.clone(), tokens::TEXT)
+                .layout_no_wrap(t.to_string(), font.clone(), tokens::text())
                 .size()
                 .x
                 + 22.0
@@ -1125,9 +1875,9 @@ pub fn segmented(ui: &mut Ui, id: egui::Id, items: &[&str], lit: usize) -> Optio
             *item,
             font.clone(),
             if k == lit {
-                tokens::TEXT
+                tokens::text()
             } else {
-                tokens::LABEL
+                tokens::label()
             },
         );
         if response.clicked() {
@@ -1183,7 +1933,7 @@ pub fn finish_window(ui: &Ui, body: Rect) {
 /// background gradient and the ring are drawn by [`finish_window`].
 pub fn window_chrome() -> Frame {
     Frame::NONE
-        .fill(tokens::BG_BOTTOM)
+        .fill(tokens::bg_bottom())
         .corner_radius(CornerRadius::same(RADIUS_WINDOW))
         .inner_margin(egui::Margin::ZERO)
 }
