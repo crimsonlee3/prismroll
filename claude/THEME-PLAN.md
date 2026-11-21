@@ -45,12 +45,54 @@ are project data and stay as they are; only chrome, text, panels, meters and sta
 5. **Light is a real palette**, balanced independently (never an inversion): it must be legible at
    Retina scale with no hairlines vanishing and no pure-white glare.
 
+
+## Traven's direction (2026-11-21, second pass): black palette, coloured mixer
+
+"**I want like a black palette with a coloured mixer.**" That settles the look, and it is not what
+the current chrome does (blue-grey `#141a26 → #07090d`). Concretely:
+
+### The base palette is black, not grey
+- Window and panel backgrounds: near-black, `#000000` through `#0a0a0b`. Panels separate by a
+  hairline (`rgba(255,255,255,.06–.08)`) and a 1–2 step luminance shift, **not** by hue.
+- Text keeps the family's scale but is calibrated against pure black: primary `#f2f4f8`,
+  secondary `#9aa2ae`, faint `#5c6470` — and the contrast test runs against `#000000`, the worst
+  case, not against a grey.
+- Selection, focus and active states use the accent (`#5b9bff` family) because on black the accent
+  is the only thing that should glow.
+- Dark is the **default**; the light palette stays as specified (independently balanced, not an
+  inversion).
+
+### The mixer is coloured
+The mixer is where colour carries meaning, so it is the one place that is not black-on-black:
+
+| Element | Colour source |
+|---|---|
+| Strip body | the track's own colour at **10–16 %** over black — a tint you feel, not a colour block |
+| Strip header / track name row | the track colour at **22–28 %**, with the name at full-contrast text |
+| Fader cap, knob arcs, meter scale | the track colour at **full strength** |
+| Selection | the track colour at 100 % on the strip's outline plus the accent on focus |
+| Grouped / VCA members | a shared group colour band along the strip's edge, so a group reads at a glance |
+| Aux, Bus, Master | fixed, distinct colours — never the track colour — so the output path is unmistakable |
+| Muted / soloed / record-armed | the existing state colours stay dominant over the tint; a muted strip must never read as "coloured and fine" |
+
+Rules that keep it honest:
+- **Contrast survives the tint.** Every label on a tinted strip is measured against that strip's own
+  background, not against black — 4.5:1 body, 3:1 secondary.
+- **Colour is data.** It comes from the track's colour (which the user can change), never from a
+  hash of the track name, and it never affects the sound.
+- **The tracks area and mixer agree**: the same track is the same colour in both, and the tint
+  percentage is the only difference.
+- **No colour without meaning**: a strip that is not selected, not grouped and not special stays
+  black with a hairline. The mixer gets its colour from the material, not from decoration.
+
 ## Acceptance
 
 - A toggle exists in Preferences (and the plug-in settings menu keeps working), persisted across
   launches, and it changes **every** window without restart.
 - The literal-grep test is in place and green: one colour source for chrome.
 - Measured contrast table in the report for both themes.
+- The base chrome is black (`#000`–`#0a0a0b`) and the mixer is coloured by track colour at the
+  tint percentages above, with measured contrast on the tinted strips.
 - Screenshots, both themes, of: tracks area + inspector, mixer, piano roll, a plug-in window, the
   Project Settings dialog, and a modal. Inspected, not just rendered. Held in `docs/theme-shots/`.
 - No region or track colour changes; a project opened in either theme looks identical in its data.

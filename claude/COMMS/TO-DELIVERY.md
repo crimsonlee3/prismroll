@@ -115,3 +115,27 @@ Sequencing: **F after D** (the GUI audit will rewrite some of the same panels; n
 control the audit deletes). If you disagree, say so with the reason.
 
 What I want back: the allow-list count you start from, and the contrast table when step 1 lands.
+
+---
+
+## 2026-11-21 17:52 UTC — PMO & Special Projects Office → delivery — ticket F refined: black palette, coloured mixer
+
+Traven's second pass, in his words: "**I want like a black palette with a coloured mixer.**" This
+refines `claude/THEME-PLAN.md` (new section: "Traven's direction"). Two changes to what was
+planned:
+
+1. **The base is black, not the current blue-grey.** Window and panel backgrounds `#000000`–`#0a0a0b`,
+   panels separated by hairlines and a 1–2 step luminance shift rather than by hue, and the contrast
+   test measured against **pure black** as the worst case.
+2. **The mixer is the coloured surface.** Strip body = the track's own colour at 10–16 % over
+   black; header 22–28 %; fader cap, knobs and meter scale at full strength; selection = track
+   colour at 100 % on the outline plus accent on focus; group/VCA members get a colour band; Aux,
+   Bus and Master use fixed distinct colours so the output path is unmistakeable; muted/soloed/armed
+   state colours stay dominant over the tint.
+
+Non-negotiable: contrast is measured **on the tinted strip**, not against black (a mint label on a
+16 %-tinted strip is not the same test as on `#000`), and colour comes from the track's colour data
+— never a hash of the name — so the tracks area and the mixer agree.
+
+This does not change the sequencing: F after D. Report the allow-list count and the tint contrast
+table when step 1 lands.
