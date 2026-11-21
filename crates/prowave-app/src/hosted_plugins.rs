@@ -366,6 +366,11 @@ pub fn in_process(plugin: u32) -> bool {
 }
 
 pub fn set_in_process(plugin: u32, on: bool) {
+    // The window belongs to the instance that made it: close it before the instance goes, or
+    // the window outlives its plug-in and leaks (QC P1).
+    if let Some(instance) = instance(plugin) {
+        instance.close_editor();
+    }
     let mut rack = rack();
     if let Some(slot) = rack.slots.get_mut(plugin as usize) {
         if slot.in_process != on {

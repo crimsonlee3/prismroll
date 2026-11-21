@@ -13,7 +13,7 @@
 
 #![cfg(target_os = "macos")]
 
-use crate::{Backend, Instance, Kind};
+use crate::{Instance, Kind};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -108,9 +108,10 @@ pub fn open(instance: &Instance, title: &str) -> bool {
             return false;
         }
         msg!((), window, "setReleasedWhenClosed:", bool: false);
+        // `ns_string` returns an autoreleased string: the window keeps it, the pool owns it.
+        // Releasing it here would over-release and crash when the pool drains (QC P0).
         let name = crate::mac::ns_string(title);
         msg!((), window, "setTitle:", Id: name);
-        msg!((), name, "release");
         let content: Id = msg!(Id, window, "contentView");
         if content.is_null() {
             msg!((), window, "release");
