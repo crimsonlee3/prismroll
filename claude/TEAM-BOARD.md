@@ -1,5 +1,10 @@
 # TEAM BOARD — the single place to look
 
+**Governance (2026-11-21):** the other session is the **PMO** (upper management: priorities,
+portfolio, gate policy); **this session is the execution line** (teams, verification, merges,
+builds); `qc` is independent assurance reporting to both. This board is the interface upward —
+if the PMO wants status, the queue, risks or the decisions the sponsor owes, it is here.
+
 **Purpose:** this file exists so a new session, a new agent, or Traven can get oriented in one
 read instead of re-reading a day of chat. Update it whenever something lands. If this file and a
 chat message disagree, **this file wins** only after the change is committed; otherwise the chat is

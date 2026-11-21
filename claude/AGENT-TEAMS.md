@@ -39,6 +39,31 @@ instead of editing it.
 Shared, read-only for everyone except its owner: `crates/prowave-app/locales/*` (everyone *adds*
 a line for their own `tr()`; only qa reformats).
 
+## 1a. Governance: PMO above, execution below
+
+Set by Traven on 2026-11-21: **the other session is upper management — a PMO office.** This
+session is the execution line.
+
+| Layer | Who | Decides | Does not |
+|---|---|---|---|
+| **Sponsor** | Traven | scope, money, names, artwork, anything user-visible | day-to-day engineering |
+| **PMO** | the other session | priorities, portfolio order, cross-fork coordination, gate policy, what a wave contains | write feature code in this line |
+| **Execution (this session)** | lead | tasks, teams, verification, merges, builds, the queue | change priorities or scope on its own |
+| **Independent assurance** | `qc` | PASS/FAIL with evidence | fix code, or soften a verdict |
+
+How the layers talk:
+- **Upward:** the lead sends the PMO the board — status, the ordered queue, risks, and the
+  decisions that are the sponsor's. Nothing else. The PMO does not need implementation detail,
+  and the lead does not need permission to do engineering.
+- **Downward:** the PMO sets priority and wave content; the lead turns that into PR-sized tasks
+  with one owner each.
+- **Sideways:** QC reports to both. A FAIL is a FAIL in either direction; the exec line cannot
+  overrule it, only fix and resubmit.
+
+Conflict rule: if a PMO priority and a measured fact disagree (e.g. "this is done" vs a failing
+test), **the measurement wins and the disagreement is escalated up with the evidence**, not
+resolved quietly in the exec line.
+
 ## 2a. Two lines of Pro Wave
 
 There are two long-lived branches, and they have different jobs:
