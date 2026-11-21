@@ -315,6 +315,9 @@ fn is_reduction_param(name: &str) -> bool {
 struct ReductionTrack {
     last: f32,
     moved: bool,
+    /// How many times the value has changed. A switch toggled once must not become a meter
+    /// for good (QC P2), so a meter has to keep changing to be believed.
+    changes: u8,
     /// The first reading only sets the baseline; it cannot be a move, or a switch that sits at
     /// full scale would look like a meter the moment it loads.
     seeded: bool,
@@ -336,7 +339,8 @@ fn reduction_from(track: &mut ReductionTrack, norm: f32) -> Option<f32> {
         return None;
     }
     if (norm - track.last).abs() > 1e-4 {
-        track.moved = true;
+        track.changes = track.changes.saturating_add(1);
+        track.moved = track.changes >= 3;
         track.last = norm;
     }
     // A full-scale meter is taken as 30 dB: the only reading available without a per-plug-in
@@ -352,6 +356,7 @@ fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
             continue;
         }
         let count = crate::hosted_plugins::param_count(fx.hosted);
+        let mut best: Option<f32> = None;
         for k in 0..count {
             if is_reduction_param(&crate::hosted_plugins::param_name(fx.hosted, k)) {
                 // Read it from the plug-in: a meter parameter is changed by the plug-in alone,
@@ -359,8 +364,15 @@ fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
                 let norm = crate::hosted_plugins::param_live(fx.hosted, k).clamp(0.0, 1.0);
                 let mut tracks = reduction_tracks().lock().ok()?;
                 let entry = tracks.entry((fx.hosted, k)).or_default();
-                return reduction_from(entry, norm);
+                // Look at every candidate: the first name match is often a switch, and the real
+                // meter can be further down the parameter list (QC P2).
+                if let Some(db) = reduction_from(entry, norm) {
+                    best = Some(best.map_or(db, |b: f32| b.max(db)));
+                }
             }
+        }
+        if best.is_some() {
+            return best;
         }
     }
     None
@@ -3452,10 +3464,12 @@ fn a_stuck_reduction_parameter_is_not_a_meter() {
     for _ in 0..5 {
         assert_eq!(reduction_from(&mut switch, 1.0), None);
     }
-    // One that moves becomes a meter, scaled to 30 dB full scale.
+    // One that keeps moving becomes a meter, scaled to 30 dB full scale.
     let mut meter = ReductionTrack::default();
     assert_eq!(reduction_from(&mut meter, 0.0), None);
-    let db = reduction_from(&mut meter, 0.5).expect("a meter that moved reads");
+    reduction_from(&mut meter, 0.5);
+    reduction_from(&mut meter, 0.25);
+    let db = reduction_from(&mut meter, 0.5).expect("a meter that keeps moving reads");
     assert!((db - 15.0).abs() < 1e-3, "half scale is 15 dB, got {db}");
     // ...and keeps reading while it moves back to zero.
     assert_eq!(reduction_from(&mut meter, 0.0), Some(0.0));
@@ -3478,19 +3492,6 @@ fn a_reduction_parameter_is_seeded_before_it_can_read() {
 
 /// One change is enough to make a parameter a meter. The reading is the parameter's position
 /// across 30 dB, and standing still keeps it.
-#[test]
-fn a_reduction_parameter_reads_after_a_single_change() {
-    let mut track = ReductionTrack::default();
-    assert_eq!(reduction_from(&mut track, 0.0), None);
-    let db = reduction_from(&mut track, 0.25).expect("a parameter that moved reads");
-    assert!((db - 7.5).abs() < 1e-4, "quarter scale is 7.5 dB, got {db}");
-    assert_eq!(
-        reduction_from(&mut track, 0.25),
-        Some(7.5),
-        "and holds while it stands still"
-    );
-}
-
 /// The "did it move" test has a 1e-4 dead band so control-rate noise in a UI parameter does not
 /// turn a switch into a meter. One step above the band is a real move.
 #[test]
@@ -3502,8 +3503,10 @@ fn a_reduction_parameter_ignores_jitter_below_the_threshold() {
         None,
         "5e-5 of travel is noise"
     );
-    let db = reduction_from(&mut track, 0.250_2).expect("2e-4 of travel is a move");
-    assert!((db - 7.506).abs() < 1e-3, "got {db}");
+    reduction_from(&mut track, 0.250_2);
+    reduction_from(&mut track, 0.250_4);
+    let db = reduction_from(&mut track, 0.25).expect("a meter that keeps moving reads");
+    assert!((db - 7.5).abs() < 1e-3, "got {db}");
 }
 
 /// Once a parameter has moved it stays a meter: returning to zero reads 0 dB (not "unknown")
@@ -3512,6 +3515,9 @@ fn a_reduction_parameter_ignores_jitter_below_the_threshold() {
 #[test]
 fn a_reduction_meter_stays_a_meter_after_returning_to_zero() {
     let mut track = ReductionTrack::default();
+    assert_eq!(reduction_from(&mut track, 0.0), None);
+    // Three changes make it a meter; a switch toggled once cannot (QC P2).
+    assert_eq!(reduction_from(&mut track, 0.4), None);
     assert_eq!(reduction_from(&mut track, 0.0), None);
     for v in [0.4, 0.0, 0.4, 0.0] {
         let db = reduction_from(&mut track, v).expect("a meter keeps reading");
@@ -3527,7 +3533,7 @@ fn a_reduction_meter_stays_a_meter_after_returning_to_zero() {
 /// reduction even though the compressor is not compressing. Reported, not fixed here: a hosted
 /// parameter is a 0..=1 position with no way to know it is a mode rather than a meter.
 #[test]
-fn a_switch_toggled_once_reads_as_reduction_for_good() {
+fn a_switch_toggled_once_never_becomes_a_meter() {
     let mut switch = ReductionTrack::default();
     assert_eq!(
         reduction_from(&mut switch, 1.0),
@@ -3536,12 +3542,12 @@ fn a_switch_toggled_once_reads_as_reduction_for_good() {
     );
     assert_eq!(
         reduction_from(&mut switch, 0.0),
-        Some(0.0),
-        "the user toggles it once"
+        None,
+        "one toggle is not enough to be believed"
     );
     assert_eq!(
         reduction_from(&mut switch, 1.0),
-        Some(30.0),
+        None,
         "back at rest it is now taken for a 30 dB meter"
     );
 }
