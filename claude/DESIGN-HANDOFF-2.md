@@ -533,7 +533,9 @@ folder. Mapping:
 
 **Status: 🔴 not designed yet.** The v3 boards from round 1 stand until then.
 
-## 10. Analog set and Logic import mapping (queued, 🔴)
+## 10. Analog set and Logic import mapping (faceplates 🟡 designed; importer 🔴)
+
+Board: `Analog-Faceplates` (seven units, our drawings in the hardware's control layout; PRO WAVE wordmark, generic rack ears/VU/switches).
 
 Logic projects must load into Pro Wave with matching plug-ins:
 
@@ -548,8 +550,27 @@ Logic projects must load into Pro Wave with matching plug-ins:
 | Vintage Graphic EQ | Graphic 560 | API 560 |
 | Vintage Tube EQ | Tube EQP | Pultec EQP-1A |
 
-The importer maps each Logic parameter to ours one-to-one. The tables will be written with the
-faceplates.
+**Controls per unit** (all wired; ranges follow the hardware and Logic's matching circuit):
+
+| Unit | Controls |
+|---|---|
+| FET 76 | Input, Output (0–10 scale, gain in dB in the hover); Attack 1–7 (≈20 µs … 800 µs, 7 = fastest as on the hardware); Release 1–7 (≈50 ms … 1.1 s); Ratio 4/8/12/20 + all-buttons; Meter GR/+8/+4/Off; VU. |
+| Opto 2A | Gain 0–100, Peak Reduction 0–100, Compress/Limit, Meter Gain Red./+10/+4, R37 (HF emphasis of the side chain), VU. |
+| Bus VCA | Threshold −20…+20, Ratio 2/4/10, Attack .1/.3/1/3/10/30 ms, Release .1/.3/.6/1.2 s/Auto, Make-up 0…+15 dB, In, SC HPF, needle GR meter. |
+| Classic VCA | Threshold, Compression 1:1…∞:1, Output gain ±20 dB, below/above-threshold LED ladder, meter In/Out/GR, OverEasy (soft knee), Stereo link. |
+| Console 73 | Mic/Line gain (−80…+80 in 5 dB steps, red), Output trim, High 12 kHz shelf ±16 dB, Mid freq .36/.7/1.6/3.2/4.8/7.2 kHz with gain (inner), Low 35/60/110/220 Hz with gain (inner), High pass Off/50/80/160/300 Hz, EQ in, Phase, 48 V (inactive in software, hover says so). |
+| Graphic 560 | Ten sliders 31 Hz … 16 kHz, ±12 dB, proportional-Q, In. |
+| Tube EQP | Low freq 20/30/60/100 Hz with Boost and Atten 0–10 (both at once = the famous shelf trick), High boost freq 3/4/5/8/10/12/16 kHz, Boost 0–10, Bandwidth sharp…broad, High atten 0–10 at 5/10/20 kHz. |
+
+The importer (`prowave-logicx-import`) reads the Logic plug-in's model/circuit and its parameters
+and creates the matching unit above with converted values. A conversion table per unit (Logic
+parameter → our parameter, with value curves) is the first ticket for `dynamics` and `eq`; null
+tests against Logic bounces at −60 dB as AGENTS.md asks.
+
+Size and look: faceplate 1180 px wide (S/M/L/XL scale it), rack ears 46 px with two oval screws,
+brushed panel = base colour + 3 px hairline pattern + top-light/bottom-dark gradient, knobs with
+skirts (40 knurls) or pointer-shaped selector knobs, VU = cream face, red zone from +0, needle with
+glass highlight. All drawable in egui; cache the panel as a texture.
 
 Faceplates will be our own drawings in the hardware's layout. I'll photograph Traven's installed
 emulations (noshige, Kardeaa, Lindell, MORG, Knight, bx_console) only for layout reference.
