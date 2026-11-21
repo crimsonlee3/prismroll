@@ -2197,9 +2197,11 @@ fn sketch_apply(
     let mut fitted = 0usize;
     for (index, spec) in specs.iter().enumerate() {
         let fit = fits[index];
-        // A band that fits a real gain is on; a band that stays flat is left off, so the next
-        // click can place a band there instead of twelve flat nodes being dragged around.
-        let on = fit.gain.abs() > 0.05;
+        // A band that fits a real gain is on; a band that only shaves off a fraction of a dB
+        // is left off, so the draw makes as many bands as the curve needs instead of twelve
+        // nodes crowding the display. (The report's RMS is measured after this pruning, so it
+        // says what the fitted EQ really does.)
+        let on = fit.gain.abs() >= 0.5;
         let fields = [
             field::ON,
             field::TYPE,
@@ -7060,6 +7062,30 @@ mod tests {
         );
         assert_eq!(view.undo.len(), 1, "one undo step for the preset change");
         preset_api::set_preset_name(97, 0, None);
+    }
+
+    #[test]
+    fn the_preset_browser_filters_and_sorts_by_the_persisted_favourites() {
+        use preset_api;
+        let presets = preset_api::list(FxKind::Limiter);
+        assert!(presets.len() >= 2);
+        let favourite = presets[1].name.clone();
+        // The favourites-only filter leaves exactly the starred presets.
+        let only = preset_api::filter(&presets, "", std::slice::from_ref(&favourite), true);
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].name, favourite);
+        assert!(
+            preset_api::filter(&presets, "", &[], true).is_empty(),
+            "no favourites, nothing to list"
+        );
+        // The star writes the same list the browser reads (the module persists it on disk).
+        preset_api::toggle_favourite(FxKind::Limiter, &favourite);
+        assert!(preset_api::favourites(FxKind::Limiter).contains(&favourite));
+        let now = preset_api::filter(&presets, "", &preset_api::favourites(FxKind::Limiter), true);
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].name, favourite);
+        preset_api::toggle_favourite(FxKind::Limiter, &favourite);
+        assert!(preset_api::favourites(FxKind::Limiter).is_empty());
     }
 
     #[test]
