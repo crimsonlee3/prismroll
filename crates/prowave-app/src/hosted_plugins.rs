@@ -46,6 +46,10 @@ struct Slot {
     /// The catalog generation (see [`Rack::generation`]) at which a missing plug-in was last
     /// found installed and tried: it is not tried again until the catalog changes.
     checked: Option<u64>,
+    /// Run this plug-in inside Pro Wave instead of in its own process, because a plug-in's own
+    /// window can only be shown in-process (the sandbox has no editor support). The price is
+    /// that a crash takes Pro Wave with it, so it is off unless asked for.
+    in_process: bool,
 }
 
 /// How far the scan of the installed plug-ins is.
@@ -187,6 +191,7 @@ impl BlockEffect for Hosted {
 pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
     let mut rack = rack();
     rack.slots.push(Slot {
+        in_process: false,
         info: info.clone(),
         name: Box::leak(info.name.clone().into_boxed_str()),
         instance: None,
@@ -305,7 +310,8 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
                 Some(old) => old.save_state(),
                 None => slot.saved.clone(),
             };
-            match load(&slot.info, sample_rate) {
+            let in_process = slot.in_process;
+            match load_as(&slot.info, sample_rate, in_process) {
                 Ok(instance) => {
                     if let Some(state) = &state {
                         instance.load_state(state);
@@ -330,13 +336,44 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
 /// Loads a plug-in in a process of its own, started from this program (`main` hands such a
 /// start to the host first thing), so that a plug-in that crashes while playing takes its
 /// process with it and not Pro Wave. Tests have no app program to start: they load in-process.
+#[allow(dead_code)]
 fn load(info: &PluginInfo, sample_rate: f32) -> Result<Instance, host::Error> {
+    load_as(info, sample_rate, false)
+}
+
+/// Loads a plug-in, in its own process unless `in_process` asks for this one (its window needs
+/// that; the sandbox has no editor support).
+fn load_as(info: &PluginInfo, sample_rate: f32, in_process: bool) -> Result<Instance, host::Error> {
     let rate = f64::from(sample_rate);
     #[cfg(not(test))]
-    if let Ok(program) = std::env::current_exe() {
-        return host::load_sandboxed(info, rate, PLUGIN_BLOCK, &program);
+    if !in_process {
+        if let Ok(program) = std::env::current_exe() {
+            return host::load_sandboxed(info, rate, PLUGIN_BLOCK, &program);
+        }
     }
+    let _ = in_process;
     host::load(info, rate, PLUGIN_BLOCK)
+}
+
+/// Whether `plugin` runs inside Pro Wave (needed for plug-in windows), and sets that. Changing
+/// it drops the loaded plug-in so the next frame loads it the new way.
+pub fn in_process(plugin: u32) -> bool {
+    rack()
+        .slots
+        .get(plugin as usize)
+        .is_some_and(|s| s.in_process)
+}
+
+pub fn set_in_process(plugin: u32, on: bool) {
+    let mut rack = rack();
+    if let Some(slot) = rack.slots.get_mut(plugin as usize) {
+        if slot.in_process != on {
+            slot.in_process = on;
+            // Its state is kept, so it comes back with its settings.
+            slot.instance = None;
+            slot.rate = 0.0;
+        }
+    }
 }
 
 /// How often a running plug-in's state is put aside, so that one that crashes can be loaded
@@ -952,6 +989,7 @@ mod tests {
             saved: Some(vec![9]),
             error: error.map(str::to_string),
             checked: None,
+            in_process: false,
         }
     }
 

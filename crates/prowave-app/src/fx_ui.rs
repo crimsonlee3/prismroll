@@ -324,6 +324,23 @@ fn plugin_window(
                             let about = format!("{} · {}", info.vendor, info.format.name());
                             ui.label(RichText::new(about).size(9.5).color(DIM));
                         }
+                        // Its own window can only be drawn where the plug-in runs, so choosing
+                        // it moves this plug-in into Pro Wave's process (a crash then closes
+                        // Pro Wave, which is why it is off unless asked for).
+                        if !crashed {
+                            let mut inside = crate::hosted_plugins::in_process(insert.hosted);
+                            if ui
+                                .checkbox(&mut inside, "Window")
+                                .on_hover_text(
+                                    "Show the plug-in's own window. The plug-in then runs inside \
+                                     Pro Wave, so a crash closes Pro Wave.",
+                                )
+                                .changed()
+                            {
+                                crate::hosted_plugins::set_in_process(insert.hosted, inside);
+                                reload = true;
+                            }
+                        }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             // Logic's View menu: Controls is this window, Editor the plug-in's.
                             let has_editor =
