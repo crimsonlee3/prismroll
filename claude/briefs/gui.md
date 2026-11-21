@@ -1,0 +1,7 @@
+# Team gui — the GUI audit and polish
+Traven: "We have to overhaul the GUIs, there's quite a bit of issues"; "our GUI looks cheap — it needs to be more polished, and the functionality needs to be there." Brief: `claude/GUI-AUDIT.md` (ticket D) + `claude/FIX-ROUND-2.md` H2 (loop/cycle: arrows + keys walk the cycle by bar, one-drag loop, clear highlight) and H11 (Filter type as a dropdown).
+SCOPE: stay out of the EQ window, the dynamics display/meters, the delay/chorus/phaser displays (other teams), and out of Tracks-area tool menus/region interaction (team tools). The ruler/cycle code in tracks_area.rs is yours.
+1. Fonts first (a previous attempt started: assets/fonts, fonts.rs, theme.rs/i18n.rs edits — check and finish): bundle Inter + JetBrains Mono (OFL, with licence files, TTF/OTF only) app-wide, keep CJK/Hindi/Ukrainian fallbacks so glyph tests pass.
+2. Audit → `docs/gui-audit-findings.md`: every window/dock in GUI-AUDIT.md, TrueMIDI first; file:line, problem, category (dead / clipped / not family look / naming / polish), severity A/B/C. Every `todo_item(` call site (mixer.rs, piano_roll.rs, widgets.rs) is a severity-A finding. Commit before fixing.
+3. Fix one window per commit, A first, TrueMIDI dock first; polish per the design system (type scale, tabular numbers, 4 px grid, radii, hairlines, hover states). Before/after shots in `docs/gui-shots/`.
+4. H2 loop/cycle and H11 Filter dropdown, with tests.
