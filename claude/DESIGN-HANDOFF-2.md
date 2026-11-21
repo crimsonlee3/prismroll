@@ -524,14 +524,14 @@ folder. Mapping:
 | Pro-MB | Multipressor — 🟡 `Multipressor-2`: bands as tinted regions over the spectrum (20 Hz–20 kHz), crossover handles, node per band (y = threshold), per-band GR bar hanging from the top, S/M per band, click empty space to add a band; panel for the selected band: power, Compress/Expand, THRESHOLD, RANGE, ATTACK, RELEASE, RATIO/KNEE/LOOKAHEAD sliders, OUTPUT, Advanced, Side chain |
 | Pro-DS | DeEsser — 🟡 `DeEsser-2`: waveform history with removed sibilance drawn red, detection-band strip 2–20 kHz with two handles; THRESHOLD/RANGE (red), MODE Single vocal/Allround, Wide/Split band, STEREO LINK, LOOKAHEAD, Audition, Side chain |
 | Pro-R 2 | Reverb — 🟡 `Reverb-2`: knob row PREDELAY, CHARACTER, THICKNESS, DISTANCE, SPACE (big), BRIGHTNESS, WIDTH, DUCKING+Gate, MIX; display with decay-rate EQ (blue) and post EQ (orange) over the live spectrum, piano strip under it |
-| Saturn 2 | multiband saturation |
-| Volcano 3 | filter |
-| Simplon | simple dual filter |
-| Micro | tiny filter |
+| Saturn 2 | Saturation — 🟡 `Saturation-2`: bands as tinted regions over the spectrum with crossover handles; node y = drive; style name on each band; panel: power, style menu, DRIVE (big), MIX, FEEDBACK+FREQ, DYNAMICS, TONE (4 faders), LEVEL, + Modulation, Solo band; bottom Linear phase, High quality |
+| Volcano 3 | Filter — 🟡 `Filter-2`: response curve over the spectrum, cutoff node, LFO sweep range as a violet bar; filters 1–4 + Serial/Parallel routing; panel: type, style, FREQUENCY (big, with mod ring), PEAK, slope 12/24/48, DRIVE, PAN, LEVEL, + Modulation, Envelope follower |
+| Simplon | Simple Filter — 🟡 `SimpleFilter-2`: two filters (HP + LP by default), Serial/Parallel, Gentle, slope 12/24, FREQ/PEAK per filter |
+| Micro | Micro Filter — 🟡 `MicroFilter-2`: one resonant filter: LEVEL, FREQUENCY, PEAK, SPEED/RESPONSE of its envelope follower |
 | Twin 3 | synth (instrument) |
 | One | simple synth (instrument) |
 
-**Status:** Limiter, Multipressor, Noise Gate, DeEsser, Reverb 🟡 designed (boards above). The rest 🔴 not designed yet; the v3 boards from round 1 stand until then.
+**Status:** all effects 🟡 designed (Limiter, Multipressor, Noise Gate, DeEsser, Reverb, Saturation, Filter, Simple Filter, Micro Filter); the two synths (Twin 3-, One-class) 🔴 next (boards above). The rest 🔴 not designed yet; the v3 boards from round 1 stand until then.
 
 ## 10. Analog set and Logic import mapping (faceplates 🟡 designed; importer 🔴)
 
