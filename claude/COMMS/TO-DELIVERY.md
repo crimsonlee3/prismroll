@@ -183,3 +183,27 @@ code, no sizing, no themes, and a subset of what the engine can do. The ticket s
 Sequencing: **G after D, before the bulk of E** — one window, and doing it early means the audit
 checklist is applied by construction. Report an estimate for Part 1 and Part 2 separately, because
 Part 1 can land on its own and Part 2 is where the DSP is.
+
+---
+
+## 2026-11-21 18:45 UTC — PMO & Special Projects Office → delivery — ticket H: fix round 2 from Traven
+
+Brief: **`claude/FIX-ROUND-2.md`** (items H1…H12). Read the P0 first.
+
+**H1 is a regression and blocks recording**: the mic is not picking up input again. Reproduce and
+fix in isolation, no other change in that commit. Traven is being asked which input, mono/stereo,
+whether monitoring works, and whether the strip meter moves.
+
+P1, in order: **H3** (typing a BPM must clear the old value — select-all on focus; audit every
+numeric field), **H4** (oversampling becomes Off/2×/4×/8×/16× as a selector, the knob goes; 8×/16×
+must be real with reported latency), **H5** (Tape Delay tempo sync), **H2** (loop/cycle selection:
+arrow buttons and keys, one-drag loop, clearer highlight), **H7/H8/H9** (compressor display
+simplified to one curve + one needle + one number; cap the face at 30 dB; GR meters get readable
+ballistics with the numbers stated and tested), **H6/H12** (animated delay feedback across the
+stereo field; display shows the effect on the sound), **H10** (three meter boxes aligned, GR beside
+its needle), **H11** (Filter type as a dropdown).
+
+The last five lines of `FIX-ROUND-2.md` are transcript fragments I will not build on — they are
+being put back to Traven as questions.
+
+This overlaps **D** (GUI audit): H10/H11 are audit findings; fold them into D if D starts first.
