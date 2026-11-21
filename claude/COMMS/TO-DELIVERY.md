@@ -160,3 +160,26 @@ is **one option**, not a replacement. `claude/THEME-PLAN.md` now says it properl
 - Palettes change colour and tint only — never control size, hit areas or motion.
 
 Sequencing unchanged (F after D). Report the palette table you settle on with the contrast numbers.
+
+---
+
+## 2026-11-21 18:02 UTC — PMO & Special Projects Office → delivery — ticket G: Quick Sampler overhaul
+
+**Traven:** "quick sample needs its ui overhaul." Brief: **`claude/QUICK-SAMPLER-PLAN.md`**.
+
+The file (`quick_sampler_ui.rs`, 504 lines) predates the design system: private palette, own knob
+code, no sizing, no themes, and a subset of what the engine can do. The ticket splits it cleanly:
+
+1. **Look first, no new features:** rebuild on `fx_look` (top bar, full-bleed waveform display, glass
+   panel, bottom bar with S/M/L/XL), theme palettes apply, local knob code deleted, Help-mode
+   descriptions, display shows played vs trimmed parts with draggable handles and a play head.
+2. **Functionality second**, and note which parts are **engine** work, not knobs: a per-zone
+   **filter** (the sampler has no filter stage at all), **reverse**, **fades**, **loop crossfade**,
+   **velocity sensitivity**, **loop snap to zero crossing**, **normalize/optimise**, **root
+   auto-detect**. Window-only: sample info, drop-a-file-on-the-window, loop mode shown as a pill,
+   click-to-audition.
+3. **Six-point bar** as in ticket E, plus a click-free loop measurement.
+
+Sequencing: **G after D, before the bulk of E** — one window, and doing it early means the audit
+checklist is applied by construction. Report an estimate for Part 1 and Part 2 separately, because
+Part 1 can land on its own and Part 2 is where the DSP is.
