@@ -129,3 +129,34 @@ then H6/H12 (display animation), then H11.
 
 Ticket **D** (GUI audit) and **H** overlap: H10/H11 are audit findings, so fold them into D's
 findings document and fix them there if D starts first.
+
+### H1 code-level lead (PMO, 2026-11-21 19:30)
+
+Reading the monitor path rather than guessing:
+
+```rust
+// engine_sync.rs:161
+fn monitors_of(p: &Project) -> Vec<MonitorTrack> {
+    p.tracks.iter().enumerate()
+        .filter(|(_, t)| t.kind == TrackKind::Audio && t.monitor)   // <-- both conditions
+        .take(MAX_MONITORS)
+```
+
+Two things follow, and both are cheap to rule out:
+
+1. **The track must be `TrackKind::Audio`.** An instrument, drummer or external-MIDI track with the
+   **I** button lit produces **no monitor at all**, silently — no warning, nothing to see. If Traven
+   recorded onto such a track, "I pressed I" is true and monitoring is still impossible by design.
+   The engine should at least refuse the arm with a message rather than quietly do nothing.
+2. **The strip meter and the monitor are different taps.** The meter can move while the monitor list
+   is empty, which is exactly the reported pair of symptoms. Confirm where the input meter is fed
+   from: if it reads the capture feed directly, a moving meter proves nothing about the monitor path
+   — and that is precisely what we are seeing.
+
+Then `hear_input` (`core.rs:1544`) adds the feed per monitor into `in_l/in_r`, and the recorder is a
+third consumer. So the three-consumer model in this ticket stands: meter tap, monitor sum, recorder
+hand-off — and the monitor list being **empty** would explain both "no monitoring" and "nothing
+recorded" if the arm path also keys off the same track.
+
+**Asked of Traven:** is the track he is recording onto an **audio** track (not an instrument or
+drummer), and does the **I** button stay lit after he arms it?
