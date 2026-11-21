@@ -227,3 +227,22 @@ sum and the take both had nothing. That is exactly "meter moves, no monitoring, 
 **Still unproven on hardware**: whether this was *the* cause on Traven's machine or one of two.
 The `input_line` diagnostic answers that in one look: frames > 0 with monitors ≥ 1 means the feed is
 now reaching the engine.
+
+---
+
+## Status 2026-11-22 00:55 (build 38, `6346894`)
+
+| Item | State |
+|---|---|
+| H1 mic | fix + "no frames from the device" diagnostic shipped; **not confirmed on Traven's hardware** — he still sees problems, parked by him for now |
+| H3 BPM field | ✅ shipped |
+| H4 oversampling selector Off/2/4/8/16× | ✅ shipped (alias floor −8.7/−19.6/−31.1/−37.7 dB) |
+| H5 Tape Delay sync | ✅ shipped (1/4 @120 = 500.0 ms exact) |
+| H2 loop arrows, H11 Filter dropdown, ticket D GUI audit | team `gui` (worktree pw-gui) |
+| H6 delay animation, chorus/phaser motion, H12 | team `motion` (pw-motion) |
+| −88.5 dB GR bug, H7 red lines, H8 30 dB cap, H9 ballistics, H10 meter alignment, Pro-C gap list | team `dynamics` (pw-dynamics) |
+| One EQ (Multi-Band EQ retired), Pro-Q feel, simple dynamic bands | team `eq` (pw-eq) |
+| Black-box measurement of Pro-Q 4 / Pro-C 2 / Timeless 3 | team `research` (pw-research) |
+
+Each team has its own worktree and branch (`team/*`), all on Claude Opus 5.5; the PMO integrates into
+`delivery/main` → `pro-wave`. Disk is at 99% (11 GB free), so all teams share one build cache.
