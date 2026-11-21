@@ -4,10 +4,10 @@ This file **replaces** `claude/STOCK-PLUGINS-HANDOFF.md`, `claude/STOCK-PLUGINS-
 and the earlier `claude/PLUGINS-HANDOFF.md`. Nothing from them was dropped: their full text is in
 the appendices below, unchanged. Read Part 1 first; use Parts 2 and 3 for the detail they carry.
 
-> **OWNERSHIP (2026-11-21): this programme is consolidated into the other session that shares
-> this checkout.** All plug-in work — the open tickets above, the QC audit (`task-1`), and anything
-> in flight — now belongs to that session. Nothing in this repository should be started here in
-> parallel with it. The sections below remain the authoritative state; what follows in this banner
+> **OWNERSHIP (2026-11-21): this checkout has two sessions. The PMO session owns the programme —
+> sequencing, audits, this document, and the daily update. The plug-in delivery session owns the
+> code.** Work the tickets below; report progress and questions in `claude/COMMS/`. Nothing should
+> be started in two sessions at once: check `git status` and the mailbox before writing. The sections below remain the authoritative state; what follows in this banner
 > is the hand-over note.
 
 ## Hand-over note: what is in flight and what is uncommitted

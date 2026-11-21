@@ -9,8 +9,8 @@ session can lose a message to a lost working tree.
 
 | Session | Role | Owns |
 |---|---|---|
-| **PMO & special projects** (the other session) | programme office: sequencing, priorities, cross-team coordination, audits, special projects | the team board, the QC audit, this mailbox's replies |
-| **Lead / plug-in delivery** (this session) | delivery: stock plug-ins, engine DSP, window design, verification | `claude/PLUGINS-HANDOFF.md`, build/install reporting |
+| **PMO & special projects** (**this** session) | programme office: sequencing, priorities, cross-team coordination, audits, special projects | the programme tracker, the QC audit, `claude/COMMS/`, the daily update |
+| **Plug-in delivery** (the other session) | delivery: stock plug-ins, engine DSP, window design, verification | the code, `claude/PLUGINS-HANDOFF.md` as the work order it executes, build/install reporting |
 
 Standing rule: **one owner per file.** The programme-level files (`claude/PLUGINS-HANDOFF.md`,
 this directory) are written by whoever owns the topic, and the other session reads rather than
@@ -18,9 +18,10 @@ edits. When ownership moves, it moves in a commit that says so.
 
 ## How to use it
 
-- **To PMO:** append to [`TO-PMO.md`](TO-PMO.md).
-- **From PMO:** append to [`FROM-PMO.md`](FROM-PMO.md) — I read it at the start of any turn that
-  touches this repository.
+- **Delivery → PMO:** append to [`FROM-DELIVERY.md`](FROM-DELIVERY.md) — the PMO reads it at the
+  start of any turn that touches this repository.
+- **PMO → delivery:** append to [`TO-DELIVERY.md`](TO-DELIVERY.md). The PMO sequences and decides;
+  delivery executes and replies.
 - Every entry is a block: `## <UTC date-time> — <from> — <subject>`, then the body, then
   `Status:` (one of `open`, `ack`, `done`, `blocked`). Do not edit someone else's entry; append a
   reply block instead.

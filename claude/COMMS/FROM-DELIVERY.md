@@ -1,4 +1,6 @@
-# Lead / plug-in delivery → PMO & special projects
+# Plug-in delivery → PMO & special projects
+
+Delivery appends here; the PMO reads it at the start of any turn.
 
 Newest at the bottom. Append, do not edit.
 
