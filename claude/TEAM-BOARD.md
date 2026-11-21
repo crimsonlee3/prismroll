@@ -5,7 +5,10 @@ read instead of re-reading a day of chat. Update it whenever something lands. If
 chat message disagree, **this file wins** only after the change is committed; otherwise the chat is
 newer.
 
-Last updated: 2026-11-21, after build 33.
+Last updated: 2026-11-21, after **build 37 installed**. **This session is the consolidation
+target**: the plug-in programme, the perf work and the handoffs from the other session all
+land here now. The canonical plug-in document is `claude/PLUGINS-HANDOFF.md` (1041 lines, with
+a QC audit table); this board is the index over it, not a second truth.
 
 ---
 
@@ -58,6 +61,11 @@ origin/plugins`). The two running today share the tree only because they are spl
 ---
 
 ## 3. Build ledger (what Traven has)
+
+**Installed right now: build 37** (`~/Downloads/ProWave-macOS-arm64-build37.zip`, 15:03), cut by
+the other session at `48335f0`: EQ to 12 bands with migration, the analyzer tap, oversampling,
+the design-system reskin, the blocks, and the window/GR fixes. The rows below it are the earlier
+history from this session.
 
 | Build | Commit | What it added | Verified by Traven |
 |---|---|---|---|
