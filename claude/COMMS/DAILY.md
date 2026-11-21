@@ -43,3 +43,20 @@ DECISIONS NEEDED
 2. Do we ship the limiter oversampling at all, given the half-band residual means no 1e-6 null
    above −60 dBFS without a clip-difference architecture? (Recommend: yes, with the honest
    residual documented.)
+
+## 2026-11-22 01:25 UTC — PMO & Special Projects Office — status before the design handoff
+
+Traven is taking the **design pass to Claude** (package in `~/Downloads/handoff/`: the work order, the
+design system, the mockups, the ledger, the briefs, the governance). Work continues here on behaviour
+only until designs come back.
+
+RUNNING (DeepSeek Flash — the Opus teams were cut off twice with no closing message, so the teams moved):
+- `eq3` — dynamic bands simple (one drag), ±30 dB gain range, one EQ (Multi-Band EQ retired).
+- `tools3` — all 14 Tracks-area tools selectable (no grey placeholders), then the Smart Tool handles drawn on a hovered region.
+
+WAITING: dynamics (−88.5 dB bug first), motion, gui (fonts/polish after the new designs), research
+(FabFilter measurement), autosampler.
+
+LEFT BEHIND BY THE CUT-OFF AGENTS (kept, to be finished by the running teams): pw-eq 9 modified files,
+pw-tools 4, pw-gui 5 (fonts started), pw-research 1 (measurement harness started).
+Disk: 25 GB free after clearing the 16 GB cache. Builds share `pw-delivery/target`.
