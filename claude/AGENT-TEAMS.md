@@ -1,0 +1,86 @@
+# Agent teams: how work is split so nothing collides
+
+Written 2026-11-21 after two agents (design, blocks) had to be kept apart by hand in a single
+working tree. That works for two; it does not work for eight.
+
+## 1. The rule that actually prevents collisions
+
+**One team, one git worktree, one branch.** Not "please don't edit that file" — a separate
+directory, so two agents cannot touch the same file at the same time by accident.
+
+```sh
+# per team, once
+git worktree add ../pw-<team> -b team/<team> origin/pro-wave
+# that team then works only inside ../pw-<team>
+```
+
+The lead (this agent) is the only one that merges: `team/<x>` → `pro-wave`. The two agents running
+today share the main tree only because the split was by file; from the next task on they get
+own worktrees.
+
+## 2. File ownership (who may edit what)
+
+No file has two owners. A team needing a change in someone else's file writes a request (see §4)
+instead of editing it.
+
+| Team | Owns (may edit) | Never touches |
+|---|---|---|
+| **lead** (me) | `claude/*.md`, `HANDOFF.md`, `docs/*.md`, merges | feature code |
+| **ui-look** | `fx_look.rs` (tokens, knobs, frames, bars), `fx_ui.rs` window chrome | DSP, `fx_blocks.rs`, engine |
+| **ui-blocks** | `fx_blocks.rs` (tempo sync, envelope editor, keyboard strip, step row, XY pad, meters, tuner display) | `fx_look.rs`, windows, DSP |
+| **fx-static** | `prowave-engine/src/fx.rs`, `pult_eq.rs`, new effect modules in that crate | UI files, instruments |
+| **fx-dyn** | dynamics/limiter/gate DSP modules in `prowave-engine` | EQ/distortion DSP, UI |
+| **instruments** | `synth.rs`, `sampler.rs`, `epiano.rs`, `soundfont.rs`, `drum_machine.rs` | effect DSP, UI chrome |
+| **midi-fx** | `midi_fx.rs`, `scripter.rs` | anything audio |
+| **perf** | `prowave-engine/src/core.rs`, `output.rs`, `plugin.rs`, `capture.rs` | every FX/instrument DSP file |
+| **import** | `prowave-app/src/logic_project.rs`, `prowave-logicx-import`, `midi_file.rs` | GUI chrome |
+| **qa** | test-only files, `xtask/src/status.rs` | product code (files bugs, does not fix) |
+
+Shared, read-only for everyone except its owner: `crates/prowave-app/locales/*` (everyone *adds*
+a line for their own `tr()`; only qa reformats).
+
+## 3. Branch and merge discipline
+
+- Branch `team/<name>`; squash-merge one plug-in per PR.
+- Rebase on `pro-wave` before asking to merge; the lead rebases once more and runs the suite.
+- A merge is rejected if it touches a file outside the team's column in §2.
+- Tests and `cargo fmt` run **in the team's worktree** before the merge request, so the lead never
+  inherits a broken tree.
+
+## 4. Asking for someone else's file
+
+Write `claude/requests/<your-team>-to-<their-team>.md` with: what you need, why, the exact API you
+want, and a failing example. The owner answers in the same file. This is the only channel for
+cross-team code changes — never a direct edit, never "I'll just patch it quickly".
+
+## 5. Teams, and what each is for
+
+| Team | Scope now | First deliverable |
+|---|---|---|
+| **lead** | coordination, merges, Step 0 reports, approvals with Traven | this file; the plug-in plan |
+| **ui-look** | design system, reskin every window | mockup-exact effect window |
+| **ui-blocks** | shared component library | tempo sync, envelope editor, keyboard strip |
+| **fx-static** | EQ family, filters, saturation, imaging | One Band EQ, Graphic EQ, Console EQ |
+| **fx-dyn** | compressor modes, gate, limiter, transient, de-esser | Loud Limiter, Transient Shaper |
+| **instruments** | synths, samplers, drums, keys | Synth window, then Retro/ES family |
+| **midi-fx** | MIDI FX suite | Arp, Chord Trigger, CC Remap |
+| **perf** | CPU, real-time, GPU access | live-track buffer, workgroups |
+| **import** | Logic projects, converters | plug-in settings + automation mapping (Plan 2 §3) |
+| **qa** | null tests, screenshots-vs-mockup, alloc checks | the verification harness |
+
+## 6. What the lead does at each step
+
+1. Approves the plan with Traven; splits into PR-sized tasks with an owner.
+2. Spawns the team in its own worktree with a self-contained brief (never "read my summary").
+3. Collects results; **verifies personally**: builds, runs the suite, looks at the rendered PNG,
+   reads the diff for out-of-scope edits.
+4. Merges, then reports to Traven with status colours and what is *not* done.
+
+## 7. Rules that apply to every team
+
+- Traven confirms, not us. Nothing ships that he has not looked at.
+- A test and a LESSONS line for every fix.
+- Every on-screen `tr("…")` needs all 16 locales.
+- Audio thread: no allocation, no locks, no file I/O, no logging.
+- IP: measure and re-implement. Never copy Apple's code, DSP, samples, IRs, presets, artwork or names.
+- If a target cannot be met, say so with the closest measured result. Never skip quietly.
