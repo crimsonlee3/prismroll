@@ -1,0 +1,154 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-11-21T03:21:45Z"
+ },
+ "title": "Pro Wave plug-ins: new look",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 900,
+   "h": 520,
+   "title": "Channel EQ",
+   "radius": 10
+  },
+  "MultiBand.dc.html": {
+   "x": 980,
+   "y": 0,
+   "w": 900,
+   "h": 520,
+   "title": "Multi-Band Compressor",
+   "radius": 10
+  },
+  "Filter.dc.html": {
+   "x": 1960,
+   "y": 0,
+   "w": 900,
+   "h": 520,
+   "title": "Filter",
+   "radius": 10
+  },
+  "Compressor.dc.html": {
+   "x": 0,
+   "y": 920,
+   "w": 780,
+   "h": 480,
+   "title": "Compressor",
+   "radius": 10
+  },
+  "Limiter.dc.html": {
+   "x": 860,
+   "y": 920,
+   "w": 780,
+   "h": 480,
+   "title": "Limiter",
+   "radius": 10
+  },
+  "Gate.dc.html": {
+   "x": 1720,
+   "y": 920,
+   "w": 780,
+   "h": 480,
+   "title": "Noise Gate",
+   "radius": 10
+  },
+  "DeEsser.dc.html": {
+   "x": 2580,
+   "y": 920,
+   "w": 780,
+   "h": 480,
+   "title": "De-esser (new)",
+   "radius": 10
+  },
+  "Reverb.dc.html": {
+   "x": 0,
+   "y": 1800,
+   "w": 880,
+   "h": 540,
+   "title": "Space Designer",
+   "radius": 10
+  },
+  "Delay.dc.html": {
+   "x": 960,
+   "y": 1800,
+   "w": 880,
+   "h": 540,
+   "title": "Tape Delay",
+   "radius": 10
+  },
+  "Saturation.dc.html": {
+   "x": 1920,
+   "y": 1800,
+   "w": 900,
+   "h": 520,
+   "title": "Saturation",
+   "radius": 10
+  },
+  "Components.dc.html": {
+   "x": 0,
+   "y": 2740,
+   "w": 1280,
+   "h": 900,
+   "title": "Shared components",
+   "radius": 10
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "MultiBand.dc.html",
+  "Filter.dc.html",
+  "Compressor.dc.html",
+  "Limiter.dc.html",
+  "Gate.dc.html",
+  "DeEsser.dc.html",
+  "Reverb.dc.html",
+  "Delay.dc.html",
+  "Saturation.dc.html",
+  "Components.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -300,
+   "text": "Display plug-ins: EQ, Multi-Band, Filter",
+   "kind": "title1",
+   "maxW": 2860
+  },
+  "t2": {
+   "x": 0,
+   "y": 640,
+   "text": "Dynamics: Compressor, Limiter, Gate, De-esser",
+   "kind": "title1",
+   "maxW": 3360
+  },
+  "t3": {
+   "x": 0,
+   "y": 1520,
+   "text": "Space, time and colour",
+   "kind": "title1",
+   "maxW": 2840
+  },
+  "t4": {
+   "x": 0,
+   "y": 2460,
+   "text": "Shared components",
+   "kind": "title1",
+   "maxW": 1280
+  },
+  "s1": {
+   "x": 2940,
+   "y": 0,
+   "w": 360,
+   "text": "For approval. Our own look: Pro Wave blue accent, flat-faced knobs with an outer arc, ring band nodes, one top bar with presets / undo / A-B, one bottom bar. Curves and spectra are computed from real filter maths. Rules and sizes: claude/STOCK-PLUGINS-DESIGN-SYSTEM.md in the repo.",
+   "fill": "blue",
+   "size": "m"
+  }
+ },
+ "designSystems": []
+}

@@ -54,6 +54,15 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Stock plug-ins overhaul (FabFilter feel), Step 1 waiting for approval** (Claude, 2026-11-21).
+  Traven's order: **approve the plug-ins and GUI first, then fix the blockers.** Read
+  `claude/STOCK-PLUGINS-STEP0-REPORT.md` (codebase + gaps), then
+  `claude/STOCK-PLUGINS-DESIGN-SYSTEM.md` (tokens, components, one rule set for mouse/keys, layouts
+  per plug-in, sizes, IP boundary). Mockups: `claude/plugin-design/*.dc.html` (11 artboards,
+  regenerate with `python3 claude/plugin-design/generate_mockups.py <dir>`), also on Traven's
+  Design canvas "Pro Wave plug-ins: new look". **Do not build GUI code until Traven approves.**
+  Uncommitted local draft on Claude's side only: `fx_look.rs` + an `fx:<Name>` screenshot scene.
+  IP rule: never open FabFilter binaries or take their art/fonts/names; behaviour only.
 - 🟡 **Build 23**: **Quick Sampler by drop** (`quick_sampler_for`: a sample dropped on an
   instrument track becomes its Quick Sampler at root C3, a drummer track at C2, an audio track still
   gets a region), **Logic import loads audio files** (resolves the bundle's `Audio Files`, builds the
