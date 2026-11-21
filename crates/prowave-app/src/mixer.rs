@@ -307,9 +307,44 @@ fn is_reduction_param(name: &str) -> bool {
         || n.contains("reduction")
 }
 
-/// Gain reduction reported by a hosted compressor, in dB. The host only knows the parameter's
-/// position (0..=1), so a full-scale meter is taken as 30 dB — an approximation, and the only
-/// one available without a per-plug-in table.
+/// What a candidate gain-reduction parameter has done so far. A plug-in's parameter list often
+/// holds a *switch* whose name looks like a meter ("GR" on an optical leveler is usually the
+/// mode, sitting at full scale), so a name alone cannot be trusted: a real meter moves while
+/// audio plays. Until a parameter has shown two different values it is not a meter and reads 0.
+#[derive(Clone, Copy, Default)]
+struct ReductionTrack {
+    last: f32,
+    moved: bool,
+    /// The first reading only sets the baseline; it cannot be a move, or a switch that sits at
+    /// full scale would look like a meter the moment it loads.
+    seeded: bool,
+}
+
+fn reduction_tracks(
+) -> &'static std::sync::Mutex<std::collections::HashMap<(u32, usize), ReductionTrack>> {
+    static TRACKS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(u32, usize), ReductionTrack>>,
+    > = std::sync::OnceLock::new();
+    TRACKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The reduction in dB to show for `norm`, given what this parameter has done before.
+fn reduction_from(track: &mut ReductionTrack, norm: f32) -> Option<f32> {
+    if !track.seeded {
+        track.seeded = true;
+        track.last = norm;
+        return None;
+    }
+    if (norm - track.last).abs() > 1e-4 {
+        track.moved = true;
+        track.last = norm;
+    }
+    // A full-scale meter is taken as 30 dB: the only reading available without a per-plug-in
+    // table, since a hosted parameter is a 0..=1 position and nothing more.
+    track.moved.then_some(norm * 30.0)
+}
+
+/// Gain reduction reported by a hosted compressor, in dB.
 fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
     let track = p.tracks.get(i)?;
     for fx in &track.inserts {
@@ -320,7 +355,9 @@ fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
         for k in 0..count {
             if is_reduction_param(&crate::hosted_plugins::param_name(fx.hosted, k)) {
                 let norm = crate::hosted_plugins::param(fx.hosted, k).clamp(0.0, 1.0);
-                return Some(norm * 30.0);
+                let mut tracks = reduction_tracks().lock().ok()?;
+                let entry = tracks.entry((fx.hosted, k)).or_default();
+                return reduction_from(entry, norm);
             }
         }
     }
@@ -3402,4 +3439,22 @@ mod tests {
         assert_eq!(insert_fill(true, true), PLUGIN_OFF, "bypass wins");
         assert_eq!(insert_fill(true, false), PLUGIN_OFF);
     }
+}
+/// A parameter whose name looks like a meter but never moves is a switch, not a meter: the
+/// 2A-style leveler showed full reduction at idle because of exactly that. A meter that
+/// moves, reads.
+#[test]
+fn a_stuck_reduction_parameter_is_not_a_meter() {
+    let mut switch = ReductionTrack::default();
+    // Stuck at full scale, as a mode switch is.
+    for _ in 0..5 {
+        assert_eq!(reduction_from(&mut switch, 1.0), None);
+    }
+    // One that moves becomes a meter, scaled to 30 dB full scale.
+    let mut meter = ReductionTrack::default();
+    assert_eq!(reduction_from(&mut meter, 0.0), None);
+    let db = reduction_from(&mut meter, 0.5).expect("a meter that moved reads");
+    assert!((db - 15.0).abs() < 1e-3, "half scale is 15 dB, got {db}");
+    // ...and keeps reading while it moves back to zero.
+    assert_eq!(reduction_from(&mut meter, 0.0), Some(0.0));
 }
