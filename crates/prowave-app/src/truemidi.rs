@@ -118,6 +118,46 @@ pub fn progress(job: &str) -> Result<Progress, Error> {
     parse_progress(&answer)
 }
 
+/// A recording from the machine's input, for the dock's Record button.
+pub struct Recorder {
+    capture: prowave_engine::Capture,
+    id: u32,
+    path: std::path::PathBuf,
+    started: f64,
+}
+
+/// Starts recording the input to a file the dock can hand to the engine.
+pub fn start_recording(
+    device: Option<&str>,
+    source: prowave_engine::InputSource,
+    now: f64,
+) -> Result<Recorder, String> {
+    let mut capture = prowave_engine::Capture::open(device).map_err(|e| e.to_string())?;
+    let dir = crate::project_io::recordings_dir().join("TrueMIDI");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("truemidi take.wav");
+    let id = capture.start(&path, source, 0).map_err(|e| e.to_string())?;
+    Ok(Recorder {
+        capture,
+        id,
+        path,
+        started: now,
+    })
+}
+
+impl Recorder {
+    /// Seconds recorded so far.
+    pub fn elapsed(&self, now: f64) -> f64 {
+        (now - self.started).max(0.0)
+    }
+
+    /// Stops and returns the file to transcribe.
+    pub fn finish(mut self) -> Result<std::path::PathBuf, String> {
+        self.capture.stop(self.id).map_err(|e| e.to_string())?;
+        Ok(self.path)
+    }
+}
+
 /// A job this client started and is watching.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tracking {

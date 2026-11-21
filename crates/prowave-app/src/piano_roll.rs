@@ -390,6 +390,8 @@ pub struct PianoView {
     pub truemidi_health: Option<crate::truemidi::Health>,
     /// The transcription job the dock is watching, if any.
     pub truemidi_job: Option<crate::truemidi::Tracking>,
+    /// The dock's Record button: the input being recorded right now.
+    pub truemidi_rec: Option<crate::truemidi::Recorder>,
     /// Dock options, as in design v4.
     pub truemidi_quantize: f32,
     pub truemidi_align: bool,
@@ -439,6 +441,7 @@ impl Default for PianoView {
             show_truemidi: false,
             truemidi_health: None,
             truemidi_job: None,
+            truemidi_rec: None,
             truemidi_quantize: 0.5,
             truemidi_align: true,
             truemidi_from_audio: true,
@@ -1049,6 +1052,50 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             },
         );
         let mut start_from: Option<std::path::PathBuf> = None;
+        // Record: capture the input, then hand the take to the engine (design v4's red button).
+        let rec_r = Rect::from_min_size(
+            pos2(dock.left() + 12.0, y + 30.0),
+            vec2(dock.width() - 24.0, 24.0),
+        );
+        let recording = s.piano.truemidi_rec.is_some();
+        let rec_resp = ui.interact(rec_r, egui::Id::unique("truemidi_record"), Sense::click());
+        ui.painter().rect_filled(
+            rec_r,
+            4.0,
+            if recording {
+                Color32::from_rgb(0xc0, 0x39, 0x33)
+            } else {
+                Color32::from_gray(0x33)
+            },
+        );
+        let rec_text = match &s.piano.truemidi_rec {
+            Some(rec) => format!("Stop recording · {:.1} s", rec.elapsed(now)),
+            None => "Record".to_string(),
+        };
+        ui.painter().text(
+            rec_r.center(),
+            Align2::CENTER_CENTER,
+            rec_text,
+            FontId::proportional(11.5),
+            Color32::from_gray(0xee),
+        );
+        if rec_resp.clicked() && ready {
+            if let Some(rec) = s.piano.truemidi_rec.take() {
+                match rec.finish() {
+                    Ok(path) => start_from = Some(path),
+                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+                }
+            } else {
+                match crate::truemidi::start_recording(
+                    None,
+                    prowave_engine::InputSource::Stereo(0),
+                    now,
+                ) {
+                    Ok(rec) => s.piano.truemidi_rec = Some(rec),
+                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+                }
+            }
+        }
         if resp.clicked() && ready {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter(
