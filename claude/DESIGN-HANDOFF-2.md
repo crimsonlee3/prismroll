@@ -519,9 +519,9 @@ folder. Mapping:
 | Pro-Q 4 | Channel EQ (this round) |
 | Pro-C 2 | Compressor (this round) |
 | Timeless 3 | Tape Delay (this round) |
-| Pro-L 2 | Limiter |
+| Pro-L 2 | Limiter — 🟡 `Limiter-2`: waveform history with GR band from the top, ceiling line, GR / true-peak / LUFS meters; panel GAIN (58), STYLE, LOOKAHEAD, ATTACK, RELEASE, CHANNEL LINKING transients/release, OUTPUT (ceiling, amber); bottom bar True peak, Oversampling, Dither, DC, 1:1, Audition, Int/Short LUFS |
 | Pro-G | Noise Gate |
-| Pro-MB | Multipressor |
+| Pro-MB | Multipressor — 🟡 `Multipressor-2`: bands as tinted regions over the spectrum (20 Hz–20 kHz), crossover handles, node per band (y = threshold), per-band GR bar hanging from the top, S/M per band, click empty space to add a band; panel for the selected band: power, Compress/Expand, THRESHOLD, RANGE, ATTACK, RELEASE, RATIO/KNEE/LOOKAHEAD sliders, OUTPUT, Advanced, Side chain |
 | Pro-DS | DeEsser |
 | Pro-R 2 | Space Designer-class reverb |
 | Saturn 2 | multiband saturation |
@@ -531,7 +531,7 @@ folder. Mapping:
 | Twin 3 | synth (instrument) |
 | One | simple synth (instrument) |
 
-**Status: 🔴 not designed yet.** The v3 boards from round 1 stand until then.
+**Status:** Limiter and Multipressor 🟡 designed (boards above). The rest 🔴 not designed yet; the v3 boards from round 1 stand until then.
 
 ## 10. Analog set and Logic import mapping (faceplates 🟡 designed; importer 🔴)
 
