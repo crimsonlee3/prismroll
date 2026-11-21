@@ -54,6 +54,12 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🔴 **Stock plug-ins plan 2 (every other Logic plug-in): plan only, nothing designed.**
+  `claude/STOCK-PLUGINS-PLAN-2-HANDOFF.md`: ~80 effects, instruments and MIDI FX from Apple's Logic
+  guides, mapped to what Pro Wave has, with suggested Pro Wave names, main controls, Advanced lists,
+  DSP notes, effort and order (Wave 1 re-skins → 2a quick wins → 2b mixing → 2c bigger → 2d amps
+  and pedals → 3 instruments). Each window: mockup (`generate_mockups.py` + `render_png.py`) →
+  Traven approves → build. Starts **after** plan 1.
 - 🔴 **Stock plug-ins overhaul (FabFilter feel): layouts APPROVED by Traven 2026-11-21, build not
   started.** Everything for it is in `claude/STOCK-PLUGINS-HANDOFF.md`: scope (10 plug-ins + shared
   components), the order (blockers A1–A8 first: audio→GUI tap, stable param ids beyond 32, block
