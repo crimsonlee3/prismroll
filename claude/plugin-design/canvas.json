@@ -13,90 +13,90 @@
   "Main.dc.html": {
    "x": 0,
    "y": 0,
-   "w": 900,
-   "h": 520,
+   "w": 920,
+   "h": 560,
    "title": "Channel EQ",
-   "radius": 10
+   "radius": 12
   },
   "MultiBand.dc.html": {
-   "x": 980,
+   "x": 1000,
    "y": 0,
-   "w": 900,
-   "h": 520,
+   "w": 920,
+   "h": 560,
    "title": "Multi-Band Compressor",
-   "radius": 10
+   "radius": 12
   },
   "Filter.dc.html": {
-   "x": 1960,
+   "x": 2000,
    "y": 0,
-   "w": 900,
-   "h": 520,
+   "w": 920,
+   "h": 560,
    "title": "Filter",
-   "radius": 10
+   "radius": 12
   },
   "Compressor.dc.html": {
    "x": 0,
-   "y": 920,
-   "w": 780,
-   "h": 480,
+   "y": 960,
+   "w": 820,
+   "h": 520,
    "title": "Compressor",
-   "radius": 10
+   "radius": 12
   },
   "Limiter.dc.html": {
-   "x": 860,
-   "y": 920,
-   "w": 780,
-   "h": 480,
+   "x": 900,
+   "y": 960,
+   "w": 820,
+   "h": 520,
    "title": "Limiter",
-   "radius": 10
+   "radius": 12
   },
   "Gate.dc.html": {
-   "x": 1720,
-   "y": 920,
-   "w": 780,
-   "h": 480,
+   "x": 1800,
+   "y": 960,
+   "w": 820,
+   "h": 520,
    "title": "Noise Gate",
-   "radius": 10
+   "radius": 12
   },
   "DeEsser.dc.html": {
-   "x": 2580,
-   "y": 920,
-   "w": 780,
-   "h": 480,
+   "x": 2700,
+   "y": 960,
+   "w": 820,
+   "h": 520,
    "title": "De-esser (new)",
-   "radius": 10
+   "radius": 12
   },
   "Reverb.dc.html": {
    "x": 0,
-   "y": 1800,
-   "w": 880,
-   "h": 540,
+   "y": 1880,
+   "w": 920,
+   "h": 560,
    "title": "Space Designer",
-   "radius": 10
+   "radius": 12
   },
   "Delay.dc.html": {
-   "x": 960,
-   "y": 1800,
-   "w": 880,
-   "h": 540,
+   "x": 1000,
+   "y": 1880,
+   "w": 920,
+   "h": 560,
    "title": "Tape Delay",
-   "radius": 10
+   "radius": 12
   },
   "Saturation.dc.html": {
-   "x": 1920,
-   "y": 1800,
-   "w": 900,
-   "h": 520,
+   "x": 2000,
+   "y": 1880,
+   "w": 920,
+   "h": 560,
    "title": "Saturation",
-   "radius": 10
+   "radius": 12
   },
   "Components.dc.html": {
    "x": 0,
-   "y": 2740,
-   "w": 1280,
-   "h": 900,
+   "y": 2840,
+   "w": 1320,
+   "h": 940,
    "title": "Shared components",
-   "radius": 10
+   "radius": 12
   }
  },
  "order": [
@@ -118,34 +118,34 @@
    "y": -300,
    "text": "Display plug-ins: EQ, Multi-Band, Filter",
    "kind": "title1",
-   "maxW": 2860
+   "maxW": 2920
   },
   "t2": {
    "x": 0,
-   "y": 640,
+   "y": 680,
    "text": "Dynamics: Compressor, Limiter, Gate, De-esser",
    "kind": "title1",
-   "maxW": 3360
+   "maxW": 3460
   },
   "t3": {
    "x": 0,
-   "y": 1520,
+   "y": 1600,
    "text": "Space, time and colour",
    "kind": "title1",
-   "maxW": 2840
+   "maxW": 2920
   },
   "t4": {
    "x": 0,
-   "y": 2460,
+   "y": 2560,
    "text": "Shared components",
    "kind": "title1",
-   "maxW": 1280
+   "maxW": 1320
   },
   "s1": {
-   "x": 2940,
+   "x": 3040,
    "y": 0,
    "w": 360,
-   "text": "For approval. Our own look: Pro Wave blue accent, flat-faced knobs with an outer arc, ring band nodes, one top bar with presets / undo / A-B, one bottom bar. Curves and spectra are computed from real filter maths. Rules and sizes: claude/STOCK-PLUGINS-DESIGN-SYSTEM.md in the repo.",
+   "text": "Version 2, for approval. Full-window displays with floating glass panels, lit knobs with a soft glow, gradient spectra, glowing curves and band orbs. Still ours: Pro Wave blue, our own knob and wordmark, Inter + JetBrains Mono. Rules and sizes: claude/STOCK-PLUGINS-DESIGN-SYSTEM.md.",
    "fill": "blue",
    "size": "m"
   }

@@ -1,6 +1,6 @@
 # Pro Wave stock plug-ins: design system (Step 1, draft for approval)
 
-Status: 🟡 **draft, waiting for Traven's approval.** Nothing below is built yet. The look is shown in the
+Status: 🟡 **draft v2, waiting for Traven's approval** (v1 look replaced after his feedback). Nothing below is built yet. The look is shown in the
 mockups (Design canvas "Pro Wave plug-ins: new look"); this file is the written rulebook that
 DeepSeek and Claude build from.
 
@@ -22,8 +22,8 @@ Pro-MB, Pro-DS, Pro-R 2/1, Saturn 2/1, Timeless 3/2, Volcano 3/2, Twin 3/2, One,
   bundled: **Inter** (UI) and **JetBrains Mono** (numbers). Our own wordmark: "PRO WAVE" plus the
   plug-in's own name.
 - Where our look gets close, we differ on purpose: our accent is Pro Wave blue (not yellow), our
-  knobs have a flat face with an outer arc (no pointer arrow), our window has a single top bar
-  carrying the name and presets, and our band dots are rings, not filled discs.
+  knobs are a lit cap inside a glowing outer arc with a short line indicator, our window has a
+  single translucent top bar carrying the name and presets, and our band nodes are glowing orbs.
 
 ## 1. Principles
 
@@ -89,6 +89,23 @@ Alpha rules: fills under curves 18–28 %, hover glow 35 %, disabled 40 %.
 
 Rule: repaint only while something moves (hover animation, audio playing, drag). Idle windows cost
 nothing.
+
+### 2.5 Surfaces (v2, after Traven's "more modern, more high quality" note)
+- **The display is the whole window.** Top bar (44 px) and bottom bar (34 px) are translucent and
+  sit over it; everything else floats on it.
+- **Glass panels** for every floating thing (band panel, knob rows, meters, knee, loudness):
+  fill `rgba(19,25,35,0.66)`, 16 px background blur, 1 px `rgba(255,255,255,0.08)` edge, 1 px
+  inner top highlight, soft drop shadow, radius 14–16 px. In egui this needs one blur pass on wgpu
+  (draw the display to a texture, blur it under each panel's rect, then draw the panel): a small
+  custom paint callback, done once in the shared library.
+- **Light**: curves get a two-layer bloom (wide soft + narrow) under a crisp 2.4 px core; spectra
+  and band fills use vertical gradients (strong near the curve, fading to nothing); a faint blue
+  radial glow at the top of the window; a soft vignette at the edges.
+- **Knobs**: dark radial-gradient cap with a top-left highlight and a cast shadow, thin track,
+  value arc with glow, 2.4 px light indicator line. Sizes 38 / 46 / 56 / 60 px.
+- **Band nodes**: orbs (white-hot centre into the band colour) with a halo; selected adds a ring.
+- Controls are borderless (soft fill, accent fill + inner ring when on); segmented controls sit in
+  a sunken track with a lit, glowing pill for the chosen item.
 
 ## 3. Components (one shared library, `fx_look.rs` + friends; GPU-drawn through egui/wgpu → Metal)
 
