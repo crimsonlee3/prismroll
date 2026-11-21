@@ -12,8 +12,24 @@ being captured. Reproduce first, then fix; do not change anything else in the sa
 on the mono path first — `InputSource::Mono(0)`, the strip's input ring on Mono, a mono-capable
 device — and A/B it against stereo, which is the fastest way to tell whether the break is in the mono
 capture path (capture → disk → arm) or in the device/arm path.
-Still asked of Traven: does monitoring work while recording doesn't, does the strip meter move while
-he speaks, and which input on the interface.
+**Decisive clue (Traven, 2026-11-21 19:00): he does NOT hear input monitoring.** So this is not a
+"recorded but empty file" bug — **no audio is reaching the monitor path at all**. That moves the
+suspect list, in order:
+
+1. **The device is not actually opened for that input** (wrong device, or `InputSource::Mono(0)` on an
+   interface whose input 1 is not the mic, or the input ring says Mono while the device is stereo-only
+   in the way it was opened).
+2. **The monitor feed is not being sent** — `SetInput(Some(feed))` and the monitor gate on the strip
+   (`monitor` flag, record-arm state, or the track's input being re-armed by the format ring).
+3. **The capture ring is live but the engine is not consuming it** (device callback running at a
+   different rate, or the feed silently dropped on device change).
+
+Reproduction order: confirm the device is being opened at all (log/status line), then that frames
+arrive in the capture callback (a counter), then that the monitor path is unmuted and the strip's
+monitor flag is on. Do not touch the file-writing path until audio is audible in monitoring — if he
+cannot hear it, nothing is arriving, and writing a file is a second problem.
+
+Still asked of Traven: which device/interface, and whether any other app (or Logic) sees that input.
 
 ## P1 — unambiguous, build now
 

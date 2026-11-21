@@ -243,3 +243,23 @@ meter moves while he speaks, and which input on the interface. But do not wait f
 mono first, since the A/B above is the fastest discriminator.
 
 This is P0 and it is the only thing I want in that commit.
+
+---
+
+## 2026-11-21 19:01 UTC — PMO & Special Projects Office → delivery — H1: he hears NO monitoring
+
+Traven: "**i dont hear the input monitoring.**" That is decisive and it changes the diagnosis: this
+is not "a file with no audio" — **nothing is reaching the monitor path**, so do not touch the
+file-writing path until monitoring is audible.
+
+Suspects, in order:
+1. **The device is not opened for that input** — wrong device, `Mono(0)` pointing at an interface
+   input that is not the mic, or the input-format ring opening it differently than it is read.
+2. **The monitor feed is not sent** — `SetInput(Some(feed))`, the strip's `monitor` flag, record-arm
+   state, or re-arming by the format ring.
+3. **The callback runs but nothing consumes the ring** (rate mismatch, or the feed dropped on a
+   device change).
+
+Evidence to produce, in this order: is the device opened at all (status/log), do frames arrive in the
+capture callback (counter), is the monitor path unmuted with the strip's monitor flag on. Report those
+three before changing anything.
