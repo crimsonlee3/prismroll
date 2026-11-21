@@ -2198,6 +2198,7 @@ fn instrument_slot(
     }
     let mut picked: Option<Option<crate::hosted_plugins::PluginInfo>> = None;
     let mut show_window = false;
+    let mut quick_sampler_picked = false;
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(220.0);
         if plugin.is_some() {
@@ -2207,6 +2208,16 @@ fn instrument_slot(
             }
             if ui.button(tr("No Plug-in (built-in instrument)")).clicked() {
                 picked = Some(None);
+                ui.close();
+            }
+            ui.separator();
+        }
+        // Pro Wave's own instrument, in the same menu as the hosted ones: a Quick Sampler
+        // starts empty and asks for a sample in its window.
+        if search.trim().is_empty() {
+            ui.label(egui::RichText::new("Pro Wave").size(9.5).weak());
+            if ui.button("Quick Sampler").clicked() {
+                quick_sampler_picked = true;
                 ui.close();
             }
             ui.separator();
@@ -2268,6 +2279,23 @@ fn instrument_slot(
         if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
             instance.open_editor(&p.tracks[i].name, false);
         }
+    }
+    if quick_sampler_picked {
+        if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
+            old.close_editor();
+        }
+        let t = &mut p.tracks[i];
+        t.plugin_instrument = None;
+        t.instrument = Some("Quick Sampler");
+        t.sampler = Some(crate::model::SamplerUse::new(
+            crate::sampler_load::SamplerSource::Audio {
+                // No sample yet: the window asks for one.
+                path: std::path::PathBuf::new(),
+                root: 60,
+                looped: false,
+            },
+        ));
+        *quick_sampler = crate::quick_sampler_ui::open_for(p, i);
     }
     match picked {
         Some(Some(info)) => {

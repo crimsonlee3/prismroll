@@ -73,6 +73,9 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
     let mut open = true;
     let mut q = quick;
     let mut done = false;
+    // A Quick Sampler picked from the instrument menu has no sample yet; the window asks for one.
+    let has_sample = !path.as_os_str().is_empty() && path.is_file();
+    let mut new_path: Option<PathBuf> = None;
     egui::Window::new(format!("{} · Quick Sampler", track.name))
         .id(egui::Id::unique("quick_sampler_window"))
         .open(&mut open)
@@ -108,101 +111,128 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
                     }
                 });
             });
+            if !has_sample {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(
+                        "No sample yet — drop an audio file on the track, or load one here.",
+                    )
+                    .size(11.0)
+                    .color(DIM),
+                );
+                ui.add_space(6.0);
+                if ui.button("Load sample…").clicked() {
+                    if let Some(picked) = rfd::FileDialog::new()
+                        .add_filter(
+                            "Audio",
+                            &["wav", "aif", "aiff", "mp3", "flac", "m4a", "caf"],
+                        )
+                        .pick_file()
+                    {
+                        new_path = Some(picked);
+                    }
+                }
+                ui.add_space(10.0);
+            }
             ui.add_space(8.0);
 
             // ---- waveform with the played part and the loop
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 170.0), Sense::hover());
-            ui.painter().rect_filled(rect, 4.0, WAVE_BG);
-            let peaks = peaks(&path);
-            if peaks.is_empty() {
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    "reading the sample…",
-                    FontId::proportional(12.0),
-                    DIM,
-                );
-            } else {
-                let mid = rect.center().y;
-                let half = rect.height() / 2.0 - 4.0;
-                let w = rect.width();
-                let bars = peaks.len().min(w as usize);
-                for i in 0..bars {
-                    let (lo, hi) = peaks[i * peaks.len() / bars];
-                    let x = rect.left() + i as f32 * (w / bars as f32);
-                    let x_in = (x - rect.left()) / w;
-                    let inside = x_in >= q.start && x_in <= q.end;
-                    let col = if inside {
-                        WAVE
-                    } else {
-                        Color32::from_gray(0x50)
-                    };
-                    ui.painter().line_segment(
-                        [
-                            pos2(x, mid - hi.min(1.0) * half),
-                            pos2(x, mid - lo.max(-1.0) * half),
-                        ],
-                        Stroke::new(1.0, col),
+            if has_sample {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 170.0), Sense::hover());
+                ui.painter().rect_filled(rect, 4.0, WAVE_BG);
+                let peaks = peaks(&path);
+                if peaks.is_empty() {
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "reading the sample…",
+                        FontId::proportional(12.0),
+                        DIM,
                     );
-                }
-                // Looped region, then the start/end handles on top.
-                if q.looped {
-                    let a = rect.left() + q.loop_start * w;
-                    let b = rect.left() + q.loop_end * w;
-                    ui.painter().rect_filled(
-                        Rect::from_min_max(pos2(a, rect.top()), pos2(b, rect.bottom())),
-                        0.0,
-                        Color32::from_rgba_unmultiplied(0x4a, 0x9e, 0xe0, 40),
-                    );
-                    for x in [a, b] {
+                } else {
+                    let mid = rect.center().y;
+                    let half = rect.height() / 2.0 - 4.0;
+                    let w = rect.width();
+                    let bars = peaks.len().min(w as usize);
+                    for i in 0..bars {
+                        let (lo, hi) = peaks[i * peaks.len() / bars];
+                        let x = rect.left() + i as f32 * (w / bars as f32);
+                        let x_in = (x - rect.left()) / w;
+                        let inside = x_in >= q.start && x_in <= q.end;
+                        let col = if inside {
+                            WAVE
+                        } else {
+                            Color32::from_gray(0x50)
+                        };
                         ui.painter().line_segment(
-                            [pos2(x, rect.top()), pos2(x, rect.bottom())],
-                            Stroke::new(1.5, LOOP),
+                            [
+                                pos2(x, mid - hi.min(1.0) * half),
+                                pos2(x, mid - lo.max(-1.0) * half),
+                            ],
+                            Stroke::new(1.0, col),
                         );
                     }
-                }
-                for (value, name) in [(q.start, "start"), (q.end, "end")] {
-                    let x = rect.left() + value * w;
-                    ui.painter().line_segment(
-                        [pos2(x, rect.top()), pos2(x, rect.bottom())],
-                        Stroke::new(2.0, MARK),
-                    );
-                    ui.painter().text(
-                        pos2(x + 3.0, rect.top() + 2.0),
-                        Align2::LEFT_TOP,
-                        name,
-                        FontId::proportional(9.0),
-                        MARK,
-                    );
-                }
-                // Dragging near a handle moves it.
-                let resp = ui.interact(rect, egui::Id::unique("quick_sampler_wave"), Sense::drag());
-                if resp.dragged() {
-                    if let Some(pt) = resp.interact_pointer_pos() {
-                        let f = ((pt.x - rect.left()) / w).clamp(0.0, 1.0);
-                        // The nearest of the four marks follows the pointer.
-                        let marks = [q.start, q.end, q.loop_start, q.loop_end];
-                        let nearest = marks
-                            .iter()
-                            .enumerate()
-                            .min_by(|a, b| {
-                                (a.1 - f)
-                                    .abs()
-                                    .partial_cmp(&(b.1 - f).abs())
-                                    .unwrap_or(std::cmp::Ordering::Equal)
-                            })
-                            .map(|(i, _)| i)
-                            .unwrap_or(0);
-                        match nearest {
-                            0 => q.start = f.min(q.end - 0.001),
-                            1 => q.end = f.max(q.start + 0.001),
-                            2 => q.loop_start = f.min(q.loop_end - 0.001),
-                            _ => q.loop_end = f.max(q.loop_start + 0.001),
+                    // Looped region, then the start/end handles on top.
+                    if q.looped {
+                        let a = rect.left() + q.loop_start * w;
+                        let b = rect.left() + q.loop_end * w;
+                        ui.painter().rect_filled(
+                            Rect::from_min_max(pos2(a, rect.top()), pos2(b, rect.bottom())),
+                            0.0,
+                            Color32::from_rgba_unmultiplied(0x4a, 0x9e, 0xe0, 40),
+                        );
+                        for x in [a, b] {
+                            ui.painter().line_segment(
+                                [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                                Stroke::new(1.5, LOOP),
+                            );
+                        }
+                    }
+                    for (value, name) in [(q.start, "start"), (q.end, "end")] {
+                        let x = rect.left() + value * w;
+                        ui.painter().line_segment(
+                            [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                            Stroke::new(2.0, MARK),
+                        );
+                        ui.painter().text(
+                            pos2(x + 3.0, rect.top() + 2.0),
+                            Align2::LEFT_TOP,
+                            name,
+                            FontId::proportional(9.0),
+                            MARK,
+                        );
+                    }
+                    // Dragging near a handle moves it.
+                    let resp =
+                        ui.interact(rect, egui::Id::unique("quick_sampler_wave"), Sense::drag());
+                    if resp.dragged() {
+                        if let Some(pt) = resp.interact_pointer_pos() {
+                            let f = ((pt.x - rect.left()) / w).clamp(0.0, 1.0);
+                            // The nearest of the four marks follows the pointer.
+                            let marks = [q.start, q.end, q.loop_start, q.loop_end];
+                            let nearest = marks
+                                .iter()
+                                .enumerate()
+                                .min_by(|a, b| {
+                                    (a.1 - f)
+                                        .abs()
+                                        .partial_cmp(&(b.1 - f).abs())
+                                        .unwrap_or(std::cmp::Ordering::Equal)
+                                })
+                                .map(|(i, _)| i)
+                                .unwrap_or(0);
+                            match nearest {
+                                0 => q.start = f.min(q.end - 0.001),
+                                1 => q.end = f.max(q.start + 0.001),
+                                2 => q.loop_start = f.min(q.loop_end - 0.001),
+                                _ => q.loop_end = f.max(q.loop_start + 0.001),
+                            }
                         }
                     }
                 }
             }
+
             ui.add_space(8.0);
 
             // ---- controls
@@ -264,6 +294,13 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
     if let Some(track) = p.tracks.get_mut(ti) {
         if let Some(sampler) = track.sampler.as_mut() {
             sampler.quick = q;
+            if let Some(path) = new_path {
+                sampler.source = SamplerSource::Audio {
+                    path,
+                    root,
+                    looped: q.looped,
+                };
+            }
         }
     }
     if done || !open {
