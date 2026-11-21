@@ -1,7 +1,8 @@
 //! cpal output: owns the stream, the command producer and the shared state.
+use crate::analyzer::Analyzer;
 use crate::core::{
     dsp_load, AudioClip, ClipEdit, Command, EngineCore, EngineState, Garbage, MidiOutEvent, Shared,
-    StateReader,
+    StateReader, MASTER_TRACK, MAX_TRACKS,
 };
 use crate::disk::{AudioError, AudioFile, DiskThread, FileSpan};
 use crate::mtc::MtcMessage;
@@ -259,6 +260,8 @@ pub struct Engine {
     midi_out: Option<rtrb::Consumer<MidiOutEvent>>,
     mtc_out: Option<rtrb::Consumer<MtcMessage>>,
     clock_out: Option<rtrb::Consumer<crate::clock::ClockMessage>>,
+    /// Per-strip GUI analyzers, then the master's at index [`MAX_TRACKS`].
+    analyzers: Vec<Option<Analyzer>>,
     sample_rate: u32,
     device_name: String,
     /// The id the engine was opened with, `None` for the system's default output.
@@ -442,6 +445,7 @@ impl Engine {
             midi_out: readers.midi,
             mtc_out: readers.mtc,
             clock_out: readers.clock,
+            analyzers: readers.analyzers,
             sample_rate: info.sample_rate,
             device_name: info.device_name,
             device_id: None,
@@ -554,6 +558,7 @@ impl Engine {
             midi_out: readers.midi,
             mtc_out: readers.mtc,
             clock_out: readers.clock,
+            analyzers: readers.analyzers,
             sample_rate,
             device_name,
             device_id: None,
@@ -599,6 +604,28 @@ impl Engine {
     pub fn state(&mut self) -> &EngineState {
         self.state.read()
     }
+
+    /// The GUI analyzer of `track`'s inserts (spectrum fill, level history, GR trace); pass
+    /// [`MASTER_TRACK`] for the Stereo Out strip. Refreshes the snapshots before returning, so
+    /// the callers can draw immediately. `None` for an out-of-range track.
+    ///
+    /// Enable it while the plug-in window is open and disable it when the window closes:
+    /// `engine.analyzer(track)?.set_enabled(true)`. For a window on one insert, also call
+    /// `watch_slot(slot)` so the spectrum is that insert's post-insert signal; without it the
+    /// analyzer shows the whole strip's insert chain.
+    pub fn analyzer(&mut self, track: u16) -> Option<&mut Analyzer> {
+        let slot = if track == MASTER_TRACK {
+            MAX_TRACKS
+        } else if (track as usize) < MAX_TRACKS {
+            track as usize
+        } else {
+            return None;
+        };
+        let analyzer = self.analyzers.get_mut(slot)?.as_mut()?;
+        analyzer.update();
+        Some(analyzer)
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }

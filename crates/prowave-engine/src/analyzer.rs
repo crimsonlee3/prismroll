@@ -1,0 +1,797 @@
+//! Audio → GUI analysis tap for the plug-in windows: **spectrum fill**, **level history** and
+//! the **GR trace**.
+//!
+//! The audio thread writes into preallocated triple buffers; the GUI thread reads the newest
+//! complete snapshot. The audio side is wait-free: it never locks, waits for the GUI or
+//! allocates. The GUI side ([`Spectrum`] and [`History`]) copies a published snapshot out of the
+//! triple buffer; a reader that falls behind simply skips the frames it did not see, which is
+//! exactly what a display driven at 30–60 Hz wants.
+//!
+//! [`AnalyzerTap`] owns every buffer it needs (FFT tables, window, sample ring, scratch and the
+//! triple-buffer slots) from construction, so [`AnalyzerTap::push`] performs no allocation, no
+//! syscall and no formatting.
+//!
+//! # Reading from the GUI
+//!
+//! [`Spectrum`] and [`History`] are snapshots, refreshed by [`Analyzer::update`] (or
+//! [`Spectrum::update`] / [`History::update`] individually):
+//!
+//! ```ignore
+//! // Once per frame, while the plug-in window is open:
+//! analyzer.set_enabled(true);
+//! analyzer.watch_slot(slot);          // this insert's post-insert signal
+//! analyzer.update();
+//! for (i, db) in analyzer.spectrum.bins().iter().enumerate() { /* spectrum fill */ }
+//! let level = analyzer.history.peak();                       // level history
+//! for &(seconds_ago, reduction_db) in analyzer.history.trace() { /* GR trace */ }
+//! ```
+//!
+//! The `&mut self` on `update` matters: a `&[f32]` returned by `bins()` borrows the last
+//! snapshot. Calling `update()` in place is what makes an update sound; it is deliberately not
+//! hidden behind `&self`, because swapping a snapshot while a caller still holds a slice into
+//! the old one would not be safe.
+//!
+//! # Audio-thread cost
+//!
+//! A 512-point FFT is run once per `sample_rate / 50` samples (about 50 Hz) over the newest 512
+//! samples, only while the tap is enabled. The engine caches the enabled flag once per callback
+//! and skips the tap entirely otherwise. The analyzer is disabled by default; the GUI enables the
+//! tap while a plug-in window is open, so a closed window costs nothing.
+#![forbid(unsafe_code)]
+
+use crate::convolver::Fft;
+use crate::triple::{triple_buffer, Reader, Writer};
+use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// FFT length: 512 points, as the plug-in display asks for.
+pub const FFT_SIZE: usize = 512;
+/// Magnitudes published to the GUI: 512 bins, linearly spaced from 0 Hz to Nyquist (the FFT
+/// axis the plug-in displays draw). This is the number the spectrum fill draws.
+pub const BINS: usize = 512;
+/// Lowest frequency of the audible range the spectrum display labels, in Hz.
+pub const MIN_HZ: f32 = 20.0;
+/// Highest frequency of the audible range the spectrum display labels, in Hz.
+pub const MAX_HZ: f32 = 20_000.0;
+/// Magnitudes at or below this are reported as the floor. Silence reads exactly this value.
+pub const FLOOR_DB: f32 = -120.0;
+/// Meter records per second in the level history and the GR trace.
+pub const HISTORY_HZ: f32 = 60.0;
+/// Seconds of level and gain-reduction history kept (about 2 s).
+pub const HISTORY_SECONDS: f32 = 2.0;
+/// Meter records in [`History`]: 120 at 60 Hz.
+pub const HISTORY_LEN: usize = (HISTORY_HZ as usize) * (HISTORY_SECONDS as usize);
+
+/// Target value meaning "analyze the whole insert chain", not one slot.
+const NO_SLOT: usize = usize::MAX;
+/// Target publish rate of the spectrum. Inside the 30–60 Hz the GUI runs at.
+const TARGET_SPECTRUM_HZ: f32 = 50.0;
+/// Hann window coherent gain is 1/2, so a full-scale sine leaves `N/4` in its FFT bin.
+const WINDOW_SUM: f32 = FFT_SIZE as f32 * 0.5;
+const SCALE: f32 = 2.0 / WINDOW_SUM;
+
+/// A 512-bin spectrum snapshot, in dB.
+#[derive(Clone, Copy)]
+struct SpectrumFrame {
+    bins: [f32; BINS],
+    sample_rate: f32,
+    revision: u64,
+}
+
+impl SpectrumFrame {
+    fn silence(sample_rate: f32) -> Self {
+        Self {
+            bins: [FLOOR_DB; BINS],
+            sample_rate,
+            revision: 0,
+        }
+    }
+}
+
+/// One 60 Hz meter record: the input and output of the insert (or insert chain), plus the gain
+/// reduction it took.
+#[derive(Clone, Copy, Default)]
+struct MeterSample {
+    input_peak: f32,
+    input_rms: f32,
+    output_peak: f32,
+    output_rms: f32,
+    reduction_db: f32,
+}
+
+/// A published history snapshot: the ring in chronological order (oldest first), the number of
+/// valid records, and the newest record for the one-line meters.
+#[derive(Clone, Copy)]
+struct HistoryFrame {
+    samples: [MeterSample; HISTORY_LEN],
+    len: usize,
+    latest: MeterSample,
+    revision: u64,
+}
+
+impl HistoryFrame {
+    fn empty() -> Self {
+        Self {
+            samples: [MeterSample::default(); HISTORY_LEN],
+            len: 0,
+            latest: MeterSample::default(),
+            revision: 0,
+        }
+    }
+}
+
+/// Everything the audio side needs, shared read-only by every tap of one engine: the FFT's
+/// twiddle/bit-reversal tables, the Hann window and the display-bin mapping. Allocated once on
+/// the UI thread.
+struct Kernel {
+    fft: Fft,
+    window: [f32; FFT_SIZE],
+    sample_rate: f32,
+    hop: usize,
+    /// Fractional FFT bin of each display bin.
+    bin_pos: [f32; BINS],
+}
+
+impl Kernel {
+    fn new(sample_rate: f32) -> Self {
+        let sample_rate = if sample_rate.is_finite() && sample_rate > 0.0 {
+            sample_rate
+        } else {
+            48_000.0
+        };
+        let fft = Fft::new(FFT_SIZE);
+        let window = std::array::from_fn(|n| 0.5 - 0.5 * (TAU * n as f32 / FFT_SIZE as f32).cos());
+        // One FFT per 20 ms: 50 Hz at every sample rate, with a floor so very low rates do not
+        // turn into a per-sample FFT.
+        let hop = ((sample_rate / TARGET_SPECTRUM_HZ).round() as usize).clamp(FFT_SIZE / 8, 8192);
+        // The display is linear from 0 Hz to Nyquist, so display bin i sits at `i / BINS` of the
+        // one-sided FFT. Two display bins share each FFT bin; the peak-preserving pick in
+        // `analyze` keeps a narrow line from falling between them.
+        let bin_pos =
+            std::array::from_fn(|i| i.min(BINS - 1) as f32 * (FFT_SIZE as f32 * 0.5) / BINS as f32);
+        Self {
+            fft,
+            window,
+            sample_rate,
+            hop,
+            bin_pos,
+        }
+    }
+}
+
+/// The GUI's spectrum fill: magnitudes in dB, 512 bins linearly spaced from 0 Hz to Nyquist.
+/// The display's audible 20 Hz–20 kHz range ([`MIN_HZ`]..[`MAX_HZ`]) is inside that axis.
+///
+/// Call [`Spectrum::update`] once per GUI frame (or use [`Analyzer::update`]), then read
+/// [`Spectrum::bins`].
+pub struct Spectrum {
+    reader: Reader<SpectrumFrame>,
+    frame: SpectrumFrame,
+}
+
+impl Spectrum {
+    fn new(reader: Reader<SpectrumFrame>, sample_rate: f32) -> Self {
+        Self {
+            reader,
+            frame: SpectrumFrame::silence(sample_rate),
+        }
+    }
+
+    /// Takes the newest published spectrum. Wait-free. Returns whether a new frame arrived.
+    pub fn update(&mut self) -> bool {
+        let next = *self.reader.read();
+        let changed = next.revision != self.frame.revision;
+        if changed {
+            self.frame = next;
+        }
+        changed
+    }
+
+    /// The newest 512 magnitudes in dB, lowest frequency first (0 Hz to Nyquist). Feeds the
+    /// plug-in window's spectrum fill. Silence is [`FLOOR_DB`] in every bin.
+    pub fn bins(&self) -> &[f32] {
+        &self.frame.bins
+    }
+
+    /// The sample rate the analysis ran at, for the frequency labels of the spectrum fill.
+    pub fn sample_rate(&self) -> f32 {
+        self.frame.sample_rate
+    }
+
+    /// Frequency of display bin `i`, in Hz. The bins are linearly spaced from 0 Hz to Nyquist,
+    /// the same axis the plug-in displays draw.
+    pub fn bin_hz(&self, i: usize) -> f32 {
+        let rate = self.frame.sample_rate;
+        i.min(BINS - 1) as f32 * (rate * 0.5) / BINS as f32
+    }
+}
+
+/// The GUI's level history and GR trace for one insert (or insert chain).
+///
+/// [`History::peak`] and [`History::rms`] describe the signal **into** the insert; the output
+/// pair is available from [`History::output_peak`] / [`History::output_rms`]. The
+/// [`History::trace`] is what the dynamics windows draw as the GR history line; the
+/// [`History::level_trace`] is the matching level history.
+pub struct History {
+    reader: Reader<HistoryFrame>,
+    frame: HistoryFrame,
+    trace: Vec<(f32, f32)>,
+    levels: Vec<(f32, f32)>,
+}
+
+impl History {
+    fn new(reader: Reader<HistoryFrame>) -> Self {
+        Self {
+            reader,
+            frame: HistoryFrame::empty(),
+            trace: Vec::with_capacity(HISTORY_LEN),
+            levels: Vec::with_capacity(HISTORY_LEN),
+        }
+    }
+
+    /// Takes the newest published meter history. Wait-free. Returns whether a new frame arrived.
+    pub fn update(&mut self) -> bool {
+        let next = *self.reader.read();
+        if next.revision == self.frame.revision {
+            return false;
+        }
+        self.frame = next;
+        self.trace.clear();
+        self.levels.clear();
+        for i in 0..self.frame.len {
+            let age = (self.frame.len - 1 - i) as f32 / HISTORY_HZ;
+            let s = self.frame.samples[i];
+            self.trace.push((age, s.reduction_db));
+            self.levels.push((age, s.input_peak));
+        }
+        true
+    }
+
+    /// Newest input peak (linear), for the level meter above the display.
+    pub fn peak(&self) -> f32 {
+        self.frame.latest.input_peak
+    }
+
+    /// Newest input RMS (linear), for the level meter above the display.
+    pub fn rms(&self) -> f32 {
+        self.frame.latest.input_rms
+    }
+
+    /// Newest gain reduction in dB (0 or more), for the GR read-out.
+    pub fn reduction_db(&self) -> f32 {
+        self.frame.latest.reduction_db
+    }
+
+    /// Newest output peak (linear), after the insert.
+    pub fn output_peak(&self) -> f32 {
+        self.frame.latest.output_peak
+    }
+
+    /// Newest output RMS (linear), after the insert.
+    pub fn output_rms(&self) -> f32 {
+        self.frame.latest.output_rms
+    }
+
+    /// The GR history: `(seconds ago, reduction dB)`, oldest first (largest age first) so a
+    /// display can draw it left to right. Up to [`HISTORY_LEN`] points.
+    pub fn trace(&self) -> &[(f32, f32)] {
+        &self.trace
+    }
+
+    /// The matching level history: `(seconds ago, input peak)`, oldest first. Feeds the
+    /// dynamics windows' level history.
+    pub fn level_trace(&self) -> &[(f32, f32)] {
+        &self.levels
+    }
+
+    /// How many seconds of history the trace currently holds.
+    pub fn span_seconds(&self) -> f32 {
+        self.frame.len as f32 / HISTORY_HZ
+    }
+}
+
+/// GUI-side handles for one insert/track: the spectrum fill and the level/GR history.
+///
+/// The engine returns one per track (and one for the master strip); a plug-in window enables it
+/// while it is open and calls [`Analyzer::update`] once per frame.
+pub struct Analyzer {
+    /// Spectrum fill.
+    pub spectrum: Spectrum,
+    /// Level history and GR trace.
+    pub history: History,
+    enabled: Arc<AtomicBool>,
+    /// Which insert slot of the strip to watch, or [`NO_SLOT`] for the whole chain.
+    slot: Arc<AtomicUsize>,
+}
+
+impl Analyzer {
+    fn new(
+        spectrum: Spectrum,
+        history: History,
+        enabled: Arc<AtomicBool>,
+        slot: Arc<AtomicUsize>,
+    ) -> Self {
+        Self {
+            spectrum,
+            history,
+            enabled,
+            slot,
+        }
+    }
+
+    /// Turns the audio-side tap on or off. The audio thread checks it once per callback; a
+    /// closed plug-in window costs nothing. Enabled is off initially.
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether the audio-side tap is on.
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Watches insert `slot` of this strip: the spectrum is the signal after that insert, and
+    /// the level/GR history is that insert's input, output and gain reduction. Call this when a
+    /// plug-in window opens on the slot. The audio thread reads it once per callback.
+    pub fn watch_slot(&self, slot: usize) {
+        self.slot.store(slot, Ordering::Relaxed);
+    }
+
+    /// Watches the whole insert chain (the default): the spectrum is the strip's post-insert
+    /// signal and the reduction is the chain's largest.
+    pub fn watch_chain(&self) {
+        self.slot.store(NO_SLOT, Ordering::Relaxed);
+    }
+
+    /// The insert slot being watched, if any.
+    pub fn watched_slot(&self) -> Option<usize> {
+        let slot = self.slot.load(Ordering::Relaxed);
+        if slot == NO_SLOT {
+            None
+        } else {
+            Some(slot)
+        }
+    }
+
+    /// Refreshes both snapshots. Call once per GUI frame; returns whether either changed.
+    pub fn update(&mut self) -> bool {
+        let spectrum = self.spectrum.update();
+        let history = self.history.update();
+        spectrum || history
+    }
+
+    /// The spectrum fill handle.
+    pub fn spectrum(&self) -> &Spectrum {
+        &self.spectrum
+    }
+
+    /// The level-history / GR-trace handle.
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+}
+
+/// The audio-thread side of one strip's analysis tap. A plug-in window selects which insert slot
+/// of the strip it watches (or the whole chain).
+///
+/// Created (with its GUI half) by [`AnalyzerTap::new`] or [`bank`]. [`AnalyzerTap::push`] is the
+/// only audio-thread call: it is wait-free, allocation-free, lock-free and syscall-free.
+pub struct AnalyzerTap {
+    kernel: Arc<Kernel>,
+    enabled: Arc<AtomicBool>,
+    slot: Arc<AtomicUsize>,
+    spectrum: Writer<SpectrumFrame>,
+    history_out: Writer<HistoryFrame>,
+    /// Newest 512 post-insert samples, circular.
+    ring: [f32; FFT_SIZE],
+    ring_pos: usize,
+    since_fft: usize,
+    /// FFT scratch.
+    re: [f32; FFT_SIZE],
+    im: [f32; FFT_SIZE],
+    revision: u64,
+    /// Meter accumulators since the previous 60 Hz record.
+    input_peak: f32,
+    input_sum: f32,
+    output_peak: f32,
+    output_sum: f32,
+    reduction: f32,
+    frames: u32,
+    history_hop: usize,
+    history: [MeterSample; HISTORY_LEN],
+    history_head: usize,
+    history_len: usize,
+}
+
+impl AnalyzerTap {
+    /// Builds an audio-side tap and its GUI counterpart. All buffers, the FFT tables and the
+    /// triple-buffer slots are allocated here, before the audio callback runs.
+    pub fn new(sample_rate: f32) -> (Self, Analyzer) {
+        Self::with_kernel(Arc::new(Kernel::new(sample_rate)))
+    }
+
+    fn with_kernel(kernel: Arc<Kernel>) -> (Self, Analyzer) {
+        let sample_rate = kernel.sample_rate;
+        let history_hop = ((sample_rate / HISTORY_HZ).round() as usize).max(1);
+        let (spectrum_writer, spectrum_reader) = triple_buffer(SpectrumFrame::silence(sample_rate));
+        let (history_writer, history_reader) = triple_buffer(HistoryFrame::empty());
+        let enabled = Arc::new(AtomicBool::new(false));
+        let slot = Arc::new(AtomicUsize::new(NO_SLOT));
+        let tap = Self {
+            kernel,
+            enabled: enabled.clone(),
+            slot: slot.clone(),
+            spectrum: spectrum_writer,
+            history_out: history_writer,
+            ring: [0.0; FFT_SIZE],
+            ring_pos: 0,
+            since_fft: 0,
+            re: [0.0; FFT_SIZE],
+            im: [0.0; FFT_SIZE],
+            revision: 1,
+            input_peak: 0.0,
+            input_sum: 0.0,
+            output_peak: 0.0,
+            output_sum: 0.0,
+            reduction: 0.0,
+            frames: 0,
+            history_hop,
+            history: [MeterSample::default(); HISTORY_LEN],
+            history_head: 0,
+            history_len: 0,
+        };
+        let analyzer = Analyzer::new(
+            Spectrum::new(spectrum_reader, sample_rate),
+            History::new(history_reader),
+            enabled,
+            slot,
+        );
+        (tap, analyzer)
+    }
+
+    /// The sample rate this tap analyzes at.
+    pub fn sample_rate(&self) -> f32 {
+        self.kernel.sample_rate
+    }
+
+    /// Whether the GUI has this tap enabled. Called once per audio callback by the engine.
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// The insert slot the GUI wants watched, or `None` for the whole chain. Called once per
+    /// audio callback by the engine.
+    pub fn target_slot(&self) -> Option<usize> {
+        let slot = self.slot.load(Ordering::Relaxed);
+        if slot == NO_SLOT {
+            None
+        } else {
+            Some(slot)
+        }
+    }
+
+    /// Clears the sample ring and the published history. Called by the engine when the GUI
+    /// reopens the window, so the display starts from silence instead of old data. Wait-free.
+    pub fn reset(&mut self) {
+        self.ring.fill(0.0);
+        self.ring_pos = 0;
+        self.since_fft = 0;
+        self.re.fill(0.0);
+        self.im.fill(0.0);
+        self.input_peak = 0.0;
+        self.input_sum = 0.0;
+        self.output_peak = 0.0;
+        self.output_sum = 0.0;
+        self.reduction = 0.0;
+        self.frames = 0;
+        self.history = [MeterSample::default(); HISTORY_LEN];
+        self.history_head = 0;
+        self.history_len = 0;
+        self.publish_spectrum(&[FLOOR_DB; BINS]);
+        self.publish_history();
+    }
+
+    /// One audio frame: `input` is the signal going into the insert, `output` the signal coming
+    /// out of it (the post-insert signal the spectrum shows), and `reduction_db` the insert's
+    /// current gain reduction. Wait-free and allocation-free.
+    #[inline]
+    pub fn push(&mut self, input: (f32, f32), output: (f32, f32), reduction_db: f32) {
+        let (il, ir) = (finite(input.0), finite(input.1));
+        let (ol, or) = (finite(output.0), finite(output.1));
+
+        self.input_peak = self.input_peak.max(il.abs().max(ir.abs()));
+        self.input_sum += il * il + ir * ir;
+        self.output_peak = self.output_peak.max(ol.abs().max(or.abs()));
+        self.output_sum += ol * ol + or * or;
+        let reduction = if reduction_db.is_finite() {
+            reduction_db.max(0.0)
+        } else {
+            0.0
+        };
+        self.reduction = self.reduction.max(reduction);
+        self.frames = self.frames.saturating_add(1);
+
+        // The spectrum is of the post-insert signal: mono-summed for a single trace, which is
+        // what the plug-in displays show for a stereo strip.
+        self.ring[self.ring_pos] = (ol + or) * 0.5;
+        self.ring_pos += 1;
+        if self.ring_pos == FFT_SIZE {
+            self.ring_pos = 0;
+        }
+        self.since_fft += 1;
+        if self.since_fft >= self.kernel.hop {
+            self.since_fft = 0;
+            self.analyze();
+        }
+
+        if self.frames as usize >= self.history_hop {
+            self.finish_history_tick();
+        }
+    }
+
+    /// Runs the windowed 512-point FFT over the newest samples and publishes the dB bins.
+    fn analyze(&mut self) {
+        let n = FFT_SIZE;
+        let start = self.ring_pos;
+        for i in 0..n {
+            self.re[i] = self.ring[(start + i) % n] * self.kernel.window[i];
+            self.im[i] = 0.0;
+        }
+        self.kernel.fft.run(&mut self.re, &mut self.im, false);
+
+        // One-sided magnitude of each FFT bin, scaled so a full-scale sine reads 0 dB.
+        let mut mags = [0.0f32; FFT_SIZE / 2 + 1];
+        for (k, mag) in mags.iter_mut().enumerate() {
+            *mag = (self.re[k] * self.re[k] + self.im[k] * self.im[k]).sqrt() * SCALE;
+        }
+
+        // Resample the one-sided FFT onto the display's 512 linear bins. Taking the larger of
+        // the two neighbours keeps a narrow peak from falling between two display bins.
+        let mut bins = [FLOOR_DB; BINS];
+        let last = FFT_SIZE / 2;
+        for (i, db) in bins.iter_mut().enumerate() {
+            let pos = self.kernel.bin_pos[i];
+            let k = (pos as usize).min(last);
+            let m = if k >= last {
+                mags[last]
+            } else {
+                mags[k].max(mags[k + 1])
+            };
+            *db = if m > 0.0 {
+                (20.0 * m.log10()).max(FLOOR_DB)
+            } else {
+                FLOOR_DB
+            };
+        }
+        self.publish_spectrum(&bins);
+    }
+
+    fn publish_spectrum(&mut self, bins: &[f32; BINS]) {
+        let frame = SpectrumFrame {
+            bins: *bins,
+            sample_rate: self.kernel.sample_rate,
+            revision: self.revision,
+        };
+        self.revision = self.revision.wrapping_add(1);
+        *self.spectrum.input() = frame;
+        self.spectrum.publish();
+    }
+
+    fn finish_history_tick(&mut self) {
+        let frames = self.frames.max(1) as f32;
+        let sample = MeterSample {
+            input_peak: self.input_peak,
+            input_rms: (self.input_sum / (2.0 * frames)).sqrt(),
+            output_peak: self.output_peak,
+            output_rms: (self.output_sum / (2.0 * frames)).sqrt(),
+            reduction_db: self.reduction,
+        };
+        self.history[self.history_head] = sample;
+        self.history_head += 1;
+        if self.history_head == HISTORY_LEN {
+            self.history_head = 0;
+        }
+        self.history_len = (self.history_len + 1).min(HISTORY_LEN);
+        self.input_peak = 0.0;
+        self.input_sum = 0.0;
+        self.output_peak = 0.0;
+        self.output_sum = 0.0;
+        self.reduction = 0.0;
+        self.frames = 0;
+        self.publish_history();
+    }
+
+    fn publish_history(&mut self) {
+        let mut frame = HistoryFrame {
+            samples: [MeterSample::default(); HISTORY_LEN],
+            len: self.history_len,
+            latest: self.history[(self.history_head + HISTORY_LEN - 1) % HISTORY_LEN],
+            revision: self.revision,
+        };
+        self.revision = self.revision.wrapping_add(1);
+        let first = (self.history_head + HISTORY_LEN - self.history_len) % HISTORY_LEN;
+        for (i, sample) in frame.samples.iter_mut().enumerate().take(self.history_len) {
+            *sample = self.history[(first + i) % HISTORY_LEN];
+        }
+        *self.history_out.input() = frame;
+        self.history_out.publish();
+    }
+}
+
+/// A preallocated bank of `count` taps for one engine (the engine uses one per track and one
+/// for the master strip), sharing one set of FFT tables and one Hann window. Called once before
+/// the audio thread starts.
+pub fn bank(sample_rate: f32, count: usize) -> (Vec<AnalyzerTap>, Vec<Analyzer>) {
+    let kernel = Arc::new(Kernel::new(sample_rate));
+    let mut taps = Vec::with_capacity(count);
+    let mut readers = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (tap, reader) = AnalyzerTap::with_kernel(kernel.clone());
+        taps.push(tap);
+        readers.push(reader);
+    }
+    (taps, readers)
+}
+
+#[inline]
+fn finite(x: f32) -> f32 {
+    if x.is_finite() {
+        x
+    } else {
+        0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    use std::sync::{Arc, Barrier};
+
+    fn sine(sample_rate: f32, hz: f32, n: usize) -> f32 {
+        (TAU * hz * n as f32 / sample_rate).sin()
+    }
+
+    fn loudest_bin(spectrum: &Spectrum) -> (usize, f32) {
+        let mut best = (0usize, f32::NEG_INFINITY);
+        for (i, &db) in spectrum.bins().iter().enumerate() {
+            if db > best.1 {
+                best = (i, db);
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn a_kilohertz_sine_lands_in_the_expected_spectrum_bin() {
+        let rate = 48_000.0;
+        let (mut tap, mut gui) = AnalyzerTap::new(rate);
+        // More than the 512-sample window plus one publish hop.
+        for n in 0..(rate as usize / 4) {
+            let s = 0.5 * sine(rate, 1000.0, n);
+            tap.push((s, s), (s, s), 0.0);
+        }
+        gui.update();
+        let (bin, db) = loudest_bin(&gui.spectrum);
+        let hz = gui.spectrum.bin_hz(bin);
+        // One FFT bin at 48 kHz is 93.75 Hz; the display peak must be inside that.
+        assert!(
+            (hz - 1000.0).abs() <= rate / FFT_SIZE as f32,
+            "1 kHz peak landed at bin {bin} = {hz} Hz"
+        );
+        assert!(
+            (db - (-6.02)).abs() < 2.0,
+            "a half-scale sine should read about -6 dB, got {db} dB"
+        );
+        assert_eq!(gui.spectrum.bins().len(), BINS);
+        assert_eq!(gui.spectrum.sample_rate(), rate);
+    }
+
+    #[test]
+    fn silence_reads_as_the_floor_in_every_bin() {
+        let (mut tap, mut gui) = AnalyzerTap::new(48_000.0);
+        for _ in 0..20_000 {
+            tap.push((0.0, 0.0), (0.0, 0.0), 0.0);
+        }
+        gui.update();
+        assert!(gui.spectrum.bins().iter().all(|&db| db == FLOOR_DB));
+        assert_eq!(gui.history.peak(), 0.0);
+        assert_eq!(gui.history.rms(), 0.0);
+        assert_eq!(gui.history.reduction_db(), 0.0);
+    }
+
+    #[test]
+    fn the_history_ring_wraps_and_keeps_the_newest_two_seconds() {
+        let rate = 48_000.0;
+        let hop = (rate / HISTORY_HZ).round() as usize; // 800 samples per meter record
+        let (mut tap, mut gui) = AnalyzerTap::new(rate);
+        let ticks = HISTORY_LEN + 30;
+        let total = ticks * hop;
+        for n in 0..total {
+            let tick = n / hop;
+            let s = 0.5 * sine(rate, 1000.0, n);
+            tap.push((s, s), (s, s), tick as f32);
+        }
+        gui.update();
+        let trace = gui.history.trace();
+        assert_eq!(trace.len(), HISTORY_LEN, "the ring keeps 2 s and no more");
+        // Oldest first, ages falling from just under 2 s to zero.
+        assert!(trace[0].0 > 1.9 && trace[0].0 <= 2.0, "{}", trace[0].0);
+        assert_eq!(trace.last().copied(), Some((0.0, (ticks - 1) as f32)));
+        for pair in trace.windows(2) {
+            assert!(pair[0].0 > pair[1].0, "ages run backwards");
+        }
+        // The first 30 records were overwritten: the oldest age is (HISTORY_LEN - 1) / 60.
+        let expected_age = (HISTORY_LEN - 1) as f32 / HISTORY_HZ;
+        assert!((trace[0].0 - expected_age).abs() < 1e-4);
+        assert!((gui.history.peak() - 0.5).abs() < 0.01);
+        assert!((gui.history.rms() - 0.5 / 2f32.sqrt()).abs() < 0.01);
+        assert!(gui.history.level_trace().len() == HISTORY_LEN);
+    }
+
+    #[test]
+    fn the_audio_side_never_allocates() {
+        let (mut tap, _gui) = AnalyzerTap::new(48_000.0);
+        // Prime every code path (including the first FFT publish) before the guard.
+        for n in 0..2048 {
+            let s = 0.5 * sine(48_000.0, 1000.0, n);
+            tap.push((s, s), (s, s), 3.0);
+        }
+        assert_no_alloc::assert_no_alloc(|| {
+            for n in 0..20_000 {
+                let s = 0.5 * sine(48_000.0, 1000.0, n);
+                tap.push((s, s), (s, s), 3.0);
+            }
+            tap.reset();
+        });
+    }
+
+    #[test]
+    fn the_gui_read_side_makes_progress_against_a_running_writer() {
+        let (mut tap, mut gui) = AnalyzerTap::new(48_000.0);
+        let done = Arc::new(AtomicBool::new(false));
+        let reads = Arc::new(AtomicU64::new(0));
+        let barrier = Arc::new(Barrier::new(2));
+
+        let writer_done = done.clone();
+        let writer_barrier = barrier.clone();
+        let writer = std::thread::spawn(move || {
+            writer_barrier.wait();
+            for n in 0..200_000 {
+                let s = 0.5 * sine(48_000.0, 1000.0, n);
+                tap.push((s, s), (s, s), 0.0);
+                if n % 256 == 0 {
+                    std::thread::yield_now();
+                }
+            }
+            writer_done.store(true, Ordering::Release);
+        });
+
+        let reader_done = done.clone();
+        let reader_reads = reads.clone();
+        let reader = std::thread::spawn(move || {
+            barrier.wait();
+            let mut revision = 0;
+            while !reader_done.load(Ordering::Acquire) {
+                gui.update();
+                revision = gui.spectrum.frame.revision;
+                reader_reads.fetch_add(1, Ordering::Relaxed);
+                std::thread::yield_now();
+            }
+            gui.update();
+            (reader_reads.load(Ordering::Relaxed), revision)
+        });
+
+        match writer.join() {
+            Ok(()) => {}
+            Err(_) => panic!("writer thread panicked"),
+        }
+        let (updates, revision) = match reader.join() {
+            Ok(result) => result,
+            Err(_) => panic!("reader thread panicked"),
+        };
+        assert!(updates > 0, "the reader never progressed");
+        assert!(revision > 0, "the reader never saw a published spectrum");
+    }
+}

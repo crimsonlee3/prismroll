@@ -11,6 +11,8 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod analysis;
+/// Audio → GUI analysis tap for the plug-in windows (spectrum fill, level history, GR trace).
+pub mod analyzer;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod clock;
@@ -44,6 +46,7 @@ mod triple;
 mod wasapi;
 
 pub use crate::analysis::{tempo_curve, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE};
+pub use crate::analyzer::{AnalyzerTap, History, Spectrum};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::capture::{
     input_devices, Capture, CaptureError, InputInfo, InputSource, Recorded, MAX_INPUT_CHANNELS,

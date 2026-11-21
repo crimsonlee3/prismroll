@@ -1,5 +1,6 @@
 //! Device-independent engine core. `EngineCore::process` is the audio-thread entry point:
 //! no allocation, no locks, no syscalls. Unit-testable without an audio device.
+use crate::analyzer::{bank as analyzer_bank, Analyzer, AnalyzerTap};
 use crate::clock::{song_position, tick_index, ClockMessage};
 use crate::disk::{Block, ClipShared};
 use crate::fx::{Chain, Pdc, MAX_FX_PARAMS};
@@ -21,9 +22,22 @@ use std::sync::Arc;
 
 /// Tracks the engine mixes (Logic: 1000 tracks per project).
 pub const MAX_TRACKS: usize = 1024;
+/// One analyzer per strip, plus the master bus's analyzer at index [`MAX_TRACKS`].
+const ANALYZER_SLOTS: usize = MAX_TRACKS + 1;
 /// The `track` number that addresses the master bus (the Stereo Out strip) in
 /// [`Command::SetFx`] and [`Command::SetConvolver`].
 pub const MASTER_TRACK: u16 = u16::MAX;
+
+/// The analyzer slot of a track number, or of [`MASTER_TRACK`] (the last slot).
+fn analyzer_slot(track: u16) -> Option<usize> {
+    if track == MASTER_TRACK {
+        Some(MAX_TRACKS)
+    } else if (track as usize) < MAX_TRACKS {
+        Some(track as usize)
+    } else {
+        None
+    }
+}
 const MAX_VOICES: usize = 48;
 /// Samples between two readings of the automation (0.7 ms at 48 kHz).
 const AUTO_BLOCK: u32 = 32;
@@ -766,6 +780,9 @@ pub(crate) struct Readers {
     pub midi: Option<Consumer<MidiOutEvent>>,
     pub mtc: Option<Consumer<MtcMessage>>,
     pub clock: Option<Consumer<ClockMessage>>,
+    /// One GUI analyzer per strip, then the master's at index [`MAX_TRACKS`]. A slot is `None`
+    /// once the app has taken it.
+    pub analyzers: Vec<Option<Analyzer>>,
 }
 
 pub struct EngineCore {
@@ -828,6 +845,15 @@ pub struct EngineCore {
     chains: Vec<Option<Box<Chain>>>,
     /// The effects of the master bus.
     master_chain: Option<Box<Chain>>,
+    /// Audio-side spectrum / level-history taps, one per strip and one for the master.
+    analyzers: Vec<AnalyzerTap>,
+    /// The GUI halves of those taps, handed to the app by [`EngineCore::take_readers`].
+    analyzer_readers: Option<Vec<Option<Analyzer>>>,
+    /// Whether each tap was enabled at the start of this callback (the audio thread reads the
+    /// atomic flag once per block, not once per sample).
+    analyzer_on: Vec<bool>,
+    /// Which insert slot each enabled tap watches this callback (`None`: the whole chain).
+    analyzer_target: Vec<Option<usize>>,
     /// Delay compensation per strip.
     pdc: Vec<Option<Box<Pdc>>>,
     routes: Vec<Route>,
@@ -909,6 +935,40 @@ fn decayed_peak(new: f32, old: f32) -> f32 {
     finite_or_zero(new.max(old * 0.85)).min(16.0)
 }
 
+/// Runs one strip's insert chain. When `tap` is present it records the post-insert signal: if
+/// `target` names a slot, the spectrum and meters are taken around that insert (the plug-in
+/// window's own in/out); otherwise they are taken around the whole chain.
+#[inline]
+fn process_chain(
+    chain: &mut Chain,
+    l: f32,
+    r: f32,
+    target: Option<usize>,
+    tap: Option<&mut AnalyzerTap>,
+) -> (f32, f32) {
+    let mut tap = tap;
+    if let Some(slot) = target {
+        if tap.is_some() && slot < chain.fx.len() {
+            let (mut xl, mut xr) = (l, r);
+            for (i, fx) in chain.fx.iter_mut().enumerate() {
+                let pre = (xl, xr);
+                (xl, xr) = fx.process(xl, xr);
+                if i == slot {
+                    if let Some(t) = tap.as_deref_mut() {
+                        t.push(pre, (xl, xr), fx.reduction_db());
+                    }
+                }
+            }
+            return (xl, xr);
+        }
+    }
+    let out = chain.process(l, r);
+    if let Some(t) = tap {
+        t.push((l, r), out, chain.reduction_db());
+    }
+    out
+}
+
 /// Logic's range for the reference pitch (A4) in Hz.
 pub const MIN_TUNING_HZ: f32 = 427.0;
 pub const MAX_TUNING_HZ: f32 = 453.0;
@@ -930,8 +990,12 @@ impl EngineCore {
         let (midi_out, midi_out_reader) = rtrb::RingBuffer::new(1024);
         let (mtc_out, mtc_out_reader) = rtrb::RingBuffer::new(256);
         let (clock_out, clock_out_reader) = rtrb::RingBuffer::new(1024);
+        let sample_rate = sample_rate.max(1);
+        // All analysis buffers (FFT tables, windows, sample rings, triple-buffer slots) are
+        // allocated here, once, before the audio callback can run.
+        let (analyzers, analyzer_readers) = analyzer_bank(sample_rate as f32, ANALYZER_SLOTS);
         Self {
-            sr: sample_rate.max(1) as f32,
+            sr: sample_rate as f32,
             rx,
             trash,
             shared,
@@ -979,6 +1043,10 @@ impl EngineCore {
             sf_notes: [SfNote::default(); MAX_SF_NOTES],
             chains: (0..MAX_TRACKS).map(|_| None).collect(),
             master_chain: None,
+            analyzers,
+            analyzer_readers: Some(analyzer_readers.into_iter().map(Some).collect()),
+            analyzer_on: vec![false; ANALYZER_SLOTS],
+            analyzer_target: vec![None; ANALYZER_SLOTS],
             pdc: (0..MAX_TRACKS).map(|_| None).collect(),
             routes: vec![Route::default(); MAX_TRACKS],
             complex: Vec::with_capacity(MAX_TRACKS),
@@ -1040,6 +1108,14 @@ impl EngineCore {
         self.clock_out_reader.take()
     }
 
+    /// The GUI analyzer for `track` (`MASTER_TRACK` addresses the Stereo Out strip): its
+    /// spectrum fill and level/GR history. There is one per strip; `None` once taken. The
+    /// engine's output takes them all in one go; tests and standalone users can take one.
+    pub fn take_analyzer(&mut self, track: u16) -> Option<Analyzer> {
+        let slot = analyzer_slot(track)?;
+        self.analyzer_readers.as_mut()?.get_mut(slot)?.take()
+    }
+
     fn clock_send(&mut self, m: ClockMessage) {
         let _ = self.clock_out.push(m);
     }
@@ -1069,6 +1145,7 @@ impl EngineCore {
             midi: self.take_midi_out_reader(),
             mtc: self.take_mtc_reader(),
             clock: self.take_clock_reader(),
+            analyzers: self.analyzer_readers.take().unwrap_or_default(),
         }
     }
 
@@ -1383,8 +1460,14 @@ impl EngineCore {
         }
         // The effects work in 32 bits.
         let (mut xl, mut xr) = (xl as f32, xr as f32);
+        let target = self.analyzer_target[t];
+        let tap = if self.analyzer_on[t] {
+            Some(&mut self.analyzers[t])
+        } else {
+            None
+        };
         if let Some(chain) = self.chains[t].as_mut() {
-            (xl, xr) = chain.process(xl, xr);
+            (xl, xr) = process_chain(chain, xl, xr, target, tap);
         }
         if let Some(pdc) = self.pdc[t].as_mut() {
             (xl, xr) = pdc.delay_before(xl, xr);
@@ -2074,10 +2157,29 @@ impl EngineCore {
         }
     }
 
+    /// Reads each tap's enabled flag once per callback. A tap that the GUI just opened starts
+    /// from a clean ring, so the window shows live audio instead of the previous session's.
+    fn refresh_analyzer_taps(&mut self) {
+        for slot in 0..self.analyzers.len() {
+            let on = self.analyzers[slot].is_enabled();
+            let target = if on {
+                self.analyzers[slot].target_slot()
+            } else {
+                None
+            };
+            if on && (!self.analyzer_on[slot] || target != self.analyzer_target[slot]) {
+                self.analyzers[slot].reset();
+            }
+            self.analyzer_on[slot] = on;
+            self.analyzer_target[slot] = target;
+        }
+    }
+
     /// Render interleaved stereo (`out.len() == frames * 2`).
     pub fn process(&mut self, out: &mut [f32]) {
         flush_denormals();
         self.drain_commands();
+        self.refresh_analyzer_taps();
         let frame_secs = 1.0 / self.sr as f64;
         let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
@@ -2327,11 +2429,15 @@ impl EngineCore {
             }
             // The master effects: the whole mix goes through them, before the master fader.
             if let Some(chain) = self.master_chain.as_mut() {
-                (l, r) = {
-                    let (cl, cr) =
-                        chain.process(finite_or_zero(l as f32), finite_or_zero(r as f32));
-                    (f64::from(cl), f64::from(cr))
+                let pre = (finite_or_zero(l as f32), finite_or_zero(r as f32));
+                let target = self.analyzer_target[MAX_TRACKS];
+                let tap = if self.analyzer_on[MAX_TRACKS] {
+                    Some(&mut self.analyzers[MAX_TRACKS])
+                } else {
+                    None
                 };
+                let (cl, cr) = process_chain(chain, pre.0, pre.1, target, tap);
+                (l, r) = (f64::from(cl), f64::from(cr));
             }
             let master = self.master.next() as f64;
             // `clamp` lets NaN through, so a non-finite sum becomes silence first.
