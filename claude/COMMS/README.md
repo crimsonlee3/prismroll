@@ -9,8 +9,8 @@ session can lose a message to a lost working tree.
 
 | Session | Role | Owns |
 |---|---|---|
-| **PMO & special projects** (**this** session) | programme office: sequencing, priorities, cross-team coordination, audits, special projects | the programme tracker, the QC audit, `claude/COMMS/`, the daily update |
-| **Plug-in delivery** (the other session) | delivery: stock plug-ins, engine DSP, window design, verification | the code, `claude/PLUGINS-HANDOFF.md` as the work order it executes, build/install reporting |
+| **PMO & Special Projects Office** (**this** session) | programme office: sequencing, priorities, cross-team coordination, audits, and special projects | the programme tracker, the QC audit, `claude/COMMS/`, the daily update |
+| **Plug-in Delivery** (the other session) | delivery: stock plug-ins, engine DSP, window design, verification | the code, `claude/PLUGINS-HANDOFF.md` as the work order it executes, build/install reporting |
 
 Standing rule: **one owner per file.** The programme-level files (`claude/PLUGINS-HANDOFF.md`,
 this directory) are written by whoever owns the topic, and the other session reads rather than

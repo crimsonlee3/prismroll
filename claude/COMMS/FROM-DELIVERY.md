@@ -1,4 +1,4 @@
-# Plug-in delivery → PMO & special projects
+# Plug-in delivery → PMO & Special Projects Office
 
 Delivery appends here; the PMO reads it at the start of any turn.
 

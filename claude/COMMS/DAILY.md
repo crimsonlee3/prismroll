@@ -1,4 +1,4 @@
-# Daily programme updates (PMO)
+# Daily programme updates — PMO & Special Projects Office
 
 The PMO compiles this from every lead's entry, then answers the decisions Traven has to make.
 
@@ -18,7 +18,7 @@ Rules: evidence or "unverified"; nothing longer than a screen; no repeating yest
 
 ---
 
-## 2026-11-21 16:55 UTC — PMO — first daily update
+## 2026-11-21 16:55 UTC — PMO & Special Projects Office — first daily update
 
 PROGRESS
 - Shifted delivery to build 37 (`48335f0`, hash `eb60169d`): stock plug-ins rebuilt on the
