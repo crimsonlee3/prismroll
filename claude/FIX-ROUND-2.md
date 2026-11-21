@@ -8,8 +8,12 @@ Ticket ids continue: **H** (this round), with sub-items H1…H12.
 
 **H1.** This is a regression: recording worked after the timestamp-lag fix, and now the mic is not
 being captured. Reproduce first, then fix; do not change anything else in the same commit.
-What I need to know from Traven (asked): which input, mono or stereo, does monitoring work, and is
-the meter in the strip moving while he speaks.
+**Known so far:** Traven was using a **mono input** ("for the mic i was using mono input"). Reproduce
+on the mono path first — `InputSource::Mono(0)`, the strip's input ring on Mono, a mono-capable
+device — and A/B it against stereo, which is the fastest way to tell whether the break is in the mono
+capture path (capture → disk → arm) or in the device/arm path.
+Still asked of Traven: does monitoring work while recording doesn't, does the strip meter move while
+he speaks, and which input on the interface.
 
 ## P1 — unambiguous, build now
 

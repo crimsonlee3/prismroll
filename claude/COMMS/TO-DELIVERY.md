@@ -223,3 +223,23 @@ where it is noisy.
 
 H8 (30 dB cap) and H9 (meter ballistics) stand as separate items; H9's slowness applies to the GR
 meter, not to a redesign of the display.
+
+---
+
+## 2026-11-21 18:58 UTC — PMO & Special Projects Office → delivery — H1 lead: the mic was on MONO input
+
+Traven: "for the mic i was using **mono input**." That narrows the regression considerably — start
+the reproduction on the mono path, not stereo:
+
+- `InputSource::Mono(0)`, the strip's input ring on **Mono**, a mono-capable device.
+- Check the chain from `capture.rs` → `disk.rs` (mono was written as dual-mono) → the recorder's
+  arm state, and the input-format ring that was added recently: the mono branch is where the change
+  landed, so a regression there is the first suspect.
+- Compare: does **stereo** input record while mono does not? That single A/B tells us whether the
+  break is in the mono capture path or in the device/arm path.
+
+Still owed by Traven (asked): whether monitoring works while recording doesn't, whether the strip
+meter moves while he speaks, and which input on the interface. But do not wait for those — reproduce
+mono first, since the A/B above is the fastest discriminator.
+
+This is P0 and it is the only thing I want in that commit.
