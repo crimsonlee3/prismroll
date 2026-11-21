@@ -4443,12 +4443,24 @@ mod tests {
             assert!(tx
                 .push(Command::SetSong(two_tracks_song(vec![strip_note(0, 4.0)])))
                 .is_ok());
-            let chain = effect(FxKind::MultiEq, &[(5, 440.0), (6, 12.0), (7, 0.5)]);
+            // The new EQ's band 3 is a bell at 440 Hz, +12 dB.
+            let gain = crate::eq::index(2, crate::eq::field::GAIN);
+            let chain = effect(
+                FxKind::MultiEq,
+                &[
+                    (crate::eq::index(2, crate::eq::field::FREQ), 440.0),
+                    (gain, 12.0),
+                    (crate::eq::index(2, crate::eq::field::Q), 0.5),
+                ],
+            );
             assert!(tx.push(Command::SetInserts { track: 0, chain }).is_ok());
             if let Some(follow) = lane {
                 let lane = AutoLane {
                     track: 0,
-                    target: AutoTarget::Fx { slot: 0, param: 6 },
+                    target: AutoTarget::Fx {
+                        slot: 0,
+                        param: gain as u8,
+                    },
                     follow,
                     offset_db: 0.0,
                     points: vec![AutoPoint::new(0.0, 0.0)],
@@ -4472,12 +4484,18 @@ mod tests {
         assert!(tx
             .push(Command::SetInserts {
                 track: 0,
-                chain: effect(FxKind::MultiEq, &[(6, 12.0)]),
+                chain: effect(
+                    FxKind::MultiEq,
+                    &[(crate::eq::index(2, crate::eq::field::GAIN), 12.0)],
+                ),
             })
             .is_ok());
         let mut lane = AutoLane {
             track: 0,
-            target: AutoTarget::Fx { slot: 0, param: 6 },
+            target: AutoTarget::Fx {
+                slot: 0,
+                param: crate::eq::index(2, crate::eq::field::GAIN) as u8,
+            },
             follow: true,
             offset_db: 0.0,
             points: vec![AutoPoint::new(0.0, 0.0)],
@@ -4485,12 +4503,13 @@ mod tests {
         assert!(tx.push(Command::SetAutomation(vec![lane.clone()])).is_ok());
         assert!(tx.push(Command::Play).is_ok());
         render(&mut e, 0.1);
-        let moved = e.chains[0].as_ref().map(|c| c.fx[0].current()[6]);
+        let gain = crate::eq::index(2, crate::eq::field::GAIN);
+        let moved = e.chains[0].as_ref().map(|c| c.fx[0].current()[gain]);
         assert_eq!(moved, Some(-18.0));
         lane.follow = false;
         assert!(tx.push(Command::SetAutomation(vec![lane])).is_ok());
         render(&mut e, 0.1);
-        let back = e.chains[0].as_ref().map(|c| c.fx[0].current()[6]);
+        let back = e.chains[0].as_ref().map(|c| c.fx[0].current()[gain]);
         assert_eq!(back, Some(12.0));
     }
 

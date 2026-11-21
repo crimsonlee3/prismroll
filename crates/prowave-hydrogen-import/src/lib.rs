@@ -126,7 +126,7 @@ impl Default for Pattern {
 
 /// One note in a pattern.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Note { 
+pub struct Note {
     /// The tick within the pattern at which the note starts.
     pub position: u32,
     /// 0 to 1.
@@ -143,9 +143,10 @@ pub struct Note {
     /// Timing offset in ticks, positive or negative.
     pub lead_lag: f32,
     /// Whether Hydrogen marks this as a note-off that stops a longer note.
-    pub note_off: bool, muted: false }
+    pub note_off: bool,
+}
 
-impl Default for Note {  
+impl Default for Note {
     fn default() -> Self {
         Self {
             position: 0,
@@ -158,7 +159,8 @@ impl Default for Note {
             lead_lag: 0.0,
             note_off: false,
         }
-    }, muted: false }
+    }
+}
 
 /// What went wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]

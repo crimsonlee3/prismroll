@@ -1,0 +1,1796 @@
+//! Channel EQ and Multi-Band EQ: twelve bands, each with its own shape, slope and dynamics.
+//!
+//! Logic Pro equivalent: Channel EQ and the (Pro-Q class) Multi-Band EQ. Both effects are the
+//! same engine here, because what a window calls a "channel" EQ and a "multi-band" EQ is only
+//! how many bands the window invites you to place; the sound is a cascade of per-band filters.
+//!
+//! Every band carries:
+//!
+//! - **Shape**: bell, low shelf, high shelf, low cut, high cut, notch, band pass, tilt or all
+//!   pass. Cuts and shelves come in slopes of 6, 12, 18, 24 or 48 dB/octave (a cascade of
+//!   first- and second-order sections; the cuts use Butterworth sections, so an n-th order cut
+//!   is 3 dB down at its corner and rolls off at n x 6 dB/octave).
+//! - **Frequency**, **gain** and **Q**: the usual parameters. A shelf uses Q for its corner
+//!   shape as well; the cuts ignore gain (and use Butterworth Qs for their slope).
+//! - **Dynamic range**: a per-band compressor on that band's gain, with threshold, range and
+//!   attack/release. Positive range compresses the band downward while its level is above the
+//!   threshold; negative range lifts it upward while it is *below* the threshold. The detector
+//!   is a band-pass filter at the band's frequency, followed by a peak follower; the gain is
+//!   recomputed sample by sample, so the dynamics are sample accurate and the plugin adds no
+//!   latency (zero samples: the filter cascade and the detector are IIR).
+//!
+//! Everything is allocated when the effect is made; [`EqState::process`] allocates nothing.
+//!
+//! Parameter layout: [`index(band, field)`](index) with [`field`] offsets; [`info`] gives the
+//! [`ParamInfo`] of every one of the [`PARAMS`] entries. The layout was extended from the old
+//! 3-band (Channel EQ) and 6-band (Multi-Band EQ) layouts; [`legacy`] maps saved projects and
+//! automation lanes from those layouts onto this one.
+use crate::fx::{Biquad, FxKind, ParamInfo, Shape, Shape1, MAX_FX_PARAMS};
+use std::f32::consts::{PI, TAU};
+
+/// Bands in the engine's EQ (both Channel EQ and Multi-Band EQ expose all of them).
+pub const BANDS: usize = 12;
+/// Parameters a band has.
+pub const FIELDS: usize = 10;
+/// Parameters the EQ has in all.
+pub const PARAMS: usize = BANDS * FIELDS;
+
+/// Where each band setting sits inside its band's [`FIELDS`] parameters.
+pub mod field {
+    /// The band is on (0/1).
+    pub const ON: usize = 0;
+    /// The shape (0 bell, 1 low shelf, 2 high shelf, 3 low cut, 4 high cut, 5 notch,
+    /// 6 band pass, 7 tilt, 8 all pass).
+    pub const TYPE: usize = 1;
+    /// The band frequency, in Hz.
+    pub const FREQ: usize = 2;
+    /// The gain, in dB (bells, shelves and tilt).
+    pub const GAIN: usize = 3;
+    /// Q (0.1 to 40).
+    pub const Q: usize = 4;
+    /// Slope in dB/octave for cuts and shelves (6, 12, 18, 24 or 48).
+    pub const SLOPE: usize = 5;
+    /// Dynamic range in dB: 0 is a static band, positive compresses down, negative lifts up.
+    pub const DYN_RANGE: usize = 6;
+    /// Dynamic threshold, in dBFS.
+    pub const DYN_THRESHOLD: usize = 7;
+    /// Dynamic attack, in milliseconds.
+    pub const DYN_ATTACK: usize = 8;
+    /// Dynamic release, in milliseconds.
+    pub const DYN_RELEASE: usize = 9;
+    /// Settings in one band.
+    pub const COUNT: usize = 10;
+}
+
+/// The flat parameter index of `field` of `band`.
+pub const fn index(band: usize, field: usize) -> usize {
+    band * FIELDS + field
+}
+
+/// The shapes a band can have, in the order of the Type parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandKind {
+    Bell,
+    LowShelf,
+    HighShelf,
+    LowCut,
+    HighCut,
+    Notch,
+    BandPass,
+    Tilt,
+    AllPass,
+}
+
+/// The names of the shapes, in the order of the Type parameter.
+pub const KIND_NAMES: [&str; 9] = [
+    "Bell",
+    "Low Shelf",
+    "High Shelf",
+    "Low Cut",
+    "High Cut",
+    "Notch",
+    "Band Pass",
+    "Tilt",
+    "All Pass",
+];
+
+/// The slopes of the cuts and shelves, in dB/octave.
+pub const SLOPES: [f32; 5] = [6.0, 12.0, 18.0, 24.0, 48.0];
+
+/// The shape for a Type parameter value.
+pub fn kind_of(value: f32) -> BandKind {
+    let i = if value.is_finite() {
+        value.round().clamp(0.0, 8.0) as usize
+    } else {
+        0
+    };
+    match i {
+        1 => BandKind::LowShelf,
+        2 => BandKind::HighShelf,
+        3 => BandKind::LowCut,
+        4 => BandKind::HighCut,
+        5 => BandKind::Notch,
+        6 => BandKind::BandPass,
+        7 => BandKind::Tilt,
+        8 => BandKind::AllPass,
+        _ => BandKind::Bell,
+    }
+}
+
+/// The name of a Type parameter value.
+pub fn kind_name(value: f32) -> &'static str {
+    KIND_NAMES[kind_of(value) as usize]
+}
+
+/// The slope (in dB/octave) nearest to a Slope parameter value.
+pub fn slope_of(value: f32) -> f32 {
+    let v = if value.is_finite() {
+        value.clamp(6.0, 48.0)
+    } else {
+        12.0
+    };
+    SLOPES
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+        .unwrap_or(12.0)
+}
+
+/// The frequency a new band starts at, in Hz.
+pub fn default_freq(band: usize) -> f32 {
+    const FREQS: [f32; BANDS] = [
+        30.0, 60.0, 120.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 6_000.0, 8_000.0, 10_000.0,
+        12_000.0,
+    ];
+    FREQS[band.min(BANDS - 1)]
+}
+
+const fn p(name: &'static str, min: f32, max: f32, default: f32, unit: &'static str) -> ParamInfo {
+    ParamInfo {
+        name,
+        min,
+        max,
+        default,
+        unit,
+        log: false,
+    }
+}
+
+const fn pl(name: &'static str, min: f32, max: f32, default: f32, unit: &'static str) -> ParamInfo {
+    ParamInfo {
+        name,
+        min,
+        max,
+        default,
+        unit,
+        log: true,
+    }
+}
+
+const BAND_ON: [&str; BANDS] = [
+    "Band 1 On",
+    "Band 2 On",
+    "Band 3 On",
+    "Band 4 On",
+    "Band 5 On",
+    "Band 6 On",
+    "Band 7 On",
+    "Band 8 On",
+    "Band 9 On",
+    "Band 10 On",
+    "Band 11 On",
+    "Band 12 On",
+];
+const BAND_TYPE: [&str; BANDS] = [
+    "Band 1 Type",
+    "Band 2 Type",
+    "Band 3 Type",
+    "Band 4 Type",
+    "Band 5 Type",
+    "Band 6 Type",
+    "Band 7 Type",
+    "Band 8 Type",
+    "Band 9 Type",
+    "Band 10 Type",
+    "Band 11 Type",
+    "Band 12 Type",
+];
+const BAND_FREQ: [&str; BANDS] = [
+    "Band 1 Freq (Hz)",
+    "Band 2 Freq (Hz)",
+    "Band 3 Freq (Hz)",
+    "Band 4 Freq (Hz)",
+    "Band 5 Freq (Hz)",
+    "Band 6 Freq (Hz)",
+    "Band 7 Freq (Hz)",
+    "Band 8 Freq (Hz)",
+    "Band 9 Freq (Hz)",
+    "Band 10 Freq (Hz)",
+    "Band 11 Freq (Hz)",
+    "Band 12 Freq (Hz)",
+];
+const BAND_GAIN: [&str; BANDS] = [
+    "Band 1 Gain (dB)",
+    "Band 2 Gain (dB)",
+    "Band 3 Gain (dB)",
+    "Band 4 Gain (dB)",
+    "Band 5 Gain (dB)",
+    "Band 6 Gain (dB)",
+    "Band 7 Gain (dB)",
+    "Band 8 Gain (dB)",
+    "Band 9 Gain (dB)",
+    "Band 10 Gain (dB)",
+    "Band 11 Gain (dB)",
+    "Band 12 Gain (dB)",
+];
+const BAND_Q: [&str; BANDS] = [
+    "Band 1 Q",
+    "Band 2 Q",
+    "Band 3 Q",
+    "Band 4 Q",
+    "Band 5 Q",
+    "Band 6 Q",
+    "Band 7 Q",
+    "Band 8 Q",
+    "Band 9 Q",
+    "Band 10 Q",
+    "Band 11 Q",
+    "Band 12 Q",
+];
+const BAND_SLOPE: [&str; BANDS] = [
+    "Band 1 Slope (dB/oct)",
+    "Band 2 Slope (dB/oct)",
+    "Band 3 Slope (dB/oct)",
+    "Band 4 Slope (dB/oct)",
+    "Band 5 Slope (dB/oct)",
+    "Band 6 Slope (dB/oct)",
+    "Band 7 Slope (dB/oct)",
+    "Band 8 Slope (dB/oct)",
+    "Band 9 Slope (dB/oct)",
+    "Band 10 Slope (dB/oct)",
+    "Band 11 Slope (dB/oct)",
+    "Band 12 Slope (dB/oct)",
+];
+const BAND_RANGE: [&str; BANDS] = [
+    "Band 1 Dyn Range (dB)",
+    "Band 2 Dyn Range (dB)",
+    "Band 3 Dyn Range (dB)",
+    "Band 4 Dyn Range (dB)",
+    "Band 5 Dyn Range (dB)",
+    "Band 6 Dyn Range (dB)",
+    "Band 7 Dyn Range (dB)",
+    "Band 8 Dyn Range (dB)",
+    "Band 9 Dyn Range (dB)",
+    "Band 10 Dyn Range (dB)",
+    "Band 11 Dyn Range (dB)",
+    "Band 12 Dyn Range (dB)",
+];
+const BAND_THRESHOLD: [&str; BANDS] = [
+    "Band 1 Dyn Thresh (dB)",
+    "Band 2 Dyn Thresh (dB)",
+    "Band 3 Dyn Thresh (dB)",
+    "Band 4 Dyn Thresh (dB)",
+    "Band 5 Dyn Thresh (dB)",
+    "Band 6 Dyn Thresh (dB)",
+    "Band 7 Dyn Thresh (dB)",
+    "Band 8 Dyn Thresh (dB)",
+    "Band 9 Dyn Thresh (dB)",
+    "Band 10 Dyn Thresh (dB)",
+    "Band 11 Dyn Thresh (dB)",
+    "Band 12 Dyn Thresh (dB)",
+];
+const BAND_ATTACK: [&str; BANDS] = [
+    "Band 1 Dyn Attack (ms)",
+    "Band 2 Dyn Attack (ms)",
+    "Band 3 Dyn Attack (ms)",
+    "Band 4 Dyn Attack (ms)",
+    "Band 5 Dyn Attack (ms)",
+    "Band 6 Dyn Attack (ms)",
+    "Band 7 Dyn Attack (ms)",
+    "Band 8 Dyn Attack (ms)",
+    "Band 9 Dyn Attack (ms)",
+    "Band 10 Dyn Attack (ms)",
+    "Band 11 Dyn Attack (ms)",
+    "Band 12 Dyn Attack (ms)",
+];
+const BAND_RELEASE: [&str; BANDS] = [
+    "Band 1 Dyn Release (ms)",
+    "Band 2 Dyn Release (ms)",
+    "Band 3 Dyn Release (ms)",
+    "Band 4 Dyn Release (ms)",
+    "Band 5 Dyn Release (ms)",
+    "Band 6 Dyn Release (ms)",
+    "Band 7 Dyn Release (ms)",
+    "Band 8 Dyn Release (ms)",
+    "Band 9 Dyn Release (ms)",
+    "Band 10 Dyn Release (ms)",
+    "Band 11 Dyn Release (ms)",
+    "Band 12 Dyn Release (ms)",
+];
+
+/// The names, ranges and defaults of all [`PARAMS`] parameters.
+const INFO: [ParamInfo; PARAMS] = make_info();
+
+const fn make_info() -> [ParamInfo; PARAMS] {
+    let mut a = [ParamInfo {
+        name: "",
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        unit: "",
+        log: false,
+    }; PARAMS];
+    let mut b = 0;
+    while b < BANDS {
+        let base = b * FIELDS;
+        a[base + field::ON] = p(BAND_ON[b], 0.0, 1.0, 1.0, "");
+        a[base + field::TYPE] = p(
+            BAND_TYPE[b],
+            0.0,
+            8.0,
+            match b {
+                0 => 1.0,  // low shelf
+                11 => 2.0, // high shelf
+                _ => 0.0,  // bell
+            },
+            "",
+        );
+        a[base + field::FREQ] = pl(
+            BAND_FREQ[b],
+            20.0,
+            20_000.0,
+            match b {
+                0 => 30.0,
+                1 => 60.0,
+                2 => 120.0,
+                3 => 250.0,
+                4 => 500.0,
+                5 => 1_000.0,
+                6 => 2_000.0,
+                7 => 4_000.0,
+                8 => 6_000.0,
+                9 => 8_000.0,
+                10 => 10_000.0,
+                _ => 12_000.0,
+            },
+            "Hz",
+        );
+        a[base + field::GAIN] = p(BAND_GAIN[b], -18.0, 18.0, 0.0, "dB");
+        a[base + field::Q] = pl(BAND_Q[b], 0.1, 40.0, 1.0, "");
+        a[base + field::SLOPE] = p(BAND_SLOPE[b], 6.0, 48.0, 12.0, "dB/oct");
+        a[base + field::DYN_RANGE] = p(BAND_RANGE[b], -30.0, 30.0, 0.0, "dB");
+        a[base + field::DYN_THRESHOLD] = p(BAND_THRESHOLD[b], -60.0, 0.0, -30.0, "dB");
+        a[base + field::DYN_ATTACK] = pl(BAND_ATTACK[b], 0.1, 500.0, 10.0, "ms");
+        a[base + field::DYN_RELEASE] = pl(BAND_RELEASE[b], 5.0, 5_000.0, 150.0, "ms");
+        b += 1;
+    }
+    a
+}
+
+/// The names, ranges and defaults of the EQ's parameters (flat-indexed with [`index`]).
+pub const fn info() -> &'static [ParamInfo] {
+    &INFO
+}
+
+/// The parameters of a new EQ: twelve flat bands with sensible frequencies, all on.
+pub fn defaults() -> [f32; MAX_FX_PARAMS] {
+    let mut v = [0.0; MAX_FX_PARAMS];
+    for (slot, info) in v.iter_mut().zip(INFO.iter()) {
+        *slot = info.default;
+    }
+    v
+}
+
+/// Whether the shape uses its gain parameter (and so can be dynamic).
+fn uses_gain(kind: BandKind) -> bool {
+    matches!(
+        kind,
+        BandKind::Bell | BandKind::LowShelf | BandKind::HighShelf | BandKind::Tilt
+    )
+}
+
+/// The Qs of a Butterworth cascade of the given order, one per second-order section (a 6 or 18
+/// dB/octave cascade also has a first-order section).
+const BUTTERWORTH_Q2: [f32; 1] = [std::f32::consts::FRAC_1_SQRT_2];
+const BUTTERWORTH_Q3: [f32; 1] = [1.0];
+const BUTTERWORTH_Q4: [f32; 2] = [0.541_196_1, 1.306_563];
+const BUTTERWORTH_Q8: [f32; 4] = [0.509_795_6, 0.601_344_9, 0.899_976_2, 2.562_915_4];
+
+fn butterworth_qs(order: usize) -> &'static [f32] {
+    match order {
+        // A first-order Butterworth section is a plain one-pole (no Q).
+        0 | 1 => &[],
+        2 => &BUTTERWORTH_Q2,
+        3 => &BUTTERWORTH_Q3,
+        4 => &BUTTERWORTH_Q4,
+        8 => &BUTTERWORTH_Q8,
+        // Not reached (the slopes map to 1, 2, 3, 4 or 8), but a sensible fallback keeps the
+        // filter stable for any value.
+        _ => &BUTTERWORTH_Q2,
+    }
+}
+
+/// The number of second-order sections a slope's cascade needs for a shape that just repeats
+/// its section (bells, notches, band passes, all passes).
+fn cascade_sections(slope: f32) -> usize {
+    let s = slope_of(slope);
+    if s < 15.0 {
+        1
+    } else if s < 30.0 {
+        2
+    } else {
+        4
+    }
+}
+
+const MAX_SECTIONS: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SecKind {
+    Peak,
+    LowShelf,
+    HighShelf,
+    HighPass,
+    LowPass,
+    Notch,
+    BandPass,
+    AllPass,
+    FirstLowPass,
+    FirstHighPass,
+    FirstLowShelf,
+    FirstHighShelf,
+}
+
+/// One section of a band's cascade: what it is and the coefficients it shares.
+#[derive(Clone, Copy, Debug)]
+struct Sec {
+    kind: SecKind,
+    /// The Q of a second-order section (the cuts use Butterworth Qs, not the band's Q).
+    q: f32,
+    /// The alpha RBJ's recipes need, cached so a moving gain does not recompute it.
+    alpha: f32,
+    /// How much of the band's gain this section takes (1/n for a cascade).
+    gain_scale: f32,
+}
+
+impl Sec {
+    fn new(kind: SecKind, q: f32, alpha: f32, gain_scale: f32) -> Self {
+        Self {
+            kind,
+            q,
+            alpha,
+            gain_scale,
+        }
+    }
+
+    /// The section's coefficients for `gain_db`, designed with [`Biquad::make`] (the same
+    /// recipes the old, fixed-shape EQ used, so migrated projects sound identical).
+    fn biquad(&self, p: &Proto, gain_db: f32) -> Biquad {
+        let g = gain_db * self.gain_scale;
+        match self.kind {
+            SecKind::Peak => Biquad::make(Shape::Peak, p.freq, self.q, g, p.sr),
+            SecKind::LowShelf => Biquad::make(Shape::LowShelf, p.freq, self.q, g, p.sr),
+            SecKind::HighShelf => Biquad::make(Shape::HighShelf, p.freq, self.q, g, p.sr),
+            SecKind::HighPass => Biquad::make(Shape::High, p.freq, self.q, 0.0, p.sr),
+            SecKind::LowPass => Biquad::make(Shape::Low, p.freq, self.q, 0.0, p.sr),
+            SecKind::Notch => Biquad::make(Shape::Notch, p.freq, self.q, 0.0, p.sr),
+            SecKind::BandPass => Biquad::make(Shape::Band, p.freq, self.q, 0.0, p.sr),
+            SecKind::AllPass => Biquad::make(Shape::AllPass, p.freq, self.q, 0.0, p.sr),
+            SecKind::FirstLowPass => Biquad::make_1st(Shape1::Low, p.freq, 0.0, p.sr),
+            SecKind::FirstHighPass => Biquad::make_1st(Shape1::High, p.freq, 0.0, p.sr),
+            SecKind::FirstLowShelf => Biquad::make_1st(Shape1::LowShelf, p.freq, g, p.sr),
+            SecKind::FirstHighShelf => Biquad::make_1st(Shape1::HighShelf, p.freq, g, p.sr),
+        }
+    }
+
+    /// The section's coefficients for `gain_db`, rebuilt from cached trigonometry so a dynamic
+    /// band can move its gain every sample without recomputing sines or the filter design.
+    fn biquad_cached(&self, p: &Proto, gain_db: f32) -> Biquad {
+        let g = gain_db * self.gain_scale;
+        let cos = p.cos;
+        let alpha = self.alpha.max(1e-9);
+        match self.kind {
+            SecKind::Peak => {
+                let a = 10f32.powf(g / 40.0);
+                let a0 = 1.0 + alpha / a;
+                Biquad::raw(
+                    (1.0 + alpha * a) / a0,
+                    -2.0 * cos / a0,
+                    (1.0 - alpha * a) / a0,
+                    -2.0 * cos / a0,
+                    (1.0 - alpha / a) / a0,
+                )
+            }
+            SecKind::LowShelf => {
+                let a = 10f32.powf(g / 40.0);
+                let s = 2.0 * a.sqrt() * alpha;
+                let a0 = (a + 1.0) + (a - 1.0) * cos + s;
+                Biquad::raw(
+                    a * ((a + 1.0) - (a - 1.0) * cos + s) / a0,
+                    2.0 * a * ((a - 1.0) - (a + 1.0) * cos) / a0,
+                    a * ((a + 1.0) - (a - 1.0) * cos - s) / a0,
+                    -2.0 * ((a - 1.0) + (a + 1.0) * cos) / a0,
+                    ((a + 1.0) + (a - 1.0) * cos - s) / a0,
+                )
+            }
+            SecKind::HighShelf => {
+                let a = 10f32.powf(g / 40.0);
+                let s = 2.0 * a.sqrt() * alpha;
+                let a0 = (a + 1.0) - (a - 1.0) * cos + s;
+                Biquad::raw(
+                    a * ((a + 1.0) + (a - 1.0) * cos + s) / a0,
+                    -2.0 * a * ((a - 1.0) + (a + 1.0) * cos) / a0,
+                    a * ((a + 1.0) + (a - 1.0) * cos - s) / a0,
+                    2.0 * ((a - 1.0) - (a + 1.0) * cos) / a0,
+                    ((a + 1.0) - (a - 1.0) * cos - s) / a0,
+                )
+            }
+            SecKind::HighPass => {
+                let a0 = 1.0 + alpha;
+                Biquad::raw(
+                    (1.0 + cos) * 0.5 / a0,
+                    -(1.0 + cos) / a0,
+                    (1.0 + cos) * 0.5 / a0,
+                    -2.0 * cos / a0,
+                    (1.0 - alpha) / a0,
+                )
+            }
+            SecKind::LowPass => {
+                let a0 = 1.0 + alpha;
+                Biquad::raw(
+                    (1.0 - cos) * 0.5 / a0,
+                    (1.0 - cos) / a0,
+                    (1.0 - cos) * 0.5 / a0,
+                    -2.0 * cos / a0,
+                    (1.0 - alpha) / a0,
+                )
+            }
+            SecKind::Notch => {
+                let a0 = 1.0 + alpha;
+                Biquad::raw(
+                    1.0 / a0,
+                    -2.0 * cos / a0,
+                    1.0 / a0,
+                    -2.0 * cos / a0,
+                    (1.0 - alpha) / a0,
+                )
+            }
+            SecKind::BandPass => {
+                let a0 = 1.0 + alpha;
+                Biquad::raw(
+                    alpha / a0,
+                    0.0,
+                    -alpha / a0,
+                    -2.0 * cos / a0,
+                    (1.0 - alpha) / a0,
+                )
+            }
+            SecKind::AllPass => {
+                let a0 = 1.0 + alpha;
+                Biquad::raw(
+                    (1.0 - alpha) / a0,
+                    -2.0 * cos / a0,
+                    (1.0 + alpha) / a0,
+                    -2.0 * cos / a0,
+                    (1.0 - alpha) / a0,
+                )
+            }
+            SecKind::FirstLowPass => {
+                let k = p.k;
+                let a0 = 1.0 + k;
+                Biquad::raw(k / a0, k / a0, 0.0, (k - 1.0) / a0, 0.0)
+            }
+            SecKind::FirstHighPass => {
+                let k = p.k;
+                let a0 = 1.0 + k;
+                Biquad::raw(1.0 / a0, -1.0 / a0, 0.0, (k - 1.0) / a0, 0.0)
+            }
+            SecKind::FirstLowShelf => {
+                let a = 10f32.powf(g / 20.0);
+                let k = p.k / a.sqrt();
+                let a0 = 1.0 + k;
+                Biquad::raw(
+                    (1.0 + a * k) / a0,
+                    (a * k - 1.0) / a0,
+                    0.0,
+                    (k - 1.0) / a0,
+                    0.0,
+                )
+            }
+            SecKind::FirstHighShelf => {
+                let a = 10f32.powf(g / 20.0);
+                let k = p.k * a.sqrt();
+                let a0 = 1.0 + k;
+                Biquad::raw((a + k) / a0, (k - a) / a0, 0.0, (k - 1.0) / a0, 0.0)
+            }
+        }
+    }
+}
+
+/// A band's filter design: the cached trigonometry, the sections, and how many of them.
+#[derive(Clone, Copy, Debug)]
+struct Proto {
+    freq: f32,
+    sr: f32,
+    cos: f32,
+    /// tan(pi * f / sr), for the first-order sections.
+    k: f32,
+    sections: usize,
+    secs: [Sec; MAX_SECTIONS],
+}
+
+impl Proto {
+    /// A unity band (nothing to process), for a band that is off.
+    fn unity(sr: f32) -> Self {
+        let q = 1.0;
+        let f = 1_000.0;
+        let w = TAU * f / sr;
+        let (sin, cos) = (w.sin(), w.cos());
+        let alpha = sin / (2.0 * q);
+        Self {
+            freq: f,
+            sr,
+            cos,
+            k: (PI * f / sr).tan(),
+            sections: 1,
+            secs: [
+                Sec::new(SecKind::Peak, q, alpha, 1.0),
+                Sec::new(SecKind::Peak, q, alpha, 1.0),
+                Sec::new(SecKind::Peak, q, alpha, 1.0),
+                Sec::new(SecKind::Peak, q, alpha, 1.0),
+            ],
+        }
+    }
+}
+
+/// The design of one band for a shape, frequency, Q and slope.
+fn design(kind: BandKind, freq: f32, q: f32, slope: f32, sr: f32) -> Proto {
+    let f = freq.clamp(10.0, sr * 0.45);
+    let w = TAU * f / sr;
+    let (sin, cos) = (w.sin(), w.cos());
+    let k = (PI * f / sr).tan();
+    let q = q.clamp(0.1, 40.0);
+    let alpha = sin / (2.0 * q);
+    let mut secs = [
+        Sec::new(SecKind::Peak, q, alpha, 1.0),
+        Sec::new(SecKind::Peak, q, alpha, 1.0),
+        Sec::new(SecKind::Peak, q, alpha, 1.0),
+        Sec::new(SecKind::Peak, q, alpha, 1.0),
+    ];
+    let slope = slope_of(slope);
+    let cascade = cascade_sections(slope);
+    let mut n = match kind {
+        BandKind::Tilt => 2,
+        BandKind::LowCut | BandKind::HighCut | BandKind::LowShelf | BandKind::HighShelf => 1,
+        _ => cascade,
+    };
+    match kind {
+        BandKind::Bell => {
+            for s in secs.iter_mut().take(n) {
+                *s = Sec::new(SecKind::Peak, q, alpha, 1.0 / n as f32);
+            }
+        }
+        BandKind::Notch => {
+            for s in secs.iter_mut().take(n) {
+                *s = Sec::new(SecKind::Notch, q, alpha, 0.0);
+            }
+        }
+        BandKind::BandPass => {
+            for s in secs.iter_mut().take(n) {
+                *s = Sec::new(SecKind::BandPass, q, alpha, 0.0);
+            }
+        }
+        BandKind::AllPass => {
+            for s in secs.iter_mut().take(n) {
+                *s = Sec::new(SecKind::AllPass, q, alpha, 0.0);
+            }
+        }
+        BandKind::Tilt => {
+            // A first-order tilt: down `g/2` below the frequency, up `g/2` above it.
+            secs[0] = Sec::new(SecKind::FirstLowShelf, q, alpha, -0.5);
+            secs[1] = Sec::new(SecKind::FirstHighShelf, q, alpha, 0.5);
+        }
+        BandKind::LowCut => {
+            n = cut_sections(slope, &mut secs, SecKind::FirstHighPass, SecKind::HighPass);
+        }
+        BandKind::HighCut => {
+            n = cut_sections(slope, &mut secs, SecKind::FirstLowPass, SecKind::LowPass);
+        }
+        BandKind::LowShelf | BandKind::HighShelf => {
+            let shelf = if kind == BandKind::LowShelf {
+                SecKind::LowShelf
+            } else {
+                SecKind::HighShelf
+            };
+            let first = if kind == BandKind::LowShelf {
+                SecKind::FirstLowShelf
+            } else {
+                SecKind::FirstHighShelf
+            };
+            n = shelf_sections(slope, &mut secs, shelf, first, q, alpha);
+        }
+    }
+    Proto {
+        freq: f,
+        sr,
+        cos,
+        k,
+        sections: n,
+        secs,
+    }
+}
+
+/// Fills `secs` with the cascade for a cut of `slope` dB/octave and returns how many sections
+/// it uses: Butterworth sections, with a first-order section for the 6 and 18 dB/octave
+/// slopes.
+fn cut_sections(
+    slope: f32,
+    secs: &mut [Sec; MAX_SECTIONS],
+    first: SecKind,
+    second: SecKind,
+) -> usize {
+    // The cuts use fixed Butterworth Qs; the cached alpha is only for gain shapes, so it stays
+    // at zero here.
+    let mut n = 0;
+    let order = match slope as i32 {
+        6 => 1,
+        12 => 2,
+        18 => 3,
+        _ => {
+            if slope <= 36.0 {
+                4
+            } else {
+                8
+            }
+        }
+    };
+    if order % 2 == 1 {
+        secs[n] = Sec::new(first, 0.0, 0.0, 0.0);
+        n += 1;
+    }
+    let qs = butterworth_qs(order);
+    {
+        for &q in qs.iter().take(MAX_SECTIONS - n) {
+            secs[n] = Sec::new(second, q, 0.0, 0.0);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Fills `secs` with the cascade for a shelf of `slope` dB/octave and returns how many sections
+/// it uses. A 6 dB/octave shelf is first order, a 12 one second order, and steeper slopes stack
+/// them with the gain split between them.
+fn shelf_sections(
+    slope: f32,
+    secs: &mut [Sec; MAX_SECTIONS],
+    second: SecKind,
+    first: SecKind,
+    q: f32,
+    alpha: f32,
+) -> usize {
+    let s = slope as i32;
+    match s {
+        6 => {
+            secs[0] = Sec::new(first, q, alpha, 1.0);
+            1
+        }
+        12 => {
+            secs[0] = Sec::new(second, q, alpha, 1.0);
+            1
+        }
+        18 => {
+            secs[0] = Sec::new(second, q, alpha, 0.5);
+            secs[1] = Sec::new(first, q, alpha, 0.5);
+            2
+        }
+        24 => {
+            secs[0] = Sec::new(second, q, alpha, 0.5);
+            secs[1] = Sec::new(second, q, alpha, 0.5);
+            2
+        }
+        _ => {
+            for s in secs.iter_mut() {
+                *s = Sec::new(second, q, alpha, 0.25);
+            }
+            4
+        }
+    }
+}
+
+/// The gain change (dB) of a dynamic band for its level: a soft-knee compressor (positive
+/// range) or upward compressor (negative range) with the range as its limit.
+fn dynamic_change(level_db: f32, threshold: f32, range: f32) -> f32 {
+    let knee = 6.0;
+    if range > 0.0 {
+        let over = level_db - threshold;
+        if over <= -knee * 0.5 {
+            0.0
+        } else if over >= knee * 0.5 {
+            -over.min(range)
+        } else {
+            let x = over + knee * 0.5;
+            -(x * x / (2.0 * knee)).min(range)
+        }
+    } else if range < 0.0 {
+        let under = threshold - level_db;
+        if under <= -knee * 0.5 {
+            0.0
+        } else if under >= knee * 0.5 {
+            under.min(-range)
+        } else {
+            let x = under + knee * 0.5;
+            (x * x / (2.0 * knee)).min(-range)
+        }
+    } else {
+        0.0
+    }
+}
+
+/// One band being played: its filters for both channels, its detector and its dynamics.
+#[derive(Clone, Debug)]
+struct BandDsp {
+    on: bool,
+    kind: BandKind,
+    /// The band's static gain (dB).
+    static_gain: f32,
+    /// The gain being used now, static plus the dynamic change (dB).
+    gain_db: f32,
+    /// The dynamic range: 0 for a static band.
+    dyn_range: f32,
+    threshold: f32,
+    attack_k: f32,
+    release_k: f32,
+    dyn_active: bool,
+    proto: Proto,
+    filters: [[Biquad; MAX_SECTIONS]; 2],
+    /// The band-pass detector on the mono input (one per band, shared by the channels).
+    det: Biquad,
+    /// The detector's peak-follower level (linear).
+    env: f32,
+}
+
+impl BandDsp {
+    fn new(sr: f32) -> Self {
+        Self {
+            on: false,
+            kind: BandKind::Bell,
+            static_gain: 0.0,
+            gain_db: 0.0,
+            dyn_range: 0.0,
+            threshold: -30.0,
+            attack_k: 0.0,
+            release_k: 0.0,
+            dyn_active: false,
+            proto: Proto::unity(sr),
+            filters: [[Biquad::unity(); MAX_SECTIONS]; 2],
+            det: Biquad::unity(),
+            env: 0.0,
+        }
+    }
+
+    /// Reads this band's parameters and rebuilds its filters, keeping their memory.
+    fn set_params(&mut self, pr: &[f32; MAX_FX_PARAMS], band: usize, sr: f32) {
+        let base = band * FIELDS;
+        let on = pr[base + field::ON] >= 0.5;
+        self.on = on;
+        let kind = kind_of(pr[base + field::TYPE]);
+        self.kind = kind;
+        self.dyn_range = pr[base + field::DYN_RANGE].clamp(-30.0, 30.0);
+        self.threshold = pr[base + field::DYN_THRESHOLD].clamp(-60.0, 0.0);
+        let attack_ms = pr[base + field::DYN_ATTACK].clamp(0.1, 500.0);
+        let release_ms = pr[base + field::DYN_RELEASE].clamp(5.0, 5_000.0);
+        self.attack_k = rate(attack_ms, sr);
+        self.release_k = rate(release_ms, sr);
+        if !on {
+            self.dyn_active = false;
+            return;
+        }
+        self.static_gain = pr[base + field::GAIN].clamp(-18.0, 18.0);
+        self.gain_db = self.static_gain;
+        let freq = pr[base + field::FREQ];
+        let q = pr[base + field::Q];
+        self.proto = design(kind, freq, q, pr[base + field::SLOPE], sr);
+        self.dyn_active = self.dyn_range.abs() > 0.01 && uses_gain(kind);
+        // The detector listens to the band's own part of the input. Shelves have no useful Q
+        // for a band-pass, so they use a gentle one.
+        let det_q = match kind {
+            BandKind::LowShelf | BandKind::HighShelf | BandKind::Tilt => 0.707,
+            _ => q.clamp(0.5, 4.0),
+        };
+        let det = Biquad::make(Shape::Band, freq, det_q, 0.0, sr);
+        self.det = self.det.retuned(det);
+        let p = self.proto;
+        for filters in self.filters.iter_mut() {
+            for (s, filter) in filters.iter_mut().enumerate() {
+                let next = if s < p.sections {
+                    p.secs[s].biquad(&p, self.static_gain)
+                } else {
+                    Biquad::unity()
+                };
+                *filter = filter.retuned(next);
+            }
+        }
+    }
+
+    /// One sample through the band, with the dynamics moving its gain first.
+    #[inline]
+    fn tick(&mut self, mono: f32, l: f32, r: f32) -> (f32, f32) {
+        if !self.on {
+            return (l, r);
+        }
+        if self.dyn_active {
+            let level = self.det.tick(mono).abs();
+            let k = if level > self.env {
+                self.attack_k
+            } else {
+                self.release_k
+            };
+            self.env += (level - self.env) * k;
+            let level_db = 20.0 * self.env.max(1e-6).log10();
+            let target =
+                self.static_gain + dynamic_change(level_db, self.threshold, self.dyn_range);
+            if (target - self.gain_db).abs() > 0.001 {
+                self.gain_db = target;
+                let p = self.proto;
+                let n = p.sections;
+                for filters in self.filters.iter_mut() {
+                    for (s, filter) in filters.iter_mut().take(n).enumerate() {
+                        let next = p.secs[s].biquad_cached(&p, target);
+                        *filter = filter.retuned(next);
+                    }
+                }
+            }
+        }
+        let out = &mut self.filters;
+        let n = self.proto.sections;
+        let mut a = l;
+        for f in out[0].iter_mut().take(n) {
+            a = f.tick(a);
+        }
+        let mut b = r;
+        for f in out[1].iter_mut().take(n) {
+            b = f.tick(b);
+        }
+        (a, b)
+    }
+}
+
+/// The one-pole coefficient of an attack or release time in milliseconds.
+fn rate(ms: f32, sr: f32) -> f32 {
+    1.0 - (-1.0 / (ms * 0.001 * sr).max(1e-9)).exp()
+}
+
+/// The state of one EQ: twelve bands of filters and dynamics.
+#[derive(Clone, Debug)]
+pub(crate) struct EqState {
+    sr: f32,
+    bands: [BandDsp; BANDS],
+}
+
+impl EqState {
+    pub(crate) fn new(sr: f32) -> Self {
+        Self {
+            sr,
+            bands: std::array::from_fn(|_| BandDsp::new(sr)),
+        }
+    }
+
+    /// Rebuilds every band from `pr`, keeping each filter's memory so a moving knob does not
+    /// click.
+    pub(crate) fn set_params(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
+        for (band, dsp) in self.bands.iter_mut().enumerate() {
+            dsp.set_params(pr, band, self.sr);
+        }
+    }
+
+    /// One stereo sample through all the bands, in series.
+    #[inline]
+    pub(crate) fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let mono = 0.5 * (l + r);
+        let mut out = (l, r);
+        for band in &mut self.bands {
+            out = band.tick(mono, out.0, out.1);
+        }
+        out
+    }
+
+    pub(crate) fn reset(&mut self) {
+        for band in &mut self.bands {
+            for f in band.filters.iter_mut().flatten() {
+                *f = f.cleared();
+            }
+            band.det = band.det.cleared();
+            band.env = 0.0;
+            band.gain_db = band.static_gain;
+        }
+    }
+
+    /// The band's gain reduction (dB, 0 or more) reported for the Dynamic Range meter: the
+    /// largest reduction any dynamic band is applying now.
+    pub(crate) fn dynamic_reduction_db(&self) -> f32 {
+        self.bands
+            .iter()
+            .filter(|b| b.on && b.dyn_active)
+            .map(|b| (b.static_gain - b.gain_db).max(0.0))
+            .fold(0.0, f32::max)
+    }
+}
+
+/// The gain in dB of the EQ at each of `freqs` (the static response: the dynamic bands' gain
+/// at rest), for drawing its curve.
+pub fn response_db(params: &[f32; MAX_FX_PARAMS], freqs: &[f32], sr: f32) -> Vec<f32> {
+    // A damaged parameter list must not break the drawing.
+    let params = clamp(params);
+    let mut filters: Vec<Biquad> = Vec::new();
+    for band in 0..BANDS {
+        let base = band * FIELDS;
+        if params[base + field::ON] < 0.5 {
+            continue;
+        }
+        let p = design(
+            kind_of(params[base + field::TYPE]),
+            params[base + field::FREQ],
+            params[base + field::Q],
+            params[base + field::SLOPE],
+            sr,
+        );
+        for s in p.secs.iter().take(p.sections) {
+            filters.push(s.biquad(&p, params[base + field::GAIN]));
+        }
+    }
+    freqs
+        .iter()
+        .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
+        .collect()
+}
+
+/// The EQ's parameters put into their ranges (the same as the effect's own clamping).
+fn clamp(values: &[f32; MAX_FX_PARAMS]) -> [f32; MAX_FX_PARAMS] {
+    let mut v = [0.0; MAX_FX_PARAMS];
+    for ((slot, info), x) in v.iter_mut().zip(INFO.iter()).zip(values) {
+        *slot = if x.is_finite() {
+            x.clamp(info.min, info.max)
+        } else {
+            info.default
+        };
+    }
+    v
+}
+
+/// The old parameter layout of one of the two EQ effects, for loading projects and presets
+/// written before the twelve-band engine.
+pub mod legacy {
+    use super::*;
+
+    /// Which of the two old EQs a saved parameter list belongs to.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Layout {
+        Channel,
+        Multi,
+    }
+
+    const fn p(
+        name: &'static str,
+        min: f32,
+        max: f32,
+        default: f32,
+        unit: &'static str,
+    ) -> ParamInfo {
+        ParamInfo {
+            name,
+            min,
+            max,
+            default,
+            unit,
+            log: false,
+        }
+    }
+
+    const fn pl(
+        name: &'static str,
+        min: f32,
+        max: f32,
+        default: f32,
+        unit: &'static str,
+    ) -> ParamInfo {
+        ParamInfo {
+            name,
+            min,
+            max,
+            default,
+            unit,
+            log: true,
+        }
+    }
+
+    /// The old Channel EQ: Low, Mid, Mid Freq, Mid Q, High.
+    const CHANNEL: [ParamInfo; 5] = [
+        p("Low", -18.0, 18.0, 0.0, "dB"),
+        p("Mid", -18.0, 18.0, 0.0, "dB"),
+        pl("Mid Freq", 100.0, 8_000.0, 1_000.0, "Hz"),
+        pl("Mid Q", 0.3, 8.0, 1.0, ""),
+        p("High", -18.0, 18.0, 0.0, "dB"),
+    ];
+
+    /// The old Multi-Band EQ: a low shelf, four bells and a high shelf.
+    const MULTI: [ParamInfo; 16] = [
+        pl("Low Freq", 30.0, 400.0, 80.0, "Hz"),
+        p("Low Gain", -18.0, 18.0, 0.0, "dB"),
+        pl("Band 2 Freq", 60.0, 1_200.0, 250.0, "Hz"),
+        p("Band 2 Gain", -18.0, 18.0, 0.0, "dB"),
+        pl("Band 2 Q", 0.3, 8.0, 1.0, ""),
+        pl("Band 3 Freq", 200.0, 4_000.0, 800.0, "Hz"),
+        p("Band 3 Gain", -18.0, 18.0, 0.0, "dB"),
+        pl("Band 3 Q", 0.3, 8.0, 1.0, ""),
+        pl("Band 4 Freq", 500.0, 8_000.0, 2_500.0, "Hz"),
+        p("Band 4 Gain", -18.0, 18.0, 0.0, "dB"),
+        pl("Band 4 Q", 0.3, 8.0, 1.0, ""),
+        pl("Band 5 Freq", 1_000.0, 16_000.0, 6_000.0, "Hz"),
+        p("Band 5 Gain", -18.0, 18.0, 0.0, "dB"),
+        pl("Band 5 Q", 0.3, 8.0, 1.0, ""),
+        pl("High Freq", 2_000.0, 18_000.0, 10_000.0, "Hz"),
+        p("High Gain", -18.0, 18.0, 0.0, "dB"),
+    ];
+
+    /// The normalised corner (Q) the old fixed shelves used.
+    const SHELF_Q: f32 = 0.7;
+
+    impl Layout {
+        /// The layout a kind uses, if it is one of the EQs.
+        pub fn of(kind: FxKind) -> Option<Layout> {
+            match kind {
+                FxKind::ChannelEq => Some(Layout::Channel),
+                FxKind::MultiEq => Some(Layout::Multi),
+                _ => None,
+            }
+        }
+
+        /// The number of parameters the old layout had.
+        pub fn param_count(self) -> usize {
+            match self {
+                Layout::Channel => CHANNEL.len(),
+                Layout::Multi => MULTI.len(),
+            }
+        }
+
+        fn info(self) -> &'static [ParamInfo] {
+            match self {
+                Layout::Channel => &CHANNEL,
+                Layout::Multi => &MULTI,
+            }
+        }
+    }
+
+    /// Whether `saved_len` parameter values were written by the old layout (the new layout
+    /// always saves all [`PARAMS`]).
+    pub fn is_legacy(_layout: Layout, saved_len: usize) -> bool {
+        saved_len > 0 && saved_len < PARAMS
+    }
+
+    /// The new flat parameter index and old [`ParamInfo`] an old parameter maps onto.
+    fn band_field(layout: Layout, old: usize) -> Option<(usize, usize)> {
+        match layout {
+            Layout::Channel => match old {
+                0 => Some((0, field::GAIN)), // Low shelf gain
+                1 => Some((1, field::GAIN)), // bell gain
+                2 => Some((1, field::FREQ)), // bell frequency
+                3 => Some((1, field::Q)),    // bell Q
+                4 => Some((2, field::GAIN)), // high shelf gain
+                _ => None,
+            },
+            Layout::Multi => match old {
+                0 => Some((0, field::FREQ)), // low shelf frequency
+                1 => Some((0, field::GAIN)),
+                2 => Some((1, field::FREQ)),
+                3 => Some((1, field::GAIN)),
+                4 => Some((1, field::Q)),
+                5 => Some((2, field::FREQ)),
+                6 => Some((2, field::GAIN)),
+                7 => Some((2, field::Q)),
+                8 => Some((3, field::FREQ)),
+                9 => Some((3, field::GAIN)),
+                10 => Some((3, field::Q)),
+                11 => Some((4, field::FREQ)),
+                12 => Some((4, field::GAIN)),
+                13 => Some((4, field::Q)),
+                14 => Some((5, field::FREQ)),
+                15 => Some((5, field::GAIN)),
+                _ => None,
+            },
+        }
+    }
+
+    /// The new flat index of an old parameter.
+    pub fn param_index(layout: Layout, old: usize) -> Option<usize> {
+        band_field(layout, old).map(|(band, field)| index(band, field))
+    }
+
+    /// An old parameter's [`ParamInfo`] (its range, needed to convert automation values).
+    pub fn param_info(layout: Layout, old: usize) -> Option<ParamInfo> {
+        band_field(layout, old)?;
+        layout.info().get(old).copied()
+    }
+
+    /// Maps the old natural value of a parameter onto its new normalised value.
+    pub fn migrate_normalized(layout: Layout, old: usize, norm: f32) -> Option<(usize, f32)> {
+        let (band, field) = band_field(layout, old)?;
+        let new = index(band, field);
+        let old_info = param_info(layout, old)?;
+        let new_info = INFO.get(new)?;
+        Some((new, new_info.to_norm(old_info.from_norm(norm))))
+    }
+
+    /// The new parameter list for a saved old parameter list.
+    pub fn migrate(layout: Layout, values: &[f32]) -> [f32; MAX_FX_PARAMS] {
+        let mut p = defaults();
+        if !is_legacy(layout, values.len()) {
+            for (slot, v) in p.iter_mut().zip(values) {
+                *slot = *v;
+            }
+            return clamp(&p);
+        }
+        let v = |i: usize| values.get(i).copied().unwrap_or(0.0);
+        // Bands the old effect did not have are off.
+        for band in 0..BANDS {
+            p[index(band, field::ON)] = 0.0;
+        }
+        match layout {
+            Layout::Channel => {
+                p[index(0, field::ON)] = 1.0;
+                p[index(0, field::TYPE)] = 1.0; // low shelf
+                p[index(0, field::FREQ)] = 120.0; // the old fixed corner
+                p[index(0, field::Q)] = SHELF_Q;
+                p[index(0, field::GAIN)] = v(0);
+                p[index(1, field::ON)] = 1.0;
+                p[index(1, field::TYPE)] = 0.0; // bell
+                p[index(1, field::FREQ)] = v(2);
+                p[index(1, field::GAIN)] = v(1);
+                p[index(1, field::Q)] = v(3);
+                p[index(2, field::ON)] = 1.0;
+                p[index(2, field::TYPE)] = 2.0; // high shelf
+                p[index(2, field::FREQ)] = 8_000.0; // the old fixed corner
+                p[index(2, field::Q)] = SHELF_Q;
+                p[index(2, field::GAIN)] = v(4);
+            }
+            Layout::Multi => {
+                let bells = [(1, 2, 3, 4), (2, 5, 6, 7), (3, 8, 9, 10), (4, 11, 12, 13)];
+                p[index(0, field::ON)] = 1.0;
+                p[index(0, field::TYPE)] = 1.0; // low shelf
+                p[index(0, field::FREQ)] = v(0);
+                p[index(0, field::Q)] = SHELF_Q;
+                p[index(0, field::GAIN)] = v(1);
+                for (band, f, g, q) in bells {
+                    p[index(band, field::ON)] = 1.0;
+                    p[index(band, field::TYPE)] = 0.0; // bell
+                    p[index(band, field::FREQ)] = v(f);
+                    p[index(band, field::GAIN)] = v(g);
+                    p[index(band, field::Q)] = v(q);
+                }
+                p[index(5, field::ON)] = 1.0;
+                p[index(5, field::TYPE)] = 2.0; // high shelf
+                p[index(5, field::FREQ)] = v(14);
+                p[index(5, field::Q)] = SHELF_Q;
+                p[index(5, field::GAIN)] = v(15);
+            }
+        }
+        clamp(&p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fx::{Fx, FxKind};
+    use std::f32::consts::TAU;
+
+    const SR: f32 = 48_000.0;
+
+    fn defaults_with(set: &[(usize, f32)]) -> [f32; MAX_FX_PARAMS] {
+        let mut p = defaults();
+        for (i, v) in set {
+            p[*i] = *v;
+        }
+        p
+    }
+
+    fn one_band(kind: BandKind, freq: f32, gain: f32, q: f32, slope: f32) -> [f32; MAX_FX_PARAMS] {
+        let mut p = defaults();
+        for band in 0..BANDS {
+            p[index(band, field::ON)] = 0.0;
+        }
+        p[index(0, field::ON)] = 1.0;
+        p[index(0, field::TYPE)] = kind_of_value(kind);
+        p[index(0, field::FREQ)] = freq;
+        p[index(0, field::GAIN)] = gain;
+        p[index(0, field::Q)] = q;
+        p[index(0, field::SLOPE)] = slope;
+        p
+    }
+
+    fn kind_of_value(kind: BandKind) -> f32 {
+        // BandKind's variants are in the same order as KIND_NAMES (and the Type parameter).
+        kind as usize as f32
+    }
+
+    fn curve(params: &[f32; MAX_FX_PARAMS], hz: f32, sr: f32) -> f32 {
+        response_db(params, &[hz], sr)[0]
+    }
+
+    fn tone_gain_db(params: &[f32; MAX_FX_PARAMS], hz: f32, sr: f32, amp: f32) -> f32 {
+        let mut fx = Fx::new(FxKind::ChannelEq, *params, false, sr);
+        let n = (0.5 * sr) as usize;
+        let (mut e_in, mut e_out) = (0f64, 0f64);
+        for i in 0..n {
+            let x = amp * (TAU * hz * i as f32 / sr).sin();
+            let (y, _) = fx.process(x, x);
+            if i > n / 2 {
+                e_in += f64::from(x * x);
+                e_out += f64::from(y * y);
+            }
+        }
+        (10.0 * (e_out / e_in.max(1e-20)).log10()) as f32
+    }
+
+    #[test]
+    fn the_layout_is_twelve_bands_of_ten_fields() {
+        assert_eq!(PARAMS, 120);
+        assert_eq!(info().len(), PARAMS);
+        for band in 0..BANDS {
+            for f in 0..FIELDS {
+                let i = index(band, f);
+                assert_eq!(i, band * FIELDS + f);
+                let info = info()[i];
+                assert!(info.min <= info.default && info.default <= info.max);
+                assert!(!info.name.is_empty());
+            }
+        }
+        // A new EQ is flat and every band is on.
+        let p = defaults();
+        assert_eq!(p[index(0, field::DYN_RELEASE)], 150.0);
+        for band in 0..BANDS {
+            assert_eq!(p[index(band, field::ON)], 1.0);
+            assert_eq!(p[index(band, field::GAIN)], 0.0);
+        }
+        for hz in [20.0, 100.0, 1_000.0, 10_000.0, 20_000.0] {
+            assert!(curve(&p, hz, SR).abs() < 1e-3, "{hz} Hz is not flat");
+        }
+        assert_eq!(kind_of(0.0), BandKind::Bell);
+        assert_eq!(kind_name(2.0), "High Shelf");
+        assert_eq!(slope_of(11.0), 12.0);
+        assert_eq!(slope_of(47.0), 48.0);
+        assert_eq!(default_freq(0), 30.0);
+        assert_eq!(default_freq(20), 12_000.0);
+    }
+
+    /// The magnitude each shape should have, from the analog prototype it is designed from.
+    /// Returned as (frequency, expected dB) pairs; `None` skips the test at that frequency.
+    fn analytic(kind: BandKind, fc: f32, gain: f32) -> Vec<(f32, f32)> {
+        let far_low = 20.0;
+        let far_high = 20_000.0;
+        match kind {
+            BandKind::Bell => vec![(far_low, 0.0), (fc, gain), (far_high, 0.0)],
+            BandKind::LowShelf => vec![(far_low, gain), (fc, gain / 2.0), (far_high, 0.0)],
+            BandKind::HighShelf => vec![(far_low, 0.0), (fc, gain / 2.0), (far_high, gain)],
+            // A cut is 3 dB down at its corner for every Butterworth slope, and passes the
+            // far side untouched; the roll-off itself is checked by its own test.
+            BandKind::LowCut => vec![(fc, -3.010_3), (far_high, 0.0)],
+            BandKind::HighCut => vec![(fc, -3.010_3), (far_low, 0.0)],
+            BandKind::Notch => vec![(fc, -120.0), (far_low, 0.0), (far_high, 0.0)],
+            BandKind::BandPass => vec![(fc, 0.0)],
+            BandKind::Tilt => vec![(far_low, -gain / 2.0), (far_high, gain / 2.0)],
+            BandKind::AllPass => vec![(far_low, 0.0), (fc, 0.0), (far_high, 0.0)],
+        }
+    }
+
+    #[test]
+    fn every_shape_matches_its_analytic_response_at_every_rate() {
+        for sr in [44_100.0, 48_000.0, 96_000.0] {
+            for kind in [
+                BandKind::Bell,
+                BandKind::LowShelf,
+                BandKind::HighShelf,
+                BandKind::LowCut,
+                BandKind::HighCut,
+                BandKind::Notch,
+                BandKind::BandPass,
+                BandKind::Tilt,
+                BandKind::AllPass,
+            ] {
+                for slope in SLOPES {
+                    // Cuts and shelves are the ones the slope shapes; the rest ignore it.
+                    let gain = if matches!(kind, BandKind::LowCut | BandKind::HighCut) {
+                        0.0
+                    } else {
+                        9.0
+                    };
+                    let p = one_band(kind, 1_000.0, gain, 1.0, slope);
+                    for (hz, expected) in analytic(kind, 1_000.0, gain) {
+                        // A notch's and a cut's analytic value at their corner or far away can
+                        // be a limit; compare only where the analytic value is finite enough.
+                        let got = curve(&p, hz, sr);
+                        if expected < -100.0 {
+                            assert!(got < -40.0, "{kind:?} {slope} {sr}: {hz} Hz {got}");
+                            continue;
+                        }
+                        assert!(
+                            (got - expected).abs() < 0.1,
+                            "{kind:?} slope {slope} sr {sr}: at {hz} Hz expected {expected} got {got}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cuts_roll_off_at_the_slope_they_are_set_to() {
+        for sr in [44_100.0, 48_000.0, 96_000.0] {
+            let at = |kind: BandKind, slope: f32, hz: f32| {
+                curve(&one_band(kind, 1_000.0, 0.0, 0.7, slope), hz, sr)
+            };
+            // Below a 1 kHz cut the response falls away; measure an octave below the corner
+            // (500 Hz) and another octave below that (250 Hz), where the asymptotic rate has
+            // settled.
+            for (slope, expected) in [(12.0, 12.0), (18.0, 18.0), (24.0, 24.0), (48.0, 48.0)] {
+                let measured =
+                    at(BandKind::LowCut, slope, 500.0) - at(BandKind::LowCut, slope, 250.0);
+                assert!(
+                    (measured - expected).abs() < expected * 0.08 + 1.0,
+                    "{slope} dB/oct cut rolls off {measured} dB/oct at {sr} Hz"
+                );
+            }
+            // A 24 dB/octave low cut is 48 dB down two octaves below the corner (250 Hz), and
+            // another 24 dB down one octave lower again.
+            let two = at(BandKind::LowCut, 24.0, 250.0);
+            let four = at(BandKind::LowCut, 24.0, 125.0);
+            assert!(two < -40.0 && two > -56.0, "{two}");
+            assert!((two - four - 24.0).abs() < 2.0, "{two} -> {four}");
+            // A high cut is the mirror image.
+            let hc = |slope: f32, hz: f32| {
+                curve(
+                    &one_band(BandKind::HighCut, 1_000.0, 0.0, 0.7, slope),
+                    hz,
+                    sr,
+                )
+            };
+            // The digital frequency axis warps towards Nyquist, so compare against the
+            // slope measured on the warped axis, not the analog one.
+            let warped = 24.0 * ((PI * 4_000.0 / sr).tan() / (PI * 2_000.0 / sr).tan()).log2();
+            let measured = hc(24.0, 2_000.0) - hc(24.0, 4_000.0);
+            assert!((measured - warped).abs() < 1.5, "{measured} vs {warped}");
+        }
+    }
+
+    #[test]
+    fn every_band_shape_is_stable_at_every_rate() {
+        for sr in [44_100.0, 48_000.0, 96_000.0] {
+            for kind in [
+                BandKind::Bell,
+                BandKind::LowShelf,
+                BandKind::HighShelf,
+                BandKind::LowCut,
+                BandKind::HighCut,
+                BandKind::Notch,
+                BandKind::BandPass,
+                BandKind::Tilt,
+                BandKind::AllPass,
+            ] {
+                for hz in [20.0, 40.0, 1_000.0, 15_000.0, 20_000.0] {
+                    for slope in SLOPES {
+                        for gain in [-18.0, 18.0] {
+                            let p = one_band(kind, hz, gain, 8.0, slope);
+                            let mut fx = Fx::new(FxKind::ChannelEq, p, false, sr);
+                            let mut peak = 0f32;
+                            for i in 0..(0.25 * sr) as usize {
+                                let x = if i % 137 == 0 { 0.8 } else { 0.0 };
+                                let (l, _) = fx.process(x, x);
+                                assert!(l.is_finite(), "{kind:?} {hz} {slope} {sr}");
+                                peak = peak.max(l.abs());
+                            }
+                            assert!(peak < 200.0, "{kind:?} {hz} {slope} {sr}: {peak}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bands_switch_off_and_shapes_change_without_a_panic() {
+        // A +18 dB bell that is switched off is flat.
+        let mut p = one_band(BandKind::Bell, 1_000.0, 18.0, 1.0, 12.0);
+        assert!(curve(&p, 1_000.0, SR) > 17.0);
+        p[index(0, field::ON)] = 0.0;
+        assert!(curve(&p, 1_000.0, SR).abs() < 1e-6);
+        // The extreme ends of every parameter stay finite: one hostile band (the rest off),
+        // then all twelve bands pushed hard at their own frequencies.
+        let mut wild = defaults();
+        for band in 1..BANDS {
+            wild[index(band, field::ON)] = 0.0;
+        }
+        for f in 0..FIELDS {
+            wild[index(0, f)] = [f32::NAN, f32::INFINITY, -1e30, 1e30, 7.0][f % 5];
+        }
+        let mut fx = Fx::new(FxKind::ChannelEq, wild, false, SR);
+        for i in 0..20_000 {
+            let (l, r) = fx.process((i as f32 * 0.01).sin(), -(i as f32 * 0.02).sin());
+            assert!(
+                l.is_finite() && r.is_finite() && l.abs() < 100.0 && r.abs() < 100.0,
+                "not finite or too loud at {i}: {l} {r}"
+            );
+        }
+        let mut loud = defaults();
+        for band in 0..BANDS {
+            loud[index(band, field::GAIN)] = 12.0;
+        }
+        let mut fx = Fx::new(FxKind::ChannelEq, loud, false, SR);
+        let mut peak = 0f32;
+        for i in 0..20_000 {
+            let (l, r) = fx.process((i as f32 * 0.01).sin(), -(i as f32 * 0.02).sin());
+            assert!(l.is_finite() && r.is_finite());
+            peak = peak.max(l.abs()).max(r.abs());
+        }
+        assert!(peak < 1e4, "peak {peak}");
+    }
+
+    #[test]
+    fn a_dynamic_band_turns_down_by_its_range_and_recovers() {
+        // Static gain 0: the bell's gain is entirely the dynamic change.
+        let mut p = one_band(BandKind::Bell, 1_000.0, 0.0, 1.0, 12.0);
+        p[index(0, field::DYN_RANGE)] = 12.0;
+        p[index(0, field::DYN_THRESHOLD)] = -30.0;
+        p[index(0, field::DYN_ATTACK)] = 1.0;
+        p[index(0, field::DYN_RELEASE)] = 50.0;
+        // A loud 1 kHz tone (peak -6 dB) is 24 dB over the threshold, so the reduction is the
+        // whole range, 12 dB.
+        let loud = tone_gain_db(&p, 1_000.0, SR, 0.5);
+        assert!((loud + 12.0).abs() < 0.6, "{loud}");
+        // A quiet one (-46 dB) is below the threshold: no reduction.
+        let quiet = tone_gain_db(&p, 1_000.0, SR, 0.005);
+        assert!(quiet.abs() < 0.3, "{quiet}");
+        // It recovers: loud tone, then quiet, and the reduction goes away.
+        let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+        let n = 24_000usize;
+        let mut last = 0f32;
+        for i in 0..n * 2 {
+            let amp = if i < n { 0.5 } else { 0.005 };
+            let x = amp * (TAU * 1_000.0 * i as f32 / SR).sin();
+            let (y, _) = fx.process(x, x);
+            if i >= n + 12_000 {
+                last = last.max(y.abs());
+            }
+        }
+        // Quiet tone at -46 dB and no reduction: under -40 dB.
+        assert!(last < 0.01, "does not recover: {last}");
+    }
+
+    #[test]
+    fn a_dynamic_band_lifts_quiet_sound_upward() {
+        let mut p = one_band(BandKind::Bell, 1_000.0, 0.0, 1.0, 12.0);
+        p[index(0, field::DYN_RANGE)] = -12.0;
+        p[index(0, field::DYN_THRESHOLD)] = -20.0;
+        p[index(0, field::DYN_ATTACK)] = 1.0;
+        p[index(0, field::DYN_RELEASE)] = 50.0;
+        // -46 dB is 26 dB below the threshold, so it is lifted by the full 12 dB.
+        let quiet = tone_gain_db(&p, 1_000.0, SR, 0.005);
+        assert!((quiet - 12.0).abs() < 0.8, "{quiet}");
+        // Well above the threshold there is no lift.
+        let loud = tone_gain_db(&p, 1_000.0, SR, 0.5);
+        assert!(loud.abs() < 0.3, "{loud}");
+    }
+
+    #[test]
+    fn a_zero_range_band_is_static_and_the_eq_has_no_latency() {
+        let p = one_band(BandKind::Bell, 1_000.0, 6.0, 1.0, 12.0);
+        assert_eq!(FxKind::ChannelEq.latency_samples(SR), 0);
+        let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+        assert_eq!(fx.latency_samples(), 0);
+        let out: f32 = fx.process(0.5, 0.5).0;
+        assert!(out.is_finite());
+        // With a range set, the detector is fed but the filters stay static while the level is
+        // under the threshold.
+        let mut p = one_band(BandKind::Bell, 1_000.0, 6.0, 1.0, 12.0);
+        p[index(0, field::DYN_RANGE)] = 10.0;
+        p[index(0, field::DYN_THRESHOLD)] = 0.0;
+        assert!((tone_gain_db(&p, 1_000.0, SR, 0.05) - 6.0).abs() < 0.5);
+    }
+
+    /// The old engine's Channel EQ filters, kept here so a migrated project can be checked
+    /// against exactly what it used to sound like.
+    fn legacy_channel_filters(p: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 3] {
+        [
+            Biquad::make(Shape::LowShelf, 120.0, 0.7, p[0], sr),
+            Biquad::make(Shape::Peak, p[2], p[3], p[1], sr),
+            Biquad::make(Shape::HighShelf, 8_000.0, 0.7, p[4], sr),
+        ]
+    }
+
+    /// The old engine's Multi-Band EQ filters.
+    fn legacy_multi_filters(p: &[f32; 16], sr: f32) -> [Biquad; 6] {
+        [
+            Biquad::make(Shape::LowShelf, p[0], 0.7, p[1], sr),
+            Biquad::make(Shape::Peak, p[2], p[4], p[3], sr),
+            Biquad::make(Shape::Peak, p[5], p[7], p[6], sr),
+            Biquad::make(Shape::Peak, p[8], p[10], p[9], sr),
+            Biquad::make(Shape::Peak, p[11], p[13], p[12], sr),
+            Biquad::make(Shape::HighShelf, p[14], 0.7, p[15], sr),
+        ]
+    }
+
+    fn input(i: usize) -> f32 {
+        0.4 * (std::f32::consts::TAU * 220.0 * i as f32 / SR).sin()
+            + 0.2 * (std::f32::consts::TAU * 1234.0 * i as f32 / SR).sin()
+            + 0.1 * (std::f32::consts::TAU * 7_700.0 * i as f32 / SR).sin()
+    }
+
+    /// The largest response difference between a migrated EQ and the old filter chain.
+    fn legacy_difference(kind: FxKind, new: &[f32; MAX_FX_PARAMS], old: &[f32]) -> f32 {
+        let mut worst = 0f32;
+        for hz in [
+            20.0, 50.0, 120.0, 400.0, 1_000.0, 3_000.0, 8_000.0, 16_000.0, 20_000.0,
+        ] {
+            let want: f32 = match kind {
+                FxKind::ChannelEq => {
+                    let mut p = [0.0; MAX_FX_PARAMS];
+                    p[..old.len()].copy_from_slice(old);
+                    legacy_channel_filters(&p, SR)
+                        .iter()
+                        .map(|f| f.response_db(hz, SR))
+                        .sum()
+                }
+                FxKind::MultiEq => {
+                    let mut p = [0.0f32; 16];
+                    p.copy_from_slice(&old[..16]);
+                    legacy_multi_filters(&p, SR)
+                        .iter()
+                        .map(|f| f.response_db(hz, SR))
+                        .sum()
+                }
+                _ => unreachable!(),
+            };
+            let got = response_db(new, &[hz], SR)[0];
+            worst = worst.max((want - got).abs());
+        }
+        worst
+    }
+
+    #[test]
+    fn an_old_channel_eq_project_maps_onto_the_bands_and_sounds_identical() {
+        let old = [3.0f32, 6.0, 1_000.0, 1.5, -2.0];
+        let new = legacy::migrate(legacy::Layout::Channel, &old);
+        // The same three bands at the same frequencies and gains.
+        assert_eq!(new[index(0, field::ON)], 1.0);
+        assert_eq!(new[index(0, field::TYPE)], 1.0);
+        assert_eq!(new[index(0, field::FREQ)], 120.0);
+        assert_eq!(new[index(0, field::Q)], 0.7);
+        assert_eq!(new[index(0, field::GAIN)], 3.0);
+        assert_eq!(new[index(1, field::ON)], 1.0);
+        assert_eq!(new[index(1, field::TYPE)], 0.0);
+        assert_eq!(new[index(1, field::FREQ)], 1_000.0);
+        assert_eq!(new[index(1, field::GAIN)], 6.0);
+        assert_eq!(new[index(1, field::Q)], 1.5);
+        assert_eq!(new[index(2, field::ON)], 1.0);
+        assert_eq!(new[index(2, field::TYPE)], 2.0);
+        assert_eq!(new[index(2, field::FREQ)], 8_000.0);
+        assert_eq!(new[index(2, field::GAIN)], -2.0);
+        for band in 3..BANDS {
+            assert_eq!(
+                new[index(band, field::ON)],
+                0.0,
+                "band {band} came from nowhere"
+            );
+        }
+        // The response is the old chain's response: the same recipes with the same numbers.
+        let worst = legacy_difference(FxKind::ChannelEq, &new, &old);
+        assert!(worst < 1e-6, "worst response difference {worst} dB");
+        // And the sound: every sample of the old chain.
+        let mut fx = Fx::new(FxKind::ChannelEq, new, false, SR);
+        let mut p = [0.0; MAX_FX_PARAMS];
+        p[..5].copy_from_slice(&old);
+        let mut filters = legacy_channel_filters(&p, SR);
+        let mut worst_sample = 0f32;
+        for i in 0..9_600 {
+            let x = input(i);
+            let mut want = x;
+            for f in filters.iter_mut() {
+                want = f.tick(want);
+            }
+            let got = fx.process(x, x).0;
+            worst_sample = worst_sample.max((want - got).abs());
+        }
+        assert!(
+            worst_sample < 1e-6,
+            "worst sample difference {worst_sample}"
+        );
+    }
+
+    #[test]
+    fn an_old_multi_band_eq_project_maps_onto_the_bands_and_sounds_identical() {
+        let old = [
+            80.0f32, 4.0, 250.0, -3.0, 1.2, 800.0, 2.0, 2.0, 2_500.0, -5.0, 4.0, 6_000.0, 1.0, 1.5,
+            10_000.0, 6.0,
+        ];
+        let new = legacy::migrate(legacy::Layout::Multi, &old);
+        let expect = [
+            (0, 1.0, 80.0, 4.0, 0.7),
+            (1, 0.0, 250.0, -3.0, 1.2),
+            (2, 0.0, 800.0, 2.0, 2.0),
+            (3, 0.0, 2_500.0, -5.0, 4.0),
+            (4, 0.0, 6_000.0, 1.0, 1.5),
+            (5, 2.0, 10_000.0, 6.0, 0.7),
+        ];
+        for (band, kind, hz, gain, q) in expect {
+            assert_eq!(new[index(band, field::ON)], 1.0);
+            assert_eq!(new[index(band, field::TYPE)], kind);
+            assert!(
+                (new[index(band, field::FREQ)] - hz).abs() < 1e-3,
+                "band {band}"
+            );
+            assert!((new[index(band, field::GAIN)] - gain).abs() < 1e-6);
+            assert!((new[index(band, field::Q)] - q).abs() < 1e-6);
+        }
+        for band in 6..BANDS {
+            assert_eq!(new[index(band, field::ON)], 0.0);
+        }
+        let worst = legacy_difference(FxKind::MultiEq, &new, &old);
+        assert!(worst < 1e-6, "worst response difference {worst} dB");
+        let mut fx = Fx::new(FxKind::MultiEq, new, false, SR);
+        let mut old16 = [0.0f32; 16];
+        old16.copy_from_slice(&old);
+        let mut filters = legacy_multi_filters(&old16, SR);
+        let mut worst_sample = 0f32;
+        for i in 0..9_600 {
+            let x = input(i);
+            let mut want = x;
+            for f in filters.iter_mut() {
+                want = f.tick(want);
+            }
+            let got = fx.process(x, x).0;
+            worst_sample = worst_sample.max((want - got).abs());
+        }
+        assert!(
+            worst_sample < 1e-6,
+            "worst sample difference {worst_sample}"
+        );
+    }
+
+    #[test]
+    fn old_automation_values_keep_their_meaning_after_the_migration() {
+        // Old Multi-Band EQ "band 1 gain" is parameter 1 (the low shelf, gain range -18..18).
+        // A lane at 75% of its range must still move the new band 0 gain, at the same dB.
+        let Some((new_param, new_norm)) =
+            legacy::migrate_normalized(legacy::Layout::Multi, 1, 0.75)
+        else {
+            panic!("the old Multi-Band EQ gain did not migrate");
+        };
+        assert_eq!(new_param, index(0, field::GAIN));
+        let new_info = info()[new_param];
+        assert!((new_info.from_norm(new_norm) - 9.0).abs() < 1e-4);
+        // Old Channel EQ "Mid Freq" is parameter 2 (100..8000 Hz, log); halfway is not 4096.
+        let Some((new_param, new_norm)) =
+            legacy::migrate_normalized(legacy::Layout::Channel, 2, 0.5)
+        else {
+            panic!("the old Channel EQ frequency did not migrate");
+        };
+        assert_eq!(new_param, index(1, field::FREQ));
+        let old_hz = 100.0 * (8_000.0f32 / 100.0).powf(0.5);
+        assert!((info()[new_param].from_norm(new_norm) - old_hz).abs() < 1e-2);
+        // Every old parameter maps to a distinct new one.
+        let mut seen = std::collections::BTreeSet::new();
+        for old in 0..legacy::Layout::Multi.param_count() {
+            let Some(i) = legacy::param_index(legacy::Layout::Multi, old) else {
+                panic!("old parameter {old} has no new index");
+            };
+            assert!(seen.insert(i), "two old parameters share index {i}");
+        }
+        assert!(legacy::param_index(legacy::Layout::Multi, 16).is_none());
+    }
+
+    #[test]
+    fn a_new_parameter_list_loads_as_itself() {
+        let p = defaults_with(&[(index(3, field::GAIN), 4.5)]);
+        let migrated = legacy::migrate(legacy::Layout::Channel, &p[..PARAMS]);
+        assert_eq!(migrated, p);
+    }
+}

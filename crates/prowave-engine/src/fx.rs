@@ -7,12 +7,14 @@
 //! [`FxKind::params`] lists their names, ranges and defaults, and anything out of range or
 //! not finite is clamped, so a damaged project cannot make the output blow up.
 use crate::convolver::Convolver;
+use crate::eq::EqState;
+use crate::oversample::{Mode as OsMode, Oversampler};
 use crate::plugin::{BlockEffect, PluginSlot, PLUGIN_BLOCK};
 use crate::pult_eq::PultState;
 use std::f32::consts::{PI, TAU};
 
 /// Most parameters one effect has.
-pub const MAX_FX_PARAMS: usize = 32;
+pub const MAX_FX_PARAMS: usize = 128;
 /// Most effects in one channel strip.
 pub const MAX_INSERTS: usize = 15;
 
@@ -105,19 +107,15 @@ const fn pl(name: &'static str, min: f32, max: f32, default: f32, unit: &'static
     }
 }
 
-const EQ_PARAMS: [ParamInfo; 5] = [
-    p("Low", -18.0, 18.0, 0.0, "dB"),
-    p("Mid", -18.0, 18.0, 0.0, "dB"),
-    pl("Mid Freq", 100.0, 8000.0, 1000.0, "Hz"),
-    pl("Mid Q", 0.3, 8.0, 1.0, ""),
-    p("High", -18.0, 18.0, 0.0, "dB"),
-];
-const COMP_PARAMS: [ParamInfo; 5] = [
+/// The Channel EQ and the Multi-Band EQ share one twelve-band engine; see [`crate::eq`].
+const EQ_PARAMS: &[ParamInfo] = crate::eq::info();
+const COMP_PARAMS: [ParamInfo; 6] = [
     p("Threshold", -60.0, 0.0, -18.0, "dB"),
     p("Ratio", 1.0, 20.0, 3.0, ":1"),
     pl("Attack", 0.1, 100.0, 10.0, "ms"),
     pl("Release", 10.0, 1000.0, 120.0, "ms"),
     p("Make-up", 0.0, 24.0, 0.0, "dB"),
+    p("Oversampling", 0.0, 2.0, 0.0, ""),
 ];
 /// The Multi-Band Compressor: three bands with their own threshold, ratio and make-up gain,
 /// the two crossovers between them, and one attack and release for all three.
@@ -188,11 +186,12 @@ const PHASER_PARAMS: [ParamInfo; 4] = [
     p("Feedback", 0.0, 0.9, 0.4, ""),
     p("Mix", 0.0, 1.0, 0.5, ""),
 ];
-const DRIVE_PARAMS: [ParamInfo; 4] = [
+const DRIVE_PARAMS: [ParamInfo; 5] = [
     p("Drive", 0.0, 40.0, 6.0, "dB"),
     pl("Tone", 500.0, 16000.0, 8000.0, "Hz"),
     p("Level", -24.0, 6.0, -3.0, "dB"),
     p("Mix", 0.0, 1.0, 1.0, ""),
+    p("Oversampling", 0.0, 2.0, 0.0, ""),
 ];
 const FILTER_PARAMS: [ParamInfo; 3] = [
     pl("Cutoff", 20.0, 20000.0, 1000.0, "Hz"),
@@ -213,40 +212,17 @@ const LIMIT_PARAMS: [ParamInfo; 3] = [
 ];
 /// A hosted plug-in's parameters: 32 positions from 0 to 1. The app names them and shows
 /// their real ranges from the plug-in's own description.
-const PLUGIN_PARAMS: [ParamInfo; MAX_FX_PARAMS] = [
-    p("Parameter 1", 0.0, 1.0, 0.5, ""),
-    p("Parameter 2", 0.0, 1.0, 0.5, ""),
-    p("Parameter 3", 0.0, 1.0, 0.5, ""),
-    p("Parameter 4", 0.0, 1.0, 0.5, ""),
-    p("Parameter 5", 0.0, 1.0, 0.5, ""),
-    p("Parameter 6", 0.0, 1.0, 0.5, ""),
-    p("Parameter 7", 0.0, 1.0, 0.5, ""),
-    p("Parameter 8", 0.0, 1.0, 0.5, ""),
-    p("Parameter 9", 0.0, 1.0, 0.5, ""),
-    p("Parameter 10", 0.0, 1.0, 0.5, ""),
-    p("Parameter 11", 0.0, 1.0, 0.5, ""),
-    p("Parameter 12", 0.0, 1.0, 0.5, ""),
-    p("Parameter 13", 0.0, 1.0, 0.5, ""),
-    p("Parameter 14", 0.0, 1.0, 0.5, ""),
-    p("Parameter 15", 0.0, 1.0, 0.5, ""),
-    p("Parameter 16", 0.0, 1.0, 0.5, ""),
-    p("Parameter 17", 0.0, 1.0, 0.5, ""),
-    p("Parameter 18", 0.0, 1.0, 0.5, ""),
-    p("Parameter 19", 0.0, 1.0, 0.5, ""),
-    p("Parameter 20", 0.0, 1.0, 0.5, ""),
-    p("Parameter 21", 0.0, 1.0, 0.5, ""),
-    p("Parameter 22", 0.0, 1.0, 0.5, ""),
-    p("Parameter 23", 0.0, 1.0, 0.5, ""),
-    p("Parameter 24", 0.0, 1.0, 0.5, ""),
-    p("Parameter 25", 0.0, 1.0, 0.5, ""),
-    p("Parameter 26", 0.0, 1.0, 0.5, ""),
-    p("Parameter 27", 0.0, 1.0, 0.5, ""),
-    p("Parameter 28", 0.0, 1.0, 0.5, ""),
-    p("Parameter 29", 0.0, 1.0, 0.5, ""),
-    p("Parameter 30", 0.0, 1.0, 0.5, ""),
-    p("Parameter 31", 0.0, 1.0, 0.5, ""),
-    p("Parameter 32", 0.0, 1.0, 0.5, ""),
-];
+/// A hosted plug-in's parameters: positions from 0 to 1. The app names them and shows their
+/// real ranges from the plug-in's own description; these are the fallback names.
+const PLUGIN_PARAMS: [ParamInfo; MAX_FX_PARAMS] = [ParamInfo {
+    name: "Parameter",
+    min: 0.0,
+    max: 1.0,
+    default: 0.5,
+    unit: "",
+    log: false,
+}; MAX_FX_PARAMS];
+
 /// Pult EQ's dials (see `pult_eq.rs`): the selectors are whole numbers, the boosts and cuts run
 /// 0 to 10 like the hardware's dials.
 const PULT_PARAMS: [ParamInfo; crate::pult_eq::idx::COUNT] = [
@@ -445,24 +421,21 @@ const HB_CENTRE: f32 = 0.499_983_4;
 /// it is reported rounded up, to keep the mix from running ahead of the amp.
 const AMP_LATENCY: usize = 15;
 
-const MULTI_PARAMS: [ParamInfo; 16] = [
-    pl("Low Freq", 30.0, 400.0, 80.0, "Hz"),
-    p("Low Gain", -18.0, 18.0, 0.0, "dB"),
-    pl("Band 2 Freq", 60.0, 1200.0, 250.0, "Hz"),
-    p("Band 2 Gain", -18.0, 18.0, 0.0, "dB"),
-    pl("Band 2 Q", 0.3, 8.0, 1.0, ""),
-    pl("Band 3 Freq", 200.0, 4000.0, 800.0, "Hz"),
-    p("Band 3 Gain", -18.0, 18.0, 0.0, "dB"),
-    pl("Band 3 Q", 0.3, 8.0, 1.0, ""),
-    pl("Band 4 Freq", 500.0, 8000.0, 2500.0, "Hz"),
-    p("Band 4 Gain", -18.0, 18.0, 0.0, "dB"),
-    pl("Band 4 Q", 0.3, 8.0, 1.0, ""),
-    pl("Band 5 Freq", 1000.0, 16000.0, 6000.0, "Hz"),
-    p("Band 5 Gain", -18.0, 18.0, 0.0, "dB"),
-    pl("Band 5 Q", 0.3, 8.0, 1.0, ""),
-    pl("High Freq", 2000.0, 18000.0, 10000.0, "Hz"),
-    p("High Gain", -18.0, 18.0, 0.0, "dB"),
-];
+/// The Multi-Band EQ is the same twelve-band engine as the Channel EQ.
+const MULTI_PARAMS: &[ParamInfo] = crate::eq::info();
+
+/// The names of the Oversampling parameter's positions.
+pub const OVERSAMPLING_NAMES: [&str; 3] = ["Off", "2×", "4×"];
+
+/// The oversampled factor a value of the Oversampling parameter asks for (1, 2 or 4).
+pub fn oversampling_factor(value: f32) -> usize {
+    OsMode::from_value(value).factor()
+}
+
+/// The delay an Oversampling mode adds, in samples at `sample_rate`.
+pub fn oversampling_latency(value: f32, sample_rate: f32) -> usize {
+    OsMode::from_value(value).latency(sample_rate.clamp(8_000.0, 384_000.0))
+}
 
 /// How long the Limiter looks ahead, in seconds.
 const LOOKAHEAD: f32 = 0.002;
@@ -523,6 +496,56 @@ impl FxKind {
         }
     }
 
+    /// How many samples the effect delays the sound by with `params`, at `sample_rate`
+    /// (an effect's oversampling adds the delay of its half-band filters).
+    pub fn latency_samples_with(self, params: &[f32; MAX_FX_PARAMS], sample_rate: f32) -> usize {
+        let p = self.clamp_params(*params);
+        match self {
+            FxKind::Overdrive => oversampling_latency(p[4], sample_rate),
+            FxKind::Compressor => oversampling_latency(p[5], sample_rate),
+            _ => self.latency_samples(sample_rate),
+        }
+    }
+
+    /// The new parameter list for a saved one, including projects and presets written before
+    /// the twelve-band EQ layout. Every other effect keeps its old indices, so this only pads
+    /// with defaults for them.
+    pub fn migrate_params(self, values: &[f32]) -> [f32; MAX_FX_PARAMS] {
+        if let Some(layout) = crate::eq::legacy::Layout::of(self) {
+            return crate::eq::legacy::migrate(layout, values);
+        }
+        let mut p = self.defaults();
+        for (slot, v) in p.iter_mut().zip(values) {
+            *slot = *v;
+        }
+        self.clamp_params(p)
+    }
+
+    /// For an automation lane written against an old EQ layout: the new flat parameter index
+    /// and the new normalised value (0..=1) that drive the same Hz/dB.
+    pub fn migrate_param_norm(
+        self,
+        saved_len: usize,
+        old_index: usize,
+        norm: f32,
+    ) -> Option<(usize, f32)> {
+        let layout = crate::eq::legacy::Layout::of(self)?;
+        if !crate::eq::legacy::is_legacy(layout, saved_len) {
+            return None;
+        }
+        crate::eq::legacy::migrate_normalized(layout, old_index, norm)
+    }
+
+    /// For a MIDI Learn mapping or similar index written against an old EQ layout: the new
+    /// flat parameter index.
+    pub fn migrate_param_index(self, saved_len: usize, old_index: usize) -> Option<usize> {
+        let layout = crate::eq::legacy::Layout::of(self)?;
+        if !crate::eq::legacy::is_legacy(layout, saved_len) {
+            return None;
+        }
+        crate::eq::legacy::param_index(layout, old_index)
+    }
+
     /// The kind for a name from a project file or a Library patch (several spellings).
     pub fn from_name(name: &str) -> Option<FxKind> {
         let n = name.trim().to_ascii_lowercase();
@@ -552,7 +575,7 @@ impl FxKind {
     /// Names, ranges and defaults of the parameters.
     pub fn params(self) -> &'static [ParamInfo] {
         match self {
-            FxKind::ChannelEq => &EQ_PARAMS,
+            FxKind::ChannelEq => EQ_PARAMS,
             FxKind::Compressor => &COMP_PARAMS,
             FxKind::MultiComp => &MULTICOMP_PARAMS,
             FxKind::Reverb => &REVERB_PARAMS,
@@ -563,7 +586,7 @@ impl FxKind {
             FxKind::Filter => &FILTER_PARAMS,
             FxKind::Gate => &GATE_PARAMS,
             FxKind::Limiter => &LIMIT_PARAMS,
-            FxKind::MultiEq => &MULTI_PARAMS,
+            FxKind::MultiEq => MULTI_PARAMS,
             FxKind::Amp => &AMP_PARAMS,
             FxKind::Plugin => &PLUGIN_PARAMS,
             FxKind::PultEq => &PULT_PARAMS,
@@ -606,7 +629,7 @@ pub(crate) struct Biquad {
     z2: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
     LowShelf,
     HighShelf,
@@ -614,6 +637,17 @@ pub(crate) enum Shape {
     Low,
     High,
     Band,
+    Notch,
+    AllPass,
+}
+
+/// A first-order section (for 6 and 18 dB/octave cuts and shelves).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape1 {
+    Low,
+    High,
+    LowShelf,
+    HighShelf,
 }
 
 impl Biquad {
@@ -679,6 +713,15 @@ impl Biquad {
                 1.0 - alpha,
             ),
             Shape::Band => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
+            Shape::Notch => (1.0, -2.0 * cos, 1.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
+            Shape::AllPass => (
+                1.0 - alpha,
+                -2.0 * cos,
+                1.0 + alpha,
+                1.0 + alpha,
+                -2.0 * cos,
+                1.0 - alpha,
+            ),
         };
         Self {
             b0: b0 / a0,
@@ -686,6 +729,57 @@ impl Biquad {
             b2: b2 / a0,
             a1: a1 / a0,
             a2: a2 / a0,
+            ..Self::default()
+        }
+    }
+
+    /// A first-order section: one-pole low or high pass, or a first-order shelf whose gain
+    /// reaches `gain_db` at DC (low shelf) or Nyquist (high shelf). Bilinear with the corner
+    /// prewarped to `freq`, so the cut is 3 dB at `freq` and the shelf half way up there.
+    pub(crate) fn make_1st(shape: Shape1, freq: f32, gain_db: f32, sr: f32) -> Self {
+        let f = freq.clamp(10.0, sr * 0.45);
+        let k = (PI * f / sr).tan();
+        let a = 10f32.powf(gain_db / 20.0);
+        // A first-order shelf's corner is where its gain is half way up (in dB), which is at
+        // the geometric mean of its pole and zero: prewarp the frequency there, not at the
+        // -3 dB point of a plain pole.
+        let shelf_k = if gain_db.abs() < 1e-4 {
+            k
+        } else if shape == Shape1::LowShelf {
+            k / a.sqrt()
+        } else {
+            k * a.sqrt()
+        };
+        let (b0, b1, a1, a0) = match shape {
+            Shape1::Low => (k, k, k - 1.0, 1.0 + k),
+            Shape1::High => (1.0, -1.0, k - 1.0, 1.0 + k),
+            Shape1::LowShelf => (
+                1.0 + a * shelf_k,
+                a * shelf_k - 1.0,
+                shelf_k - 1.0,
+                1.0 + shelf_k,
+            ),
+            Shape1::HighShelf => (a + shelf_k, shelf_k - a, shelf_k - 1.0, 1.0 + shelf_k),
+        };
+        Self {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: 0.0,
+            a1: a1 / a0,
+            a2: 0.0,
+            ..Self::default()
+        }
+    }
+
+    /// A filter from coefficients, with no memory (for a cached design rebuilt as a gain
+    /// moves).
+    pub(crate) fn raw(b0: f32, b1: f32, b2: f32, a1: f32, a2: f32) -> Self {
+        Self {
+            b0,
+            b1,
+            b2,
+            a1,
+            a2,
             ..Self::default()
         }
     }
@@ -730,43 +824,21 @@ impl Biquad {
     }
 }
 
-/// The Channel EQ's three filters for `params`.
-fn eq_filters(params: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 3] {
-    [
-        Biquad::make(Shape::LowShelf, 120.0, 0.7, params[0], sr),
-        Biquad::make(Shape::Peak, params[2], params[3], params[1], sr),
-        Biquad::make(Shape::HighShelf, 8000.0, 0.7, params[4], sr),
-    ]
-}
-
-/// The Multi-Band EQ's six filters: a low shelf, four bells and a high shelf.
-fn multi_filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 6] {
-    [
-        Biquad::make(Shape::LowShelf, pr[0], 0.7, pr[1], sr),
-        Biquad::make(Shape::Peak, pr[2], pr[4], pr[3], sr),
-        Biquad::make(Shape::Peak, pr[5], pr[7], pr[6], sr),
-        Biquad::make(Shape::Peak, pr[8], pr[10], pr[9], sr),
-        Biquad::make(Shape::Peak, pr[11], pr[13], pr[12], sr),
-        Biquad::make(Shape::HighShelf, pr[14], 0.7, pr[15], sr),
-    ]
-}
-
 /// The gain in dB of an EQ (`ChannelEq` or `MultiEq`; flat for any other kind) at each of
 /// `freqs`, for drawing its curve.
 pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr: f32) -> Vec<f32> {
     let params = kind.clamp_params(params);
-    let filters: Vec<Biquad> = match kind {
-        FxKind::ChannelEq => eq_filters(&params, sr).to_vec(),
-        FxKind::MultiEq => multi_filters(&params, sr).to_vec(),
+    match kind {
+        FxKind::ChannelEq | FxKind::MultiEq => crate::eq::response_db(&params, freqs, sr),
         FxKind::PultEq if params[crate::pult_eq::idx::MODE].round() as i32 != 0 => {
-            crate::pult_eq::filters(&params, sr).to_vec()
+            let filters = crate::pult_eq::filters(&params, sr);
+            freqs
+                .iter()
+                .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
+                .collect()
         }
-        _ => Vec::new(),
-    };
-    freqs
-        .iter()
-        .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
-        .collect()
+        _ => vec![0.0; freqs.len()],
+    }
 }
 
 /// The Channel EQ's gain in dB at each of `freqs` (for drawing its curve).
@@ -880,6 +952,8 @@ impl SpaceState {
 struct CompState {
     /// The smoothed gain reduction, in dB (0 or more).
     reduction: f32,
+    /// 1x, 2x or 4x around the gain computer.
+    os: Box<Oversampler>,
 }
 
 /// The Multi-Band Compressor's filters and one gain reduction per band. Each crossover is
@@ -969,9 +1043,13 @@ struct PhaserState {
 #[derive(Clone, Debug)]
 struct DriveState {
     tone: [f32; 2],
-    // One-pole DC blocker per channel.
+    // One-pole DC blocker per channel (run at the oversampled rate).
     dc_in: [f32; 2],
     dc_out: [f32; 2],
+    /// 1x, 2x or 4x around the saturation.
+    os: Box<Oversampler>,
+    /// The dry sound, delayed by the oversampling latency so a mixed effect does not comb.
+    dry: [Line; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -1100,10 +1178,10 @@ impl AmpState {
 
 #[derive(Clone, Debug)]
 enum State {
-    MultiEq([[Biquad; 6]; 2]),
     Gate(GateState),
     Limiter(Box<LimiterState>),
-    Eq([[Biquad; 3]; 2]),
+    /// The Channel EQ and the Multi-Band EQ (one twelve-band engine, see [`crate::eq`]).
+    Eq(Box<EqState>),
     Comp(CompState),
     MultiComp(Box<MultiCompState>),
     Reverb(Box<SpaceState>),
@@ -1138,8 +1216,11 @@ impl Fx {
             48_000.0
         };
         let state = match kind {
-            FxKind::ChannelEq => State::Eq([[Biquad::unity(); 3]; 2]),
-            FxKind::Compressor => State::Comp(CompState { reduction: 0.0 }),
+            FxKind::ChannelEq | FxKind::MultiEq => State::Eq(Box::new(EqState::new(sr))),
+            FxKind::Compressor => State::Comp(CompState {
+                reduction: 0.0,
+                os: Box::new(Oversampler::new(sr)),
+            }),
             FxKind::MultiComp => State::MultiComp(Box::new(MultiCompState::new())),
             FxKind::Reverb => {
                 State::Reverb(Box::new(SpaceState::new(sr, &kind.clamp_params(params))))
@@ -1168,6 +1249,8 @@ impl Fx {
                 tone: [0.0; 2],
                 dc_in: [0.0; 2],
                 dc_out: [0.0; 2],
+                os: Box::new(Oversampler::new(sr)),
+                dry: [Line::new(256), Line::new(256)],
             }),
             FxKind::Filter => State::Filter([Biquad::unity(); 2]),
             FxKind::Gate => State::Gate(GateState {
@@ -1177,7 +1260,6 @@ impl Fx {
                 gain: 0.0,
             }),
             FxKind::Limiter => State::Limiter(Box::new(LimiterState::new(sr))),
-            FxKind::MultiEq => State::MultiEq([[Biquad::unity(); 6]; 2]),
             FxKind::Amp => State::Amp(Box::new(AmpState::new())),
             FxKind::Plugin => State::Plugin(Box::new(PluginSlot::empty())),
             FxKind::PultEq => State::PultEq(Box::new(PultState::new())),
@@ -1265,14 +1347,18 @@ impl Fx {
         self.params
     }
 
-    /// The delay this effect puts on the sound now, in samples (none while bypassed).
+    /// The delay this effect puts on the sound now, in samples (none while bypassed): the
+    /// effect's own look-ahead plus the half-band filters of its oversampling mode.
     pub fn latency_samples(&self) -> usize {
         if self.bypass {
             0
-        } else if let State::Plugin(s) = &self.state {
-            PLUGIN_BLOCK + s.reported_latency()
         } else {
-            self.kind.latency_samples(self.sr)
+            match &self.state {
+                State::Plugin(s) => PLUGIN_BLOCK + s.reported_latency(),
+                State::Drive(s) => s.os.latency_samples(),
+                State::Comp(c) => c.os.latency_samples(),
+                _ => self.kind.latency_samples(self.sr),
+            }
         }
     }
 
@@ -1282,36 +1368,12 @@ impl Fx {
         let pr = self.params;
         let sr = self.sr;
         match &mut self.state {
-            State::Eq(f) => {
-                let new = eq_filters(&pr, sr);
-                for ch in f.iter_mut() {
-                    for (old, n) in ch.iter_mut().zip(new) {
-                        // Keep the memory so changing a knob does not click.
-                        *old = Biquad {
-                            z1: old.z1,
-                            z2: old.z2,
-                            ..n
-                        };
-                    }
-                }
-            }
+            State::Eq(s) => s.set_params(&pr),
             State::Reverb(s) => {
                 let new = space_eq(&pr, sr);
                 for ch in s.eq.iter_mut() {
                     for (old, n) in ch.iter_mut().zip(new) {
                         *old = old.retuned(n);
-                    }
-                }
-            }
-            State::MultiEq(f) => {
-                let new = multi_filters(&pr, sr);
-                for ch in f.iter_mut() {
-                    for (old, n) in ch.iter_mut().zip(new) {
-                        *old = Biquad {
-                            z1: old.z1,
-                            z2: old.z2,
-                            ..n
-                        };
                     }
                 }
             }
@@ -1356,6 +1418,8 @@ impl Fx {
                     };
                 }
             }
+            State::Comp(c) => c.os.set_mode(OsMode::from_value(pr[5])),
+            State::Drive(s) => s.os.set_mode(OsMode::from_value(pr[4])),
             State::Plugin(s) => s.apply_settings(&pr),
             State::PultEq(s) => s.retune(&pr, sr),
             State::Amp(s) => {
@@ -1428,10 +1492,12 @@ impl Fx {
         self.bypass
     }
 
-    /// Gain reduction in dB (0 or more) of a compressor, gate or limiter, else 0.
+    /// Gain reduction in dB (0 or more) of a compressor, gate, limiter or dynamic EQ band,
+    /// else 0.
     pub fn reduction_db(&self) -> f32 {
         let db = |g: f32| (-20.0 * g.max(1e-6).log10()).max(0.0);
         match &self.state {
+            State::Eq(s) if !self.bypass => s.dynamic_reduction_db(),
             State::Comp(c) if !self.bypass => c.reduction,
             State::MultiComp(c) if !self.bypass => c.reduction.iter().fold(0.0, |m, r| m.max(*r)),
             State::Gate(g) if !self.bypass => db(g.gain),
@@ -1449,21 +1515,38 @@ impl Fx {
         let pr = self.params;
         let sr = self.sr;
         let (ol, or) = match &mut self.state {
-            State::Eq(f) => {
-                let [left, right] = f;
-                let a = left.iter_mut().fold(l, |x, filter| filter.tick(x));
-                let b = right.iter_mut().fold(r, |x, filter| filter.tick(x));
-                (a, b)
-            }
+            State::Eq(s) => s.process(l, r),
             State::Comp(c) => {
-                let level = l.abs().max(r.abs()).max(1e-6);
-                let target = compression_reduction(20.0 * level.log10(), pr[0], pr[1]);
-                // Attack when the reduction grows, release when it falls.
-                let ms = if target > c.reduction { pr[2] } else { pr[3] };
-                let k = 1.0 - (-1.0 / (ms * 0.001 * sr)).exp();
-                c.reduction += (target - c.reduction) * k;
-                let g = 10f32.powf((pr[4] - c.reduction) / 20.0);
-                (l * g, r * g)
+                // The gain computer runs at the oversampled rate when the mode is on, so the
+                // gain changes it makes cannot fold back either.
+                let threshold = pr[0];
+                let ratio = pr[1];
+                let attack = pr[2];
+                let release = pr[3];
+                let makeup = pr[4];
+                let os = &mut *c.os;
+                let reduction = &mut c.reduction;
+                if os.mode().factor() == 1 {
+                    let level = l.abs().max(r.abs()).max(1e-6);
+                    let target = compression_reduction(20.0 * level.log10(), threshold, ratio);
+                    // Attack when the reduction grows, release when it falls.
+                    let ms = if target > *reduction { attack } else { release };
+                    let k = 1.0 - (-1.0 / (ms * 0.001 * sr)).exp();
+                    *reduction += (target - *reduction) * k;
+                    let g = 10f32.powf((makeup - *reduction) / 20.0);
+                    (l * g, r * g)
+                } else {
+                    let sr_hi = sr * os.mode().factor() as f32;
+                    os.process(l, r, &mut |l, r| {
+                        let level = l.abs().max(r.abs()).max(1e-6);
+                        let target = compression_reduction(20.0 * level.log10(), threshold, ratio);
+                        let ms = if target > *reduction { attack } else { release };
+                        let k = 1.0 - (-1.0 / (ms * 0.001 * sr_hi)).exp();
+                        *reduction += (target - *reduction) * k;
+                        let g = 10f32.powf((makeup - *reduction) / 20.0);
+                        (l * g, r * g)
+                    })
+                }
             }
             State::MultiComp(s) => {
                 let [ll, lr] = &mut s.low;
@@ -1604,18 +1687,42 @@ impl Fx {
                 let drive = 10f32.powf(pr[0] / 20.0);
                 let level = 10f32.powf(pr[2] / 20.0);
                 let tone = 1.0 - (-TAU * pr[1] / sr).exp();
-                let input = [l, r];
-                let mut out = [0f32; 2];
-                for ch in 0..2 {
-                    let shaped = (input[ch] * drive).tanh();
-                    // Remove the DC the shaping can add.
-                    let dc = shaped - s.dc_in[ch] + 0.995 * s.dc_out[ch];
-                    s.dc_in[ch] = shaped;
-                    s.dc_out[ch] = dc;
-                    s.tone[ch] += (dc - s.tone[ch]) * tone;
-                    out[ch] = input[ch] * (1.0 - pr[3]) + s.tone[ch] * level * pr[3];
-                }
-                (out[0], out[1])
+                let mix = pr[3];
+                let factor = s.os.mode().factor();
+                // The DC blocker keeps its time constant at the oversampled rate.
+                let dc_r = 0.995f32.powf(1.0 / factor as f32);
+                let dc_in = &mut s.dc_in;
+                let dc_out = &mut s.dc_out;
+                let os = &mut *s.os;
+                // The saturation runs at the oversampled rate; the tone filter and the mix are
+                // linear, so they stay at the base rate.
+                let (cl, cr) = os.process(l, r, &mut |l, r| {
+                    let mut shaped = [0f32; 2];
+                    for (ch, x) in [l, r].into_iter().enumerate() {
+                        let clip = (x * drive).tanh();
+                        // Remove the DC the shaping can add.
+                        let dc = clip - dc_in[ch] + dc_r * dc_out[ch];
+                        dc_in[ch] = clip;
+                        dc_out[ch] = dc;
+                        shaped[ch] = dc;
+                    }
+                    (shaped[0], shaped[1])
+                });
+                s.tone[0] += (cl - s.tone[0]) * tone;
+                s.tone[1] += (cr - s.tone[1]) * tone;
+                // The dry half waits for the oversampled half, so a mix does not comb.
+                let (dry_l, dry_r) = if factor > 1 {
+                    s.dry[0].push(l);
+                    s.dry[1].push(r);
+                    let d = s.os.latency_samples() as f32;
+                    (s.dry[0].read(d), s.dry[1].read(d))
+                } else {
+                    (l, r)
+                };
+                (
+                    dry_l * (1.0 - mix) + s.tone[0] * level * mix,
+                    dry_r * (1.0 - mix) + s.tone[1] * level * mix,
+                )
             }
             State::Filter(f) => (f[0].tick(l), f[1].tick(r)),
             State::Plugin(s) => s.tick(l, r),
@@ -1648,12 +1755,6 @@ impl Fx {
                     out[ch] = dc * s.master;
                 }
                 (out[0], out[1])
-            }
-            State::MultiEq(f) => {
-                let [left, right] = f;
-                let a = left.iter_mut().fold(l, |x, filter| filter.tick(x));
-                let b = right.iter_mut().fold(r, |x, filter| filter.tick(x));
-                (a, b)
             }
             State::Gate(s) => {
                 // About 5 ms of memory in the level, so one low sample of a wave does not
@@ -1725,9 +1826,8 @@ impl Fx {
     pub fn reset(&mut self) {
         let sr = self.sr;
         match &mut self.state {
-            State::Eq(f) => f.iter_mut().flatten().for_each(|b| *b = b.cleared()),
+            State::Eq(s) => s.reset(),
             State::Filter(f) => f.iter_mut().for_each(|b| *b = b.cleared()),
-            State::MultiEq(f) => f.iter_mut().flatten().for_each(|b| *b = b.cleared()),
             State::Gate(g) => {
                 g.env = 0.0;
                 g.open = false;
@@ -1735,7 +1835,10 @@ impl Fx {
                 g.gain = 0.0;
             }
             State::Limiter(l) => **l = LimiterState::new(sr),
-            State::Comp(c) => c.reduction = 0.0,
+            State::Comp(c) => {
+                c.reduction = 0.0;
+                c.os.reset();
+            }
             State::MultiComp(c) => {
                 c.reduction = [0.0; 3];
                 for b in c
@@ -1771,6 +1874,8 @@ impl Fx {
                 s.tone = [0.0; 2];
                 s.dc_in = [0.0; 2];
                 s.dc_out = [0.0; 2];
+                s.os.reset();
+                s.dry.iter_mut().for_each(|l| l.buf.fill(0.0));
             }
             State::Plugin(s) => s.reset(),
             State::PultEq(s) => s.reset(),
@@ -2017,19 +2122,27 @@ mod tests {
         assert!((level(8_000.0) - 1.0).abs() < 0.05, "{}", level(8_000.0));
     }
 
+    /// The flat index of a band setting in the twelve-band EQ.
+    fn eq_index(band: usize, field: usize) -> usize {
+        crate::eq::index(band, field)
+    }
+
     #[test]
     fn the_eq_boosts_and_cuts_where_asked() {
-        let mut up = with(FxKind::ChannelEq, &[(1, 12.0), (2, 1000.0)]);
+        let gain = eq_index(1, crate::eq::field::GAIN);
+        let freq = eq_index(1, crate::eq::field::FREQ);
+        let q = eq_index(1, crate::eq::field::Q);
+        let mut up = with(FxKind::ChannelEq, &[(gain, 12.0), (freq, 1000.0), (q, 1.0)]);
         let tone = sine(1000.0, 0.5, 0.1);
         let boosted = rms(&run(&mut up, &tone)[12_000..]) / rms(&tone[12_000..]);
         assert!((boosted - 4.0).abs() < 0.3, "{boosted}");
-        let mut far = with(FxKind::ChannelEq, &[(1, 12.0), (2, 1000.0), (3, 4.0)]);
+        let mut far = with(FxKind::ChannelEq, &[(gain, 12.0), (freq, 1000.0), (q, 4.0)]);
         let low = sine(100.0, 0.5, 0.1);
         let ratio = rms(&run(&mut far, &low)[12_000..]) / rms(&low[12_000..]);
         assert!((ratio - 1.0).abs() < 0.1, "{ratio}");
         // The drawn curve agrees with the sound.
         let curve = eq_response_db(
-            with(FxKind::ChannelEq, &[(1, 12.0), (2, 1000.0)]).params,
+            with(FxKind::ChannelEq, &[(gain, 12.0), (freq, 1000.0)]).params,
             &[1000.0, 50.0],
             SR,
         );
@@ -2212,14 +2325,16 @@ mod tests {
 
     #[test]
     fn changing_a_knob_does_not_click_and_a_chain_runs_in_order() {
-        let mut fx = with(FxKind::ChannelEq, &[(1, 6.0)]);
+        // Band 4 is a bell at 500 Hz by default.
+        let gain = eq_index(4, crate::eq::field::GAIN);
+        let mut fx = with(FxKind::ChannelEq, &[(gain, 6.0)]);
         let tone = sine(300.0, 0.4, 0.5);
         let mut last = 0.0f32;
         let mut worst = 0.0f32;
         for (i, x) in tone.iter().enumerate() {
             if i == 9000 {
                 let mut p = fx.params;
-                p[1] = -12.0;
+                p[gain] = -12.0;
                 fx.set(p, false);
             }
             let y = fx.process(*x, *x).0;
@@ -2320,13 +2435,16 @@ mod tests {
     }
 
     #[test]
-    fn the_multi_band_eq_has_six_bands_and_the_curve_follows_them() {
+    fn the_multi_band_eq_has_twelve_bands_and_the_curve_follows_them() {
+        use crate::eq::field;
         let mut pr = FxKind::MultiEq.defaults();
-        pr[1] = 9.0; // low shelf up
-        pr[5] = 800.0;
-        pr[6] = -12.0; // a notch at 800 Hz
-        pr[7] = 2.0;
-        pr[15] = 6.0; // high shelf up
+        pr[eq_index(0, field::FREQ)] = 80.0;
+        pr[eq_index(0, field::GAIN)] = 9.0; // low shelf up
+        pr[eq_index(2, field::FREQ)] = 800.0;
+        pr[eq_index(2, field::GAIN)] = -12.0; // a bell cut at 800 Hz
+        pr[eq_index(2, field::Q)] = 2.0;
+        pr[eq_index(11, field::FREQ)] = 10_000.0;
+        pr[eq_index(11, field::GAIN)] = 6.0; // high shelf up
         let curve = response_db(FxKind::MultiEq, pr, &[30.0, 800.0, 17_000.0, 2_000.0], SR);
         assert!(curve[0] > 6.0, "{curve:?}");
         assert!((curve[1] + 12.0).abs() < 1.5, "{curve:?}");
@@ -2343,34 +2461,42 @@ mod tests {
         let same = run(&mut flat, &tone);
         assert!(same.iter().zip(&tone).all(|(a, b)| (a - b).abs() < 1e-4));
         assert_eq!(response_db(FxKind::Reverb, pr, &[1000.0], SR), [0.0]);
+        // All twelve bands are addressable, and the twelve-band kinds share one layout.
+        assert_eq!(
+            FxKind::ChannelEq.params().len(),
+            FxKind::MultiEq.params().len()
+        );
+        assert_eq!(FxKind::ChannelEq.params().len(), crate::eq::PARAMS);
     }
 
     #[test]
     fn automation_moves_a_parameter_and_restore_puts_the_users_value_back() {
-        let mut fx = with(FxKind::ChannelEq, &[(1, 6.0)]);
+        // Band 5 is a bell at 1 kHz by default.
+        let gain = eq_index(5, crate::eq::field::GAIN);
+        let mut fx = with(FxKind::ChannelEq, &[(gain, 6.0)]);
         let tone = sine(1000.0, 0.4, 0.1);
         let base = rms(&run(&mut fx, &tone)[10_000..]);
-        fx.set_param(1, -12.0);
-        assert_eq!(fx.current()[1], -12.0);
+        fx.set_param(gain, -12.0);
+        assert_eq!(fx.current()[gain], -12.0);
         let moved = rms(&run(&mut fx, &tone)[10_000..]);
         assert!(moved < base * 0.4, "{moved} {base}");
-        fx.set_param(1, 500.0);
-        assert_eq!(fx.current()[1], 18.0, "put into range");
-        fx.set_param(99, 1.0);
+        fx.set_param(gain, 500.0);
+        assert_eq!(fx.current()[gain], 18.0, "put into range");
+        fx.set_param(999, 1.0);
         fx.set_param(0, f32::NAN);
         fx.restore();
-        assert_eq!(fx.current()[1], 6.0);
+        assert_eq!(fx.current()[gain], 6.0);
         // Setting new base values forgets an automated one.
-        fx.set_param(1, 0.0);
+        fx.set_param(gain, 0.0);
         let mut p = fx.current();
-        p[1] = 3.0;
+        p[gain] = 3.0;
         fx.set(p, false);
-        assert_eq!(fx.current()[1], 3.0);
+        assert_eq!(fx.current()[gain], 3.0);
         let mut chain = Chain::new(vec![fx]);
-        chain.set_param(0, 1, -3.0);
-        chain.set_param(7, 1, -3.0);
+        chain.set_param(0, gain, -3.0);
+        chain.set_param(7, gain, -3.0);
         chain.restore();
-        assert_eq!(chain.fx[0].current()[1], 3.0);
+        assert_eq!(chain.fx[0].current()[gain], 3.0);
     }
 
     /// Amplitude of the sine at `hz` in `x` (a one-bin DFT).
@@ -2525,6 +2651,345 @@ mod tests {
         // A bypassed amp passes the sound straight through, so it adds no delay.
         let bypassed = Fx::new(FxKind::Amp, FxKind::Amp.defaults(), true, SR);
         assert_eq!(bypassed.latency_samples(), 0);
+    }
+
+    /// The reference sound of each effect that the EQ and oversampling work does not extend:
+    /// a checksum of its output for a fixed stereo input, taken from the build before the
+    /// change. Changing an effect that is not being extended must change its number.
+    const GOLDEN: [(FxKind, u64); 12] = [
+        (FxKind::Compressor, 0x501d_e0ce_9bcc_6151),
+        (FxKind::MultiComp, 0x616b_ae1f_4bc1_5472),
+        (FxKind::Reverb, 0x3b97_c3e1_b362_4373),
+        (FxKind::Delay, 0x6ca4_4657_33d7_54b1),
+        (FxKind::Chorus, 0xafa6_a238_8e8e_b3ee),
+        (FxKind::Phaser, 0xb91f_2a98_c122_9e05),
+        (FxKind::Overdrive, 0x8c17_a2a8_8f6f_766c),
+        (FxKind::Filter, 0x9465_64da_d864_3c5d),
+        (FxKind::Gate, 0x9a16_4174_1946_b7bc),
+        (FxKind::Limiter, 0xe070_9838_7221_9d4a),
+        (FxKind::Amp, 0x3b10_8999_497e_3c87),
+        (FxKind::PultEq, 0xf1f9_1ee3_cd32_cac4),
+    ];
+
+    fn golden_mix(i: usize) -> (f32, f32) {
+        let t = i as f32 / SR;
+        let l = 0.4 * (TAU * 220.0 * t).sin() + 0.2 * (TAU * 1234.0 * t).sin();
+        let r = 0.35 * (TAU * 330.0 * t).sin() + 0.15 * (TAU * 2711.0 * t).sin();
+        (l, r)
+    }
+
+    /// The parameters the golden build played: each existing parameter 37% along its range,
+    /// then the few settings the old checksums were taken with. The Oversampling parameter is
+    /// forced off, so this pins the unchanged 1x sound of the effects being extended too.
+    fn golden_params(kind: FxKind) -> [f32; MAX_FX_PARAMS] {
+        let old_len = match kind {
+            FxKind::Compressor => 5,
+            FxKind::Overdrive => 4,
+            _ => kind.params().len(),
+        };
+        let mut p = kind.defaults();
+        for (i, info) in kind.params().iter().enumerate().take(old_len) {
+            p[i] = info.min + (info.max - info.min) * 0.37;
+        }
+        for (i, info) in kind.params().iter().enumerate() {
+            if info.name == "Oversampling" {
+                p[i] = 0.0;
+            }
+        }
+        match kind {
+            FxKind::Delay => {
+                p[0] = 40.0;
+                p[1] = 0.5;
+                p[2] = 5_000.0;
+                p[3] = 0.3;
+                p[4] = 0.6;
+            }
+            FxKind::Filter => {
+                p[0] = 800.0;
+                p[1] = 2.0;
+                p[2] = 1.0;
+            }
+            FxKind::Limiter => {
+                p[0] = 6.0;
+                p[1] = -3.0;
+                p[2] = 50.0;
+            }
+            _ => {}
+        }
+        kind.clamp_params(p)
+    }
+
+    fn golden_checksum(kind: FxKind, params: [f32; MAX_FX_PARAMS]) -> u64 {
+        let mut fx = Fx::new(kind, params, false, SR);
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for i in 0..9_600 {
+            let (l, r) = golden_mix(i);
+            let (a, b) = fx.process(l, r);
+            for v in [a, b] {
+                h ^= u64::from(v.to_bits());
+                h = h.wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    #[test]
+    fn the_effects_that_were_not_extended_sound_exactly_as_before() {
+        for (kind, want) in GOLDEN {
+            let got = golden_checksum(kind, golden_params(kind));
+            assert_eq!(
+                got, want,
+                "{kind:?} changed: its output no longer matches the previous build"
+            );
+        }
+    }
+
+    #[test]
+    fn oversampling_is_a_real_parameter_on_the_nonlinear_effects() {
+        assert_eq!(OVERSAMPLING_NAMES, ["Off", "2×", "4×"]);
+        for kind in [FxKind::Overdrive, FxKind::Compressor] {
+            let info = kind
+                .params()
+                .iter()
+                .find(|i| i.name == "Oversampling")
+                .unwrap_or_else(|| panic!("{kind:?} has no Oversampling parameter"));
+            assert_eq!(info.min, 0.0);
+            assert_eq!(info.max, 2.0);
+            assert_eq!(info.default, 0.0);
+        }
+        assert_eq!(oversampling_factor(0.0), 1);
+        assert_eq!(oversampling_factor(1.0), 2);
+        assert_eq!(oversampling_factor(2.0), 4);
+        assert_eq!(oversampling_factor(f32::NAN), 1);
+        // An untouched effect has none.
+        assert!(FxKind::Reverb
+            .params()
+            .iter()
+            .all(|i| i.name != "Oversampling"));
+    }
+
+    #[test]
+    fn oversampling_reports_a_latency_that_the_delay_compensation_makes_up_for() {
+        use crate::eq::field;
+        let sr = SR;
+        for (kind, opt_index) in [(FxKind::Overdrive, 4usize), (FxKind::Compressor, 5)] {
+            let off = Fx::new(kind, kind.defaults(), false, sr);
+            assert_eq!(off.latency_samples(), 0, "{kind:?} off");
+            for (mode, factor) in [(1.0f32, 2usize), (2.0, 4)] {
+                let mut p = kind.defaults();
+                p[opt_index] = mode;
+                let fx = Fx::new(kind, p, false, sr);
+                let latency = fx.latency_samples();
+                assert_eq!(latency, oversampling_latency(mode, sr), "{kind:?}");
+                assert!(latency > 0, "{kind:?} {factor}x");
+                // The static kind+params report the same number (the app's PDC uses it).
+                assert_eq!(kind.latency_samples_with(&p, sr), latency);
+                // A bypassed effect adds no delay and no oversampling.
+                let off = Fx::new(kind, p, true, sr);
+                assert_eq!(off.latency_samples(), 0, "{kind:?} bypassed");
+            }
+        }
+        // The higher mode is the later one.
+        let two = oversampling_latency(1.0, sr);
+        let four = oversampling_latency(2.0, sr);
+        assert!(four > two, "{two} {four}");
+        let _ = field::GAIN;
+    }
+
+    #[test]
+    fn oversampling_keeps_the_dry_and_wet_paths_aligned_for_a_null_test() {
+        // The Overdrive at 100% dry passes its input, delayed by exactly the oversampling
+        // latency, so a delay-compensated dry copy nulls against it.
+        for (mode, factor) in [(1.0f32, 2usize), (2.0, 4)] {
+            let mut p = FxKind::Overdrive.defaults();
+            p[4] = mode;
+            p[3] = 0.0; // Mix: fully dry
+            let mut fx = Fx::new(FxKind::Overdrive, p, false, SR);
+            let latency = fx.latency_samples();
+            assert!(latency > 0);
+            let mut pdc = Pdc::new(latency, 0);
+            let tone = sine(997.0, 0.5, 0.25);
+            let mut worst = 0f32;
+            for (i, x) in tone.iter().enumerate() {
+                let wet = fx.process(*x, *x);
+                let dry = pdc.delay_before(*x, *x);
+                if i > 8_000 {
+                    worst = worst.max((wet.0 - dry.0).abs()).max((wet.1 - dry.1).abs());
+                }
+            }
+            assert!(worst < 1e-6, "{factor}x: misaligned by {worst}");
+        }
+        // A compressor whose ratio is 1:1 is a clean delay: the same null holds.
+        for (mode, factor) in [(1.0f32, 2usize), (2.0, 4)] {
+            let mut p = FxKind::Compressor.defaults();
+            p[1] = 1.0; // Ratio 1:1: no compression
+            p[5] = mode;
+            let mut fx = Fx::new(FxKind::Compressor, p, false, SR);
+            let latency = fx.latency_samples();
+            let mut pdc = Pdc::new(latency, 0);
+            let tone = sine(997.0, 0.4, 0.25);
+            let mut worst = 0f32;
+            for (i, x) in tone.iter().enumerate() {
+                let wet = fx.process(*x, *x);
+                let dry = pdc.delay_before(*x, *x);
+                if i > 8_000 {
+                    worst = worst.max((wet.0 - dry.0).abs());
+                }
+            }
+            assert!(worst < 1e-4, "{factor}x compressor: {worst}");
+        }
+    }
+
+    /// The amplitude of the sine at `hz` in `x` (a one-bin DFT at `sr`).
+    fn tone_amp_at(x: &[f32], hz: f32, sr: f32) -> f32 {
+        let (mut re, mut im) = (0.0f32, 0.0f32);
+        for (i, v) in x.iter().enumerate() {
+            let a = TAU * hz * i as f32 / sr;
+            re += v * a.cos();
+            im -= v * a.sin();
+        }
+        2.0 * (re * re + im * im).sqrt() / x.len().max(1) as f32
+    }
+
+    /// The sum of the amplitudes at the frequencies where the harmonics of `hz` fold back
+    /// (harmonics above Nyquist) in `x`, relative to the fundamental.
+    fn alias_floor_at(x: &[f32], hz: f32, sr: f32) -> f32 {
+        let mut alias = 0.0f32;
+        let mut used = Vec::new();
+        for k in 2..60 {
+            let f = k as f32 * hz;
+            if f <= sr * 0.5 {
+                continue;
+            }
+            let mut folded = f % sr;
+            if folded > sr * 0.5 {
+                folded = sr - folded;
+            }
+            if !(20.0..=sr * 0.5 - 20.0).contains(&folded) {
+                continue;
+            }
+            // Skip a folding point that a real harmonic already occupies: the alias is
+            // buried under it and the measurement would not be about aliasing.
+            let near_harmonic = (1..60)
+                .map(|j| j as f32 * hz)
+                .filter(|h| *h <= sr * 0.5)
+                .any(|h| (h - folded).abs() < 120.0);
+            if near_harmonic {
+                continue;
+            }
+            used.push(folded);
+        }
+        used.sort_by(|a, b| a.total_cmp(b));
+        used.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+        for f in used {
+            alias += tone_amp_at(x, f, sr);
+        }
+        alias / tone_amp_at(x, hz, sr).max(1e-9)
+    }
+
+    fn alias_floor(x: &[f32], hz: f32) -> f32 {
+        alias_floor_at(x, hz, SR)
+    }
+
+    #[test]
+    fn oversampling_lowers_the_alias_floor_of_the_drive() {
+        // 7.013 kHz: almost all of its harmonics above Nyquist fold onto empty frequencies,
+        // so what is left there is aliasing.
+        let hz = 7_013.0f32;
+        let input = sine(hz, 0.6, 0.9);
+        let floor = |mode: f32| {
+            let mut p = FxKind::Overdrive.defaults();
+            p[0] = 30.0; // Drive
+            p[1] = 16_000.0; // Tone out of the way
+            p[2] = 0.0; // Level
+            p[3] = 1.0; // Mix: fully wet
+            p[4] = mode;
+            let mut fx = Fx::new(FxKind::Overdrive, p, false, SR);
+            let out = run(&mut fx, &input);
+            alias_floor(&out[8_000..], hz)
+        };
+        let off = floor(0.0);
+        let two = floor(1.0);
+        let four = floor(2.0);
+        assert!(off > 0.1, "no aliasing to measure: {off}");
+        // A clear drop: at least 6 dB for 2x and 10 dB for 4x, and 4x is not worse than 2x.
+        assert!(two < off * 0.5, "2x: {off} -> {two}");
+        assert!(four < off * 0.32, "4x: {off} -> {four}");
+        assert!(four <= two * 1.1, "4x {four} vs 2x {two}");
+        // The fundamental is unchanged: oversampling fixes what folds back, not the tone.
+        let fundamental = |mode: f32| {
+            let mut p = FxKind::Overdrive.defaults();
+            p[0] = 30.0;
+            p[1] = 16_000.0;
+            p[2] = 0.0;
+            p[3] = 1.0;
+            p[4] = mode;
+            let mut fx = Fx::new(FxKind::Overdrive, p, false, SR);
+            tone_amp(&run(&mut fx, &input)[8_000..], hz)
+        };
+        let (a, b, c) = (fundamental(0.0), fundamental(1.0), fundamental(2.0));
+        assert!((b / a - 1.0).abs() < 0.1, "{a} {b}");
+        assert!((c / a - 1.0).abs() < 0.1, "{a} {c}");
+    }
+
+    #[test]
+    fn the_eq_dynamics_and_oversampling_do_not_allocate_while_playing() {
+        use crate::eq::field;
+        let mut eq = FxKind::ChannelEq.defaults();
+        eq[crate::eq::index(0, field::DYN_RANGE)] = 12.0;
+        eq[crate::eq::index(0, field::DYN_THRESHOLD)] = -30.0;
+        let mut eq = Fx::new(FxKind::ChannelEq, eq, false, SR);
+        let mut p = FxKind::Overdrive.defaults();
+        p[4] = 2.0; // 4x
+        let mut drive = Fx::new(FxKind::Overdrive, p, false, SR);
+        let mut p = FxKind::Compressor.defaults();
+        p[5] = 1.0; // 2x
+        let mut comp = Fx::new(FxKind::Compressor, p, false, SR);
+        // Warm the filter memories up first.
+        for i in 0..2_000 {
+            let x = 0.5 * (TAU * 440.0 * i as f32 / SR).sin();
+            eq.process(x, x);
+            drive.process(x, x);
+            comp.process(x, x);
+        }
+        assert_no_alloc::assert_no_alloc(|| {
+            for i in 0..2_000 {
+                let x = 0.5 * (TAU * 440.0 * i as f32 / SR).sin();
+                eq.process(x, x);
+                drive.process(x, x);
+                comp.process(x, x);
+            }
+        });
+    }
+
+    #[test]
+    fn oversampling_off_is_still_exactly_the_unoversampled_drive() {
+        // The same checksum as the previous build, without going through migrate.
+        let drive = golden_checksum(FxKind::Overdrive, golden_params(FxKind::Overdrive));
+        let mut p = golden_params(FxKind::Overdrive);
+        p[4] = 0.0;
+        assert_eq!(golden_checksum(FxKind::Overdrive, p), drive);
+        // And the compressor.
+        let comp = golden_checksum(FxKind::Compressor, golden_params(FxKind::Compressor));
+        let mut p = golden_params(FxKind::Compressor);
+        p[5] = 0.0;
+        assert_eq!(golden_checksum(FxKind::Compressor, p), comp);
+    }
+
+    #[test]
+    fn an_oversampled_compressor_still_compresses() {
+        let mut p = FxKind::Compressor.defaults();
+        p[0] = -20.0;
+        p[1] = 4.0;
+        p[2] = 1.0;
+        p[3] = 50.0;
+        p[5] = 1.0; // 2x
+        let mut fx = Fx::new(FxKind::Compressor, p, false, SR);
+        let loud = sine(440.0, 1.0, 0.8);
+        let out = run(&mut fx, &loud);
+        let reduction = 20.0 * (rms(&loud[30_000..]) / rms(&out[30_000..])).log10();
+        assert!((reduction - 13.5).abs() < 2.0, "{reduction}");
+        assert!(fx.reduction_db() > 8.0);
     }
 
     #[test]

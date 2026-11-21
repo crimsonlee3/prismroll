@@ -83,12 +83,14 @@ fn watching_a_slot_taps_that_insert_not_the_whole_chain() {
         .expect("one analyzer for the master strip");
     analyzer.set_enabled(true);
 
-    // Two equalisers on the master: the first lifts the 1 kHz band by 18 dB, the second cuts it
-    // by 18 dB. A slot-0 tap must see the lifted signal, a slot-1 tap only the input.
+    // Two equalisers on the master: the first lifts the default 1 kHz bell (band 5) by 18 dB,
+    // the second cuts it by 18 dB. A slot-0 tap must see the lifted signal, a slot-1 tap only
+    // the input.
+    let gain = prowave_engine::eq::index(5, prowave_engine::eq::field::GAIN);
     let mut boost = FxKind::ChannelEq.defaults();
-    boost[1] = 18.0; // Mid gain
+    boost[gain] = 18.0;
     let mut cut = FxKind::ChannelEq.defaults();
-    cut[1] = -18.0;
+    cut[gain] = -18.0;
     let chain = Chain::new(vec![
         Fx::new(FxKind::ChannelEq, boost, false, RATE as f32),
         Fx::new(FxKind::ChannelEq, cut, false, RATE as f32),

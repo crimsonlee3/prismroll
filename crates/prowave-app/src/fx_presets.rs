@@ -545,9 +545,33 @@ fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
     }
 }
 
+/// The pre-twelve-band parameter defaults of an EQ, so the factory data above (written in the
+/// old 5-parameter Channel EQ / 16-parameter Multi-Band EQ layout) can be handed to the engine's
+/// migration exactly as the old windows wrote it.
+fn legacy_eq_defaults(kind: FxKind) -> Option<Vec<f32>> {
+    match kind {
+        FxKind::ChannelEq => Some(vec![0.0, 0.0, 1_000.0, 1.0, 0.0]),
+        FxKind::MultiEq => Some(vec![
+            80.0, 0.0, 250.0, 0.0, 1.0, 800.0, 0.0, 1.0, 2_500.0, 0.0, 1.0, 6_000.0, 0.0, 1.0,
+            10_000.0, 0.0,
+        ]),
+        _ => None,
+    }
+}
+
 /// The parameter array of a factory preset: the kind's defaults with the preset's overrides,
-/// clamped to the kind's ranges. Unused slots stay zero, as everywhere else.
+/// clamped to the kind's ranges. Unused slots stay zero, as everywhere else. The EQ presets are
+/// written in the old layout and go through the engine's migration, so they sound the same on
+/// the twelve-band engine.
 fn factory_params(kind: FxKind, preset: &FactoryPreset) -> [f32; MAX_FX_PARAMS] {
+    if let Some(mut legacy) = legacy_eq_defaults(kind) {
+        for &(index, value) in preset.values {
+            if let Some(slot) = legacy.get_mut(index) {
+                *slot = value;
+            }
+        }
+        return kind.migrate_params(&legacy);
+    }
     let mut params = kind.defaults();
     for &(index, value) in preset.values {
         if let Some(slot) = params.get_mut(index) {
@@ -658,13 +682,11 @@ fn preset_json(kind: FxKind, name: &str, params: &[f32]) -> Vec<u8> {
     serde_json::to_vec_pretty(&value).unwrap_or_default()
 }
 
-/// `kind`'s defaults with `values` written over them and the result clamped to its ranges.
+/// A saved preset's parameter list, put into the engine's current layout: a preset written with
+/// the pre-twelve-band EQ layout (or any other effect's older layout) is migrated, and the
+/// result is clamped to the kind's ranges.
 fn params_from_values(kind: FxKind, values: &[f32]) -> [f32; MAX_FX_PARAMS] {
-    let mut params = kind.defaults();
-    for (slot, value) in params.iter_mut().zip(values) {
-        *slot = *value;
-    }
-    kind.clamp_params(params)
+    kind.migrate_params(values)
 }
 
 /// A folder of user presets. [`new`](Self::new) is the real one in the app's config folder;
@@ -936,6 +958,226 @@ pub fn names(kind: FxKind) -> Vec<String> {
 /// The parameter array only (the `[f32; MAX_FX_PARAMS]` half of [`InsertParams`]).
 pub fn load_params(kind: FxKind, name: &str) -> Option<[f32; MAX_FX_PARAMS]> {
     load(kind, name).map(|preset| preset.params)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Favourites: the preset browser's star, kept between launches
+// ---------------------------------------------------------------------------------------------
+
+/// File in the config folder that keeps the starred presets, one `kind:name` line each.
+pub const FAVOURITES_FILE: &str = "favourites.txt";
+
+/// `<config folder>/prowave/favourites.txt`, next to the user presets and the recent projects.
+fn favourites_file() -> Option<PathBuf> {
+    Some(crate::recent_files::config_dir()?.join(FAVOURITES_FILE))
+}
+
+/// Parses a favourites file into `kind → names`. A `#` line is a comment, a blank line or a
+/// line that does not name a real plug-in and a valid preset name is skipped, and a repeated
+/// star is kept once: a hand-edited or old file can never break the browser.
+fn parse_favourites(text: &str) -> HashMap<String, Vec<String>> {
+    let mut table: HashMap<String, Vec<String>> = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((kind, name)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(kind) = FxKind::ALL
+            .iter()
+            .copied()
+            .find(|known| known.name() == kind.trim())
+        else {
+            continue;
+        };
+        let name = name.trim();
+        if !is_valid_preset_name(name) {
+            continue;
+        }
+        let list = table.entry(kind.name().to_string()).or_default();
+        if !list.iter().any(|known| known == name) {
+            list.push(name.to_string());
+        }
+    }
+    table
+}
+
+/// The file's text for a favourites table: kinds in the engine's own order, then the order the
+/// stars were added in, so the file is stable between saves.
+fn favourites_text(table: &HashMap<String, Vec<String>>) -> String {
+    let mut text = String::from("# Preset favourites, one plug-in:preset per line.\n");
+    for kind in FxKind::ALL {
+        if let Some(names) = table.get(kind.name()) {
+            for name in names {
+                text.push_str(kind.name());
+                text.push(':');
+                text.push_str(name);
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
+/// Writes a whole favourites table, making the config folder if this is the first star.
+fn write_favourites(file: &Path, table: &HashMap<String, Vec<String>>) -> Result<(), PresetError> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| PresetError::Io(e.to_string()))?;
+    }
+    std::fs::write(file, favourites_text(table)).map_err(|e| PresetError::Io(e.to_string()))
+}
+
+/// A favourites file. [`new`](Self::new) is the real one in the app's config folder; the tests
+/// use a temporary file, which is why the methods take `&self`.
+pub struct FavouriteStore {
+    file: Option<PathBuf>,
+}
+
+impl FavouriteStore {
+    /// The favourites in `<config folder>/prowave/favourites.txt`.
+    pub fn new() -> Self {
+        Self {
+            file: favourites_file(),
+        }
+    }
+
+    /// A store in `file` (tests).
+    #[cfg(test)]
+    fn at(file: impl Into<PathBuf>) -> Self {
+        Self {
+            file: Some(file.into()),
+        }
+    }
+
+    /// The whole table as it is on disk now (`kind → names`).
+    pub fn read(&self) -> HashMap<String, Vec<String>> {
+        self.file
+            .as_deref()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .map(|text| parse_favourites(&text))
+            .unwrap_or_default()
+    }
+
+    /// The starred presets of `kind`, in the order they were starred.
+    pub fn list(&self, kind: FxKind) -> Vec<String> {
+        self.read().remove(kind.name()).unwrap_or_default()
+    }
+
+    /// Whether `kind`'s preset `name` is starred.
+    pub fn contains(&self, kind: FxKind, name: &str) -> bool {
+        self.list(kind).iter().any(|known| known == name)
+    }
+
+    /// Turns the star for `kind`/`name` on or off, saving the file, and returns the new state.
+    /// A preset name that could not be a name at all is refused with [`PresetError::BadName`].
+    pub fn toggle(&self, kind: FxKind, name: &str) -> Result<bool, PresetError> {
+        if !is_valid_preset_name(name) {
+            return Err(PresetError::BadName);
+        }
+        let mut table = self.read();
+        let list = table.entry(kind.name().to_string()).or_default();
+        let starred = match list.iter().position(|known| known == name) {
+            Some(at) => {
+                list.remove(at);
+                false
+            }
+            None => {
+                list.push(name.to_string());
+                true
+            }
+        };
+        if let Some(file) = &self.file {
+            write_favourites(file, &table)?;
+        }
+        Ok(starred)
+    }
+}
+
+/// The star's state for the process, read from the file once and written through on every
+/// toggle. Tests keep it in the test's thread, so a developer's favourites never affect a run.
+#[cfg(not(test))]
+fn with_favourites<R>(f: impl FnOnce(&mut HashMap<String, Vec<String>>) -> R) -> R {
+    struct State {
+        table: HashMap<String, Vec<String>>,
+        loaded: bool,
+    }
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    let state = STATE.get_or_init(|| {
+        Mutex::new(State {
+            table: HashMap::new(),
+            loaded: false,
+        })
+    });
+    let mut guard = match state.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if !guard.loaded {
+        guard.loaded = true;
+        if let Some(file) = favourites_file() {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                guard.table = parse_favourites(&text);
+            }
+        }
+    }
+    f(&mut guard.table)
+}
+
+#[cfg(test)]
+fn with_favourites<R>(f: impl FnOnce(&mut HashMap<String, Vec<String>>) -> R) -> R {
+    use std::cell::RefCell;
+    thread_local! {
+        static TABLE: RefCell<HashMap<String, Vec<String>>> = RefCell::new(HashMap::new());
+    }
+    TABLE.with(|table| f(&mut table.borrow_mut()))
+}
+
+/// The starred presets of `kind`, from `favourites.txt` (read once per process).
+pub fn favourites(kind: FxKind) -> Vec<String> {
+    with_favourites(|table| table.get(kind.name()).cloned().unwrap_or_default())
+}
+
+/// Whether `kind`'s preset `name` is starred.
+pub fn is_favourite(kind: FxKind, name: &str) -> bool {
+    with_favourites(|table| {
+        table
+            .get(kind.name())
+            .is_some_and(|names| names.iter().any(|known| known == name))
+    })
+}
+
+/// Turns the star for `kind`/`name` on or off, saving the file, and returns the new state.
+pub fn toggle_favourite(kind: FxKind, name: &str) -> bool {
+    if !is_valid_preset_name(name) {
+        return false;
+    }
+    with_favourites(|table| {
+        let list = table.entry(kind.name().to_string()).or_default();
+        let starred = match list.iter().position(|known| known == name) {
+            Some(at) => {
+                list.remove(at);
+                false
+            }
+            None => {
+                list.push(name.to_string());
+                true
+            }
+        };
+        // The write happens here, inside the table's lock, so a toggle is atomic for the
+        // browser: no other frame can read half a star.
+        #[cfg(not(test))]
+        if let Some(file) = favourites_file() {
+            if let Err(e) = write_favourites(&file, table) {
+                tracing::warn!(
+                    "cannot save the preset favourites to {}: {e}",
+                    file.display()
+                );
+            }
+        }
+        starred
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1359,6 +1601,135 @@ mod tests {
             store.rename(FxKind::Compressor, "Mine", "Other"),
             Err(PresetError::Exists)
         );
+    }
+
+    #[test]
+    fn a_favourite_is_kept_in_its_file_and_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FAVOURITES_FILE);
+        let store = FavouriteStore::at(file.clone());
+        // Stars are per plug-in: the same name on another plug-in is a separate star.
+        assert_eq!(store.toggle(FxKind::ChannelEq, "Drum Bus"), Ok(true));
+        assert_eq!(store.toggle(FxKind::Compressor, "Drum Punch"), Ok(true));
+        assert_eq!(store.toggle(FxKind::Compressor, "Drum Punch"), Ok(false));
+        assert_eq!(store.toggle(FxKind::Compressor, "Drum Punch"), Ok(true));
+        assert!(store.contains(FxKind::ChannelEq, "Drum Bus"));
+        assert!(!store.contains(FxKind::Compressor, "Mix Glue"));
+        // A new store reads the same file: the star survives a restart.
+        let restarted = FavouriteStore::at(file.clone());
+        assert_eq!(
+            restarted.list(FxKind::ChannelEq),
+            vec!["Drum Bus".to_string()]
+        );
+        assert_eq!(
+            restarted.list(FxKind::Compressor),
+            vec!["Drum Punch".to_string()]
+        );
+        // The file is plain `kind:name` lines, so it can be read and edited by hand.
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Channel EQ:Drum Bus\n"), "{text}");
+        assert!(text.contains("Compressor:Drum Punch\n"), "{text}");
+        // Un-starring removes the line again.
+        assert_eq!(store.toggle(FxKind::ChannelEq, "Drum Bus"), Ok(false));
+        assert!(!store.contains(FxKind::ChannelEq, "Drum Bus"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("Drum Bus"), "{text}");
+        // An invalid name (one that could be a path) is refused, not written.
+        assert_eq!(
+            store.toggle(FxKind::ChannelEq, "../evil"),
+            Err(PresetError::BadName)
+        );
+        assert!(!dir.path().join("evil").exists());
+    }
+
+    #[test]
+    fn an_old_layout_eq_preset_is_migrated_to_the_twelve_band_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PresetStore::at(dir.path());
+        // A user preset written by the old (5-parameter) Channel EQ window.
+        let legacy = serde_json::json!({
+            "version": 1,
+            "kind": "Channel EQ",
+            "name": "Old Vocal",
+            "params": [4.0, -3.5, 600.0, 1.4, 5.0],
+        });
+        std::fs::write(
+            dir.path().join("legacy.json"),
+            serde_json::to_vec_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+        let loaded = store.load(FxKind::ChannelEq, "Old Vocal").unwrap();
+        let expected = FxKind::ChannelEq.migrate_params(&[4.0, -3.5, 600.0, 1.4, 5.0]);
+        assert_eq!(loaded.params, expected);
+        // The old bands map onto real engine bands: low shelf gain, bell gain, high shelf gain.
+        use prowave_engine::eq::{self, field};
+        assert_eq!(loaded.params[eq::index(0, field::GAIN)], 4.0);
+        assert_eq!(loaded.params[eq::index(1, field::GAIN)], -3.5);
+        assert_eq!(loaded.params[eq::index(1, field::FREQ)], 600.0);
+        assert_eq!(loaded.params[eq::index(2, field::GAIN)], 5.0);
+        // The bands the old effect did not have are off, so no flat node clutter appears.
+        for band in 3..eq::BANDS {
+            assert_eq!(loaded.params[eq::index(band, field::ON)], 0.0);
+        }
+    }
+
+    #[test]
+    fn a_saved_eq_preset_is_written_and_read_in_the_twelve_band_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PresetStore::at(dir.path());
+        use prowave_engine::eq::{self, field};
+        let mut params = FxKind::ChannelEq.defaults();
+        params[eq::index(1, field::FREQ)] = 640.0;
+        params[eq::index(1, field::GAIN)] = 2.5;
+        store.save(FxKind::ChannelEq, "Modern", params).unwrap();
+        let loaded = store.load(FxKind::ChannelEq, "Modern").unwrap();
+        assert_eq!(loaded.params, FxKind::ChannelEq.clamp_params(params));
+        // The file holds every one of the twelve bands' parameters, not a shortened list.
+        let file = std::fs::read_to_string(
+            dir.path()
+                .join(preset_file_stem(FxKind::ChannelEq, "Modern")),
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&file).unwrap();
+        assert_eq!(
+            value.get("params").and_then(|p| p.as_array()).map(Vec::len),
+            Some(eq::PARAMS)
+        );
+    }
+
+    #[test]
+    fn a_hand_edited_favourites_file_is_read_defensively() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FAVOURITES_FILE);
+        std::fs::write(
+            &file,
+            "# my stars\n\nChannel EQ:Drum Bus\nChannel EQ:Drum Bus\n\
+             Compressor:Drum Punch\nNo Such Plug-in:Mine\nChannel EQ:../evil\n\
+             Channel EQ:  Podcast Voice  \nMalformed line\n",
+        )
+        .unwrap();
+        let store = FavouriteStore::at(file.clone());
+        let eq = store.list(FxKind::ChannelEq);
+        assert_eq!(eq, vec!["Drum Bus", "Podcast Voice"]);
+        assert_eq!(store.list(FxKind::Compressor), vec!["Drum Punch"]);
+        assert!(store.list(FxKind::Limiter).is_empty());
+        // Reading a missing file is empty, not an error.
+        let missing = FavouriteStore::at(dir.path().join("nope").join("favourites.txt"));
+        assert!(missing.list(FxKind::ChannelEq).is_empty());
+        assert_eq!(missing.toggle(FxKind::ChannelEq, "Drum Bus"), Ok(true));
+        assert!(dir.path().join("nope").join(FAVOURITES_FILE).is_file());
+    }
+
+    #[test]
+    fn the_process_wide_favourites_start_empty_and_toggle_in_memory_under_test() {
+        // The tests never touch the developer's `favourites.txt` (see `with_favourites`): the
+        // global list is the test thread's own.
+        assert!(favourites(FxKind::Delay).is_empty());
+        assert!(toggle_favourite(FxKind::Delay, "Dub Echo"));
+        assert!(is_favourite(FxKind::Delay, "Dub Echo"));
+        assert_eq!(favourites(FxKind::Delay), vec!["Dub Echo".to_string()]);
+        assert!(!toggle_favourite(FxKind::Delay, "Dub Echo"));
+        assert!(!is_favourite(FxKind::Delay, "Dub Echo"));
     }
 
     #[test]

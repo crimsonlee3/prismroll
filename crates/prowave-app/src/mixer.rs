@@ -3460,3 +3460,108 @@ fn a_stuck_reduction_parameter_is_not_a_meter() {
     // ...and keeps reading while it moves back to zero.
     assert_eq!(reduction_from(&mut meter, 0.0), Some(0.0));
 }
+
+/// The first value a meter parameter reports is only a baseline, never a move: a switch that
+/// loads at full scale must not look like 30 dB of reduction on the frame it first appears.
+#[test]
+fn a_reduction_parameter_is_seeded_before_it_can_read() {
+    let mut track = ReductionTrack::default();
+    assert_eq!(reduction_from(&mut track, 0.75), None);
+    assert_eq!(
+        reduction_from(&mut track, 0.75),
+        None,
+        "a value that never changes is not a meter"
+    );
+    assert!(track.seeded, "the baseline was taken");
+    assert!(!track.moved, "and nothing has moved yet");
+}
+
+/// One change is enough to make a parameter a meter. The reading is the parameter's position
+/// across 30 dB, and standing still keeps it.
+#[test]
+fn a_reduction_parameter_reads_after_a_single_change() {
+    let mut track = ReductionTrack::default();
+    assert_eq!(reduction_from(&mut track, 0.0), None);
+    let db = reduction_from(&mut track, 0.25).expect("a parameter that moved reads");
+    assert!((db - 7.5).abs() < 1e-4, "quarter scale is 7.5 dB, got {db}");
+    assert_eq!(
+        reduction_from(&mut track, 0.25),
+        Some(7.5),
+        "and holds while it stands still"
+    );
+}
+
+/// The "did it move" test has a 1e-4 dead band so control-rate noise in a UI parameter does not
+/// turn a switch into a meter. One step above the band is a real move.
+#[test]
+fn a_reduction_parameter_ignores_jitter_below_the_threshold() {
+    let mut track = ReductionTrack::default();
+    assert_eq!(reduction_from(&mut track, 0.25), None);
+    assert_eq!(
+        reduction_from(&mut track, 0.250_05),
+        None,
+        "5e-5 of travel is noise"
+    );
+    let db = reduction_from(&mut track, 0.250_2).expect("2e-4 of travel is a move");
+    assert!((db - 7.506).abs() < 1e-3, "got {db}");
+}
+
+/// Once a parameter has moved it stays a meter: returning to zero reads 0 dB (not "unknown")
+/// and needs no second move to read again. This is what keeps the bar from blinking off every
+/// time a compressor goes quiet.
+#[test]
+fn a_reduction_meter_stays_a_meter_after_returning_to_zero() {
+    let mut track = ReductionTrack::default();
+    assert_eq!(reduction_from(&mut track, 0.0), None);
+    for v in [0.4, 0.0, 0.4, 0.0] {
+        let db = reduction_from(&mut track, v).expect("a meter keeps reading");
+        assert!(
+            (db - v * 30.0).abs() < 1e-4,
+            "the reading follows {v}, got {db}"
+        );
+    }
+}
+
+/// Characterises a false positive the host cannot tell apart from a meter: a *switch* the user
+/// flips once has "moved", so from then on its resting full-scale position reads as 30 dB of
+/// reduction even though the compressor is not compressing. Reported, not fixed here: a hosted
+/// parameter is a 0..=1 position with no way to know it is a mode rather than a meter.
+#[test]
+fn a_switch_toggled_once_reads_as_reduction_for_good() {
+    let mut switch = ReductionTrack::default();
+    assert_eq!(
+        reduction_from(&mut switch, 1.0),
+        None,
+        "at rest it is only a switch"
+    );
+    assert_eq!(
+        reduction_from(&mut switch, 0.0),
+        Some(0.0),
+        "the user toggles it once"
+    );
+    assert_eq!(
+        reduction_from(&mut switch, 1.0),
+        Some(30.0),
+        "back at rest it is now taken for a 30 dB meter"
+    );
+}
+
+/// The names the strip treats as a possible gain-reduction meter. A name alone is only a
+/// candidate (see the tests above); "GR Mode" matches too, which is why the first match is not
+/// necessarily the meter.
+#[test]
+fn reduction_parameter_names_are_matched() {
+    for name in [
+        "GR",
+        " gr ",
+        "GR Mode",
+        "Gain Reduction",
+        "Reduction dB",
+        "gainred",
+    ] {
+        assert!(is_reduction_param(name), "{name:?} should be a candidate");
+    }
+    for name in ["Gain", "Threshold", "Ratio"] {
+        assert!(!is_reduction_param(name), "{name:?} is not a candidate");
+    }
+}

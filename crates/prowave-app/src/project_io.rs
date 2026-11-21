@@ -180,13 +180,17 @@ fn signature(sig: (u8, u8)) -> (u8, u8) {
     (sig.0.clamp(1, 99), den)
 }
 
+/// The format version where the Channel EQ and Multi-Band EQ changed to the twelve-band
+/// layout. Values from older files are migrated; newer ones are read as they are.
+const EQ_LAYOUT_VERSION: u32 = 2;
+
 /// The effects of a track in a file: the detailed list, else (older files) the names.
-fn inserts_from_doc(t: &prowave_project::TrackDoc) -> Vec<crate::model::Insert> {
+fn inserts_from_doc(t: &prowave_project::TrackDoc, legacy: bool) -> Vec<crate::model::Insert> {
     if t.fx.is_empty() {
         let names: Vec<&str> = t.inserts.iter().map(String::as_str).collect();
         return crate::model::inserts_from_names(&names);
     }
-    inserts_from_fx_docs(&t.fx)
+    inserts_from_fx_docs(&t.fx, legacy)
 }
 
 /// The largest plug-in state read from a project file (64 MiB, as the host reads).
@@ -310,7 +314,10 @@ fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate
 }
 
 /// The effects of a detailed list in a file (a track's or the master bus's).
-fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::model::Insert> {
+fn inserts_from_fx_docs(
+    fx: &[prowave_project::InsertDoc],
+    legacy: bool,
+) -> Vec<crate::model::Insert> {
     fx.iter()
         .filter_map(|d| {
             if let Some(plugin) = d.plugin.as_ref().filter(|p| is_hosted_doc(p)) {
@@ -322,17 +329,21 @@ fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::model::
             if (kind == prowave_engine::FxKind::Plugin) != plugin.is_some() {
                 return None;
             }
-            let mut params = [0.0; prowave_engine::MAX_FX_PARAMS];
-            for (slot, v) in params.iter_mut().zip(&d.params) {
-                *slot = *v;
-            }
-            // Fewer numbers than the effect has: the rest are its defaults.
-            for (k, slot) in params.iter_mut().enumerate().skip(d.params.len()) {
-                *slot = kind.defaults()[k];
-            }
+            // Files from before the twelve-band EQ layout stored 5 (Channel EQ) or 16
+            // (Multi-Band EQ) numbers; those are mapped onto the new bands (and the automation
+            // lanes below are rewritten to match). Every other effect keeps its indices.
+            let mut params = if legacy {
+                kind.migrate_params(&d.params)
+            } else {
+                let mut params = kind.defaults();
+                for (slot, v) in params.iter_mut().zip(&d.params) {
+                    *slot = *v;
+                }
+                params
+            };
             // Space D of earlier versions was a four-setting reverb (Size, Damping, Width, Mix):
             // it opens as Space Designer with the same balance of dry and reverb.
-            if kind == prowave_engine::FxKind::Reverb && d.params.len() <= 4 {
+            if legacy && kind == prowave_engine::FxKind::Reverb && d.params.len() <= 4 {
                 params = kind.defaults();
                 let mix = d.params.get(3).copied().unwrap_or(0.3).clamp(0.0, 1.0);
                 let db = |x: f32| 20.0 * x.max(1e-4).log10();
@@ -397,7 +408,7 @@ fn sends_from_doc(t: &prowave_project::TrackDoc) -> Vec<SendSlot> {
 }
 
 /// The automation of a track in a file, with every point made safe.
-fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automation {
+fn automation_from_doc(t: &prowave_project::TrackDoc, legacy: bool) -> crate::model::Automation {
     use crate::model::{AutoMode, AutoTarget, Automation};
     let mut a = Automation {
         mode: AutoMode::ALL
@@ -413,18 +424,44 @@ fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automatio
         let hosted =
             t.fx.get(usize::from(l.slot))
                 .is_some_and(|d| d.plugin.as_ref().is_some_and(is_hosted_doc));
+        // A lane on an old EQ parameter refers to the old layout: move it to the new index
+        // and convert each point through the old parameter's range, so it drives the same
+        // band at the same frequency or gain.
+        let mut param = l.param;
+        let mut points_doc = l.points.clone();
+        if legacy {
+            if let Some(d) = t.fx.get(usize::from(l.slot)) {
+                if let Some(kind) = prowave_engine::FxKind::from_name(&d.kind) {
+                    for p in points_doc.iter_mut() {
+                        if let Some((new_param, new_norm)) = kind.migrate_param_norm(
+                            d.params.len(),
+                            usize::from(l.param),
+                            p[1] as f32,
+                        ) {
+                            param = new_param as u8;
+                            p[1] = f64::from(new_norm);
+                        }
+                    }
+                    if let Some(new_param) =
+                        kind.migrate_param_index(d.params.len(), usize::from(l.param))
+                    {
+                        param = new_param as u8;
+                    }
+                }
+            }
+        }
         let known = usize::from(l.slot) < prowave_engine::MAX_INSERTS
-            && (hosted || usize::from(l.param) < prowave_engine::MAX_FX_PARAMS);
+            && (hosted || usize::from(param) < prowave_engine::MAX_FX_PARAMS);
         let target = AutoTarget::Fx {
             slot: l.slot,
-            param: l.param,
+            param,
         };
         if known && a.lane(target).is_empty() {
-            let points = points_from_doc(target, &l.points);
+            let points = points_from_doc(target, &points_doc);
             if !points.is_empty() {
                 a.fx.push(crate::model::FxLane {
                     slot: l.slot,
-                    param: l.param,
+                    param,
                     points,
                 });
             }
@@ -855,6 +892,8 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
 }
 
 pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Project, Vec<String>) {
+    // Files from before the twelve-band EQ layout store the old parameter meanings.
+    let legacy = doc.format_version < EQ_LAYOUT_VERSION;
     let mut warnings = Vec::new();
     let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
     let mut tracks = Vec::new();
@@ -949,7 +988,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
             monitor: false,
             volume_db: t.volume_db.clamp(-60.0, 6.0),
             pan: t.pan.clamp(-1.0, 1.0),
-            inserts: inserts_from_doc(t),
+            inserts: inserts_from_doc(t, legacy),
             instrument: t.instrument.as_deref().map(intern),
             regions,
             params: TrackParams {
@@ -961,7 +1000,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
                 follow_groove: t.follow_groove && !t.groove,
             },
             sends: sends_from_doc(t),
-            auto: automation_from_doc(t),
+            auto: automation_from_doc(t, legacy),
             group: t.group,
             category: t.category.as_deref().map(intern),
             height: finite_in(t.height, Track::MIN_HEIGHT, Track::MAX_HEIGHT, 1.0),
@@ -1081,7 +1120,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
         .take(crate::side_panes::MAX_NOTES)
         .collect();
     p.master_vol = doc.master_vol.clamp(0.0, 2.0);
-    p.master_inserts = inserts_from_fx_docs(&doc.master_fx);
+    p.master_inserts = inserts_from_fx_docs(&doc.master_fx, legacy);
     p.groups = doc
         .groups
         .iter()
@@ -1513,6 +1552,7 @@ pub fn remove_stale_media(max_age: std::time::Duration) {
 /// free of that global state so it can be used in isolation; opening a project restores it here.
 fn restore_fx_state(doc: &ProjectDoc, p: &Project) {
     crate::fx_presets::clear();
+    let legacy = doc.format_version < EQ_LAYOUT_VERSION;
     let restore =
         |track: usize, inserts: &[crate::model::Insert], docs: &[prowave_project::InsertDoc]| {
             // An insert the loader dropped makes the file's and the model's positions differ;
@@ -1537,10 +1577,15 @@ fn restore_fx_state(doc: &ProjectDoc, p: &Project) {
                     if values.is_empty() {
                         continue; // a slot the file says was never used
                     }
-                    let mut params = insert.kind.defaults();
-                    for (slot_value, value) in params.iter_mut().zip(values) {
-                        *slot_value = *value;
-                    }
+                    let params = if legacy {
+                        insert.kind.migrate_params(values)
+                    } else {
+                        let mut params = insert.kind.defaults();
+                        for (slot_value, value) in params.iter_mut().zip(values) {
+                            *slot_value = *value;
+                        }
+                        params
+                    };
                     state.snapshots[index] = Some(insert.kind.clamp_params(params));
                 }
                 state.active = usize::from(d.snapshot).min(crate::fx_presets::SNAPSHOT_COUNT - 1);
@@ -1563,12 +1608,30 @@ fn restore_fx_state(doc: &ProjectDoc, p: &Project) {
     // is dropped: the file is untrusted. `midi_learn::replace` also holds the CC and channel
     // numbers to their ranges.
     let mappings = doc.midi_learn.iter().filter_map(|d| {
-        let track = p.tracks.get(usize::try_from(d.track).ok()?)?;
+        let ti = usize::try_from(d.track).ok()?;
+        let track = p.tracks.get(ti)?;
         let insert = track.inserts.get(usize::from(d.slot))?;
-        (usize::from(d.param) < insert.kind.params().len()).then_some(crate::midi_learn::Mapping {
-            track: usize::try_from(d.track).ok()?,
+        // A mapping on an old EQ parameter is moved to the parameter with the same meaning.
+        let mut param = d.param;
+        if legacy {
+            if let Some(doc_insert) = doc
+                .tracks
+                .get(ti)
+                .and_then(|t| t.fx.get(usize::from(d.slot)))
+            {
+                if let Some(kind) = prowave_engine::FxKind::from_name(&doc_insert.kind) {
+                    if let Some(new_param) =
+                        kind.migrate_param_index(doc_insert.params.len(), usize::from(d.param))
+                    {
+                        param = new_param as u8;
+                    }
+                }
+            }
+        }
+        (usize::from(param) < insert.kind.params().len()).then_some(crate::midi_learn::Mapping {
+            track: ti,
             slot: d.slot,
-            param: d.param,
+            param,
             cc: d.cc,
             channel: d.channel,
         })
@@ -3301,5 +3364,208 @@ mod stack_io_tests {
         );
         assert_eq!(parent.output, 0, "and it plays to Stereo Out");
         assert_eq!(crate::engine_sync::route_of(&p, 0).output, 0);
+    }
+    /// A version 1 project with the old three-band Channel EQ and six-band Multi-Band EQ.
+    fn old_eq_doc() -> ProjectDoc {
+        let old_channel = [3.0f32, 6.0, 1_000.0, 1.5, -2.0];
+        let old_multi = [
+            80.0f32, 4.0, 250.0, -3.0, 1.2, 800.0, 2.0, 2.0, 2_500.0, -5.0, 4.0, 6_000.0, 1.0, 1.5,
+            10_000.0, 6.0,
+        ];
+        ProjectDoc {
+            format_version: 1,
+            tracks: vec![prowave_project::TrackDoc {
+                name: "EQ".into(),
+                fx: vec![
+                    prowave_project::InsertDoc {
+                        kind: "Channel EQ".into(),
+                        params: old_channel.to_vec(),
+                        ..Default::default()
+                    },
+                    prowave_project::InsertDoc {
+                        kind: "Multi-Band EQ".into(),
+                        params: old_multi.to_vec(),
+                        ..Default::default()
+                    },
+                ],
+                auto_fx: vec![
+                    // Old Multi-Band EQ parameter 1 is the low shelf gain.
+                    prowave_project::AutoFxDoc {
+                        slot: 1,
+                        param: 1,
+                        points: vec![[1.0, 0.75, 0.0]],
+                    },
+                    // Old parameter 2 is band 2's frequency (60..1200 Hz, logarithmic).
+                    prowave_project::AutoFxDoc {
+                        slot: 1,
+                        param: 2,
+                        points: vec![[2.0, 0.5, 0.0]],
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_old_eq_project_loads_onto_the_twelve_bands_and_sounds_the_same() {
+        use prowave_engine::eq;
+        let doc = old_eq_doc();
+        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let channel = &p.tracks[0].inserts[0];
+        let multi = &p.tracks[0].inserts[1];
+        assert_eq!(channel.kind, prowave_engine::FxKind::ChannelEq);
+        assert_eq!(multi.kind, prowave_engine::FxKind::MultiEq);
+        // The three old bands are at the same frequencies and gains.
+        for (band, kind, hz, gain) in [
+            (0usize, 1.0f32, 120.0f32, 3.0f32),
+            (1, 0.0, 1_000.0, 6.0),
+            (2, 2.0, 8_000.0, -2.0),
+        ] {
+            assert_eq!(channel.params[eq::index(band, eq::field::ON)], 1.0);
+            assert_eq!(channel.params[eq::index(band, eq::field::TYPE)], kind);
+            assert!((channel.params[eq::index(band, eq::field::FREQ)] - hz).abs() < 1e-3);
+            assert!((channel.params[eq::index(band, eq::field::GAIN)] - gain).abs() < 1e-6);
+        }
+        for band in 3..eq::BANDS {
+            assert_eq!(channel.params[eq::index(band, eq::field::ON)], 0.0);
+        }
+        for (band, kind, hz, gain, q) in [
+            (0usize, 1.0f32, 80.0f32, 4.0f32, 0.7f32),
+            (1, 0.0, 250.0, -3.0, 1.2),
+            (2, 0.0, 800.0, 2.0, 2.0),
+            (3, 0.0, 2_500.0, -5.0, 4.0),
+            (4, 0.0, 6_000.0, 1.0, 1.5),
+            (5, 2.0, 10_000.0, 6.0, 0.7),
+        ] {
+            assert_eq!(multi.params[eq::index(band, eq::field::ON)], 1.0);
+            assert_eq!(multi.params[eq::index(band, eq::field::TYPE)], kind);
+            assert!((multi.params[eq::index(band, eq::field::FREQ)] - hz).abs() < 1e-3);
+            assert!((multi.params[eq::index(band, eq::field::GAIN)] - gain).abs() < 1e-6);
+            assert!((multi.params[eq::index(band, eq::field::Q)] - q).abs() < 1e-6);
+        }
+        for band in 6..eq::BANDS {
+            assert_eq!(multi.params[eq::index(band, eq::field::ON)], 0.0);
+        }
+        // The loaded settings are exactly the engine's migration of the old values, which the
+        // engine's own test proves nulls against the previous build's filter chain. Here the
+        // whole loaded insert is compared against that migration through the drawn curve.
+        let old_channel = [3.0f32, 6.0, 1_000.0, 1.5, -2.0];
+        let old_multi = [
+            80.0f32, 4.0, 250.0, -3.0, 1.2, 800.0, 2.0, 2.0, 2_500.0, -5.0, 4.0, 6_000.0, 1.0, 1.5,
+            10_000.0, 6.0,
+        ];
+        let expected = prowave_engine::FxKind::ChannelEq.migrate_params(&old_channel);
+        assert_eq!(channel.params, expected);
+        let expected = prowave_engine::FxKind::MultiEq.migrate_params(&old_multi);
+        assert_eq!(multi.params, expected);
+        // The old in-memory insert was a fixed 32-slot array; a file written with all 32
+        // numbers (the three bands first, zeros after) migrates the same way.
+        let mut padded = old_channel.to_vec();
+        padded.resize(32, 0.0);
+        let mut doc32 = old_eq_doc();
+        doc32.tracks[0].fx[0].params = padded;
+        let (p32, _) = from_doc(&doc32, Path::new("."), &egui::Context::default());
+        assert_eq!(
+            p32.tracks[0].inserts[0].params,
+            prowave_engine::FxKind::ChannelEq.migrate_params(&old_channel)
+        );
+        let freqs = [20.0f32, 80.0, 250.0, 800.0, 2_500.0, 10_000.0, 20_000.0];
+        let want = prowave_engine::response_db(
+            prowave_engine::FxKind::MultiEq,
+            expected,
+            &freqs,
+            48_000.0,
+        );
+        let got = prowave_engine::response_db(
+            prowave_engine::FxKind::MultiEq,
+            multi.params,
+            &freqs,
+            48_000.0,
+        );
+        assert_eq!(want, got);
+    }
+
+    #[test]
+    fn an_old_eq_automation_lane_still_moves_the_same_band() {
+        use prowave_engine::eq;
+        let doc = old_eq_doc();
+        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let t = &p.tracks[0];
+        let lane = t.auto.lane(crate::model::AutoTarget::Fx {
+            slot: 1,
+            param: eq::index(0, eq::field::GAIN) as u8,
+        });
+        assert_eq!(lane.len(), 1, "the low shelf gain lane moved or vanished");
+        // The lane at 75% of the old -18..+18 gain range is +9 dB; it must still be +9 dB on
+        // the new band 0 gain, and its own normalised value is unchanged (same range).
+        assert!((lane[0].value - 0.75).abs() < 1e-6);
+        let natural = crate::automation::natural(
+            t,
+            crate::model::AutoTarget::Fx {
+                slot: 1,
+                param: eq::index(0, eq::field::GAIN) as u8,
+            },
+            lane[0].value,
+        );
+        assert!((natural - 9.0).abs() < 1e-4, "{natural}");
+        // The frequency lane was 50% of the old 60..1200 Hz log range: that is 268.3 Hz, and
+        // the migrated lane must still ask for 268.3 Hz on the new band 1 frequency.
+        let lane = t.auto.lane(crate::model::AutoTarget::Fx {
+            slot: 1,
+            param: eq::index(1, eq::field::FREQ) as u8,
+        });
+        assert_eq!(lane.len(), 1);
+        let natural = crate::automation::natural(
+            t,
+            crate::model::AutoTarget::Fx {
+                slot: 1,
+                param: eq::index(1, eq::field::FREQ) as u8,
+            },
+            lane[0].value,
+        );
+        let old_hz = 60.0 * (1_200.0f32 / 60.0).powf(0.5);
+        assert!((natural - old_hz).abs() < 0.05, "{natural} vs {old_hz}");
+        // No lane is left on the old flat indices.
+        assert!(t
+            .auto
+            .lane(crate::model::AutoTarget::Fx { slot: 1, param: 1 })
+            .is_empty());
+    }
+
+    #[test]
+    fn a_version_2_file_is_not_migrated_and_a_saved_old_project_upgrades_to_it() {
+        use prowave_engine::eq;
+        // A version 2 file already holds the twelve-band layout. If one is short (hand edited)
+        // the missing values are defaults, not the old layout.
+        let doc = ProjectDoc {
+            format_version: 2,
+            tracks: vec![prowave_project::TrackDoc {
+                fx: vec![prowave_project::InsertDoc {
+                    kind: "Channel EQ".into(),
+                    params: vec![3.0, 6.0, 1_000.0, 1.5, -2.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let params = p.tracks[0].inserts[0].params;
+        // Read literally, not through the old layout: the old migration would put band 0 at
+        // 120 Hz and band 1 at 1000 Hz; a literal read keeps the numbers where they are.
+        assert!((params[eq::index(0, eq::field::FREQ)] - 1_000.0).abs() < 1e-6);
+        assert!((params[eq::index(1, eq::field::FREQ)] - 60.0).abs() < 1e-6);
+        // Opening a version 1 project and saving it writes a version 2 file with the full new
+        // parameter list.
+        let (p, _) = from_doc(&old_eq_doc(), Path::new("."), &egui::Context::default());
+        let (doc, _) = to_doc(&p);
+        assert_eq!(doc.format_version, prowave_project::FORMAT_VERSION);
+        assert_eq!(doc.format_version, 2);
+        let channel = &doc.tracks[0].fx[0];
+        assert_eq!(channel.kind, "Channel EQ");
+        assert_eq!(channel.params.len(), eq::PARAMS);
+        assert!((channel.params[eq::index(0, eq::field::GAIN)] - 3.0).abs() < 1e-6);
     }
 }

@@ -21,6 +21,8 @@ mod core;
 mod disk;
 pub mod drum_machine;
 pub mod epiano;
+/// The Channel EQ and Multi-Band EQ engines (twelve bands each; see also [`FxKind`]).
+pub mod eq;
 mod flac;
 mod flex;
 mod fx;
@@ -32,6 +34,7 @@ mod mapped;
 mod monitor;
 mod mtc;
 mod output;
+mod oversample;
 pub mod plugin;
 pub mod pult_eq;
 mod routing;
@@ -70,8 +73,8 @@ pub use crate::flex::{
     PitchShift, WarpPoint, MAX_POINTS as MAX_FLEX_POINTS,
 };
 pub use crate::fx::{
-    eq_response_db, response_db, Chain, Fx, FxKind, ParamInfo, Pdc, AMP_CABS, AMP_MODELS,
-    MAX_FX_PARAMS, MAX_INSERTS,
+    eq_response_db, oversampling_factor, oversampling_latency, response_db, Chain, Fx, FxKind,
+    ParamInfo, Pdc, AMP_CABS, AMP_MODELS, MAX_FX_PARAMS, MAX_INSERTS, OVERSAMPLING_NAMES,
 };
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{

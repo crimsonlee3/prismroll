@@ -187,3 +187,81 @@ pub fn close(instance: &Instance) {
         msg!((), window, "release");
     }
 }
+
+/// The map is keyed by the instance's shared state, and the window belongs to the instance for
+/// the whole life of the app. These tests pin the key contract itself: one key per instance,
+/// shared by its clones (the app and the audio thread hold clones), and no window until one is
+/// opened. The AppKit half (creating a real NSWindow) can only run on the main thread of a
+/// running app, so it is exercised by the app, not by `cargo test`.
+#[cfg(test)]
+mod tests {
+    use super::{close, is_open, key};
+    use crate::{Backend, Format, Instance, Kind, LocalInstance, MidiEvent, ParamInfo, PluginInfo};
+
+    /// A plug-in with no parameters and no window: only its identity matters here.
+    struct Quiet;
+
+    impl Backend for Quiet {
+        fn params(&self) -> Vec<ParamInfo> {
+            Vec::new()
+        }
+        fn main_param(&self, _index: usize) -> f32 {
+            0.0
+        }
+        fn main_text(&self, _index: usize, _norm: f32) -> String {
+            String::new()
+        }
+        fn main_latency(&self) -> usize {
+            0
+        }
+        fn main_save(&self) -> Option<Vec<u8>> {
+            None
+        }
+        fn main_load(&self, _state: &[u8]) -> bool {
+            false
+        }
+        fn process(
+            &self,
+            _left: &mut [f32],
+            _right: &mut [f32],
+            _changes: &[(u32, f32)],
+            _events: &[MidiEvent],
+        ) {
+        }
+        fn reset(&self) {}
+    }
+
+    fn instance(name: &str) -> Instance {
+        let info = PluginInfo {
+            format: Format::AudioUnit,
+            id: "qc.test".to_string(),
+            name: name.to_string(),
+            vendor: String::new(),
+            path: std::path::PathBuf::new(),
+            instrument: false,
+        };
+        Instance(Kind::Local(LocalInstance::new(Box::new(Quiet), info)))
+    }
+
+    #[test]
+    fn a_window_belongs_to_one_instance_and_survives_a_clone() {
+        let a = instance("A");
+        let b = instance("B");
+        assert!(key(&a).is_some(), "an in-process plug-in has a window key");
+        assert_ne!(key(&a), key(&b), "two instances must not share a window");
+        assert_eq!(
+            key(&a),
+            key(&a.clone()),
+            "the app and the audio thread cloning the handle still name one instance"
+        );
+    }
+
+    #[test]
+    fn closing_a_window_that_was_never_opened_is_harmless() {
+        let a = instance("A");
+        assert!(!is_open(&a), "no window has been opened");
+        close(&a);
+        close(&a);
+        assert!(!is_open(&a), "closing twice must not invent or report a window");
+    }
+}

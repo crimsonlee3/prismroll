@@ -104,7 +104,8 @@ pub struct Note {
     pub staff: Option<u8>,
     /// Part of a chord: it sounds together with the previous note.
     pub chord: bool,
-    pub rest: bool, muted: false }
+    pub rest: bool,
+}
 
 /// Why a document could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]

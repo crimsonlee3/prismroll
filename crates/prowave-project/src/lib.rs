@@ -18,7 +18,12 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 /// Bumped when the document changes in a way older readers cannot handle.
-pub const FORMAT_VERSION: u32 = 1;
+///
+/// Version 2: the Channel EQ and Multi-Band EQ grew from 5 and 16 parameters to a twelve-band
+/// layout of 120. Files written by version 1 are migrated on load (see the app's
+/// `project_io`); version 1 readers refuse a version 2 file rather than load it with the wrong
+/// parameter meanings.
+pub const FORMAT_VERSION: u32 = 2;
 pub const PROJECT_JSON: &str = "project.json";
 pub const MEDIA_DIR: &str = "media/";
 pub const EXTENSION: &str = "prowave";
@@ -1055,11 +1060,15 @@ mod tests {
         assert_eq!(insert.snapshot, 0, "A is the active snapshot");
         assert!(doc.midi_learn.is_empty(), "no MIDI Learn mappings existed");
 
-        // Saving it again adds the fields with their defaults and changes nothing else.
+        // Saving it again adds the fields with their defaults, upgrades the format version
+        // (the EQ layout changed in version 2) and changes nothing else.
         let again = dir.path().join("again.prowave");
         save(&again, &doc, &[]).unwrap();
         let back = load(&again, &dir.path().join("m2")).unwrap();
-        assert_eq!(back, doc);
+        assert_eq!(back.format_version, FORMAT_VERSION);
+        let mut upgraded = doc.clone();
+        upgraded.format_version = FORMAT_VERSION;
+        assert_eq!(back, upgraded);
         assert_eq!(back.tracks[0].fx[0].params, insert.params);
         assert_eq!(back.master_fx[0].params, [2.0, -0.5]);
     }

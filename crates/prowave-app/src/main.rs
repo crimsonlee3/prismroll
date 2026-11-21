@@ -21,6 +21,7 @@ mod file_browser;
 mod file_commands;
 mod fl_tools_ui;
 mod flex_edit;
+mod fx_blocks;
 mod fx_look;
 mod fx_presets;
 mod fx_ui;
@@ -1836,21 +1837,62 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
         }
         p.tracks[t].sends = v;
     }
-    // A broad boost low and high, a notch in the middle.
+    // The twelve-band EQ: a low shelf, two bells and a high shelf, the mockup's shape.
+    use prowave_engine::eq::{self as eq_engine, field as eq_field};
     let mut eq = Insert::new(FxKind::ChannelEq);
-    eq.params[..5].copy_from_slice(&[4.0, -3.5, 600.0, 1.4, 5.0]);
+    let mut set_band = |insert: &mut Insert,
+                        band: usize,
+                        kind: eq_engine::BandKind,
+                        hz: f32,
+                        gain: f32,
+                        q: f32| {
+        let at = |field: usize| eq_engine::index(band, field);
+        insert.params[at(eq_field::ON)] = 1.0;
+        insert.params[at(eq_field::TYPE)] = kind as usize as f32;
+        insert.params[at(eq_field::FREQ)] = hz;
+        insert.params[at(eq_field::GAIN)] = gain;
+        insert.params[at(eq_field::Q)] = q;
+    };
+    set_band(&mut eq, 0, eq_engine::BandKind::LowShelf, 120.0, 4.0, 0.7);
+    set_band(&mut eq, 1, eq_engine::BandKind::Bell, 600.0, -3.5, 1.4);
+    set_band(
+        &mut eq,
+        2,
+        eq_engine::BandKind::HighShelf,
+        8_000.0,
+        5.0,
+        0.7,
+    );
     p.tracks[piano].inserts = vec![Insert::new(FxKind::Delay), eq];
     let mut eq2 = Insert::new(FxKind::ChannelEq);
-    eq2.params[..5].copy_from_slice(&[-2.0, 5.0, 2500.0, 0.9, 1.0]);
+    set_band(&mut eq2, 0, eq_engine::BandKind::LowShelf, 100.0, -2.0, 0.7);
+    set_band(&mut eq2, 1, eq_engine::BandKind::Bell, 2_500.0, 5.0, 0.9);
+    set_band(
+        &mut eq2,
+        2,
+        eq_engine::BandKind::HighShelf,
+        10_000.0,
+        1.0,
+        0.7,
+    );
     let mut comp = Insert::new(FxKind::Compressor);
     comp.params[0] = -34.0;
     comp.params[1] = 6.0;
     p.tracks[grand].inserts = vec![eq2, comp];
     let mut multi = Insert::new(FxKind::MultiEq);
-    multi.params[..16].copy_from_slice(&[
-        70.0, 3.0, 200.0, -4.0, 1.2, 700.0, 2.5, 1.5, 2200.0, -3.0, 2.0, 5500.0, 5.0, 1.0, 11000.0,
+    set_band(&mut multi, 0, eq_engine::BandKind::LowShelf, 70.0, 3.0, 0.7);
+    set_band(&mut multi, 1, eq_engine::BandKind::Bell, 200.0, -4.0, 1.2);
+    set_band(&mut multi, 2, eq_engine::BandKind::Bell, 700.0, 2.5, 1.5);
+    set_band(&mut multi, 3, eq_engine::BandKind::Bell, 2_200.0, -3.0, 2.0);
+    set_band(&mut multi, 4, eq_engine::BandKind::Bell, 5_500.0, 5.0, 1.0);
+    set_band(
+        &mut multi,
+        5,
+        eq_engine::BandKind::HighShelf,
+        11_000.0,
         -2.0,
-    ]);
+        0.7,
+    );
     p.tracks[pad].inserts = vec![Insert::new(FxKind::Chorus), multi];
     // A noise gate and a limiter on the vocal, and a group of the two pianos.
     let mut gate = Insert::new(FxKind::Gate);

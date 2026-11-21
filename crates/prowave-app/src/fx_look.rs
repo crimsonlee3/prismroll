@@ -1718,25 +1718,30 @@ pub fn knob(ui: &mut Ui, spec: KnobSpec<'_>) -> Response {
     );
 
     if learning {
-        response = response.on_hover_text(format!("{label}: waiting for a MIDI CC"));
+        response = response.on_hover_text(crate::i18n::trf("{}: waiting for a MIDI CC", &[&label]));
     } else if help_mode(ui.ctx()) {
         let explanation = help.map_or_else(
             || {
-                format!(
-                    "{label}: {shown}. {}Drag up or down to change, Shift for fine, \
-                     double-click to reset.",
-                    if max > min {
-                        format!("Range {min} to {max} {unit}. ")
-                    } else {
-                        String::new()
-                    }
+                let range = if max > min {
+                    // The trailing space is added outside the translated text: a translation
+                    // file cannot keep a trailing space (the parser trims both sides).
+                    format!(
+                        "{} ",
+                        crate::i18n::trf("Range {} to {} {}.", &[&min, &max, &unit])
+                    )
+                } else {
+                    String::new()
+                };
+                crate::i18n::trf(
+                    "{}: {}. {}Drag up or down to change, Shift for fine, double-click to reset.",
+                    &[&label, &shown, &range],
                 )
             },
-            |h| format!("{label}: {shown}. {h}"),
+            |h| crate::i18n::trf("{}: {}. {}", &[&label, &shown, &h]),
         );
         response = response.on_hover_text(explanation);
     } else if enabled {
-        response = response.on_hover_text(format!("{label}: {shown}"));
+        response = response.on_hover_text(crate::i18n::trf("{}: {}", &[&label, &shown]));
     }
     response
 }

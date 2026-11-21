@@ -300,7 +300,9 @@ fn latency_of(t: &Track, sample_rate: f32) -> usize {
             if i.hosted != 0 {
                 crate::hosted_plugins::latency_samples(i.hosted)
             } else {
-                i.kind.latency_samples(sample_rate)
+                // The effect's own delay depends on its parameters (an oversampled drive
+                // reports the latency of its half-band filters).
+                i.kind.latency_samples_with(&i.params, sample_rate)
                     + i.plugin.map_or(0, crate::plugins::reported_latency)
             }
         })
@@ -1675,6 +1677,43 @@ mod tests {
         p.tracks[b].inserts = vec![Insert::new(FxKind::Limiter), Insert::new(FxKind::Limiter)];
         assert_eq!(latency_of(&p.tracks[b], sr), 2 * look);
         assert_eq!(pdc_plan(&p, sr)[a].0, look);
+    }
+
+    #[test]
+    fn oversampling_a_drive_grows_the_strip_latency_by_its_filter_delay() {
+        use crate::model::Insert;
+        use prowave_engine::FxKind;
+        let sr = 48_000.0;
+        let mut p = Project::empty();
+        let a = p.add_track(TrackKind::Audio);
+        let b = p.add_track(TrackKind::Audio);
+        let mut drive = Insert::new(FxKind::Overdrive);
+        let param = drive
+            .kind
+            .params()
+            .iter()
+            .position(|i| i.name == "Oversampling")
+            .expect("the drive has an Oversampling parameter");
+        assert_eq!(latency_of(&p.tracks[a], sr), 0);
+        drive.params[param] = 1.0; // 2x
+        let two = prowave_engine::oversampling_latency(1.0, sr);
+        assert!(two > 0);
+        p.tracks[a].inserts = vec![drive];
+        assert_eq!(latency_of(&p.tracks[a], sr), two);
+        // Every other strip waits for the oversampled one, before its fader and sends.
+        let plan = pdc_plan(&p, sr);
+        assert_eq!(plan[a], (0, 0));
+        assert_eq!(plan[b], (two, 0));
+        // 4x is later still.
+        p.tracks[a].inserts[0].params[param] = 2.0;
+        let four = prowave_engine::oversampling_latency(2.0, sr);
+        assert!(four > two);
+        assert_eq!(latency_of(&p.tracks[a], sr), four);
+        assert_eq!(pdc_plan(&p, sr)[b], (four, 0));
+        // Off again: no delay.
+        p.tracks[a].inserts[0].params[param] = 0.0;
+        assert_eq!(latency_of(&p.tracks[a], sr), 0);
+        assert!(pdc_plan(&p, sr).iter().all(|d| *d == (0, 0)));
     }
 
     #[test]

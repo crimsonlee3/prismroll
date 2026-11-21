@@ -82,6 +82,18 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
     (family, name, accent())
 }
 
+/// The window size index a layout picture asks for with `PROWAVE_FX_SIZE=S` (S, M, L or XL).
+#[cfg(not(test))]
+fn shot_size_index(value: &str) -> Option<usize> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "s" => Some(0),
+        "m" => Some(1),
+        "l" => Some(2),
+        "xl" => Some(3),
+        _ => None,
+    }
+}
+
 /// The window size of a stock plug-in, from the design mockups: 820×520 for the dynamics
 /// windows, 920×560 for the EQ, filter, delay and multi-band windows.
 fn window_size(kind: FxKind) -> egui::Vec2 {
@@ -180,11 +192,21 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         .resizable(false)
         .frame(frame)
         .show(ctx, |ui| {
-            let size = window_size(edited.kind) * view.size_scale();
             let body = fx_look::window_frame(ui);
             body.show(ui, |ui| {
-                let (win, _) = ui.allocate_exact_size(size, Sense::hover());
+                // The window is laid out at the mockup's own size, then the whole layer is
+                // scaled by S/M/L/XL. Scaling as one picture keeps every display, knob and
+                // label in the mockup's proportions; at M the transform is the identity and
+                // the look is exactly the mockup's.
+                let base = window_size(edited.kind);
+                let scale = view.size_scale();
+                let (win, _) = ui.allocate_exact_size(base, Sense::hover());
                 win_rect = win;
+                let translation = win.min.to_vec2() * (1.0 - scale);
+                ui.ctx().set_transform_layer(
+                    ui.layer_id(),
+                    egui::emath::TSTransform::new(translation, scale),
+                );
                 display(
                     ui,
                     win,
@@ -354,6 +376,9 @@ fn top_bar(
         ui.make_persistent_id(("fx_preset_field", ti, slot)),
         Sense::click(),
     );
+    star_resp.clone().on_hover_text(tr(
+        "Favourite: keeps the preset at the top of the browser, in favourites.txt.",
+    ));
     let current_preset = preset_api::preset_name(ti, slot).unwrap_or_default();
     let favourites = preset_api::favourites(edited.kind);
     if prev.clicked() {
@@ -413,24 +438,35 @@ fn top_bar(
     };
     popup.show(|ui| {
         ui.set_min_width(280.0);
-        ui.label(RichText::new("Presets").size(11.0).color(dim()));
+        ui.label(RichText::new(tr("Presets")).size(11.0).color(dim()));
         ui.add(
             egui::TextEdit::singleline(&mut view.preset_search)
-                .hint_text("Search")
+                .hint_text(tr("Search"))
                 .desired_width(f32::INFINITY),
         );
+        // The star filter: the same persisted favourites the stars write (favourites.txt).
+        ui.checkbox(
+            &mut view.preset_favourites_only,
+            format!("★ {}", tr("Favourites only")),
+        );
         let favourites = preset_api::favourites(edited.kind);
-        let matches = preset_api::filter(&presets, &view.preset_search, &favourites);
+        let matches = preset_api::filter(
+            &presets,
+            &view.preset_search,
+            &favourites,
+            view.preset_favourites_only,
+        );
         if matches.is_empty() {
-            ui.label(
-                RichText::new(if presets.is_empty() {
-                    "No presets for this plug-in yet"
-                } else {
-                    "Nothing matches"
-                })
-                .size(11.0)
-                .color(faint()),
-            );
+            let message = if view.preset_favourites_only && favourites.is_empty() {
+                tr("No favourites yet: click a preset's star to keep it here.")
+            } else if presets.is_empty() {
+                tr("No presets for this plug-in yet")
+            } else if view.preset_favourites_only {
+                tr("None of the favourites match")
+            } else {
+                tr("Nothing matches")
+            };
+            ui.label(RichText::new(message).size(11.0).color(faint()));
         }
         let mut last_category: Option<String> = None;
         for (index, preset) in matches.iter().enumerate() {
@@ -454,7 +490,7 @@ fn top_bar(
                 if !preset.factory
                     && ui
                         .small_button("✕")
-                        .on_hover_text("Delete this user preset")
+                        .on_hover_text(tr("Delete this user preset"))
                         .clicked()
                 {
                     to_delete = Some(preset.name.clone());
@@ -462,7 +498,9 @@ fn top_bar(
                 }
                 if ui
                     .small_button(if starred { "★" } else { "☆" })
-                    .on_hover_text("Favourite")
+                    .on_hover_text(tr(
+                        "Favourite: kept in favourites.txt for every plug-in window.",
+                    ))
                     .clicked()
                 {
                     preset_api::toggle_favourite(edited.kind, &preset.name);
@@ -479,7 +517,7 @@ fn top_bar(
             view.preset_search.trim().to_string()
         };
         if ui
-            .button(format!("{} “{}”", "Save as", user_name))
+            .button(format!("{} “{}”", tr("Save as"), user_name))
             .on_hover_text(tr(
                 "Saves this state as a user preset in the preset library on disk.",
             ))
@@ -493,6 +531,10 @@ fn top_bar(
     });
     if let Some(name) = to_delete {
         let _ = crate::fx_presets::delete(edited.kind, &name);
+        // A deleted preset leaves no stale star behind in favourites.txt.
+        if crate::fx_presets::is_favourite(edited.kind, &name) {
+            crate::fx_presets::toggle_favourite(edited.kind, &name);
+        }
     }
 
     // ------------------------------------------------------------------------------------
@@ -589,12 +631,15 @@ fn top_bar(
             },
         );
         let tip = if crate::fx_presets::ab_params(ti, slot, k).is_some() {
-            format!(
-                "{}: restore snapshot {} (click the lit one to store the current state)",
-                "Snapshot", letters[k]
+            trf(
+                "Snapshot {}: restore it (click the lit one to store the current state).",
+                &[&letters[k]],
             )
         } else {
-            format!("{}: store the current state in {}", "Snapshot", letters[k])
+            trf(
+                "Snapshot {}: store the current state in it.",
+                &[&letters[k]],
+            )
         };
         if resp.on_hover_text(tip).clicked() {
             switch_snapshot(ti, slot, view, edited, k, now);
@@ -622,7 +667,7 @@ fn top_bar(
     egui::Popup::menu(&copy_resp)
         .style(menu_style(ui))
         .show(|ui| {
-            ui.label(RichText::new("Copy snapshot").size(11.0).color(dim()));
+            ui.label(RichText::new(tr("Copy snapshot")).size(11.0).color(dim()));
             for from in 0..4 {
                 for to in 0..4 {
                     if from == to {
@@ -657,7 +702,7 @@ fn top_bar(
         },
     );
     if redo_resp
-        .on_hover_text("Redo the last plug-in change")
+        .on_hover_text(tr("Redo the last plug-in change"))
         .clicked()
     {
         if let Some(state) = redo_params(view, edited.params) {
@@ -786,16 +831,20 @@ fn settings_menu(
     };
     popup.show(|ui| {
         ui.set_min_width(230.0);
-        ui.label(RichText::new("Plug-in settings").size(11.0).color(dim()));
+        ui.label(
+            RichText::new(tr("Plug-in settings"))
+                .size(11.0)
+                .color(dim()),
+        );
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Theme")
+                RichText::new(tr("Theme"))
                     .size(11.0)
                     .color(fx_look::tokens::label()),
             );
-            let dark = egui::Button::new("Dark")
+            let dark = egui::Button::new(tr("Dark"))
                 .selected(fx_look::theme::current() == fx_look::theme::Theme::Dark);
-            let light = egui::Button::new("Light")
+            let light = egui::Button::new(tr("Light"))
                 .selected(fx_look::theme::current() == fx_look::theme::Theme::Light);
             if ui.add(dark).clicked() {
                 fx_look::theme::set(fx_look::theme::Theme::Dark);
@@ -805,18 +854,18 @@ fn settings_menu(
             }
         });
         ui.label(
-            RichText::new("The choice is remembered for every Pro Wave plug-in.")
+            RichText::new(tr("The choice is remembered for every Pro Wave plug-in."))
                 .size(9.5)
                 .color(faint()),
         );
         ui.separator();
         let mut help = fx_look::help_mode(ui.ctx());
-        if ui.checkbox(&mut help, "Help mode").changed() {
+        if ui.checkbox(&mut help, tr("Help mode")).changed() {
             fx_look::set_help_mode(ui.ctx(), help);
         }
-        ui.checkbox(&mut view.analyzer_pre, "Analyzer: input spectrum");
-        ui.checkbox(&mut view.analyzer_post, "Analyzer: output spectrum");
-        if !fx_look::analysis::snapshot().pre.is_some() {
+        ui.checkbox(&mut view.analyzer_pre, tr("Analyzer: input spectrum"));
+        ui.checkbox(&mut view.analyzer_post, tr("Analyzer: output spectrum"));
+        if fx_look::analysis::snapshot().pre.is_none() {
             ui.label(
                 RichText::new(tr(
                     "No analyzer data yet: the engine's audio to GUI tap is not connected.",
@@ -826,7 +875,7 @@ fn settings_menu(
             );
         }
         ui.separator();
-        if ui.button("Reset all settings").clicked() {
+        if ui.button(tr("Reset all settings")).clicked() {
             edited.params = edited.kind.defaults();
             preset_api::set_preset_name(ti, slot, None);
             view.selected_band = None;
@@ -879,18 +928,18 @@ fn bottom_bar(
         painter,
         pos2(x + 16.0, cy),
         if learning {
-            "Waiting for CC…"
+            tr("Waiting for CC…")
         } else {
-            "MIDI Learn"
+            tr("MIDI Learn")
         },
         ink,
         fx_look::TrackAlign::Left,
     );
     if learn
         .on_hover_text(if learning {
-            "Move a control or turn a knob on your MIDI device; click here to cancel."
+            tr("Move a control or turn a knob on your MIDI device; click here to cancel.")
         } else {
-            "Right-click any control and choose MIDI Learn, then move a CC on your device."
+            tr("Right-click any control and choose MIDI Learn, then move a CC on your device.")
         })
         .clicked()
         && learning
@@ -904,7 +953,7 @@ fn bottom_bar(
     fx_look::label_text(
         painter,
         pos2(x, cy),
-        "Channel",
+        tr("Channel"),
         fx_look::tokens::label(),
         fx_look::TrackAlign::Left,
     );
@@ -912,7 +961,7 @@ fn bottom_bar(
     fx_look::mono_text(
         painter,
         pos2(x, cy),
-        "Stereo",
+        tr("Stereo"),
         11.0,
         fx_look::tokens::text(),
         fx_look::TrackAlign::Left,
@@ -924,7 +973,7 @@ fn bottom_bar(
         x += 12.0;
         let in_db = level_db(input_level);
         let out_db = in_db - reduction.clamp(0.0, 24.0) + edited.params[4];
-        for (label, value) in [("In", in_db), ("Out", out_db)] {
+        for (label, value) in [(tr("In"), in_db), (tr("Out"), out_db)] {
             fx_look::label_text(
                 painter,
                 pos2(x, cy),
@@ -945,15 +994,16 @@ fn bottom_bar(
         }
     }
 
-    // Oversampling: only shown as available where the effect really has a path for it. The
-    // engine's effects do not yet expose an oversampled mode, so the switch says so.
+    // Oversampling: the switch never pretends to be live. `Off` is the state every engine effect
+    // runs in; the faster settings are drawn quiet with the reason on hover — either the engine
+    // has no oversampled path yet, or the effect always oversamples internally and is fixed.
     divider(painter, pos2(x, cy), bar.height());
     x += 12.0;
     let support = oversampling_support(edited.kind);
     let os_label = if win.width() >= 880.0 {
-        "Oversampling"
+        tr("Oversampling")
     } else {
-        "OS"
+        tr("OS")
     };
     fx_look::label_text(
         painter,
@@ -967,18 +1017,14 @@ fn bottom_bar(
         fx_look::TrackAlign::Left,
     );
     x += if win.width() >= 880.0 { 82.0 } else { 26.0 };
-    for (k, label) in ["Off", "2×", "4×"].iter().enumerate() {
-        let galley = painter.layout_no_wrap(
-            (*label).to_string(),
-            FontId::proportional(10.5),
-            if k == 0 {
-                fx_look::tokens::text()
-            } else if support.is_some() {
-                fx_look::tokens::label()
-            } else {
-                fx_look::tokens::faint()
-            },
-        );
+    for (k, label) in [tr("Off"), "2×", "4×"].iter().enumerate() {
+        let color = if k == 0 {
+            fx_look::tokens::text()
+        } else {
+            fx_look::tokens::faint()
+        };
+        let galley =
+            painter.layout_no_wrap((*label).to_string(), FontId::proportional(10.5), color);
         let w = galley.size().x.max(12.0) + 8.0;
         let rect = Rect::from_min_size(pos2(x, cy - 9.0), egui::vec2(w, 18.0));
         if k == 0 {
@@ -994,31 +1040,24 @@ fn bottom_bar(
                 cy - galley.size().y / 2.0,
             ),
             galley,
-            if k == 0 {
-                fx_look::tokens::text()
-            } else if support.is_some() {
-                fx_look::tokens::label()
-            } else {
-                fx_look::tokens::faint()
-            },
+            color,
         );
-        if support.is_none() {
-            ui.interact(
-                rect,
-                ui.make_persistent_id(("fx_overs", k, ti, slot)),
-                Sense::hover(),
-            )
-            .on_hover_text(tr(
-                "Not available: this effect has no oversampling path in the engine yet.",
-            ));
-        } else {
-            ui.interact(
-                rect,
-                ui.make_persistent_id(("fx_overs", k, ti, slot)),
-                Sense::click(),
-            )
-            .on_hover_text("The effect oversamples internally; the switch is fixed.");
-        }
+        let why = match (k, support) {
+            (0, _) => {
+                tr("Oversampling is off: the effect runs at the session's sample rate.").to_string()
+            }
+            (_, None) => {
+                tr("Not available: this effect has no oversampling path in the engine yet.")
+                    .to_string()
+            }
+            (_, Some(fixed)) => trf("Fixed: {}.", &[&fixed]),
+        };
+        ui.interact(
+            rect,
+            ui.make_persistent_id(("fx_overs", k, ti, slot)),
+            Sense::hover(),
+        )
+        .on_hover_text(why);
         x += w + 4.0;
     }
 
@@ -1034,17 +1073,17 @@ fn bottom_bar(
     );
     let state = (view.analyzer_pre, view.analyzer_post);
     let (analyzer_text, lit) = match state {
-        (true, true) => ("Pre + Post", true),
-        (true, false) => ("Pre", true),
-        (false, true) => ("Post", true),
-        (false, false) => ("Analyzer Off", false),
+        (true, true) => (tr("Pre + Post"), true),
+        (true, false) => (tr("Pre"), true),
+        (false, true) => (tr("Post"), true),
+        (false, false) => (tr("Analyzer Off"), false),
     };
     let analyzer_text = if win.width() >= 880.0 {
         analyzer_text
     } else if state.0 || state.1 {
-        "Analyzer"
+        tr("Analyzer")
     } else {
-        "Analyzer Off"
+        tr("Analyzer Off")
     };
     if analyzer
         .clone()
@@ -1099,14 +1138,12 @@ fn bottom_bar(
     divider(painter, pos2(x, cy), bar.height());
     x += 12.0;
     let bypass_rect = Rect::from_min_size(pos2(x, cy - 10.0), egui::vec2(66.0, 20.0));
-    if ui
-        .interact(
-            bypass_rect,
-            ui.make_persistent_id("fx_bypass"),
-            Sense::click(),
-        )
-        .clicked()
-    {
+    let bypass = ui.interact(
+        bypass_rect,
+        ui.make_persistent_id("fx_bypass"),
+        Sense::click(),
+    );
+    if bypass.clicked() {
         edited.bypass = !edited.bypass;
     }
     let bypass_ink = if edited.bypass {
@@ -1118,14 +1155,25 @@ fn bottom_bar(
     fx_look::label_text(
         painter,
         pos2(x + 16.0, cy),
-        "Bypass",
+        tr("Bypass"),
         bypass_ink,
         fx_look::TrackAlign::Left,
     );
+    bypass.on_hover_text(if edited.bypass {
+        tr("The effect is bypassed: click to hear it again.")
+    } else {
+        tr("Bypass the effect: the sound passes through it unchanged.")
+    });
 
-    // S M L XL: the window size, with M the default. Clicking one resizes the window.
+    // S M L XL: the window size. The window is laid out at the mockup's size and the whole layer
+    // is scaled, so every size keeps the mockup's proportions; M is the mockup size itself.
     let mut right = bar.right() - 12.0 - 20.0;
-    for (label, which) in [("XL", 3usize), ("L", 2), ("M", 1), ("S", 0)] {
+    for (which, label, factor) in [
+        (3usize, "XL", 1.34),
+        (2, "L", 1.16),
+        (1, "M", 1.0),
+        (0, "S", 0.82),
+    ] {
         let galley = painter.layout_no_wrap(
             label.to_string(),
             FontId::proportional(11.0),
@@ -1170,21 +1218,40 @@ fn bottom_bar(
         if resp.clicked() {
             view.size = which;
         }
-        resp.on_hover_text("Window size");
+        let size_name = match which {
+            0 => tr("Small window"),
+            1 => tr("Medium window (the mockup size)"),
+            2 => tr("Large window"),
+            _ => tr("Extra large window"),
+        };
+        resp.on_hover_text(trf(
+            "{}: the window at {} × the mockup size.",
+            &[&size_name, &format!("{factor:.2}")],
+        ));
         right -= w + 4.0;
     }
+    // The mockup's corner marks open a detached window. Pro Wave's plug-in windows live inside
+    // the main window, so the marks are drawn quiet and say why on hover.
     let fs = Rect::from_center_size(pos2(bar.right() - 15.0, cy), egui::vec2(12.0, 12.0));
     for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         let corner = fs.center() + egui::vec2(dx * 5.0, dy * 5.0);
         painter.line_segment(
             [corner, corner + egui::vec2(-dx * 3.5, 0.0)],
-            Stroke::new(1.2, fx_look::tokens::label()),
+            Stroke::new(1.2, fx_look::tokens::faint()),
         );
         painter.line_segment(
             [corner, corner + egui::vec2(0.0, -dy * 3.5)],
-            Stroke::new(1.2, fx_look::tokens::label()),
+            Stroke::new(1.2, fx_look::tokens::faint()),
         );
     }
+    ui.interact(
+        fs,
+        ui.make_persistent_id(("fx_detach", ti, slot)),
+        Sense::hover(),
+    )
+    .on_hover_text(tr(
+        "Detached plug-in windows are not available: the window stays with the main window.",
+    ));
 }
 
 /// Whether an effect can really oversample, and how. `None` means the engine has no path for
@@ -1455,140 +1522,171 @@ fn control_panel(
     }
 }
 
-/// A drawable EQ band. The engine's Channel EQ and Multi-Band EQ have fixed shapes per band
-/// (a low shelf, bells, a high shelf); the node the user drags is one of those bands.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum BandShape {
-    LowShelf,
-    Bell,
-    HighShelf,
-}
-
-impl BandShape {
-    fn name(self) -> &'static str {
-        match self {
-            Self::LowShelf => "Low Shelf",
-            Self::Bell => "Bell",
-            Self::HighShelf => "High Shelf",
-        }
-    }
-}
-
-/// One band of an EQ window: which parameters hold its frequency, gain and Q (`None` = fixed).
-#[derive(Clone, Copy, Debug)]
+/// One of the engine's twelve EQ bands. Both EQ windows show the same twelve-band engine; the
+/// band's settings live at `band * FIELDS + field` in the flat parameter table, and the engine's
+/// `ParamInfo` table gives every one of them its name, range and default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BandSpec {
-    /// 0-based band number, as the node shows it.
+    /// The band's 0-based number.
     number: usize,
-    /// Which of the six band colours the node uses.
-    colour: usize,
-    shape: BandShape,
-    freq: Option<usize>,
-    gain: usize,
-    q: Option<usize>,
-    /// The fixed frequency of a shelf whose engine parameter cannot move.
-    fixed_freq: f32,
 }
 
-impl BandSpec {
-    fn hz(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> f32 {
-        self.freq.map_or(self.fixed_freq, |p| params[p])
-    }
+const fn band(number: usize) -> BandSpec {
+    BandSpec { number }
 }
 
-const CHANNEL_EQ_BANDS: [BandSpec; 3] = [
-    BandSpec {
-        number: 0,
-        colour: 0,
-        shape: BandShape::LowShelf,
-        freq: None,
-        gain: 0,
-        q: None,
-        fixed_freq: 120.0,
-    },
-    BandSpec {
-        number: 1,
-        colour: 2,
-        shape: BandShape::Bell,
-        freq: Some(2),
-        gain: 1,
-        q: Some(3),
-        fixed_freq: 0.0,
-    },
-    BandSpec {
-        number: 2,
-        colour: 4,
-        shape: BandShape::HighShelf,
-        freq: None,
-        gain: 4,
-        q: None,
-        fixed_freq: 8_000.0,
-    },
-];
-
-const MULTI_EQ_BANDS: [BandSpec; 6] = [
-    BandSpec {
-        number: 0,
-        colour: 0,
-        shape: BandShape::LowShelf,
-        freq: Some(0),
-        gain: 1,
-        q: None,
-        fixed_freq: 0.0,
-    },
-    BandSpec {
-        number: 1,
-        colour: 1,
-        shape: BandShape::Bell,
-        freq: Some(2),
-        gain: 3,
-        q: Some(4),
-        fixed_freq: 0.0,
-    },
-    BandSpec {
-        number: 2,
-        colour: 2,
-        shape: BandShape::Bell,
-        freq: Some(5),
-        gain: 6,
-        q: Some(7),
-        fixed_freq: 0.0,
-    },
-    BandSpec {
-        number: 3,
-        colour: 3,
-        shape: BandShape::Bell,
-        freq: Some(8),
-        gain: 9,
-        q: Some(10),
-        fixed_freq: 0.0,
-    },
-    BandSpec {
-        number: 4,
-        colour: 4,
-        shape: BandShape::Bell,
-        freq: Some(11),
-        gain: 12,
-        q: Some(13),
-        fixed_freq: 0.0,
-    },
-    BandSpec {
-        number: 5,
-        colour: 5,
-        shape: BandShape::HighShelf,
-        freq: Some(14),
-        gain: 15,
-        q: None,
-        fixed_freq: 0.0,
-    },
+/// Every band both EQ windows can show (the engine has [`prowave_engine::eq::BANDS`]).
+const EQ_BANDS: [BandSpec; prowave_engine::eq::BANDS] = [
+    band(0),
+    band(1),
+    band(2),
+    band(3),
+    band(4),
+    band(5),
+    band(6),
+    band(7),
+    band(8),
+    band(9),
+    band(10),
+    band(11),
 ];
 
 /// The bands an EQ window can draw, in band order.
 fn band_specs(kind: FxKind) -> &'static [BandSpec] {
     match kind {
-        FxKind::ChannelEq => &CHANNEL_EQ_BANDS,
-        FxKind::MultiEq => &MULTI_EQ_BANDS,
+        FxKind::ChannelEq | FxKind::MultiEq => &EQ_BANDS,
         _ => &[],
     }
+}
+
+impl BandSpec {
+    /// The flat parameter index of one of the band's fields.
+    fn idx(&self, field: usize) -> usize {
+        prowave_engine::eq::index(self.number, field)
+    }
+
+    fn on(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> bool {
+        params[self.idx(prowave_engine::eq::field::ON)] >= 0.5
+    }
+
+    fn kind(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> prowave_engine::eq::BandKind {
+        prowave_engine::eq::kind_of(params[self.idx(prowave_engine::eq::field::TYPE)])
+    }
+
+    fn hz(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> f32 {
+        params[self.idx(prowave_engine::eq::field::FREQ)]
+    }
+
+    fn gain(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> f32 {
+        params[self.idx(prowave_engine::eq::field::GAIN)]
+    }
+
+    fn q(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> f32 {
+        params[self.idx(prowave_engine::eq::field::Q)]
+    }
+
+    fn slope(&self, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> f32 {
+        prowave_engine::eq::slope_of(params[self.idx(prowave_engine::eq::field::SLOPE)])
+    }
+
+    /// The band's colour: the design system's six band hues, reused around the twelve.
+    fn colour(&self) -> Color32 {
+        fx_look::tokens::bands(self.number % 6)
+    }
+}
+
+/// Whether a shape has a gain to drag (bells, shelves and tilt do; the cuts, notches, band
+/// passes and all passes do not).
+fn shape_uses_gain(kind: prowave_engine::eq::BandKind) -> bool {
+    use prowave_engine::eq::BandKind;
+    matches!(
+        kind,
+        BandKind::Bell | BandKind::LowShelf | BandKind::HighShelf | BandKind::Tilt
+    )
+}
+
+/// Whether a shape's slope applies (the shelves and the cuts are the sloped shapes).
+fn shape_uses_slope(kind: prowave_engine::eq::BandKind) -> bool {
+    use prowave_engine::eq::BandKind;
+    matches!(
+        kind,
+        BandKind::LowShelf | BandKind::HighShelf | BandKind::LowCut | BandKind::HighCut
+    )
+}
+
+/// Whether a shape's Q applies (a cut takes its Q from its Butterworth slope instead).
+fn shape_uses_q(kind: prowave_engine::eq::BandKind) -> bool {
+    !shape_uses_slope(kind)
+        || !matches!(
+            kind,
+            prowave_engine::eq::BandKind::LowCut | prowave_engine::eq::BandKind::HighCut
+        )
+}
+
+/// The interface name of a band shape (the engine's names, translated where they are drawn).
+fn shape_name(kind: prowave_engine::eq::BandKind) -> &'static str {
+    use prowave_engine::eq::BandKind;
+    match kind {
+        BandKind::Bell => tr("Bell"),
+        BandKind::LowShelf => tr("Low Shelf"),
+        BandKind::HighShelf => tr("High Shelf"),
+        BandKind::LowCut => tr("Low Cut"),
+        BandKind::HighCut => tr("High Cut"),
+        BandKind::Notch => tr("Notch"),
+        BandKind::BandPass => tr("Band Pass"),
+        BandKind::Tilt => tr("Tilt"),
+        BandKind::AllPass => tr("All Pass"),
+    }
+}
+
+/// Every shape the band menu offers, in the engine's Type order.
+const SHAPES: [prowave_engine::eq::BandKind; 9] = {
+    use prowave_engine::eq::BandKind;
+    [
+        BandKind::Bell,
+        BandKind::LowShelf,
+        BandKind::HighShelf,
+        BandKind::LowCut,
+        BandKind::HighCut,
+        BandKind::Notch,
+        BandKind::BandPass,
+        BandKind::Tilt,
+        BandKind::AllPass,
+    ]
+};
+
+/// The Type parameter value of a band shape.
+fn shape_value(kind: prowave_engine::eq::BandKind) -> f32 {
+    SHAPES.iter().position(|known| *known == kind).unwrap_or(0) as f32
+}
+
+/// The shape a band starts with, read from the engine's own [`ParamInfo`] table rather than a
+/// copy of it: the EQ module owns the defaults, the window only asks.
+fn default_shape(band: usize) -> prowave_engine::eq::BandKind {
+    use prowave_engine::eq;
+    let info = &eq::info()[eq::index(band, eq::field::TYPE)];
+    eq::kind_of(info.default)
+}
+
+/// Whether a band is drawn as a node: a band the user placed or changed, a band with a gain or
+/// dynamics, the selected band. The engine starts with twelve flat bands, and twelve nodes on
+/// the 0 dB line would only get in the way.
+fn band_shown(
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    used: &[bool; MAX_VIEW_BANDS],
+    selected: Option<usize>,
+) -> bool {
+    if selected == Some(spec.number) {
+        return true;
+    }
+    if !spec.on(params) {
+        return false;
+    }
+    used.get(spec.number).copied().unwrap_or(false)
+        || spec.gain(params).abs() > 0.01
+        || spec.kind(params) != default_shape(spec.number)
+        || params[spec.idx(prowave_engine::eq::field::DYN_RANGE)].abs() > 0.01
 }
 
 /// The frequency axis of the big displays: 20 Hz to 20 kHz, three decades.
@@ -1617,16 +1715,21 @@ fn db_of_y(y: f32, rect: Rect, range: f32) -> f32 {
     (rect.center().y - y) / (rect.height() * 0.42).max(1.0) * range.max(1.0)
 }
 
-/// The node position of band `index`, from the values the strip is playing now.
+/// The node position of a band, from the values the strip is playing now.
 fn band_point(
     spec: &BandSpec,
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
     rect: Rect,
     range: f32,
 ) -> Pos2 {
+    let gain = if shape_uses_gain(spec.kind(params)) {
+        spec.gain(params)
+    } else {
+        0.0
+    };
     pos2(
         x_of_hz(spec.hz(params), rect),
-        y_of_db(params[spec.gain].clamp(-range, range), rect, range),
+        y_of_db(gain.clamp(-range, range), rect, range),
     )
 }
 
@@ -1635,12 +1738,16 @@ fn band_point(
 fn band_at(
     kind: FxKind,
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    used: &[bool; MAX_VIEW_BANDS],
     pointer: Pos2,
     rect: Rect,
     range: f32,
 ) -> Option<usize> {
     let mut best: Option<(usize, f32)> = None;
     for (i, spec) in band_specs(kind).iter().enumerate() {
+        if !band_shown(spec, params, used, None) {
+            continue;
+        }
         let d = band_point(spec, params, rect, range).distance(pointer);
         if d <= 15.0 && best.is_none_or(|(_, b)| d < b) {
             best = Some((i, d));
@@ -1649,39 +1756,60 @@ fn band_at(
     best.map(|(i, _)| i)
 }
 
-/// The first band that is free to place at `hz`: a bell anywhere, or a shelf near its end of
-/// the axis. `used` is what the window remembers about bands the user already placed.
+/// What shape a click at `hz` wants: a low shelf near the low end, a high shelf near the high
+/// end, and a bell in between, so the shape matches the gesture.
+fn click_shape(hz: f32, rect: Rect) -> prowave_engine::eq::BandKind {
+    use prowave_engine::eq::BandKind;
+    let x = x_of_hz(hz, rect);
+    let edge = rect.width() * 0.12;
+    if x < rect.left() + edge {
+        BandKind::LowShelf
+    } else if x > rect.right() - edge {
+        BandKind::HighShelf
+    } else {
+        BandKind::Bell
+    }
+}
+
+/// Whether a band has been left flat and untouched, so a click may place a band there.
+fn band_free(
+    spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    used: &[bool; MAX_VIEW_BANDS],
+) -> bool {
+    !used.get(spec.number).copied().unwrap_or(false)
+        && (!spec.on(params)
+            || (spec.gain(params).abs() < 0.01
+                && spec.kind(params) == default_shape(spec.number)
+                && params[spec.idx(prowave_engine::eq::field::DYN_RANGE)].abs() < 0.01))
+}
+
+/// The next band a click can place: a free band of the shape the click wants, else any free
+/// band. `None` when all twelve bands are taken (the click then just deselects).
 fn free_band(
-    kind: FxKind,
     specs: &[BandSpec],
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
     used: &[bool; MAX_VIEW_BANDS],
     hz: f32,
     rect: Rect,
 ) -> Option<usize> {
-    let x = x_of_hz(hz, rect);
-    let edge = rect.width() * 0.12;
-    let near_low = x < rect.left() + edge;
-    let near_high = x > rect.right() - edge;
+    let wanted = click_shape(hz, rect);
     let mut fallback = None;
     for (i, spec) in specs.iter().enumerate() {
-        if used.get(i).copied().unwrap_or(false) || params[spec.gain].abs() > 0.01 {
+        if !band_free(spec, params, used) {
             continue;
         }
-        match spec.shape {
-            BandShape::Bell => return Some(i),
-            BandShape::LowShelf if near_low => return Some(i),
-            BandShape::HighShelf if near_high => return Some(i),
-            _ => fallback.get_or_insert(i),
-        };
+        if spec.kind(params) == wanted {
+            return Some(i);
+        }
+        fallback.get_or_insert(i);
     }
-    // A shelf near the end of the axis can always take a click even when no bell is left.
-    let _ = kind;
     fallback
 }
 
-/// What dragging a node changes: frequency and gain, with Q on a Cmd/Option vertical drag.
-/// Returns the parameter writes to make. Pure, so the gesture can be tested.
+/// What dragging a node changes: frequency and gain, with Q on a Cmd/Option vertical drag. A
+/// shape without a gain bends its Q on the vertical axis instead. Returns the parameter writes
+/// to make. Pure, so the gesture can be tested.
 #[allow(clippy::too_many_arguments)]
 fn drag_band(
     spec: &BandSpec,
@@ -1694,28 +1822,34 @@ fn drag_band(
     fine: bool,
     q_drag: bool,
 ) -> Vec<(usize, f32)> {
+    use prowave_engine::eq::field;
     let speed = if fine { 0.25 } else { 1.0 };
+    let shape = spec.kind(params);
+    let qp = spec.idx(field::Q);
     let mut writes = Vec::new();
-    if let Some(qp) = spec.q {
-        if q_drag {
-            let info = &infos[qp];
-            let step = -(info.max - info.min) * 0.006 * dy * speed;
-            let value = (params[qp] + step).clamp(info.min, info.max);
-            writes.push((qp, value));
-            return writes;
-        }
+    if q_drag && shape_uses_q(shape) {
+        let info = &infos[qp];
+        let step = -(info.max - info.min) * 0.006 * dy * speed;
+        let value = (params[qp] + step).clamp(info.min, info.max);
+        writes.push((qp, value));
+        return writes;
     }
-    if let Some(fp) = spec.freq {
-        let info = &infos[fp];
-        let t = (hz_of_x(x_of_hz(params[fp], rect) + dx * speed, rect) / params[fp].max(1.0)).ln();
-        let value = (params[fp] * t.exp()).clamp(info.min, info.max);
-        writes.push((fp, value));
-    }
-    if let Some(gp) = Some(spec.gain) {
+    let fp = spec.idx(field::FREQ);
+    let info = &infos[fp];
+    let t = (hz_of_x(x_of_hz(params[fp], rect) + dx * speed, rect) / params[fp].max(1.0)).ln();
+    let value = (params[fp] * t.exp()).clamp(info.min, info.max);
+    writes.push((fp, value));
+    let gp = spec.idx(field::GAIN);
+    if shape_uses_gain(shape) {
         let info = &infos[gp];
         let value = (params[gp] - dy * speed * range / (rect.height() * 0.42).max(1.0))
             .clamp(info.min, info.max);
         writes.push((gp, value));
+    } else if shape_uses_q(shape) {
+        let info = &infos[qp];
+        let step = -(info.max - info.min) * 0.004 * dy * speed;
+        let value = (params[qp] + step).clamp(info.min, info.max);
+        writes.push((qp, value));
     }
     writes
 }
@@ -1729,8 +1863,9 @@ pub(crate) fn analyzer_y(db: f32, hz: f32, plot: Rect) -> f32 {
     plot.bottom() - level.clamp(0.0, 1.0) * plot.height()
 }
 
-/// The maximum number of bands any EQ window draws (the Multi-Band EQ's six).
-const MAX_VIEW_BANDS: usize = 6;
+/// The maximum number of bands an EQ window draws. The engine's EQ layout is one 12-band
+/// table for both Channel EQ and Multi-Band EQ, so the window is ready for all twelve.
+const MAX_VIEW_BANDS: usize = 12;
 
 /// What a knob table row means, for the band panel's value text.
 fn hz_text(hz: f32) -> String {
@@ -1738,6 +1873,473 @@ fn hz_text(hz: f32) -> String {
         format!("{:.2} kHz", hz / 1000.0)
     } else {
         format!("{hz:.0} Hz")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sketch: draw the curve, fit the bands to it
+// ---------------------------------------------------------------------------------------------
+
+/// The unit shape of a bell band: 1 at the centre frequency and falling away from it, with a
+/// width set by the engine's Q (a high Q is a narrow bell). This is the shape the fit weighs the
+/// drawn curve against; the engine's own biquad is what finally draws and plays it.
+fn bell_unit(hz: f32, f0: f32, q: f32) -> f32 {
+    if !(hz > 0.0) || !(f0 > 0.0) {
+        return 0.0;
+    }
+    let ratio = hz / f0;
+    let d = (ratio - 1.0 / ratio) * q.max(0.05);
+    1.0 / (1.0 + d * d)
+}
+
+/// The unit shape of a low shelf: 1 far below `f0`, 0 far above it, 0.5 at `f0`.
+fn low_shelf_unit(hz: f32, f0: f32) -> f32 {
+    let ratio = hz / f0.max(1.0);
+    1.0 / (1.0 + ratio * ratio)
+}
+
+/// The unit shape of a high shelf: 0 far below `f0`, 1 far above it, 0.5 at `f0`.
+fn high_shelf_unit(hz: f32, f0: f32) -> f32 {
+    1.0 - low_shelf_unit(hz, f0)
+}
+
+/// The target curve at `hz`, interpolated in log frequency between the drawn points and held
+/// flat outside them (a drag that does not reach an edge keeps the edge's height).
+fn sketch_target_at(points: &[(f32, f32)], hz: f32) -> f32 {
+    let first = points.first().copied().unwrap_or((20.0, 0.0));
+    let last = points.last().copied().unwrap_or((20_000.0, 0.0));
+    if hz <= first.0 {
+        return first.1;
+    }
+    if hz >= last.0 {
+        return last.1;
+    }
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if hz >= a.0 && hz <= b.0 && b.0 > a.0 {
+            let t = (hz / a.0).ln() / (b.0 / a.0).ln();
+            return a.1 + (b.1 - a.1) * t;
+        }
+    }
+    last.1
+}
+
+/// The drawn curve resampled onto `count` even log-frequency steps: a slow drag must not weigh
+/// one octave more than another, so the least-squares is over the curve's shape, not over how
+/// fast the pointer happened to move.
+fn sketch_grid(points: &[(f32, f32)], count: usize) -> Vec<(f32, f32)> {
+    let mut points = points.to_vec();
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    (0..=count)
+        .map(|i| {
+            let hz = DISPLAY_LOW_HZ * 1000f32.powf(i as f32 / count as f32);
+            (hz, sketch_target_at(&points, hz))
+        })
+        .collect()
+}
+
+/// The best engine shape for one band against a residual curve. Every candidate is evaluated
+/// with the engine's own EQ response, so the shapes, slopes and Qs are exactly the ones the user
+/// will hear, not an approximation: a band's frequency and Q are searched, the gain is solved in
+/// closed form (the response is nearly linear in gain) and then corrected against the engine
+/// response itself. All candidates stay inside the engine's [`ParamInfo`] ranges.
+fn fit_one_band(
+    spec: &BandSpec,
+    infos: &[ParamInfo],
+    freqs: &[f32],
+    residual: &[f32],
+    rate: f32,
+) -> BandFit {
+    use prowave_engine::eq::{self, field, BandKind};
+
+    /// Writes one candidate into the single-band parameter list and returns its solved gain and
+    /// the error of the engine's real response.
+    fn candidate(
+        one: &mut [f32; prowave_engine::MAX_FX_PARAMS],
+        spec: &BandSpec,
+        kind: BandKind,
+        f0: f32,
+        q: f32,
+        residual: &[f32],
+        freqs: &[f32],
+        rate: f32,
+        gain_min: f32,
+        gain_max: f32,
+    ) -> Option<(f32, f32)> {
+        let put = |one: &mut [f32; prowave_engine::MAX_FX_PARAMS], field: usize, value: f32| {
+            one[spec.idx(field)] = value;
+        };
+        put(one, field::ON, 1.0);
+        put(one, field::TYPE, shape_value(kind));
+        put(one, field::FREQ, f0);
+        put(one, field::Q, q);
+        put(one, field::SLOPE, 12.0);
+        // The unit response at a reference gain gives the engine's shape, solved for gain.
+        put(one, field::GAIN, 6.0);
+        let unit = eq::response_db(one, freqs, rate);
+        let mut numerator = 0.0f32;
+        let mut denominator = 0.0f32;
+        for (r, s) in residual.iter().zip(&unit) {
+            numerator += r * s;
+            denominator += s * s;
+        }
+        if denominator <= 1e-9 {
+            return None;
+        }
+        let mut gain = (numerator / denominator).clamp(gain_min, gain_max);
+        // Two corrections against the engine's real response at that gain, since a biquad is
+        // not exactly linear in dB gain.
+        let mut error = 0.0f32;
+        for _ in 0..2 {
+            put(one, field::GAIN, gain);
+            let response = eq::response_db(one, freqs, rate);
+            error = residual
+                .iter()
+                .zip(&response)
+                .map(|(r, s)| (r - s) * (r - s))
+                .sum();
+            let mut num = 0.0f32;
+            let mut den = 0.0f32;
+            for (r, s) in residual.iter().zip(&response) {
+                let unit = if gain.abs() > 1e-3 { s / gain } else { *s };
+                num += r * unit;
+                den += unit * unit;
+            }
+            if den <= 1e-9 {
+                break;
+            }
+            let next = (num / den).clamp(gain_min, gain_max);
+            if (next - gain).abs() < 0.01 {
+                break;
+            }
+            gain = next;
+        }
+        Some((gain, error))
+    }
+
+    let freq_info = &infos[spec.idx(field::FREQ)];
+    let q_info = &infos[spec.idx(field::Q)];
+    let gain_info = &infos[spec.idx(field::GAIN)];
+    let freq_span: Vec<f32> = (0..=20)
+        .map(|i| fx_look::from_norm(i as f32 / 20.0, freq_info.min, freq_info.max, true))
+        .collect();
+    let q_span: Vec<f32> = (0..=6)
+        .map(|i| fx_look::from_norm(i as f32 / 6.0, q_info.min, q_info.max.max(1.0), true))
+        .collect();
+    let mut one = [0.0f32; prowave_engine::MAX_FX_PARAMS];
+    let mut best = BandFit {
+        kind: default_shape(spec.number),
+        gain: 0.0,
+        freq: value_in_range(infos, spec, field::FREQ),
+        q: value_in_range(infos, spec, field::Q),
+    };
+    let mut best_error = f32::INFINITY;
+    for kind in [BandKind::Bell, BandKind::LowShelf, BandKind::HighShelf] {
+        let qs: &[f32] = if kind == BandKind::Bell {
+            &q_span
+        } else {
+            &[0.7f32]
+        };
+        for &f0 in &freq_span {
+            for &q in qs {
+                let Some((gain, error)) = candidate(
+                    &mut one,
+                    spec,
+                    kind,
+                    f0,
+                    q,
+                    residual,
+                    freqs,
+                    rate,
+                    gain_info.min,
+                    gain_info.max,
+                ) else {
+                    continue;
+                };
+                if error < best_error {
+                    best_error = error;
+                    best = BandFit {
+                        kind,
+                        gain,
+                        freq: f0,
+                        q,
+                    };
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The engine's default of one of a band's fields, put inside its own range.
+fn value_in_range(infos: &[ParamInfo], spec: &BandSpec, field: usize) -> f32 {
+    let info = &infos[spec.idx(field)];
+    info.default.clamp(info.min, info.max)
+}
+
+/// The parameters [`sketch_fit_bands`] found for one band.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BandFit {
+    kind: prowave_engine::eq::BandKind,
+    gain: f32,
+    freq: f32,
+    q: f32,
+}
+
+/// Fits the engine's twelve bands to a drawn curve: a Gauss-Seidel least-squares over the band
+/// shapes, three passes, each band fitted to what the bands so far leave over. Returns the fitted
+/// bands in band order and the RMS error over the resampled curve (dB). Pure, so the fit can be
+/// tested without a widget.
+fn sketch_fit_bands(
+    kind: FxKind,
+    specs: &[BandSpec],
+    infos: &[ParamInfo],
+    points: &[(f32, f32)],
+) -> (Vec<BandFit>, f32) {
+    use prowave_engine::eq::{self, field};
+    let grid = sketch_grid(points, 96);
+    let freqs: Vec<f32> = grid.iter().map(|(hz, _)| *hz).collect();
+    let targets: Vec<f32> = grid.iter().map(|(_, db)| *db).collect();
+    // The fit starts from a flat EQ with every band on the curve's own shapes: the drawn curve
+    // is what the user wants to hear, not a change to the current settings.
+    let mut params = kind.defaults();
+    for band in 0..prowave_engine::eq::BANDS {
+        let base = prowave_engine::eq::index(band, field::ON);
+        params[base] = 1.0;
+        params[base + field::TYPE] = shape_value(default_shape(band));
+        params[base + field::GAIN] = 0.0;
+        params[base + field::Q] = 1.0;
+        params[base + field::SLOPE] = 12.0;
+        params[base + field::DYN_RANGE] = 0.0;
+    }
+    let mut fits: Vec<BandFit> = specs
+        .iter()
+        .map(|spec| BandFit {
+            kind: spec.kind(&params),
+            gain: 0.0,
+            freq: spec.hz(&params),
+            q: spec.q(&params),
+        })
+        .collect();
+    for _ in 0..3 {
+        for (index, spec) in specs.iter().enumerate() {
+            // The residual is measured against the bands as they are now, including the ones
+            // this pass has already fitted: a Gauss-Seidel sweep has to see its own updates.
+            let total = eq::response_db(&params, &freqs, CURVE_RATE);
+            let residual: Vec<f32> = targets
+                .iter()
+                .zip(&total)
+                .map(|(target, got)| target - got)
+                .collect();
+            let fit = fit_one_band(spec, infos, &freqs, &residual, CURVE_RATE);
+            let base = spec.idx(field::ON);
+            params[base] = 1.0;
+            params[base + field::TYPE] = shape_value(fit.kind);
+            params[base + field::FREQ] = fit.freq;
+            params[base + field::GAIN] = fit.gain;
+            params[base + field::Q] = fit.q;
+            fits[index] = fit;
+        }
+    }
+    let fitted = eq::response_db(&params, &freqs, CURVE_RATE);
+    let rms = (targets
+        .iter()
+        .zip(&fitted)
+        .map(|(target, got)| (target - got).powi(2))
+        .sum::<f32>()
+        / targets.len().max(1) as f32)
+        .sqrt();
+    (fits, rms)
+}
+
+/// The curve the sketch tool draws in the layout pictures (`PROWAVE_FX_SHOT_SKETCH=fitted`): a
+/// musical curve the Channel EQ's three shapes can match closely, so the confirmation is real.
+fn sketch_demo_curve() -> Vec<(f32, f32)> {
+    (0..=64)
+        .map(|i| {
+            let hz = DISPLAY_LOW_HZ * 1000f32.powf(i as f32 / 64.0);
+            let low = 5.0 * low_shelf_unit(hz, 120.0);
+            let dip = -4.0 * bell_unit(hz, 900.0, 1.2);
+            let high = 4.0 * high_shelf_unit(hz, 8_000.0);
+            (hz, low + dip + high)
+        })
+        .collect()
+}
+
+/// Fits the bands to the curve in `view.sketch` and turns the result into parameter writes. The
+/// fit is measured with the engine's own response, so the report on screen is the error the user
+/// will actually hear. Locked (automated) bands are left alone and the report says how many
+/// bands were fitted.
+#[allow(clippy::too_many_arguments)]
+fn sketch_apply(
+    view: &mut FxView,
+    kind: FxKind,
+    track: &Track,
+    slot: usize,
+    insert: &Insert,
+    infos: &[ParamInfo],
+    edits: &mut Vec<Edit>,
+    now: f64,
+) -> SketchFit {
+    use prowave_engine::eq::field;
+    let specs = band_specs(kind);
+    let (fits, _) = sketch_fit_bands(kind, specs, infos, &view.sketch);
+    let mut applied = kind.clamp_params(insert.params);
+    let editable = |param: usize| {
+        automation::editable(
+            track,
+            AutoTarget::Fx {
+                slot: slot as u8,
+                param: param as u8,
+            },
+        )
+    };
+    let mut fitted = 0usize;
+    for (index, spec) in specs.iter().enumerate() {
+        let fit = fits[index];
+        // A band that fits a real gain is on; a band that stays flat is left off, so the next
+        // click can place a band there instead of twelve flat nodes being dragged around.
+        let on = fit.gain.abs() > 0.05;
+        let fields = [
+            field::ON,
+            field::TYPE,
+            field::FREQ,
+            field::GAIN,
+            field::Q,
+            field::SLOPE,
+        ];
+        let values = [
+            if on { 1.0 } else { 0.0 },
+            shape_value(fit.kind),
+            fit.freq,
+            fit.gain,
+            fit.q,
+            12.0,
+        ];
+        let mut band_editable = true;
+        for f in fields {
+            if !editable(spec.idx(f)) {
+                band_editable = false;
+            }
+        }
+        if !band_editable {
+            continue;
+        }
+        if on {
+            fitted += 1;
+            view.used_band(spec.number);
+        }
+        for (f, value) in fields.into_iter().zip(values) {
+            applied[spec.idx(f)] = value;
+            edits.push(Edit {
+                param: spec.idx(f),
+                value,
+                ended: true,
+            });
+        }
+    }
+    // The honest error: what the engine will draw from the parameters that were actually
+    // written (a band automation holds stays where it was).
+    let grid = sketch_grid(&view.sketch, 96);
+    let freqs: Vec<f32> = grid.iter().map(|(hz, _)| *hz).collect();
+    let targets: Vec<f32> = grid.iter().map(|(_, db)| *db).collect();
+    let response = prowave_engine::response_db(kind, applied, &freqs, CURVE_RATE);
+    let rms_db = (targets
+        .iter()
+        .zip(&response)
+        .map(|(target, got)| (target - got).powi(2))
+        .sum::<f32>()
+        / targets.len().max(1) as f32)
+        .sqrt();
+    view.sketch_fit = Some(SketchFit {
+        fitted,
+        bands: specs.len(),
+        rms_db,
+        when: now,
+    });
+    SketchFit {
+        fitted,
+        bands: specs.len(),
+        rms_db,
+        when: now,
+    }
+}
+
+/// Opens the band panel's dynamics for the layout pictures (`PROWAVE_FX_SHOT_DYN=1`) and puts
+/// a non-zero range and threshold on the selected band, so the picture shows a live control.
+#[cfg(not(test))]
+fn shot_panel_seed(
+    view: &mut FxView,
+    insert: &Insert,
+    track: &Track,
+    slot: usize,
+    infos: &[ParamInfo],
+    edits: &mut Vec<Edit>,
+) {
+    use prowave_engine::eq::field;
+    if std::env::var("PROWAVE_FX_SHOT_DYN").ok().as_deref() != Some("1") {
+        return;
+    }
+    view.band_dyn_open = true;
+    let specs = band_specs(insert.kind);
+    if specs.is_empty() {
+        return;
+    }
+    let band = view
+        .selected_band
+        .unwrap_or(0)
+        .min(specs.len().saturating_sub(1));
+    let spec = specs[band];
+    let range = spec.idx(field::DYN_RANGE);
+    if insert.params[range].abs() >= 0.01 {
+        return;
+    }
+    for (param, value) in [(range, 6.0), (spec.idx(field::DYN_THRESHOLD), -30.0)] {
+        if infos.get(param).is_some()
+            && automation::editable(
+                track,
+                AutoTarget::Fx {
+                    slot: slot as u8,
+                    param: param as u8,
+                },
+            )
+        {
+            edits.push(Edit {
+                param,
+                value,
+                ended: true,
+            });
+        }
+    }
+}
+
+/// Seeds the Sketch tool's state for the layout pictures (`PROWAVE_FX_SHOT_SKETCH=drawing` or
+/// `=fitted`), so both the drawing and the fitted state can be photographed. A normal run never
+/// sets the variable and this does nothing.
+#[cfg(not(test))]
+#[allow(clippy::too_many_arguments)]
+fn sketch_shot_seed(
+    view: &mut FxView,
+    kind: FxKind,
+    track: &Track,
+    slot: usize,
+    insert: &Insert,
+    infos: &[ParamInfo],
+    edits: &mut Vec<Edit>,
+    now: f64,
+) {
+    let Ok(mode) = std::env::var("PROWAVE_FX_SHOT_SKETCH") else {
+        return;
+    };
+    if mode != "drawing" && mode != "fitted" {
+        return;
+    }
+    view.eq_tool = EqTool::Sketch;
+    if view.sketch.is_empty() {
+        view.sketch = sketch_demo_curve();
+    }
+    if mode == "fitted" && view.sketch_fit.is_none() {
+        sketch_apply(view, kind, track, slot, insert, infos, edits, now);
     }
 }
 
@@ -1912,22 +2514,98 @@ fn eq_display(
         egui::Id::unique(("fx_eq_plot", slot, kind.name())),
         Sense::click_and_drag(),
     );
-    let pointer = ctx.pointer_latest_pos();
+    // The pointer in the window's own (mockup) coordinates: the whole window is scaled by
+    // S/M/L/XL, and egui reports the pointer in screen coordinates.
+    let to_local = ctx
+        .layer_transform_from_global(ui.layer_id())
+        .unwrap_or_default();
+    let pointer = ctx.pointer_latest_pos().map(|p| to_local * p);
+
+    // -------------------------------------------------------------------------------------
+    // Sketch: with the tool on, a drag across the display draws the target curve, and letting go
+    // fits the bands to it as one undoable edit. The nodes keep their hover read-out but do not
+    // take the drag while the pencil is out.
+    // -------------------------------------------------------------------------------------
+    #[cfg(not(test))]
+    sketch_shot_seed(view, kind, track, slot, insert, infos, edits, now);
+    #[cfg(not(test))]
+    shot_panel_seed(view, insert, track, slot, infos, edits);
+    if view.eq_tool == EqTool::Sketch && ctx.memory(|m| m.focused().is_none()) {
+        if background.drag_started() {
+            view.sketch.clear();
+            view.sketch_fit = None;
+            if let Some(at) = background.interact_pointer_pos() {
+                view.sketch
+                    .push((hz_of_x(at.x, plot), db_of_y(at.y, plot, range)));
+            }
+        }
+        if background.dragged() {
+            if let Some(at) = background.interact_pointer_pos() {
+                let hz = hz_of_x(at.x, plot);
+                let db = db_of_y(at.y, plot, range).clamp(-range, range);
+                let far_enough = view.sketch.last().is_none_or(|(last_hz, last_db)| {
+                    (hz / last_hz.max(1.0)).log10().abs() > 0.002 || (db - last_db).abs() > 0.05
+                });
+                if far_enough {
+                    view.sketch.push((hz, db));
+                }
+            }
+        }
+        if background.drag_stopped() && view.sketch.len() >= 2 {
+            sketch_apply(view, kind, track, slot, insert, infos, edits, now);
+        }
+    }
+    // The drawn target: bright accent so it reads against the fitted white curve, which is what
+    // the engine will actually play.
+    if !view.sketch.is_empty() {
+        let mut drawn = view.sketch.clone();
+        drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let points: Vec<Pos2> = drawn
+            .iter()
+            .map(|(hz, db)| {
+                pos2(
+                    x_of_hz(*hz, plot),
+                    y_of_db(db.clamp(-range, range), plot, range),
+                )
+            })
+            .collect();
+        painter.add(Shape::line(
+            points.clone(),
+            Stroke::new(2.0, fx_look::tokens::accent().gamma_multiply(0.9)),
+        ));
+        for point in points.iter().step_by(8) {
+            painter.circle_filled(*point, 1.8, fx_look::tokens::accent());
+        }
+    }
     let mut hovered = None;
+    // The values the strip is playing now: the set parameters, with any automation lanes over
+    // them, so the nodes follow the song during playback.
+    let mut display = params;
+    for spec in specs {
+        for f in [
+            prowave_engine::eq::field::ON,
+            prowave_engine::eq::field::FREQ,
+            prowave_engine::eq::field::GAIN,
+            prowave_engine::eq::field::Q,
+        ] {
+            let p = spec.idx(f);
+            display[p] = shown(insert, track, slot, p, beat);
+        }
+    }
     for (index, spec) in specs.iter().enumerate() {
-        let values = [
-            shown(insert, track, slot, spec.gain, beat),
-            spec.freq
-                .map_or(0.0, |p| shown(insert, track, slot, p, beat)),
-        ];
-        let mut display = params;
-        display[spec.gain] = values[0];
-        if let Some(p) = spec.freq {
-            display[p] = values[1];
+        use prowave_engine::eq::field;
+        let selected = view.selected_band == Some(index);
+        let on = display[spec.idx(field::ON)] >= 0.5;
+        let shape = spec.kind(&display);
+        let touched = view.used.get(index).copied().unwrap_or(false)
+            || display[spec.idx(field::GAIN)].abs() > 0.01
+            || shape != default_shape(spec.number)
+            || params[spec.idx(field::DYN_RANGE)].abs() > 0.01;
+        if !selected && !(on && touched) {
+            continue;
         }
         let c = band_point(spec, &display, plot, range);
-        let colour = fx_look::tokens::bands(spec.colour);
-        let selected = view.selected_band == Some(index);
+        let colour = spec.colour();
         let hover = pointer.is_some_and(|p| p.distance(c) <= 13.0);
         if hover {
             hovered = Some(index);
@@ -1942,7 +2620,14 @@ fn eq_display(
         painter.circle_stroke(
             c,
             radius,
-            Stroke::new(if selected { 2.5 } else { 2.0 }, colour),
+            Stroke::new(
+                if selected { 2.5 } else { 2.0 },
+                if on {
+                    colour
+                } else {
+                    colour.gamma_multiply(0.4)
+                },
+            ),
         );
         if selected {
             painter.circle_stroke(
@@ -1956,21 +2641,33 @@ fn eq_display(
             Align2::CENTER_CENTER,
             (spec.number + 1).to_string(),
             FontId::monospace(9.0),
-            colour,
+            if on {
+                colour
+            } else {
+                colour.gamma_multiply(0.5)
+            },
         );
-        // The node's own interact area on top of the display's.
+        // The node's own interact area on top of the display's. With the Sketch pencil out the
+        // node only answers the pointer with its read-out, so the drag reaches the drawing.
+        let node_sense = if view.eq_tool == EqTool::Grab {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
         let resp = ui.interact(
             Rect::from_center_size(c, egui::vec2(26.0, 26.0)),
             egui::Id::unique(("fx_band", slot, kind.name(), index)),
-            Sense::click_and_drag(),
+            node_sense,
         );
-        if resp.clicked() || resp.drag_started() {
-            view.selected_band = Some(index);
+        if view.eq_tool == EqTool::Grab {
+            if resp.clicked() || resp.drag_started() {
+                view.selected_band = Some(index);
+            }
+            if resp.double_clicked() {
+                band_reset(view, spec, infos, edits);
+            }
         }
-        if resp.double_clicked() {
-            band_reset(view, spec, &params, infos, edits);
-        }
-        if resp.dragged() {
+        if view.eq_tool == EqTool::Grab && resp.dragged() {
             let mods = ctx.input(|i| i.modifiers);
             let d = resp.drag_delta();
             if d != egui::Vec2::ZERO {
@@ -2008,88 +2705,103 @@ fn eq_display(
             record_change(view, insert.params, now);
         }
         if hover || resp.hovered() {
-            let q = spec.q.map_or(String::new(), |_| {
-                format!(" · Q {:.2}", display[spec.q.unwrap_or(0)])
-            });
             ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
-            resp.clone().on_hover_text(format!(
-                "Band {} · {} · {} · {:+.1} dB{}",
-                spec.number + 1,
-                spec.shape.name(),
-                hz_text(display[spec.freq.unwrap_or(0)].max(spec.fixed_freq)),
-                display[spec.gain],
-                q
-            ));
+            let mut parts = vec![
+                trf("Band {}", &[&(spec.number + 1)]),
+                shape_name(shape).to_string(),
+                hz_text(spec.hz(&display)),
+            ];
+            if shape_uses_gain(shape) {
+                parts.push(format!("{:+.1} dB", spec.gain(&display)));
+            }
+            if shape_uses_slope(shape) {
+                parts.push(format!("{:.0} dB/oct", spec.slope(&display)));
+            }
+            if shape_uses_q(shape) {
+                parts.push(format!("Q {:.2}", spec.q(&display)));
+            }
+            let pad = params[spec.idx(field::DYN_RANGE)];
+            if pad.abs() > 0.01 {
+                parts.push(format!("DYN {pad:+.1} dB"));
+            }
+            resp.clone().on_hover_text(parts.join(" · "));
         }
-        // The wheel: Q for bells, gain for shelves (they have no Q), Shift for finer steps.
-        if resp.hovered() || (selected && view.selected_band == Some(index)) {
+        // The wheel: Q for bells and cuts, gain for shelves; Shift for finer steps.
+        if (resp.hovered() || selected) && ctx.memory(|m| m.focused().is_none()) {
             let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 && ctx.memory(|m| m.focused().is_none()) {
+            if scroll != 0.0 {
                 let fine = ctx.input(|i| i.modifiers.shift);
-                if let Some(qp) = spec.q {
-                    let info = &infos[qp];
+                let (p, value) = if shape_uses_q(shape) {
+                    let p = spec.idx(field::Q);
+                    let info = &infos[p];
                     let step = (info.max - info.min) * if fine { 0.004 } else { 0.02 };
-                    let value = (display[qp] + scroll.signum() * step).clamp(info.min, info.max);
-                    if automation::editable(
-                        track,
-                        AutoTarget::Fx {
-                            slot: slot as u8,
-                            param: qp as u8,
-                        },
-                    ) {
-                        edits.push(Edit {
-                            param: qp,
-                            value,
-                            ended: false,
-                        });
-                        record_change(view, insert.params, now);
-                    }
+                    let v = (display[p] + scroll.signum() * step).clamp(info.min, info.max);
+                    (p, v)
                 } else {
-                    let info = &infos[spec.gain];
+                    let p = spec.idx(field::GAIN);
+                    let info = &infos[p];
                     let step = if fine { 0.05 } else { 0.25 };
-                    let value =
-                        (display[spec.gain] + scroll.signum() * step).clamp(info.min, info.max);
-                    if automation::editable(
-                        track,
-                        AutoTarget::Fx {
-                            slot: slot as u8,
-                            param: spec.gain as u8,
-                        },
-                    ) {
-                        edits.push(Edit {
-                            param: spec.gain,
-                            value,
-                            ended: false,
-                        });
-                        record_change(view, insert.params, now);
-                    }
+                    let v = (display[p] + scroll.signum() * step).clamp(info.min, info.max);
+                    (p, v)
+                };
+                if automation::editable(
+                    track,
+                    AutoTarget::Fx {
+                        slot: slot as u8,
+                        param: p as u8,
+                    },
+                ) {
+                    edits.push(Edit {
+                        param: p,
+                        value,
+                        ended: false,
+                    });
+                    record_change(view, insert.params, now);
+                    view.used_band(index);
                 }
             }
         }
-        band_menu(ui, &resp, view, spec, &params, infos, kind, slot, edits);
+        band_menu(ui, &resp, view, spec, &params, infos, kind, edits);
     }
 
-    if background.clicked() && hovered.is_none() {
+    if view.eq_tool == EqTool::Grab && background.clicked() && hovered.is_none() {
         if let Some(at) = background.interact_pointer_pos() {
-            let add = ctx.input(|i| i.modifiers.command || i.modifiers.mac_cmd);
             let hz = hz_of_x(at.x, plot);
-            if let Some(index) = free_band(kind, specs, &params, &view.used, hz, plot) {
+            let target = db_of_y(at.y, plot, range).clamp(-range, range);
+            if let Some(index) = free_band(specs, &params, &view.used, hz, plot) {
                 let spec = specs[index];
-                let target = db_of_y(at.y, plot, range).clamp(-range, range);
-                place_band(view, &spec, infos, hz, target, edits);
-            } else if !add {
+                place_band(
+                    view,
+                    &spec,
+                    &params,
+                    infos,
+                    hz,
+                    target,
+                    click_shape(hz, plot),
+                    edits,
+                );
+            } else {
                 // No free band left: a click deselects, as in the design's rule.
                 view.selected_band = None;
             }
         }
     }
-    if background.double_clicked() {
+    if view.eq_tool == EqTool::Grab && background.double_clicked() {
         if let Some(at) = background.interact_pointer_pos() {
             let hz = hz_of_x(at.x, plot);
             let target = db_of_y(at.y, plot, range).clamp(-range, range);
-            if let Some(index) = free_band(kind, specs, &params, &view.used, hz, plot) {
+            if let Some(index) = free_band(specs, &params, &view.used, hz, plot) {
                 let spec = specs[index];
-                place_band(view, &spec, infos, hz, target, edits);
+                place_band(
+                    view,
+                    &spec,
+                    &params,
+                    infos,
+                    hz,
+                    target,
+                    click_shape(hz, plot),
+                    edits,
+                );
             }
         }
     }
@@ -2113,33 +2825,38 @@ fn eq_display(
         ui, win, view, specs, &params, infos, insert, track, slot, beat, accent, edits,
     );
 
-    // Sketch and Grab pills, top left: Sketch draws a curve (not in the engine yet); Grab is
-    // the analyzer's grab tool and is partly live (it selects the band nearest a click).
-    let sketch = Rect::from_min_size(
+    // Sketch and Grab pills, top left. Grab places bands where the user clicks (the default);
+    // Sketch turns the display into a drawing board. Clicking either one selects that tool, and
+    // the tool the window is in is lit.
+    let sketch_rect = Rect::from_min_size(
         pos2(win.left() + 14.0, win.top() + fx_look::TOP_BAR_H + 12.0),
         egui::vec2(92.0, 26.0),
     );
-    let grab = Rect::from_min_size(
-        pos2(sketch.right() + 8.0, sketch.top()),
+    let grab_rect = Rect::from_min_size(
+        pos2(sketch_rect.right() + 8.0, sketch_rect.top()),
         egui::vec2(86.0, 26.0),
     );
-    for (rect, label, lit, why) in [
+    let tools = [
         (
-            sketch,
-            "Sketch",
-            false,
-            "Sketch draws bands freehand; it needs engine support and is not live yet.",
+            sketch_rect,
+            EqTool::Sketch,
+            "sketch",
+            tr("Sketch"),
+            tr("Sketch: drag across the display to draw the curve you want; let go to fit the bands to it."),
         ),
         (
-            grab,
-            "Grab",
-            true,
-            "Grab: click a peak of the analyzer to place a band on it.",
+            grab_rect,
+            EqTool::Grab,
+            "grab",
+            tr("Grab"),
+            tr("Grab: click a peak of the analyzer to place a band on it."),
         ),
-    ] {
+    ];
+    for (rect, tool, tool_id, label, why) in tools {
+        let lit = view.eq_tool == tool;
         let resp = ui.interact(
             rect,
-            ui.make_persistent_id(("fx_eq_tool", label)),
+            ui.make_persistent_id(("fx_eq_tool", tool_id)),
             Sense::click(),
         );
         painter.rect_filled(
@@ -2171,7 +2888,96 @@ fn eq_display(
             FontId::proportional(11.0),
             if lit { txt() } else { dim() },
         );
+        if resp.clicked() {
+            view.eq_tool = tool;
+            if tool == EqTool::Grab {
+                // The pencil's curve belongs to the Sketch tool; Grab starts from a clean
+                // display so a click means "place a band here", not "read the last target".
+                view.sketch.clear();
+                view.sketch_fit = None;
+            }
+        }
         resp.on_hover_text(why);
+    }
+    // Escape puts the pencil away (Grab), as it does in the design tools this borrows from.
+    if view.eq_tool == EqTool::Sketch && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        view.eq_tool = EqTool::Grab;
+        view.sketch.clear();
+        view.sketch_fit = None;
+    }
+
+    // The sketch caption: the live instruction while the pencil is out, then, after a fit, how
+    // many bands took part and how far the result is from the drawn curve (the RMS error the
+    // engine's own response really has).
+    if let Some(fit) = view.sketch_fit {
+        let (text, color) = if fit.fitted == 0 {
+            (
+                tr("Sketch: no band could be fitted — the bands are held by automation.")
+                    .to_string(),
+                fx_look::tokens::warn(),
+            )
+        } else if fit.rms_db <= 1.0 {
+            (
+                trf(
+                    "Sketch: fitted {} of {} bands (RMS error {} dB).",
+                    &[&fit.fitted, &fit.bands, &format!("{:.2}", fit.rms_db)],
+                ),
+                fx_look::tokens::ok(),
+            )
+        } else {
+            (
+                trf(
+                    "Sketch: fitted as closely as possible with {} of {} bands (RMS error {} dB); this EQ's shapes cannot match every part of the curve.",
+                    &[&fit.fitted, &fit.bands, &format!("{:.2}", fit.rms_db)],
+                ),
+                fx_look::tokens::warn(),
+            )
+        };
+        let at = pos2(win.left() + 14.0, sketch_rect.bottom() + 8.0);
+        let galley = painter.layout(
+            text,
+            FontId::proportional(10.5),
+            color,
+            (plot.width() - 28.0).max(120.0),
+        );
+        let bubble = Rect::from_min_size(at, galley.size() + egui::vec2(16.0, 8.0));
+        painter.rect_filled(
+            bubble,
+            CornerRadius::same(fx_look::RADIUS_BUTTON),
+            fx_look::tokens::bubble(),
+        );
+        painter.rect_stroke(
+            bubble,
+            CornerRadius::same(fx_look::RADIUS_BUTTON),
+            Stroke::new(1.0, color.gamma_multiply(0.7)),
+            StrokeKind::Inside,
+        );
+        painter.galley(bubble.min + egui::vec2(8.0, 4.0), galley, color);
+        // The confirmation is a moment, not a permanent label: it fades after six seconds.
+        let age = ctx.input(|i| i.time) - fit.when;
+        if age > 6.0 {
+            view.sketch_fit = None;
+        } else if age > 4.0 {
+            ctx.request_repaint();
+        }
+    } else if view.eq_tool == EqTool::Sketch && !view.sketch.is_empty() {
+        let text = tr("Sketch: let go to fit the bands to the drawn curve.");
+        painter.text(
+            pos2(win.left() + 18.0, sketch_rect.bottom() + 16.0),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::proportional(10.5),
+            fx_look::tokens::label(),
+        );
+    } else if view.eq_tool == EqTool::Sketch {
+        let text = tr("Sketch: drag across the display to draw the curve.");
+        painter.text(
+            pos2(win.left() + 18.0, sketch_rect.bottom() + 16.0),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::proportional(10.5),
+            fx_look::tokens::label(),
+        );
     }
 
     // The range pills, top right: 3 / 6 / 12 / 30 dB (the chosen one lit). They really change
@@ -2207,87 +3013,95 @@ fn eq_display(
     }
 }
 
-/// Turns a band off, remembering its gain so the panel's power button can bring it back.
+/// Turns a band on or off. An off band keeps all of its settings, so the power button brings
+/// the same shape back.
 fn band_off(
     view: &mut FxView,
     spec: &BandSpec,
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
     edits: &mut Vec<Edit>,
 ) {
-    if params[spec.gain].abs() > 0.01 {
-        view.band_off[spec.number] = Some(params[spec.gain]);
-        edits.push(Edit {
-            param: spec.gain,
-            value: 0.0,
-            ended: true,
-        });
-    } else if let Some(gain) = view.band_off[spec.number].take() {
-        edits.push(Edit {
-            param: spec.gain,
-            value: gain,
-            ended: true,
-        });
-    }
-    view.selected_band = None;
-}
-
-/// Resets a band to its default frequency, gain and Q.
-fn band_reset(
-    view: &mut FxView,
-    spec: &BandSpec,
-    params: &[f32; prowave_engine::MAX_FX_PARAMS],
-    infos: &[ParamInfo],
-    edits: &mut Vec<Edit>,
-) {
-    let _ = view;
-    if let Some(qp) = spec.q {
-        edits.push(Edit {
-            param: qp,
-            value: infos[qp].default,
-            ended: true,
-        });
-    }
-    if let Some(fp) = spec.freq {
-        edits.push(Edit {
-            param: fp,
-            value: infos[fp].default,
-            ended: true,
-        });
-    }
+    use prowave_engine::eq::field;
+    let on = params[spec.idx(field::ON)] >= 0.5;
     edits.push(Edit {
-        param: spec.gain,
-        value: infos[spec.gain].default,
+        param: spec.idx(field::ON),
+        value: if on { 0.0 } else { 1.0 },
         ended: true,
     });
-    let _ = params;
+    view.selected_band = Some(spec.number);
 }
 
-/// Places a band at a click: its frequency and gain, and it is remembered as used.
+/// Resets a band to the engine's defaults for it.
+fn band_reset(view: &mut FxView, spec: &BandSpec, infos: &[ParamInfo], edits: &mut Vec<Edit>) {
+    use prowave_engine::eq::field;
+    for f in [
+        field::ON,
+        field::TYPE,
+        field::FREQ,
+        field::GAIN,
+        field::Q,
+        field::SLOPE,
+        field::DYN_RANGE,
+        field::DYN_THRESHOLD,
+        field::DYN_ATTACK,
+        field::DYN_RELEASE,
+    ] {
+        let param = spec.idx(f);
+        edits.push(Edit {
+            param,
+            value: infos[param].default,
+            ended: true,
+        });
+    }
+    view.used[spec.number] = false;
+    view.selected_band = Some(spec.number);
+}
+
+/// Places a band at a click: the shape the gesture wants (a shelf near an edge, a bell in the
+/// middle), its frequency and gain, and it is remembered as placed.
 #[allow(clippy::too_many_arguments)]
 fn place_band(
     view: &mut FxView,
     spec: &BandSpec,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
     infos: &[ParamInfo],
     hz: f32,
     db: f32,
+    shape: prowave_engine::eq::BandKind,
     edits: &mut Vec<Edit>,
 ) {
-    if let Some(fp) = spec.freq {
-        let info = &infos[fp];
-        edits.push(Edit {
-            param: fp,
-            value: hz.clamp(info.min, info.max),
-            ended: false,
-        });
-    }
-    let info = &infos[spec.gain];
-    // The click puts the band at that gain (a band already there is simply moved).
-    let value = db.clamp(info.min, info.max);
+    use prowave_engine::eq::field;
+    let on = spec.idx(field::ON);
     edits.push(Edit {
-        param: spec.gain,
-        value,
+        param: on,
+        value: 1.0,
+        ended: false,
+    });
+    let type_param = spec.idx(field::TYPE);
+    edits.push(Edit {
+        param: type_param,
+        value: shape_value(shape),
+        ended: false,
+    });
+    let freq_param = spec.idx(field::FREQ);
+    let freq_info = &infos[freq_param];
+    edits.push(Edit {
+        param: freq_param,
+        value: hz.clamp(freq_info.min, freq_info.max),
+        ended: false,
+    });
+    let gain_param = spec.idx(field::GAIN);
+    let gain_info = &infos[gain_param];
+    edits.push(Edit {
+        param: gain_param,
+        value: if shape_uses_gain(shape) {
+            db.clamp(gain_info.min, gain_info.max)
+        } else {
+            0.0
+        },
         ended: true,
     });
+    let _ = params;
     view.used_band(spec.number);
     view.selected_band = Some(spec.number);
 }
@@ -2300,8 +3114,8 @@ impl FxView {
     }
 }
 
-/// The band's right-click menu: shape, solo, bypass, reset, delete. Shapes the engine cannot
-/// change yet are shown disabled, with the reason, rather than silently doing nothing.
+/// The band's right-click menu: shape, slope, bypass, solo, reset, delete. Everything here is a
+/// real edit now that the engine's twelve bands can change shape and slope.
 #[allow(clippy::too_many_arguments)]
 fn band_menu(
     ui: &Ui,
@@ -2311,105 +3125,183 @@ fn band_menu(
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
     infos: &[ParamInfo],
     kind: FxKind,
-    slot: usize,
     edits: &mut Vec<Edit>,
 ) {
+    use prowave_engine::eq::{self, field};
+    let _ = infos;
     egui::Popup::context_menu(response)
         .style(menu_style(ui))
         .show(|ui| {
-            ui.set_min_width(170.0);
+            ui.set_min_width(200.0);
             ui.label(
-                RichText::new(format!("Band {}", spec.number + 1))
+                RichText::new(trf("Band {}", &[&(spec.number + 1)]))
                     .size(11.0)
                     .color(dim()),
             );
-            for shape in [BandShape::Bell, BandShape::LowShelf, BandShape::HighShelf] {
-                let enabled = shape == spec.shape;
-                let text = if enabled {
-                    format!("✓ {}", shape.name())
-                } else {
-                    format!("   {} (engine shape)", shape.name())
-                };
-                let item = ui.add_enabled(enabled, egui::Button::new(text));
-                if !enabled {
-                    item.on_hover_text(tr(
-                    "This band's shape is fixed by the engine; free shapes need engine support.",
-                ));
-                }
-            }
-            for shape in ["Low Cut", "High Cut", "Notch", "Band Pass", "Tilt"] {
-                ui.add_enabled(false, egui::Button::new(shape))
-                    .on_hover_text("Not in the engine's band model yet.");
-            }
-            ui.separator();
-            if ui.button("Reset band").clicked() {
-                band_reset(view, spec, params, infos, edits);
-                ui.close();
-            }
-            let off = params[spec.gain].abs() < 0.01;
+            let shape = spec.kind(params);
+            let on = spec.on(params);
             if ui
-                .button(if off { "Band on" } else { "Bypass band" })
+                .button(if on { tr("Bypass band") } else { tr("Band on") })
                 .clicked()
             {
-                band_off(view, &spec, params, edits);
+                band_off(view, spec, params, edits);
                 ui.close();
             }
-            if ui.button("Solo band").clicked() {
-                view.solo = Some(spec.number);
-                apply_solo(view, kind, params, infos, edits);
+            ui.menu_button(trf("Shape: {}", &[&shape_name(shape)]), |ui| {
+                for candidate in SHAPES {
+                    let lit = candidate == shape;
+                    let text = if lit {
+                        format!("✓ {}", shape_name(candidate))
+                    } else {
+                        format!("   {}", shape_name(candidate))
+                    };
+                    if ui.selectable_label(lit, text).clicked() {
+                        edits.push(Edit {
+                            param: spec.idx(field::TYPE),
+                            value: shape_value(candidate),
+                            ended: true,
+                        });
+                        view.used_band(spec.number);
+                        ui.close();
+                    }
+                }
+            });
+            if shape_uses_slope(shape) {
+                ui.menu_button(
+                    trf("Slope: {} dB/oct", &[&format!("{:.0}", spec.slope(params))]),
+                    |ui| {
+                        let current = spec.slope(params);
+                        for slope in eq::SLOPES {
+                            if ui
+                                .selectable_label(
+                                    (slope - current).abs() < 0.5,
+                                    format!("{slope:.0} dB/oct"),
+                                )
+                                .clicked()
+                            {
+                                edits.push(Edit {
+                                    param: spec.idx(field::SLOPE),
+                                    value: slope,
+                                    ended: true,
+                                });
+                                view.used_band(spec.number);
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+            }
+            ui.separator();
+            if ui.button(tr("Reset band")).clicked() {
+                band_reset(view, spec, infos, edits);
                 ui.close();
             }
-            if ui.button("Delete band").clicked() {
-                view.used[spec.number] = false;
-                view.band_off[spec.number] = None;
+            if ui.button(tr("Solo band")).clicked() {
+                view.solo = if view.solo == Some(spec.number) {
+                    None
+                } else {
+                    Some(spec.number)
+                };
+                apply_solo(view, band_specs(kind), params, edits);
+                ui.close();
+            }
+            if ui.button(tr("Delete band")).clicked() {
                 edits.push(Edit {
-                    param: spec.gain,
+                    param: spec.idx(field::ON),
                     value: 0.0,
                     ended: true,
                 });
+                view.used[spec.number] = false;
                 view.selected_band = None;
                 ui.close();
             }
-            let _ = slot;
         });
 }
 
-/// Solo silences every other band's gain (an EQ sums in dB, so this is exactly a solo).
+/// Solo turns every other band off (and remembers which ones were on, so switching it off puts
+/// them back). With twelve bands this is a real per-band solo.
 fn apply_solo(
     view: &mut FxView,
-    kind: FxKind,
+    specs: &[BandSpec],
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
-    infos: &[ParamInfo],
     edits: &mut Vec<Edit>,
 ) {
-    let specs = band_specs(kind);
-    // Put back anything a previous solo turned down, then solo the new band (if any).
+    use prowave_engine::eq::field;
+    // Put back the bands the previous solo turned off.
     for (i, spec) in specs.iter().enumerate() {
-        if let Some(gain) = view.solo_saved[i].take() {
+        if view.solo_saved.get(i).copied().unwrap_or(false) {
+            view.solo_saved[i] = false;
             edits.push(Edit {
-                param: spec.gain,
-                value: gain,
+                param: spec.idx(field::ON),
+                value: 1.0,
                 ended: true,
             });
         }
     }
-    let Some(solo) = view.solo else { return };
+    let Some(solo) = view.solo else {
+        return;
+    };
     for (i, spec) in specs.iter().enumerate() {
-        if i == solo || params[spec.gain].abs() < 0.01 {
+        if i == solo || !spec.on(params) {
             continue;
         }
-        view.solo_saved[i] = Some(params[spec.gain]);
+        view.solo_saved[i] = true;
         edits.push(Edit {
-            param: spec.gain,
+            param: spec.idx(field::ON),
             value: 0.0,
             ended: true,
         });
     }
-    let _ = infos;
+}
+
+/// One of the panel's dropdown-shaped menus: the mockup's dropdown, opening the options above
+/// it. Returns the option the user picked.
+fn panel_menu(
+    pui: &mut Ui,
+    rect: Rect,
+    id: egui::Id,
+    text: &str,
+    enabled: bool,
+    options: &[(String, bool)],
+    force_open: bool,
+) -> Option<usize> {
+    let resp = pui.interact(
+        rect,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    fx_look::dropdown_drawn(pui.painter(), rect, text, enabled);
+    if resp.hovered() {
+        pui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let mut picked = None;
+    if enabled {
+        let popup = egui::Popup::menu(&resp).style(menu_style(pui));
+        // `PROWAVE_FX_SHOW_MENU=bandslope` opens it for the layout pictures.
+        let popup = if force_open {
+            popup.open_memory(Some(egui::SetOpenCommand::Bool(true)))
+        } else {
+            popup
+        };
+        popup.show(|ui| {
+            for (i, (label, lit)) in options.iter().enumerate() {
+                if ui.selectable_label(*lit, label).clicked() {
+                    picked = Some(i);
+                    ui.close();
+                }
+            }
+        });
+    }
+    picked
 }
 
 /// The floating band panel from the mockup: power, solo, the shape and slope menus, the three
-/// band knobs, the dynamic range (engine: not yet), prev/next and delete.
+/// band knobs, the dynamic range control (which opens the dynamics knobs above the panel),
+/// prev/next and delete.
 #[allow(clippy::too_many_arguments)]
 fn band_panel(
     ui: &mut Ui,
@@ -2425,6 +3317,7 @@ fn band_panel(
     accent: Color32,
     edits: &mut Vec<Edit>,
 ) {
+    use prowave_engine::eq::field;
     if specs.is_empty() {
         return;
     }
@@ -2451,6 +3344,7 @@ fn band_panel(
     );
     let painter = pui.painter().clone();
     let now = pui.input(|i| i.time);
+    let shape = spec.kind(params);
 
     // Left column: power, solo, and the shape and slope menus.
     let left = Rect::from_min_max(
@@ -2459,37 +3353,36 @@ fn band_panel(
     );
     let power = Rect::from_min_size(left.min, egui::vec2(30.0, 26.0));
     let solo_rect = Rect::from_min_size(left.min + egui::vec2(36.0, 0.0), egui::vec2(30.0, 26.0));
-    let bypass_rect = Rect::from_min_size(left.min + egui::vec2(72.0, 0.0), egui::vec2(30.0, 26.0));
-    // Power (band on/off).
-    let on = params[spec.gain].abs() > 0.01;
-    for (rect, label, lit, why) in [
+    let width_rect = Rect::from_min_size(left.min + egui::vec2(72.0, 0.0), egui::vec2(30.0, 26.0));
+    // Power (band on/off) and solo.
+    let on = spec.on(params);
+    for (rect, label, lit, why, enabled) in [
         (
             power,
             "⏻",
             on,
-            "Band on or off (an EQ band at 0 dB is exactly off).",
+            tr("Band on or off: an off band keeps its settings."),
+            true,
         ),
         (
             solo_rect,
             "S",
             view.solo == Some(spec.number),
-            "Solo: silences every other band of this EQ.",
+            tr("Solo: turns every other band off."),
+            true,
         ),
         (
-            bypass_rect,
+            width_rect,
             "↔",
             false,
-            "Band stereo placement needs engine support; this EQ runs in stereo.",
+            tr("Per-band stereo placement is not in the engine yet: both EQ windows process stereo."),
+            false,
         ),
     ] {
         let resp = pui.interact(
             rect,
             pui.make_persistent_id(("fx_band_btn", label, slot)),
-            if label == "↔" {
-                Sense::hover()
-            } else {
-                Sense::click()
-            },
+            if enabled { Sense::click() } else { Sense::hover() },
         );
         painter.rect_filled(
             rect,
@@ -2533,99 +3426,130 @@ fn band_panel(
         } else {
             Some(spec.number)
         };
-        apply_solo(view, insert.kind, params, infos, edits);
+        apply_solo(view, specs, params, edits);
     }
 
-    // Shape and slope dropdowns.
-    for (rect, text, why, enabled) in [
-        (
-            Rect::from_min_size(left.min + egui::vec2(0.0, 34.0), egui::vec2(112.0, 26.0)),
-            spec.shape.name().to_string(),
-            "The engine fixes each band's shape: a low shelf, bells and a high shelf.",
-            false,
-        ),
-        (
-            Rect::from_min_size(left.min + egui::vec2(0.0, 66.0), egui::vec2(112.0, 26.0)),
-            "12 dB/oct".to_string(),
-            "The engine's bands are 12 dB/octave; free slopes (6–96, brickwall) need engine support.",
-            false,
-        ),
-    ] {
-        fx_look::dropdown_drawn(&painter, rect, &text, enabled);
-        let resp = pui.interact(
-            rect,
-            pui.make_persistent_id(("fx_band_drop", text.clone(), slot)),
+    // Shape: a real menu of the engine's nine shapes.
+    let shape_options: Vec<(String, bool)> = SHAPES
+        .iter()
+        .map(|candidate| (shape_name(*candidate).to_string(), *candidate == shape))
+        .collect();
+    let shape_rect = Rect::from_min_size(left.min + egui::vec2(0.0, 34.0), egui::vec2(140.0, 26.0));
+    let shape_id = pui.make_persistent_id(("fx_band_shape", slot));
+    if let Some(picked) = panel_menu(
+        &mut pui,
+        shape_rect,
+        shape_id,
+        shape_name(shape),
+        true,
+        &shape_options,
+        false,
+    ) {
+        edits.push(Edit {
+            param: spec.idx(field::TYPE),
+            value: shape_value(SHAPES[picked.min(SHAPES.len() - 1)]),
+            ended: true,
+        });
+        view.used_band(spec.number);
+    }
+    // Slope: the engine's five slopes, on the shapes that have one.
+    let slope_enabled = shape_uses_slope(shape);
+    let slope_options: Vec<(String, bool)> = prowave_engine::eq::SLOPES
+        .iter()
+        .map(|slope| {
+            (
+                format!("{slope:.0} dB/oct"),
+                (*slope - spec.slope(params)).abs() < 0.5,
+            )
+        })
+        .collect();
+    let slope_rect = Rect::from_min_size(left.min + egui::vec2(0.0, 66.0), egui::vec2(140.0, 26.0));
+    let slope_text = format!("{:.0} dB/oct", spec.slope(params));
+    let slope_id = pui.make_persistent_id(("fx_band_slope", slot));
+    let force_slope = std::env::var("PROWAVE_FX_SHOW_MENU").ok().as_deref() == Some("bandslope");
+    if let Some(picked) = panel_menu(
+        &mut pui,
+        slope_rect,
+        slope_id,
+        &slope_text,
+        slope_enabled,
+        &slope_options,
+        force_slope,
+    ) {
+        edits.push(Edit {
+            param: spec.idx(field::SLOPE),
+            value: prowave_engine::eq::SLOPES[picked.min(4)],
+            ended: true,
+        });
+        view.used_band(spec.number);
+    }
+    if !slope_enabled {
+        pui.interact(
+            slope_rect,
+            pui.make_persistent_id(("fx_band_slope_why", slot)),
             Sense::hover(),
-        );
-        resp.on_hover_text(why);
+        )
+        .on_hover_text(tr(
+            "Only shelves and cuts have a slope; bells take their width from Q.",
+        ));
     }
 
-    // The three knobs: Freq, Gain, Q. A shelf whose frequency the engine fixes shows Freq and
-    // Q disabled at their fixed values, so the panel always has the same three faces.
+    // The three band knobs: Freq, Gain, Q. Gain and Q are quiet on the shapes that do not use
+    // them, with the reason on hover, instead of silently doing nothing.
     let knob_size = 56.0;
     let mut x = left.right() + 8.0;
     let cy = panel.top() + 8.0;
     let mut changes: Vec<(usize, f32)> = Vec::new();
-    let fixed_freq = ParamInfo {
-        name: "Freq",
-        min: 20.0,
-        max: 20_000.0,
-        default: 120.0,
-        unit: "Hz",
-        log: true,
-    };
-    let fixed_q = ParamInfo {
-        name: "Q",
-        min: 0.3,
-        max: 8.0,
-        default: 0.7,
-        unit: "",
-        log: false,
-    };
-    for (label, param, info, value, enabled) in [
+    for (label, field_no, enabled, help) in [
         (
-            "Freq",
-            spec.freq,
-            spec.freq.map_or(fixed_freq, |p| infos[p]),
-            spec.hz(params),
-            spec.freq.is_some(),
-        ),
-        (
-            "Gain",
-            Some(spec.gain),
-            infos[spec.gain],
-            shown(insert, track, slot, spec.gain, beat),
+            tr("Freq"),
+            field::FREQ,
             true,
+            tr("Drag to change the frequency, Shift for fine, double-click to reset."),
         ),
         (
-            "Q",
-            spec.q,
-            spec.q.map_or(fixed_q, |p| infos[p]),
-            spec.q.map_or(0.7, |p| shown(insert, track, slot, p, beat)),
-            spec.q.is_some(),
+            tr("Gain"),
+            field::GAIN,
+            shape_uses_gain(shape),
+            if shape_uses_gain(shape) {
+                tr("Drag to change the gain, Shift for fine, double-click to reset.")
+            } else {
+                tr("This shape has no gain; it cuts or filters at its own level.")
+            },
+        ),
+        (
+            tr("Q"),
+            field::Q,
+            shape_uses_q(shape),
+            if shape_uses_q(shape) {
+                tr("Drag to change the width, Shift for fine, double-click to reset.")
+            } else {
+                tr("A cut takes its width from its slope, not from Q.")
+            },
         ),
     ] {
+        let param = spec.idx(field_no);
+        let info = &infos[param];
+        let value = shown(insert, track, slot, param, beat);
         let mut edited = value;
-        let locked = param.is_some_and(|p| {
+        let locked = {
             let target = AutoTarget::Fx {
                 slot: slot as u8,
-                param: p as u8,
+                param: param as u8,
             };
             track.auto.played(target, beat).is_some() || !automation::editable(track, target)
-        });
-        let automated = param.is_some_and(|p| {
-            !track
-                .auto
-                .lane(AutoTarget::Fx {
-                    slot: slot as u8,
-                    param: p as u8,
-                })
-                .is_empty()
-        });
+        };
+        let automated = !track
+            .auto
+            .lane(AutoTarget::Fx {
+                slot: slot as u8,
+                param: param as u8,
+            })
+            .is_empty();
         let text = |v: f32| {
-            if label == "Freq" {
+            if field_no == field::FREQ {
                 hz_text(v)
-            } else if label == "Q" {
+            } else if field_no == field::Q {
                 format!("{v:.2}")
             } else {
                 format!("{v:+.1} dB")
@@ -2638,9 +3562,9 @@ fn band_panel(
                     egui::vec2(knob_size, knob_size + 27.0),
                 ))
                 .layout(Layout::top_down(Align::Center))
-                .id_salt(("fx_band_knob", label, slot)),
+                .id_salt(("fx_band_knob", field_no, slot)),
         );
-        let spec = fx_look::KnobSpec::new(label, &mut edited, info.min, info.max, info.default)
+        let knobs = fx_look::KnobSpec::new(label, &mut edited, info.min, info.max, info.default)
             .log(info.log)
             .text(&text)
             .enabled(enabled && !locked)
@@ -2648,23 +3572,19 @@ fn band_panel(
             .accent(accent)
             .size(knob_size)
             .width(knob_size)
-            .help(if enabled {
-                "Drag to change, Shift for fine, double-click to reset."
-            } else {
-                "This band's shape is fixed by the engine, so this value cannot move."
-            });
-        let resp = fx_look::knob(&mut cell, spec);
-        if let Some(p) = param {
-            if resp.changed() && enabled && !locked {
-                changes.push((p, edited));
-                record_change(view, insert.params, now);
-            }
+            .help(help);
+        let resp = fx_look::knob(&mut cell, knobs);
+        if resp.changed() && enabled && !locked {
+            changes.push((param, edited));
+            record_change(view, insert.params, now);
+            view.used_band(spec.number);
         }
         x += knob_size + 10.0;
     }
 
-    // DYN RANGE: the engine has no per-band dynamics yet.
-    let dyn_rect = Rect::from_min_size(pos2(x + 4.0, cy + 34.0), egui::vec2(74.0, 26.0));
+    // DYN RANGE: a real per-band compressor. The chip shows the range and opens the dynamics
+    // knobs in a panel above this one.
+    let dyn_rect = Rect::from_min_size(pos2(x + 4.0, cy + 34.0), egui::vec2(78.0, 26.0));
     fx_look::tracked_text(
         &painter,
         pos2(dyn_rect.center().x, dyn_rect.top() - 6.0),
@@ -2674,24 +3594,45 @@ fn band_panel(
         fx_look::LABEL_TRACKING,
         fx_look::TrackAlign::Center,
     );
+    let dyn_range = params[spec.idx(field::DYN_RANGE)];
+    painter.rect_filled(
+        dyn_rect,
+        CornerRadius::same(7),
+        if view.band_dyn_open {
+            Color32::from_rgba_unmultiplied(91, 155, 255, 40)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+        },
+    );
     painter.text(
         dyn_rect.center(),
         Align2::CENTER_CENTER,
-        "off",
+        if dyn_range.abs() < 0.01 {
+            tr("off").to_string()
+        } else {
+            format!("{dyn_range:+.1} dB")
+        },
         FontId::monospace(11.0),
-        faint(),
+        if dyn_range.abs() < 0.01 {
+            faint()
+        } else {
+            accent
+        },
     );
-    pui.interact(
+    let dyn_resp = pui.interact(
         dyn_rect,
         pui.make_persistent_id(("fx_band_dyn", slot)),
-        Sense::hover(),
-    )
-    .on_hover_text(tr(
-        "Dynamic EQ bands need engine support; the control is disabled.",
+        Sense::click(),
+    );
+    if dyn_resp.clicked() {
+        view.band_dyn_open = !view.band_dyn_open;
+    }
+    dyn_resp.on_hover_text(tr(
+        "Band dynamics: a compressor on this band's gain (range, threshold, attack, release). Click to open.",
     ));
     x += 82.0;
 
-    // Prev / number / next, and the stereo placement (fixed in the engine).
+    // Prev / number / next, and the stereo placement read-out.
     let nav = Rect::from_min_size(pos2(x, cy + 34.0), egui::vec2(84.0, 26.0));
     for (rect, glyph) in [
         (Rect::from_min_size(nav.min, egui::vec2(22.0, 26.0)), "‹"),
@@ -2737,7 +3678,7 @@ fn band_panel(
     // The selected band's value bubble above the panel, as the mockup's "420 Hz −4.5 dB Q 2.60".
     let bubble = Rect::from_center_size(
         pos2(panel.center().x, panel.top() - 16.0),
-        egui::vec2(250.0, 28.0),
+        egui::vec2(290.0, 28.0),
     );
     painter.rect_filled(
         bubble,
@@ -2747,21 +3688,27 @@ fn band_panel(
     painter.rect_stroke(
         bubble,
         CornerRadius::same(fx_look::RADIUS_BUTTON),
-        Stroke::new(1.0, fx_look::tokens::bands(spec.colour)),
+        Stroke::new(1.0, spec.colour()),
         StrokeKind::Inside,
     );
-    let q = spec.q.map_or(String::new(), |qp| {
-        format!("   Q {:.2}", shown(insert, track, slot, qp, beat))
-    });
+    let mut parts = vec![
+        hz_text(spec.hz(params)),
+        if shape_uses_gain(shape) {
+            format!("{:+.1} dB", spec.gain(params))
+        } else {
+            shape_name(shape).to_string()
+        },
+    ];
+    if shape_uses_q(shape) {
+        parts.push(format!("Q {:.2}", spec.q(params)));
+    }
+    if shape_uses_slope(shape) {
+        parts.push(format!("{:.0} dB/oct", spec.slope(params)));
+    }
     fx_look::mono_text(
         &painter,
         bubble.center(),
-        &format!(
-            "{}   {:+.1} dB{}",
-            hz_text(spec.hz(params)),
-            shown(insert, track, slot, spec.gain, beat),
-            q
-        ),
+        &parts.join("   "),
         11.0,
         txt(),
         fx_look::TrackAlign::Center,
@@ -2780,6 +3727,125 @@ fn band_panel(
                 value,
                 ended: false,
             });
+        }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // The dynamic controls, above the panel while the DYN RANGE chip is open.
+    // -------------------------------------------------------------------------------------
+    if view.band_dyn_open {
+        let dyn_panel = Rect::from_min_max(
+            pos2(panel.left(), panel.top() - 8.0 - 116.0),
+            pos2(panel.left() + 330.0, panel.top() - 44.0),
+        );
+        if dyn_panel.top() > win.top() + fx_look::TOP_BAR_H + 40.0 {
+            fx_look::glass(&painter, dyn_panel, fx_look::RADIUS_PANEL);
+            fx_look::tracked_text(
+                &painter,
+                pos2(dyn_panel.left() + 14.0, dyn_panel.top() + 12.0),
+                &tr("BAND DYNAMICS").to_uppercase(),
+                FontId::proportional(9.0),
+                fx_look::tokens::label(),
+                fx_look::SECTION_TRACKING,
+                fx_look::TrackAlign::Left,
+            );
+            let close = Rect::from_center_size(
+                pos2(dyn_panel.right() - 12.0, dyn_panel.top() + 12.0),
+                egui::vec2(18.0, 18.0),
+            );
+            if pui
+                .interact(
+                    close,
+                    pui.make_persistent_id(("fx_band_dyn_close", slot)),
+                    Sense::click(),
+                )
+                .clicked()
+            {
+                view.band_dyn_open = false;
+            }
+            close_glyph(
+                &painter,
+                pos2(dyn_panel.right() - 12.0, dyn_panel.top() + 12.0),
+                faint(),
+            );
+            let mut dx = dyn_panel.left() + 12.0;
+            for (label, field_no, log, unit, help) in [
+                (
+                    tr("Range"),
+                    field::DYN_RANGE,
+                    false,
+                    "dB",
+                    tr("How far the band's gain compresses down (+) or lifts up (-). 0 is off."),
+                ),
+                (
+                    tr("Threshold"),
+                    field::DYN_THRESHOLD,
+                    false,
+                    "dB",
+                    tr("The level the band's dynamics work above (or below, for a lift)."),
+                ),
+                (
+                    tr("Attack"),
+                    field::DYN_ATTACK,
+                    true,
+                    "ms",
+                    tr("How fast the band's gain follows a level rise."),
+                ),
+                (
+                    tr("Release"),
+                    field::DYN_RELEASE,
+                    true,
+                    "ms",
+                    tr("How fast the band's gain comes back after a level drop."),
+                ),
+            ] {
+                let param = spec.idx(field_no);
+                let info = &infos[param];
+                let value = shown(insert, track, slot, param, beat);
+                let mut edited = value;
+                let target = AutoTarget::Fx {
+                    slot: slot as u8,
+                    param: param as u8,
+                };
+                let locked = track.auto.played(target, beat).is_some()
+                    || !automation::editable(track, target);
+                let text = |v: f32| {
+                    if unit == "dB" {
+                        format!("{v:+.1} dB")
+                    } else {
+                        format!("{v:.1} ms")
+                    }
+                };
+                let mut cell = pui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(
+                            pos2(dx, dyn_panel.top() + 24.0),
+                            egui::vec2(knob_size, knob_size + 27.0),
+                        ))
+                        .layout(Layout::top_down(Align::Center))
+                        .id_salt(("fx_band_dyn_knob", field_no, slot)),
+                );
+                let knobs =
+                    fx_look::KnobSpec::new(label, &mut edited, info.min, info.max, info.default)
+                        .log(log)
+                        .text(&text)
+                        .enabled(!locked)
+                        .accent(accent)
+                        .size(knob_size)
+                        .width(knob_size)
+                        .help(help);
+                let resp = fx_look::knob(&mut cell, knobs);
+                if resp.changed() && !locked {
+                    record_change(view, insert.params, now);
+                    edits.push(Edit {
+                        param,
+                        value: edited,
+                        ended: resp.drag_stopped(),
+                    });
+                    view.used_band(spec.number);
+                }
+                dx += knob_size + 8.0;
+            }
         }
     }
 }
@@ -2947,8 +4013,16 @@ fn dynamics_display(
 ) {
     let painter = &ui.painter_at(win);
     let plot = display_rect(win);
-    let span = if kind == FxKind::Gate { 80.0 } else { 60.0 };
-    let shown = if kind == FxKind::Gate { 80.0 } else { 48.0 };
+    // The display's dB range is chosen by the 9 / 18 / 30 / 48 / 90 pills. A gate without a
+    // choice of its own opens at 90 dB so its -80 dB threshold is on screen.
+    let shown = if view.dyn_range >= 9.0 {
+        view.dyn_range
+    } else if kind == FxKind::Gate {
+        90.0
+    } else {
+        48.0
+    };
+    let span = shown;
     let now = ui.input(|i| i.time);
     let y_of = |db: f32| plot.top() + (-db) / shown * plot.height();
 
@@ -3081,8 +4155,17 @@ fn dynamics_display(
             ));
         }
     }
-    let labels = (6..=(shown as i32)).step_by(6);
-    for db in labels.map(|d| -(d as f32)) {
+    let step = if shown <= 18.0 {
+        3.0
+    } else if shown <= 48.0 {
+        6.0
+    } else {
+        12.0
+    };
+    let mut label_db = -step;
+    while label_db >= -shown {
+        let db = label_db;
+        label_db -= step;
         let y = y_of(db);
         painter.line_segment(
             [pos2(win.left(), y), pos2(win.right(), y)],
@@ -3251,7 +4334,8 @@ fn dynamics_display(
         );
     }
 
-    // The range pills: 9 / 18 / 30 / 48 / 90 (48 lit).
+    // The range pills: 9 / 18 / 30 / 48 / 90 dB, the current one lit. They really change the
+    // display's vertical scale (the grid, the trace and the threshold line all follow it).
     let range = Rect::from_min_size(
         pos2(win.left() + 176.0, win.top() + 58.0),
         egui::vec2(230.0, 26.0),
@@ -3262,12 +4346,19 @@ fn dynamics_display(
             .layout(Layout::left_to_right(Align::Center))
             .id_salt("fx_dyn_range"),
     );
-    fx_look::segmented(
+    const RANGES: [f32; 5] = [9.0, 18.0, 30.0, 48.0, 90.0];
+    let lit = RANGES
+        .iter()
+        .position(|r| (r - shown).abs() < 0.5)
+        .unwrap_or(3);
+    if let Some(picked) = fx_look::segmented(
         &mut range_ui,
         egui::Id::unique("fx_dyn_range_seg"),
         &["9", "18", "30", "48", "90"],
-        3,
-    );
+        lit,
+    ) {
+        view.dyn_range = RANGES[picked.min(RANGES.len() - 1)];
+    }
 }
 
 /// The knee panel's transfer curve, mapped into `rect`.
@@ -3447,11 +4538,13 @@ fn help_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
 }
 
 fn gear_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
-    painter.circle_stroke(c, 2.4, Stroke::new(1.3, color));
+    // A gear: eight short teeth around a ring with a hole in the middle.
+    painter.circle_stroke(c, 4.4, Stroke::new(1.2, color));
+    painter.circle_stroke(c, 1.7, Stroke::new(1.1, color));
     for i in 0..8 {
         let a = i as f32 / 8.0 * std::f32::consts::TAU;
         let dir = egui::vec2(a.cos(), a.sin());
-        painter.line_segment([c + dir * 4.6, c + dir * 6.4], Stroke::new(1.3, color));
+        painter.line_segment([c + dir * 4.0, c + dir * 6.3], Stroke::new(1.9, color));
     }
 }
 
@@ -3907,9 +5000,6 @@ fn plugin_controls(
 fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color32) {
     let params = insert.kind.clamp_params(insert.params);
     match insert.kind {
-        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq => {
-            eq_curve(ui, insert.kind, &params, accent)
-        }
         FxKind::Compressor | FxKind::Gate | FxKind::Limiter => {
             transfer_curve(ui, insert.kind, &params, reduction, accent)
         }
@@ -3919,7 +5009,14 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         FxKind::Phaser => phaser_panel(ui, &params, beat, accent),
         FxKind::Overdrive => drive_panel(ui, &params, accent),
         FxKind::Filter => filter_panel(ui, &params, accent),
-        FxKind::Amp | FxKind::Reverb | FxKind::Plugin => {}
+        // The EQs and the Pult EQ have their own displays; the Amp and Space Designer their own
+        // windows; a hosted plug-in is drawn by its own process.
+        FxKind::ChannelEq
+        | FxKind::MultiEq
+        | FxKind::PultEq
+        | FxKind::Amp
+        | FxKind::Reverb
+        | FxKind::Plugin => {}
     }
 }
 
@@ -4482,101 +5579,6 @@ fn amp_faceplate(
     });
 }
 
-/// The EQ's gain over 20 Hz to 20 kHz, ±18 dB, with a node for each band.
-fn eq_curve(
-    ui: &mut Ui,
-    kind: FxKind,
-    params: &[f32; prowave_engine::MAX_FX_PARAMS],
-    accent: Color32,
-) {
-    inset(ui, |g, rect| {
-        let x_of = |hz: f32| rect.left() + (hz / 20.0).log10() / 3.0 * rect.width();
-        let y_of = |db: f32| rect.center().y - db / 18.0 * rect.height() / 2.0;
-        graph_grid(
-            g,
-            rect,
-            &[
-                x_of(50.0),
-                x_of(100.0),
-                x_of(200.0),
-                x_of(500.0),
-                x_of(1_000.0),
-                x_of(2_000.0),
-                x_of(5_000.0),
-                x_of(10_000.0),
-            ]
-            .iter()
-            .map(|x| (x - rect.left()) / rect.width())
-            .collect::<Vec<_>>(),
-            &[0.1667, 0.3333, 0.5, 0.6667, 0.8333],
-            fx_look::tokens::grid(),
-        );
-        // The 0 dB line is brighter.
-        g.line_segment(
-            [pos2(rect.left(), y_of(0.0)), pos2(rect.right(), y_of(0.0))],
-            Stroke::new(1.0, fx_look::tokens::grid_strong()),
-        );
-        let n = 180;
-        let freqs: Vec<f32> = (0..=n)
-            .map(|i| 20.0 * 1000f32.powf(i as f32 / n as f32))
-            .collect();
-        let curve = prowave_engine::response_db(kind, *params, &freqs, CURVE_RATE);
-        let pts: Vec<_> = freqs
-            .iter()
-            .zip(&curve)
-            .map(|(f, db)| pos2(x_of(*f), y_of(db.clamp(-18.0, 18.0))))
-            .collect();
-        // A soft fill under the curve, then the line itself.
-        if let (Some(first), Some(last)) = (pts.first(), pts.last()) {
-            let mut shape = pts.clone();
-            shape.push(pos2(last.x, y_of(0.0)));
-            shape.push(pos2(first.x, y_of(0.0)));
-            g.add(Shape::convex_polygon(
-                shape,
-                accent.gamma_multiply(0.10),
-                Stroke::NONE,
-            ));
-        }
-        g.add(Shape::line(pts, Stroke::new(1.8, accent)));
-        let (low, mid, high) = if kind == FxKind::ChannelEq {
-            (params[0], params[1], params[4])
-        } else {
-            (params[0], params[6], params[12])
-        };
-        let mid_f = if kind == FxKind::ChannelEq {
-            params[2]
-        } else {
-            1_000.0
-        };
-        for (hz, db) in [(70.0, low), (mid_f, mid), (11_000.0, high)] {
-            let c = pos2(x_of(hz), y_of(db.clamp(-18.0, 18.0)));
-            g.circle_filled(c, 4.5, accent);
-            g.circle_stroke(c, 4.5, Stroke::new(1.2, Color32::from_black_alpha(180)));
-        }
-        g.text(
-            pos2(rect.left() + 6.0, rect.top() + 8.0),
-            Align2::LEFT_TOP,
-            "20 Hz",
-            FontId::monospace(9.0),
-            faint(),
-        );
-        g.text(
-            pos2(rect.right() - 6.0, rect.top() + 8.0),
-            Align2::RIGHT_TOP,
-            "20 kHz",
-            FontId::monospace(9.0),
-            faint(),
-        );
-        g.text(
-            pos2(rect.right() - 6.0, rect.bottom() - 6.0),
-            Align2::RIGHT_BOTTOM,
-            "±18 dB",
-            FontId::monospace(9.0),
-            faint(),
-        );
-    });
-}
-
 /// Compressor, gate and limiter: the static transfer curve plus live gain reduction.
 fn transfer_curve(
     ui: &mut Ui,
@@ -5038,8 +6040,6 @@ fn menu_style(ui: &Ui) -> egui::Style {
 /// search, favourites and the " · " category grouping of the factory names.
 pub mod preset_api {
     use prowave_engine::{FxKind, ParamInfo, MAX_FX_PARAMS};
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
 
     pub use crate::fx_presets::PresetName as Preset;
 
@@ -5104,15 +6104,22 @@ pub mod preset_api {
     }
 
     /// The presets matching a search, favourites first, then by category and name. Pure, so the
-    /// field's behaviour can be tested without a window.
-    pub fn filter(presets: &[Preset], search: &str, favourites: &[String]) -> Vec<Preset> {
+    /// field's behaviour can be tested without a window. `only_favourites` narrows the list to
+    /// the starred presets, which is the browser's star filter.
+    pub fn filter(
+        presets: &[Preset],
+        search: &str,
+        favourites: &[String],
+        only_favourites: bool,
+    ) -> Vec<Preset> {
         let needle = search.trim().to_ascii_lowercase();
         let mut found: Vec<Preset> = presets
             .iter()
             .filter(|p| {
-                needle.is_empty()
-                    || p.name.to_ascii_lowercase().contains(&needle)
-                    || category(p).to_ascii_lowercase().contains(&needle)
+                (!only_favourites || favourites.iter().any(|f| f == &p.name))
+                    && (needle.is_empty()
+                        || p.name.to_ascii_lowercase().contains(&needle)
+                        || category(p).to_ascii_lowercase().contains(&needle))
             })
             .cloned()
             .collect();
@@ -5141,38 +6148,41 @@ pub mod preset_api {
         format!("{} ({} to {})", info.name, info.min, info.max)
     }
 
-    /// Favourites, per effect kind, for the life of the process. The preset agent's module does
-    /// not keep them; a project keeps the chosen preset and the snapshots instead.
-    static FAVOURITES: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
-
-    fn favourites_map() -> &'static Mutex<HashMap<String, Vec<String>>> {
-        FAVOURITES.get_or_init(|| Mutex::new(HashMap::new()))
-    }
-
-    /// The star's list for `kind`.
+    /// Favourites, per effect kind: the star in the browser is kept in
+    /// `<config folder>/prowave/favourites.txt` by [`crate::fx_presets`], so it survives a
+    /// restart and every plug-in window sees the same stars.
     pub fn favourites(kind: FxKind) -> Vec<String> {
-        favourites_map()
-            .lock()
-            .map(|m| m.get(kind.name()).cloned().unwrap_or_default())
-            .unwrap_or_default()
+        crate::fx_presets::favourites(kind)
     }
 
-    /// Turns the star for `kind` and `name` on or off.
-    pub fn toggle_favourite(kind: FxKind, name: &str) {
-        if let Ok(mut map) = favourites_map().lock() {
-            let list = map.entry(kind.name().to_string()).or_default();
-            if let Some(at) = list.iter().position(|f| f == name) {
-                list.remove(at);
-            } else {
-                list.push(name.to_string());
-            }
-        }
+    /// Turns the star for `kind` and `name` on or off, saving it, and returns the new state.
+    pub fn toggle_favourite(kind: FxKind, name: &str) -> bool {
+        crate::fx_presets::toggle_favourite(kind, name)
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // The window's own state
 // ---------------------------------------------------------------------------------------------
+
+/// The tool the EQ display is in: Grab places bands where the user clicks, Sketch lets the user
+/// draw the curve they want and fits the bands to it (the Pro-Q style sketch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EqTool {
+    Grab,
+    Sketch,
+}
+
+/// The result of one sketch fit, shown over the display as a caption: how many bands the fit
+/// used, how far the fitted curve is from the drawn one (RMS dB), and how many bands exist.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SketchFit {
+    fitted: usize,
+    bands: usize,
+    rms_db: f32,
+    /// When it was made (egui's clock), so the caption can fade out after a few seconds.
+    when: f64,
+}
 
 /// Everything a stock plug-in window remembers between frames: the selected band and the display
 /// range, the A/B/C/D snapshots, the preset field, the plug-in's undo history and the MIDI-learn
@@ -5186,12 +6196,21 @@ struct FxView {
     eq_range: f32,
     /// Which bands the user placed by hand (a band is free until placed).
     used: [bool; MAX_VIEW_BANDS],
-    /// A band that was turned off: the gain to bring back.
-    band_off: [Option<f32>; MAX_VIEW_BANDS],
-    /// The band being soloed (every other band is at 0 dB while it is set).
+    /// The band being soloed (every other band is turned off while it is set).
     solo: Option<usize>,
-    /// The gains solo turned down, to put them back.
-    solo_saved: [Option<f32>; MAX_VIEW_BANDS],
+    /// Which bands solo turned off, to put them back.
+    solo_saved: [bool; MAX_VIEW_BANDS],
+    /// The band's dynamics knobs are open above the band panel.
+    band_dyn_open: bool,
+    /// The EQ display's tool (Grab or Sketch).
+    eq_tool: EqTool,
+    /// The target curve drawn with Sketch, in (Hz, dB). Kept after the release so the drawn
+    /// curve can be compared with the fitted one; a new drag replaces it.
+    sketch: Vec<(f32, f32)>,
+    /// The report of the last fit, drawn over the display.
+    sketch_fit: Option<SketchFit>,
+    /// The dynamics display's dB range: 9, 18, 30, 48 or 90.
+    dyn_range: f32,
     /// The plug-in's own undo and redo, newest last.
     undo: Vec<[f32; prowave_engine::MAX_FX_PARAMS]>,
     redo: Vec<[f32; prowave_engine::MAX_FX_PARAMS]>,
@@ -5199,6 +6218,8 @@ struct FxView {
     last_edit: f64,
     /// The preset field's browser text.
     preset_search: String,
+    /// The browser's star filter: only the starred presets are listed.
+    preset_favourites_only: bool,
     /// Which analyzers the display draws.
     analyzer_pre: bool,
     analyzer_post: bool,
@@ -5216,13 +6237,18 @@ impl Default for FxView {
             selected_band: Some(0),
             eq_range: 12.0,
             used: [false; MAX_VIEW_BANDS],
-            band_off: [None; MAX_VIEW_BANDS],
             solo: None,
-            solo_saved: [None; MAX_VIEW_BANDS],
+            solo_saved: [false; MAX_VIEW_BANDS],
+            band_dyn_open: false,
+            eq_tool: EqTool::Grab,
+            sketch: Vec::new(),
+            sketch_fit: None,
+            dyn_range: 48.0,
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: -10.0,
             preset_search: String::new(),
+            preset_favourites_only: false,
             analyzer_pre: true,
             analyzer_post: true,
             size: 1,
@@ -5242,10 +6268,22 @@ impl FxView {
         egui::Id::unique(("fx_window_rect", ti, slot))
     }
 
-    /// The window's state for this strip slot (a fresh one the first time).
+    /// The window's state for this strip slot (a fresh one the first time). A fresh window
+    /// reads the size from `PROWAVE_FX_SIZE` (an S M L XL letter) so the layout pictures can
+    /// photograph each size; a user's click still wins once the window has a state.
     fn load(ctx: &egui::Context, ti: usize, slot: usize) -> Self {
-        ctx.data_mut(|d| d.get_temp::<FxView>(Self::key(ti, slot)))
-            .unwrap_or_default()
+        if let Some(view) = ctx.data_mut(|d| d.get_temp::<FxView>(Self::key(ti, slot))) {
+            return view;
+        }
+        let mut view = Self::default();
+        #[cfg(not(test))]
+        if let Some(size) = std::env::var("PROWAVE_FX_SIZE")
+            .ok()
+            .and_then(|size| shot_size_index(&size))
+        {
+            view.size = size;
+        }
+        view
     }
 
     fn store(&self, ctx: &egui::Context, ti: usize, slot: usize) {
@@ -5255,7 +6293,6 @@ impl FxView {
     fn size_scale(&self) -> f32 {
         [0.82, 1.0, 1.16, 1.34][self.size.min(3)]
     }
-
     /// Adds one point to the scrolling level history, at most once every 1/60 s.
     fn push_history(&mut self, now: f64, level_db: f32, reduction: f32) {
         if now - self.last_history < 1.0 / 60.0 {
@@ -5644,89 +6681,83 @@ mod tests {
     }
 
     #[test]
-    fn the_eq_bands_drag_add_and_off() {
-        let kind = FxKind::ChannelEq;
-        let specs = band_specs(kind);
-        let infos = kind.params();
-        let mut raw = [0.0; prowave_engine::MAX_FX_PARAMS];
-        raw[..5].copy_from_slice(&[4.0, -3.5, 600.0, 1.4, 5.0]);
-        let params = kind.clamp_params(raw);
-        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 400.0));
-        let range = 12.0;
-        // The bell's node is at its own frequency and gain, and hit-testing finds it.
-        let bell = specs[1];
-        let at = band_point(&bell, &params, plot, range);
-        assert_eq!(band_at(kind, &params, at, plot, range), Some(1));
-        assert_eq!(
-            band_at(kind, &params, at + egui::vec2(40.0, 0.0), plot, range),
-            None
-        );
-        // Dragging right moves the frequency up, dragging down lowers the gain.
-        let writes = drag_band(&bell, &params, infos, 30.0, 10.0, plot, range, false, false);
-        let freq = writes
-            .iter()
-            .find(|(p, _)| *p == 2)
-            .map(|(_, v)| *v)
-            .unwrap();
-        let gain = writes
-            .iter()
-            .find(|(p, _)| *p == 1)
-            .map(|(_, v)| *v)
-            .unwrap();
-        assert!(freq > params[2], "freq {freq}");
-        assert!(gain < params[1], "gain {gain}");
-        // A Cmd-drag writes Q, not frequency.
-        let q = drag_band(&bell, &params, infos, 0.0, 20.0, plot, range, false, true);
-        assert!(q.iter().all(|(p, _)| *p == 3), "{q:?}");
-        // Shift is finer than a plain drag.
-        let plain = drag_band(&bell, &params, infos, 0.0, 40.0, plot, range, false, false);
-        let fine = drag_band(&bell, &params, infos, 0.0, 40.0, plot, range, true, false);
-        let plain_gain = plain.iter().find(|(p, _)| *p == 1).unwrap().1;
-        let fine_gain = fine.iter().find(|(p, _)| *p == 1).unwrap().1;
-        let change = plain_gain - params[1];
-        let expected = -40.0 * range / (plot.height() * 0.42);
-        assert!(
-            (change - expected).abs() < 1e-3,
-            "change {change} expected {expected}"
-        );
-        assert!((fine_gain - params[1] - change * 0.25).abs() < 1e-3);
-        // A fully used EQ has nowhere to put a click: the click does nothing (or deselects).
-        let mut view = FxView::default();
-        let hz = hz_of_x(plot.center().x, plot);
-        assert_eq!(free_band(kind, specs, &params, &view.used, hz, plot), None);
-        // With the bands at 0 dB the click places the bell band, and marks it used.
-        let mut flat = params;
-        flat[0] = 0.0;
-        flat[1] = 0.0;
-        flat[4] = 0.0;
-        let mut edits = Vec::new();
-        let index = free_band(kind, specs, &flat, &view.used, hz, plot).unwrap();
-        assert_eq!(specs[index].shape, BandShape::Bell);
-        place_band(&mut view, &specs[index], infos, hz, 3.0, &mut edits);
-        assert!(view.used[index]);
-        assert!(edits
-            .iter()
-            .any(|e| e.param == 1 && (e.value - 3.0).abs() < 1e-4));
-        assert!(edits.iter().any(|e| e.param == 2));
-        // Off remembers the gain and brings it back.
-        let mut off_edits = Vec::new();
-        band_off(&mut view, &specs[1], &params, &mut off_edits);
-        assert_eq!(off_edits.last().map(|e| e.value), Some(0.0));
-        assert_eq!(view.band_off[1], Some(-3.5));
-        let mut on_edits = Vec::new();
-        band_off(
-            &mut view,
-            &specs[1],
-            &[0.0; prowave_engine::MAX_FX_PARAMS],
-            &mut on_edits,
-        );
-        assert_eq!(on_edits.last().map(|e| e.value), Some(-3.5));
-        // A six-band EQ gives the Multi-Band display its own bands.
-        assert_eq!(band_specs(FxKind::MultiEq).len(), 6);
+    fn the_sketch_shapes_and_target_interpolate_like_the_curve_that_was_drawn() {
+        // The unit shapes: a bell is 1 at its centre and falls away; shelves go from 1 to 0.
+        assert!((bell_unit(1_000.0, 1_000.0, 1.0) - 1.0).abs() < 1e-6);
+        assert!(bell_unit(2_000.0, 1_000.0, 1.0) < 0.5);
+        assert!(bell_unit(1_000.0, 1_000.0, 8.0) > bell_unit(1_500.0, 1_000.0, 8.0));
+        assert!((low_shelf_unit(100.0, 1_000.0) - 1.0).abs() < 0.02);
+        assert!(low_shelf_unit(10_000.0, 1_000.0) < 0.02);
+        assert!(high_shelf_unit(10_000.0, 1_000.0) > 0.98);
+        assert!((low_shelf_unit(1_000.0, 1_000.0) - 0.5).abs() < 1e-6);
+        // The drawn curve is read in log frequency, held flat outside the drawn points.
+        let drawn = [(100.0, 3.0), (1_000.0, -6.0), (10_000.0, 4.0)];
+        assert!((sketch_target_at(&drawn, 10.0) - 3.0).abs() < 1e-6);
+        assert!((sketch_target_at(&drawn, 100_000.0) - 4.0).abs() < 1e-6);
+        assert!((sketch_target_at(&drawn, 1_000.0) + 6.0).abs() < 1e-6);
+        // Halfway between 100 Hz and 1 kHz in log space is between the two heights.
+        let midway = sketch_target_at(&drawn, (100.0f32 * 1_000.0).sqrt());
+        assert!(midway < 2.0 && midway > -6.0, "midway {midway}");
+        // The resampled grid covers the display range, in order.
+        let grid = sketch_grid(&drawn, 32);
+        assert_eq!(grid.len(), 33);
+        assert!((grid[0].0 - 20.0).abs() < 0.01);
+        assert!((grid[32].0 - 20_000.0).abs() < 1.0);
+        assert!(grid.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
 
     #[test]
-    fn dragging_an_eq_node_in_the_window_moves_the_band() {
+    fn the_sketch_fit_recovers_the_shapes_the_curve_was_drawn_with() {
+        let kind = FxKind::ChannelEq;
+        let specs = band_specs(kind);
+        let infos = kind.params();
+        // Draw a curve the engine itself can make: a low shelf, a bell and a high shelf.
+        let mut source = kind.defaults();
+        source[prowave_engine::eq::index(0, prowave_engine::eq::field::TYPE)] =
+            shape_value(prowave_engine::eq::BandKind::LowShelf);
+        source[prowave_engine::eq::index(0, prowave_engine::eq::field::GAIN)] = 5.0;
+        source[prowave_engine::eq::index(0, prowave_engine::eq::field::FREQ)] = 120.0;
+        source[prowave_engine::eq::index(1, prowave_engine::eq::field::TYPE)] =
+            shape_value(prowave_engine::eq::BandKind::Bell);
+        source[prowave_engine::eq::index(1, prowave_engine::eq::field::GAIN)] = -6.0;
+        source[prowave_engine::eq::index(1, prowave_engine::eq::field::FREQ)] = 900.0;
+        source[prowave_engine::eq::index(1, prowave_engine::eq::field::Q)] = 1.4;
+        source[prowave_engine::eq::index(2, prowave_engine::eq::field::TYPE)] =
+            shape_value(prowave_engine::eq::BandKind::HighShelf);
+        source[prowave_engine::eq::index(2, prowave_engine::eq::field::GAIN)] = 4.0;
+        source[prowave_engine::eq::index(2, prowave_engine::eq::field::FREQ)] = 8_000.0;
+        let source = kind.clamp_params(source);
+        let drawn: Vec<(f32, f32)> = (0..=64)
+            .map(|i| {
+                let hz = DISPLAY_LOW_HZ * 1000f32.powf(i as f32 / 64.0);
+                (hz, 0.0)
+            })
+            .collect();
+        let freqs: Vec<f32> = drawn.iter().map(|(hz, _)| *hz).collect();
+        let curve = prowave_engine::response_db(kind, source, &freqs, CURVE_RATE);
+        let drawn: Vec<(f32, f32)> = freqs.iter().copied().zip(curve).collect();
+        let (fits, rms) = sketch_fit_bands(kind, specs, infos, &drawn);
+        assert_eq!(fits.len(), prowave_engine::eq::BANDS);
+        assert!(
+            rms < 1.0,
+            "the engine's own curve should fit well, RMS {rms}"
+        );
+        // The gains stay inside the engine's ±18 dB limit for every band.
+        for fit in &fits {
+            let info = &infos[prowave_engine::eq::index(0, prowave_engine::eq::field::GAIN)];
+            assert!(fit.gain >= info.min && fit.gain <= info.max);
+        }
+        // A wildly loud target is clamped rather than written out of range.
+        let loud: Vec<(f32, f32)> = drawn.iter().map(|(hz, _)| (*hz, 40.0)).collect();
+        let (loud_fits, _) = sketch_fit_bands(kind, specs, infos, &loud);
+        for fit in &loud_fits {
+            assert!(fit.gain <= 18.0 + 1e-4, "gain {} left the limit", fit.gain);
+        }
+    }
+
+    #[test]
+    fn the_sketch_tool_draws_and_fits_the_bands_as_one_gesture() {
+        use prowave_engine::eq::{self, field};
         let mut p = Project::empty();
         p.tracks[0].inserts = vec![Insert::new(FxKind::ChannelEq)];
         let mut s = UiState::new();
@@ -5743,14 +6774,223 @@ mod tests {
             .ctx
             .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
             .expect("the window is on screen");
+        let plot = display_rect(win);
+        // Click the Sketch pill (top left of the display) to take the pencil.
+        let pill = pos2(
+            win.left() + 14.0 + 46.0,
+            win.top() + fx_look::TOP_BAR_H + 25.0,
+        );
+        h.click(pill, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        for _ in 0..2 {
+            show_all(&mut h, &mut p, &mut s);
+        }
+        let view = h
+            .ctx
+            .data(|d| d.get_temp::<FxView>(FxView::key(0, 0)))
+            .expect("view state");
+        assert_eq!(view.eq_tool, EqTool::Sketch, "the pencil is out");
+        // Draw a broad low bump across the display: the fit has to place bands on it.
+        let y = plot.center().y - plot.height() * 0.15;
+        let path = [
+            pos2(plot.left() + 40.0, plot.center().y),
+            pos2(plot.left() + plot.width() * 0.35, y),
+            pos2(plot.left() + plot.width() * 0.60, y),
+            pos2(plot.right() - 40.0, plot.center().y),
+        ];
+        h.drag(&path, egui::PointerButton::Primary, |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        show_all(&mut h, &mut p, &mut s);
+        let after = p.tracks[0].inserts[0].params;
+        let any_gain = (0..eq::BANDS).any(|band| {
+            after[eq::index(band, field::GAIN)].abs() > 0.5
+                && after[eq::index(band, field::ON)] >= 0.5
+        });
+        assert!(any_gain, "the fitted bands set a gain somewhere");
+        let view = h
+            .ctx
+            .data(|d| d.get_temp::<FxView>(FxView::key(0, 0)))
+            .expect("view state");
+        let fit = view.sketch_fit.expect("a fit confirmation");
+        assert!(fit.fitted > 0, "the fit used no bands");
+        assert!(fit.rms_db.is_finite());
+        // One gesture is one undo step in the plug-in's own history.
+        assert_eq!(view.undo.len(), 1, "the whole fit is one undo step");
+    }
+
+    #[test]
+    fn the_eq_bands_drag_add_and_off() {
+        use prowave_engine::eq::{self, field};
+        let kind = FxKind::ChannelEq;
+        let specs = band_specs(kind);
+        // Both EQ windows are the engine's one twelve-band table.
+        assert_eq!(specs.len(), eq::BANDS);
+        assert_eq!(kind.params().len(), eq::PARAMS);
+        assert_eq!(band_specs(FxKind::MultiEq).len(), eq::BANDS);
+        let infos = kind.params();
+        let mut raw = kind.defaults();
+        raw[eq::index(1, field::FREQ)] = 600.0;
+        raw[eq::index(1, field::GAIN)] = -3.5;
+        raw[eq::index(1, field::Q)] = 1.4;
+        let params = kind.clamp_params(raw);
+        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 400.0));
+        let range = 12.0;
+        // The bell's node is at its own frequency and gain, and hit-testing finds it.
+        let bell = specs[1];
+        let at = band_point(&bell, &params, plot, range);
+        assert_eq!(
+            band_at(kind, &params, &[false; MAX_VIEW_BANDS], at, plot, range),
+            Some(1)
+        );
+        assert_eq!(
+            band_at(
+                kind,
+                &params,
+                &[false; MAX_VIEW_BANDS],
+                at + egui::vec2(40.0, 0.0),
+                plot,
+                range
+            ),
+            None
+        );
+        // Dragging right moves the frequency up, dragging down lowers the gain.
+        let writes = drag_band(&bell, &params, infos, 30.0, 10.0, plot, range, false, false);
+        let freq_index = eq::index(1, field::FREQ);
+        let gain_index = eq::index(1, field::GAIN);
+        let q_index = eq::index(1, field::Q);
+        let freq = writes
+            .iter()
+            .find(|(p, _)| *p == freq_index)
+            .map(|(_, v)| *v)
+            .unwrap();
+        let gain = writes
+            .iter()
+            .find(|(p, _)| *p == gain_index)
+            .map(|(_, v)| *v)
+            .unwrap();
+        assert!(freq > params[freq_index], "freq {freq}");
+        assert!(gain < params[gain_index], "gain {gain}");
+        // A Cmd-drag writes Q, not frequency.
+        let q = drag_band(&bell, &params, infos, 0.0, 20.0, plot, range, false, true);
+        assert!(q.iter().all(|(p, _)| *p == q_index), "{q:?}");
+        // Shift is finer than a plain drag.
+        let plain = drag_band(&bell, &params, infos, 0.0, 40.0, plot, range, false, false);
+        let fine = drag_band(&bell, &params, infos, 0.0, 40.0, plot, range, true, false);
+        let plain_gain = plain.iter().find(|(p, _)| *p == gain_index).unwrap().1;
+        let fine_gain = fine.iter().find(|(p, _)| *p == gain_index).unwrap().1;
+        let change = plain_gain - params[gain_index];
+        let expected = -40.0 * range / (plot.height() * 0.42);
+        assert!(
+            (change - expected).abs() < 1e-3,
+            "change {change} expected {expected}"
+        );
+        assert!((fine_gain - params[gain_index] - change * 0.25).abs() < 1e-3);
+
+        // A click in the middle of a fresh EQ places a bell on the first free band, and the
+        // click marks that band as used.
+        let mut view = FxView::default();
+        let mut all_used = [true; MAX_VIEW_BANDS];
+        assert_eq!(
+            free_band(
+                specs,
+                &params,
+                &all_used,
+                hz_of_x(plot.center().x, plot),
+                plot
+            ),
+            None
+        );
+        let hz = hz_of_x(plot.center().x, plot);
+        let flat = kind.defaults();
+        let shape = click_shape(hz, plot);
+        assert_eq!(shape, prowave_engine::eq::BandKind::Bell);
+        let mut edits = Vec::new();
+        let index = free_band(specs, &flat, &[false; MAX_VIEW_BANDS], hz, plot).unwrap();
+        assert_eq!(specs[index].kind(&flat), shape);
+        place_band(
+            &mut view,
+            &specs[index],
+            &flat,
+            infos,
+            hz,
+            3.0,
+            shape,
+            &mut edits,
+        );
+        assert!(view.used[index]);
+        assert!(edits
+            .iter()
+            .any(|e| { e.param == eq::index(index, field::GAIN) && (e.value - 3.0).abs() < 1e-4 }));
+        assert!(edits
+            .iter()
+            .any(|e| e.param == eq::index(index, field::FREQ)));
+        assert!(edits.iter().any(|e| e.param == eq::index(index, field::ON)));
+        // The click near the low edge wants a low shelf, so the first band takes it.
+        let low = click_shape(hz_of_x(plot.left() + 4.0, plot), plot);
+        assert_eq!(low, prowave_engine::eq::BandKind::LowShelf);
+        // Off turns the band off; on brings its settings back (they are not cleared).
+        let mut off_edits = Vec::new();
+        band_off(&mut view, &specs[1], &params, &mut off_edits);
+        assert_eq!(off_edits.last().map(|e| e.value), Some(0.0));
+        assert_eq!(
+            off_edits.last().map(|e| e.param),
+            Some(eq::index(1, field::ON))
+        );
+        let mut back = params;
+        back[eq::index(1, field::ON)] = 0.0;
+        let mut on_edits = Vec::new();
+        band_off(&mut view, &specs[1], &back, &mut on_edits);
+        assert_eq!(on_edits.last().map(|e| e.value), Some(1.0));
+        all_used[0] = false;
+        assert_eq!(
+            free_band(
+                specs,
+                &params,
+                &all_used,
+                hz_of_x(plot.center().x, plot),
+                plot
+            ),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn dragging_an_eq_node_in_the_window_moves_the_band() {
+        use prowave_engine::eq::{self, field};
+        let mut p = Project::empty();
+        let mut insert = Insert::new(FxKind::ChannelEq);
+        // A bell on band 1, 1 kHz and 0 dB, so it is drawn and can be grabbed.
+        insert.params[eq::index(1, field::FREQ)] = 1_000.0;
+        insert.params[eq::index(1, field::GAIN)] = 6.0;
+        p.tracks[0].inserts = vec![insert];
+        // Band 1 is the selected band, so its node is live even before the drag.
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1200.0, 900.0);
+        let show_all = |h: &mut crate::ui_test::Harness, p: &mut Project, s: &mut UiState| {
+            h.frame(vec![], |ui| show(ui.ctx(), p, s, &meters));
+        };
+        for _ in 0..4 {
+            show_all(&mut h, &mut p, &mut s);
+        }
+        // Select band 1 (the band panel's next arrow), then find its node in the display.
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+            .expect("the window is on screen");
         let plot = Rect::from_min_max(
             pos2(win.left(), win.top() + fx_look::TOP_BAR_H),
             pos2(win.right(), win.bottom() - fx_look::BOTTOM_BAR_H),
         );
-        // The bell band starts at 1 kHz, 0 dB.
         let params = p.tracks[0].inserts[0].params;
-        assert_eq!(params[2], 1_000.0);
-        let node = pos2(x_of_hz(params[2], plot), plot.center().y);
+        let freq_index = eq::index(1, field::FREQ);
+        let gain_index = eq::index(1, field::GAIN);
+        assert_eq!(params[freq_index], 1_000.0);
+        let node = pos2(
+            x_of_hz(params[freq_index], plot),
+            y_of_db(params[gain_index], plot, 12.0),
+        );
         let path = [
             node,
             node + egui::vec2(30.0, 0.0),
@@ -5761,9 +7001,16 @@ mod tests {
         });
         show_all(&mut h, &mut p, &mut s);
         let after = p.tracks[0].inserts[0].params;
-        assert!(after[2] > 1_000.0, "frequency stayed at {}", after[2]);
-        assert!(after[1] < -0.5, "gain stayed at {}", after[1]);
-        // Its window's value bubble and panel read the new value on the next frame.
+        assert!(
+            after[freq_index] > 1_000.0,
+            "frequency stayed at {}",
+            after[freq_index]
+        );
+        assert!(
+            after[gain_index] < 5.0,
+            "gain stayed at {}",
+            after[gain_index]
+        );
         assert_eq!(p.tracks[0].inserts[0].kind, FxKind::ChannelEq);
     }
 
@@ -5773,13 +7020,13 @@ mod tests {
         let presets = preset_api::list(FxKind::ChannelEq);
         assert!(presets.len() >= 3, "no factory presets: {}", presets.len());
         // Search matches the name and the " · " category.
-        let vocal = preset_api::filter(&presets, "vocal", &[]);
+        let vocal = preset_api::filter(&presets, "vocal", &[], false);
         assert!(!vocal.is_empty());
         assert!(vocal.iter().all(|p| p.name.to_lowercase().contains("vocal")
             || preset_api::category(p).to_lowercase().contains("vocal")));
         // A favourite sorts first.
         let favourite = presets.last().unwrap().name.clone();
-        let sorted = preset_api::filter(&presets, "", std::slice::from_ref(&favourite));
+        let sorted = preset_api::filter(&presets, "", std::slice::from_ref(&favourite), false);
         assert_eq!(sorted.first().map(|p| p.name.clone()), Some(favourite));
         // Steps wrap in both directions.
         let first = preset_api::list(FxKind::ChannelEq)
