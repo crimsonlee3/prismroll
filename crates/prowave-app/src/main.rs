@@ -2168,6 +2168,21 @@ fn main() -> eframe::Result {
                         app.ui.inspector.track_open = true;
                     }
                 }
+                // `quicksampler`: the Quick Sampler window on a sample (see quick_sampler_ui).
+                if scene.ends_with("quicksampler") {
+                    let ti = app.project.add_track(crate::model::TrackKind::Instrument);
+                    app.project.selected_track = ti;
+                    app.project.tracks[ti].name = "Drum Hit".to_string();
+                    app.project.tracks[ti].sampler = Some(crate::model::SamplerUse::new(
+                        crate::sampler_load::SamplerSource::Audio {
+                            path: std::path::PathBuf::from("/tmp/qs-demo.wav"),
+                            root: 60,
+                            looped: false,
+                        },
+                    ));
+                    app.ui.mixer.quick_sampler =
+                        crate::quick_sampler_ui::open_for(&app.project, ti);
+                }
                 // `select-all`: every region selected (Edit > Select All).
                 if scene == "select-all" {
                     app.ui.tracks.select_all(&app.project);

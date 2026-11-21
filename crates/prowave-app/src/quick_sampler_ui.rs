@@ -15,13 +15,103 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const BINS: usize = 900;
-const WIN_BG: Color32 = Color32::from_rgb(0x24, 0x25, 0x27);
+const WIN_BG: Color32 = Color32::from_rgb(0x1e, 0x20, 0x23);
+const CARD: Color32 = Color32::from_rgb(0x28, 0x2b, 0x2f);
+const CARD_EDGE: Color32 = Color32::from_rgb(0x34, 0x38, 0x3d);
+const ACCENT: Color32 = Color32::from_rgb(0x7e, 0xf0, 0xc0);
+const ACCENT_DIM: Color32 = Color32::from_rgb(0x3f, 0x7f, 0x6b);
 const WAVE_BG: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x1d);
 const WAVE: Color32 = Color32::from_rgb(0x6c, 0xd0, 0x5a);
 const MARK: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x2e);
 const LOOP: Color32 = Color32::from_rgb(0x4a, 0x9e, 0xe0);
 const DIM: Color32 = Color32::from_gray(0x9a);
 const TXT: Color32 = Color32::from_gray(0xe8);
+
+/// A FabFilter-style knob: an arc that fills as the value rises, a pointer, and the value under
+/// it. Dragging up/down turns it; double-click resets to `default`.
+fn knob(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    default: f32,
+    unit: &str,
+    size: f32,
+) -> bool {
+    let (lo, hi) = (*range.start(), *range.end());
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size + 26.0), Sense::click_and_drag());
+    let dial = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + size / 2.0),
+        vec2(size, size),
+    );
+    let c = dial.center();
+    let r = size / 2.0 - 4.0;
+    if resp.dragged() {
+        let step = (hi - lo) / 180.0;
+        *value = (*value - resp.drag_delta().y * step).clamp(lo, hi);
+    }
+    if resp.double_clicked() {
+        *value = default;
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    let f = if hi > lo {
+        (*value - lo) / (hi - lo)
+    } else {
+        0.0
+    };
+    let p = ui.painter();
+    // Well and its track.
+    p.circle_filled(c, r + 3.0, Color32::from_rgb(0x16, 0x18, 0x1a));
+    p.circle_filled(c, r, Color32::from_rgb(0x2f, 0x33, 0x38));
+    // Arc from -225° to 45°, as on a hardware dial.
+    let a0 = -std::f32::consts::PI * 1.25;
+    let a1 = std::f32::consts::PI * 0.25;
+    let steps = 40;
+    let arc = |from: f32, to: f32, color: Color32, width: f32| {
+        let pts: Vec<egui::Pos2> = (0..=steps)
+            .map(|i| {
+                let a = from + (to - from) * i as f32 / steps as f32;
+                c + vec2(a.cos(), a.sin()) * (r + 1.0)
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(width, color)));
+    };
+    arc(a0, a1, Color32::from_gray(0x40), 2.5);
+    arc(a0, a0 + (a1 - a0) * f.clamp(0.0, 1.0), ACCENT, 2.5);
+    let pa = a0 + (a1 - a0) * f.clamp(0.0, 1.0);
+    p.line_segment(
+        [
+            c + vec2(pa.cos(), pa.sin()) * (r * 0.35),
+            c + vec2(pa.cos(), pa.sin()) * (r - 1.0),
+        ],
+        Stroke::new(2.0, TXT),
+    );
+    p.text(
+        pos2(rect.center().x, dial.bottom() + 2.0),
+        Align2::CENTER_TOP,
+        label,
+        FontId::proportional(10.0),
+        DIM,
+    );
+    p.text(
+        pos2(rect.center().x, dial.bottom() + 13.0),
+        Align2::CENTER_TOP,
+        format!(
+            "{}{}",
+            if hi - lo > 20.0 {
+                format!("{value:.0}")
+            } else {
+                format!("{value:.2}")
+            },
+            unit
+        ),
+        FontId::proportional(10.5),
+        TXT,
+    );
+    resp.changed() || resp.drag_stopped() || resp.double_clicked()
+}
 
 fn cache() -> &'static Mutex<HashMap<PathBuf, Vec<(f32, f32)>>> {
     static CACHE: std::sync::OnceLock<Mutex<HashMap<PathBuf, Vec<(f32, f32)>>>> =
@@ -80,7 +170,15 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
         .id(egui::Id::unique("quick_sampler_window"))
         .open(&mut open)
         .resizable(false)
-        .default_width(680.0)
+        // Open in the middle of the screen, clear of the panels, like a plug-in window.
+        .default_pos({
+            let r = ctx.input(|i| i.content_rect());
+            pos2(
+                r.center().x - 350.0,
+                (r.center().y - 220.0).max(r.top() + 40.0),
+            )
+        })
+        .default_width(700.0)
         .frame(
             egui::Frame::NONE
                 .fill(WIN_BG)
@@ -236,68 +334,98 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
                 }
             }
 
+            ui.add_space(10.0);
+
+            // ---- play mode, as segmented pills
+            ui.horizontal(|ui| {
+                for mode in crate::model::QuickMode::ALL {
+                    let on = q.mode == mode;
+                    let text = egui::RichText::new(mode.label()).size(11.0).color(if on {
+                        Color32::from_gray(0x12)
+                    } else {
+                        TXT
+                    });
+                    let button = egui::Button::new(text)
+                        .fill(if on { ACCENT } else { CARD })
+                        .stroke(Stroke::new(1.0, if on { ACCENT } else { CARD_EDGE }))
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .min_size(vec2(74.0, 24.0));
+                    if ui.add(button).clicked() {
+                        q.mode = mode;
+                    }
+                }
+                ui.add_space(10.0);
+                ui.checkbox(&mut q.pitch_track, "Pitch tracking")
+                    .on_hover_text(
+                        "Off: one pitch on every key (drums). On: keys change the pitch.",
+                    );
+            });
             ui.add_space(8.0);
 
-            // ---- controls
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("quick_mode")
-                    .selected_text(q.mode.label())
-                    .show_ui(ui, |ui| {
-                        for mode in crate::model::QuickMode::ALL {
-                            ui.selectable_value(&mut q.mode, mode, mode.label());
-                        }
-                    });
-                ui.checkbox(&mut q.pitch_track, "Pitch tracking");
-                ui.label(egui::RichText::new("Tune").size(10.0).color(DIM));
-                ui.add(
-                    egui::DragValue::new(&mut q.tune_cents)
-                        .speed(1.0)
-                        .range(-2400.0..=2400.0)
-                        .suffix(" ct"),
-                );
-                ui.label(egui::RichText::new("Gain").size(10.0).color(DIM));
-                ui.add(
-                    egui::DragValue::new(&mut q.gain_db)
-                        .speed(0.1)
-                        .range(-60.0..=24.0)
-                        .suffix(" dB"),
-                );
-            });
-            ui.add_space(4.0);
-            // The envelope, Logic-style left to right: A D S R.
-            egui::Grid::new("quick_sampler_env")
-                .num_columns(4)
-                .spacing([18.0, 4.0])
+            // ---- knobs, FabFilter-style: sample edges and tuning on the left, envelope right
+            egui::Frame::NONE
+                .fill(CARD)
+                .stroke(Stroke::new(1.0, CARD_EDGE))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    for name in ["Attack", "Decay", "Sustain", "Release"] {
-                        ui.label(egui::RichText::new(name).size(10.0).color(DIM));
-                    }
-                    ui.end_row();
-                    ui.add(
-                        egui::DragValue::new(&mut q.attack)
-                            .speed(0.001)
-                            .range(0.0005..=8.0)
-                            .suffix(" s"),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut q.decay)
-                            .speed(0.01)
-                            .range(0.0005..=8.0)
-                            .suffix(" s"),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut q.sustain)
-                            .speed(0.01)
-                            .range(0.0..=1.0),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut q.release)
-                            .speed(0.01)
-                            .range(0.001..=8.0)
-                            .suffix(" s"),
-                    );
-                    ui.end_row();
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("SAMPLE")
+                                    .size(8.5)
+                                    .color(ACCENT_DIM)
+                                    .strong(),
+                            );
+                            ui.horizontal(|ui| {
+                                knob(ui, "Start", &mut q.start, 0.0..=0.999, 0.0, "", 62.0);
+                                knob(ui, "End", &mut q.end, 0.001..=1.0, 1.0, "", 62.0);
+                                knob(
+                                    ui,
+                                    "Tune",
+                                    &mut q.tune_cents,
+                                    -2400.0..=2400.0,
+                                    0.0,
+                                    " ct",
+                                    62.0,
+                                );
+                                knob(ui, "Gain", &mut q.gain_db, -60.0..=24.0, 0.0, " dB", 62.0);
+                            });
+                        });
+                        ui.add_space(16.0);
+                        ui.separator();
+                        ui.add_space(16.0);
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("ENVELOPE")
+                                    .size(8.5)
+                                    .color(ACCENT_DIM)
+                                    .strong(),
+                            );
+                            ui.horizontal(|ui| {
+                                knob(ui, "Attack", &mut q.attack, 0.0005..=8.0, 0.001, " s", 62.0);
+                                knob(ui, "Decay", &mut q.decay, 0.0005..=8.0, 0.2, " s", 62.0);
+                                knob(ui, "Sustain", &mut q.sustain, 0.0..=1.0, 1.0, "", 62.0);
+                                knob(ui, "Release", &mut q.release, 0.001..=8.0, 0.02, " s", 62.0);
+                            });
+                        });
+                    });
                 });
+            ui.add_space(6.0);
+            if matches!(
+                q.mode,
+                crate::model::QuickMode::Loop | crate::model::QuickMode::Sustain
+            ) {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Loop").size(10.0).color(DIM));
+                    knob(ui, "From", &mut q.loop_start, 0.0..=0.999, 0.0, "", 44.0);
+                    knob(ui, "To", &mut q.loop_end, 0.001..=1.0, 1.0, "", 44.0);
+                });
+            }
+            // The start/end knobs and the waveform handles are two views of the same values.
+            if q.end < q.start + 0.001 {
+                q.end = q.start + 0.001;
+            }
         });
 
     if let Some(track) = p.tracks.get_mut(ti) {
