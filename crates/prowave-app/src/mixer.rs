@@ -100,6 +100,8 @@ pub struct MixerView {
     pub instrument_search: String,
     /// The text in the Audio FX plug-in picker's search field (see `plugin_picker`).
     pub picker_search: String,
+    /// The Quick Sampler window, while it is open (see `quick_sampler_ui`).
+    pub quick_sampler: Option<crate::quick_sampler_ui::QuickSamplerWindow>,
     /// The text in a hosted plug-in window's parameter search field (see `fx_ui`).
     pub plugin_search: String,
     /// A hosted plug-in is shown as its Controls (the sliders) and not in its own window:
@@ -150,6 +152,7 @@ impl Default for MixerView {
             plugin_controls: false,
             plugin_editor: None,
             fx_drag: None,
+            quick_sampler: None,
             fx_drop: None,
             fx_sweep: None,
         }
@@ -1663,6 +1666,7 @@ pub fn channel_strip(
                         input_r,
                         p,
                         &mut v.instrument_search,
+                        &mut v.quick_sampler,
                         i,
                         slot_id,
                         plug,
@@ -2166,6 +2170,7 @@ fn instrument_slot(
     r: Rect,
     p: &mut Project,
     search: &mut String,
+    quick_sampler: &mut Option<crate::quick_sampler_ui::QuickSamplerWindow>,
     i: usize,
     id: egui::Id,
     fill: Color32,
@@ -2180,8 +2185,12 @@ fn instrument_slot(
     slot(g, r, &fitted, fill, text);
     let resp = ui.interact(r, id, Sense::click());
     if resp.double_clicked() {
+        // A hosted instrument opens its own window; a Quick Sampler opens its editor, which had
+        // no window at all before (Traven: "there's not even a window that shows it").
         if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
             instance.open_editor(&p.tracks[i].name, false);
+        } else if let Some(window) = crate::quick_sampler_ui::open_for(p, i) {
+            *quick_sampler = Some(window);
         }
     }
     if resp.clicked() {

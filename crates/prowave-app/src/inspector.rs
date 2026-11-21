@@ -348,7 +348,7 @@ fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
 }
 
 /// Logic note names: 0 = C-2, 127 = G8.
-fn note_name(n: u8) -> String {
+pub(crate) fn note_name(n: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];

@@ -56,6 +56,7 @@ mod plugin_picker;
 mod plugins;
 mod project_io;
 mod project_settings;
+mod quick_sampler_ui;
 mod recent_files;
 mod recorder;
 mod region_edit;
@@ -1335,6 +1336,7 @@ impl eframe::App for App {
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
         self.cores_window(&ctx);
+        crate::quick_sampler_ui::show(&ctx, &mut self.project, &mut self.ui.mixer.quick_sampler);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
