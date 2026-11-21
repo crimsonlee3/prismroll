@@ -67,11 +67,28 @@ pub fn open(instance: &Instance, title: &str) -> bool {
         Err(_) => return false,
     };
     if let Some(existing) = open.get(&key) {
+        // The user can close the window from its own red button, which never tells us; so the
+        // window's real visibility decides, not our record of it. A closed one is forgotten and
+        // a fresh one is made below, or the plug-in could never be reopened.
         // SAFETY: `existing.window` is a live NSWindow while it is in this map.
-        unsafe {
-            msg!((), existing.window, "makeKeyAndOrderFront:", Id: std::ptr::null_mut());
+        let visible: bool = unsafe { msg!(bool, existing.window, "isVisible") };
+        if visible {
+            // SAFETY: as above; ordering a visible window to the front is safe.
+            unsafe {
+                msg!((), existing.window, "makeKeyAndOrderFront:", Id: std::ptr::null_mut());
+            }
+            return true;
         }
-        return true;
+        if let Some(gone) = open.remove(&key) {
+            if let Kind::Local(local) = &instance.0 {
+                // Let the plug-in drop the view it built in the window that just closed.
+                local.backend().main_editor_close();
+            }
+            // SAFETY: removed from the map, so nothing else will touch it.
+            unsafe {
+                msg!((), gone.window, "release");
+            }
+        }
     }
     // SAFETY: AppKit is called on the main thread (the UI thread) with the argument types each
     // selector takes. Every object made here is kept alive by the window's own ownership rules
