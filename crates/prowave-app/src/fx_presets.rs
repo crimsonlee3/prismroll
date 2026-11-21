@@ -1,0 +1,1427 @@
+//! Presets and A/B/C/D snapshots for the stock plug-in windows.
+//!
+//! Two kinds of preset:
+//!
+//! * **Factory presets** are data in this file ([`factory_presets`]): a small, curated set per
+//!   [`FxKind`] that Logic's own library would have (Channel EQ "Vocal · Air and Body",
+//!   Compressor "Drum Punch", Limiter "Master -1 dB"…). They cannot be overwritten or deleted.
+//! * **User presets** are one small JSON file per preset under
+//!   `<config folder>/prowave/fx-presets/` (the folder [`crate::recent_files::config_dir`]
+//!   names). A preset name is validated before it becomes a file name, and the file name is
+//!   built only from ASCII letters, digits, `_`, `-`, spaces and a hash of the display name, so
+//!   a name such as `../../evil` is refused rather than written outside the folder.
+//!
+//! The plug-in window also has four snapshots per insert (Logic's A/B/C/D). Those are not
+//! presets: they live in memory here, keyed by the strip and the insert slot the window already
+//! knows (`(track, slot)`; [`crate::mixer::MASTER_STRIP`] is the Stereo Out strip). The project
+//! file keeps the chosen preset name, the four snapshots and which one is active, so reopening
+//! a project brings the window back as it was (see `crate::project_io`).
+//!
+//! The window wires this module as:
+//!
+//! * preset field: [`list`], [`load`], [`save`], [`delete`], [`rename`], [`next`], [`previous`],
+//!   then [`set_preset_name`];
+//! * A/B/C/D buttons: [`ab_active`], [`ab_store`], [`ab_switch`], [`ab_copy`], [`ab_params`].
+// The consumers are the plug-in windows (`fx_ui.rs`) and the project loader; the window half of
+// the seam lands with that file, so not every entry point has a caller in a build without it.
+#![allow(dead_code)]
+use prowave_engine::{FxKind, MAX_FX_PARAMS};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+/// How many snapshots an insert keeps: A, B, C and D.
+pub const SNAPSHOT_COUNT: usize = 4;
+/// Longest preset name accepted (Logic's field has room for about this much text).
+pub const MAX_PRESET_NAME: usize = 64;
+/// Folder under the app's config folder that holds the user presets.
+pub const PRESET_DIR: &str = "fx-presets";
+/// Largest user-preset file read (the files are a handful of numbers each).
+const MAX_PRESET_BYTES: u64 = 64 << 10;
+
+/// A preset's display name, and whether it is a factory one (which cannot be deleted or
+/// overwritten) or a user one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresetName {
+    pub name: String,
+    pub factory: bool,
+}
+
+impl PresetName {
+    pub fn is_factory(&self) -> bool {
+        self.factory
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.name
+    }
+}
+
+impl std::fmt::Display for PresetName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// What [`load`] returns: the effect kind the preset belongs to and its parameter values in the
+/// effect's own units (dB, Hz, ms, 0..1), clamped to the kind's ranges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InsertParams {
+    pub kind: FxKind,
+    pub params: [f32; MAX_FX_PARAMS],
+}
+
+/// Why a preset operation was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresetError {
+    /// The name is empty, too long, or could name a path instead of a preset.
+    BadName,
+    /// A factory preset cannot be overwritten, renamed or deleted.
+    Factory,
+    /// A user preset with the new name already exists (rename does not overwrite it).
+    Exists,
+    /// No config folder is known, so there is nowhere to keep user presets.
+    NoConfigDir,
+    /// The preset file could not be read or written.
+    Io(String),
+}
+
+impl std::fmt::Display for PresetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadName => f.write_str("invalid preset name"),
+            Self::Factory => f.write_str("factory presets cannot be changed"),
+            Self::Exists => f.write_str("a preset with that name already exists"),
+            Self::NoConfigDir => f.write_str("no config folder for user presets"),
+            Self::Io(e) => write!(f, "preset file error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for PresetError {}
+
+// ---------------------------------------------------------------------------------------------
+// Factory presets: data in code, one small set per effect.
+// ---------------------------------------------------------------------------------------------
+
+/// One factory preset: its name and the parameters it sets, as `(index, value)` overrides of
+/// the kind's defaults. Storing overrides rather than full arrays keeps the data readable and
+/// means a default the effect gains later is inherited by every preset that did not touch it.
+struct FactoryPreset {
+    name: &'static str,
+    values: &'static [(usize, f32)],
+}
+
+const EQ_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Vocal · Air and Body",
+        values: &[(0, -2.0), (1, 1.5), (2, 2_500.0), (3, 1.0), (4, 3.0)],
+    },
+    FactoryPreset {
+        name: "Drum Bus",
+        values: &[(0, 2.5), (1, -2.0), (2, 400.0), (3, 1.4), (4, 1.5)],
+    },
+    FactoryPreset {
+        name: "Acoustic Guitar",
+        values: &[(0, -1.0), (1, 2.0), (2, 3_200.0), (3, 1.2), (4, 1.5)],
+    },
+    FactoryPreset {
+        name: "Podcast Voice",
+        values: &[(0, -4.0), (1, 2.5), (2, 1_800.0), (3, 0.8), (4, 2.0)],
+    },
+];
+
+const COMP_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Vocal Level",
+        values: &[(0, -24.0), (1, 3.0), (2, 8.0), (3, 140.0), (4, 4.0)],
+    },
+    FactoryPreset {
+        name: "Drum Punch",
+        values: &[(0, -18.0), (1, 5.0), (2, 20.0), (3, 80.0), (4, 3.0)],
+    },
+    FactoryPreset {
+        name: "Bass Control",
+        values: &[(0, -22.0), (1, 4.0), (2, 15.0), (3, 150.0), (4, 3.0)],
+    },
+    FactoryPreset {
+        name: "Mix Glue",
+        values: &[(0, -14.0), (1, 2.0), (2, 30.0), (3, 250.0), (4, 1.5)],
+    },
+];
+
+const MULTICOMP_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Master Glue",
+        values: &[
+            (0, -20.0),
+            (1, 2.0),
+            (2, 1.0),
+            (4, -20.0),
+            (5, 2.0),
+            (6, 0.5),
+            (8, -18.0),
+            (9, 2.0),
+            (10, 0.5),
+            (11, 25.0),
+            (12, 250.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Drum Bus",
+        values: &[
+            (0, -18.0),
+            (1, 4.0),
+            (2, 2.0),
+            (4, -20.0),
+            (5, 3.0),
+            (6, 1.0),
+            (8, -22.0),
+            (9, 3.0),
+            (10, 1.0),
+            (11, 15.0),
+            (12, 120.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Vocal Balance",
+        values: &[
+            (0, -24.0),
+            (1, 3.0),
+            (2, 1.0),
+            (4, -20.0),
+            (5, 3.5),
+            (6, 2.0),
+            (8, -24.0),
+            (9, 2.0),
+            (10, 0.0),
+            (11, 8.0),
+            (12, 140.0),
+        ],
+    },
+];
+
+const REVERB_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Small Room",
+        values: &[
+            (0, 8.0),
+            (1, 0.8),
+            (2, 40.0),
+            (6, -6.0),
+            (7, -12.0),
+            (11, 0.8),
+            (13, 12.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Vocal Plate",
+        values: &[
+            (0, 25.0),
+            (1, 2.4),
+            (2, 70.0),
+            (6, -9.0),
+            (7, -12.0),
+            (11, 2.4),
+        ],
+    },
+    FactoryPreset {
+        name: "Hall",
+        values: &[
+            (0, 25.0),
+            (1, 4.5),
+            (2, 100.0),
+            (6, -12.5),
+            (7, -7.0),
+            (11, 4.5),
+        ],
+    },
+    FactoryPreset {
+        name: "Ambient Cloud",
+        values: &[
+            (0, 50.0),
+            (1, 8.0),
+            (2, 150.0),
+            (6, -18.0),
+            (7, -9.0),
+            (11, 8.0),
+            (16, 1.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Reverse Swell",
+        values: &[
+            (0, 15.0),
+            (1, 3.5),
+            (2, 80.0),
+            (6, -14.0),
+            (7, -10.0),
+            (11, 3.5),
+            (15, 1.0),
+        ],
+    },
+];
+
+const DELAY_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Quarter Note",
+        values: &[(0, 500.0), (1, 0.35), (2, 6_000.0), (3, 0.0), (4, 0.28)],
+    },
+    FactoryPreset {
+        name: "Slapback",
+        values: &[(0, 90.0), (1, 0.12), (2, 4_500.0), (4, 0.22)],
+    },
+    FactoryPreset {
+        name: "Dub Echo",
+        values: &[(0, 750.0), (1, 0.6), (2, 2_500.0), (3, 1.0), (4, 0.4)],
+    },
+    FactoryPreset {
+        name: "Ping-Pong 1/8",
+        values: &[(0, 250.0), (1, 0.4), (2, 7_000.0), (3, 1.0), (4, 0.3)],
+    },
+];
+
+const CHORUS_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Lush",
+        values: &[(0, 0.45), (1, 5.0), (2, 0.5)],
+    },
+    FactoryPreset {
+        name: "Subtle Width",
+        values: &[(0, 0.3), (1, 1.5), (2, 0.3)],
+    },
+    FactoryPreset {
+        name: "Ensemble",
+        values: &[(0, 1.2), (1, 4.0), (2, 0.55)],
+    },
+];
+
+const PHASER_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Slow Sweep",
+        values: &[(0, 0.12), (1, 0.8), (2, 0.45), (3, 0.5)],
+    },
+    FactoryPreset {
+        name: "Jet Flange",
+        values: &[(0, 0.3), (1, 0.95), (2, 0.75), (3, 0.5)],
+    },
+    FactoryPreset {
+        name: "Gentle Movement",
+        values: &[(0, 0.25), (1, 0.4), (2, 0.2), (3, 0.35)],
+    },
+];
+
+const DRIVE_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Warm Drive",
+        values: &[(0, 5.0), (1, 7_000.0), (2, -2.0), (3, 0.6)],
+    },
+    FactoryPreset {
+        name: "Crunch",
+        values: &[(0, 14.0), (1, 6_000.0), (2, -4.0), (3, 0.8)],
+    },
+    FactoryPreset {
+        name: "Fuzz Edge",
+        values: &[(0, 28.0), (1, 5_000.0), (2, -6.0), (3, 0.9)],
+    },
+];
+
+const FILTER_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Low-Pass 800 Hz",
+        values: &[(0, 800.0), (1, 1.2), (2, 0.0)],
+    },
+    FactoryPreset {
+        name: "High-Pass 120 Hz",
+        values: &[(0, 120.0), (1, 0.8), (2, 1.0)],
+    },
+    FactoryPreset {
+        name: "Resonant Sweep",
+        values: &[(0, 2_500.0), (1, 6.0), (2, 0.0)],
+    },
+];
+
+const GATE_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Tight Drums",
+        values: &[(0, -40.0), (1, -80.0), (2, 0.3), (3, 20.0), (4, 80.0)],
+    },
+    FactoryPreset {
+        name: "Vocal Cleanup",
+        values: &[(0, -55.0), (1, -60.0), (2, 2.0), (3, 80.0), (4, 200.0)],
+    },
+];
+
+const LIMITER_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Master -1 dB",
+        values: &[(0, 4.0), (1, -1.0), (2, 80.0)],
+    },
+    FactoryPreset {
+        name: "Master -0.3 dB",
+        values: &[(0, 3.0), (1, -0.3), (2, 100.0)],
+    },
+    FactoryPreset {
+        name: "Loud Master",
+        values: &[(0, 8.0), (1, -0.1), (2, 50.0)],
+    },
+];
+
+const MULTIEQ_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Smiley",
+        values: &[
+            (0, 60.0),
+            (1, 3.0),
+            (5, 800.0),
+            (6, -2.0),
+            (11, 6_000.0),
+            (12, 2.0),
+            (14, 12_000.0),
+            (15, 4.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Vocal Presence",
+        values: &[
+            (0, 100.0),
+            (1, -2.0),
+            (2, 250.0),
+            (3, -1.0),
+            (5, 3_000.0),
+            (6, 2.0),
+            (9, 5_500.0),
+            (12, 1.5),
+            (14, 10_000.0),
+            (15, 1.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Drum Tilt",
+        values: &[
+            (0, 80.0),
+            (1, 2.0),
+            (5, 3_000.0),
+            (6, 1.0),
+            (9, 8_000.0),
+            (12, -1.0),
+            (14, 12_000.0),
+            (15, -2.0),
+        ],
+    },
+];
+
+const AMP_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Clean Combo",
+        values: &[
+            (0, 0.0),
+            (1, 8.0),
+            (2, 1.0),
+            (3, 0.0),
+            (4, 1.0),
+            (5, 5.0),
+            (6, -6.0),
+            (7, 0.0),
+            (8, 0.5),
+        ],
+    },
+    FactoryPreset {
+        name: "British Crunch",
+        values: &[
+            (0, 2.0),
+            (1, 18.0),
+            (2, 0.0),
+            (3, -1.0),
+            (4, 2.0),
+            (5, 6.0),
+            (6, -8.0),
+            (7, 1.0),
+            (8, 0.5),
+        ],
+    },
+    FactoryPreset {
+        name: "Plexi Lead",
+        values: &[
+            (0, 3.0),
+            (1, 26.0),
+            (2, -1.0),
+            (3, 1.0),
+            (4, 3.0),
+            (5, 7.0),
+            (6, -9.0),
+            (7, 1.0),
+            (8, 0.4),
+        ],
+    },
+    FactoryPreset {
+        name: "Bass Amp",
+        values: &[
+            (0, 4.0),
+            (1, 10.0),
+            (2, 3.0),
+            (3, -2.0),
+            (4, 0.0),
+            (5, 3.0),
+            (6, -6.0),
+            (7, 2.0),
+            (8, 0.5),
+        ],
+    },
+];
+
+const PULT_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Vocal Air",
+        values: &[
+            (0, 1.0),
+            (1, 0.0),
+            (3, 0.0),
+            (4, 0.0),
+            (5, 4.0),
+            (6, 4.0),
+            (7, 6.0),
+            (8, 0.0),
+            (9, 1.0),
+            (10, 2.0),
+            (11, 0.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Bass Warmth",
+        values: &[
+            (0, 1.0),
+            (1, 1.0),
+            (2, 1.0),
+            (3, 5.0),
+            (4, 0.0),
+            (5, 0.0),
+            (6, 3.0),
+            (7, 5.0),
+            (8, 0.0),
+            (9, 0.0),
+            (10, 3.0),
+            (11, 1.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Bus Glue",
+        values: &[
+            (0, 1.0),
+            (1, 0.0),
+            (2, 2.0),
+            (3, 3.0),
+            (4, 1.0),
+            (5, 2.0),
+            (6, 4.0),
+            (7, 5.0),
+            (8, 1.0),
+            (9, 1.0),
+            (10, 4.0),
+            (11, -0.5),
+        ],
+    },
+];
+
+/// The factory presets of `kind`, in the order the preset field lists them.
+fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
+    match kind {
+        FxKind::ChannelEq => EQ_FACTORY,
+        FxKind::Compressor => COMP_FACTORY,
+        FxKind::MultiComp => MULTICOMP_FACTORY,
+        FxKind::Reverb => REVERB_FACTORY,
+        FxKind::Delay => DELAY_FACTORY,
+        FxKind::Chorus => CHORUS_FACTORY,
+        FxKind::Phaser => PHASER_FACTORY,
+        FxKind::Overdrive => DRIVE_FACTORY,
+        FxKind::Filter => FILTER_FACTORY,
+        FxKind::Gate => GATE_FACTORY,
+        FxKind::Limiter => LIMITER_FACTORY,
+        FxKind::MultiEq => MULTIEQ_FACTORY,
+        FxKind::Amp => AMP_FACTORY,
+        FxKind::PultEq => PULT_FACTORY,
+        // A hosted plug-in has its own settings and its own preset format; none of ours.
+        FxKind::Plugin => &[],
+    }
+}
+
+/// The parameter array of a factory preset: the kind's defaults with the preset's overrides,
+/// clamped to the kind's ranges. Unused slots stay zero, as everywhere else.
+fn factory_params(kind: FxKind, preset: &FactoryPreset) -> [f32; MAX_FX_PARAMS] {
+    let mut params = kind.defaults();
+    for &(index, value) in preset.values {
+        if let Some(slot) = params.get_mut(index) {
+            *slot = value;
+        }
+    }
+    kind.clamp_params(params)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preset names and files.
+// ---------------------------------------------------------------------------------------------
+
+/// Whether `name` may be a preset name. Names are refused, never repaired, when they could
+/// name a path or a hidden file; a refused name is a [`PresetError::BadName`] on save and a
+/// `None` from [`load`] (an unknown name never falls back to a default sound).
+pub fn is_valid_preset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_PRESET_NAME
+        && name == name.trim()
+        && name != "."
+        && name != ".."
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
+}
+
+/// The file name of the user preset `name` of `kind`: the kind, the name reduced to ASCII
+/// letters, digits, `_`, `-` and spaces, and a hash of the exact name so two names that reduce
+/// alike never share a file. A refused name never reaches here (see [`is_valid_preset_name`]).
+fn preset_file_stem(kind: FxKind, name: &str) -> String {
+    let mut stem = String::with_capacity(96);
+    for c in kind.name().chars() {
+        stem.push(if c.is_ascii_alphanumeric() {
+            c.to_ascii_lowercase()
+        } else {
+            '_'
+        });
+    }
+    stem.push_str("--");
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            stem.push(c.to_ascii_lowercase());
+        } else if matches!(c, ' ' | '-' | '_') {
+            stem.push(c);
+        } else {
+            stem.push('_');
+        }
+    }
+    stem.push_str(&format!("--{:08x}.json", fnv1a(name.as_bytes())));
+    stem
+}
+
+/// FNV-1a, so a preset's file name is the same across runs and machines.
+fn fnv1a(bytes: &[u8]) -> u32 {
+    let mut hash = 0x811c_9dc5u32;
+    for byte in bytes {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+/// The content of one user preset file: which effect it belongs to, its display name and its
+/// parameter values. (The app crate has `serde_json` but not `serde`'s derive, so the tiny file
+/// is read and written as a JSON value.)
+struct PresetFile {
+    kind: String,
+    name: String,
+    params: Vec<f32>,
+}
+
+/// Reads and checks one preset file; `None` for anything unreadable, oversized, or not a preset.
+fn read_preset(path: &Path) -> Option<PresetFile> {
+    let too_big = std::fs::metadata(path)
+        .map(|meta| meta.len() > MAX_PRESET_BYTES)
+        .unwrap_or(true);
+    if too_big {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let kind = value.get("kind")?.as_str()?.to_string();
+    let name = value.get("name")?.as_str()?.to_string();
+    let params = value
+        .get("params")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_f64)
+        .map(|value| value as f32)
+        .take(MAX_FX_PARAMS)
+        .collect();
+    Some(PresetFile { kind, name, params })
+}
+
+/// The JSON text of one user preset file.
+fn preset_json(kind: FxKind, name: &str, params: &[f32]) -> Vec<u8> {
+    let value = serde_json::json!({
+        "version": 1,
+        "kind": kind.name(),
+        "name": name,
+        "params": params,
+    });
+    // A value made of a string, a number and an array of numbers always serialises.
+    serde_json::to_vec_pretty(&value).unwrap_or_default()
+}
+
+/// `kind`'s defaults with `values` written over them and the result clamped to its ranges.
+fn params_from_values(kind: FxKind, values: &[f32]) -> [f32; MAX_FX_PARAMS] {
+    let mut params = kind.defaults();
+    for (slot, value) in params.iter_mut().zip(values) {
+        *slot = *value;
+    }
+    kind.clamp_params(params)
+}
+
+/// A folder of user presets. [`new`](Self::new) is the real one in the app's config folder;
+/// the tests use a temporary folder, which is why the methods take `&self` instead of reaching
+/// for the config folder on every call.
+pub struct PresetStore {
+    dir: Option<PathBuf>,
+}
+
+impl PresetStore {
+    /// The user presets in `<config folder>/prowave/fx-presets`.
+    pub fn new() -> Self {
+        Self {
+            dir: crate::recent_files::config_dir().map(|dir| dir.join(PRESET_DIR)),
+        }
+    }
+
+    /// A store in `dir` (tests).
+    #[cfg(test)]
+    fn at(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: Some(dir.into()),
+        }
+    }
+
+    /// The file a saved preset of `kind` and `name` lives in. Refuses a name that could leave
+    /// the preset folder.
+    fn file_for(&self, kind: FxKind, name: &str) -> Result<PathBuf, PresetError> {
+        if !is_valid_preset_name(name) {
+            return Err(PresetError::BadName);
+        }
+        let dir = self.dir.as_ref().ok_or(PresetError::NoConfigDir)?;
+        let path = dir.join(preset_file_stem(kind, name));
+        // Defence in depth: the stem has no separator, and the result must sit in the folder.
+        if path.parent() != Some(dir.as_path()) {
+            return Err(PresetError::BadName);
+        }
+        Ok(path)
+    }
+
+    /// The user presets of `kind`: display name and file, sorted by name (case-insensitive).
+    fn user_presets(&self, kind: FxKind) -> Vec<(String, PathBuf)> {
+        let Some(dir) = &self.dir else {
+            return Vec::new();
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut found: HashMap<String, PathBuf> = HashMap::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(preset) = read_preset(&path) else {
+                continue;
+            };
+            if preset.kind != kind.name() || !is_valid_preset_name(&preset.name) {
+                continue;
+            }
+            found.entry(preset.name).or_insert(path);
+        }
+        let mut list: Vec<(String, PathBuf)> = found.into_iter().collect();
+        list.sort_by(|a, b| {
+            a.0.to_lowercase()
+                .cmp(&b.0.to_lowercase())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        list
+    }
+
+    /// Factory presets first (in their curated order), then this kind's user presets A-Z.
+    pub fn list(&self, kind: FxKind) -> Vec<PresetName> {
+        let mut out: Vec<PresetName> = factory_presets(kind)
+            .iter()
+            .map(|preset| PresetName {
+                name: preset.name.to_string(),
+                factory: true,
+            })
+            .collect();
+        for (name, _) in self.user_presets(kind) {
+            if out.iter().any(|preset| preset.name == name) {
+                continue; // a factory preset of the same name wins
+            }
+            out.push(PresetName {
+                name,
+                factory: false,
+            });
+        }
+        out
+    }
+
+    /// The settings of `kind`'s preset `name`; `None` when no such preset exists (the caller
+    /// must not fall back to a default sound: an unknown name is refused).
+    pub fn load(&self, kind: FxKind, name: &str) -> Option<InsertParams> {
+        if let Some(preset) = factory_presets(kind).iter().find(|p| p.name == name) {
+            return Some(InsertParams {
+                kind,
+                params: factory_params(kind, preset),
+            });
+        }
+        if !is_valid_preset_name(name) {
+            return None;
+        }
+        let (_, path) = self
+            .user_presets(kind)
+            .into_iter()
+            .find(|(preset, _)| preset == name)?;
+        let file = read_preset(&path)?;
+        Some(InsertParams {
+            kind,
+            params: params_from_values(kind, &file.params),
+        })
+    }
+
+    /// Saves `params` as `kind`'s user preset `name` (overwriting the user preset of that name).
+    /// A factory preset's name is refused, as is a name that could name a path.
+    pub fn save(
+        &self,
+        kind: FxKind,
+        name: &str,
+        params: [f32; MAX_FX_PARAMS],
+    ) -> Result<(), PresetError> {
+        if factory_presets(kind)
+            .iter()
+            .any(|preset| preset.name == name)
+        {
+            return Err(PresetError::Factory);
+        }
+        let path = self.file_for(kind, name)?;
+        let dir = path.parent().ok_or(PresetError::NoConfigDir)?;
+        std::fs::create_dir_all(dir).map_err(|e| PresetError::Io(e.to_string()))?;
+        let clamped = kind.clamp_params(params);
+        let json = preset_json(kind, name, &clamped[..kind.params().len()]);
+        std::fs::write(&path, json).map_err(|e| PresetError::Io(e.to_string()))
+    }
+
+    /// Deletes the user preset `kind`/`name`; `Ok(false)` when there is no such user preset.
+    /// Factory presets are refused.
+    pub fn delete(&self, kind: FxKind, name: &str) -> Result<bool, PresetError> {
+        if factory_presets(kind)
+            .iter()
+            .any(|preset| preset.name == name)
+        {
+            return Err(PresetError::Factory);
+        }
+        let Some((_, path)) = self
+            .user_presets(kind)
+            .into_iter()
+            .find(|(preset, _)| preset == name)
+        else {
+            return Ok(false);
+        };
+        std::fs::remove_file(&path).map_err(|e| PresetError::Io(e.to_string()))?;
+        Ok(true)
+    }
+
+    /// Renames the user preset `from` to `to`; `Ok(false)` when `from` does not exist. A factory
+    /// preset's name is refused on either side, and an existing user preset `to` is not
+    /// overwritten ([`PresetError::Exists`]).
+    pub fn rename(&self, kind: FxKind, from: &str, to: &str) -> Result<bool, PresetError> {
+        if factory_presets(kind)
+            .iter()
+            .any(|preset| preset.name == from)
+        {
+            return Err(PresetError::Factory);
+        }
+        if !self.user_presets(kind).iter().any(|(name, _)| name == from) {
+            return Ok(false);
+        }
+        if from == to {
+            return Ok(true);
+        }
+        if !is_valid_preset_name(to) {
+            return Err(PresetError::BadName);
+        }
+        if factory_presets(kind).iter().any(|preset| preset.name == to) {
+            return Err(PresetError::Factory);
+        }
+        if self.user_presets(kind).iter().any(|(name, _)| name == to) {
+            return Err(PresetError::Exists);
+        }
+        let Some((_, old_path)) = self
+            .user_presets(kind)
+            .into_iter()
+            .find(|(name, _)| name == from)
+        else {
+            return Ok(false);
+        };
+        let file = read_preset(&old_path).ok_or(PresetError::BadName)?;
+        let new_path = self.file_for(kind, to)?;
+        let dir = new_path.parent().ok_or(PresetError::NoConfigDir)?;
+        std::fs::create_dir_all(dir).map_err(|e| PresetError::Io(e.to_string()))?;
+        let json = preset_json(kind, to, &file.params);
+        std::fs::write(&new_path, json).map_err(|e| PresetError::Io(e.to_string()))?;
+        std::fs::remove_file(&old_path).map_err(|e| PresetError::Io(e.to_string()))?;
+        Ok(true)
+    }
+
+    /// The preset after `current`, wrapping from the last to the first. `current` that is not
+    /// in the list (or is empty) gives the first preset.
+    pub fn next(&self, kind: FxKind, current: &str) -> Option<PresetName> {
+        let list = self.list(kind);
+        let index = match list.iter().position(|preset| preset.name == current) {
+            Some(index) => (index + 1) % list.len(),
+            None => 0,
+        };
+        list.into_iter().nth(index)
+    }
+
+    /// The preset before `current`, wrapping from the first to the last.
+    pub fn previous(&self, kind: FxKind, current: &str) -> Option<PresetName> {
+        let list = self.list(kind);
+        let index = match list.iter().position(|preset| preset.name == current) {
+            Some(0) => list.len() - 1,
+            Some(index) => index - 1,
+            None => list.len().checked_sub(1)?,
+        };
+        list.into_iter().nth(index)
+    }
+}
+
+impl Default for PresetStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The presets of `kind`: factory first, then the user ones A-Z.
+pub fn list(kind: FxKind) -> Vec<PresetName> {
+    PresetStore::new().list(kind)
+}
+
+/// The settings of `kind`'s preset `name`; `None` when no such preset exists.
+pub fn load(kind: FxKind, name: &str) -> Option<InsertParams> {
+    PresetStore::new().load(kind, name)
+}
+
+/// Saves `params` as `kind`'s user preset `name`.
+pub fn save(kind: FxKind, name: &str, params: [f32; MAX_FX_PARAMS]) -> Result<(), PresetError> {
+    PresetStore::new().save(kind, name, params)
+}
+
+/// Deletes `kind`'s user preset `name`; `Ok(false)` when there is none.
+pub fn delete(kind: FxKind, name: &str) -> Result<bool, PresetError> {
+    PresetStore::new().delete(kind, name)
+}
+
+/// Renames `kind`'s user preset `from` to `to`; `Ok(false)` when `from` does not exist.
+pub fn rename(kind: FxKind, from: &str, to: &str) -> Result<bool, PresetError> {
+    PresetStore::new().rename(kind, from, to)
+}
+
+/// The preset after `current` (wrapping).
+pub fn next(kind: FxKind, current: &str) -> Option<PresetName> {
+    PresetStore::new().next(kind, current)
+}
+
+/// The preset before `current` (wrapping).
+pub fn previous(kind: FxKind, current: &str) -> Option<PresetName> {
+    PresetStore::new().previous(kind, current)
+}
+
+/// The names only, for a combo box that wants `Vec<String>`.
+pub fn names(kind: FxKind) -> Vec<String> {
+    list(kind).into_iter().map(|preset| preset.name).collect()
+}
+
+/// The parameter array only (the `[f32; MAX_FX_PARAMS]` half of [`InsertParams`]).
+pub fn load_params(kind: FxKind, name: &str) -> Option<[f32; MAX_FX_PARAMS]> {
+    load(kind, name).map(|preset| preset.params)
+}
+
+// ---------------------------------------------------------------------------------------------
+// A/B/C/D snapshots, in memory per insert.
+// ---------------------------------------------------------------------------------------------
+
+/// What is remembered for one insert between frames: the preset field's name and the four
+/// snapshots with the active one. The window and the project file are the only readers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InsertState {
+    /// The chosen preset's name (`None`: not a named preset).
+    pub preset: Option<String>,
+    /// A, B, C, D; `None` is a slot that holds nothing yet.
+    pub snapshots: [Option<[f32; MAX_FX_PARAMS]>; SNAPSHOT_COUNT],
+    /// 0 = A … 3 = D.
+    pub active: usize,
+}
+
+impl Default for InsertState {
+    fn default() -> Self {
+        Self {
+            preset: None,
+            snapshots: [None; SNAPSHOT_COUNT],
+            active: 0,
+        }
+    }
+}
+
+impl InsertState {
+    /// The active snapshot, always a valid index.
+    pub fn active(&self) -> usize {
+        self.active.min(SNAPSHOT_COUNT - 1)
+    }
+
+    /// Snapshot `index`, or `None` when it holds nothing.
+    pub fn params(&self, index: usize) -> Option<[f32; MAX_FX_PARAMS]> {
+        self.snapshots.get(index).copied().flatten()
+    }
+
+    /// Keeps snapshot `index` in step with the live settings.
+    pub fn store(&mut self, index: usize, params: &[f32; MAX_FX_PARAMS]) {
+        if let Some(slot) = self.snapshots.get_mut(index) {
+            *slot = Some(*params);
+        }
+    }
+
+    /// Switches to snapshot `to`, first saving `current` into the snapshot that was active, and
+    /// returns the settings the window must show. A slot that was empty becomes `current`
+    /// (switching to an empty slot keeps the sound, as in Logic). `None` for an invalid index.
+    pub fn switch(
+        &mut self,
+        to: usize,
+        current: &[f32; MAX_FX_PARAMS],
+    ) -> Option<[f32; MAX_FX_PARAMS]> {
+        if to >= SNAPSHOT_COUNT {
+            return None;
+        }
+        self.store(self.active(), current);
+        self.active = to;
+        if self.snapshots[to].is_none() {
+            self.snapshots[to] = Some(*current);
+        }
+        self.snapshots[to]
+    }
+
+    /// Copies snapshot `from` to `to`, saving `current` into the active snapshot first so a copy
+    /// from the active one takes the live settings. Returns false for an invalid pair or an
+    /// empty `from` (apart from the active slot, which `current` fills).
+    pub fn copy(&mut self, from: usize, to: usize, current: &[f32; MAX_FX_PARAMS]) -> bool {
+        if from >= SNAPSHOT_COUNT || to >= SNAPSHOT_COUNT || from == to {
+            return false;
+        }
+        self.store(self.active(), current);
+        let Some(source) = self.snapshots[from] else {
+            return false;
+        };
+        self.snapshots[to] = Some(source);
+        true
+    }
+}
+
+/// Every insert's remembered state, by `(track, slot)`.
+#[derive(Default)]
+struct Registry {
+    inserts: HashMap<(usize, usize), InsertState>,
+}
+
+fn registry() -> MutexGuard<'static, Registry> {
+    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    let registry = REGISTRY.get_or_init(|| Mutex::new(Registry::default()));
+    match registry.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Runs `f` on the state of one insert, creating a default state if there was none.
+fn with_insert<R>(track: usize, slot: usize, f: impl FnOnce(&mut InsertState) -> R) -> R {
+    let mut registry = registry();
+    f(registry.inserts.entry((track, slot)).or_default())
+}
+
+/// The remembered state of the insert at `slot` of `track` (a copy).
+pub fn insert_state(track: usize, slot: usize) -> InsertState {
+    let registry = registry();
+    registry
+        .inserts
+        .get(&(track, slot))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Puts a state back (the project loader). The active snapshot is held to a valid index; an
+/// all-default state is dropped so the table does not grow with every insert ever seen.
+pub fn set_insert_state(track: usize, slot: usize, mut state: InsertState) {
+    state.active = state.active();
+    let mut registry = registry();
+    if state == InsertState::default() {
+        registry.inserts.remove(&(track, slot));
+    } else {
+        registry.inserts.insert((track, slot), state);
+    }
+}
+
+/// Forgets every insert's preset name and snapshots (a new or newly opened project).
+pub fn clear() {
+    registry().inserts.clear();
+}
+
+/// The state to write for an insert, with the live settings put into the active snapshot of the
+/// copy (not of the live state), so the project file always has the sound the window shows while
+/// saving stays a read: a save must not change what the window is showing.
+pub(crate) fn state_for_save(
+    track: usize,
+    slot: usize,
+    current: &[f32; MAX_FX_PARAMS],
+) -> InsertState {
+    let mut state = insert_state(track, slot);
+    state.active = state.active();
+    state.store(state.active, current);
+    state
+}
+
+/// The active snapshot of `track`'s insert `slot` (0 = A).
+pub fn ab_active(track: usize, slot: usize) -> usize {
+    insert_state(track, slot).active()
+}
+
+/// Snapshot `index` of `track`'s insert `slot`, or `None` when it holds nothing.
+pub fn ab_params(track: usize, slot: usize, index: usize) -> Option<[f32; MAX_FX_PARAMS]> {
+    insert_state(track, slot).params(index)
+}
+
+/// Remembers `params` as snapshot `index`.
+pub fn ab_store(track: usize, slot: usize, index: usize, params: &[f32; MAX_FX_PARAMS]) {
+    with_insert(track, slot, |state| state.store(index, params));
+}
+
+/// Switches to snapshot `to`, keeping `current` in the snapshot that was active. Returns the
+/// settings to show; the window stores them in the insert.
+pub fn ab_switch(
+    track: usize,
+    slot: usize,
+    to: usize,
+    current: &[f32; MAX_FX_PARAMS],
+) -> Option<[f32; MAX_FX_PARAMS]> {
+    with_insert(track, slot, |state| state.switch(to, current))
+}
+
+/// Copies snapshot `from` to `to` (the active slot's live settings count as `current`).
+pub fn ab_copy(
+    track: usize,
+    slot: usize,
+    from: usize,
+    to: usize,
+    current: &[f32; MAX_FX_PARAMS],
+) -> bool {
+    with_insert(track, slot, |state| state.copy(from, to, current))
+}
+
+/// The preset name shown for `track`'s insert `slot`.
+pub fn preset_name(track: usize, slot: usize) -> Option<String> {
+    insert_state(track, slot).preset
+}
+
+/// Sets the preset name shown for `track`'s insert `slot`. An invalid name (or `None`) clears
+/// it rather than being stored.
+pub fn set_preset_name(track: usize, slot: usize, name: Option<&str>) {
+    let name = name
+        .filter(|name| is_valid_preset_name(name))
+        .map(str::to_string);
+    with_insert(track, slot, |state| state.preset = name);
+}
+
+/// Serialises the tests that touch the process-wide table above (the other tests use local
+/// [`InsertState`]s). Shared with `project_io`'s round-trip test.
+#[cfg(test)]
+pub(crate) fn test_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    match LOCK.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn params(value: f32) -> [f32; MAX_FX_PARAMS] {
+        let mut params = FxKind::Compressor.defaults();
+        params[0] = value;
+        params
+    }
+
+    #[test]
+    fn factory_presets_are_data_and_load_with_the_kinds_own_ranges() {
+        let store = PresetStore { dir: None };
+        for kind in FxKind::ALL {
+            for preset in factory_presets(kind) {
+                let loaded = store.load(kind, preset.name).unwrap();
+                assert_eq!(loaded.kind, kind);
+                assert_eq!(loaded.params, factory_params(kind, preset));
+                assert_eq!(loaded.params, kind.clamp_params(loaded.params));
+            }
+        }
+        let names = store.list(FxKind::ChannelEq);
+        assert!(names.len() >= 4);
+        assert!(names.iter().all(PresetName::is_factory));
+        assert_eq!(names[0].name, "Vocal · Air and Body");
+        let vocal = store
+            .load(FxKind::ChannelEq, "Vocal · Air and Body")
+            .unwrap();
+        assert_ne!(vocal.params, FxKind::ChannelEq.defaults());
+        assert!(
+            store.list(FxKind::Plugin).is_empty(),
+            "plug-ins have no factory set"
+        );
+    }
+
+    #[test]
+    fn a_user_preset_round_trips_through_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PresetStore::at(dir.path().join(PRESET_DIR));
+        let mut saved = FxKind::Compressor.defaults();
+        saved[0] = -27.0;
+        saved[1] = 6.0;
+        saved[4] = 5.0;
+        store
+            .save(FxKind::Compressor, "My Vocal · Tight", saved)
+            .unwrap();
+
+        let back = store.load(FxKind::Compressor, "My Vocal · Tight").unwrap();
+        assert_eq!(back.kind, FxKind::Compressor);
+        assert_eq!(back.params, FxKind::Compressor.clamp_params(saved));
+
+        let names = store.list(FxKind::Compressor);
+        let user: Vec<&PresetName> = names.iter().filter(|p| !p.factory).collect();
+        assert_eq!(user.len(), 1);
+        assert_eq!(user[0].name, "My Vocal · Tight");
+
+        // Saving the same name replaces it rather than adding a second preset.
+        saved[0] = -12.0;
+        store
+            .save(FxKind::Compressor, "My Vocal · Tight", saved)
+            .unwrap();
+        assert_eq!(store.list(FxKind::Compressor).len(), names.len());
+        assert_eq!(
+            store
+                .load(FxKind::Compressor, "My Vocal · Tight")
+                .unwrap()
+                .params[0],
+            -12.0
+        );
+
+        // Rename keeps the settings and moves the file.
+        assert!(store
+            .rename(FxKind::Compressor, "My Vocal · Tight", "Lead Vocal")
+            .unwrap());
+        assert!(store.load(FxKind::Compressor, "My Vocal · Tight").is_none());
+        assert_eq!(
+            store.load(FxKind::Compressor, "Lead Vocal").unwrap().params[0],
+            -12.0
+        );
+        assert!(store.delete(FxKind::Compressor, "Lead Vocal").unwrap());
+        assert!(!store.delete(FxKind::Compressor, "Lead Vocal").unwrap());
+    }
+
+    #[test]
+    fn an_unknown_preset_name_is_refused_rather_than_defaulting() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PresetStore::at(dir.path());
+        assert!(store.load(FxKind::Limiter, "Master -1 dB").is_some());
+        assert!(store.load(FxKind::Limiter, "No Such Preset").is_none());
+        assert!(store.load(FxKind::Limiter, "").is_none());
+        assert!(store.load(FxKind::Limiter, "../Master").is_none());
+        // A user preset of another kind is not found either.
+        assert!(store
+            .save(FxKind::Delay, "My Echo", FxKind::Delay.defaults())
+            .is_ok());
+        assert!(store.load(FxKind::Limiter, "My Echo").is_none());
+        assert!(store.load(FxKind::Delay, "My Echo").is_some());
+    }
+
+    #[test]
+    fn a_preset_name_cannot_escape_the_preset_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(PRESET_DIR);
+        let store = PresetStore::at(&folder);
+        for bad in [
+            "../../evil",
+            "..",
+            ".",
+            "a/b",
+            "a\\b",
+            "C:evil",
+            ".hidden",
+            "two..dots",
+            "dots.",
+            "trailing ",
+            "",
+        ] {
+            assert!(!is_valid_preset_name(bad), "{bad:?} is not a name");
+            assert!(store.file_for(FxKind::Delay, bad).is_err(), "{bad:?}");
+            assert!(
+                store
+                    .save(FxKind::Delay, bad, FxKind::Delay.defaults())
+                    .is_err(),
+                "{bad:?}"
+            );
+            assert!(store.load(FxKind::Delay, bad).is_none(), "{bad:?}");
+        }
+        // Nothing was created anywhere, in particular not above the preset folder.
+        assert!(!folder.exists(), "a refused name creates no preset folder");
+        assert!(!dir.path().join("evil.json").exists());
+        assert!(!dir.path().join("evil").exists());
+        // A name with characters a file name cannot hold is written under a clean name and
+        // still loads under its display name.
+        store
+            .save(FxKind::Delay, "Echo · Wide Deep", FxKind::Delay.defaults())
+            .unwrap();
+        assert!(store.load(FxKind::Delay, "Echo · Wide Deep").is_some());
+    }
+
+    #[test]
+    fn factory_names_come_first_and_user_presets_follow_alphabetically() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PresetStore::at(dir.path());
+        for name in ["Zebra", "apple", "Mango"] {
+            store
+                .save(FxKind::Chorus, name, FxKind::Chorus.defaults())
+                .unwrap();
+        }
+        let names = store.list(FxKind::Chorus);
+        let factory = factory_presets(FxKind::Chorus).len();
+        assert_eq!(factory, 3);
+        assert!(names[..factory].iter().all(|p| p.factory));
+        let user: Vec<&str> = names[factory..].iter().map(|p| p.as_str()).collect();
+        assert_eq!(user, ["apple", "Mango", "Zebra"]);
+        assert!(names[factory..].iter().all(|p| !p.factory));
+    }
+
+    #[test]
+    fn next_and_previous_wrap_through_the_whole_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PresetStore::at(dir.path());
+        store
+            .save(FxKind::Chorus, "User One", FxKind::Chorus.defaults())
+            .unwrap();
+        let names = store.list(FxKind::Chorus);
+        let first = names.first().unwrap();
+        let last = names.last().unwrap();
+        assert_eq!(
+            store.next(FxKind::Chorus, last.as_str()).unwrap(),
+            first.clone()
+        );
+        assert_eq!(
+            store.previous(FxKind::Chorus, first.as_str()).unwrap(),
+            last.clone()
+        );
+        assert_eq!(
+            store.next(FxKind::Chorus, "not a preset").unwrap(),
+            first.clone()
+        );
+        assert_eq!(
+            store.previous(FxKind::Chorus, "not a preset").unwrap(),
+            last.clone()
+        );
+        assert_eq!(
+            store.next(FxKind::Chorus, first.as_str()).unwrap(),
+            names[1]
+        );
+    }
+
+    #[test]
+    fn factory_presets_cannot_be_overwritten_deleted_or_shadowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PresetStore::at(dir.path());
+        let factory = "Vocal Level";
+        assert_eq!(
+            store.save(FxKind::Compressor, factory, FxKind::Compressor.defaults()),
+            Err(PresetError::Factory)
+        );
+        assert_eq!(
+            store.delete(FxKind::Compressor, factory),
+            Err(PresetError::Factory)
+        );
+        store
+            .save(FxKind::Compressor, "Mine", FxKind::Compressor.defaults())
+            .unwrap();
+        assert_eq!(
+            store.rename(FxKind::Compressor, "Mine", factory),
+            Err(PresetError::Factory)
+        );
+        // A user preset cannot silently replace another one on rename.
+        store
+            .save(FxKind::Compressor, "Other", FxKind::Compressor.defaults())
+            .unwrap();
+        assert_eq!(
+            store.rename(FxKind::Compressor, "Mine", "Other"),
+            Err(PresetError::Exists)
+        );
+    }
+
+    #[test]
+    fn a_b_copy_and_switch_keep_the_right_snapshot() {
+        let (a, b, c) = (params(-10.0), params(-20.0), params(-30.0));
+        let mut state = InsertState::default();
+        assert_eq!(state.active(), 0);
+
+        // A holds the first sound; copying A to B gives B the same sound.
+        state.store(0, &a);
+        assert!(state.copy(0, 1, &a));
+        assert_eq!(state.params(1), Some(a));
+
+        // Editing A leaves B alone.
+        state.store(0, &b);
+        assert_eq!(state.params(1), Some(a));
+
+        // Switching to B saves the live A and recalls B.
+        assert_eq!(state.switch(1, &b), Some(a));
+        assert_eq!(state.active(), 1);
+        assert_eq!(state.params(0), Some(b));
+        assert_eq!(state.params(1), Some(a));
+
+        // Switching to an empty C keeps the current sound and fills C.
+        assert_eq!(state.switch(2, &c), Some(c));
+        assert_eq!(state.active(), 2);
+        assert_eq!(state.params(1), Some(c));
+        assert_eq!(state.params(2), Some(c));
+
+        // Copying from the active snapshot uses the live settings.
+        assert!(state.copy(2, 3, &c));
+        assert_eq!(state.params(3), Some(c));
+        assert!(!state.copy(9, 0, &c), "invalid snapshot number");
+        assert!(!state.copy(0, 0, &c), "a copy onto itself changes nothing");
+    }
+
+    #[test]
+    fn preset_name_and_snapshots_are_kept_per_insert() {
+        let _guard = test_lock();
+        clear();
+        let (first, second) = (params(-9.0), params(-15.0));
+        ab_store(0, 0, 0, &first);
+        ab_store(0, 1, 0, &second);
+        ab_store(1, 0, 0, &second);
+        assert_eq!(ab_params(0, 0, 0), Some(first));
+        assert_eq!(ab_params(0, 1, 0), Some(second));
+        assert_eq!(ab_params(1, 0, 0), Some(second));
+        assert_eq!(ab_params(0, 2, 0), None);
+
+        assert_eq!(
+            ab_switch(0, 0, 1, &first),
+            Some(first),
+            "an empty slot keeps the current sound"
+        );
+        assert_eq!(ab_active(0, 0), 1);
+        assert_eq!(ab_active(0, 1), 0);
+
+        set_preset_name(0, 0, Some("Drum Punch"));
+        assert_eq!(preset_name(0, 0).as_deref(), Some("Drum Punch"));
+        set_preset_name(0, 0, Some("../nope"));
+        assert_eq!(preset_name(0, 0), None, "invalid names are refused");
+
+        clear();
+        assert_eq!(insert_state(0, 0), InsertState::default());
+    }
+}

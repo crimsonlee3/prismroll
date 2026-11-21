@@ -246,7 +246,10 @@ fn plugin_instrument_of(t: &TrackDoc) -> Option<u32> {
     Some(crate::hosted_plugins::add(&info, state))
 }
 
-fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
+/// One effect as a file keeps it, with the preset name and A/B/C/D snapshots the plug-in window
+/// has for it (`track` is the strip, [`crate::mixer::MASTER_STRIP`] for Stereo Out). The live
+/// settings are saved into the active snapshot first, so the file matches what the window shows.
+fn insert_doc(track: usize, slot: usize, s: &crate::model::Insert) -> prowave_project::InsertDoc {
     let hosted = crate::hosted_plugins::info(s.hosted).map(|info| prowave_project::PluginDoc {
         format: info.format.name().into(),
         id: info.id,
@@ -258,12 +261,23 @@ fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
             .unwrap_or_default(),
         ..Default::default()
     });
+    let state = crate::fx_presets::state_for_save(track, slot, &s.params);
+    let used = s.kind.params().len();
     prowave_project::InsertDoc {
         kind: s.name().into(),
         bypass: s.bypass,
-        params: s.params[..s.kind.params().len()].to_vec(),
+        params: s.params[..used].to_vec(),
         ir_file: s.ir_file.and_then(crate::ir_files::to_doc),
         plugin: hosted.or_else(|| s.plugin.and_then(crate::plugins::to_doc)),
+        preset_name: state
+            .preset
+            .filter(|name| crate::fx_presets::is_valid_preset_name(name)),
+        snapshots: state
+            .snapshots
+            .iter()
+            .map(|params| params.map_or_else(Vec::new, |params| params[..used].to_vec()))
+            .collect(),
+        snapshot: state.active.min(crate::fx_presets::SNAPSHOT_COUNT - 1) as u8,
     }
 }
 
@@ -475,7 +489,8 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
     let tracks = p
         .tracks
         .iter()
-        .map(|t| TrackDoc {
+        .enumerate()
+        .map(|(ti, t)| TrackDoc {
             name: t.name.clone(),
             kind: kind_to_doc(t.kind),
             color: [t.color.r(), t.color.g(), t.color.b()],
@@ -484,7 +499,12 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             volume_db: t.volume_db,
             pan: t.pan,
             inserts: t.inserts.iter().map(|s| s.name().to_string()).collect(),
-            fx: t.inserts.iter().map(insert_doc).collect(),
+            fx: t
+                .inserts
+                .iter()
+                .enumerate()
+                .map(|(si, s)| insert_doc(ti, si, s))
+                .collect(),
             sends: t
                 .sends
                 .iter()
@@ -698,7 +718,12 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
         count_in: p.count_in,
         notes: p.notes.clone(),
         master_vol: p.master_vol,
-        master_fx: p.master_inserts.iter().map(insert_doc).collect(),
+        master_fx: p
+            .master_inserts
+            .iter()
+            .enumerate()
+            .map(|(si, s)| insert_doc(crate::mixer::MASTER_STRIP, si, s))
+            .collect(),
         selected_track: p.selected_track,
         tracks,
         groups: p
@@ -738,6 +763,16 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             .header_hidden
             .iter()
             .map(|h| h.name().to_string())
+            .collect(),
+        midi_learn: crate::midi_learn::mappings()
+            .iter()
+            .map(|m| prowave_project::MidiLearnDoc {
+                track: m.track.min(u32::MAX as usize) as u32,
+                slot: m.slot,
+                param: m.param,
+                cc: m.cc,
+                channel: m.channel,
+            })
             .collect(),
         sig_changes: p
             .sig_changes
@@ -1473,6 +1508,74 @@ pub fn remove_stale_media(max_age: std::time::Duration) {
     }
 }
 
+/// Puts the preset names, A/B/C/D snapshots and MIDI Learn mappings of a file back into the
+/// in-memory tables the plug-in windows and the MIDI path read. [`from_doc`] deliberately stays
+/// free of that global state so it can be used in isolation; opening a project restores it here.
+fn restore_fx_state(doc: &ProjectDoc, p: &Project) {
+    crate::fx_presets::clear();
+    let restore =
+        |track: usize, inserts: &[crate::model::Insert], docs: &[prowave_project::InsertDoc]| {
+            // An insert the loader dropped makes the file's and the model's positions differ;
+            // leaving that track's state alone is safer than giving it to the wrong effect.
+            if inserts.len() != docs.len() {
+                return;
+            }
+            for (slot, (insert, d)) in inserts.iter().zip(docs).enumerate() {
+                let mut state = crate::fx_presets::InsertState {
+                    preset: d
+                        .preset_name
+                        .clone()
+                        .filter(|name| crate::fx_presets::is_valid_preset_name(name)),
+                    ..crate::fx_presets::InsertState::default()
+                };
+                for (index, values) in d
+                    .snapshots
+                    .iter()
+                    .take(crate::fx_presets::SNAPSHOT_COUNT)
+                    .enumerate()
+                {
+                    if values.is_empty() {
+                        continue; // a slot the file says was never used
+                    }
+                    let mut params = insert.kind.defaults();
+                    for (slot_value, value) in params.iter_mut().zip(values) {
+                        *slot_value = *value;
+                    }
+                    state.snapshots[index] = Some(insert.kind.clamp_params(params));
+                }
+                state.active = usize::from(d.snapshot).min(crate::fx_presets::SNAPSHOT_COUNT - 1);
+                if state != crate::fx_presets::InsertState::default() {
+                    crate::fx_presets::set_insert_state(track, slot, state);
+                }
+            }
+        };
+    for (ti, track) in p.tracks.iter().enumerate() {
+        if let Some(t) = doc.tracks.get(ti) {
+            restore(ti, &track.inserts, &t.fx);
+        }
+    }
+    restore(
+        crate::mixer::MASTER_STRIP,
+        &p.master_inserts,
+        &doc.master_fx,
+    );
+    // A mapping that names a missing track or insert, or a parameter the effect does not have,
+    // is dropped: the file is untrusted. `midi_learn::replace` also holds the CC and channel
+    // numbers to their ranges.
+    let mappings = doc.midi_learn.iter().filter_map(|d| {
+        let track = p.tracks.get(usize::try_from(d.track).ok()?)?;
+        let insert = track.inserts.get(usize::from(d.slot))?;
+        (usize::from(d.param) < insert.kind.params().len()).then_some(crate::midi_learn::Mapping {
+            track: usize::try_from(d.track).ok()?,
+            slot: d.slot,
+            param: d.param,
+            cc: d.cc,
+            channel: d.channel,
+        })
+    });
+    crate::midi_learn::replace(mappings);
+}
+
 /// Saves `p` to `path` (adds the `.prowave` extension if missing). Returns the final path.
 pub fn save_project(p: &Project, path: &Path) -> Result<PathBuf, prowave_project::ProjectError> {
     let mut path = path.to_path_buf();
@@ -1492,6 +1595,7 @@ pub fn open_project(
     let media_dir = media_dir_for(path);
     let doc = prowave_project::load(path, &media_dir)?;
     let (mut p, warnings) = from_doc(&doc, &media_dir, ctx);
+    restore_fx_state(&doc, &p);
     if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
         p.name = stem.to_string();
     }
@@ -1521,6 +1625,100 @@ pub(crate) mod tests {
         b.extend_from_slice(&(n * 2).to_le_bytes());
         b.resize(b.len() + (n * 2) as usize, 0);
         std::fs::write(path, b).unwrap();
+    }
+
+    /// The plug-in windows' state (the chosen preset, the A/B/C/D snapshots and which one is
+    /// active) is part of the project file and comes back when it is reopened.
+    #[test]
+    fn preset_name_and_ab_snapshots_survive_saving_and_reopening() {
+        use crate::fx_presets;
+        let _fx = fx_presets::test_lock();
+        let _midi = crate::midi_learn::test_lock();
+        fx_presets::clear();
+        crate::midi_learn::clear_all();
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![crate::model::Insert::new(
+            prowave_engine::FxKind::Compressor,
+        )];
+        let a = p.tracks[0].inserts[0].params;
+        let mut b = a;
+        b[0] = -33.0;
+        b[1] = 7.0;
+        let mut c = a;
+        c[4] = 9.0;
+        fx_presets::ab_store(0, 0, 0, &a);
+        fx_presets::ab_store(0, 0, 1, &b);
+        fx_presets::ab_store(0, 0, 2, &c);
+        assert_eq!(fx_presets::ab_switch(0, 0, 1, &a), Some(b), "B is active");
+        fx_presets::set_preset_name(0, 0, Some("Drum Punch"));
+        p.tracks[0].inserts[0].params = b;
+
+        let file = dir.path().join("presets.prowave");
+        save_project(&p, &file).unwrap();
+
+        // Forget everything, as a fresh launch would, then reopen the file.
+        fx_presets::clear();
+        crate::midi_learn::clear_all();
+        assert!(fx_presets::preset_name(0, 0).is_none());
+
+        let (back, _) = open_project(&file, &egui::Context::default()).unwrap();
+        assert_eq!(
+            back.tracks[0].inserts[0].params, b,
+            "the sound is unchanged"
+        );
+        assert_eq!(fx_presets::preset_name(0, 0).as_deref(), Some("Drum Punch"));
+        assert_eq!(fx_presets::ab_active(0, 0), 1);
+        assert_eq!(fx_presets::ab_params(0, 0, 0), Some(a));
+        assert_eq!(fx_presets::ab_params(0, 0, 1), Some(b));
+        assert_eq!(fx_presets::ab_params(0, 0, 2), Some(c));
+
+        fx_presets::clear();
+        crate::midi_learn::clear_all();
+    }
+
+    /// A learned mapping is saved with the project and drives its parameter after reopening.
+    #[test]
+    fn midi_learn_mappings_survive_saving_and_reopening() {
+        use crate::midi_learn::{self, Mapping};
+        let _fx = crate::fx_presets::test_lock();
+        let _midi = midi_learn::test_lock();
+        crate::fx_presets::clear();
+        midi_learn::clear_all();
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![crate::model::Insert::new(prowave_engine::FxKind::ChannelEq)];
+        midi_learn::begin_learn(0, 0, 2);
+        assert_eq!(
+            midi_learn::apply(0, 74, 3, 100).map(|(slot, param, _)| (slot, param)),
+            Some((0, 2))
+        );
+        assert!(
+            !midi_learn::pending(),
+            "learning stopped after the first CC"
+        );
+
+        let file = dir.path().join("learn.prowave");
+        save_project(&p, &file).unwrap();
+        midi_learn::clear_all();
+        assert!(midi_learn::mappings().is_empty());
+
+        let (back, _) = open_project(&file, &egui::Context::default()).unwrap();
+        assert_eq!(back.tracks[0].inserts.len(), 1);
+        let expected = Mapping {
+            track: 0,
+            slot: 0,
+            param: 2,
+            cc: 74,
+            channel: 3,
+        };
+        assert_eq!(midi_learn::mappings(), [expected]);
+        assert_eq!(midi_learn::apply(0, 74, 3, 127), Some((0, 2, 1.0)));
+
+        midi_learn::clear_all();
+        crate::fx_presets::clear();
     }
 
     /// The Mute tool's flag is part of the project: it must come back after saving.

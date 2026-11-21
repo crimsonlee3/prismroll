@@ -314,6 +314,9 @@ pub struct TrackDoc {
 
 /// One effect of a channel strip: its kind ("Channel EQ", "Compressor", "Space D", "Tape Delay",
 /// "Chorus", "Phaser", "Overdrive" or "Filter"), whether it is bypassed and its settings.
+///
+/// The preset and snapshot fields are additive: files written before they existed load with
+/// no preset chosen, no snapshots and A active, which is how every insert behaved then.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct InsertDoc {
@@ -327,6 +330,18 @@ pub struct InsertDoc {
     /// formats keep theirs in `PluginDoc::state`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginDoc>,
+    /// The name of the factory or user preset the user last chose for this insert (`None`:
+    /// the insert is not a named preset, or the file is older than presets). The settings
+    /// themselves are in `params`; the name is what the plug-in window's preset field shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_name: Option<String>,
+    /// The A/B/C/D snapshots, A first: four parameter arrays (fewer when the last slots were
+    /// never used). An empty inner list is a slot that holds nothing. Missing in older files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<Vec<f32>>,
+    /// The active snapshot, 0 = A, 1 = B, 2 = C, 3 = D. Files from before snapshots have A.
+    #[serde(default)]
+    pub snapshot: u8,
 }
 
 /// A hosted plug-in in an effect slot: which one, and for most formats its own state.
@@ -619,6 +634,24 @@ pub struct ProjectDoc {
     pub show_master_track: bool,
     /// Names of the track-header parts that are hidden (Track > Configure Track Header).
     pub header_hidden: Vec<String>,
+    /// MIDI Learn: the controller movements that move effect parameters. Missing (or empty) in
+    /// older files, which simply had no mappings.
+    #[serde(default)]
+    pub midi_learn: Vec<MidiLearnDoc>,
+}
+
+/// One MIDI Learn mapping: controller `cc` on MIDI `channel` moves parameter `param` of the
+/// effect in `slot` of the track with index `track` (a `u32` so a hand-edited file cannot make
+/// the loader allocate by asking for a huge track).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct MidiLearnDoc {
+    pub track: u32,
+    pub slot: u8,
+    pub param: u8,
+    pub cc: u8,
+    /// 0-15 (MIDI channel 1-16 as the wire numbers it).
+    pub channel: u8,
 }
 
 /// A time-signature change: `num/den` from the start of the 1-based `bar` on.
@@ -686,6 +719,7 @@ impl Default for ProjectDoc {
             midi_clock_in: None,
             show_master_track: false,
             header_hidden: Vec::new(),
+            midi_learn: Vec::new(),
         }
     }
 }
@@ -899,6 +933,7 @@ mod tests {
                             len: 1.0,
                             pitch: 60,
                             vel: 90,
+                            muted: false,
                         }],
                         quantize: Some(0.25),
                         ..RegionDoc::default()
@@ -984,6 +1019,81 @@ mod tests {
         assert_eq!(doc.tempo, 120.0);
         assert_eq!(doc.tracks[0].vel_limit, (1, 127));
         assert_eq!((doc.tracks[0].indent, doc.tracks[0].folded), (0, false));
+    }
+
+    /// The preset and MIDI Learn fields are additive: a project written before them must load
+    /// with exactly the sound it had and behave as it did (no preset, snapshot A, no mappings).
+    #[test]
+    fn an_old_project_without_preset_or_midi_learn_fields_loads_and_keeps_its_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("old-fx.prowave");
+        let old_json = br#"{
+            "format_version": 1,
+            "name": "Old Mix",
+            "master_fx": [{"kind": "Limiter", "params": [2.0, -0.5]}],
+            "tracks": [{
+                "name": "Vox",
+                "fx": [{
+                    "kind": "Compressor",
+                    "bypass": false,
+                    "params": [-20.0, 4.0, 12.0, 90.0, 2.0]
+                }]
+            }]
+        }"#;
+        let mut zip = ZipWriter::new(File::create(&file).unwrap());
+        zip.start_file(PROJECT_JSON, SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(old_json).unwrap();
+        zip.finish().unwrap();
+
+        let doc = load(&file, &dir.path().join("m")).unwrap();
+        let insert = &doc.tracks[0].fx[0];
+        assert_eq!(insert.kind, "Compressor");
+        assert_eq!(insert.params, [-20.0, 4.0, 12.0, 90.0, 2.0]);
+        assert_eq!(insert.preset_name, None, "no preset was chosen");
+        assert!(insert.snapshots.is_empty(), "no snapshots existed");
+        assert_eq!(insert.snapshot, 0, "A is the active snapshot");
+        assert!(doc.midi_learn.is_empty(), "no MIDI Learn mappings existed");
+
+        // Saving it again adds the fields with their defaults and changes nothing else.
+        let again = dir.path().join("again.prowave");
+        save(&again, &doc, &[]).unwrap();
+        let back = load(&again, &dir.path().join("m2")).unwrap();
+        assert_eq!(back, doc);
+        assert_eq!(back.tracks[0].fx[0].params, insert.params);
+        assert_eq!(back.master_fx[0].params, [2.0, -0.5]);
+    }
+
+    #[test]
+    fn insert_preset_name_snapshots_and_midi_learn_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fx.prowave");
+        let mut doc = sample_doc();
+        doc.tracks[0].fx = vec![InsertDoc {
+            kind: "Compressor".into(),
+            params: vec![-24.0, 3.0, 8.0],
+            preset_name: Some("Vocal Level".into()),
+            snapshots: vec![vec![-24.0, 3.0, 8.0], vec![], vec![-18.0, 5.0, 20.0]],
+            snapshot: 2,
+            ..InsertDoc::default()
+        }];
+        doc.midi_learn = vec![MidiLearnDoc {
+            track: 0,
+            slot: 0,
+            param: 1,
+            cc: 74,
+            channel: 2,
+        }];
+        save(&file, &doc, &[]).unwrap();
+        let back = load(&file, &dir.path().join("m")).unwrap();
+        assert_eq!(back, doc);
+        let insert = &back.tracks[0].fx[0];
+        assert_eq!(insert.preset_name.as_deref(), Some("Vocal Level"));
+        assert_eq!(insert.snapshots[2], [-18.0, 5.0, 20.0]);
+        assert!(insert.snapshots[1].is_empty(), "an unused slot stays empty");
+        assert_eq!(insert.snapshot, 2);
+        assert_eq!(back.midi_learn[0].cc, 74);
+        assert_eq!(back.midi_learn[0].channel, 2);
     }
 
     #[test]
