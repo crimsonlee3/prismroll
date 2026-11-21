@@ -4,6 +4,32 @@ This file **replaces** `claude/STOCK-PLUGINS-HANDOFF.md`, `claude/STOCK-PLUGINS-
 and the earlier `claude/PLUGINS-HANDOFF.md`. Nothing from them was dropped: their full text is in
 the appendices below, unchanged. Read Part 1 first; use Parts 2 and 3 for the detail they carry.
 
+> **OWNERSHIP (2026-11-21): this programme is consolidated into the other session that shares
+> this checkout.** All plug-in work — the open tickets above, the QC audit (`task-1`), and anything
+> in flight — now belongs to that session. Nothing in this repository should be started here in
+> parallel with it. The sections below remain the authoritative state; what follows in this banner
+> is the hand-over note.
+
+## Hand-over note: what is in flight and what is uncommitted
+
+Two agents were stopped mid-flight when ownership moved. Their work is in the shared working tree,
+**uncommitted**, and must be reviewed before it is trusted:
+
+| Area | Owner when stopped | State to verify first |
+|---|---|---|
+| Engine: per-band stereo placement, limiter oversampling, stable parameter ids | `engine-eq2` | Part 1 tickets A/B/C. Check `cargo test -p prowave-engine --offline` and whether a format v3 migration exists yet. |
+| Space Designer re-skinned onto the family | `space-ui` | `crates/prowave-app/src/space_designer_ui.rs` and the locale files. Check `cargo test -p prowave-app --offline` including i18n. |
+
+Also uncommitted and **not** produced by the stopped agents: changes to `crates/prowave-app/src/mixer.rs`
+and `crates/prowave-app/src/main.rs`, and a new `crates/prowave-app/src/auto_sampler.rs` — those came
+from the other session, which owns them.
+
+The last state this session verified green: **748 app tests** at `48335f0`; later commits
+(`e3f0a72`, `e4040d5`, `5996311`, `2693ef4`) are from both sessions and should be re-verified by the
+new owner with `cargo test -p prowave-app --offline` before any further work.
+
+---
+
 **Read in this order:** Part 1 → `claude/STOCK-PLUGINS-DESIGN-SYSTEM.md` (the look) →
 `claude/STOCK-PLUGINS-STEP0-REPORT.md` (gap inventory) → `claude/TEAM-PLAN.md` (ownership).
 Visual contract: the mockups in `claude/plugin-design/*.dc.html`.
