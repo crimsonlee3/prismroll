@@ -1,4 +1,14 @@
-# Names and UI decisions to approve
+# Names and UI decisions — APPROVED (placeholders, pinned)
+
+> **APPROVED 2026-11-21 by Traven, as placeholders.** Every name in this sheet is **pinned**: use
+> them as they are to fill out the stock menus, and they may be renamed later. Until a rename
+> happens, these are the stable identifiers — UI text, `ParamInfo` names, preset folders, ticket
+> titles and test names all use them, so a later rename is a deliberate, single change with the
+> register updated in the same commit, not a churn.
+>
+> Traven's words: "we can use the names you have so far, pin it, I'll change them later."
+
+
 
 For Traven, 2026-11-21. You speak to **two roles only**:
 

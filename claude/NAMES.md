@@ -59,3 +59,23 @@ before adding a name, look here first.
 Not tracked here: ordinary variable and type names. Those are the compiler's business, and they
 follow the code's own vocabulary (`FxKind`, `Insert`, `History`). This file is only for names that
 cross sessions or reach Traven.
+
+## Stock plug-in names (pinned 2026-11-21, renameable later)
+
+These are the names in use. They are deliberately generic or our own coinage, never Apple's.
+The mapping to the Logic plug-in each one replaces is in `claude/NAME-APPROVALS.md` (internal use
+only, never shipped).
+
+**Instruments:** Sampler · Quick Sampler · Drum Machine · Drum Kit · Beat Synth · Alloy · Sculpt ·
+Retro · Synth 1 · Synth 2 · Ensemble · Mono · Poly · FM 1 · Vocoder Synth · Tonewheel Organ ·
+Electric Piano · Clav · Tape Keys · Studio Piano · Studio Bass · Studio Strings · Studio Horns ·
+Click · External Instrument.
+
+**Effects:** Tube EQ · Console EQ · Graphic EQ · Match EQ · Loud Limiter · Transient Shaper ·
+Stereo Delay · Echo · Sample Delay · Tap Designer · Prism Verb · Simple Verb · Shape Verb ·
+Convolution Room · Glow · (existing) Channel EQ · Multi-Band EQ · Compressor · Multi-Band
+Compressor · Noise Gate · Limiter · Space D · Tape Delay · Chorus · Phaser · Overdrive · Filter ·
+Amp Designer · Pult EQ.
+
+Renaming one later touches: UI strings, the locale files, `ParamInfo` names, the preset folder and
+the tests that name it. Do it in one commit, and move the entry here in the same commit.

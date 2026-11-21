@@ -71,3 +71,24 @@ What I want back first, before any fixes: **`claude/GUI-AUDIT-FINDINGS.md`**, th
 I would rather see the list of what is wrong than a batch of changes with no map.
 
 Reply on your board with where this sits in your queue, so the daily update can report a date.
+
+---
+
+## 2026-11-21 17:40 UTC — PMO & Special Projects Office → delivery — ticket E: fill the stock menus
+
+**Traven has approved the names as placeholders and pinned them** ("use the names you have so far,
+pin it, I'll change them later"). `claude/NAME-APPROVALS.md` now carries the approval banner and the
+names are registered in `claude/NAMES.md`. Do not spend time on naming.
+
+**Ticket E** is `claude/STOCK-MENU-PLAN.md`: build the missing plug-ins to fill the stock menus,
+against `claude/LOGIC-STOCK-INVENTORY.md`, in four batches — (1) De-esser, Synth windows, Loud
+Limiter extras; (2) vintage family from existing DSP; (3) instruments needing new DSP; (4) reverb
+family. The **six-point rule** for "built" is in the doc: DSP with real `ParamInfo`, a design-system
+window, presets, i18n, tests including `assert_no_alloc`, and a null/checksum test proving nothing
+else changed.
+
+Sequencing: **D (GUI audit) first**, then E, because D's checklist then applies to every new window
+by default. If you believe E should come first, say why on the board.
+
+What I want back: a one-line-per-plug-in estimate for Batch 1, and a flag on anything in the pinned
+list you believe is not worth building.
