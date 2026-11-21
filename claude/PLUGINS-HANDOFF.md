@@ -1239,3 +1239,105 @@ Each needs our own sounds. Sampled ones need recordings we own or license; budge
 - A short list per batch: 🔴/🔵/🟡 per plug-in, one PNG per window.
 - One question at a time when a decision is his: final names, the Amp Room faceplates, buying vs
   recording samples.
+
+
+---
+
+# Part 4 — hand-over notes from the two stopped agents
+
+These are the working notes of the agents that were stopped when ownership moved. Their code
+changes were limited to two scratch measurement tests, which have been removed; the measured
+values are preserved below so the new owner does not re-derive them. Treat everything here as
+**design already reasoned through**, not as implemented work.
+
+## 4.1 Engine tickets (stopped agent `engine-eq2`)
+
+**Ticket A — per-band placement. Use a SECOND BLOCK, not `FIELDS = 11`.**
+`index(band, field) = band*FIELDS + field`, so raising `FIELDS` to 11 shifts every existing flat
+index and would break every v2 automation lane, MIDI-learn mapping, preset and snapshot.
+Instead: `PLACEMENT_BASE = BANDS*FIELDS = 120`, `placement_index(band) = 120 + band`,
+`PARAMS = 132`, and `MAX_FX_PARAMS` goes **128 → 132** (nothing asserts 128). 12 new `ParamInfo`s
+named `Band N Placement`, range 0..4, default 0 = Stereo; `Placement { Stereo, Left, Right, Mid,
+Side }` with `PLACEMENT_NAMES` and a `placement_of` helper. This is what lets the window enable its
+disabled `↔` control (`fx_ui.rs:3378`).
+DSP: keep the chain input as today (`mono = 0.5*(l+r)`) so the default Stereo path stays
+bit-identical; per placement choose the detector source (Stereo→mono, Left→l, Right→r,
+Mid→0.5*(l+r), Side→0.5*(l-r)) and for M/S sum/difference around **that band only**, not the chain.
+Migration: `FORMAT_VERSION` 2→3; v2 files already load correctly because `EQ_LAYOUT_VERSION = 2`
+keeps `legacy = false`, `inserts_from_fx_docs` starts from `kind.defaults()` and zips saved
+values, so the 12 new params default to Stereo; saving writes 132 automatically; old builds refuse
+v3 through the existing version check. Test modelled on
+`an_old_eq_project_loads_onto_the_twelve_bands_and_sounds_the_same`.
+Acceptance: a Mid band changes the side signal by < −80 dBFS; a Left band leaves the right
+channel **bit-identical**; a default-Stereo checksum pin proves nothing moved. Pre-change FNV-1a
+checksum of the stereo path (12 bands, GAIN 6, FREQ 100*(band+1), Q 1.2, band0 low shelf, band1
+dyn range 9 / threshold −30, 9600 samples at 48 kHz): **0x145020b44de302c8**, last samples
+`-0.3155036 0.29972625`. Turn that into the permanent pin.
+
+**Ticket B — limiter oversampling.** Append `Oversampling` (0..2, default 0) as a 4th
+`LIMIT_PARAMS` entry (additive, so v2 limiter inserts load at 0), then run the whole limiter inside
+`Oversampler::process` like drive/compressor. Look-ahead delay is `(n-1)*factor` high-rate samples
+= **integer n−1 base frames**, so reported latency = `os.latency(sr) + limiter_len(sr) - 1`.
+**1x must call the current tick body directly** so the GOLDEN checksum
+`FxKind::Limiter = 0xe0709838_72219d4a` stays bit-identical. Preallocate rings for 4x at
+construction; `set_mode` reconfigures in place.
+Measured half-band round-trip residual: **≤1.1e-7 absolute at amplitude 1e-3** (~1e-4 relative),
+latency 2x = 36, 4x = 42 base samples. Consequence: a < 1e-6 null through 2x/4x is only achievable
+at ≤ −60 dBFS input unless a transparent clip-difference architecture is added
+(`process_difference` returning `down(clip(up(x)) − up(x))` applied to a base-rate delayed dry
+path). Decide that explicitly before writing the PDC test; otherwise assert alignment plus a
+low-level absolute null and report the residual honestly. Add a final base-rate
+`.clamp(-ceiling, ceiling)` so the sample-peak guarantee holds; measure the re-upsampled true peak
+before fixing a tolerance. Alias table: reuse `alias_floor_at`/`tone_amp_at`, 7.013 kHz hot sine,
+Gain 12 dB, Ceiling 0 dB, and assert 1x > 2x > 4x.
+
+**Ticket C — parameter ids.** Do NOT add a field to `ParamInfo`: `fx_ui.rs:5083` builds one with a
+literal in another owner's file, so a new field breaks their build. Use method/table form in
+`eq.rs` instead: `PARAM_IDS: [&str; PARAMS]` (`"eq.band1.on" … "eq.band12.placement"`),
+`param_id(flat)`, `param_index_of_id(id)`, `value_names(flat)` (on/off, kind, placement) so the UI
+translates with no second table; keep `name` as the English fallback and pin the existing names.
+The GUI-side translation test must live in `project_io.rs` tests (the only app file that agent
+owned): resolve `"eq.band3.type"` to `Band 3 Type`, and prove the path with a key that already
+exists in German (`de.txt` has `Bell = Glocke`). The `Band N …` names need locale entries added by
+the window owner.
+
+## 4.2 Space Designer re-skin (stopped agent `space-ui`)
+
+No code was written — reconnaissance and a complete plan only.
+
+1. **Reverb has no family window yet**: `fx_ui::show` (`fx_ui.rs:153-167`) special-cases
+   `FxKind::Reverb` and hands the whole window to `space_designer_ui::window(...)`, which draws its
+   own light-grey window with orange controls. The re-skin is a rewrite of that file's chrome on
+   `fx_look` primitives; `fx_ui.rs` must not be touched. `fx_look`'s public surface is enough
+   (`paint_bar`, `logo`, `window_chrome`, `window_frame`/`finish_window`, `glass`, `panel`,
+   `section_label`, `tracked_text`/`mono_text`, `icon_button`, `button_sized`, `toggle`,
+   `segmented`, `KnobSpec`/`knob`, `tokens`, `theme`, `help_mode`/`help_hover`); `fx_ui`'s
+   top_bar/bottom_bar/menu_style are private and must be re-implemented in the space file.
+2. Design contract: `claude/plugin-design/png/Reverb.png` (920×560) and
+   `png/CompressorAdvanced.png` for the Advanced drawer.
+3. Family scale factors `[0.82, 1.0, 1.16, 1.34]` via `ctx.set_transform_layer`; old View percent
+   maps 75/100/125/150 → S/M/L/XL (it is egui temp data, not persisted).
+4. Engine params: `prowave_engine::convolver::sd` (30 params), `IR_PARAMS[23]`, `IR_NAMES[6]`,
+   `FxKind::Reverb.params()`, helpers `ir_preview_with`, `volume_env`, `ir_seconds`. **There is no
+   Brightness or Freeze parameter**, so those mockup controls must not be faked; real candidates
+   for the face are SIZE, LENGTH, DECAY, DRY, WET, with PREDELAY/IR OFFSET/INPUT/X-OVER/SPREAD/
+   DENSITY/DIFFUSE/EARLY/QUALITY/REVERSE in Advanced. The output EQ is a real 100 Hz low shelf and
+   10 kHz high shelf.
+5. Preserve: IR loading (`ir_files`, `choose_ir_file`, `ir_file_error`), 6 built-in IRs, 3
+   mastering presets, Compare (→ A/B), Copy/Paste (→ settings menu), plug-in undo/redo, Sampled vs
+   Synthesized tabs, the volume/filter envelope views with draggable handles, quality/IR offset/
+   reverse/output EQ/synth controls, View size.
+6. i18n gate: `i18n::tests::interface_texts()` scans `src/*.rs` for literal `tr("…")`/`trf("…")`
+   outside `#[cfg(test)]` and requires all 16 locales to have the line AND flags unused keys — so
+   removing old controls means deleting their lines from all 16 files. `tr(IR_NAMES[i])` style
+   calls are invisible to the gate, so preset proper names can stay as untranslated data.
+7. Screenshots: `PROWAVE_SHOT_SCENE` is only read with `--layout-shots <dir>`; the scene is
+   `mixspace` (Reverb on the Electric Bass track, window open). To photograph the plug-in's own
+   S/M/L/XL, `space_designer_ui` must read `PROWAVE_FX_SIZE` itself, because Reverb never reaches
+   `FxView`. Old-window baselines were rendered at `/tmp/sdshots_before/`, family references at
+   `/tmp/fx_ref/` and `/tmp/fx_xl/` (ephemeral — regenerate).
+
+**Inherited state:** nothing of either agent is non-green. Engine suite before their scratch tests:
+315 passed, 1 failed (the known flaky flex timing test), 1 ignored. The app suite was not run by
+either agent. Two scratch tests they added were removed during this hand-over, and their measured
+values are recorded above.
