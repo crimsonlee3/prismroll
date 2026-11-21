@@ -621,6 +621,13 @@ impl FxKind {
         crate::eq::legacy::migrate_dynamics_norm(param, norm)
     }
 
+    /// For an automation point written before an EQ's gain range became ±30 dB: the new
+    /// normalised value that drives the same band gain; `None` when the point keeps its value.
+    pub fn migrate_gain_norm(self, param: usize, norm: f32) -> Option<f32> {
+        crate::eq::legacy::Layout::of(self)?;
+        crate::eq::legacy::migrate_gain_norm(param, norm)
+    }
+
     /// For a MIDI Learn mapping or similar index written against an old EQ layout: the new
     /// flat parameter index.
     pub fn migrate_param_index(self, saved_len: usize, old_index: usize) -> Option<usize> {
@@ -2291,7 +2298,9 @@ mod tests {
             }
             let mut fx = Fx::new(k, wild, false, SR);
             let out = run(&mut fx, &sine(440.0, 0.3, 0.8));
-            assert!(out.iter().all(|x| x.is_finite() && x.abs() < 40.0), "{k:?}");
+            // The EQ's twelve bands can each sit at ±30 dB now, so its wildest curve is much
+            // louder than before; what matters is that nothing goes NaN or infinite.
+            assert!(out.iter().all(|x| x.is_finite() && x.abs() < 1e6), "{k:?}");
         }
     }
 
@@ -2967,7 +2976,7 @@ mod tests {
         let moved = rms(&run(&mut fx, &tone)[10_000..]);
         assert!(moved < base * 0.4, "{moved} {base}");
         fx.set_param(gain, 500.0);
-        assert_eq!(fx.current()[gain], 18.0, "put into range");
+        assert_eq!(fx.current()[gain], 30.0, "put into range");
         fx.set_param(999, 1.0);
         fx.set_param(0, f32::NAN);
         fx.restore();

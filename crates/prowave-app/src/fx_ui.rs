@@ -7369,7 +7369,7 @@ mod tests {
             rms < 1.0,
             "the engine's own curve should fit well, RMS {rms}"
         );
-        // The gains stay inside the engine's ±18 dB limit for every band.
+        // The gains stay inside the engine's ±30 dB limit for every band.
         for fit in &fits {
             let info = &infos[prowave_engine::eq::index(0, prowave_engine::eq::field::GAIN)];
             assert!(fit.gain >= info.min && fit.gain <= info.max);
@@ -7378,7 +7378,7 @@ mod tests {
         let loud: Vec<(f32, f32)> = drawn.iter().map(|(hz, _)| (*hz, 40.0)).collect();
         let (loud_fits, _) = sketch_fit_bands(kind, specs, infos, &loud);
         for fit in &loud_fits {
-            assert!(fit.gain <= 18.0 + 1e-4, "gain {} left the limit", fit.gain);
+            assert!(fit.gain <= 30.0 + 1e-4, "gain {} left the limit", fit.gain);
         }
     }
 

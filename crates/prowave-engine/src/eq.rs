@@ -10,8 +10,10 @@
 //!   pass. Cuts and shelves come in slopes of 6, 12, 18, 24 or 48 dB/octave (a cascade of
 //!   first- and second-order sections; the cuts use Butterworth sections, so an n-th order cut
 //!   is 3 dB down at its corner and rolls off at n x 6 dB/octave).
-//! - **Frequency**, **gain** and **Q**: the usual parameters. A shelf uses Q for its corner
-//!   shape as well; the cuts ignore gain (and use Butterworth Qs for their slope).
+//! - **Frequency**, **gain** and **Q**: the usual parameters, the gain spanning ±30 dB (Pro-Q
+//!   4's range; formats before 4 had ±18 dB, and a saved gain automation lane is rescaled on
+//!   load so it drives the same dB). A shelf uses Q for its corner shape as well; the cuts
+//!   ignore gain (and use Butterworth Qs for their slope).
 //! - **Dynamic range** (the Pro-Q way): how far the band's gain moves while the band's own part
 //!   of the input is above the threshold. Negative range compresses (the gain goes down, as a
 //!   de-esser or a resonance tamer does), positive range expands (the gain goes up on the
@@ -86,6 +88,13 @@ pub const AUTO_THRESHOLD_FLOOR_DB: f32 = -70.0;
 /// How fast the Auto threshold follows a rising level (ms) and a falling one.
 const AUTO_RISE_MS: f32 = 300.0;
 const AUTO_FALL_MS: f32 = 1_500.0;
+
+/// The gain range of a band, as Pro-Q 4 has it: ±30 dB. Projects and presets from before
+/// format 4 saved band gains up to ±18 dB, so old files keep their values (they were stored in
+/// dB), and only their normalised gain automation points are rescaled
+/// ([`legacy::migrate_gain_norm`]).
+pub const GAIN_MIN_DB: f32 = -30.0;
+pub const GAIN_MAX_DB: f32 = 30.0;
 
 /// The flat parameter index of `field` of `band`.
 pub const fn index(band: usize, field: usize) -> usize {
@@ -380,7 +389,7 @@ const fn make_info() -> [ParamInfo; PARAMS] {
             },
             "Hz",
         );
-        a[base + field::GAIN] = p(BAND_GAIN[b], -18.0, 18.0, 0.0, "dB");
+        a[base + field::GAIN] = p(BAND_GAIN[b], GAIN_MIN_DB, GAIN_MAX_DB, 0.0, "dB");
         a[base + field::Q] = pl(BAND_Q[b], 0.1, 40.0, 1.0, "");
         a[base + field::SLOPE] = p(BAND_SLOPE[b], 6.0, 48.0, 12.0, "dB/oct");
         a[base + field::DYN_RANGE] = p(BAND_RANGE[b], -30.0, 30.0, 0.0, "dB");
@@ -925,7 +934,7 @@ impl BandDsp {
             self.dyn_active = false;
             return;
         }
-        self.static_gain = pr[base + field::GAIN].clamp(-18.0, 18.0);
+        self.static_gain = pr[base + field::GAIN].clamp(GAIN_MIN_DB, GAIN_MAX_DB);
         self.gain_db = self.static_gain;
         let freq = pr[base + field::FREQ];
         let q = pr[base + field::Q];
@@ -1402,6 +1411,24 @@ pub mod legacy {
             _ => None,
         }
     }
+
+    /// The band gain range before format 4: ±18 dB.
+    pub const OLD_GAIN_MIN_DB: f32 = -18.0;
+    pub const OLD_GAIN_MAX_DB: f32 = 18.0;
+
+    /// For an automation lane written before the gain range became ±30 dB (project format 3
+    /// and older): the new normalised value that drives the same band gain. The lane stored a
+    /// position along the old ±18 dB range, so it is converted to its old dB value first and
+    /// then to the new range; `None` for every parameter that is not a band gain, which keeps
+    /// its value.
+    pub fn migrate_gain_norm(param: usize, norm: f32) -> Option<f32> {
+        let info = INFO.get(param)?;
+        if param % FIELDS != field::GAIN {
+            return None;
+        }
+        let old_db = OLD_GAIN_MIN_DB + norm.clamp(0.0, 1.0) * (OLD_GAIN_MAX_DB - OLD_GAIN_MIN_DB);
+        Some(info.to_norm(old_db))
+    }
 }
 
 #[cfg(test)]
@@ -1837,6 +1864,33 @@ mod tests {
             legacy::migrate_dynamics_norm(index(2, field::GAIN), 0.3),
             None
         );
+    }
+
+    #[test]
+    fn the_gain_range_is_thirty_db_and_old_gain_lanes_keep_their_db() {
+        let gi = index(0, field::GAIN);
+        let info = &INFO[gi];
+        assert_eq!((info.min, info.max), (GAIN_MIN_DB, GAIN_MAX_DB));
+        assert_eq!((info.min, info.max), (-30.0, 30.0), "Pro-Q 4's gain range");
+        // A band really reaches ±30 dB.
+        let up = one_band(BandKind::Bell, 1_000.0, GAIN_MAX_DB, 1.0, 12.0);
+        let at = curve(&up, 1_000.0, SR);
+        assert!((at - 30.0).abs() < 0.5, "a +30 dB bell is {at}");
+        let down = one_band(BandKind::Bell, 1_000.0, GAIN_MIN_DB, 1.0, 12.0);
+        let at = curve(&down, 1_000.0, SR);
+        assert!((at + 30.0).abs() < 0.5, "a -30 dB bell is {at}");
+        // A gain lane stored on the old ±18 dB range drives the same dB now.
+        for db in [-18.0, -9.0, -2.5, 0.0, 6.5, 18.0] {
+            let old_norm = (db - legacy::OLD_GAIN_MIN_DB)
+                / (legacy::OLD_GAIN_MAX_DB - legacy::OLD_GAIN_MIN_DB);
+            let new_norm = legacy::migrate_gain_norm(gi, old_norm).unwrap();
+            let moved = info.from_norm(new_norm);
+            assert!((moved - db).abs() < 1e-4, "{db} became {moved}");
+        }
+        // The middle of the range stays the middle.
+        assert!((legacy::migrate_gain_norm(gi, 0.5).unwrap() - 0.5).abs() < 1e-6);
+        // Every other parameter keeps its value.
+        assert_eq!(legacy::migrate_gain_norm(index(0, field::FREQ), 0.5), None);
     }
 
     #[test]

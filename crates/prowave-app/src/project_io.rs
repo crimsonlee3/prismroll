@@ -189,6 +189,10 @@ const EQ_LAYOUT_VERSION: u32 = 2;
 /// rewritten by [`prowave_engine::FxKind::migrate_dynamics`] so they sound the same.
 const EQ_DYNAMICS_VERSION: u32 = 3;
 
+/// The format version where an EQ band's gain range became ±30 dB (was ±18 dB). Normalised
+/// gain automation lanes from older files are rescaled so they drive the same band gain.
+const EQ_GAIN_RANGE_VERSION: u32 = 4;
+
 /// The effects of a track in a file: the detailed list, else (older files) the names.
 fn inserts_from_doc(t: &prowave_project::TrackDoc, version: u32) -> Vec<crate::model::Insert> {
     if t.fx.is_empty() {
@@ -481,6 +485,22 @@ fn automation_from_doc(t: &prowave_project::TrackDoc, version: u32) -> crate::mo
                 for p in points_doc.iter_mut() {
                     if let Some(norm) = kind.migrate_dynamics_norm(usize::from(param), p[1] as f32)
                     {
+                        p[1] = f64::from(norm);
+                    }
+                }
+            }
+        }
+        // A gain lane from before the band gain range became ±30 dB stored a position along
+        // the old ±18 dB range: rescale it so it drives the same gain. (Older than the twelve
+        // band layout, the lane has already been converted through the old parameter's range
+        // above, so only files that already had the current layout are rescaled here.)
+        if (EQ_LAYOUT_VERSION..EQ_GAIN_RANGE_VERSION).contains(&version) {
+            if let Some(kind) =
+                t.fx.get(usize::from(l.slot))
+                    .and_then(|d| prowave_engine::FxKind::from_name(&d.kind))
+            {
+                for p in points_doc.iter_mut() {
+                    if let Some(norm) = kind.migrate_gain_norm(usize::from(param), p[1] as f32) {
                         p[1] = f64::from(norm);
                     }
                 }
@@ -3528,8 +3548,8 @@ mod stack_io_tests {
         });
         assert_eq!(lane.len(), 1, "the low shelf gain lane moved or vanished");
         // The lane at 75% of the old -18..+18 gain range is +9 dB; it must still be +9 dB on
-        // the new band 0 gain, and its own normalised value is unchanged (same range).
-        assert!((lane[0].value - 0.75).abs() < 1e-6);
+        // the new band 0 gain. The band gain range is ±30 dB now, so +9 dB is 0.65 of it.
+        assert!((lane[0].value - 0.65).abs() < 1e-6, "{}", lane[0].value);
         let natural = crate::automation::natural(
             t,
             crate::model::AutoTarget::Fx {
@@ -3591,7 +3611,7 @@ mod stack_io_tests {
         let (p, _) = from_doc(&old_eq_doc(), Path::new("."), &egui::Context::default());
         let (doc, _) = to_doc(&p);
         assert_eq!(doc.format_version, prowave_project::FORMAT_VERSION);
-        assert_eq!(doc.format_version, 3);
+        assert_eq!(doc.format_version, 4);
         let channel = &doc.tracks[0].fx[0];
         assert_eq!(channel.kind, "Channel EQ");
         assert_eq!(channel.params.len(), eq::PARAMS);
@@ -3650,10 +3670,57 @@ mod stack_io_tests {
         assert_eq!(lane.len(), 1);
         let natural = crate::automation::natural(t, target, lane[0].value);
         assert!((natural + 9.0).abs() < 1e-3, "{natural}");
-        // A version 3 file is read as it is.
+        // A version 3 file is read as it is for the dynamics (its gain lanes are rescaled
+        // only if they are on a gain; there is none here).
         let mut doc3 = doc.clone();
         doc3.format_version = 3;
         let (p3, _) = from_doc(&doc3, Path::new("."), &egui::Context::default());
         assert_eq!(p3.tracks[0].inserts[0].params[range], 6.0);
+    }
+
+    #[test]
+    fn a_version_3_gain_lane_drives_the_same_gain_with_the_thirty_db_range() {
+        use prowave_engine::eq;
+        let kind = prowave_engine::FxKind::ChannelEq;
+        let gain = eq::index(0, eq::field::GAIN);
+        let info = &kind.params()[gain];
+        assert_eq!((info.min, info.max), (-30.0, 30.0), "Pro-Q 4's gain range");
+        // A version 3 point: +9 dB was 0.75 of the old ±18 dB range.
+        let doc = |version: u32| ProjectDoc {
+            format_version: version,
+            tracks: vec![prowave_project::TrackDoc {
+                fx: vec![prowave_project::InsertDoc {
+                    kind: "Channel EQ".into(),
+                    params: kind.defaults()[..kind.params().len()].to_vec(),
+                    ..Default::default()
+                }],
+                auto_fx: vec![prowave_project::AutoFxDoc {
+                    slot: 0,
+                    param: gain as u8,
+                    points: vec![[0.0, 0.75, 0.0]],
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let (p, _) = from_doc(&doc(3), Path::new("."), &egui::Context::default());
+        let t = &p.tracks[0];
+        let target = crate::model::AutoTarget::Fx {
+            slot: 0,
+            param: gain as u8,
+        };
+        let lane = t.auto.lane(target);
+        assert_eq!(lane.len(), 1);
+        let natural = crate::automation::natural(t, target, lane[0].value);
+        assert!(
+            (natural - 9.0).abs() < 1e-3,
+            "the old lane drives {natural} dB, not +9 dB"
+        );
+        // A version 4 point is 0.75 of ±30 dB: +15 dB.
+        let (p4, _) = from_doc(&doc(4), Path::new("."), &egui::Context::default());
+        let t4 = &p4.tracks[0];
+        let lane4 = t4.auto.lane(target);
+        let natural4 = crate::automation::natural(t4, target, lane4[0].value);
+        assert!((natural4 - 15.0).abs() < 1e-3, "{natural4}");
     }
 }
