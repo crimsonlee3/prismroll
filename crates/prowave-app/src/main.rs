@@ -1783,6 +1783,9 @@ fn midi_learn_control(
 /// for errors and warnings while there is one.
 fn top_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
     let frame = egui::Frame::side_top_panel(ui.style()).fill(menus::bar_fill(s.light_menus));
+    // The open input gets a line of its own, and only while it is useful: see
+    // `AudioRecorder::input_status_line`. The normal status is left exactly as it was otherwise.
+    let input = input_status_line(p, s);
     if menus::IN_WINDOW {
         let bar = egui::Panel::top("menu")
             .frame(frame)
@@ -1791,11 +1794,56 @@ fn top_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
             let fg = menus::bar_text(s.light_menus);
             window_chrome::bar_controls(ui, bar.response.rect, bar.inner + 8.0, fg);
         }
-    } else if menus::has_status(p, s) {
-        egui::Panel::top("status")
-            .frame(frame)
-            .show(ui, |ui| ui.horizontal(|ui| menus::status_line(ui, p, s)));
+        if let Some(line) = input {
+            input_status_panel(ui, &line, s.light_menus);
+        }
+    } else if menus::has_status(p, s) || input.is_some() {
+        egui::Panel::top("status").frame(frame).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                menus::status_line(ui, p, s);
+                if let Some(line) = &input {
+                    ui.colored_label(status_warn_color(s.light_menus), line);
+                }
+            });
+        });
     }
+}
+
+/// The warning colour `menus::status_line` uses, for the input diagnostic's line.
+fn status_warn_color(light_menus: bool) -> egui::Color32 {
+    if light_menus {
+        egui::Color32::from_rgb(0xb0, 0x5a, 0x00)
+    } else {
+        egui::Color32::from_rgb(0xff, 0xb0, 0x40)
+    }
+}
+
+/// The one input diagnostic the status bar shows: the input is open, an audio track monitors it,
+/// and the device delivers no frames (see [`audio_rec::input_status`]). `None` otherwise.
+fn input_status_line(p: &Project, s: &UiState) -> Option<String> {
+    s.audio_rec.input_status_line(monitored_tracks(p))
+}
+
+/// The audio tracks whose I button is on; the engine monitors at most [`prowave_engine::MAX_MONITORS`]
+/// of them, the same list `engine_sync::monitors_of` sends.
+fn monitored_tracks(p: &Project) -> usize {
+    p.tracks
+        .iter()
+        .filter(|t| t.kind == model::TrackKind::Audio && t.monitor)
+        .take(prowave_engine::MAX_MONITORS)
+        .count()
+}
+
+/// The input diagnostic's own status line, under the menu bar where the menus are in the window.
+fn input_status_panel(ui: &mut egui::Ui, line: &str, light_menus: bool) {
+    let frame = egui::Frame::side_top_panel(ui.style()).fill(menus::bar_fill(light_menus));
+    egui::Panel::top("input_status")
+        .frame(frame)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.colored_label(status_warn_color(light_menus), line);
+            });
+        });
 }
 
 /// Opens the output the saved choice asks for. A saved device that is gone, or will not start,
@@ -2564,6 +2612,34 @@ mod tests {
         let icon = eframe::icon_data::from_png_bytes(super::APP_ICON_PNG).unwrap();
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
+
+    /// The input diagnostic only counts audio tracks whose I button is on, capped like the engine's
+    /// monitor list, so it speaks about the same monitors the engine was given.
+    #[test]
+    fn the_input_diagnostic_counts_monitored_audio_tracks() {
+        use super::monitored_tracks;
+        use crate::model::{Project, Track, TrackKind};
+        let mut p = Project::empty();
+        p.tracks = vec![
+            Track::new("A", TrackKind::Audio),
+            Track::new("V", TrackKind::Audio),
+            Track::new("I", TrackKind::Instrument),
+        ];
+        p.tracks[1].monitor = true;
+        p.tracks[2].monitor = true;
+        assert_eq!(monitored_tracks(&p), 1, "audio tracks only");
+        p.tracks[0].monitor = true;
+        assert_eq!(monitored_tracks(&p), 2);
+        // The engine monitors at most MAX_MONITORS tracks (see engine_sync::monitors_of).
+        p.tracks = (0..prowave_engine::MAX_MONITORS + 4)
+            .map(|_| {
+                let mut t = Track::new("M", TrackKind::Audio);
+                t.monitor = true;
+                t
+            })
+            .collect();
+        assert_eq!(monitored_tracks(&p), prowave_engine::MAX_MONITORS);
     }
 
     /// The MIDI path's controller handling: a learned controller drives its effect parameter

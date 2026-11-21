@@ -604,12 +604,18 @@ fn lcd(
         let field = ui.put(
             edit,
             egui::TextEdit::singleline(&mut text)
+                .id(egui::Id::unique(("control_bar", "tempo_edit")))
                 .align(egui::Align2::CENTER_CENTER)
                 .font(egui::TextStyle::Body)
                 .desired_width(70.0),
         );
         if fresh {
             field.request_focus();
+            // The field opens on the old tempo: select the whole value, so the first keystroke
+            // replaces it instead of being typed into "120.00".
+            let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
+            state.cursor = egui::text::CCursorRange::select_all_str(&text).into();
+            egui::TextEdit::store_state(ui.ctx(), field.id, state);
         }
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -1195,6 +1201,83 @@ mod tests {
         assert_eq!(take_steps(&mut left, -25.0, 10.0), -2);
         assert_eq!(take_steps(&mut left, 25.0, 10.0), 2);
         assert!(left.abs() < 1e-4);
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Open the tempo field with `text`, the state a double-click leaves behind, and let it settle
+    /// (the focus request and the selection are picked up on the next frame).
+    fn open_tempo_field(
+        h: &mut crate::ui_test::Harness,
+        p: &mut Project,
+        s: &mut UiState,
+        text: &str,
+    ) {
+        s.tempo_edit = Some(text.to_string());
+        s.tempo_edit_fresh = true;
+        h.settle(|ui| control_bar(ui, p, s, None));
+    }
+
+    /// The field opens on the old tempo, so it must select all of it: the first keystroke replaces
+    /// "120.00" instead of being typed into it.
+    #[test]
+    fn the_tempo_field_selects_the_old_value_when_it_opens() {
+        let edit_id = egui::Id::unique(("control_bar", "tempo_edit"));
+        let mut p = Project::demo();
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 60.0);
+        open_tempo_field(&mut h, &mut p, &mut s, "120.00");
+        let selected = egui::TextEdit::load_state(&h.ctx, edit_id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| range.as_sorted_char_range())
+            .expect("the open field has a selection");
+        assert_eq!(
+            (selected.start.0, selected.end.0),
+            (0, "120.00".len()),
+            "the whole old value is selected"
+        );
+        // One keystroke replaces all of it.
+        h.frame(vec![egui::Event::Text("1".to_string())], |ui| {
+            control_bar(ui, &mut p, &mut s, None)
+        });
+        assert_eq!(s.tempo_edit.as_deref(), Some("1"));
+    }
+
+    /// Escape puts the old tempo back; Enter applies what was typed.
+    #[test]
+    fn escape_keeps_the_old_tempo_and_enter_applies_the_typed_one() {
+        let mut p = Project::demo();
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 60.0);
+        let before = p.tempo_at(p.position_beats);
+
+        open_tempo_field(&mut h, &mut p, &mut s, "77.00");
+        h.frame(vec![key(egui::Key::Escape)], |ui| {
+            control_bar(ui, &mut p, &mut s, None)
+        });
+        assert!(s.tempo_edit.is_none(), "the field closes");
+        assert!(
+            (p.tempo_at(p.position_beats) - before).abs() < 1e-6,
+            "the tempo is untouched"
+        );
+
+        open_tempo_field(&mut h, &mut p, &mut s, "132.00");
+        h.frame(vec![key(egui::Key::Enter)], |ui| {
+            control_bar(ui, &mut p, &mut s, None)
+        });
+        assert!(s.tempo_edit.is_none(), "the field closes");
+        assert!(
+            (p.tempo_at(p.position_beats) - 132.0).abs() < 1e-4,
+            "the typed tempo is applied"
+        );
     }
 }
 

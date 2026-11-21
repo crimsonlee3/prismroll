@@ -159,6 +159,26 @@ fn needs_input(p: &Project) -> bool {
             .any(|t| t.kind == TrackKind::Audio && (t.rec || t.monitor))
 }
 
+/// The one status-bar line about the open input that is worth showing. `None` while frames
+/// arrive (the input works, so the normal status must stay untouched) and while no track monitors
+/// it (silence is then expected). With a monitor waiting and no frames, the line names the fault,
+/// and the feed count tells "device open, nothing arriving" apart from "the feed never reached the
+/// engine": a feed handed over means the monitoring path has the capture and the device is silent.
+pub fn input_status(frames: u64, monitors: usize, feeds: u32) -> Option<String> {
+    if frames > 0 || monitors == 0 {
+        return None;
+    }
+    Some(if feeds == 0 {
+        "no frames from the device (input open, nothing arrived, no monitoring feed handed over)"
+            .to_string()
+    } else {
+        format!(
+            "no frames from the device ({feeds} monitoring feed{} handed over, so the device is open but silent)",
+            if feeds == 1 { "" } else { "s" }
+        )
+    })
+}
+
 /// The file for a recording on track `name`.
 fn file_name(name: &str, count: u32) -> String {
     let clean: String = name
@@ -266,6 +286,18 @@ impl AudioRecorder {
             self.levels.len(),
             self.failed
         ))
+    }
+
+    /// The status-bar line for this input, when it has something worth saying (see
+    /// [`input_status`]); `None` while the input is closed or healthy, so the normal status is
+    /// left untouched.
+    pub fn input_status_line(&self, monitors: usize) -> Option<String> {
+        let capture = self.capture.as_ref()?;
+        let status = input_status(capture.frames_pushed(), monitors, self.feeds_handed)?;
+        Some(match self.input_line(monitors) {
+            Some(line) => format!("{status} | {line}"),
+            None => status,
+        })
     }
 
     /// The output engine was replaced: the open input's monitoring feed went to the old one, so
@@ -649,6 +681,68 @@ mod tests {
         rec.keep_feed(feed);
         assert!(rec.take_feed().is_some(), "the kept feed comes back first");
         assert!(rec.take_feed().is_none(), "and only once");
+    }
+
+    /// The status line is worth a line only when a monitored input is open and silent: frames
+    /// arriving mean it works, and no monitor means silence is expected.
+    #[test]
+    fn the_input_status_speaks_only_when_a_monitored_input_is_silent() {
+        assert_eq!(input_status(480, 1, 1), None, "frames arriving: it works");
+        assert_eq!(input_status(0, 0, 0), None, "nothing monitors it");
+        let silent = input_status(0, 2, 0).expect("a monitor waits and nothing arrives");
+        assert!(silent.contains("no frames from the device"), "{silent}");
+        assert!(silent.contains("no monitoring feed"), "{silent}");
+        // The feeds handed over tell a silent device from a feed that never reached the engine.
+        let handed = input_status(0, 2, 3).expect("a monitor waits and nothing arrives");
+        assert!(handed.contains("no frames from the device"), "{handed}");
+        assert!(handed.contains("3 monitoring feeds"), "{handed}");
+        assert_ne!(handed, silent);
+    }
+
+    /// No hardware needed: the status line appears only through an open capture, so a recorder
+    /// whose input is closed (or not opened yet) says nothing and leaves the status bar alone.
+    #[test]
+    fn the_input_status_is_quiet_while_the_input_is_closed() {
+        assert!(AudioRecorder::default().input_status_line(1).is_none());
+    }
+
+    /// A replaced output engine means the feed the old engine took must not be handed to the new
+    /// one: `App::restart_audio` forgets the input, and the reopened capture gets a fresh feed.
+    /// While a take is being recorded nothing is forgotten (the restart is refused then).
+    #[test]
+    fn forgetting_the_input_drops_the_feed_the_old_engine_held() {
+        let mut rec = AudioRecorder::default();
+        let (tx, rx) = rtrb::RingBuffer::new(64);
+        let _keep_alive = tx;
+        rec.keep_feed(Box::new(prowave_engine::InputFeed::new(rx, 2, 48_000)));
+        rec.levels = vec![0.5, 0.5];
+        rec.forget_input();
+        assert!(
+            !rec.listening(),
+            "the capture is opened again on the new engine"
+        );
+        assert!(rec.levels.is_empty(), "the old levels do not show");
+        assert!(
+            rec.take_feed().is_none(),
+            "the old engine's feed is not handed to the new one"
+        );
+
+        // A take in progress is not forgotten: `restart_audio` refuses while one is recording.
+        rec.takes.push(Take {
+            track: 0,
+            region: 0,
+            id: 0,
+            start: 0.0,
+            path: std::path::PathBuf::from("/tmp/take.wav"),
+        });
+        let (tx, rx) = rtrb::RingBuffer::new(64);
+        let _keep_alive = tx;
+        rec.keep_feed(Box::new(prowave_engine::InputFeed::new(rx, 2, 48_000)));
+        rec.forget_input();
+        assert!(
+            rec.take_feed().is_some(),
+            "monitoring continues while the take is recorded"
+        );
     }
 
     /// TEMPORARY diagnostic: the whole app path on real hardware (input + output).
