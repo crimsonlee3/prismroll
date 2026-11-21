@@ -54,6 +54,24 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟢 **Build 34**: **GPU engines engage.** Hosted plug-ins process in 1024-sample blocks
+  (`PLUGIN_BLOCK`); noshigeSound's changelog says its GPU path "no longer stays on the CPU path
+  when the hardware buffer size is not 1024 samples", and Traven confirmed the 2A now reports GPU.
+  Also: **stock plug-ins rebuilt on Claude's design system** (`fx_look.rs`, numbers taken from the
+  mockups' CSS/SVG; every effect window recomposed), **closing a plug-in window no longer makes it
+  unopenable** (visibility decides, not our record), **gain reduction reads the plug-in's live meter**
+  (`Instance::read_param`), Mute tool, Quick Sampler window, Logic import with audio.
+- **Team, in flight** (see `claude/TEAM-PLAN.md` for ownership and seams): `engine-tap` (lock-free
+  analyzer: FFT spectrum + peak/RMS/GR history), `fx-presets` (factory/user presets, A/B/C/D, MIDI
+  Learn, project fields with migration), `fx-live` (analyzer drawing, draggable EQ nodes and
+  click-to-add bands, preset UI, undo/redo/help, dark+light theme, oversampling switch). Phase B is
+  EQ DSP depth; phase C an independent fidelity review against the mockups.
+- **Known gaps, stated plainly:** no analyzer until `engine-tap` lands (so the displays are static);
+  presets/A-B/help/settings drawn but inert until `fx-presets` lands; no bundled Inter/JetBrains
+  Mono and no backdrop blur (egui limits); oversampling not in the DSP yet.
+- **Model routing:** this profile only allows `deepseek-account`. The Anthropic provider is
+  configured in `cordis.patch.yml` but has no credential (`ANTHROPIC_API_KEY` unset), so all agents
+  run on deepseek-flash until Traven sets it in settings.
 - 🔴 **Stock plug-ins plan 2 (every other Logic plug-in): plan only, nothing designed.**
   `claude/STOCK-PLUGINS-PLAN-2-HANDOFF.md`: ~80 effects, instruments and MIDI FX from Apple's Logic
   guides, mapped to what Pro Wave has, with suggested Pro Wave names, main controls, Advanced lists,
