@@ -69,11 +69,38 @@ impl Drop for TagScan {
     }
 }
 
+impl Tab {
+    fn index(self) -> usize {
+        match self {
+            Self::Loops => 0,
+            Self::Files => 1,
+        }
+    }
+}
+
+/// The last few folders of `dir`, so a deep folder still reads inside the narrow pane. The full
+/// path is on the label's hover text.
+fn short_path(dir: &Path) -> String {
+    let all: Vec<String> = dir
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    if all.len() <= 3 {
+        let root = if dir.is_absolute() { "/" } else { "" };
+        return format!("{root}{}", all.join("/"));
+    }
+    format!("…/{}", all[all.len() - 2..].join("/"))
+}
+
 #[derive(Default)]
 pub struct BrowserView {
     /// The pane on show, if any.
     pub open: Option<Tab>,
-    dir: Option<PathBuf>,
+    /// The folder each pane was last in, so closing and reopening the browser comes back to it.
+    dirs: [Option<PathBuf>; 2],
     /// What `entries` lists.
     listed: Option<(Tab, PathBuf)>,
     entries: Vec<Entry>,
@@ -86,8 +113,8 @@ pub struct BrowserView {
 impl BrowserView {
     /// A control bar button: opens its pane, or closes it when it is the one on show.
     pub fn toggle(&mut self, tab: Tab) {
+        // The folder is remembered: reopening the pane does not send you back to the start.
         self.open = (self.open != Some(tab)).then_some(tab);
-        self.dir = None;
     }
 }
 
@@ -160,7 +187,9 @@ fn entry_matches(name: &str, tags: Option<&LoopTags>, search: &str) -> bool {
 pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     let v = &mut s.browser;
     let Some(tab) = v.open else { return };
-    let dir = v.dir.get_or_insert_with(|| start_dir(tab)).clone();
+    let dir = v.dirs[tab.index()]
+        .get_or_insert_with(|| start_dir(tab))
+        .clone();
     if v.listed.as_ref() != Some(&(tab, dir.clone())) {
         v.entries = list(&dir, tab);
         v.listed = Some((tab, dir.clone()));
@@ -210,7 +239,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
             .add_enabled(dir.parent().is_some(), egui::Button::new(tr("Up")))
             .clicked()
         {
-            v.dir = dir.parent().map(Path::to_path_buf);
+            v.dirs[tab.index()] = dir.parent().map(Path::to_path_buf);
         }
         if tab == Tab::Loops && ui.button(tr("Choose Folder…")).clicked() {
             if let Some(picked) = rfd::FileDialog::new().pick_folder() {
@@ -223,7 +252,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                         tracing::warn!("could not save the loop folder: {e}");
                     }
                 }
-                v.dir = Some(picked);
+                v.dirs[tab.index()] = Some(picked);
             }
         }
     });
@@ -237,7 +266,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     });
     ui.horizontal(|ui| {
         ui.add_space(8.0);
-        ui.small(dir.display().to_string());
+        let full = dir.display().to_string();
+        ui.small(short_path(&dir)).on_hover_text(full);
     });
     ui.separator();
     let mut enter = None;
@@ -313,7 +343,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
         }
     });
     if enter.is_some() {
-        v.dir = enter;
+        v.dirs[tab.index()] = enter;
         v.search.clear();
     }
     s.open_paths.extend(add);
@@ -430,6 +460,22 @@ mod tests {
         assert_eq!(found[&plain], None, "a file without the tags has none");
     }
 
+    /// Closing the pane and opening it again must come back to the folder you were in, and a deep
+    /// folder's path must still read in the narrow pane.
+    #[test]
+    fn the_pane_remembers_its_folder_and_a_deep_path_still_reads() {
+        let mut v = BrowserView::default();
+        let deep = PathBuf::from("/Users/travenlee/Music/Drum Kits/909/Samples");
+        v.dirs[Tab::Files.index()] = Some(deep.clone());
+        v.open = Some(Tab::Files);
+        v.toggle(Tab::Files); // close
+        assert!(v.open.is_none());
+        v.toggle(Tab::Files); // open again
+        assert_eq!(v.dirs[Tab::Files.index()].as_ref(), Some(&deep));
+        assert_eq!(short_path(&deep), "…/909/Samples");
+        assert_eq!(short_path(Path::new("/tmp/kits")), "/tmp/kits");
+    }
+
     #[test]
     fn the_loop_browser_draws_a_folder_of_loops_and_finds_them_by_tag() {
         let dir = tempfile::tempdir().unwrap();
@@ -437,7 +483,7 @@ mod tests {
         std::fs::write(dir.path().join("Hits.caf"), loop_bytes("Drums")).unwrap();
         let mut s = crate::UiState::new();
         s.browser.open = Some(Tab::Loops);
-        s.browser.dir = Some(dir.path().to_path_buf());
+        s.browser.dirs[Tab::Loops.index()] = Some(dir.path().to_path_buf());
         let mut h = crate::ui_test::Harness::new(300.0, 600.0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while s.browser.tags.len() < 2 && std::time::Instant::now() < deadline {
