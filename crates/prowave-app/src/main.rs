@@ -1960,7 +1960,8 @@ fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
 /// The Mixer layout pictures (`PROWAVE_SHOT_SCENE=mix…`): the demo project playing, with two
 /// Aux strips (a reverb and a delay), sends to them, effects on the strips, a compressor
 /// working, and automation in its different modes. `mixfx` also opens the compressor's window,
-/// `mixeq` the Channel EQ's, `mixspace` the Space Designer's and `mixauto` the Automation editor;
+/// `mixeq` the Channel EQ's (with a dynamic band), `mixeqempty`/`mixeqone` the fresh and the
+/// one-band EQ window, `mixspace` the Space Designer's and `mixauto` the Automation editor;
 /// `mixplugin` puts a hosted plug-in on a strip and opens its window, `mixplugins` opens the
 /// Plugin Manager.
 fn shot_mixer_scene(app: &mut App, kind: &str) {
@@ -2032,6 +2033,10 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
         5.0,
         0.7,
     );
+    // Band 2 is dynamic (the Pro-Q gesture's result): -8 dB of compression at its Auto
+    // threshold, so the `mixeq` picture shows the range it can move through.
+    eq.params[eq_engine::index(1, eq_field::DYN_RANGE)] = -8.0;
+    eq.params[eq_engine::index(1, eq_field::DYN_THRESHOLD)] = eq_engine::AUTO_THRESHOLD;
     p.tracks[piano].inserts = vec![Insert::new(FxKind::Delay), eq];
     let mut eq2 = Insert::new(FxKind::ChannelEq);
     set_band(&mut eq2, 0, eq_engine::BandKind::LowShelf, 100.0, -2.0, 0.7);
@@ -2115,6 +2120,18 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     match kind {
         "fx" => app.ui.mixer.fx_window = Some((grand_t, 1)),
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
+        // The Pro-Q starting point (a fresh EQ shows no bands), one band, and the band panel
+        // of a dynamic band (`mixeq` above).
+        "eqempty" => {
+            app.project.tracks[bass].inserts = vec![Insert::new(FxKind::ChannelEq)];
+            app.ui.mixer.fx_window = Some((bass, 0));
+        }
+        "eqone" => {
+            let mut one = Insert::new(FxKind::ChannelEq);
+            set_band(&mut one, 1, eq_engine::BandKind::Bell, 250.0, -4.0, 1.2);
+            app.project.tracks[bass].inserts = vec![one];
+            app.ui.mixer.fx_window = Some((bass, 0));
+        }
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
         "master" => {

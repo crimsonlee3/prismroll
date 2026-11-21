@@ -57,6 +57,13 @@ pub fn category(kind: FxKind) -> &'static str {
     }
 }
 
+/// Whether an insert menu offers an effect. The Multi-Band EQ and the Channel EQ are the same
+/// twelve-band EQ now (Pro-Q style), so only the Channel EQ is listed; a project that still
+/// holds a Multi-Band EQ loads it and opens it in the same EQ window.
+pub fn offered(kind: FxKind) -> bool {
+    kind != FxKind::MultiEq
+}
+
 /// Whether `kind` matches a search: its name, ignoring case and surrounding spaces. An empty
 /// search matches everything.
 pub fn matches(kind: FxKind, query: &str) -> bool {
@@ -86,7 +93,7 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
             let kinds: Vec<FxKind> = FxKind::ALL
                 .iter()
                 .copied()
-                .filter(|kind| category(*kind) == name)
+                .filter(|kind| offered(*kind) && category(*kind) == name)
                 .collect();
             ui.add_enabled_ui(!kinds.is_empty(), |ui| {
                 ui.menu_button(tr(name), |ui| {
@@ -112,7 +119,7 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
             }
         }
         for kind in FxKind::ALL {
-            if matches(kind, search) {
+            if offered(kind) && matches(kind, search) {
                 any = true;
                 if ui.button(kind.name()).clicked() {
                     picked = Some(Pick::Effect(kind));
@@ -210,6 +217,20 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_multi_band_eq_is_not_offered_but_the_channel_eq_is() {
+        // One EQ now: an old Multi-Band EQ project still loads it (project_io tests that) and
+        // opens the same EQ window, but a new insert is always the Channel EQ.
+        assert!(!offered(FxKind::MultiEq));
+        assert!(offered(FxKind::ChannelEq));
+        for kind in FxKind::ALL {
+            if kind == FxKind::MultiEq {
+                continue;
+            }
+            assert!(offered(kind), "{kind:?} vanished from the insert menu");
+        }
+    }
 
     #[test]
     fn every_effect_is_in_a_category_of_the_menu() {
