@@ -160,3 +160,40 @@ recorded" if the arm path also keys off the same track.
 
 **Asked of Traven:** is the track he is recording onto an **audio** track (not an instrument or
 drummer), and does the **I** button stay lit after he arms it?
+
+### H1 second code-level lead (PMO, 2026-11-21 19:38) — the feed is taken ONCE
+
+`capture.rs:658` and its use in `audio_rec.rs:227`:
+
+```rust
+/// The live input for [`crate::Command::SetInput`], once.
+pub fn take_monitor_feed(&mut self) -> Option<Box<InputFeed>> { self.monitor.take() }
+
+pub fn take_feed(&mut self) -> Option<Box<InputFeed>> {
+    self.capture.as_mut()?.take_monitor_feed()      // Option: second call returns None
+}
+```
+
+and in `audio_rec.rs` around line 231:
+
+> "The output engine was replaced: the open input's monitoring feed went to the old one, so the
+> input is opened again and its feed goes to the new engine. **Nothing is done while a take is
+> being recorded.**"
+
+So the live feed is a **single-owner** resource with three possible consumers — the meter tap, the
+engine's monitor path (`Command::SetInput`), and the take. A second `take_feed()` silently returns
+`None`. That is exactly the shape of the reported bug:
+
+- **Monitoring but no recording**: the engine got the feed, the take never did.
+- **Recording but no monitoring**: the take got the feed, the engine never did.
+- **Neither, with a live meter**: the meter reads the capture directly and *neither* consumer got the
+  feed.
+
+Verify, in this order: (1) who calls `take_feed()` and how often per arm/record/open cycle;
+(2) does the call happen while a take is being recorded (the comment says nothing is done then);
+(3) after a device change or engine replacement, is the feed handed to the **new** engine; (4) does
+the meter read the capture directly (if so, a moving meter is not evidence the engine has the feed).
+
+Fix shape, if this is it: give the monitor and the take **separate feeds** (the feed is a ring of
+samples, not a token), or hand the engine a clone-on-publish subscription rather than single
+ownership, so monitoring and recording cannot starve each other.
