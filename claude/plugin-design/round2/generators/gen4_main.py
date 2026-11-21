@@ -256,12 +256,12 @@ def strip_html(T, s, w, full_h, coloured=False, labels=False, show_fx=4):
     parts.append(f'<div style="height: 17px; margin: 0 5px 6px; border-radius: 4px; display: flex; align-items: center; justify-content: center; '
                  f'background: {hexa(PLAY, 0.16) if auto == "Read" else hexa(MON_C, 0.18)}; font: 500 10px {SANS}; color: {T.get("read_t", PLAY) if auto == "Read" else T.get("mon_t", MON_C)}">{auto}</div>')
     # pan knob
-    a1 = -90 + pan * 135
+    a1 = pan * 135
     parts.append(f'<div style="display: flex; justify-content: center; margin-bottom: 2px"><svg width="28" height="28" viewBox="0 0 28 28" aria-label="Pan">'
                  f'<circle cx="14" cy="14" r="11" fill="none" stroke="{T["hair2"]}" stroke-width="2.4"/>'
-                 f'<path d="{gen3.arc(14, 14, 11, min(-90, a1), max(-90, a1) + (0.1 if a1 == -90 else 0))}" fill="none" stroke="{knob_c}" stroke-width="2.4" stroke-linecap="round"/>'
+                 f'<path d="{gen3.arc(14, 14, 11, min(0, a1), max(0, a1))}" fill="none" stroke="{knob_c}" stroke-width="2.4" stroke-linecap="round"/>'
                  f'<circle cx="14" cy="14" r="7.5" fill="{T["ctrl_hi"] if not coloured else mix_over(col, 0.22, "#000000")}"/>'
-                 f'<path d="M14 14 L{14 + 7 * math.cos(math.radians(a1)):.1f} {14 + 7 * math.sin(math.radians(a1)):.1f}" stroke="{T["text"]}" stroke-width="1.6" stroke-linecap="round"/></svg></div>')
+                 f'<path d="M14 14 L{14 + 7 * math.sin(math.radians(a1)):.1f} {14 - 7 * math.cos(math.radians(a1)):.1f}" stroke="{T["text"]}" stroke-width="1.6" stroke-linecap="round"/></svg></div>')
     # readouts
     pk_red = peak and float(peak.replace("−", "-")) > -6
     parts.append(f'<div style="display: flex; gap: 3px; margin: 0 5px 5px">'

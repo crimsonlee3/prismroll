@@ -54,14 +54,14 @@ These came in while the work was running. Read them first.
    - Night mode = the Black palette.
    - Both are in this round (§2). Make them settings, not hard-coded.
 
-6. **Still to come (queued, not in this round yet):**
-   - a 3D / tactile pass on knobs, faders and buttons;
-   - a **stereo-field view on the pan knob** (right-click a pan knob → a small scope showing where
-     the track sits in the stereo field);
-   - the **Settings menus one-to-one with Logic** (General, Audio, Recording, …);
-   - the **analog plug-in faceplates**: 1176, LA-2A, VCA/SSL, dbx, Neve 73, API 560, Pultec, mapped
-     to Logic's Compressor circuit types and Vintage EQs, so Logic projects load one-to-one (table
-     in §10).
+6. **Also done in this round:**
+   - the 3D / tactile pass on knobs, faders and buttons (§8a);
+   - the **stereo-field view on the pan knob** (§8a);
+   - the **Settings window one-to-one with Logic** (§8c).
+
+   **Still queued:** the **analog plug-in faceplates**: 1176, LA-2A, VCA/SSL, dbx, Neve 73,
+   API 560, Pultec. They map to Logic's Compressor circuit types and Vintage EQs, so Logic projects
+   load one-to-one (table in §10).
 
 ---
 
@@ -402,6 +402,96 @@ recording, transcribing, failed).
 
 ---
 
+## 8a. Tactile controls and the pan stereo field (Traven's extra asks)
+
+Board: `Tactile-Controls`.
+
+**Knobs, faders and buttons get a 3D finish.** Every number is on the board and in
+`gen4_tactile.py`.
+- **Knob:**
+  - recessed track;
+  - glowing value arc;
+  - machined body lit from the top-left;
+  - 36 knurl lines;
+  - edge highlight;
+  - contact shadow;
+  - white pointer with an accent tip.
+- **Knob states:**
+  - hover = accent ring;
+  - drag = value bubble;
+  - modulation = dashed violet arc.
+- **Fader:**
+  - side-lit groove filled in the track colour under the cap;
+  - metal cap with a seam, grip lines and a colour line;
+  - drop shadow.
+- **Buttons:** bevelled. Lit buttons use the state colour with a glow.
+
+This replaces the flat look in `fx_look::knob` and the mixer widgets. Cache knob bodies as textures
+per size and palette; only the arc and the pointer redraw.
+
+**Pan stereo field**
+
+Right-click (or Ctrl-click) any pan knob to open a menu:
+- Stereo field…
+- Reset to centre
+- Pan law
+- Binaural pan
+- Stereo pan (balance)
+
+"Stereo field…" opens a 720 px popover with two views:
+- **Scope:** goniometer + correlation meter (−1 … +1) + balance bar.
+- **Spectrum × pan:** y = frequency, 20 Hz – 20 kHz log; x = stereo position. This track is drawn
+  as a coloured cloud and the other tracks are ghosted at 15 %, so you can see where the instrument
+  sits against the others. The dashed line is the pan position; drag in the view to pan.
+
+The popover also has PAN and WIDTH knobs. Engine: ticket E10.
+
+## 8c. Settings window, one-to-one with Logic
+
+Board: `Settings` (Audio › Devices, Audio › General, Recording, General).
+
+**Tabs** follow Logic's Settings window:
+- General, Audio, Recording, MIDI, Display, Score, Movie, Automation, Control Surfaces, My Info,
+  Advanced.
+- Audio sub-tabs: Devices, General, Editing, I/O Assignments, Sample Editor, MP3, Reset.
+
+**Audio › Devices**
+- output and input device;
+- I/O buffer size, with the resulting latency shown next to it;
+- recording delay;
+- 24-bit recording;
+- software monitoring;
+- monitoring options;
+- processing threads;
+- process buffer range;
+- multithreading;
+- summing;
+- low latency mode.
+
+**Audio › General**
+- track mute/solo;
+- sample accurate automation;
+- plug-in latency compensation;
+- low-latency limit;
+- crossfades;
+- scrub;
+- analysis.
+
+**Recording**
+- file type and path;
+- overlapping recordings (audio and MIDI, cycle on and off);
+- take colours;
+- count-in;
+- click.
+
+**Pro Wave-only items**
+- the "Analyzer FFT resolution" row, which states that every display spans 20 Hz – 20 kHz;
+- Theme (Dark / Light / Night);
+- "Colour mixer strips by track colour" (General).
+
+Every option must be wired to real behaviour or disabled with a hover reason; no dead controls.
+Each needs its 16 translations.
+
 ## 8b. Engine and app capabilities the designs need (make tickets)
 
 | # | Capability | Needed by | Notes |
@@ -416,6 +506,8 @@ recording, transcribing, failed).
 | E7 | Auto Sampler: per-zone progress events, partial-stop that still builds, hover preview | `AutoSampler-*` | Brief `autosampler.md` items 3–4. |
 | E8 | Mixer: per-strip GR value for the GR mini bar; track colour on the strip model | Main boards | |
 | E9 | Settings: palette (Dark/Light/Black) + "Colour strips by track" | Main boards | Persist per user. |
+| E10 | Per-track stereo analysis for the pan popover: L/R correlation, balance, a goniometer point stream, and a per-band (1/3-oct) mid/side → pan-position estimate for every track | `Tactile-Controls` | Wait-free, decimated; only computed while the popover is open. |
+| E11 | Settings wiring: every Audio/Recording/General option in the `Settings` board | `Settings` | Wire it or disable it with a hover reason. |
 
 ## 9. FabFilter bundle → Pro Wave stock (next design round)
 
