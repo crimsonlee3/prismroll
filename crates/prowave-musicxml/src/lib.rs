@@ -95,7 +95,7 @@ impl Pitch {
 
 /// One `<note>`.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Note {
+pub struct Note { 
     /// `None` for a rest (or an unpitched note).
     pub pitch: Option<Pitch>,
     /// Length in divisions (see [`Attributes::divisions`]).
@@ -104,8 +104,7 @@ pub struct Note {
     pub staff: Option<u8>,
     /// Part of a chord: it sounds together with the previous note.
     pub chord: bool,
-    pub rest: bool,
-}
+    pub rest: bool, muted: false }
 
 /// Why a document could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]

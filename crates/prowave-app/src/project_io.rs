@@ -581,6 +581,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                             len: n.len,
                             pitch: n.pitch,
                             vel: n.vel,
+                            muted: n.muted,
                         })
                         .collect(),
                     controls: r
@@ -604,6 +605,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                                         len: n.len,
                                         pitch: n.pitch,
                                         vel: n.vel,
+                                        muted: n.muted,
                                     })
                                     .collect(),
                                 controls: t
@@ -780,6 +782,7 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
                     len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
                     pitch: n.pitch.min(127),
                     vel: n.vel.clamp(1, 127),
+                    muted: n.muted,
                 })
                 .collect(),
             controls: t
@@ -866,6 +869,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
                         len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
                         pitch: n.pitch.min(127),
                         vel: n.vel.clamp(1, 127),
+                        muted: n.muted,
                     })
                     .collect(),
                 controls: r
@@ -1461,6 +1465,23 @@ pub(crate) mod tests {
         b.extend_from_slice(&(n * 2).to_le_bytes());
         b.resize(b.len() + (n * 2) as usize, 0);
         std::fs::write(path, b).unwrap();
+    }
+
+    /// The Mute tool's flag is part of the project: it must come back after saving.
+    #[test]
+    fn a_muted_note_survives_saving_and_reopening() {
+        let mut p = Project::demo();
+        assert!(!p.tracks[0].regions[0].notes.is_empty());
+        p.tracks[0].regions[0].notes[0].muted = true;
+        let (doc, _) = to_doc(&p);
+        let (back, _) = from_doc(&doc, Path::new("/tmp"), &egui::Context::default());
+        assert!(back.tracks[0].regions[0].notes[0].muted, "muted kept");
+        assert!(
+            back.tracks[0].regions[0].notes[1..]
+                .iter()
+                .all(|n| !n.muted),
+            "and the rest are not muted"
+        );
     }
 
     #[test]
@@ -2507,6 +2528,7 @@ pub(crate) mod tests {
                             len: 0.0,
                             pitch: 255,
                             vel: 0,
+                            muted: false,
                         }],
                         ..RegionDoc::default()
                     },
@@ -2573,6 +2595,7 @@ pub(crate) mod tests {
             len: 0.5,
             pitch,
             vel: 90,
+            muted: false,
         };
         let pedal = |val: u8| Control {
             start: 0.0,

@@ -114,6 +114,7 @@ impl TakeFolder {
                     .copied()
                     .chain(b.notes.iter().map(|n| Note {
                         start: n.start + off,
+                        muted: false,
                         ..*n
                     }))
                     .collect(),
@@ -205,6 +206,7 @@ mod tests {
             len: 0.5,
             pitch: 60,
             vel: 100,
+            muted: false,
         }
     }
 

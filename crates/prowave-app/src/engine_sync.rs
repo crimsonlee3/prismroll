@@ -383,6 +383,8 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
     let (rp, tp) = (r.params, t.params);
     r.notes
         .iter()
+        // A muted note stays in the region (the Mute tool marks it) but never sounds.
+        .filter(|n| !n.muted)
         .filter_map(|n| {
             let start = match rp.quantize {
                 Some(q) if q > 0.0 => (n.start / q).round() * q,
@@ -1551,7 +1553,19 @@ mod tests {
             len: 0.5,
             pitch,
             vel,
+            muted: false,
         }
+    }
+
+    /// The Mute tool marks a note; a marked note stays in the region but never sounds.
+    #[test]
+    fn a_muted_note_never_reaches_the_engine() {
+        let mut p = Project::demo();
+        let before = region_notes(&p.tracks[0], &p.tracks[0].regions[0], 0.0, 0).len();
+        assert!(before > 0, "the demo region has notes");
+        p.tracks[0].regions[0].notes[0].muted = true;
+        let after = region_notes(&p.tracks[0], &p.tracks[0].regions[0], 0.0, 0).len();
+        assert_eq!(after, before - 1);
     }
 
     #[test]

@@ -197,6 +197,7 @@ mod tests {
             len: 0.5,
             pitch,
             vel: 90,
+            muted: false,
         }
     }
 
@@ -261,6 +262,7 @@ mod tests {
             len: 2.0,
             pitch: 60,
             vel: 100,
+            muted: false,
         }];
         assert_eq!(hit_note(&notes, 1.5, 60, 0.2), Some((0, false)));
         assert_eq!(hit_note(&notes, 2.9, 60, 0.2), Some((0, true)));

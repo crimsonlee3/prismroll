@@ -50,12 +50,11 @@ impl fmt::Display for SongError {
 
 /// A note in a MIDI region: start (ticks from the region's start), pitch, velocity, length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Note {
+pub struct Note { 
     pub tick: u32,
     pub pitch: u8,
     pub velocity: u8,
-    pub length: u32,
-}
+    pub length: u32, muted: false }
 
 /// A controller, pitch bend or channel pressure event in a MIDI region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,12 +247,11 @@ fn region_content(body: &[u8]) -> (Vec<Note>, Vec<Control>) {
             .saturating_sub(EVENT_ORIGIN);
         let (d1, d2) = (body[i + 0x0c], body[i + 0x0b]);
         match status & 0xF0 {
-            0x90 => notes.push(Note {
+            0x90 => notes.push(Note { 
                 tick,
                 pitch: d1.min(127),
                 velocity: d2.clamp(1, 127),
-                length: u32_at(body, i + 0x1c).unwrap_or(0),
-            }),
+                length: u32_at(body, i + 0x1c).unwrap_or(0), muted: false }),
             0xB0 => controls.push(Control::Cc {
                 tick,
                 number: d1.min(127),

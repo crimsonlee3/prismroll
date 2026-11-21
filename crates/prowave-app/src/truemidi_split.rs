@@ -170,6 +170,7 @@ pub fn import_split(p: &mut crate::model::Project, path: &Path) -> Result<usize,
                 len: (n.len as f64 / ppq).max(1.0 / 960.0) as f32,
                 pitch: n.pitch.min(127),
                 vel: n.vel.clamp(1, 127),
+                muted: false,
             });
         }
     }
@@ -212,6 +213,7 @@ mod tests {
             len: 1.0,
             pitch,
             vel: 100,
+            muted: false,
         }
     }
 

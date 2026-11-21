@@ -139,6 +139,7 @@ pub(crate) fn cut_notes(
         .filter(|n| n.start < at)
         .map(|n| Note {
             len: n.len.min(at - n.start),
+            muted: false,
             ..*n
         })
         .collect();
@@ -147,6 +148,7 @@ pub(crate) fn cut_notes(
         .filter(|n| n.start >= at)
         .map(|n| Note {
             start: n.start - at,
+            muted: false,
             ..*n
         })
         .collect();
@@ -449,6 +451,7 @@ fn join_pieces(p: &Project, t: usize, rs: &[usize]) -> Option<Region> {
             let off = (p.region_start_beats(r) - base) as f32;
             joined.notes.extend(r.notes.iter().map(|n| Note {
                 start: n.start + off,
+                muted: false,
                 ..*n
             }));
             joined.controls.extend(r.controls.iter().map(|c| Control {
@@ -568,6 +571,7 @@ mod tests {
             len,
             pitch: 60,
             vel: 90,
+            muted: false,
         }
     }
 

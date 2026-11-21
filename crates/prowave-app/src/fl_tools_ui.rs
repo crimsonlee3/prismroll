@@ -128,6 +128,8 @@ fn from_fl(n: &fl::Note) -> Option<Note> {
         len: len as f32 / PPQ as f32,
         pitch: n.key.min(127) as u8,
         vel: n.velocity.clamp(1, 127),
+        // The FL tools keep their own mute flag; carry it into ours.
+        muted: n.muted(),
     })
 }
 
@@ -593,6 +595,7 @@ mod tests {
             len,
             pitch,
             vel: 100,
+            muted: false,
         }
     }
 

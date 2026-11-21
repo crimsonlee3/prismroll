@@ -53,6 +53,9 @@ pub struct NoteDoc {
     pub len: f32,
     pub pitch: u8,
     pub vel: u8,
+    /// The Mute tool: kept in the region, never sounded.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 /// One take of a take folder.

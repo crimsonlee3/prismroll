@@ -487,6 +487,7 @@ mod tests {
             len: 1.0,
             pitch,
             vel: 100,
+            muted: false,
         }
     }
 

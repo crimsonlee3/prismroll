@@ -180,7 +180,7 @@ impl Tool {
             Tool::Draw => "Draw",
             Tool::Paint => "Paint",
             Tool::Delete => "Delete",
-            Tool::Mute => "Mute (coming next)",
+            Tool::Mute => "Mute",
             Tool::Slice => "Slice",
             Tool::Select => "Select",
             Tool::Stretch => "Stretch",
@@ -203,9 +203,9 @@ impl Tool {
         }
     }
 
-    /// Mute needs a muted flag on notes (next step).
+    /// Every tool in the FL toolbar works now.
     fn enabled(self) -> bool {
-        self != Tool::Mute
+        true
     }
 
     /// Tools where dragging a note moves it and dragging its end resizes it.
@@ -1770,6 +1770,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                         len: new_len,
                         pitch: pitch as u8,
                         vel: v.new_velocity,
+                        muted: false,
                     });
                     let index = notes.len() - 1;
                     v.selected = vec![index];
@@ -1856,6 +1857,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                             len: new_len,
                             pitch,
                             vel: v.new_velocity,
+                            muted: false,
                         });
                         *last = cell;
                         v.dirty = true;
@@ -1922,6 +1924,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     v.selected.clear();
                     v.dirty = true;
                 }
+                (Tool::Mute, Some((i, _))) => {
+                    let muted = !notes[i].muted;
+                    notes[i].muted = muted;
+                    v.dirty = true;
+                }
                 (Tool::Slice, _) => {
                     let at = snap_to(beat as f64, step as f64) as f32;
                     if note_edit::slice(notes, at, pitch as u8, pitch as u8) > 0 {
@@ -1969,6 +1976,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                         len: new_len,
                         pitch: pitch as u8,
                         vel: v.new_velocity,
+                        muted: false,
                     });
                     v.selected = vec![notes.len() - 1];
                     audition(
@@ -2483,8 +2491,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
         let selected = v.selected.contains(&i);
         // Logic draws a note with a light edge of its velocity colour around a deeper body.
+        // A muted note (the Mute tool) stays visible but grey and hollow-looking.
         let color = velocity_color(n.vel);
-        let (fill, edge) = if selected {
+        let (fill, edge) = if n.muted {
+            (Color32::from_gray(0x3a), Color32::from_gray(0x6a))
+        } else if selected {
             (NOTE_SEL, Color32::WHITE)
         } else {
             (

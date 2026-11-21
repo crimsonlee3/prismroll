@@ -948,6 +948,7 @@ mod file_name_tests {
                     len: 1.0,
                     pitch: 60,
                     vel: 100,
+                    muted: false,
                 }],
                 controls: Vec::new(),
                 folder: None,
