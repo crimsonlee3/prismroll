@@ -674,6 +674,12 @@ impl Capture {
         &self.device_name
     }
 
+    /// Frames the device has delivered since the input was opened (for the status line: a device
+    /// that is open but delivering nothing is the difference between "no input" and "no frames").
+    pub fn frames_pushed(&self) -> u64 {
+        self.shared.frames_pushed.load(Ordering::Relaxed)
+    }
+
     /// Callbacks whose audio was lost because the writer thread could not keep up.
     pub fn overruns(&self) -> u64 {
         self.shared.overruns.load(Ordering::Relaxed)

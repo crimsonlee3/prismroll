@@ -579,6 +579,22 @@ impl Engine {
         ok
     }
 
+    /// Hands the live input to the engine, giving it back when the queue is full so the caller can
+    /// try again on the next frame. The capture produces exactly one feed, so dropping it here
+    /// silences monitoring (and the take) for the rest of the session.
+    pub fn send_input(
+        &mut self,
+        feed: Box<crate::monitor::InputFeed>,
+    ) -> Option<Box<crate::monitor::InputFeed>> {
+        match self.commands.tx.push(Command::SetInput(Some(feed))) {
+            Ok(()) => None,
+            Err(rtrb::PushError::Full(cmd)) => match cmd {
+                Command::SetInput(Some(feed)) => Some(feed),
+                _ => None,
+            },
+        }
+    }
+
     /// The MIDI the engine sends to external instruments, once: the app plays it out on the
     /// tracks' ports. `None` after the first call.
     pub fn take_midi_out(&mut self) -> Option<rtrb::Consumer<MidiOutEvent>> {

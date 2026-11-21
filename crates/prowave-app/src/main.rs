@@ -1238,9 +1238,15 @@ impl App {
             audio_rec::Outcome::Failed(message) => s.status = Some(message),
             audio_rec::Outcome::Nothing => {}
         }
-        if let (Some(feed), Some(sync)) = (s.audio_rec.take_feed(), self.sync.as_mut()) {
-            sync.engine
-                .send(prowave_engine::Command::SetInput(Some(feed)));
+        if let Some(feed) = s.audio_rec.take_feed() {
+            if let Some(sync) = self.sync.as_mut() {
+                // The capture hands this feed out once. If the command queue is momentarily full,
+                // keep it for the next frame: dropping it left the input open, the meter moving
+                // and monitoring dead.
+                if let Some(feed) = sync.engine.send_input(feed) {
+                    s.audio_rec.keep_feed(feed);
+                }
+            }
         }
         if s.audio_rec.active() {
             ctx.request_repaint();
@@ -1287,9 +1293,122 @@ impl App {
     }
 }
 
+/// TEMPORARY diagnostic: runs the real app, arms an audio track with monitoring and recording,
+/// records from the microphone and prints what the input does. `PROWAVE_MIC_PROBE=1`.
+#[cfg(debug_assertions)]
+fn mic_probe(app: &mut App, ctx: &egui::Context) {
+    use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+
+    static PHASE: AtomicU8 = AtomicU8::new(0);
+    static T0: AtomicU64 = AtomicU64::new(0);
+    static LAST_LOG: AtomicU64 = AtomicU64::new(0);
+
+    let now = ctx.input(|i| i.time);
+    let t0 = match T0.load(Ordering::Relaxed) {
+        0 => {
+            T0.store(now.to_bits().max(1), Ordering::Relaxed);
+            now
+        }
+        bits => f64::from_bits(bits),
+    };
+    let t = now - t0;
+    let phase = PHASE.load(Ordering::Relaxed);
+    let last = f64::from_bits(LAST_LOG.load(Ordering::Relaxed).max(1));
+    if phase >= 1 && now - last >= 0.5 {
+        LAST_LOG.store(now.to_bits().max(1), Ordering::Relaxed);
+        let p = &app.project;
+        let monitors = p
+            .tracks
+            .iter()
+            .filter(|t| t.kind == model::TrackKind::Audio && t.monitor)
+            .count();
+        let line = app
+            .ui
+            .audio_rec
+            .input_line(monitors)
+            .unwrap_or_else(|| "input closed".into());
+        let peaks = match app.sync.as_mut() {
+            Some(sync) => sync.track_meters(p.tracks.len()),
+            None => Vec::new(),
+        };
+        let master = app
+            .sync
+            .as_mut()
+            .map(|s| s.master_peaks())
+            .unwrap_or((0.0, 0.0));
+        let takes: Vec<(usize, usize)> = app.ui.audio_rec.regions().collect();
+        eprintln!(
+            "PROBE t={t:.2} phase={phase} playing={} rec={} counting={} pos={:.2} | {line} | monitors={monitors} feeds_handed={} takes={takes:?} | engine_peaks={peaks:?} master={master:?}",
+            p.playing,
+            p.recording,
+            p.counting_in,
+            p.position_beats,
+            app.ui.audio_rec.feeds_handed(),
+        );
+    }
+    match phase {
+        0 => {
+            let mut p = model::Project::empty();
+            let track = p.add_track(model::TrackKind::Audio);
+            p.selected_track = track;
+            p.tracks[track].name = "Mic".into();
+            p.tracks[track].monitor = true;
+            p.tracks[track].rec = true;
+            p.song_rev = app.project.song_rev.wrapping_add(1);
+            app.project = p;
+            eprintln!("PROBE: audio track {track} armed with monitor + rec");
+            PHASE.store(1, Ordering::Relaxed);
+        }
+        1 if t >= 2.0 => {
+            if std::env::var_os("PROWAVE_MIC_PROBE_RESTART").is_some() {
+                let prefs = audio_prefs::AudioPrefs {
+                    device: None,
+                    buffer: Some(512),
+                };
+                app.restart_audio(prefs);
+                eprintln!("PROBE t={t:.2}: audio output restarted");
+                PHASE.store(5, Ordering::Relaxed);
+            } else {
+                app.project.playing = true;
+                app.project.recording = true;
+                eprintln!("PROBE t={t:.2}: Record on");
+                PHASE.store(2, Ordering::Relaxed);
+            }
+        }
+        5 if t >= 6.0 => {
+            app.project.playing = true;
+            app.project.recording = true;
+            eprintln!("PROBE t={t:.2}: Record on (after restart)");
+            PHASE.store(2, Ordering::Relaxed);
+        }
+        2 if t >= 12.0 => {
+            app.project.playing = false;
+            eprintln!("PROBE t={t:.2}: stop");
+            PHASE.store(3, Ordering::Relaxed);
+        }
+        3 if t >= 13.0 => {
+            let files: Vec<(String, u64)> = app
+                .project
+                .tracks
+                .iter()
+                .flat_map(|t| t.regions.iter())
+                .filter_map(|r| r.audio.as_ref().map(|a| (r.name.clone(), a.file.frames)))
+                .collect();
+            eprintln!("PROBE final: regions={files:?}");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        _ => {}
+    }
+    ctx.request_repaint();
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        #[cfg(debug_assertions)]
+        if std::env::var_os("PROWAVE_MIC_PROBE").is_some() {
+            mic_probe(self, &ctx);
+        }
         let _frame_time = bench::frame_timer();
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;

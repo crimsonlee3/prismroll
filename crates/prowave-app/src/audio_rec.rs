@@ -118,6 +118,12 @@ pub struct AudioRecorder {
     /// Level of each input channel, for the meters.
     levels: Vec<f32>,
     fresh: Vec<f32>,
+    /// How many monitoring feeds have been handed to the engine (diagnostics).
+    feeds_handed: u32,
+    /// A feed that could not be delivered (the command queue was momentarily full) and is kept
+    /// until the next frame can take it. Dropping it used to silence monitoring for the session,
+    /// because the capture hands its feed out exactly once.
+    pending_feed: Option<Box<prowave_engine::InputFeed>>,
 }
 
 /// The audio tracks that record: the armed ones, or else the selected one.
@@ -225,7 +231,41 @@ impl AudioRecorder {
 
     /// The live input of a newly opened device, for the engine's monitoring.
     pub fn take_feed(&mut self) -> Option<Box<prowave_engine::InputFeed>> {
-        self.capture.as_mut()?.take_monitor_feed()
+        if let Some(kept) = self.pending_feed.take() {
+            return Some(kept);
+        }
+        let feed = self.capture.as_mut()?.take_monitor_feed();
+        if feed.is_some() {
+            self.feeds_handed = self.feeds_handed.saturating_add(1);
+        }
+        feed
+    }
+
+    /// Keeps a feed the engine refused, so the next frame can try again instead of losing the
+    /// only copy the capture will ever produce.
+    pub fn keep_feed(&mut self, feed: Box<prowave_engine::InputFeed>) {
+        self.pending_feed = Some(feed);
+    }
+
+    /// How many monitoring feeds have been handed to the engine since the app started
+    /// (diagnostics: a feed that was taken but not delivered is what silences monitoring).
+    pub fn feeds_handed(&self) -> u32 {
+        self.feeds_handed
+    }
+
+    /// One line for the status bar: the device, the frames it delivers, and the monitoring
+    /// tracks. `None` while the input is closed.
+    pub fn input_line(&self, monitors: usize) -> Option<String> {
+        let capture = self.capture.as_ref()?;
+        Some(format!(
+            "input: {} at {} Hz, {} frames, {monitors} monitoring, {} feeds, {} levels, failed={}",
+            capture.device_name(),
+            capture.sample_rate(),
+            capture.frames_pushed(),
+            self.feeds_handed,
+            self.levels.len(),
+            self.failed
+        ))
     }
 
     /// The output engine was replaced: the open input's monitoring feed went to the old one, so
@@ -233,6 +273,7 @@ impl AudioRecorder {
     /// take is being recorded.
     pub fn forget_input(&mut self) {
         if self.takes.is_empty() {
+            self.pending_feed = None;
             self.capture = None;
             self.failed = false;
             self.levels.clear();
@@ -595,5 +636,93 @@ mod tests {
         p.tracks[0].rec = false;
         rec.update(&mut choice, &mut p, 0, &ctx);
         assert!(!rec.listening(), "the input closes when nothing wants it");
+    }
+
+    /// A feed the engine refused must survive to the next frame: the capture produces exactly one,
+    /// so dropping it is what left the input open with the meter moving and monitoring dead.
+    #[test]
+    fn a_feed_the_engine_refused_is_kept_for_the_next_frame() {
+        let (tx, rx) = rtrb::RingBuffer::new(64);
+        let _keep_alive = tx;
+        let feed = Box::new(prowave_engine::InputFeed::new(rx, 2, 48_000));
+        let mut rec = AudioRecorder::default();
+        rec.keep_feed(feed);
+        assert!(rec.take_feed().is_some(), "the kept feed comes back first");
+        assert!(rec.take_feed().is_none(), "and only once");
+    }
+
+    /// TEMPORARY diagnostic: the whole app path on real hardware (input + output).
+    #[test]
+    #[ignore = "needs an audio input and output device"]
+    fn diagnose_the_app_path() {
+        let ctx = egui::Context::default();
+        let mut p = project(&[TrackKind::Audio]);
+        p.tracks[0].name = "Vox".into();
+        p.tracks[0].monitor = true;
+        p.tracks[0].rec = true;
+        p.count_in = false;
+        let engine = prowave_engine::Engine::start().expect("output device");
+        let mut sync = crate::engine_sync::EngineSync::new(engine, &p);
+        let (mut rec, mut choice) = (AudioRecorder::default(), InputChoice::default());
+        // A tone out of the speakers, so the microphone has something to hear.
+        sync.engine.send(prowave_engine::Command::SetTestTone {
+            hz: 440.0,
+            gain: 0.3,
+        });
+        let mut handed = 0;
+        for f in 0..100 {
+            sync.sync(&mut p);
+            let _ = rec.update(&mut choice, &mut p, 0, &ctx);
+            if let Some(feed) = rec.take_feed() {
+                handed += 1;
+                let ok = sync
+                    .engine
+                    .send(prowave_engine::Command::SetInput(Some(feed)));
+                println!("frame {f}: feed handed over, send ok = {ok}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let peaks = {
+                let mut v = Vec::new();
+                if let Some(c) = rec.capture.as_ref() {
+                    c.take_peaks(&mut v);
+                }
+                v
+            };
+            let eng = sync.track_meters(1);
+            if f % 10 == 0 {
+                println!("f{f}: handed={handed} peaks={peaks:?} engine_track={eng:?}");
+            }
+        }
+        println!(
+            "capture: listening={} device={:?}",
+            rec.listening(),
+            rec.capture.as_ref().map(|c| c.device_name().to_string())
+        );
+        // Now record exactly as the app would.
+        p.position_beats = 0.0;
+        p.recording = true;
+        p.playing = true;
+        for _ in 0..100 {
+            sync.sync(&mut p);
+            let _ = rec.update(&mut choice, &mut p, 0, &ctx);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        println!("takes: {:?}", rec.regions().collect::<Vec<_>>());
+        for (t, r) in rec.regions().collect::<Vec<_>>() {
+            println!(
+                "  region {t}/{r}: name={:?} len_bars={}",
+                p.tracks[t].regions[r].name, p.tracks[t].regions[r].len_bars
+            );
+        }
+        p.playing = false;
+        let outcome = rec.update(&mut choice, &mut p, 0, &ctx);
+        println!("finish: {outcome:?}");
+        if let Some(t) = p.tracks.get(0) {
+            for region in &t.regions {
+                if let Some(a) = &region.audio {
+                    println!("recorded file: {} frames", a.file.frames);
+                }
+            }
+        }
     }
 }
