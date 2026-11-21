@@ -98,6 +98,51 @@ Rules that keep it honest:
 - No region or track colour changes; a project opened in either theme looks identical in its data.
 - `cargo test -p prowave-app --offline` green, including the i18n test for any new labels.
 
+
+## "This is an option for the UI" — the theme is a list, not a single look
+
+Traven, 2026-11-21, third pass. The black palette with the coloured mixer is **one option among
+several**, not a replacement. So `theme.rs` is not two constants; it is a **named palette set** the
+user picks from, and every palette answers the same questions so the app can switch without any
+panel knowing which one is active.
+
+### The palettes to ship
+
+| Palette | Base chrome | Mixer | Notes |
+|---|---|---|---|
+| **Black** (new) | `#000000`–`#0a0a0b`, hairline separation | **coloured** by track colour (10–16 % body, 22–28 % header, full-strength caps/meters) | the one Traven asked for |
+| **Dark** (current) | blue-grey `#141a26 → #07090d` | tinted subtly | what ships today; keep it as a choice, do not delete it |
+| **Light** | off-white, independently balanced | tinted subtly | the existing light palette |
+
+A palette is a complete answer to: window/panel background, bars, hairlines, text (3 levels),
+selection and focus, meters and gain reduction, warnings and clips, plus **two mixer-specific
+values** — `mixer_tint_body` and `mixer_tint_header`, and whether the mixer is "coloured" at all.
+That way a future palette (say a much darker black, or a Logic-grey) is data, not code.
+
+### Rules
+
+1. **One switch, list of palettes**, in Preferences, persisted, applied without restart, and the
+   plug-in windows follow it too (their dark/light maps onto the selected palette rather than a
+   second private setting).
+2. **The default stays Dark** until Traven says otherwise — nobody's existing look changes under
+   them because we added a palette.
+3. **Every palette passes the same contrast test**: body 4.5:1, secondary 3:1, measured against
+   what is actually behind the text — on the coloured mixer that means against the **tinted strip**,
+   not against black.
+4. **The grep test still holds**: panels read tokens; only `theme.rs` (and `fx_look.rs` while it
+   keeps its own palettes) may name a colour.
+5. **A palette may not change behaviour**: same control sizes, same hit areas, same motion. A theme
+   changes colours and tints only.
+
+### Acceptance, updated
+
+- Preferences offers the palette list; switching applies instantly to **every** window.
+- Screenshots of the tracks area, mixer, piano roll and a plug-in window in **each** palette
+  (Black, Dark, Light), inspected, in `docs/theme-shots/`.
+- The contrast table covers every palette, including the coloured mixer's tinted strips.
+- Adding a fourth palette later is a data change with no panel edits — prove it by adding a
+  throwaway palette in a test and asserting it renders.
+
 ## Order of work (each its own commit)
 
 1. `theme.rs`: both palettes, the preference, persistence, and the literal-grep test (with the

@@ -139,3 +139,24 @@ Non-negotiable: contrast is measured **on the tinted strip**, not against black 
 
 This does not change the sequencing: F after D. Report the allow-list count and the tint contrast
 table when step 1 lands.
+
+---
+
+## 2026-11-21 17:57 UTC — PMO & Special Projects Office → delivery — ticket F: the theme is a list of palettes
+
+Traven's third pass: "**this is an option for the ui**." The black palette with the coloured mixer
+is **one option**, not a replacement. `claude/THEME-PLAN.md` now says it properly:
+
+- `theme.rs` ships a **named palette set**: **Black** (near-black chrome, coloured mixer — the one he
+  asked for), **Dark** (today's blue-grey, kept), **Light** (existing, kept). Default stays **Dark**
+  so nobody's look changes because we added a palette.
+- A palette answers the same questions every time — backgrounds, bars, hairlines, three text levels,
+  selection, meters/GR, warnings, plus `mixer_tint_body` / `mixer_tint_header` and whether the mixer
+  is coloured at all. A fourth palette must be **data, not code**: prove it with a throwaway palette
+  in a test that renders.
+- One switch, persisted, applied without restart, plug-in windows follow the same selection.
+- Contrast is measured per palette, and on the coloured mixer it is measured **against the tinted
+  strip**, not against black.
+- Palettes change colour and tint only — never control size, hit areas or motion.
+
+Sequencing unchanged (F after D). Report the palette table you settle on with the contrast numbers.
