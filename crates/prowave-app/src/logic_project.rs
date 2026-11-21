@@ -14,8 +14,12 @@ use std::path::Path;
 pub struct Imported {
     pub tracks: usize,
     pub notes: usize,
-    /// Audio regions the project names; their files are not read yet.
+    /// Audio regions the project names.
     pub audio_regions: usize,
+    /// How many of them had a file that opened.
+    pub audio_loaded: usize,
+    /// Files the project names that were not found or would not open.
+    pub missing: Vec<String>,
 }
 
 /// Why a project could not be imported.
@@ -38,6 +42,35 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Where an audio region's file lives: the folder Logic recorded, or beside the bundle.
+fn resolve_audio_file(
+    bundle: &Path,
+    region: &prowave_logicx_import::song::AudioRegion,
+) -> Option<std::path::PathBuf> {
+    let name = region.file_name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let direct = Path::new(name);
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if direct.is_absolute() {
+        candidates.push(direct.to_path_buf());
+    }
+    let folder = region.folder.trim();
+    if !folder.is_empty() {
+        let f = Path::new(folder);
+        candidates.push(if f.is_absolute() {
+            f.join(name)
+        } else {
+            bundle.join(f).join(name)
+        });
+    }
+    candidates.push(bundle.join(name));
+    candidates.push(bundle.join("Audio Files").join(name));
+    candidates.push(bundle.join("Media").join("Audio Files").join(name));
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 /// The `.logicx` bundle itself: the path, or the single bundle inside a folder project.
 fn bundle_of(path: &Path) -> Option<std::path::PathBuf> {
     if path.join("Alternatives").is_dir() {
@@ -57,7 +90,7 @@ fn bundle_of(path: &Path) -> Option<std::path::PathBuf> {
 }
 
 /// Reads a Logic project into `p`, adding its tracks.
-pub fn import(p: &mut Project, path: &Path) -> Result<Imported, Error> {
+pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Imported, Error> {
     let bundle = bundle_of(path)
         .ok_or_else(|| Error::Read("the path is not a Logic project bundle".to_string()))?;
     let info = prowave_logicx_import::read(&bundle).map_err(|e| Error::Read(e.to_string()))?;
@@ -128,7 +161,45 @@ pub fn import(p: &mut Project, path: &Path) -> Result<Imported, Error> {
                 params: RegionParams::default(),
             });
         }
-        out.audio_regions += track.audio.len();
+        for region in &track.audio {
+            out.audio_regions += 1;
+            match resolve_audio_file(&bundle, region) {
+                Some(file_path) => match prowave_engine::AudioFile::open(&file_path) {
+                    Ok(file) => {
+                        let audio = crate::import::audio_region(file, ctx);
+                        let start_bar = p.beats_to_bar(f64::from(region.start) / ppq) as f32 + 1.0;
+                        // The region is as long as the part of the file it plays.
+                        let secs = if region.sample_rate > 0 {
+                            f64::from(region.frames) / f64::from(region.sample_rate)
+                        } else {
+                            audio.file.duration_secs()
+                        };
+                        let start = p.bar_to_beats(f64::from(start_bar) - 1.0);
+                        let end = p.tempo_map().advance(start, secs);
+                        let len_bars = (p.beats_to_bar(end) - f64::from(start_bar - 1.0)) as f32;
+                        let name = if region.name.is_empty() {
+                            region.file_name.clone()
+                        } else {
+                            region.name.clone()
+                        };
+                        p.tracks[ti].regions.push(Region {
+                            name,
+                            start_bar,
+                            len_bars,
+                            notes: Vec::new(),
+                            controls: Vec::new(),
+                            folder: None,
+                            generated: None,
+                            audio: Some(audio),
+                            params: RegionParams::default(),
+                        });
+                        out.audio_loaded += 1;
+                    }
+                    Err(e) => out.missing.push(format!("{}: {e}", region.file_name)),
+                },
+                None => out.missing.push(region.file_name.clone()),
+            }
+        }
     }
     if p.tracks.iter().all(|t: &Track| t.regions.is_empty()) {
         return Err(Error::Nothing);
@@ -152,7 +223,7 @@ mod tests {
     #[test]
     fn a_logic_project_becomes_tracks_and_notes() {
         let mut p = Project::empty();
-        let done = import(&mut p, &fixture()).expect("imports");
+        let done = import(&mut p, &fixture(), &egui::Context::default()).expect("imports");
         assert_eq!(done.tracks, 1);
         assert_eq!(done.notes, 3);
         assert_eq!(p.tracks[0].name, "Inst 1");
@@ -165,12 +236,41 @@ mod tests {
         assert!(region.len_bars >= 1.0);
     }
 
+    /// Audio regions name a file and the folder Logic recorded it in; both shapes must resolve.
+    #[test]
+    fn an_audio_region_finds_its_file_in_the_bundle() {
+        let dir = std::env::temp_dir().join("pro-wave-logic-audio-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Audio Files")).unwrap();
+        std::fs::write(dir.join("Audio Files").join("kick.wav"), b"x").unwrap();
+        let region = prowave_logicx_import::song::AudioRegion {
+            name: "kick".to_string(),
+            start: 0,
+            file_name: "kick.wav".to_string(),
+            folder: "Audio Files".to_string(),
+            trim_in: 0,
+            frames: 100,
+            sample_rate: 48_000,
+        };
+        assert_eq!(
+            resolve_audio_file(&dir, &region),
+            Some(dir.join("Audio Files").join("kick.wav"))
+        );
+        // A file the project names but does not have comes back as None, not a guess.
+        let gone = prowave_logicx_import::song::AudioRegion {
+            file_name: "gone.wav".to_string(),
+            folder: String::new(),
+            ..region
+        };
+        assert_eq!(resolve_audio_file(&dir, &gone), None);
+    }
+
     #[test]
     fn a_folder_that_is_not_a_bundle_is_refused() {
         let dir = std::env::temp_dir().join("pro-wave-not-a-project");
         let _ = std::fs::create_dir_all(&dir);
         assert!(matches!(
-            import(&mut Project::empty(), &dir),
+            import(&mut Project::empty(), &dir, &egui::Context::default()),
             Err(Error::Read(_))
         ));
     }

@@ -303,15 +303,21 @@ impl App {
     pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
         if is_logic_project(path) {
             let mut project = Project::empty();
-            match crate::logic_project::import(&mut project, path) {
+            match crate::logic_project::import(&mut project, path, ctx) {
                 Ok(done) => {
                     self.replace(project, None);
-                    self.ui.status = Some(format!(
-                        "imported {} tracks and {} notes from {}",
+                    let mut message = format!(
+                        "imported {} tracks, {} notes, {} audio regions from {}",
                         done.tracks,
                         done.notes,
+                        done.audio_loaded,
                         path.display()
-                    ));
+                    );
+                    if !done.missing.is_empty() {
+                        message
+                            .push_str(&format!(" · {} audio files not found", done.missing.len()));
+                    }
+                    self.ui.status = Some(message);
                 }
                 Err(e) => {
                     self.ui.status = Some(format!("cannot open {}: {e}", path.display()));
