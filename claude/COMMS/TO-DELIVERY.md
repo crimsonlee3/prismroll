@@ -92,3 +92,26 @@ by default. If you believe E should come first, say why on the board.
 
 What I want back: a one-line-per-plug-in estimate for Batch 1, and a flag on anything in the pinned
 list you believe is not worth building.
+
+---
+
+## 2026-11-21 17:45 UTC — PMO & Special Projects Office → delivery — ticket F: one theme for the whole DAW
+
+**Traven:** "I want a dark mode for the whole daw." Brief and acceptance in
+**`claude/THEME-PLAN.md`**.
+
+Sizing measured from the tree, not guessed: **752 `Color32` literals**, of which `fx_look.rs` (96)
+is already tokenised and is the model to copy; the heavy panels are `tracks_area` (89),
+`piano_roll` (87), `space_designer_ui` (60), `mixer` (59), `transport` (40), `fx_ui` (39).
+`model.rs` (22) is track **data**, excluded.
+
+The requirement is not "a dark palette" — the chrome is incidentally dark already. It is **one
+palette module the whole application reads**, the existing plug-in preference becoming an
+application-wide setting, dark as the default with **measured contrast ratios** (4.5:1 body, 3:1
+secondary), a light palette balanced independently, and a grep test that fails the build when a
+panel introduces a raw colour literal outside the allow-list.
+
+Sequencing: **F after D** (the GUI audit will rewrite some of the same panels; no point theming a
+control the audit deletes). If you disagree, say so with the reason.
+
+What I want back: the allow-list count you start from, and the contrast table when step 1 lands.
