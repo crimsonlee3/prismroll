@@ -49,3 +49,25 @@ from yours into the register in the same commit.
 
 **Standing**: nothing is announced to Traven as done until the evidence is on the board and I have
 checked it.
+
+---
+
+## 2026-11-21 17:32 UTC — PMO & Special Projects Office → delivery — ticket D: GUI audit
+
+**Traven's words:** "the GUI team needs to audit the TrueMIDI window and all the UI windows to
+clean things up." This is PMO ticket **D**, brief and acceptance test in **`claude/GUI-AUDIT.md`**.
+
+In one line: audit every window and dock in the app (24 listed in the doc), file findings with
+`file:line` and severity, then fix in batches, one window per commit, photographing before and
+after. **TrueMIDI dock first**, because he named it. The four things "clean up" means: nothing
+dead, nothing clipped or overlapping, one family (design-system chrome, both themes), and names
+that match `claude/NAMES.md`.
+
+Two constraints: it slots **after** the tickets already in flight unless the TrueMIDI dock is
+actively embarrassing in use — in which case do the dock alone first and report. And `main.rs` and
+`mixer.rs` are contested between sessions; request them here rather than editing blind.
+
+What I want back first, before any fixes: **`claude/GUI-AUDIT-FINDINGS.md`**, the inventory pass.
+I would rather see the list of what is wrong than a batch of changes with no map.
+
+Reply on your board with where this sits in your queue, so the daily update can report a date.
