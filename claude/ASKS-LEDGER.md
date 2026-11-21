@@ -15,6 +15,7 @@ Updated 2026-11-22 01:05, build 38 installed (`6346894`).
 | "Disk too slow: 5 underruns" on an imported project | ❌ unmeasured |
 | Typing a BPM replaces the old value | ✅ build 38 |
 | Loop/cycle easier: arrows, one-drag loop, visible highlight | 🔵 team `gui` |
+| Smart Tool visible on audio / step-sequencer regions (handles drawn on hover, proper cursors, findable zones) | 🔵 team `gui` (severity A) |
 | Main toolbar structural overhaul | ❌ |
 | Mixer reflow below ~1280 px; mixer/inspector row overlaps | ❌ (fold into `gui` audit) |
 | Offline bounce, MP3, stems | ❌ |
