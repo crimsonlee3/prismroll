@@ -122,6 +122,8 @@ struct SamplerJob {
     source: crate::sampler_load::SamplerSource,
     /// The dials it was built with.
     params: [f32; prowave_engine::sampler::PARAMS],
+    /// The Quick Sampler settings it was built with (single-file sources).
+    quick: crate::model::QuickSampler,
     rx: Option<std::sync::mpsc::Receiver<Result<prowave_engine::sampler::Sampler, String>>>,
     ready: Option<prowave_engine::sampler::Sampler>,
     /// It could not be loaded: not tried again until the source changes.
@@ -1245,15 +1247,15 @@ impl EngineSync {
         if !self
             .sampler_jobs
             .get(&i)
-            .is_some_and(|j| j.source == want.source)
+            .is_some_and(|j| j.source == want.source && j.quick == want.quick)
         {
             let (tx, rx) = std::sync::mpsc::channel();
-            let (source, params) = (want.source.clone(), want.params);
+            let (source, params, quick) = (want.source.clone(), want.params, want.quick);
             let sr = self.engine.sample_rate() as f32;
             let spawned = std::thread::Builder::new()
                 .name("sampler-load".into())
                 .spawn(move || {
-                    let loaded = crate::sampler_load::build_zones(&source)
+                    let loaded = crate::sampler_load::build_zones_with(&source, Some(quick))
                         .map(|zones| prowave_engine::sampler::Sampler::new(zones, sr, params));
                     let _ = tx.send(loaded);
                 });
@@ -1262,6 +1264,7 @@ impl EngineSync {
                 SamplerJob {
                     source: want.source.clone(),
                     params: want.params,
+                    quick,
                     rx: spawned.is_ok().then_some(rx),
                     ready: None,
                     failed: spawned.is_err(),
@@ -1297,7 +1300,7 @@ impl EngineSync {
             return true;
         };
         if let Some(sampler) = job.ready.take() {
-            let (source, params) = (job.source.clone(), job.params);
+            let (source, params, quick) = (job.source.clone(), job.params, job.quick);
             let cmd = Command::SetTrackSoundFont {
                 track: i as u16,
                 player: Some(Box::new(SfPlayer::sampler(sampler))),
@@ -1308,7 +1311,11 @@ impl EngineSync {
                 self.sampler_jobs.remove(&i);
                 return false;
             }
-            self.samplers[i] = Some(SamplerUse { source, params });
+            self.samplers[i] = Some(SamplerUse {
+                source,
+                params,
+                quick,
+            });
             if self.soundfonts.len() <= i {
                 self.soundfonts.resize(i + 1, None);
             }

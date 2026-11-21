@@ -108,16 +108,29 @@ impl Loader {
 /// The zones for `source`. An error (the instrument cannot be read, or none of its samples
 /// could be loaded) is returned as text; it is also remembered for [`error`].
 pub fn build_zones(source: &SamplerSource) -> Result<Vec<Zone>, String> {
+    build_zones_with(source, None)
+}
+
+/// As [`build_zones`], with the Quick Sampler's settings for a single audio file.
+pub fn build_zones_with(
+    source: &SamplerSource,
+    quick: Option<crate::model::QuickSampler>,
+) -> Result<Vec<Zone>, String> {
     let result = match source {
         SamplerSource::Sfz(path) => zones_from_sfz(path),
         SamplerSource::Exs(path) => zones_from_exs(path),
-        SamplerSource::Audio { path, root, looped } => zone_from_audio(path, *root, *looped),
+        SamplerSource::Audio { path, root, looped } => zone_from_audio(path, *root, *looped, quick),
     };
     set_error(source.path(), result.as_ref().err().cloned());
     result
 }
 
-fn zone_from_audio(path: &Path, root: u8, looped: bool) -> Result<Vec<Zone>, String> {
+fn zone_from_audio(
+    path: &Path,
+    root: u8,
+    looped: bool,
+    quick: Option<crate::model::QuickSampler>,
+) -> Result<Vec<Zone>, String> {
     let sample = Arc::new(read_sample(path)?);
     let mut zone = Zone::new(sample);
     zone.root_key = root.min(127);
@@ -126,6 +139,30 @@ fn zone_from_audio(path: &Path, root: u8, looped: bool) -> Result<Vec<Zone>, Str
     }
     // A short fade-out when the key is let go; the Release dial adds to it.
     zone.release = 0.02;
+    if let Some(q) = quick {
+        let frames = zone.sample.frames.len();
+        let at = |f: f32| ((f.clamp(0.0, 1.0) * frames as f32) as usize).min(frames);
+        let (start, end) = (at(q.start), at(q.end));
+        if end > start {
+            zone.start = start;
+            zone.end = end;
+        }
+        let (ls, le) = (at(q.loop_start), at(q.loop_end));
+        zone.loop_start = ls;
+        zone.loop_end = le.max(ls + 1).min(frames);
+        if q.looped && q.loop_end > q.loop_start {
+            zone.loop_mode = LoopMode::Continuous;
+        } else if !q.looped {
+            zone.loop_mode = LoopMode::NoLoop;
+        }
+        zone.tune_cents = q.tune_cents;
+        zone.pitch_track = q.pitch_track;
+        zone.volume_db = q.gain_db;
+        zone.attack = q.attack.max(0.0001);
+        zone.decay = q.decay.max(0.0001);
+        zone.sustain = q.sustain.clamp(0.0, 1.0);
+        zone.release = q.release.max(0.001);
+    }
     Ok(vec![zone])
 }
 
@@ -329,6 +366,47 @@ mod tests {
             v.extend_from_slice(&level.to_le_bytes());
         }
         v
+    }
+
+    /// Logic's Quick Sampler settings must reach the engine's zone: the played part, the loop,
+    /// tuning, pitch tracking and the envelope.
+    #[test]
+    fn quick_sampler_settings_shape_the_zone() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("hit.wav");
+        std::fs::write(&file, wav(4_800, 0.5)).expect("write");
+        let quick = crate::model::QuickSampler {
+            start: 0.25,
+            end: 0.75,
+            looped: true,
+            loop_start: 0.3,
+            loop_end: 0.6,
+            tune_cents: 12.0,
+            pitch_track: false,
+            gain_db: -3.0,
+            attack: 0.01,
+            decay: 0.1,
+            sustain: 0.5,
+            release: 0.3,
+        };
+        let zones = build_zones_with(
+            &SamplerSource::Audio {
+                path: file,
+                root: 60,
+                looped: false,
+            },
+            Some(quick),
+        )
+        .expect("loads");
+        let zone = &zones[0];
+        assert!(zone.start > 0, "start moved in: {}", zone.start);
+        assert!(zone.end > zone.start && zone.end <= zone.sample.frames.len());
+        assert_eq!(zone.loop_mode, LoopMode::Continuous, "looped");
+        assert_eq!(zone.tune_cents, 12.0);
+        assert!(!zone.pitch_track, "one pitch on every key");
+        assert!((zone.volume_db + 3.0).abs() < 1e-6);
+        assert!((zone.sustain - 0.5).abs() < 1e-6);
+        assert!((zone.release - 0.3).abs() < 1e-6);
     }
 
     #[test]

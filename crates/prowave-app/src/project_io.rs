@@ -1325,6 +1325,8 @@ fn sampler_of(t: &TrackDoc) -> Option<crate::model::SamplerUse> {
     Some(crate::model::SamplerUse {
         source,
         params: prowave_engine::sampler::clamp(params),
+        // Not saved in projects yet: the Quick Sampler window's settings are per session.
+        quick: crate::model::QuickSampler::default(),
     })
 }
 
@@ -2662,6 +2664,7 @@ pub(crate) mod tests {
                 looped: true,
             },
             params: dials,
+            quick: Default::default(),
         });
         let (mut doc, _) = to_doc(&p);
         let saved = doc.tracks[0].sampler.clone().expect("saved");

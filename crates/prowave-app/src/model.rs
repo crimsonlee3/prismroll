@@ -829,6 +829,51 @@ pub struct Track {
 pub struct SamplerUse {
     pub source: crate::sampler_load::SamplerSource,
     pub params: [f32; prowave_engine::sampler::PARAMS],
+    /// The Quick Sampler's own settings when the source is a single audio file.
+    pub quick: QuickSampler,
+}
+
+/// Logic's Quick Sampler, as far as the engine already supports it: the part of the sample that
+/// plays, a loop inside it, tuning and a volume envelope. The engine's `Zone` carries all of
+/// these; this is what the window edits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuickSampler {
+    /// Where playback starts and stops, as a fraction of the sample (0..1).
+    pub start: f32,
+    pub end: f32,
+    /// Loop inside the played part; `looped` off means one shot.
+    pub looped: bool,
+    pub loop_start: f32,
+    pub loop_end: f32,
+    /// Tuning in cents, added to the root key's pitch.
+    pub tune_cents: f32,
+    /// Whether the key played changes the pitch (off: one pitch on every key, like a drum).
+    pub pitch_track: bool,
+    pub gain_db: f32,
+    /// Envelope, seconds (release in seconds; sustain is 0..1).
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
+}
+
+impl Default for QuickSampler {
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            end: 1.0,
+            looped: false,
+            loop_start: 0.0,
+            loop_end: 1.0,
+            tune_cents: 0.0,
+            pitch_track: true,
+            gain_db: 0.0,
+            attack: 0.001,
+            decay: 0.2,
+            sustain: 1.0,
+            release: 0.02,
+        }
+    }
 }
 
 impl SamplerUse {
@@ -837,6 +882,7 @@ impl SamplerUse {
         Self {
             source,
             params: prowave_engine::sampler::defaults(),
+            quick: QuickSampler::default(),
         }
     }
 }
