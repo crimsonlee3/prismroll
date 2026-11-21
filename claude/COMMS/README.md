@@ -23,6 +23,8 @@ session can lose a message to a lost working tree.
 5. **PMO decides build and delivery**: what gets built, what gets installed on Traven's machine,
    and what is announced as done. Delivery reports evidence; PMO accepts or rejects it.
 
+Names that cross sessions or reach Traven are fixed in [`../NAMES.md`](../NAMES.md) — read it before naming anything user-facing.
+
 ## Roles
 
 | Session | Role | Owns |
