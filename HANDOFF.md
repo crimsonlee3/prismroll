@@ -54,15 +54,14 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
-- 🟡 **Stock plug-ins overhaul (FabFilter feel), Step 1 waiting for approval** (Claude, 2026-11-21).
-  Traven's order: **approve the plug-ins and GUI first, then fix the blockers.** Read
-  `claude/STOCK-PLUGINS-STEP0-REPORT.md` (codebase + gaps), then
-  `claude/STOCK-PLUGINS-DESIGN-SYSTEM.md` (tokens, components, one rule set for mouse/keys, layouts
-  per plug-in, sizes, IP boundary). Mockups: `claude/plugin-design/*.dc.html` (11 artboards,
-  regenerate with `python3 claude/plugin-design/generate_mockups.py <dir>`), also on Traven's
-  Design canvas "Pro Wave plug-ins: new look". **Do not build GUI code until Traven approves.**
-  Uncommitted local draft on Claude's side only: `fx_look.rs` + an `fx:<Name>` screenshot scene.
-  IP rule: never open FabFilter binaries or take their art/fonts/names; behaviour only.
+- 🔴 **Stock plug-ins overhaul (FabFilter feel): layouts APPROVED by Traven 2026-11-21, build not
+  started.** Everything for it is in `claude/STOCK-PLUGINS-HANDOFF.md`: scope (10 plug-ins + shared
+  components), the order (blockers A1–A8 first: audio→GUI tap, stable param ids beyond 32, block
+  processing/latency/oversampling, presets/A-B/plug-in undo, MIDI learn, side chain, M/S, 120 Hz),
+  the component library, and **every parameter** of every plug-in (ranges, defaults, shapes,
+  slopes, styles, oversampling). Look: `claude/STOCK-PLUGINS-DESIGN-SYSTEM.md`; pictures:
+  `claude/plugin-design/png/`. Screenshot any effect window: `PROWAVE_SHOT_SCENE="mixfx:<FxKind
+  name>"` + `--layout-shots`. Other Logic stock plug-ins: later (design system §5.2).
 - 🟡 **Build 23**: **Quick Sampler by drop** (`quick_sampler_for`: a sample dropped on an
   instrument track becomes its Quick Sampler at root C3, a drummer track at C2, an audio track still
   gets a region), **Logic import loads audio files** (resolves the bundle's `Audio Files`, builds the

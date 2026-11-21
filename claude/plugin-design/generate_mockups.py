@@ -787,8 +787,8 @@ def mb_board():
         # range handle
         s.append(f'<rect x="{cx - 9:.1f}" y="{yy(b["range"]) - 2:.1f}" width="18" height="4" rx="2" fill="{col}" fill-opacity="{1 if on else 0.6}"/>')
         s.append(orb(cx, zero_y, col, i + 1, on))
-        s.append(f'<text x="{cx:.1f}" y="{TOP + 26}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="{col}" fill-opacity="{1 if on else 0.75}">{b["name"]}</text>')
-        s.append(f'<text x="{cx:.1f}" y="{TOP + 41}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="{TEXT}" fill-opacity="0.85">{b["gr"]:+.1f} dB</text>')
+        s.append(f'<text x="{cx:.1f}" y="{TOP + 70}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="{col}" fill-opacity="{1 if on else 0.75}">{b["name"]}</text>')
+        s.append(f'<text x="{cx:.1f}" y="{TOP + 85}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="{TEXT}" fill-opacity="0.85">{b["gr"]:+.1f} dB</text>')
     tp = [(fx(f, 0, W), yy(t)) for f, t in zip(FREQS, total)]
     s.append(glow_curve(tp, w=2.2))
     svg = svg_wrap(W, H, "Multi-band display with freely placed bands", "".join(s))

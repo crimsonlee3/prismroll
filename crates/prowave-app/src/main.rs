@@ -1870,6 +1870,20 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
             }
         }
         "plugins" => app.ui.show_plugin_manager = true,
+        // `mixfx:<name>`: any stock effect (FxKind::name, e.g. "Channel EQ") on the bass
+        // track, its window open; for screenshots of effect windows (see
+        // claude/STOCK-PLUGINS-HANDOFF.md, "Checking your work").
+        k if k.starts_with("fx:") => {
+            let name = &k[3..];
+            if let Some(kind) = FxKind::ALL.iter().copied().find(|f| f.name() == name) {
+                let mut fx = Insert::new(kind);
+                if kind == FxKind::ChannelEq {
+                    fx.params[..5].copy_from_slice(&[4.0, -3.5, 600.0, 1.4, 5.0]);
+                }
+                app.project.tracks[bass].inserts = vec![fx];
+                app.ui.mixer.fx_window = Some((bass, 0));
+            }
+        }
         "auto" => {
             app.ui.mixer.auto_editor.track = Some(piano_t);
             app.ui.mixer.auto_editor.span = 72.0;
