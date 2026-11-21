@@ -46,9 +46,10 @@ struct Slot {
     /// The catalog generation (see [`Rack::generation`]) at which a missing plug-in was last
     /// found installed and tried: it is not tried again until the catalog changes.
     checked: Option<u64>,
-    /// Run this plug-in inside Pro Wave instead of in its own process, because a plug-in's own
-    /// window can only be shown in-process (the sandbox has no editor support). The price is
-    /// that a crash takes Pro Wave with it, so it is off unless asked for.
+    /// Run this plug-in inside Pro Wave, as Logic does. In-process is the default because that
+    /// is what gives a plug-in its GPU path and avoids a process round-trip per 128-frame
+    /// block; the price is that a crash takes Pro Wave with it, so a plug-in can be put in a
+    /// process of its own instead (the "Sandbox" switch).
     in_process: bool,
 }
 
@@ -191,7 +192,7 @@ impl BlockEffect for Hosted {
 pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
     let mut rack = rack();
     rack.slots.push(Slot {
-        in_process: false,
+        in_process: true,
         info: info.clone(),
         name: Box::leak(info.name.clone().into_boxed_str()),
         instance: None,
@@ -989,7 +990,7 @@ mod tests {
             saved: Some(vec![9]),
             error: error.map(str::to_string),
             checked: None,
-            in_process: false,
+            in_process: true,
         }
     }
 

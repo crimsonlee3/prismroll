@@ -330,10 +330,11 @@ fn plugin_window(
                         if !crashed {
                             let mut inside = crate::hosted_plugins::in_process(insert.hosted);
                             if ui
-                                .checkbox(&mut inside, "Window")
+                                .checkbox(&mut inside, "In-process")
                                 .on_hover_text(
-                                    "Show the plug-in's own window. The plug-in then runs inside \
-                                     Pro Wave, so a crash closes Pro Wave.",
+                                    "Run the plug-in inside Pro Wave, as Logic does: its own \
+                                     window works and it keeps its GPU path. On but unstable? \
+                                     Turn this off to run it in a process of its own.",
                                 )
                                 .changed()
                             {
