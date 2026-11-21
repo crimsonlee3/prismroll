@@ -1,6 +1,6 @@
 # Pro Wave stock plug-ins: design system (Step 1, draft for approval)
 
-Status: 🟡 **draft v2, waiting for Traven's approval** (v1 look replaced after his feedback). Nothing below is built yet. The look is shown in the
+Status: 🟡 **draft v3, waiting for Traven's approval.** v2 look kept; v3 = simplified windows + Pro-MB-style Multi-Band (Traven, 2026-11-21: "simplicity is what we need"). Nothing below is built yet. The look is shown in the
 mockups (Design canvas "Pro Wave plug-ins: new look"); this file is the written rulebook that
 DeepSeek and Claude build from.
 
@@ -35,7 +35,10 @@ Pro-MB, Pro-DS, Pro-R 2/1, Saturn 2/1, Timeless 3/2, Volcano 3/2, Twin 3/2, One,
    rules (section 4), so learning one teaches all.
 4. **Show the sound.** Wherever audio is changed, the window shows the before and after: spectrum,
    level history, gain reduction, decay.
-5. **Quiet until touched.** Labels and grids are low contrast; hover brings things forward with a
+5. **Simple first (Traven's rule).** Each window shows only its 2–5 main controls, big. Everything
+   else lives behind an **Advanced** button (a glass drawer), in a dropdown (Style, Mode, Character)
+   or in the bottom bar. Nothing is removed from the engine; it is just out of the way.
+6. **Quiet until touched.** Labels and grids are low contrast; hover brings things forward with a
    glow; the selected thing is the brightest thing on screen.
 
 ## 2. Tokens
@@ -201,22 +204,63 @@ size button (S / M / L / XL / Full screen).
 
 Drag speed values to be measured on the Mac against a reference (section 7) and written back here.
 
-## 5. Per plug-in layouts
+## 5. Per plug-in layouts (v3: main controls vs. Advanced)
 
-| Ours | Display | Panel / controls | Extras |
+| Ours | Display | On the face (big knobs + one menu) | Behind Advanced / menus |
 |---|---|---|---|
-| **Channel EQ** (merges Multi-Band EQ) | full EQ display, up to 24 bands, analyzer | floating band panel | shapes: bell, low/high shelf, low/high cut, notch, band pass, tilt shelf, flat tilt, all pass; slopes 6–96 dB/oct (+ brickwall on cuts); dynamic bands; M/S/L/R per band; Zero / Natural / Linear phase; piano strip on the frequency axis; EQ match later |
-| **Compressor** | level history + knee display (left), in/GR/out meters (right) | knob row: Threshold, Ratio, Knee, Range, Attack, Release, Lookahead, Hold, Mix, Gain | Styles (our names: Clean, Classic, Opto, Vocal, Master, Bus, Punch, Pump); side-chain drawer with its own small EQ display + SC analyzer; stereo link; auto gain; auto release |
-| **Limiter** | level history (in, out, GR, loudness line) with peak GR labels | Gain slider (big, left), Output, Attack, Release, Lookahead, Channel link | styles (Transparent, Punchy, Dynamic, Allround, Aggressive, Modern, Safe, Bus); true peak limiting; loudness panel; dither; display modes (Fast/Slow/Infinite) |
-| **Noise Gate** | level history with threshold + GR | Threshold, Ratio, Range, Attack, Hold, Release, Lookahead | modes Gate / Expander / Ducker; side-chain drawer |
-| **Multi-Band Compressor** | EQ-style display: bands as coloured regions with crossovers you drag; per-band GR drawn as moving curves | floating band panel (the compressor knobs for the selected band) | up to 6 bands; dynamic phase / linear phase crossovers; expand mode; solo/bypass per band |
-| **De-esser** (new) | level history of the detection band + GR | Threshold, Range, Freq band (drag in display), Lookahead, Stereo link | Single vocal / Allround modes; listen to the trigger |
-| **Space Designer** (Pro-R feel) | decay display (decay time by frequency, editable curve), post EQ display | Space, Decay, Distance, Brightness, Character, Stereo width, Mix | keeps its IR loading; Predelay sync |
-| **Overdrive / Saturation** (+ Amp Designer stays) | multiband display (bands like Multi-Band) with drive per band | Drive, Style, Tone, Dynamics, Feedback, Mix per band | styles (Tube, Tape, Transistor, Amp, Fuzz, Warm); modulation slots later |
-| **Tape Delay** (Timeless feel) | two delay lines shown as taps on a time axis, filter display below | Time L/R (sync), Feedback, Cross, Width, Filter, Wow/Flutter, Drive, Mix | tempo sync, ping-pong, modulation sources later |
-| **Filter** (Volcano feel) | up to 4 filter units as nodes on one display | per unit: type, slope, cutoff, resonance, drive, pan | routing (serial/parallel), envelope follower and LFO later |
-| **Pult EQ, Chorus, Phaser, samplers, Drum Machine, E-Piano, SoundFont** | family style: same bars, knobs, colours; a small display where it tells you something (Chorus/Phaser: LFO + spectrum; Pult: curve) | | |
-| **Synth** (Twin feel; no window today) | oscillator + filter display, envelope editor, mod matrix with drag-and-drop slots | | later phase |
+| **Channel EQ** (merges Multi-Band EQ) | full EQ display, up to 24 bands, analyzer | floating band panel: shape, slope, Freq, Gain, Q, dynamic range | processing mode, analyzer settings, piano strip, EQ match (later) |
+| **Compressor** (Pro-C feel) | level history; knee display toggle; slim meters | Style menu, Auto gain, **Threshold, Ratio, Attack, Release, Output**, Side chain | Knee, Range, Lookahead (on/off + time), Hold, Dry/Wet, Stereo link, Auto release, Oversampling |
+| **Limiter** | level history with GR labels; gain slider; loudness panel | Style menu, True peak, **Gain (slider), Release, Output**, Audition | Lookahead, Attack, Transients, Release link, Dither, Oversampling, display mode |
+| **Noise Gate** | level history with open/close lines | Mode menu (Gate / Expander / Ducker), **Threshold, Range, Attack, Release**, Side chain | Ratio, Hysteresis, Hold, Lookahead, Dry/Wet |
+| **De-esser** (new) | detection band (drag its edges) + history | Mode menu (Single vocal / Allround), **Threshold, Range**, Listen | Lookahead, Stereo link, Wide/Split band |
+| **Multi-Band Compressor** (Pro-MB feel) | see 5.1 | band panel: Compress/Expand, **Threshold** (with side-chain level ring), **Range**, Attack, Release, Output, bypass, solo, delete | Expert: Ratio, Knee, Lookahead, slopes per crossover, band side chain |
+| **Space Designer** | decay-by-frequency display, post EQ | Space menu, Algorithmic/Impulse, **Size, Decay, Brightness, Dry/Wet**, Freeze | Distance, Character, Width, Predelay (sync), Ducking |
+| **Tape Delay** | taps on a beat grid, feedback filter | Character menu, Sync, **Time L, Time R, Feedback, Dry/Wet**, Ping-pong | Cross, Width, Wow, Flutter, Drive, link L/R |
+| **Saturation** | bands with drive curves | Style menu per band, Auto level, **Drive, Tone, Dry/Wet** | Dynamics, Feedback, Level, crossover type, modulation |
+| **Filter** | up to 4 filter units | unit panel: type, slope, **Cutoff, Resonance**, Drive, Pan | modulation sources, routing |
+| **Pult EQ, Chorus, Phaser, samplers, Drum Machine, E-Piano, SoundFont** | family style, same rule: 2–4 knobs on the face | | |
+| **Synth** | later phase | | |
+
+### 5.1 Multi-Band workflow (Pro-MB-style, our drawing)
+- You **create your own bands**; the spectrum you don't touch stays unprocessed (labelled
+  "untouched"). Up to 6 bands.
+- Add: click an empty area, double-click, drag the overall curve, or the **+** that appears over
+  the dashed preview when hovering.
+- A band = two crossover lines + a centre orb. Drag the orb sideways to move the band, drag either
+  crossover alone to change width, wheel or Cmd-drag vertical for width. Each crossover has its own
+  slope (6–48 dB/oct) on a small tab. Bands snap together when dragged close (shared crossover);
+  hover a snapped crossover → Split / Unsnap. Moving a band squeezes its neighbours.
+- Drawing: hatched area = the band's possible range (drag the range handle up/down; above 0 =
+  upward); bright gradient = the live gain change; white glowing line = overall result now.
+- Band panel floats under the selected band with an arrow in the band colour; Threshold has a ring
+  showing the band's side-chain level. Expert opens the rest.
+
+### 5.2 Logic stock plug-ins to bring over later (Traven: "every stock plugin Logic has", later)
+From memory of Logic Pro 11; check against the plug-in menu of Logic 11.0.1 on the Mac before
+planning. ✅ = we have a version (to be re-skinned), ⬜ = missing.
+- **Amps & pedals**: ✅ Amp Designer, ⬜ Bass Amp Designer, ⬜ Pedalboard
+- **Delay**: ✅ Tape Delay, ⬜ Delay Designer, ⬜ Echo, ⬜ Stereo Delay, ⬜ Sample Delay
+- **Distortion**: ✅ Overdrive, ⬜ Distortion, ⬜ Distortion II, ⬜ Bitcrusher, ⬜ Clip Distortion,
+  ⬜ Phase Distortion, ⬜ ChromaGlow
+- **Dynamics**: ✅ Compressor, ✅ Multipressor (our Multi-Band), ✅ Noise Gate, ✅ Limiter,
+  ⬜ Adaptive Limiter, ⬜ DeEsser 2 (our new De-esser), ⬜ Enveloper, ⬜ Expander
+- **EQ**: ✅ Channel EQ, ✅ Vintage Tube EQ (our Pult EQ), ⬜ Linear Phase EQ (covered by Channel EQ's
+  linear mode), ⬜ Match EQ, ⬜ Single Band EQ, ⬜ Vintage Console EQ, ⬜ Vintage Graphic EQ
+- **Filter**: ✅ (our Filter ≈ AutoFilter), ⬜ EVOC 20 Filterbank, ⬜ EVOC 20 TrackOscillator,
+  ⬜ Fuzz-Wah, ⬜ Spectral Gate, ⬜ Step FX, ⬜ Remix FX
+- **Imaging**: ⬜ Stereo Spread, ⬜ Direction Mixer, ⬜ Binaural Post-Processing
+- **Metering**: ⬜ Loudness Meter, ⬜ MultiMeter, ⬜ Level Meter, ⬜ Correlation Meter, ⬜ Tuner,
+  ⬜ BPM Counter
+- **Modulation**: ✅ Chorus, ✅ Phaser, ⬜ Ensemble, ⬜ Flanger, ⬜ Microphaser, ⬜ Modulation Delay,
+  ⬜ Ringshifter, ⬜ Rotor Cabinet, ⬜ Scanner Vibrato, ⬜ Spreader, ⬜ Tremolo
+- **Pitch**: ⬜ Pitch Correction, ⬜ Pitch Shifter, ⬜ Vocal Transformer
+- **Reverb**: ✅ Space Designer, ⬜ ChromaVerb, ⬜ SilverVerb, ⬜ EnVerb, ⬜ Quantec Room Simulator
+- **Specialized / utility**: ⬜ Exciter, ⬜ SubBass, ⬜ Phat FX, ⬜ Beat Breaker, ⬜ Grooveshifter,
+  ⬜ Speech Enhancer, ⬜ Gain, ⬜ Test Oscillator, ⬜ I/O
+- **Instruments**: ✅ (our Synth, samplers, Drum Machine, E-Piano, SoundFont), ⬜ Alchemy, ⬜ ES2,
+  ⬜ ES1/ES E/ES M/ES P, ⬜ EFM1, ⬜ Retro Synth, ⬜ Sculpture, ⬜ Vintage B3/Clav/Mellotron,
+  ⬜ Studio Piano/Strings/Horns/Bass, ⬜ Drum Kit Designer, ⬜ Drum Synth, ⬜ Ultrabeat
+Each new one is built on the shared component library in the same simple style.
 
 ## 6. Window sizes and scaling
 Sizes S / M / L / XL plus Full screen; the chosen size becomes the default for new instances of

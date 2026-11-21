@@ -160,8 +160,8 @@ def arc(cx, cy, r, a0, a1):
     return f"M{x0:.2f} {y0:.2f}A{r} {r} 0 {1 if a1 - a0 > 180 else 0} 1 {x1:.2f} {y1:.2f}"
 
 
-def knob(label, value, frac, color=ACC, size=54, bipolar=False, hover=False, auto=False, bubble=None, dim=False):
-    s = size + 16
+def knob(label, value, frac, color=ACC, size=54, bipolar=False, hover=False, auto=False, bubble=None, dim=False, ring=None):
+    s = size + 16 + (10 if ring is not None else 0)
     c = s / 2
     r = size / 2 + 2
     a_v = -135 + 270 * frac
@@ -179,6 +179,9 @@ def knob(label, value, frac, color=ACC, size=54, bipolar=False, hover=False, aut
                f'background: rgba(9,12,18,0.92); box-shadow: 0 0 0 1px {color}, 0 6px 16px rgba(0,0,0,0.5); border-radius: 7px; font: 500 11px {MONO}; color: {TEXT}">{bubble}</div>')
     autod = f'<circle cx="{s - 9}" cy="9" r="3" fill="{ACC}"/>' if auto else ""
     halo = (f'<circle cx="{c}" cy="{c}" r="{cr + 1}" fill="none" stroke="{color}" stroke-opacity="0.35" stroke-width="2" filter="url(#{fl})"/>' if hover else "")
+    if ring is not None:
+        halo += (f'<path d="{arc(c, c, r + 6, -135, 135)}" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="2" stroke-linecap="round"/>'
+                 f'<path d="{arc(c, c, r + 6, -135, -135 + 270 * ring)}" fill="none" stroke="{color}" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>')
     return f"""<div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: {max(s, 66)}px">{bub}
 <svg width="{s}" height="{s}" viewBox="0 0 {s} {s}" role="img" aria-label="{label} {value}">
 <defs>
@@ -198,6 +201,21 @@ def knob(label, value, frac, color=ACC, size=54, bipolar=False, hover=False, aut
 <span style="font: 600 9px {SANS}; letter-spacing: 0.14em; color: {LABEL}">{label}</span>
 <span style="font: 500 12px {MONO}; color: {TEXT}">{value}</span>
 </div>"""
+
+
+def adv_btn(open_=False):
+    return tbtn(("Advanced " + icon("chev", 11, TEXT if open_ else LABEL)), active=open_)
+
+
+def hslider(label, value, frac, color=ACC, w=150, bipolar=False):
+    a, b = (0.5, frac) if bipolar else (0, frac)
+    lo, hi = min(a, b), max(a, b)
+    return (f'<div style="display: flex; flex-direction: column; gap: 5px; width: {w}px">'
+            f'<div style="display: flex; justify-content: space-between"><span style="font: 600 9px {SANS}; letter-spacing: 0.14em; color: {LABEL}">{label}</span>'
+            f'<span style="font: 500 11px {MONO}; color: {TEXT}">{value}</span></div>'
+            f'<div style="position: relative; height: 6px; border-radius: 3px; background: rgba(0,0,0,0.45); box-shadow: inset 0 1px 2px rgba(0,0,0,0.6)">'
+            f'<div style="position: absolute; top: 0; bottom: 0; left: {lo * 100:.0f}%; width: {(hi - lo) * 100:.0f}%; border-radius: 3px; background: linear-gradient(90deg, {ACC_D}, {color}); box-shadow: 0 0 8px rgba(91,155,255,0.45)"></div>'
+            f'<div style="position: absolute; top: -4px; left: calc({frac * 100:.0f}% - 7px); width: 14px; height: 14px; border-radius: 7px; background: linear-gradient(180deg, #f4f7ff, #b9c4d8); box-shadow: 0 1px 4px rgba(0,0,0,0.6)"></div></div></div>')
 
 
 def logo(sz=22):
@@ -544,7 +562,7 @@ def meters_glass(style, h, ms):
     return glass(style, f'<div style="display: flex; gap: 8px; justify-content: center; padding: 10px 10px 8px; height: 100%; box-sizing: border-box">{"".join(ms)}</div>', 14)
 
 
-def comp_board():
+def comp_board(ADV=False):
     W, H = 820, 520
     TOP, BOT = 44, 34
     DH = H - TOP - BOT
@@ -556,7 +574,7 @@ def comp_board():
     s.append(f'<line x1="0" y1="{ty:.1f}" x2="{W}" y2="{ty:.1f}" stroke="{ACC}" stroke-width="1.2" stroke-dasharray="6 5"/>')
     svg = svg_wrap(W, H, "Compressor level history", "".join(s))
     # knee panel (glass, top-left)
-    KS = 150
+    KS = 128
     pts = []
     for i in range(101):
         x = -rng + rng * i / 100
@@ -576,18 +594,24 @@ def comp_board():
     thr_lab = float_label(KS + 48, ty - 32, ACC, [("THRESHOLD", LABEL), ("−20.0 dB", TEXT)])
     meters = meters_glass(f"right: 14px; top: {TOP + 14}px; width: 116px; height: {DH - 200}px", DH - 260,
                           [meter(DH - 262, -6.2, -14.0, "IN"), meter(DH - 262, -7.4, 0, "GR", gr=True), meter(DH - 262, -9.8, -16.5, "OUT")])
-    styles = seg(["Clean", "Classic", "Opto", "Vocal", "Master", "Bus", "Punch", "Pump"], 3, small=True)
-    ctl = f"""<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 8px; height: 100%; box-sizing: border-box">
-<div style="display: flex; align-items: center; gap: 10px">{cap("STYLE")}{styles}<div style="flex: 1"></div>{toggle("Auto gain", True)}{toggle("Auto release", False)}</div>
-<div style="display: flex; justify-content: space-between; align-items: flex-end">
-{knob("THRESHOLD", "−20.0 dB", 0.6, ACC, 56, hover=True, bubble="−20.0 dB")}{knob("RATIO", "4.0 : 1", 0.38, ACC, 56)}{knob("KNEE", "9 dB", 0.25, ACC, 40)}{knob("RANGE", "24 dB", 0.4, ACC, 40)}
-{knob("ATTACK", "8.0 ms", 0.35, ACC, 56, auto=True)}{knob("RELEASE", "120 ms", 0.5, ACC, 56)}{knob("LOOKAHEAD", "2 ms", 0.2, ACC, 40)}{knob("HOLD", "0 ms", 0, ACC, 40, dim=True)}
-{knob("DRY / WET", "100%", 1.0, ACC, 40)}{knob("OUTPUT", "+3.1 dB", 0.58, ACC, 40, bipolar=True)}</div></div>"""
-    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 150px", ctl, 16)
-    sc = f'<div style="position: absolute; left: 50%; bottom: {BOT + 172}px; transform: translateX(-50%); z-index: 2">{tbtn(icon("sc", 12) + "Side chain")}</div>'
+    ctl = f"""<div style="display: flex; align-items: center; gap: 18px; padding: 8px 18px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 10px">{dd("Vocal", 120, "STYLE")}{toggle("Auto gain", True)}</div>
+<div style="flex: 1; display: flex; justify-content: center; gap: 10px; align-items: flex-end">
+{knob("THRESHOLD", "−20.0 dB", 0.6, ACC, 64, hover=True, bubble="−20.0 dB")}{knob("RATIO", "4.0 : 1", 0.38, ACC, 64)}{knob("ATTACK", "8.0 ms", 0.35, ACC, 64, auto=True)}{knob("RELEASE", "120 ms", 0.5, ACC, 64)}{knob("OUTPUT", "+3.1 dB", 0.58, ACC, 64, bipolar=True)}</div>
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end">{adv_btn(ADV)}{tbtn(icon("sc", 12) + "Side chain")}</div></div>"""
+    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 124px", ctl, 16)
+    sc = ""
+    if ADV:
+        rows = (hslider("KNEE", "9.0 dB", 0.25) + hslider("RANGE", "24 dB", 0.4) + hslider("LOOKAHEAD", "2.0 ms", 0.2)
+                + hslider("HOLD", "0 ms", 0.0) + hslider("DRY / WET", "100%", 1.0) + hslider("STEREO LINK", "100%", 1.0))
+        adv_inner = (f'<div style="display: flex; flex-direction: column; gap: 14px; padding: 14px 16px">{cap("ADVANCED")}'
+                     f'<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px">{rows}</div>'
+                     f'<div style="display: flex; gap: 16px; align-items: center">{toggle("Auto release", False)}{toggle("Lookahead", True)}</div>'
+                     f'<div style="display: flex; justify-content: space-between; align-items: center"><span style="font: 500 11px {SANS}; color: {LABEL}">Oversampling</span>{seg(["Off", "2×", "4×"], 0, small=True)}</div></div>')
+        sc = glass(f"right: 14px; bottom: {BOT + 148}px; width: 360px; height: 252px", adv_inner, 16)
     rng_btn = f'<div style="position: absolute; left: {KS + 48}px; top: {TOP + 14}px; z-index: 2">{seg(["9", "18", "30", "48", "90"], 3, small=True)}</div>'
-    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Oversampling", "Off"), "|", bb("Lookahead", "On", True), "|", bb("Channel", "Stereo"), bb("Link", "100%"), "|", bb("In", "0.0 dB"), bb("Out", "+3.1 dB"), "|", bb("Bypass", ic="power")])
-    return page("Compressor", W, H, svg + kneep + thr_lab + rng_btn + meters + sc + panel + top_bar("Compressor", "Lead Vocal · Smooth") + bbar)
+    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Channel", "Stereo"), "|", bb("In", "0.0 dB"), bb("Out", "+3.1 dB"), "|", bb("Bypass", ic="power")])
+    return page("Compressor" + (" · Advanced open" if ADV else ""), W, H, svg + kneep + thr_lab + rng_btn + meters + panel + sc + top_bar("Compressor", "Lead Vocal · Smooth") + bbar)
 
 
 def lim_board():
@@ -609,21 +633,20 @@ def lim_board():
 <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 58%; border-radius: 5px; background: linear-gradient(0deg, {ACC_D}, {ACC}); box-shadow: 0 0 12px rgba(91,155,255,0.55)"></div>
 <div style="position: absolute; left: -15px; bottom: calc(58% - 9px); width: 40px; height: 18px; border-radius: 6px; background: linear-gradient(180deg, #f4f7ff, #b9c4d8); box-shadow: 0 2px 6px rgba(0,0,0,0.5), 0 0 14px rgba(91,155,255,0.6)"></div></div>
 <span style="font: 500 12px {MONO}; color: {TEXT}">+6.2 dB</span></div>"""
-    slider = glass(f"left: 14px; top: {TOP + 14}px; width: 74px; bottom: {BOT + 132}px", sl, 14)
+    slider = glass(f"left: 14px; top: {TOP + 14}px; width: 74px; bottom: {BOT + 134}px", sl, 14)
     loud_rows = "".join(
         f'<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font: 600 9px {SANS}; letter-spacing: 0.12em; color: {LABEL}">{k}</span><span style="font: 500 15px {MONO}; color: {c}">{v}</span></div>'
         for k, v, c in [("MOMENTARY", "−8.9", TEXT), ("SHORT TERM", "−9.4", TEXT), ("INTEGRATED", "−9.8", OK), ("LRA", "4.2 LU", TEXT), ("TRUE PEAK", "−1.0", OK)])
     loud = glass(f"right: 14px; top: {TOP + 14}px; width: 236px; bottom: {BOT + 132}px",
                  f'<div style="display: flex; gap: 12px; padding: 12px; height: 100%; box-sizing: border-box">{meter(DH - 210, -1.0, -8.2, "OUT", color=OK, rng=30)}{meter(DH - 210, -4.1, 0, "GR", gr=True, rng=30)}'
                  f'<div style="flex: 1; display: flex; flex-direction: column; gap: 9px">{cap("LOUDNESS · LUFS")}{loud_rows}<div style="flex: 1"></div>{seg(["−9", "−14", "−16", "−23"], 1, small=True)}</div></div>', 14)
-    ctl = f"""<div style="display: flex; align-items: center; gap: 14px; padding: 8px 16px; height: 100%; box-sizing: border-box">
-{dd("Modern", 124, "STYLE")}
-{knob("LOOKAHEAD", "3.0 ms", 0.3, ACC, 46)}{knob("ATTACK", "0.6 s", 0.45, ACC, 46)}{knob("RELEASE", "0.3 s", 0.35, ACC, 46)}{knob("TRANSIENTS", "40%", 0.4, ACC, 40)}{knob("RELEASE LINK", "60%", 0.6, ACC, 40)}
-<div style="flex: 1"></div>{knob("OUTPUT", "−1.0 dBTP", 0.96, OK, 56, hover=True)}
-<div style="display: flex; flex-direction: column; gap: 8px">{toggle("True peak", True)}{toggle("Unity gain", False)}</div></div>"""
-    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 106px", ctl, 16)
+    ctl = f"""<div style="display: flex; align-items: center; gap: 18px; padding: 8px 18px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 10px">{dd("Modern", 120, "STYLE")}{toggle("True peak", True)}</div>
+<div style="flex: 1; display: flex; justify-content: center; gap: 14px; align-items: flex-end">{knob("RELEASE", "Auto", 0.4, ACC, 60)}{knob("OUTPUT", "−1.0 dBTP", 0.96, OK, 64, hover=True)}</div>
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end">{adv_btn()}{tbtn("Audition")}</div></div>"""
+    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 108px", ctl, 16)
     mode = f'<div style="position: absolute; left: 104px; top: {TOP + 14}px; z-index: 2">{seg(["Fast", "Slow", "Infinite"], 1, small=True)}</div>'
-    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Oversampling", "4×", True), "|", bb("Dither", "16 bit"), "|", bb("Meter", "Loudness", True), "|", bb("Audition"), "|", bb("Bypass", ic="power")])
+    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Meter", "Loudness", True), "|", bb("Bypass", ic="power")])
     return page("Limiter", W, H, svg + labels + slider + loud + mode + panel + top_bar("Limiter", "Master · Loud and Open") + bbar)
 
 
@@ -640,15 +663,16 @@ def gate_board():
     s.append(f'<line x1="0" y1="{yo:.1f}" x2="{W}" y2="{yo:.1f}" stroke="{ACC}" stroke-width="1.2" stroke-dasharray="6 5"/><line x1="0" y1="{yc:.1f}" x2="{W}" y2="{yc:.1f}" stroke="{ACC}" stroke-opacity="0.5" stroke-dasharray="2 5"/>')
     svg = svg_wrap(W, H, "Gate level history", "".join(s))
     lab = float_label(20, yo - 30, ACC, [("OPEN", LABEL), ("−30 dB", TEXT), ("CLOSE", LABEL), ("−36 dB", TEXT)])
-    modes = f'<div style="position: absolute; left: 14px; top: {TOP + 14}px; z-index: 2">{seg(["Gate", "Expander", "Ducker"], 0)}</div>'
+    modes = ''
     meters = meters_glass(f"right: 14px; top: {TOP + 14}px; width: 116px; height: {DH - 190}px", 0,
                           [meter(DH - 252, -8.0, -20, "IN", rng=60), meter(DH - 252, -24, 0, "GR", gr=True, rng=60), meter(DH - 252, -8.0, -22, "OUT", rng=60)])
-    ctl = f"""<div style="display: flex; flex-direction: column; gap: 4px; justify-content: center; padding: 8px 16px; height: 100%; box-sizing: border-box">
-<div style="display: flex; justify-content: space-between; align-items: flex-end">
-{knob("THRESHOLD", "−30.0 dB", 0.5, ACC, 58, hover=True)}{knob("RATIO", "∞ : 1", 1.0, ACC, 46)}{knob("RANGE", "−24 dB", 0.4, ACC, 46)}{knob("HYSTERESIS", "6 dB", 0.3, ACC, 40)}
-{knob("ATTACK", "0.5 ms", 0.15, ACC, 46)}{knob("HOLD", "40 ms", 0.3, ACC, 46)}{knob("RELEASE", "180 ms", 0.55, ACC, 46)}{knob("LOOKAHEAD", "1 ms", 0.1, ACC, 40)}</div></div>"""
-    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 128px", ctl, 16)
-    sc = f'<div style="position: absolute; left: 50%; bottom: {BOT + 150}px; transform: translateX(-50%); z-index: 2">{tbtn(icon("sc", 12) + "Side chain")}</div>'
+    ctl = f"""<div style="display: flex; align-items: center; gap: 18px; padding: 8px 18px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 10px">{dd("Gate", 120, "MODE")}</div>
+<div style="flex: 1; display: flex; justify-content: center; gap: 12px; align-items: flex-end">
+{knob("THRESHOLD", "−30.0 dB", 0.5, ACC, 64, hover=True)}{knob("RANGE", "−24 dB", 0.4, ACC, 64, bipolar=True)}{knob("ATTACK", "0.5 ms", 0.15, ACC, 64)}{knob("RELEASE", "180 ms", 0.55, ACC, 64)}</div>
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end">{adv_btn()}{tbtn(icon("sc", 12) + "Side chain")}</div></div>"""
+    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 124px", ctl, 16)
+    sc = ""
     bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Channel", "Stereo"), bb("Link", "100%"), "|", bb("Dry / Wet", "100%"), "|", bb("Bypass", ic="power")])
     return page("Noise Gate", W, H, svg + lab + modes + meters + sc + panel + top_bar("Noise Gate", "Drums · Tight Toms") + bbar)
 
@@ -678,73 +702,122 @@ def deess_board():
     s.append(history_svg(W, hy, hh, inp, gr, rng, out_col="#2a8fb8", in_col="#86c7e0"))
     svg = svg_wrap(W, H, "De-esser detection band and history", "".join(s))
     blab = float_label(xa + 10, TOP + 10, col, [("5.5 – 11.5 kHz", TEXT)])
-    modes = f'<div style="position: absolute; left: 14px; top: {hy + 12}px; z-index: 2">{seg(["Single vocal", "Allround"], 0)}</div>'
-    listen = f'<div style="position: absolute; left: 230px; top: {hy + 12}px; z-index: 2">{tbtn("Listen")}</div>'
+    modes = ''
+    listen = ''
     meters = meters_glass(f"right: 14px; top: {hy + 12}px; width: 116px; height: {hh - 150}px", 0,
                           [meter(hh - 210, -10, -18, "IN"), meter(hh - 210, -6.3, 0, "GR", gr=True), meter(hh - 210, -12, -20, "OUT")])
-    ctl = f"""<div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 18px; height: 100%; box-sizing: border-box">
-{knob("THRESHOLD", "−26.0 dB", 0.48, col, 58, hover=True)}{knob("RANGE", "6.0 dB", 0.25, col, 46)}{knob("LOOKAHEAD", "5 ms", 0.5, col, 40)}{knob("STEREO LINK", "100%", 1.0, col, 40)}
-<div style="display: flex; flex-direction: column; gap: 8px">{seg(["Wide band", "Split band"], 1, small=True)}{toggle("Follow voice", False)}</div></div>"""
-    panel = glass(f"left: 14px; right: 144px; bottom: {BOT + 14}px; height: 108px", ctl, 16)
-    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Oversampling", "Off"), "|", bb("Channel", "Stereo"), "|", bb("Bypass", ic="power")])
+    ctl = f"""<div style="display: flex; align-items: center; gap: 18px; padding: 8px 18px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 10px">{dd("Single vocal", 130, "MODE")}</div>
+<div style="flex: 1; display: flex; justify-content: center; gap: 14px; align-items: flex-end">{knob("THRESHOLD", "−26.0 dB", 0.48, col, 64, hover=True)}{knob("RANGE", "6.0 dB", 0.25, col, 64)}</div>
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end">{adv_btn()}{tbtn("Listen")}</div></div>"""
+    panel = glass(f"left: 14px; right: 144px; bottom: {BOT + 14}px; height: 112px", ctl, 16)
+    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Channel", "Stereo"), "|", bb("Bypass", ic="power")])
     return page("De-esser", W, H, svg + blab + modes + listen + meters + panel + top_bar("De-esser", "Vocal · Gentle") + bbar)
 
 
 def mb_board():
+    """Pro-MB-style: you place your own bands; the rest of the spectrum stays untouched."""
     W, H = 920, 560
     TOP, BOT = 44, 34
     DH = H - TOP - BOT
-    rng = 30
-    xs = [140, 900, 4500]
-    edges = [10] + xs + [30000]
-    grs = [-6.5, -3.0, -1.2, -4.2]
-    cols = [BANDS[0], BANDS[2], BANDS[3], BANDS[4]]
-    spec = spectrum(9, [(70, 16, 0.2), (250, 6, 0.3), (2500, 5, 0.3)], base=-48, tilt=4)
-    s = [freq_grid(W, TOP, DH, rng, [-24, -12, 0, 12, 24], labels_y=TOP + DH - 104)]
+    rng = 24
+    zero_y = TOP + DH * 0.40
+    def yy(db):
+        return zero_y - db / rng * (DH * 0.40)
+    bands = [
+        {"lo": 42, "hi": 165, "slope": (24, 24), "range": -9.0, "gr": -5.6, "c": BANDS[0], "mode": "Compress", "name": "Low end"},
+        {"lo": 2300, "hi": 6200, "slope": (12, 24), "range": -7.0, "gr": -3.8, "c": BANDS[4], "mode": "Compress", "name": "Harshness"},
+        {"lo": 9500, "hi": 22000, "slope": (24, 6), "range": 5.0, "gr": 2.4, "c": BANDS[5], "mode": "Compress ↑", "name": "Air"},
+    ]
+    sel = 1
+
+    def shape(b, f):
+        lf = math.log10(f)
+        la, lb = math.log10(b["lo"]), math.log10(b["hi"])
+        wa = 0.9 / (b["slope"][0] / 6) ** 0.8
+        wb = 0.9 / (b["slope"][1] / 6) ** 0.8
+        if lf < la:
+            t = max(0.0, 1 - (la - lf) / wa)
+        elif lf > lb:
+            t = max(0.0, 1 - (lf - lb) / wb)
+        else:
+            return 1.0
+        return 0.5 - 0.5 * math.cos(math.pi * t)
+
+    spec = spectrum(9, [(70, 16, 0.2), (250, 6, 0.3), (3500, 7, 0.22), (12000, 2, 0.2)], base=-46, tilt=4)
+    s = [freq_grid(W, TOP, DH, rng, [], labels_y=TOP + DH - 150)]
+    for d in (-18, -12, -6, 0, 6):
+        y = yy(d)
+        s.append(f'<line x1="0" y1="{y:.1f}" x2="{W}" y2="{y:.1f}" stroke="{GRID2 if d == 0 else GRID}"/>'
+                 f'<text x="{W - 10}" y="{y - 4:.1f}" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9.5" fill="{SCALE}">{"+" if d > 0 else ""}{d}</text>')
     sp = [(fx(f, 0, W), TOP + DH * (-v / 90)) for f, v in zip(FREQS, spec)]
     s.append(f'<path d="{P(sp)}L{W} {H}L0 {H}Z" fill="url(#specfill)"/>')
-    zero = gy(0, TOP, DH, rng)
-    for i in range(4):
-        xa, xb = fx(edges[i], 0, W), fx(edges[i + 1], 0, W)
-        sel = i == 1
-        gid = uid("mbr")
-        s.append(f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{cols[i]}" stop-opacity="{0.16 if sel else 0.06}"/><stop offset="1" stop-color="{cols[i]}" stop-opacity="0"/></linearGradient></defs>')
-        s.append(f'<rect x="{xa:.1f}" y="{TOP}" width="{xb - xa:.1f}" height="{DH}" fill="url(#{gid})"/>')
-        pts = []
-        for f in FREQS:
-            lf, la, lb = math.log10(f), math.log10(edges[i]), math.log10(edges[i + 1])
-            if lf < la - 0.25 or lf > lb + 0.25:
-                continue
-            k = 1.0
-            if lf < la:
-                k = max(0, 1 - (la - lf) / 0.25)
-            if lf > lb:
-                k = max(0, 1 - (lf - lb) / 0.25)
-            k = 0.5 - 0.5 * math.cos(math.pi * k)
-            pts.append((fx(f, 0, W), gy(grs[i] * k, TOP, DH, rng)))
-        s.append(band_fill(pts, zero, cols[i], sel))
-        if sel:
-            s.append(glow_curve(pts, color="#fff6c8", glow=cols[i], w=2))
-        s.append(orb((xa + xb) / 2, gy(grs[i], TOP, DH, rng), cols[i], i + 1, sel))
-    for x in xs:
-        px = fx(x, 0, W)
-        s.append(f'<line x1="{px:.1f}" y1="{TOP}" x2="{px:.1f}" y2="{H}" stroke="rgba(255,255,255,0.22)"/>'
-                 f'<rect x="{px - 4:.1f}" y="{zero - 14:.1f}" width="8" height="28" rx="4" fill="#e9eef7" fill-opacity="0.9"/>'
-                 f'<text x="{px + 8:.1f}" y="{TOP + 64}" font-family="JetBrains Mono, monospace" font-size="10" fill="{LABEL}">{x if x < 1000 else f"{x / 1000:g}k"}</text>')
-    svg = svg_wrap(W, H, "Multi-band display", "".join(s))
-    col = cols[1]
-    knobs = (knob("THRESHOLD", "−24 dB", 0.5, col, 50, hover=True) + knob("RATIO", "3.0 : 1", 0.3, col, 50) + knob("ATTACK", "15 ms", 0.4, col, 44)
-             + knob("RELEASE", "150 ms", 0.5, col, 44) + knob("KNEE", "12 dB", 0.4, col, 40) + knob("GAIN", "+1.0 dB", 0.52, col, 40, bipolar=True))
-    inner = f"""<div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px; height: 100%; box-sizing: border-box">
-<div style="display: flex; flex-direction: column; gap: 8px">{ibtn('power', 'Band bypass', color=col)}{ibtn('solo', 'Solo band')}</div>
-<div style="display: flex; flex-direction: column; gap: 8px">{seg(["Compress", "Expand"], 0, small=True)}{dd("Dynamic phase", 130)}</div>
-<div style="display: flex">{knobs}</div>
-<div style="display: flex; flex-direction: column; gap: 8px; align-items: center; margin-left: auto"><span style="font: 600 13px {MONO}; color: {col}">2</span>{ibtn('close', 'Delete band', color=RED)}</div></div>"""
-    bx = fx(375, 0, W)
-    pw = 720
-    panel = glass(f"left: {max(14, bx - pw / 2):.0f}px; bottom: {BOT + 14}px; width: {pw}px; height: 116px; border-top: 2px solid {col}", inner, 16)
-    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Lookahead", "5 ms"), "|", bb("Analyzer", "Pre · SC", True, "spec"), "|", bb("Channel", "Stereo"), "|", bb("Dry / Wet", "100%"), bb("Out", "+0.0 dB"), "|", bb("Bypass", ic="power")])
-    return page("Multi-Band Compressor", W, H, svg + panel + top_bar("Multi-Band Compressor", "Mix Bus · Glue") + bbar)
+    total = [sum(b["gr"] * shape(b, f) for b in bands) for f in FREQS]
+    post = [(fx(f, 0, W), TOP + DH * (-(v + t) / 90)) for f, v, t in zip(FREQS, spec, total)]
+    s.append(f'<path d="{P(post)}" fill="none" stroke="#dfe8ff" stroke-opacity="0.5" stroke-width="1.1"/>')
+    # untouched gap marker
+    ga, gb = fx(165, 0, W), fx(2300, 0, W)
+    s.append(f'<text x="{(ga + gb) / 2:.1f}" y="{zero_y + 22:.1f}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="{LABEL}" fill-opacity="0.8">untouched</text>')
+    # hover preview of a new band + the add button
+    pa, pb = fx(420, 0, W), fx(1100, 0, W)
+    s.append(f'<rect x="{pa:.1f}" y="{TOP + 6}" width="{pb - pa:.1f}" height="{DH - 12}" rx="10" fill="{ACC}" fill-opacity="0.05" stroke="{ACC}" stroke-opacity="0.45" stroke-dasharray="4 5"/>')
+    for i, b in enumerate(bands):
+        col = b["c"]
+        on = i == sel
+        xa, xb = fx(b["lo"], 0, W), fx(b["hi"], 0, W)
+        pts_r = [(fx(f, 0, W), yy(b["range"] * shape(b, f))) for f in FREQS if shape(b, f) > 0.001]
+        pts_g = [(fx(f, 0, W), yy(b["gr"] * shape(b, f))) for f in FREQS if shape(b, f) > 0.001]
+        gid, hid = uid("mbz"), uid("mbh")
+        up = b["range"] > 0
+        # potential range (hatched, faint)
+        s.append(f'<defs><pattern id="{hid}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="{col}" stroke-opacity="{0.28 if on else 0.14}" stroke-width="1.4"/></pattern></defs>')
+        s.append(f'<path d="{P(pts_r)}L{pts_r[-1][0]:.1f} {zero_y:.1f}L{pts_r[0][0]:.1f} {zero_y:.1f}Z" fill="url(#{hid})"/>')
+        s.append(f'<path d="{P(pts_r)}" fill="none" stroke="{col}" stroke-opacity="{0.7 if on else 0.35}" stroke-width="1" stroke-dasharray="3 4"/>')
+        # live gain change (bright, gradient)
+        s.append(band_fill(pts_g, zero_y, col, on))
+        if on:
+            s.append(glow_curve(pts_g, color="#e6fbff", glow=col, w=2))
+        # crossover lines with slope tabs
+        for x, sl in ((xa, b["slope"][0]), (xb, b["slope"][1])):
+            s.append(f'<line x1="{x:.1f}" y1="{TOP + 8}" x2="{x:.1f}" y2="{TOP + DH - 8}" stroke="{col}" stroke-opacity="{0.55 if on else 0.22}" stroke-width="{1.4 if on else 1}"/>')
+            if on:
+                s.append(f'<rect x="{x - 15:.1f}" y="{TOP + DH - 176}" width="30" height="16" rx="5" fill="rgba(8,11,17,0.85)" stroke="{col}" stroke-opacity="0.7"/>'
+                         f'<text x="{x:.1f}" y="{TOP + DH - 164.5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="{TEXT}">{sl}</text>')
+        cx = fx(math.sqrt(b["lo"] * b["hi"]), 0, W)
+        # range handle
+        s.append(f'<rect x="{cx - 9:.1f}" y="{yy(b["range"]) - 2:.1f}" width="18" height="4" rx="2" fill="{col}" fill-opacity="{1 if on else 0.6}"/>')
+        s.append(orb(cx, zero_y, col, i + 1, on))
+        s.append(f'<text x="{cx:.1f}" y="{TOP + 26}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="{col}" fill-opacity="{1 if on else 0.75}">{b["name"]}</text>')
+        s.append(f'<text x="{cx:.1f}" y="{TOP + 41}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="{TEXT}" fill-opacity="0.85">{b["gr"]:+.1f} dB</text>')
+    tp = [(fx(f, 0, W), yy(t)) for f, t in zip(FREQS, total)]
+    s.append(glow_curve(tp, w=2.2))
+    svg = svg_wrap(W, H, "Multi-band display with freely placed bands", "".join(s))
+    add = (f'<div style="position: absolute; left: {(pa + pb) / 2 - 15:.0f}px; top: {TOP + 54}px; z-index: 2">'
+           f'<button type="button" aria-label="Add band here" style="width: 30px; height: 30px; border-radius: 15px; border: 0; background: linear-gradient(180deg, {ACC}, {ACC_D}); color: #fff; font: 600 18px {SANS}; line-height: 30px; box-shadow: 0 0 16px rgba(91,155,255,0.6); cursor: pointer">+</button></div>')
+    b = bands[sel]
+    col = b["c"]
+    knobs = (knob("THRESHOLD", "−22 dB", 0.52, col, 62, hover=True, ring=0.66)
+             + knob("RANGE", "−7.0 dB", 0.36, col, 56, bipolar=True)
+             + knob("ATTACK", "10 ms", 0.4, col, 48) + knob("RELEASE", "120 ms", 0.5, col, 48)
+             + knob("OUTPUT", "+0.0 dB", 0.5, col, 48, bipolar=True))
+    inner = f"""<div style="display: flex; align-items: center; gap: 14px; padding: 8px 14px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 6px">{ibtn('power', 'Band bypass', color=col)}{ibtn('solo', 'Solo band')}</div>
+{seg(["Compress", "Expand"], 0, small=True)}</div>
+<div style="display: flex; align-items: flex-end">{knobs}</div>
+<div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-end; margin-left: auto">
+<div style="display: flex; gap: 6px; align-items: center"><span style="font: 600 13px {MONO}; color: {col}">2</span>{ibtn('close', 'Delete band', color=RED)}</div>
+{tbtn("Expert " + icon("chev", 11))}</div></div>"""
+    bx = fx(math.sqrt(b["lo"] * b["hi"]), 0, W)
+    pw = 640
+    pleft = max(14, min(W - pw - 14, bx - pw / 2))
+    arrow = (f'<div style="position: absolute; left: {bx - 8:.0f}px; bottom: {BOT + 14 + 128 - 1}px; width: 0; height: 0; border-left: 8px solid transparent; '
+             f'border-right: 8px solid transparent; border-bottom: 8px solid {col}; filter: drop-shadow(0 0 6px {col}); z-index: 3"></div>')
+    panel = glass(f"left: {pleft:.0f}px; bottom: {BOT + 14}px; width: {pw}px; height: 128px; border-top: 2px solid {col}", inner, 16)
+    lab = float_label(fx(6200, 0, W) + 10, yy(b["gr"]) + 6, col, [("2.3 – 6.2 kHz", TEXT), ("GR −3.8", col)])
+    rng_btn = f'<div style="position: absolute; right: 14px; top: {TOP + 12}px; display: flex; align-items: center; gap: 8px; z-index: 2">{seg(["6", "12", "24", "30"], 2, small=True)}<span style="font: 500 10px {SANS}; color: {LABEL}">dB</span></div>'
+    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Phase", "Dynamic"), "|", bb("Analyzer", "Pre · Post", True, "spec"), "|", bb("Channel", "Stereo"), "|", bb("Dry / Wet", "100%"), bb("Out", "+0.0 dB"), "|", bb("Bypass", ic="power")])
+    return page("Multi-Band Compressor", W, H, svg + add + lab + rng_btn + arrow + panel + top_bar("Multi-Band Compressor", "Mix Bus · Tame and Lift") + bbar)
 
 
 def filter_board():
@@ -825,20 +898,19 @@ def sat_board():
         s.append(f'<line x1="{px:.1f}" y1="{TOP}" x2="{px:.1f}" y2="{H}" stroke="rgba(255,255,255,0.22)"/><rect x="{px - 4:.1f}" y="{TOP + DH * 0.30 - 14:.1f}" width="8" height="28" rx="4" fill="#e9eef7" fill-opacity="0.9"/>')
     svg = svg_wrap(W, H, "Multiband saturation display", "".join(s))
     col = cols[1]
-    ctl = f"""<div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; height: 100%; box-sizing: border-box">
-<div style="display: flex; flex-direction: column; gap: 8px">{dd("Tube push", 132, "BAND 2 STYLE")}{seg(["Clean", "Warm", "Hot"], 1, small=True)}</div>
-{knob("DRIVE", "70%", 0.7, col, 60, hover=True)}{knob("TONE", "+1.5", 0.58, col, 46, bipolar=True)}{knob("DYNAMICS", "20%", 0.6, col, 46, bipolar=True)}{knob("FEEDBACK", "0%", 0.0, col, 40, dim=True)}
-{knob("LEVEL", "−2.0 dB", 0.45, col, 46, bipolar=True)}{knob("DRY / WET", "80%", 0.8, col, 46)}
-<div style="flex: 1"></div><div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-end">{toggle("Auto level", True)}{tbtn("+ Modulation")}</div></div>"""
+    ctl = f"""<div style="display: flex; align-items: center; gap: 18px; padding: 8px 18px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 10px">{dd("Tube push", 132, "BAND 2 STYLE")}{toggle("Auto level", True)}</div>
+<div style="flex: 1; display: flex; justify-content: center; gap: 14px; align-items: flex-end">{knob("DRIVE", "70%", 0.7, col, 68, hover=True)}{knob("TONE", "+1.5", 0.58, col, 60, bipolar=True)}{knob("DRY / WET", "80%", 0.8, col, 60)}</div>
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end">{adv_btn()}{tbtn("+ Modulation")}</div></div>"""
     panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 124px; border-top: 2px solid {col}", ctl, 16)
-    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Oversampling", "4×", True), "|", bb("Crossover", "Linear"), "|", bb("Channel", "Stereo"), "|", bb("Dry / Wet", "100%"), bb("Out", "−1.0 dB"), "|", bb("Bypass", ic="power")])
+    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Channel", "Stereo"), "|", bb("Out", "−1.0 dB"), "|", bb("Bypass", ic="power")])
     return page("Saturation", W, H, svg + panel + top_bar("Saturation", "Drums · Crunch Bus") + bbar)
 
 
 def delay_board():
     W, H = 920, 560
     TOP, BOT = 44, 34
-    DH = 250
+    DH = 236
     s = []
     beats = 8
     x0, x1 = 50, W - 30
@@ -876,21 +948,19 @@ def delay_board():
         s.append(orb(fx(u["f"], 0, W), gy(band_db(u, u["f"]), fy, FH, 30), c, "", False, r=5.5))
     s.append(f'<text x="14" y="{fy + 18}" font-family="Inter, sans-serif" font-size="9" font-weight="600" letter-spacing="1.4" fill="{LABEL}">FEEDBACK FILTER</text>')
     svg = svg_wrap(W, H, "Delay taps and feedback filter", "".join(s))
-    ctl = f"""<div style="display: flex; align-items: center; gap: 10px; padding: 8px 16px; height: 100%; box-sizing: border-box">
-{knob("TIME L", "1/8 dot", 0.375, BANDS[4], 56, hover=True)}{knob("TIME R", "1/4", 0.5, BANDS[1], 56)}
-<div style="display: flex; flex-direction: column; gap: 8px">{toggle("Sync", True)}{toggle("Ping-pong", False)}{toggle("Link L/R", False)}</div>
-{knob("FEEDBACK", "38%", 0.38, ACC, 50)}{knob("CROSS", "12%", 0.12, ACC, 40)}{knob("WIDTH", "100%", 0.5, ACC, 40, bipolar=True)}
-{knob("WOW", "15%", 0.15, ACC, 40)}{knob("FLUTTER", "8%", 0.08, ACC, 40)}{knob("DRIVE", "2 dB", 0.2, ACC, 40)}
-<div style="flex: 1"></div>{knob("DRY / WET", "24%", 0.24, ACC, 50)}</div>"""
-    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 112px", ctl, 16)
-    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Tempo", "Host 92 BPM"), "|", bb("Mode", "Tape", True), "|", bb("Channel", "Stereo"), "|", bb("Out", "+0.0 dB"), "|", bb("Bypass", ic="power")])
+    ctl = f"""<div style="display: flex; align-items: center; gap: 18px; padding: 8px 18px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 10px">{dd("Tape", 120, "CHARACTER")}{toggle("Sync to tempo", True)}</div>
+<div style="flex: 1; display: flex; justify-content: center; gap: 12px; align-items: flex-end">{knob("TIME L", "1/8 dot", 0.375, BANDS[4], 62, hover=True)}{knob("TIME R", "1/4", 0.5, BANDS[1], 62)}{knob("FEEDBACK", "38%", 0.38, ACC, 62)}{knob("DRY / WET", "24%", 0.24, ACC, 62)}</div>
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end">{adv_btn()}{tbtn("Ping-pong")}</div></div>"""
+    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 120px", ctl, 16)
+    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Tempo", "Host 92 BPM"), "|", bb("Channel", "Stereo"), "|", bb("Out", "+0.0 dB"), "|", bb("Bypass", ic="power")])
     return page("Tape Delay", W, H, svg + panel + top_bar("Tape Delay", "Vocal · Dotted Throw") + bbar)
 
 
 def reverb_board():
     W, H = 920, 560
     TOP, BOT = 44, 34
-    DH = 268
+    DH = 252
     tmax = 4.0
 
     def decay(f):
@@ -921,13 +991,12 @@ def reverb_board():
     s.append(f'<text x="14" y="{ey + 18}" font-family="Inter, sans-serif" font-size="9" font-weight="600" letter-spacing="1.4" fill="{LABEL}">POST EQ</text>')
     svg = svg_wrap(W, H, "Reverb decay and post EQ", "".join(s))
     dl = float_label(fx(1600, 0, W) + 16, TOP + DH - DH * decay(1600) / tmax - 36, ACC, [("1.6 kHz", TEXT), ("2.4 s", ACC)])
-    ctl = f"""<div style="display: flex; align-items: center; gap: 10px; padding: 8px 16px; height: 100%; box-sizing: border-box">
-<div style="display: flex; flex-direction: column; gap: 8px">{dd("Large hall · 3.2 s", 160, "SPACE")}{seg(["Algorithmic", "Impulse"], 1, small=True)}</div>
-{knob("SPACE", "68%", 0.68, ACC, 56, hover=True)}{knob("DECAY", "112%", 0.56, ACC, 56)}{knob("DISTANCE", "40%", 0.4, ACC, 46)}{knob("BRIGHTNESS", "−1.5", 0.45, ACC, 46, bipolar=True)}
-{knob("CHARACTER", "30%", 0.3, ACC, 40)}{knob("WIDTH", "120%", 0.6, ACC, 40, bipolar=True)}{knob("PREDELAY", "1/32", 0.25, ACC, 40)}
-<div style="flex: 1"></div>{knob("DRY / WET", "22%", 0.22, ACC, 50)}</div>"""
-    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 112px", ctl, 16)
-    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Freeze"), "|", bb("Ducking", "Off"), "|", bb("Channel", "Stereo"), "|", bb("Out", "+0.0 dB"), "|", bb("Bypass", ic="power")])
+    ctl = f"""<div style="display: flex; align-items: center; gap: 18px; padding: 8px 18px; height: 100%; box-sizing: border-box">
+<div style="display: flex; flex-direction: column; gap: 10px">{dd("Large hall · 3.2 s", 160, "SPACE")}{seg(["Algorithmic", "Impulse"], 1, small=True)}</div>
+<div style="flex: 1; display: flex; justify-content: center; gap: 12px; align-items: flex-end">{knob("SIZE", "68%", 0.68, ACC, 62, hover=True)}{knob("DECAY", "112%", 0.56, ACC, 62)}{knob("BRIGHTNESS", "−1.5", 0.45, ACC, 62, bipolar=True)}{knob("DRY / WET", "22%", 0.22, ACC, 62)}</div>
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end">{adv_btn()}{tbtn("Freeze")}</div></div>"""
+    panel = glass(f"left: 14px; right: 14px; bottom: {BOT + 14}px; height: 120px", ctl, 16)
+    bbar = bottom_bar([bb("MIDI Learn", ic="midi"), "|", bb("Channel", "Stereo"), "|", bb("Out", "+0.0 dB"), "|", bb("Bypass", ic="power")])
     return page("Space Designer", W, H, svg + dl + panel + top_bar("Space Designer", "Vocal · Velvet Hall") + bbar)
 
 
@@ -982,6 +1051,7 @@ def components_board():
 
 
 BOARDS = {
+    "CompressorAdvanced.dc.html": lambda: comp_board(True),
     "Main.dc.html": eq_board, "MultiBand.dc.html": mb_board, "Filter.dc.html": filter_board,
     "Compressor.dc.html": comp_board, "Limiter.dc.html": lim_board, "Gate.dc.html": gate_board, "DeEsser.dc.html": deess_board,
     "Reverb.dc.html": reverb_board, "Delay.dc.html": delay_board, "Saturation.dc.html": sat_board,
