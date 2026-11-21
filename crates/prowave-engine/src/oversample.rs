@@ -1,13 +1,15 @@
-//! 2x and 4x oversampling for the effects whose nonlinearity would otherwise fold harmonics
-//! back into the audible band (the Overdrive's saturation and the Compressor's gain computer).
+//! 2x, 4x, 8x and 16x oversampling for the effects whose nonlinearity would otherwise fold
+//! harmonics back into the audible band (the Overdrive's saturation and the Compressor's gain
+//! computer).
 //!
 //! Each factor of two is a pair of linear-phase half-band FIR filters: one before the
 //! nonlinearity (zeros inserted, then the half-band low-pass) and one after it (low-pass, then
-//! every other sample kept). The filters are Kaiser-windowed half-bands designed when the mode
-//! is chosen, for the sample rate the effect is running at: the passband reaches the audible
-//! band (or the band the previous stage left, whichever is higher) and the stopband starts at
-//! the Nyquist frequency of the rate being left, so the images of the upsampling and the aliases
-//! of the downsampling are at least 80 dB down.
+//! every other sample kept). The stages are cascaded: 2x is one stage, 4x two, 8x three and 16x
+//! four, with each stage designed for the rate the stage above it leaves behind. The filters are
+//! Kaiser-windowed half-bands designed when the mode is chosen, for the sample rate the effect is
+//! running at: the passband reaches the audible band (or the band the previous stage left,
+//! whichever is higher) and the stopband starts at the Nyquist frequency of the rate being left,
+//! so the images of the upsampling and the aliases of the downsampling are at least 80 dB down.
 //!
 //! The design is linear phase, so the effect reports the pair's delay through
 //! [`Oversampler::latency_samples`] and the mixer's delay compensation makes up for it. At 1x
@@ -93,11 +95,11 @@ struct UpStage {
 }
 
 impl UpStage {
-    fn design(&mut self, sr_in: f32, content_hz: f32, align: usize) -> Design {
-        let d = design_halfband(sr_in, content_hz, align);
+    /// Takes the taps of a half-band design (the design itself is made once per stage and
+    /// shared by the up and the down filter, whose coefficients are the same).
+    fn set(&mut self, d: &Design) {
         self.even.set(&d.taps_even);
         self.odd.set(&d.taps_odd);
-        d
     }
 
     #[inline]
@@ -123,11 +125,9 @@ struct DownStage {
 }
 
 impl DownStage {
-    fn design(&mut self, sr_in: f32, content_hz: f32, align: usize) -> Design {
-        let d = design_halfband(sr_in, content_hz, align);
+    fn set(&mut self, d: &Design) {
         self.even.set(&d.taps_even);
         self.odd.set(&d.taps_odd);
-        d
     }
 
     #[inline]
@@ -145,6 +145,7 @@ impl DownStage {
 
 /// What a half-band design came out as: its two polyphase branches, its length in taps, its
 /// delay in samples at the higher rate, and the top of the band it passes.
+#[derive(Clone, Copy)]
 struct Design {
     taps_even: [f32; MAX_PHASE],
     taps_odd: [f32; MAX_PHASE],
@@ -152,6 +153,55 @@ struct Design {
     delay: usize,
     /// The highest frequency the design passes, in Hz at the higher rate.
     pass_hz: f32,
+}
+
+impl Design {
+    /// A design with no taps (a stage that is not in use).
+    fn empty() -> Self {
+        Self {
+            taps_even: [0.0; MAX_PHASE],
+            taps_odd: [0.0; MAX_PHASE],
+            delay: 0,
+            pass_hz: 0.0,
+        }
+    }
+}
+
+/// The longest cascade, in 2x stages: 16x.
+const MAX_STAGES: usize = 4;
+
+/// The tap-count alignment of stage `s` (0 is the base rate). It keeps the stage's delay a
+/// whole number of samples at every lower rate, so the cascade's latency at the base rate is
+/// the exact sum of the reported parts.
+fn stage_align(s: usize) -> usize {
+    match s {
+        0 => 4,
+        1 => 8,
+        // Stage 2's delay is divided by four; 8 taps of alignment already make it a multiple
+        // of four, and stage 3 needs a multiple of eight at twice that alignment.
+        2 => 8,
+        _ => 16,
+    }
+}
+
+/// Designs the cascade for `stages` 2x stages at `sr`: the first at the base rate, then each
+/// one for the rate the one below it leaves (its passband is where the lower stage's stops).
+/// Returns the designs and the cascade's latency in samples at the base rate.
+fn cascade_designs(sr: f32, stages: usize) -> ([Design; MAX_STAGES], usize) {
+    let mut designs = [Design::empty(); MAX_STAGES];
+    let stages = stages.min(MAX_STAGES);
+    let mut content = content_hz(sr);
+    let mut latency = 0;
+    for (s, design) in designs.iter_mut().enumerate().take(stages) {
+        let d = design_halfband(sr * (1usize << s) as f32, content, stage_align(s));
+        // A stage's delay is measured at its own (higher) rate; at the base rate it is
+        // divided by the number of samples the stage above it produced for one input sample.
+        debug_assert_eq!(d.delay % (1usize << s), 0);
+        latency += d.delay >> s;
+        content = d.pass_hz;
+        *design = d;
+    }
+    (designs, latency)
 }
 
 /// Kaiser's I0 (the zeroth-order modified Bessel function of the first kind), by its series.
@@ -187,11 +237,10 @@ fn design_halfband(sr_in: f32, content_hz: f32, align: usize) -> Design {
     // (for the second stage of 4x, align 8) still whole when halved and quartered.
     n += (1 + align - n % align) % align;
     // Keep the filter within the fixed arrays: 141 taps is over 100 dB at the widest design.
+    // The longest length that still leaves a whole-sample delay at every lower rate is the
+    // largest `1 + k * align` that fits, not merely `MAX_TAPS`.
     if n > MAX_TAPS {
-        n = MAX_TAPS;
-        if n % align != 1 {
-            n -= 4;
-        }
+        n = 1 + ((MAX_TAPS - 1) / align) * align;
     }
     let m = (n - 1) / 2;
     let mut h = [0.0f32; MAX_TAPS + 1];
@@ -235,12 +284,13 @@ fn design_halfband(sr_in: f32, content_hz: f32, align: usize) -> Design {
     }
 }
 
-/// The oversampled rate of an effect: 1x, 2x or 4x.
+/// The oversampled rate of an effect: 1x, 2x, 4x, 8x or 16x.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mode(pub usize);
 
 impl Mode {
-    /// The mode for an Oversampling parameter value: Off (0), 2x (1) or 4x (2).
+    /// The mode for an Oversampling parameter value: Off (0), 2x (1), 4x (2), 8x (3) or
+    /// 16x (4).
     pub fn from_value(value: f32) -> Self {
         if !value.is_finite() {
             return Mode(1);
@@ -248,6 +298,8 @@ impl Mode {
         match value.round() as i32 {
             1 => Mode(2),
             2 => Mode(4),
+            3 => Mode(8),
+            4 => Mode(16),
             _ => Mode(1),
         }
     }
@@ -256,17 +308,20 @@ impl Mode {
         self.0
     }
 
-    /// The delay the oversampling filters add, in samples at the base rate.
-    pub fn latency(self, sample_rate: f32) -> usize {
+    /// How many 2x stages the factor is (0 for 1x, 4 for 16x).
+    fn stages(self) -> usize {
         match self.0 {
-            2 => design_halfband(sample_rate, content_hz(sample_rate), 4).delay,
-            4 => {
-                let a = design_halfband(sample_rate, content_hz(sample_rate), 4);
-                let b = design_halfband(sample_rate * 2.0, a.pass_hz, 8);
-                a.delay + b.delay / 2
-            }
+            2 => 1,
+            4 => 2,
+            8 => 3,
+            16 => 4,
             _ => 0,
         }
+    }
+
+    /// The delay the oversampling filters add, in samples at the base rate.
+    pub fn latency(self, sample_rate: f32) -> usize {
+        cascade_designs(sample_rate, self.stages()).1
     }
 }
 
@@ -275,16 +330,17 @@ fn content_hz(sample_rate: f32) -> f32 {
     (0.45 * sample_rate).min(AUDIO_TOP)
 }
 
-/// One effect's oversampling: up to two 2x stages.
+/// One effect's oversampling: a cascade of up to four 2x stages (16x), with the filters and
+/// their history all in fixed arrays so a mode change never allocates.
 #[derive(Clone, Debug)]
 pub(crate) struct Oversampler {
     sr: f32,
     mode: Mode,
     latency: usize,
-    up_a: [UpStage; 2],
-    down_a: [DownStage; 2],
-    up_b: [UpStage; 2],
-    down_b: [DownStage; 2],
+    /// `ups[stage][channel]`: the upsampler of one 2x stage, one per channel.
+    ups: [[UpStage; 2]; MAX_STAGES],
+    /// `downs[stage][channel]`: the downsampler of the same stage.
+    downs: [[DownStage; 2]; MAX_STAGES],
 }
 
 impl Default for Oversampler {
@@ -293,10 +349,8 @@ impl Default for Oversampler {
             sr: 48_000.0,
             mode: Mode(1),
             latency: 0,
-            up_a: Default::default(),
-            down_a: Default::default(),
-            up_b: Default::default(),
-            down_b: Default::default(),
+            ups: std::array::from_fn(|_| Default::default()),
+            downs: std::array::from_fn(|_| Default::default()),
         }
     }
 }
@@ -329,33 +383,22 @@ impl Oversampler {
         if mode == self.mode && (mode.0 == 1 || self.latency != 0) {
             return;
         }
+        let stages = mode.stages();
+        if stages == 0 {
+            self.mode = Mode(1);
+            self.latency = 0;
+            return;
+        }
         self.mode = mode;
-        let content = content_hz(self.sr);
-        match mode.0 {
-            2 => {
-                let d = self.up_a[0].design(self.sr, content, 4);
-                self.down_a[0].design(self.sr, content, 4);
-                self.up_a[1].design(self.sr, content, 4);
-                self.down_a[1].design(self.sr, content, 4);
-                self.latency = d.delay;
-            }
-            4 => {
-                let a = self.up_a[0].design(self.sr, content, 4);
-                self.down_a[0].design(self.sr, content, 4);
-                self.up_a[1].design(self.sr, content, 4);
-                self.down_a[1].design(self.sr, content, 4);
-                let content_b = a.pass_hz;
-                let b = self.up_b[0].design(self.sr * 2.0, content_b, 8);
-                self.down_b[0].design(self.sr * 2.0, content_b, 8);
-                self.up_b[1].design(self.sr * 2.0, content_b, 8);
-                self.down_b[1].design(self.sr * 2.0, content_b, 8);
-                self.latency = a.delay + b.delay / 2;
-            }
-            _ => {
-                self.mode = Mode(1);
-                self.latency = 0;
+        // One design per stage: the up and the down filter share the same half-band.
+        let (designs, latency) = cascade_designs(self.sr, stages);
+        for (s, d) in designs.iter().enumerate().take(stages) {
+            for ch in 0..2 {
+                self.ups[s][ch].set(d);
+                self.downs[s][ch].set(d);
             }
         }
+        self.latency = latency;
     }
 
     /// Runs the effect's nonlinearity at the oversampled rate. `nonlinear` gets one (left,
@@ -365,41 +408,61 @@ impl Oversampler {
     where
         F: FnMut(f32, f32) -> (f32, f32),
     {
-        match self.mode.0 {
-            1 => nonlinear(l, r),
-            2 => {
-                let (l0, l1) = self.up_a[0].tick(l);
-                let (r0, r1) = self.up_a[1].tick(r);
-                let (y0, z0) = nonlinear(l0, r0);
-                let (y1, z1) = nonlinear(l1, r1);
-                (self.down_a[0].tick(y0, y1), self.down_a[1].tick(z0, z1))
-            }
-            _ => {
-                let (la0, la1) = self.up_a[0].tick(l);
-                let (ra0, ra1) = self.up_a[1].tick(r);
-                let (lb0, lb1) = self.up_b[0].tick(la0);
-                let (lb2, lb3) = self.up_b[0].tick(la1);
-                let (rb0, rb1) = self.up_b[1].tick(ra0);
-                let (rb2, rb3) = self.up_b[1].tick(ra1);
-                let (y0, z0) = nonlinear(lb0, rb0);
-                let (y1, z1) = nonlinear(lb1, rb1);
-                let (y2, z2) = nonlinear(lb2, rb2);
-                let (y3, z3) = nonlinear(lb3, rb3);
-                let dl0 = self.down_b[0].tick(y0, y1);
-                let dl1 = self.down_b[0].tick(y2, y3);
-                let dr0 = self.down_b[1].tick(z0, z1);
-                let dr1 = self.down_b[1].tick(z2, z3);
-                (self.down_a[0].tick(dl0, dl1), self.down_a[1].tick(dr0, dr1))
-            }
+        let stages = self.mode.stages();
+        if stages == 0 {
+            return nonlinear(l, r);
         }
+        // The current block of samples at the stage's rate. 16x holds 16, the most any mode
+        // makes, so these are stack arrays (no allocation on the audio thread).
+        let mut cur_l = [0.0f32; 1 << MAX_STAGES];
+        let mut cur_r = [0.0f32; 1 << MAX_STAGES];
+        let mut next_l = [0.0f32; 1 << MAX_STAGES];
+        let mut next_r = [0.0f32; 1 << MAX_STAGES];
+        cur_l[0] = l;
+        cur_r[0] = r;
+        let mut n = 1;
+        for s in 0..stages {
+            let [ul, ur] = &mut self.ups[s];
+            for i in 0..n {
+                let (a0, a1) = ul.tick(cur_l[i]);
+                let (b0, b1) = ur.tick(cur_r[i]);
+                next_l[2 * i] = a0;
+                next_l[2 * i + 1] = a1;
+                next_r[2 * i] = b0;
+                next_r[2 * i + 1] = b1;
+            }
+            n *= 2;
+            std::mem::swap(&mut cur_l, &mut next_l);
+            std::mem::swap(&mut cur_r, &mut next_r);
+        }
+        for i in 0..n {
+            let (a, b) = nonlinear(cur_l[i], cur_r[i]);
+            cur_l[i] = a;
+            cur_r[i] = b;
+        }
+        for s in (0..stages).rev() {
+            let [dl, dr] = &mut self.downs[s];
+            let mut k = 0;
+            let mut i = 0;
+            while i < n {
+                next_l[k] = dl.tick(cur_l[i], cur_l[i + 1]);
+                next_r[k] = dr.tick(cur_r[i], cur_r[i + 1]);
+                k += 1;
+                i += 2;
+            }
+            n = k;
+            std::mem::swap(&mut cur_l, &mut next_l);
+            std::mem::swap(&mut cur_r, &mut next_r);
+        }
+        (cur_l[0], cur_r[0])
     }
 
     /// Puts the filter memory back to silence, keeping the mode.
     pub(crate) fn reset(&mut self) {
-        for u in self.up_a.iter_mut().chain(self.up_b.iter_mut()) {
+        for u in self.ups.iter_mut().flatten() {
             u.clear();
         }
-        for d in self.down_a.iter_mut().chain(self.down_b.iter_mut()) {
+        for d in self.downs.iter_mut().flatten() {
             d.clear();
         }
     }
@@ -432,6 +495,45 @@ mod tests {
         }
     }
 
+    fn all_modes() -> [Mode; 4] {
+        [Mode(2), Mode(4), Mode(8), Mode(16)]
+    }
+
+    /// The factors of an extended mode and how many 2x stages they cascade.
+    fn factors() -> [(Mode, usize); 4] {
+        [(Mode(2), 1), (Mode(4), 2), (Mode(8), 3), (Mode(16), 4)]
+    }
+
+    #[test]
+    fn each_factor_reports_the_cascade_latency_of_its_stages() {
+        for sr in [44_100.0, 48_000.0, 96_000.0] {
+            let mut last = 0;
+            for (mode, stages) in factors() {
+                // The design delay of every stage is a whole number of base-rate samples, so
+                // the cascade latency is the exact sum: d0 + d1/2 + d2/4 + d3/8.
+                let (designs, expected) = cascade_designs(sr, stages);
+                assert_eq!(
+                    expected,
+                    designs[..stages]
+                        .iter()
+                        .enumerate()
+                        .map(|(s, d)| {
+                            assert_eq!(d.delay % (1usize << s), 0, "stage {s} at {sr}");
+                            d.delay >> s
+                        })
+                        .sum::<usize>()
+                );
+                let mut os = Oversampler::new(sr);
+                os.set_mode(mode);
+                assert_eq!(os.latency_samples(), expected, "{sr} {mode:?}");
+                assert_eq!(mode.latency(sr), expected, "{sr} {mode:?}");
+                assert_eq!(mode.factor(), 1 << stages);
+                assert!(expected > last, "{sr} {mode:?}: {expected} vs {last}");
+                last = expected;
+            }
+        }
+    }
+
     /// Runs one sample through the oversampler with a gain of one and returns it.
     fn identity(os: &mut Oversampler, x: f32) -> f32 {
         os.process(x, x, &mut |l, r| (l, r)).0
@@ -440,7 +542,7 @@ mod tests {
     #[test]
     fn the_round_trip_is_linear_phase_with_the_reported_latency() {
         for sr in [44_100.0, 48_000.0, 96_000.0] {
-            for mode in [Mode(2), Mode(4)] {
+            for mode in all_modes() {
                 let mut os = Oversampler::new(sr);
                 os.set_mode(mode);
                 let reported = os.latency_samples();
@@ -506,15 +608,42 @@ mod tests {
     }
 
     #[test]
+    fn a_1khz_tone_nulls_at_the_reported_latency_for_every_factor() {
+        let hz = 1_000.0f32;
+        let n = 24_000usize;
+        let input: Vec<f32> = (0..n)
+            .map(|i| (TAU * hz * i as f32 / SR).sin() * 0.5)
+            .collect();
+        for mode in all_modes() {
+            let mut os = Oversampler::new(SR);
+            os.set_mode(mode);
+            let latency = os.latency_samples();
+            let mut worst = 0f32;
+            for i in 0..n {
+                let wet = identity(&mut os, input[i]);
+                if i > 8_000 {
+                    worst = worst.max((wet - input[i - latency]).abs());
+                }
+            }
+            assert!(
+                worst < 5e-3,
+                "{mode:?} at {latency} samples: worst difference {worst}"
+            );
+        }
+    }
+
+    #[test]
     fn the_mode_can_change_in_place_and_a_reset_silences_it() {
         let mut os = Oversampler::new(SR);
         assert_eq!(os.mode(), Mode(1));
         assert_eq!(os.latency_samples(), 0);
-        os.set_mode(Mode(2));
-        let two = os.latency_samples();
-        os.set_mode(Mode(4));
-        let four = os.latency_samples();
-        assert!(two > 0 && four > two, "{two} {four}");
+        let mut last = 0;
+        for mode in all_modes() {
+            os.set_mode(mode);
+            let latency = os.latency_samples();
+            assert!(latency > last, "{mode:?}: {latency} vs {last}");
+            last = latency;
+        }
         for _ in 0..10_000 {
             identity(&mut os, 0.5);
         }
@@ -525,7 +654,7 @@ mod tests {
             let x = if i == 3 { 0.25 } else { 0.0 };
             assert_eq!(identity(&mut os, x), x);
         }
-        os.set_mode(Mode(4));
+        os.set_mode(Mode(16));
         for _ in 0..10_000 {
             identity(&mut os, 0.5);
         }
@@ -537,16 +666,16 @@ mod tests {
 
     #[test]
     fn a_tone_passes_at_its_own_level() {
-        for mode in [Mode(2), Mode(4)] {
+        for mode in all_modes() {
             let mut os = Oversampler::new(SR);
             os.set_mode(mode);
-            let input = sine(1_000.0, 48_000);
+            let input = sine(1_000.0, 24_000);
             let mut out = Vec::new();
             for x in &input {
                 out.push(identity(&mut os, *x));
             }
             let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
-            let level = rms(&out[20_000..]) / rms(&input[20_000..]);
+            let level = rms(&out[8_000..]) / rms(&input[8_000..]);
             assert!((level - 1.0).abs() < 0.01, "{mode:?}: {level}");
         }
     }

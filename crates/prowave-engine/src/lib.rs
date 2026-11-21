@@ -73,8 +73,9 @@ pub use crate::flex::{
     PitchShift, WarpPoint, MAX_POINTS as MAX_FLEX_POINTS,
 };
 pub use crate::fx::{
-    eq_response_db, oversampling_factor, oversampling_latency, response_db, Chain, Fx, FxKind,
-    ParamInfo, Pdc, AMP_CABS, AMP_MODELS, MAX_FX_PARAMS, MAX_INSERTS, OVERSAMPLING_NAMES,
+    delay_division_ms, delay_time_ms, eq_response_db, oversampling_factor, oversampling_latencies,
+    oversampling_latency, response_db, Chain, Fx, FxKind, ParamInfo, Pdc, AMP_CABS, AMP_MODELS,
+    DELAY_DIVISION_NAMES, MAX_FX_PARAMS, MAX_INSERTS, OVERSAMPLING_NAMES,
 };
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{

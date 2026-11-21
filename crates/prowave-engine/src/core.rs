@@ -2180,6 +2180,17 @@ impl EngineCore {
         flush_denormals();
         self.drain_commands();
         self.refresh_analyzer_taps();
+        // The tempo at the playhead goes to the effects that follow it (the Tape Delay's sync)
+        // once per block; a tempo-map change reaches them on the next callback and they glide
+        // to the new delay time, so nothing clicks. This is the same `TempoMap` the transport
+        // advances by, not a second tempo source.
+        let bpm = self.tempo_map.tempo_at(self.beat);
+        for chain in self.chains.iter_mut().flatten() {
+            chain.set_tempo(bpm);
+        }
+        if let Some(chain) = self.master_chain.as_mut() {
+            chain.set_tempo(bpm);
+        }
         let frame_secs = 1.0 / self.sr as f64;
         let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
@@ -4180,6 +4191,47 @@ mod tests {
         );
         assert!(energy(&wet, 0.2, 0.5) > 0.05, "{}", energy(&wet, 0.2, 0.5));
         assert!(wet.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn the_engine_sends_the_project_tempo_to_a_synced_delay() {
+        use crate::fx::FxKind;
+        let (mut e, mut tx, _s) = rig();
+        // A fully wet, no-feedback 1/4-note echo on the first track.
+        let chain = effect(FxKind::Delay, &[(1, 0.0), (4, 1.0), (5, 1.0), (6, 2.0)]);
+        assert!(tx.push(Command::SetInserts { track: 0, chain }).is_ok());
+        // The engine's own tempo map is the source: no second tempo value is sent to effects.
+        assert!(tx
+            .push(Command::SetTempoMap(Box::new(TempoMap::constant(
+                120.0,
+                (4, 4)
+            ))))
+            .is_ok());
+        let mut buf = vec![0.0f32; 256 * 2];
+        e.process(&mut buf);
+        let delay_samples = |e: &EngineCore| {
+            e.chains[0].as_ref().expect("a chain").fx[0]
+                .smoothed_delay_samples()
+                .expect("a delay")
+        };
+        // 1/4 at 120 BPM is exactly 500 ms: 24000 samples at 48 kHz.
+        assert!((delay_samples(&e) - 24_000.0).abs() < 1.0);
+        // Changing the tempo map re-times the echo (1/4 at 140 BPM is 20571.4 samples) without
+        // anyone sending the delay a tempo directly.
+        assert!(tx
+            .push(Command::SetTempoMap(Box::new(TempoMap::constant(
+                140.0,
+                (4, 4)
+            ))))
+            .is_ok());
+        for _ in 0..200 {
+            e.process(&mut buf);
+        }
+        let retimed = delay_samples(&e);
+        assert!(
+            (retimed - 60.0 / 140.0 * 48_000.0).abs() < 2.0,
+            "the tempo map did not reach the delay: {retimed}"
+        );
     }
 
     #[test]

@@ -115,7 +115,7 @@ const COMP_PARAMS: [ParamInfo; 6] = [
     pl("Attack", 0.1, 100.0, 10.0, "ms"),
     pl("Release", 10.0, 1000.0, 120.0, "ms"),
     p("Make-up", 0.0, 24.0, 0.0, "dB"),
-    p("Oversampling", 0.0, 2.0, 0.0, ""),
+    p("Oversampling", 0.0, 4.0, 0.0, ""),
 ];
 /// The Multi-Band Compressor: three bands with their own threshold, ratio and make-up gain,
 /// the two crossovers between them, and one attack and release for all three.
@@ -168,12 +168,16 @@ const REVERB_PARAMS: [ParamInfo; 30] = [
     p("Output EQ Low", -12.0, 12.0, -2.0, "dB"),
     p("Output EQ High", -12.0, 12.0, -1.0, "dB"),
 ];
-const DELAY_PARAMS: [ParamInfo; 5] = [
+const DELAY_PARAMS: [ParamInfo; 7] = [
     pl("Time", 1.0, 2000.0, 375.0, "ms"),
     p("Feedback", 0.0, 0.95, 0.35, ""),
     pl("Tone", 500.0, 16000.0, 6000.0, "Hz"),
     p("Ping-Pong", 0.0, 1.0, 0.0, ""),
     p("Mix", 0.0, 1.0, 0.3, ""),
+    // The two tempo-sync settings are appended so the five free-time parameters above keep
+    // their indices in projects, presets and automation.
+    p("Sync", 0.0, 1.0, 0.0, ""),
+    p("Division", 0.0, 13.0, 2.0, ""),
 ];
 const CHORUS_PARAMS: [ParamInfo; 3] = [
     pl("Rate", 0.05, 5.0, 0.6, "Hz"),
@@ -191,7 +195,7 @@ const DRIVE_PARAMS: [ParamInfo; 5] = [
     pl("Tone", 500.0, 16000.0, 8000.0, "Hz"),
     p("Level", -24.0, 6.0, -3.0, "dB"),
     p("Mix", 0.0, 1.0, 1.0, ""),
-    p("Oversampling", 0.0, 2.0, 0.0, ""),
+    p("Oversampling", 0.0, 4.0, 0.0, ""),
 ];
 const FILTER_PARAMS: [ParamInfo; 3] = [
     pl("Cutoff", 20.0, 20000.0, 1000.0, "Hz"),
@@ -425,16 +429,81 @@ const AMP_LATENCY: usize = 15;
 const MULTI_PARAMS: &[ParamInfo] = crate::eq::info();
 
 /// The names of the Oversampling parameter's positions.
-pub const OVERSAMPLING_NAMES: [&str; 3] = ["Off", "2×", "4×"];
+pub const OVERSAMPLING_NAMES: [&str; 5] = ["Off", "2×", "4×", "8×", "16×"];
 
-/// The oversampled factor a value of the Oversampling parameter asks for (1, 2 or 4).
+/// The oversampled factor a value of the Oversampling parameter asks for (1, 2, 4, 8 or 16).
 pub fn oversampling_factor(value: f32) -> usize {
     OsMode::from_value(value).factor()
+}
+
+/// The delays the Oversampling factors add at `sample_rate` (the index is the parameter value:
+/// 0 = Off), for a UI that lists the choices. All values are in samples at the base rate.
+pub fn oversampling_latencies(sample_rate: f32) -> [usize; 5] {
+    let sr = sample_rate.clamp(8_000.0, 384_000.0);
+    std::array::from_fn(|v| OsMode::from_value(v as f32).latency(sr))
 }
 
 /// The delay an Oversampling mode adds, in samples at `sample_rate`.
 pub fn oversampling_latency(value: f32, sample_rate: f32) -> usize {
     OsMode::from_value(value).latency(sample_rate.clamp(8_000.0, 384_000.0))
+}
+
+/// The names of the Tape Delay's tempo-sync divisions, in the order of the Division parameter.
+///
+/// The first six are the plain notes, then their dotted forms, then their triplets. A dotted
+/// note is one and a half times its plain length and a triplet two thirds, as in Logic.
+pub const DELAY_DIVISION_NAMES: [&str; 14] = [
+    "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/2 D", "1/4 D", "1/8 D", "1/16 D", "1/2 T",
+    "1/4 T", "1/8 T", "1/16 T",
+];
+
+/// How many quarter-note beats each of [`DELAY_DIVISION_NAMES`] lasts.
+const DELAY_DIVISION_BEATS: [f64; 14] = [
+    4.0,
+    2.0,
+    1.0,
+    0.5,
+    0.25,
+    0.125,
+    3.0,
+    1.5,
+    0.75,
+    0.375,
+    4.0 / 3.0,
+    2.0 / 3.0,
+    1.0 / 3.0,
+    1.0 / 6.0,
+];
+
+/// The tempo the Tape Delay's sync divisions are measured against before the engine sends it
+/// the project tempo (the engine sends the real one before the first sample is played).
+const DEFAULT_BPM: f32 = 120.0;
+
+/// The exact delay time a tempo-sync division asks for, in milliseconds at `bpm`: one quarter
+/// note is `60 / bpm` seconds and each division is a whole, dotted or triplet fraction of it.
+pub fn delay_division_ms(division: f32, bpm: f32) -> f32 {
+    let bpm = if bpm.is_finite() {
+        bpm.clamp(crate::tempo_map::MIN_BPM, crate::tempo_map::MAX_BPM)
+    } else {
+        DEFAULT_BPM
+    };
+    let index = if division.is_finite() {
+        (division.round() as i32).clamp(0, DELAY_DIVISION_BEATS.len() as i32 - 1) as usize
+    } else {
+        2
+    };
+    (DELAY_DIVISION_BEATS[index] * 60.0 / bpm as f64 * 1000.0) as f32
+}
+
+/// The delay time a Tape Delay's parameters ask for, in milliseconds: the free Time knob, or
+/// in sync mode the note division at `bpm` (see [`delay_division_ms`]).
+pub fn delay_time_ms(params: &[f32; MAX_FX_PARAMS], bpm: f32) -> f32 {
+    let pr = &FxKind::Delay.clamp_params(*params);
+    if pr[5] >= 0.5 {
+        delay_division_ms(pr[6], bpm)
+    } else {
+        pr[0]
+    }
 }
 
 /// How long the Limiter looks ahead, in seconds.
@@ -1019,10 +1088,63 @@ fn compression_reduction(level_db: f32, threshold: f32, ratio: f32) -> f32 {
     }
 }
 
+/// How long (in seconds) the Tape Delay takes to glide to a new delay time when the tempo or
+/// the division changes: a one-pole on the delay length, so the read pointer moves instead of
+/// jumping and a tempo change re-times the repeats without a click.
+const DELAY_RETIME_SECONDS: f32 = 0.03;
+
 #[derive(Clone, Debug)]
 struct DelayState {
     lines: [Line; 2],
     tone: [f32; 2],
+    /// The delay length being played, in samples: smoothed towards what the parameters and the
+    /// tempo ask for, so a tempo change re-times the repeats without a click. Kept in f64: at
+    /// 48 kHz a 30 ms time constant is 1440 samples, and an f32 one-pole stalls about two
+    /// samples short of its target (one ulp of the delay length is already half the step).
+    current: f64,
+    /// The project tempo in quarter notes per minute, sent by the engine.
+    bpm: f32,
+    /// Whether any sample has been played yet. Until then a new target is taken at once (there
+    /// is no sound to click), so the first repeat of a project is already at its right time.
+    started: bool,
+}
+
+impl DelayState {
+    fn new(sr: f32, params: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut state = Self {
+            lines: [
+                Line::new((2.05 * sr) as usize),
+                Line::new((2.05 * sr) as usize),
+            ],
+            tone: [0.0; 2],
+            current: 1.0,
+            bpm: DEFAULT_BPM,
+            started: false,
+        };
+        // The free-time setting is the fallback for a project saved with sync on and played
+        // before the engine sends its tempo.
+        state.current = f64::from(delay_target_samples(sr, params, state.bpm));
+        state
+    }
+
+    /// The engine sends the project tempo (at the playhead) before it processes the block.
+    fn set_tempo(&mut self, bpm: f32) {
+        if bpm.is_finite() && bpm > 0.0 {
+            self.bpm = bpm;
+        }
+    }
+}
+
+/// The delay length the parameters ask for at `bpm`, in samples at `sr` (at least one).
+/// `params` must already be in range (the effect keeps them there), so this stays cheap enough
+/// to run on every sample.
+fn delay_target_samples(sr: f32, params: &[f32; MAX_FX_PARAMS], bpm: f32) -> f32 {
+    let ms = if params[5] >= 0.5 {
+        delay_division_ms(params[6], bpm)
+    } else {
+        params[0]
+    };
+    (ms * 0.001 * sr).max(1.0)
 }
 
 #[derive(Clone, Debug)]
@@ -1225,13 +1347,9 @@ impl Fx {
             FxKind::Reverb => {
                 State::Reverb(Box::new(SpaceState::new(sr, &kind.clamp_params(params))))
             }
-            FxKind::Delay => State::Delay(Box::new(DelayState {
-                lines: [
-                    Line::new((2.05 * sr) as usize),
-                    Line::new((2.05 * sr) as usize),
-                ],
-                tone: [0.0; 2],
-            })),
+            FxKind::Delay => {
+                State::Delay(Box::new(DelayState::new(sr, &kind.clamp_params(params))))
+            }
             FxKind::Chorus => State::Chorus(Box::new(ChorusState {
                 lines: [
                     Line::new((0.05 * sr) as usize),
@@ -1308,6 +1426,14 @@ impl Fx {
         }
     }
 
+    /// The project tempo, in quarter notes per minute, at the playhead. The engine sends it
+    /// before each block; the effects that follow the tempo (the Tape Delay's sync) use it.
+    pub fn set_tempo(&mut self, bpm: f32) {
+        if let State::Delay(s) = &mut self.state {
+            s.set_tempo(bpm);
+        }
+    }
+
     /// Space Designer: puts a new response in place (made with [`Convolver::for_params`] off the
     /// audio thread) and returns the old one, to be freed off that thread. Any other effect
     /// returns `conv` at once.
@@ -1345,6 +1471,16 @@ impl Fx {
     /// The parameter values being played.
     pub fn current(&self) -> [f32; MAX_FX_PARAMS] {
         self.params
+    }
+
+    /// The Tape Delay's smoothed delay length in samples (tests read it to see a tempo change
+    /// re-time without jumping); `None` for any other effect.
+    #[cfg(test)]
+    pub(crate) fn smoothed_delay_samples(&self) -> Option<f32> {
+        match &self.state {
+            State::Delay(s) => Some(s.current as f32),
+            _ => None,
+        }
     }
 
     /// The delay this effect puts on the sound now, in samples (none while bypassed): the
@@ -1626,7 +1762,21 @@ impl Fx {
                 )
             }
             State::Delay(s) => {
-                let d = (pr[0] * 0.001 * sr).max(1.0);
+                // The time comes from the tempo-sync division, or from the free Time knob when
+                // sync is off. A new time is glided to (one-pole) so a tempo change or a
+                // division change re-times the repeats instead of clicking.
+                let limit = (s.lines[0].mask - 1) as f32;
+                let target = f64::from(delay_target_samples(sr, &pr, s.bpm).min(limit));
+                if s.started {
+                    let k = 1.0 - (-1.0 / (f64::from(DELAY_RETIME_SECONDS) * f64::from(sr))).exp();
+                    s.current += (target - s.current) * k;
+                } else {
+                    // Nothing has been played yet, so there is no sound that could click: take
+                    // the time exactly, which keeps a project's first repeats on the grid.
+                    s.current = target;
+                    s.started = true;
+                }
+                let d = (s.current as f32).clamp(1.0, limit);
                 let tone = 1.0 - (-TAU * pr[2] / sr).exp();
                 let (dl, dr) = (s.lines[0].read(d), s.lines[1].read(d));
                 // Ping-pong sends each repeat to the other side.
@@ -1958,6 +2108,14 @@ impl Chain {
     pub fn restore(&mut self) {
         self.fx.iter_mut().for_each(Fx::restore);
     }
+
+    /// The project tempo at the playhead, for the effects that follow it (the Tape Delay's
+    /// sync). The engine sends it before each block; nothing here allocates.
+    pub fn set_tempo(&mut self, bpm: f32) {
+        for fx in &mut self.fx {
+            fx.set_tempo(bpm);
+        }
+    }
 }
 
 /// The compensation delays of one strip (see `EngineCore`): `before` delays the sound
@@ -2195,6 +2353,199 @@ mod tests {
             hits.iter().any(|i| (*i as i32 - 9600).abs() < 5),
             "{hits:?}"
         );
+    }
+
+    /// The delay parameters of a clean synced echo: fully wet, no feedback, tone out of the
+    /// way, sync on and the given division.
+    fn synced_delay(division: f32) -> Fx {
+        let mut p = FxKind::Delay.defaults();
+        p[1] = 0.0; // Feedback
+        p[2] = 16_000.0; // Tone
+        p[4] = 1.0; // Mix: fully wet
+        p[5] = 1.0; // Sync
+        p[6] = division;
+        Fx::new(FxKind::Delay, p, false, SR)
+    }
+
+    /// Where an impulse sent through `fx` comes out, in samples: the first output after the
+    /// dry sound whose level is more than a third of the impulse's. The delay line reads one
+    /// sample behind the write, so a 100 ms setting at 48 kHz comes out at 4801.
+    fn echo_at(fx: &mut Fx, n: usize) -> Option<usize> {
+        for i in 0..n {
+            let x = if i == 0 { 1.0 } else { 0.0 };
+            let (l, _) = fx.process(x, x);
+            if i > 10 && l.abs() > 0.35 {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// The delay length the effect is playing, in samples (tests only).
+    fn delay_samples(fx: &Fx) -> f32 {
+        match &fx.state {
+            State::Delay(s) => s.current as f32,
+            _ => panic!("not a delay"),
+        }
+    }
+
+    #[test]
+    fn the_delay_division_table_is_exact_at_a_known_tempo() {
+        // The indices are the Division parameter; the first six are plain notes, then dotted,
+        // then triplets.
+        let n = |name: &str| {
+            DELAY_DIVISION_NAMES
+                .iter()
+                .position(|d| *d == name)
+                .unwrap_or_else(|| panic!("no {name}"))
+        };
+        // One quarter note at 120 BPM is exactly 500 ms.
+        assert_eq!(delay_division_ms(n("1/4") as f32, 120.0), 500.0);
+        // A dotted eighth is 3/8 of a second, a triplet eighth 1/6 (both exact in ms).
+        assert!((delay_division_ms(n("1/8 D") as f32, 120.0) - 375.0).abs() < 1e-4);
+        assert!((delay_division_ms(n("1/8 T") as f32, 120.0) - 166.666_67).abs() < 1e-3);
+        // Every division scales with the tempo: at 90 BPM a 1/4 is 2/3 of a second.
+        assert!((delay_division_ms(n("1/4") as f32, 90.0) - 666.666_7).abs() < 1e-3);
+        assert!((delay_division_ms(n("1/2") as f32, 120.0) - 1000.0).abs() < 1e-4);
+        // Out-of-range and non-finite values are clamped, not trusted.
+        assert_eq!(
+            delay_division_ms(-5.0, 120.0),
+            delay_division_ms(0.0, 120.0)
+        );
+        assert_eq!(
+            delay_division_ms(99.0, 120.0),
+            delay_division_ms(13.0, 120.0)
+        );
+        assert_eq!(delay_division_ms(2.0, f32::NAN), 500.0);
+        assert_eq!(delay_division_ms(2.0, 1e9), delay_division_ms(2.0, 990.0));
+    }
+
+    #[test]
+    fn a_synced_delay_repeats_at_the_division_time() {
+        // At 48 kHz and 120 BPM these divisions are whole numbers of samples: 1/4 is 24000,
+        // dotted 1/8 is 18000 and triplet 1/8 is 8000. The line's read-before-write convention
+        // makes the echo come out one sample later.
+        for (division, ms) in [(2.0f32, 500.0f32), (8.0, 375.0), (12.0, 166.666_67)] {
+            assert!((delay_division_ms(division, 120.0) - ms).abs() < 1e-3);
+            let mut fx = synced_delay(division);
+            fx.set_tempo(120.0);
+            assert_eq!(fx.latency_samples(), 0, "a delay is a wet effect");
+            let expected = (ms * 0.001 * SR).round() as usize;
+            let got = echo_at(&mut fx, expected + 2_000);
+            assert_eq!(got, Some(expected + 1), "division {division} ({ms} ms)");
+        }
+        // A tempo the engine sends before the first sample is honoured exactly on the first
+        // repeat, not glided into from the default.
+        let mut fx = synced_delay(2.0);
+        fx.set_tempo(90.0); // 1/4 at 90 BPM is 666.67 ms
+        let got = echo_at(&mut fx, 34_000);
+        assert_eq!(got, Some(32_000 + 1), "90 BPM: {got:?}");
+    }
+
+    #[test]
+    fn free_time_mode_is_unchanged() {
+        // Sync off: the Time knob still sets the repeat, and the division setting is ignored,
+        // so two delays that differ only in Division sound exactly alike.
+        let free = |division: f32| {
+            let mut p = FxKind::Delay.defaults();
+            p[0] = 100.0;
+            p[1] = 0.0;
+            p[2] = 16_000.0;
+            p[4] = 1.0;
+            p[5] = 0.0;
+            p[6] = division;
+            let mut fx = Fx::new(FxKind::Delay, p, false, SR);
+            fx.set_tempo(90.0);
+            let mut out = Vec::new();
+            for i in 0..12_000 {
+                out.push(fx.process(if i == 0 { 1.0 } else { 0.0 }, 0.0).0);
+            }
+            out
+        };
+        let a = free(2.0);
+        let b = free(12.0);
+        assert_eq!(a, b, "the division must not matter with sync off");
+        let echo = a
+            .iter()
+            .enumerate()
+            .skip(10)
+            .find(|(_, v)| v.abs() > 0.35)
+            .map(|(i, _)| i);
+        assert_eq!(echo, Some(4801), "100 ms at 48 kHz");
+        // The public helper agrees with the knob.
+        let mut p = FxKind::Delay.defaults();
+        p[0] = 100.0;
+        assert_eq!(delay_time_ms(&p, 90.0), 100.0);
+        p[5] = 1.0;
+        p[6] = 2.0;
+        assert!((delay_time_ms(&p, 90.0) - 666.666_7).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_tempo_change_re_times_the_delay_smoothly() {
+        // A 1/4 repeat at 120 BPM is 24000 samples; at 140 BPM it is 20571.43. The change must
+        // glide the read pointer, not jump it: a jump clicks and breaks the tape illusion.
+        let mut fx = synced_delay(2.0);
+        fx.set_tempo(120.0);
+        let tone = |i: usize| 0.25 * (TAU * 440.0 * i as f32 / SR).sin();
+        let mut last = 0.0f32;
+        let mut worst_step = 0f32;
+        for i in 0..24_000 {
+            let (l, _) = fx.process(tone(i), tone(i));
+            if i > 0 {
+                worst_step = worst_step.max((l - last).abs());
+            }
+            last = l;
+        }
+        assert!((delay_samples(&fx) - 24_000.0).abs() < 1e-3);
+        fx.set_tempo(140.0);
+        // The click test: a jump would step the wet sound by up to the full sine amplitude;
+        // a glide only bends its pitch, which stays within a small multiple of a 440 Hz sine's
+        // own slope (about 0.0144 per sample at this level).
+        for i in 24_000..(24_000 + 4_800) {
+            let (l, _) = fx.process(tone(i), tone(i));
+            worst_step = worst_step.max((l - last).abs());
+            last = l;
+        }
+        assert!(worst_step < 0.1, "worst sample step {worst_step}");
+        // The read pointer moved towards the new time gradually: after 100 ms it is most of
+        // the way there but not all of it, and after a second it is exactly on it.
+        let mut fx = synced_delay(2.0);
+        fx.set_tempo(120.0);
+        fx.process(0.0, 0.0);
+        assert!((delay_samples(&fx) - 24_000.0).abs() < 1e-3);
+        fx.set_tempo(140.0);
+        fx.process(0.0, 0.0);
+        let after_one = delay_samples(&fx);
+        assert!(
+            after_one > 23_990.0 && after_one < 24_000.0,
+            "the first sample of a tempo change must move the pointer, not jump it: {after_one}"
+        );
+        for _ in 0..(0.1 * SR) as usize {
+            fx.process(0.0, 0.0);
+        }
+        let after_100ms = delay_samples(&fx);
+        let new = 60.0 / 140.0 * SR;
+        assert!(
+            after_100ms > new && after_100ms < 23_000.0,
+            "after 100 ms: {after_100ms} (new {new})"
+        );
+        for _ in 0..SR as usize {
+            fx.process(0.0, 0.0);
+        }
+
+        assert!(
+            (delay_samples(&fx) - new).abs() < 1.0,
+            "after a second: {} (new {new})",
+            delay_samples(&fx)
+        );
+        // Free mode does not follow the tempo at all.
+        let mut free = Fx::new(FxKind::Delay, FxKind::Delay.defaults(), false, SR);
+        free.process(0.0, 0.0);
+        let before = delay_samples(&free);
+        free.set_tempo(140.0);
+        free.process(0.0, 0.0);
+        assert_eq!(delay_samples(&free), before);
     }
 
     /// Space Designer's first sample of sound in the left output for an impulse, and the
@@ -2685,6 +3036,9 @@ mod tests {
         let old_len = match kind {
             FxKind::Compressor => 5,
             FxKind::Overdrive => 4,
+            // The two tempo-sync settings were appended to the delay, so its golden sound is
+            // the five-parameter one (and sync defaults to off).
+            FxKind::Delay => 5,
             _ => kind.params().len(),
         };
         let mut p = kind.defaults();
@@ -2746,7 +3100,7 @@ mod tests {
 
     #[test]
     fn oversampling_is_a_real_parameter_on_the_nonlinear_effects() {
-        assert_eq!(OVERSAMPLING_NAMES, ["Off", "2×", "4×"]);
+        assert_eq!(OVERSAMPLING_NAMES, ["Off", "2×", "4×", "8×", "16×"]);
         for kind in [FxKind::Overdrive, FxKind::Compressor] {
             let info = kind
                 .params()
@@ -2754,12 +3108,14 @@ mod tests {
                 .find(|i| i.name == "Oversampling")
                 .unwrap_or_else(|| panic!("{kind:?} has no Oversampling parameter"));
             assert_eq!(info.min, 0.0);
-            assert_eq!(info.max, 2.0);
+            assert_eq!(info.max, 4.0);
             assert_eq!(info.default, 0.0);
         }
         assert_eq!(oversampling_factor(0.0), 1);
         assert_eq!(oversampling_factor(1.0), 2);
         assert_eq!(oversampling_factor(2.0), 4);
+        assert_eq!(oversampling_factor(3.0), 8);
+        assert_eq!(oversampling_factor(4.0), 16);
         assert_eq!(oversampling_factor(f32::NAN), 1);
         // An untouched effect has none.
         assert!(FxKind::Reverb
@@ -2775,13 +3131,17 @@ mod tests {
         for (kind, opt_index) in [(FxKind::Overdrive, 4usize), (FxKind::Compressor, 5)] {
             let off = Fx::new(kind, kind.defaults(), false, sr);
             assert_eq!(off.latency_samples(), 0, "{kind:?} off");
-            for (mode, factor) in [(1.0f32, 2usize), (2.0, 4)] {
+            let mut last = 0;
+            for (mode, factor) in [(1.0f32, 2usize), (2.0, 4), (3.0, 8), (4.0, 16)] {
                 let mut p = kind.defaults();
                 p[opt_index] = mode;
                 let fx = Fx::new(kind, p, false, sr);
                 let latency = fx.latency_samples();
                 assert_eq!(latency, oversampling_latency(mode, sr), "{kind:?}");
+                assert_eq!(oversampling_factor(mode), factor, "{kind:?}");
                 assert!(latency > 0, "{kind:?} {factor}x");
+                assert!(latency > last, "{kind:?} {factor}x: {latency} vs {last}");
+                last = latency;
                 // The static kind+params report the same number (the app's PDC uses it).
                 assert_eq!(kind.latency_samples_with(&p, sr), latency);
                 // A bypassed effect adds no delay and no oversampling.
@@ -2789,10 +3149,16 @@ mod tests {
                 assert_eq!(off.latency_samples(), 0, "{kind:?} bypassed");
             }
         }
-        // The higher mode is the later one.
-        let two = oversampling_latency(1.0, sr);
-        let four = oversampling_latency(2.0, sr);
-        assert!(four > two, "{two} {four}");
+        // The higher modes are the later ones, and the factor list is monotonic.
+        let latencies = oversampling_latencies(sr);
+        assert_eq!(latencies[0], 0);
+        assert!(
+            latencies.windows(2).skip(1).all(|w| w[1] > w[0]),
+            "{latencies:?}"
+        );
+        for v in 1..=4 {
+            assert_eq!(latencies[v], oversampling_latency(v as f32, sr));
+        }
         let _ = field::GAIN;
     }
 
@@ -2800,7 +3166,7 @@ mod tests {
     fn oversampling_keeps_the_dry_and_wet_paths_aligned_for_a_null_test() {
         // The Overdrive at 100% dry passes its input, delayed by exactly the oversampling
         // latency, so a delay-compensated dry copy nulls against it.
-        for (mode, factor) in [(1.0f32, 2usize), (2.0, 4)] {
+        for (mode, factor) in [(1.0f32, 2usize), (2.0, 4), (3.0, 8), (4.0, 16)] {
             let mut p = FxKind::Overdrive.defaults();
             p[4] = mode;
             p[3] = 0.0; // Mix: fully dry
@@ -2820,7 +3186,7 @@ mod tests {
             assert!(worst < 1e-6, "{factor}x: misaligned by {worst}");
         }
         // A compressor whose ratio is 1:1 is a clean delay: the same null holds.
-        for (mode, factor) in [(1.0f32, 2usize), (2.0, 4)] {
+        for (mode, factor) in [(1.0f32, 2usize), (2.0, 4), (3.0, 8), (4.0, 16)] {
             let mut p = FxKind::Compressor.defaults();
             p[1] = 1.0; // Ratio 1:1: no compression
             p[5] = mode;
@@ -2836,7 +3202,10 @@ mod tests {
                     worst = worst.max((wet.0 - dry.0).abs());
                 }
             }
-            assert!(worst < 1e-4, "{factor}x compressor: {worst}");
+            // The four-stage cascade's passband ripple is a little larger than the one- and
+            // two-stage ones, but still far below anything audible: the paths are aligned.
+            let tolerance = if factor == 16 { 4e-4 } else { 1e-4 };
+            assert!(worst < tolerance, "{factor}x compressor: {worst}");
         }
     }
 
@@ -2909,13 +3278,24 @@ mod tests {
             alias_floor(&out[8_000..], hz)
         };
         let off = floor(0.0);
-        let two = floor(1.0);
-        let four = floor(2.0);
+        let floors = [
+            ("2×", floor(1.0)),
+            ("4×", floor(2.0)),
+            ("8×", floor(3.0)),
+            ("16×", floor(4.0)),
+        ];
+        println!("alias floor: Off {off:.3e}, {floors:?}");
+        let [two, four, eight, sixteen] = floors.map(|(_, v)| v);
         assert!(off > 0.1, "no aliasing to measure: {off}");
-        // A clear drop: at least 6 dB for 2x and 10 dB for 4x, and 4x is not worse than 2x.
+        // A clear drop and, from then on, a monotonic improvement with every factor: each
+        // stage removes the images of the stage below, so the aliases only get quieter.
         assert!(two < off * 0.5, "2x: {off} -> {two}");
         assert!(four < off * 0.32, "4x: {off} -> {four}");
-        assert!(four <= two * 1.1, "4x {four} vs 2x {two}");
+        assert!(eight < off * 0.2, "8x: {off} -> {eight}");
+        assert!(sixteen < off * 0.15, "16x: {off} -> {sixteen}");
+        assert!(four < two, "4x {four} vs 2x {two}");
+        assert!(eight < four, "8x {eight} vs 4x {four}");
+        assert!(sixteen < eight, "16x {sixteen} vs 8x {eight}");
         // The fundamental is unchanged: oversampling fixes what folds back, not the tone.
         let fundamental = |mode: f32| {
             let mut p = FxKind::Overdrive.defaults();
@@ -2927,9 +3307,11 @@ mod tests {
             let mut fx = Fx::new(FxKind::Overdrive, p, false, SR);
             tone_amp(&run(&mut fx, &input)[8_000..], hz)
         };
-        let (a, b, c) = (fundamental(0.0), fundamental(1.0), fundamental(2.0));
-        assert!((b / a - 1.0).abs() < 0.1, "{a} {b}");
-        assert!((c / a - 1.0).abs() < 0.1, "{a} {c}");
+        let a = fundamental(0.0);
+        for (mode, factor) in [(1.0f32, 2), (2.0, 4), (3.0, 8), (4.0, 16)] {
+            let b = fundamental(mode);
+            assert!((b / a - 1.0).abs() < 0.1, "{factor}x: {a} {b}");
+        }
     }
 
     #[test]
@@ -2940,10 +3322,10 @@ mod tests {
         eq[crate::eq::index(0, field::DYN_THRESHOLD)] = -30.0;
         let mut eq = Fx::new(FxKind::ChannelEq, eq, false, SR);
         let mut p = FxKind::Overdrive.defaults();
-        p[4] = 2.0; // 4x
+        p[4] = 4.0; // 16x
         let mut drive = Fx::new(FxKind::Overdrive, p, false, SR);
         let mut p = FxKind::Compressor.defaults();
-        p[5] = 1.0; // 2x
+        p[5] = 4.0; // 16x
         let mut comp = Fx::new(FxKind::Compressor, p, false, SR);
         // Warm the filter memories up first.
         for i in 0..2_000 {
@@ -2958,6 +3340,32 @@ mod tests {
                 eq.process(x, x);
                 drive.process(x, x);
                 comp.process(x, x);
+            }
+        });
+    }
+
+    #[test]
+    fn switching_the_oversampling_factor_on_the_audio_thread_does_not_allocate() {
+        // Automation can move the Oversampling parameter, so `set_mode` (which redesigns the
+        // half-bands in place) runs on the audio thread: it must not allocate even at 16x.
+        let mut p = FxKind::Overdrive.defaults();
+        p[0] = 20.0;
+        let mut drive = Fx::new(FxKind::Overdrive, p, false, SR);
+        let mut comp = Fx::new(FxKind::Compressor, p, false, SR);
+        for i in 0..2_000 {
+            let x = 0.5 * (TAU * 440.0 * i as f32 / SR).sin();
+            drive.process(x, x);
+            comp.process(x, x);
+        }
+        assert_no_alloc::assert_no_alloc(|| {
+            for (i, mode) in [4.0f32, 1.0, 2.0, 3.0, 0.0, 4.0].into_iter().enumerate() {
+                drive.set_param(4, mode);
+                comp.set_param(5, mode);
+                for k in 0..200 {
+                    let x = 0.5 * (TAU * (440.0 + i as f32) * (k as f32) / SR).sin();
+                    drive.process(x, x);
+                    comp.process(x, x);
+                }
             }
         });
     }
