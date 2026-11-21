@@ -54,6 +54,20 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Build 21** (overnight + morning): **Mute tool works** (`Note.muted` end to end: model, project
+  file, grey drawing, FL tools' mute maps in, playback filters it, split keeps it), **File > Open
+  imports Logic projects** (`logic_project.rs`: tempo, tracks, MIDI regions/notes at 960 PPQ, audio
+  regions counted but not loaded; a fresh project's empty track is replaced; tested on the F4b
+  fixture), plus the earlier batch (recording fix, Smart Tool fades, hosted GR, AU block size,
+  input format ring, Audio FX caption).
+- **Not done, with the reason:**
+  - **FLP import** — `os-flp` on `our-daw` depends on `os-model` and `project.rs` is 372 KB of
+    generated structures. Porting means either porting `os-model` or writing a shim; it is a
+    unit of work, not a wire-up.
+  - **TrueMIDI Record button** — needs a capture-to-file path that does not collide with the audio
+    recorder; the design's "drop a region here" likewise needs a region bounce to a temp WAV.
+  - **Main toolbar structure** — legibility fixed (meters with %, 1/16, no false overload), but the
+    bar is still fixed-geometry columns; a structural pass needs a target layout.
 - 🟡 **Overnight batch** (Traven asleep, 2026-11-21 00:20): for the next test build —
   **recording confirmed working by Traven** (the timestamp clamp was the bug), **Smart Tool complete**
   for regions (top corners = fades, edges = trim, body = move, cursor follows), **third-party GR**
