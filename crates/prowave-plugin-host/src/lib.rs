@@ -34,6 +34,8 @@ use std::sync::{Arc, Mutex};
 mod au;
 mod clap;
 #[cfg(target_os = "macos")]
+mod in_process_editor;
+#[cfg(target_os = "macos")]
 mod mac;
 #[cfg(unix)]
 mod sandbox;
@@ -215,6 +217,11 @@ pub(crate) struct LocalInstance(Arc<Shared>);
 pub(crate) struct LocalProcessor(Arc<Shared>);
 
 impl LocalInstance {
+    /// The shared state, whose address identifies this instance.
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.0
+    }
+
     fn new(backend: Box<dyn Backend>, info: PluginInfo) -> Self {
         let params = backend.params();
         let values = (0..params.len()).map(|i| backend.main_param(i)).collect();
@@ -520,7 +527,8 @@ impl Instance {
     /// Whether the plug-in's own window can be shown (macOS, in a process of its own).
     pub fn has_editor(&self) -> bool {
         match &self.0 {
-            Kind::Local(_) => false,
+            // In-process, the plug-in's view is ours to make a window for.
+            Kind::Local(local) => local.backend().main_has_editor(),
             #[cfg(unix)]
             Kind::Remote(x) => x.has_editor(),
         }
@@ -530,7 +538,12 @@ impl Instance {
     /// the power button lit unless `bypassed`.
     pub fn open_editor(&self, title: &str, bypassed: bool) {
         match &self.0 {
-            Kind::Local(_) => {}
+            Kind::Local(_) => {
+                #[cfg(target_os = "macos")]
+                {
+                    crate::in_process_editor::open(self, title);
+                }
+            }
             #[cfg(unix)]
             Kind::Remote(x) => x.open_editor(title, bypassed),
         }
@@ -539,7 +552,12 @@ impl Instance {
 
     pub fn close_editor(&self) {
         match &self.0 {
-            Kind::Local(_) => {}
+            Kind::Local(_) => {
+                #[cfg(target_os = "macos")]
+                {
+                    crate::in_process_editor::close(self);
+                }
+            }
             #[cfg(unix)]
             Kind::Remote(x) => x.close_editor(),
         }
@@ -548,7 +566,14 @@ impl Instance {
     /// Whether the plug-in's own window is on screen.
     pub fn editor_open(&self) -> bool {
         match &self.0 {
-            Kind::Local(_) => false,
+            Kind::Local(_) => {
+                #[cfg(target_os = "macos")]
+                {
+                    return crate::in_process_editor::is_open(self);
+                }
+                #[cfg(not(target_os = "macos"))]
+                false
+            }
             #[cfg(unix)]
             Kind::Remote(x) => x.editor_open(),
         }
