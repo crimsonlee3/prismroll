@@ -417,6 +417,27 @@ struct App {
     updater: updater::Updater,
 }
 
+/// A sample dropped on a software-instrument track becomes its Quick Sampler, played from one
+/// root key; `None` for any other track, where the drop means "add an audio region" instead.
+pub(crate) fn quick_sampler_for(
+    p: &Project,
+    ti: usize,
+    path: &std::path::Path,
+) -> Option<sampler_load::SamplerSource> {
+    let track = p.tracks.get(ti)?;
+    let root = match track.kind {
+        // A drum kit's hits sit low on the keyboard; a melodic sample plays from middle C.
+        crate::model::TrackKind::Drummer => 36,
+        crate::model::TrackKind::Instrument => 60,
+        _ => return None,
+    };
+    Some(sampler_load::SamplerSource::Audio {
+        path: path.to_path_buf(),
+        root,
+        looped: false,
+    })
+}
+
 impl App {
     /// The window a click on the CPU meter opens: how the machine's cores are being used.
     fn cores_window(&mut self, ctx: &egui::Context) {
@@ -562,6 +583,20 @@ impl App {
         }
         if !import::is_audio_path(path) {
             self.ui.status = Some(i18n::trf("not an audio file: {}", &[&path.display()]));
+            return;
+        }
+        // A sample dropped on a software-instrument track becomes its Quick Sampler: that is the
+        // workflow for a drum hit or a one-shot, instead of growing another audio track beside it.
+        let ti = self.project.selected_track;
+        if let Some(source) = quick_sampler_for(&self.project, ti, path) {
+            inspector::use_sampler(&mut self.project, ti, source);
+            self.history.record(&self.project);
+            self.ui.status = Some(format!(
+                "{} is now this track's Quick Sampler",
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("the sample")
+            ));
             return;
         }
         if let Err(e) = import::import_audio(&mut self.project, path, ctx) {
@@ -2278,5 +2313,38 @@ mod tests {
         let icon = eframe::icon_data::from_png_bytes(super::APP_ICON_PNG).unwrap();
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
+}
+
+#[cfg(test)]
+mod quick_sampler_tests {
+    use super::quick_sampler_for as probe;
+    use crate::model::{Project, TrackKind};
+
+    #[test]
+    fn a_sample_dropped_on_an_instrument_track_becomes_its_quick_sampler() {
+        let mut p = Project::empty();
+        let inst = p.add_track(TrackKind::Instrument);
+        let drum = p.add_track(TrackKind::Drummer);
+        let audio = p.add_track(TrackKind::Audio);
+        let path = std::path::Path::new("/tmp/kick.wav");
+        let source = probe(&p, inst, path).expect("an instrument track takes it");
+        assert!(matches!(
+            source,
+            crate::sampler_load::SamplerSource::Audio {
+                root: 60,
+                looped: false,
+                ..
+            }
+        ));
+        let source = probe(&p, drum, path).expect("a drummer track takes it");
+        assert!(matches!(
+            source,
+            crate::sampler_load::SamplerSource::Audio { root: 36, .. }
+        ));
+        assert!(
+            probe(&p, audio, path).is_none(),
+            "an audio track gets a region"
+        );
     }
 }
