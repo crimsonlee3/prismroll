@@ -673,8 +673,16 @@ mod hosted_tests {
             }
             out.push(p.render());
         }
-        let hits: Vec<(usize, f32)> = out.iter().enumerate().filter(|(_, o)| o.0 > 0.5).map(|(i, o)| (i, o.1)).collect();
-        assert_eq!(hits, vec![(10 + PLUGIN_BLOCK, 63.0), (2 * PLUGIN_BLOCK + 77, 62.0)]);
+        let hits: Vec<(usize, f32)> = out
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.0 > 0.5)
+            .map(|(i, o)| (i, o.1))
+            .collect();
+        assert_eq!(
+            hits,
+            vec![(10 + PLUGIN_BLOCK, 63.0), (2 * PLUGIN_BLOCK + 77, 62.0)]
+        );
     }
 
     #[test]

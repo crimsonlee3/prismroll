@@ -14,7 +14,12 @@
 use std::fmt;
 
 /// Frames a hosted effect processes at a time, and the latency it adds (2.7 ms at 48 kHz).
-pub const PLUGIN_BLOCK: usize = 128;
+/// 1024, not 128: some plug-ins only take their GPU path when the block they are actually
+/// asked for is large (noshigeSound's own changelog: GPU processing "no longer stays on the
+/// CPU path when the hardware buffer size is not 1024 samples"), and every plug-in pays less
+/// per-block overhead. The cost is this many samples of latency, which the mixer's delay
+/// compensation makes up for; the trade is the same one Logic's Process Buffer Range offers.
+pub const PLUGIN_BLOCK: usize = 1024;
 
 /// An effect plug-in, as the engine sees it. Stereo in, stereo out.
 pub trait BlockEffect: Send {
