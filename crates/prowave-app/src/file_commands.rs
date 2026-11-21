@@ -81,7 +81,25 @@ pub fn content(p: &Project) -> ProjectDoc {
 }
 
 fn dialog() -> FileDialog {
-    FileDialog::new().add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
+    FileDialog::new()
+        .add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
+        // Logic bundles open here too (the reader is our own, MIT-noticed elsewhere).
+        .add_filter(tr("Logic Project"), &["logicx"])
+}
+
+/// Whether `path` is a Logic project: a `.logicx` bundle, or a folder holding exactly one.
+fn is_logic_project(path: &std::path::Path) -> bool {
+    if path.extension().and_then(|e| e.to_str()) == Some("logicx") {
+        return true;
+    }
+    path.is_dir()
+        && std::fs::read_dir(path).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let candidate = e.path();
+                candidate.is_dir()
+                    && candidate.extension().and_then(|x| x.to_str()) == Some("logicx")
+            })
+        })
 }
 
 /// Opens the system's file manager with `path` (the project file) selected.
@@ -283,6 +301,25 @@ impl App {
 
     /// Opens `path`, replacing the current project (no prompt; callers ask first).
     pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
+        if is_logic_project(path) {
+            let mut project = Project::empty();
+            match crate::logic_project::import(&mut project, path) {
+                Ok(done) => {
+                    self.replace(project, None);
+                    self.ui.status = Some(format!(
+                        "imported {} tracks and {} notes from {}",
+                        done.tracks,
+                        done.notes,
+                        path.display()
+                    ));
+                }
+                Err(e) => {
+                    self.ui.status = Some(format!("cannot open {}: {e}", path.display()));
+                }
+            }
+            ctx.request_repaint();
+            return;
+        }
         match project_io::open_project(path, ctx) {
             Ok((p, warnings)) => {
                 self.replace(p, Some(path.to_path_buf()));

@@ -920,3 +920,4 @@ Channel Pressure = 通道压力
 Events = 事件
 TrueMIDI = TrueMIDI
 Ruler = 标尺
+Logic Project = Logic 项目

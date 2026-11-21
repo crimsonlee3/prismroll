@@ -920,3 +920,4 @@ Channel Pressure = Kanavapaine
 Events = Tapahtumat
 TrueMIDI = TrueMIDI
 Ruler = Viivain
+Logic Project = Logic-projekti

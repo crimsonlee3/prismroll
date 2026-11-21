@@ -54,7 +54,8 @@ pub struct Note {
     pub tick: u32,
     pub pitch: u8,
     pub velocity: u8,
-    pub length: u32, muted: false }
+    pub length: u32,
+}
 
 /// A controller, pitch bend or channel pressure event in a MIDI region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,7 +252,8 @@ fn region_content(body: &[u8]) -> (Vec<Note>, Vec<Control>) {
                 tick,
                 pitch: d1.min(127),
                 velocity: d2.clamp(1, 127),
-                length: u32_at(body, i + 0x1c).unwrap_or(0), muted: false }),
+                length: u32_at(body, i + 0x1c).unwrap_or(0),
+            }),
             0xB0 => controls.push(Control::Cc {
                 tick,
                 number: d1.min(127),

@@ -920,3 +920,4 @@ Channel Pressure = चैनल प्रेशर
 Events = ईवेंट
 TrueMIDI = TrueMIDI
 Ruler = रूलर
+Logic Project = Logic प्रोजेक्ट

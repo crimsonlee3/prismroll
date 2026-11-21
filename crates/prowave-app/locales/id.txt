@@ -920,3 +920,4 @@ Channel Pressure = Tekanan Kanal
 Events = Peristiwa
 TrueMIDI = TrueMIDI
 Ruler = Penggaris
+Logic Project = Proyek Logic

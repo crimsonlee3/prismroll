@@ -920,3 +920,4 @@ Channel Pressure = Channel Pressure
 Events = Mga Kaganapan
 TrueMIDI = TrueMIDI
 Ruler = Ruler
+Logic Project = Logic Project

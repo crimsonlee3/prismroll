@@ -920,3 +920,4 @@ Channel Pressure = Pression par canal
 Events = Événements
 TrueMIDI = TrueMIDI
 Ruler = Règle
+Logic Project = Projet Logic

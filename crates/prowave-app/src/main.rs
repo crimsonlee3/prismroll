@@ -33,6 +33,7 @@ mod import;
 mod inspector;
 mod ir_files;
 mod library;
+mod logic_project;
 mod marker_track;
 mod menus;
 mod midi_file;

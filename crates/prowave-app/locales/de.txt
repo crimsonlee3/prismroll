@@ -920,3 +920,4 @@ Channel Pressure = Kanal-Aftertouch
 Events = Ereignisse
 TrueMIDI = TrueMIDI
 Ruler = Lineal
+Logic Project = Logic-Projekt
