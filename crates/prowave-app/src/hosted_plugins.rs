@@ -485,6 +485,12 @@ pub fn param(plugin: u32, index: usize) -> f32 {
     instance(plugin).map_or(0.0, |i| i.param(index))
 }
 
+/// Parameter `index` as the plug-in holds it *now* — for meter parameters, which only the
+/// plug-in changes (gain reduction, level).
+pub fn param_live(plugin: u32, index: usize) -> f32 {
+    instance(plugin).map_or(0.0, |i| i.read_param(index))
+}
+
 /// Moves parameter `index` of plug-in `plugin` to position `norm` (0..=1).
 pub fn set_param(plugin: u32, index: usize, norm: f32) {
     if let Some(instance) = instance(plugin) {

@@ -525,6 +525,17 @@ impl Instance {
     }
 
     /// Whether the plug-in's own window can be shown (macOS, in a process of its own).
+    /// Parameter `index` as the plug-in holds it now, read from the plug-in rather than from
+    /// the value the host last wrote. A meter parameter (gain reduction, level) is only ever
+    /// changed by the plug-in, so this is the only way to see it.
+    pub fn read_param(&self, index: usize) -> f32 {
+        match &self.0 {
+            Kind::Local(local) => local.backend().main_param(index),
+            #[cfg(unix)]
+            Kind::Remote(_) => self.param(index),
+        }
+    }
+
     pub fn has_editor(&self) -> bool {
         match &self.0 {
             // In-process, the plug-in's view is ours to make a window for.
