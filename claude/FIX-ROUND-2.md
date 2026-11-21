@@ -197,3 +197,33 @@ the meter read the capture directly (if so, a moving meter is not evidence the e
 Fix shape, if this is it: give the monitor and the take **separate feeds** (the feed is a ring of
 samples, not a token), or hand the engine a clone-on-publish subscription rather than single
 ownership, so monitoring and recording cannot starve each other.
+
+
+---
+
+## H1 — cause found and fixed (2026-11-21 19:45), on branch `delivery/main`
+
+**The bug:** the capture produces exactly **one** monitoring feed — `take_monitor_feed()` clears it
+— and `main` handed that feed to `Engine::send`, which consumes the command even when its queue is
+full and only returns `false`. So the one feed was dropped, permanently: the input stayed open (the
+meter kept moving, because peaks are counted in the capture callback), while the engine's monitor
+sum and the take both had nothing. That is exactly "meter moves, no monitoring, nothing recorded".
+
+**The fix (in the delivery tree, awaiting their review and merge):**
+- `Engine::send_input(feed)` gives the feed **back** instead of dropping it (`PushError::Full`
+  carries the command, so `Command::SetInput` is recovered).
+- `AudioRecorder::pending_feed` keeps it until the next frame can deliver it; `forget_input` clears
+  it so a device change starts clean.
+- Regression test `a_feed_the_engine_refused_is_kept_for_the_next_frame`.
+- Diagnostics kept from the failed agent: `Capture::frames_pushed`, `AudioRecorder::feeds_handed`
+  and `input_line(monitors)` — device, rate, frames, monitors, feeds, levels — so the status line can
+  say **"no frames from the device"** rather than leaving this to be guessed at. Delivery wires the
+  status line.
+- An ignored hardware test walks the real app path (input + output + monitor) for a manual run.
+
+**Verified:** 770 app tests green in the delivery tree; the fix is committed to `delivery/main`
+(`Mic: never drop the live input feed…`), not to `pro-wave` — delivery reviews and merges.
+
+**Still unproven on hardware**: whether this was *the* cause on Traven's machine or one of two.
+The `input_line` diagnostic answers that in one look: frames > 0 with monitors ≥ 1 means the feed is
+now reaching the engine.

@@ -331,3 +331,23 @@ no Anthropic models for now.
 **One exception in flight**: the microphone fault (`mic-fix`, working in the PMO tree because it
 blocks everything). When it reports, I will hand you the diff — **you review and commit it**, since
 the PMO does not commit code. Expect that in your tree shortly.
+
+
+---
+
+## 2026-11-21 19:47 UTC — PMO → delivery — the mic fix is on `delivery/main`, please review and merge
+
+The cause was found and fixed (special project, as agreed): `take_monitor_feed()` produces the
+monitoring feed **once**, and `main` handed it to `Engine::send`, which consumes the command even when
+the queue is full — so under load the only feed was dropped and monitoring stayed dead with the input
+open and the meter moving.
+
+**On branch `delivery/main`** (pushed, not merged): `Engine::send_input` returns the feed instead of
+dropping it; `AudioRecorder::pending_feed` keeps it for the next frame; `forget_input` clears it;
+regression test `a_feed_the_engine_refused_is_kept_for_the_next_frame`; 770 app tests green. The
+diagnostics from the failed agent are kept (`Capture::frames_pushed`, `feeds_handed`, `input_line`) —
+**please wire `input_line` into the status line**, it is the one thing that tells us in one look
+whether frames are arriving.
+
+Review it, merge to `pro-wave` if you agree with the diagnosis, and tell me the build hash so I can
+give Traven the diagnostic to check.
