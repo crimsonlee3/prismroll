@@ -359,6 +359,8 @@ Automation Select Tool = Automatiseringsmarkering
 Automation Curve Tool = Automatiseringskurve
 Marquee Tool = Rektangelmarkering
 Flex Tool = Flex-verktøy
+Left-click Tool = Verktøy for venstreklikk
+Command-click Tool = Verktøy for kommandoklikk
 1/4 Note = Fjerdedelsnote
 1/8 Note = Åttendedelsnote
 1/16 Note = Sekstendedelsnote
@@ -1034,3 +1036,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Synk til tempo
 The echoes follow the project tempo; the Division sets the note value. = Ekkoene følger prosjektets tempo; divisjonen setter noteverdien.
 The note value the echoes repeat at. = Noteverdien ekkoene gjentas med.
+Make dynamic = Gjør dynamisk
+Clear dynamics = Fjern dynamikk
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynamisk område {} dB: dra opp eller ned for å endre det, dobbeltklikk på ringen for å gjøre båndet statisk.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Dra ringen opp eller ned for å gjøre båndet dynamisk: ned komprimerer når det er høyt, opp utvider.

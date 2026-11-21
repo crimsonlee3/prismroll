@@ -359,6 +359,8 @@ Automation Select Tool = オートメーション選択ツール
 Automation Curve Tool = オートメーションカーブツール
 Marquee Tool = マーキーツール
 Flex Tool = Flex ツール
+Left-click Tool = 左クリックツール
+Command-click Tool = コマンドクリックツール
 1/4 Note = 4 分音符
 1/8 Note = 8 分音符
 1/16 Note = 16 分音符
@@ -1034,3 +1036,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = テンポに同期
 The echoes follow the project tempo; the Division sets the note value. = エコーはプロジェクトのテンポに従い、ディビジョンが音符の値を決めます。
 The note value the echoes repeat at. = エコーが繰り返す音符の値。
+Make dynamic = ダイナミックにする
+Clear dynamics = ダイナミックを解除
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = ダイナミックレンジ {} dB：上下にドラッグして変更、リングをダブルクリックするとバンドが静的になります。
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = リングを上下にドラッグするとバンドがダイナミックになります：下は音が大きいときに圧縮、上は拡張します。

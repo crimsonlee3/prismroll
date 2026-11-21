@@ -85,6 +85,7 @@ mod theme;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
+mod track_tools;
 mod tracks_area;
 mod transform;
 mod transform_ui;
@@ -289,7 +290,12 @@ impl UiState {
             update_auto: true,
             bottom: Bottom::Mixer,
             status: None,
-            tracks: tracks_area::TracksView::default(),
+            tracks: {
+                // Logic's two Tool menus: the tools chosen last time.
+                let mut tracks = tracks_area::TracksView::default();
+                tracks.load_tools();
+                tracks
+            },
             region_clip: Vec::new(),
             mixer: mixer::MixerView {
                 inputs: audio_rec::InputChoice::load(),
@@ -372,7 +378,13 @@ impl UiState {
     /// into the old project, keeping which panels are shown.
     fn reset_views(&mut self) {
         self.status = None;
+        // The Tool menus are a preference, not a project setting: they survive a new project.
+        let (tool, cmd_tool, save_tools) =
+            (self.tracks.tool, self.tracks.cmd_tool, self.tracks.save_tools);
         self.tracks = tracks_area::TracksView::default();
+        self.tracks.tool = tool;
+        self.tracks.cmd_tool = cmd_tool;
+        self.tracks.save_tools = save_tools;
         self.mixer = mixer::MixerView::default();
         self.group_watch.reset();
         self.inspector = inspector::InspectorView::default();
@@ -1960,10 +1972,11 @@ fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
 /// The Mixer layout pictures (`PROWAVE_SHOT_SCENE=mix…`): the demo project playing, with two
 /// Aux strips (a reverb and a delay), sends to them, effects on the strips, a compressor
 /// working, and automation in its different modes. `mixfx` also opens the compressor's window,
-/// `mixeq` the Channel EQ's, `mixspace` the Space Designer's and `mixauto` the Automation editor;
+/// `mixeq` the Channel EQ's (with a dynamic band), `mixeqempty`/`mixeqone` the fresh and the
+/// one-band EQ window, `mixspace` the Space Designer's and `mixauto` the Automation editor;
 /// `mixplugin` puts a hosted plug-in on a strip and opens its window, `mixplugins` opens the
 /// Plugin Manager.
-fn shot_mixer_scene(app: &mut App, kind: &str) {
+fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     use model::{AutoMode, AutoTarget, Insert, SendSlot, TrackKind};
     use prowave_engine::FxKind;
     let p = &mut app.project;
@@ -2032,6 +2045,10 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
         5.0,
         0.7,
     );
+    // Band 2 is dynamic (the Pro-Q gesture's result): -8 dB of compression at its Auto
+    // threshold, so the `mixeq` picture shows the range it can move through.
+    eq.params[eq_engine::index(1, eq_field::DYN_RANGE)] = -8.0;
+    eq.params[eq_engine::index(1, eq_field::DYN_THRESHOLD)] = eq_engine::AUTO_THRESHOLD;
     p.tracks[piano].inserts = vec![Insert::new(FxKind::Delay), eq];
     let mut eq2 = Insert::new(FxKind::ChannelEq);
     set_band(&mut eq2, 0, eq_engine::BandKind::LowShelf, 100.0, -2.0, 0.7);
@@ -2114,7 +2131,25 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     app.ui.bottom = Bottom::Mixer;
     match kind {
         "fx" => app.ui.mixer.fx_window = Some((grand_t, 1)),
-        "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
+        "eq" => {
+            app.ui.mixer.fx_window = Some((piano_t, 1));
+            // Select the dynamic band so its band panel shows the -8 dB range.
+            crate::fx_ui::shot_select(ctx, piano_t, 1, Some(1), 12.0);
+        }
+        // The Pro-Q starting point (a fresh EQ shows no bands), one band, and the band panel
+        // of a dynamic band (`mixeq` above).
+        "eqempty" => {
+            app.project.tracks[bass].inserts = vec![Insert::new(FxKind::ChannelEq)];
+            app.ui.mixer.fx_window = Some((bass, 0));
+            crate::fx_ui::shot_select(ctx, bass, 0, None, 12.0);
+        }
+        "eqone" => {
+            let mut one = Insert::new(FxKind::ChannelEq);
+            set_band(&mut one, 0, eq_engine::BandKind::Bell, 250.0, -4.0, 1.2);
+            app.project.tracks[bass].inserts = vec![one];
+            app.ui.mixer.fx_window = Some((bass, 0));
+            crate::fx_ui::shot_select(ctx, bass, 0, Some(0), 12.0);
+        }
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
         "master" => {
@@ -2518,7 +2553,41 @@ fn main() -> eframe::Result {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);
                 }
                 if let Some(kind) = scene.strip_prefix("mix") {
-                    shot_mixer_scene(&mut app, kind);
+                    shot_mixer_scene(&mut app, &cc.egui_ctx, kind);
+                }
+                // `tools`: an audio region hovered by the Pointer, with the Smart Tool's fade
+                // handles, trim brackets and move light drawn; `tools-menu`: the Left-click Tool
+                // menu open, all 14 tools selectable.
+                if scene == "tools" || scene == "tools-menu" || scene == "tools-menu-r" {
+                    // A real drum loop as an audio region, moved to the first track so the
+                    // pictures see it.
+                    shot_flex_scene(&mut app, &cc.egui_ctx, "");
+                    let pr = &mut app.project;
+                    if pr.tracks.len() > 5 {
+                        let track = pr.tracks.remove(5);
+                        pr.tracks.insert(0, track);
+                    }
+                    if let Some(reg) = pr.tracks.first_mut().and_then(|t| t.regions.first_mut()) {
+                        reg.params.fade_in = 1.0;
+                        reg.params.fade_out = 0.75;
+                        // Flex markers every half beat would sit under the pictured pointer;
+                        // the picture is of the Pointer's own click zones.
+                        if let Some(flex) = reg.audio.as_mut().and_then(|a| a.flex.as_mut()) {
+                            flex.markers.clear();
+                        }
+                    }
+                    pr.selected_track = 0;
+                    app.ui.tracks.select_only(0, 0);
+                    // Zoomed in enough that the handles are legible.
+                    app.ui.tracks.bar_w = 200.0;
+                    app.ui.tracks.row_h = 60.0;
+                    app.ui.tracks.scroll_x = 8.0 * (200.0 / pr.bar_len(0) as f32) - 60.0;
+                    app.ui.tracks.scroll_y = 0.0;
+                    match scene.as_str() {
+                        "tools" => app.ui.tracks.shot_hover = Some((0, 0, 0.5, 0.2)),
+                        "tools-menu" => app.ui.tracks.shot_tools_menu = true,
+                        _ => app.ui.tracks.shot_menu_command = true,
+                    }
                 }
                 if scene == "pattern" || scene == "drummer" {
                     let pr = &mut app.project;

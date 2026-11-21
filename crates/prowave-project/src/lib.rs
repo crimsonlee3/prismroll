@@ -23,7 +23,15 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 /// layout of 120. Files written by version 1 are migrated on load (see the app's
 /// `project_io`); version 1 readers refuse a version 2 file rather than load it with the wrong
 /// parameter meanings.
-pub const FORMAT_VERSION: u32 = 2;
+///
+/// Version 3: the EQ's dynamic bands follow the Pro-Q convention (negative range compresses,
+/// positive expands, the top threshold means Auto). Version 2 values and automation are
+/// rewritten on load so they sound the same.
+///
+/// Version 4: an EQ band's gain range is ±30 dB (was ±18 dB, Pro-Q 4's range). Saved band
+/// gains were stored in dB and keep their values; normalised gain automation points are
+/// rescaled on load so a lane drives the same gain.
+pub const FORMAT_VERSION: u32 = 4;
 pub const PROJECT_JSON: &str = "project.json";
 pub const MEDIA_DIR: &str = "media/";
 pub const EXTENSION: &str = "prowave";

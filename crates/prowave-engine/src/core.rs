@@ -956,6 +956,9 @@ fn process_chain(
                 if i == slot {
                     if let Some(t) = tap.as_deref_mut() {
                         t.push(pre, (xl, xr), fx.reduction_db());
+                        if let Some(bands) = fx.band_dynamics() {
+                            t.push_bands(&bands);
+                        }
                     }
                 }
             }
@@ -4562,7 +4565,8 @@ mod tests {
         render(&mut e, 0.1);
         let gain = crate::eq::index(2, crate::eq::field::GAIN);
         let moved = e.chains[0].as_ref().map(|c| c.fx[0].current()[gain]);
-        assert_eq!(moved, Some(-18.0));
+        // The lane point is 0 of the band gain's range, which is ±30 dB (Pro-Q 4's).
+        assert_eq!(moved, Some(-30.0));
         lane.follow = false;
         assert!(tx.push(Command::SetAutomation(vec![lane])).is_ok());
         render(&mut e, 0.1);

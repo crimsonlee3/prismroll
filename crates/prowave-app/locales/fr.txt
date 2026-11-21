@@ -359,6 +359,8 @@ Automation Select Tool = Outil Sélection d’automation
 Automation Curve Tool = Outil Courbe d’automation
 Marquee Tool = Outil Rectangle de sélection
 Flex Tool = Outil Flex
+Left-click Tool = Outil de clic gauche
+Command-click Tool = Outil de clic avec Commande
 1/4 Note = Noire
 1/8 Note = Croche
 1/16 Note = Double croche
@@ -1034,3 +1036,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Synchronisé au tempo
 The echoes follow the project tempo; the Division sets the note value. = Les échos suivent le tempo du projet ; la division fixe la valeur de note.
 The note value the echoes repeat at. = La valeur de note à laquelle les échos se répètent.
+Make dynamic = Rendre dynamique
+Clear dynamics = Effacer la dynamique
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Plage dynamique {} dB : faites glisser vers le haut ou le bas pour la modifier, double-cliquez sur l'anneau pour rendre la bande statique.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Faites glisser l'anneau vers le haut ou le bas pour rendre la bande dynamique : vers le bas, elle compresse quand le son est fort, vers le haut elle s'étend.

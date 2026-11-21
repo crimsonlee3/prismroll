@@ -359,6 +359,8 @@ Automation Select Tool = Zaznaczanie automatyki
 Automation Curve Tool = Krzywa automatyki
 Marquee Tool = Zaznaczenie prostokątne
 Flex Tool = Flex
+Left-click Tool = Narzędzie lewego kliknięcia
+Command-click Tool = Narzędzie kliknięcia z Command
 1/4 Note = Ćwierćnuta
 1/8 Note = Ósemka
 1/16 Note = Szesnastka
@@ -1034,3 +1036,7 @@ Oversampling: the effect runs at the chosen multiple of the session rate and add
 Sync to tempo = Synchronizacja z tempem
 The echoes follow the project tempo; the Division sets the note value. = Echa podążają za tempem projektu; podział ustawia wartość nuty.
 The note value the echoes repeat at. = Wartość nuty, w której powtarzają się echa.
+Make dynamic = Uczyń dynamiczne
+Clear dynamics = Wyczyść dynamikę
+Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Zakres dynamiczny {} dB: przeciągnij w górę lub w dół, aby go zmienić; kliknij dwukrotnie pierścień, aby pasmo było statyczne.
+Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Przeciągnij pierścień w górę lub w dół, aby uczyć pasmo dynamicznym: w dół kompresuje, gdy jest głośno, w górę rozszerza.

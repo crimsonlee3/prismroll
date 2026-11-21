@@ -605,6 +605,29 @@ impl FxKind {
         crate::eq::legacy::migrate_normalized(layout, old_index, norm)
     }
 
+    /// Rewrites an EQ's dynamics saved before the Pro-Q dynamics (project format 2 and older)
+    /// so it sounds the same; nothing for every other effect. See
+    /// [`crate::eq::legacy::migrate_dynamics`].
+    pub fn migrate_dynamics(self, params: &mut [f32; MAX_FX_PARAMS]) {
+        if crate::eq::legacy::Layout::of(self).is_some() {
+            crate::eq::legacy::migrate_dynamics(params);
+        }
+    }
+
+    /// For an automation point written before the Pro-Q dynamics: the new normalised value of
+    /// an EQ's Dyn Range or Dyn Thresh point; `None` when the point keeps its value.
+    pub fn migrate_dynamics_norm(self, param: usize, norm: f32) -> Option<f32> {
+        crate::eq::legacy::Layout::of(self)?;
+        crate::eq::legacy::migrate_dynamics_norm(param, norm)
+    }
+
+    /// For an automation point written before an EQ's gain range became ±30 dB: the new
+    /// normalised value that drives the same band gain; `None` when the point keeps its value.
+    pub fn migrate_gain_norm(self, param: usize, norm: f32) -> Option<f32> {
+        crate::eq::legacy::Layout::of(self)?;
+        crate::eq::legacy::migrate_gain_norm(param, norm)
+    }
+
     /// For a MIDI Learn mapping or similar index written against an old EQ layout: the new
     /// flat parameter index.
     pub fn migrate_param_index(self, saved_len: usize, old_index: usize) -> Option<usize> {
@@ -1675,6 +1698,16 @@ impl Fx {
         }
     }
 
+    /// An EQ's per-band dynamic gain change now (dB, negative while a band compresses), for
+    /// the display's moving dynamic range; `None` for every other effect.
+    pub fn band_dynamics(&self) -> Option<[f32; crate::eq::BANDS]> {
+        match &self.state {
+            State::Eq(s) if !self.bypass => Some(s.band_dynamics()),
+            State::Eq(_) => Some([0.0; crate::eq::BANDS]),
+            _ => None,
+        }
+    }
+
     /// One stereo sample through the effect.
     #[inline]
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
@@ -2265,7 +2298,9 @@ mod tests {
             }
             let mut fx = Fx::new(k, wild, false, SR);
             let out = run(&mut fx, &sine(440.0, 0.3, 0.8));
-            assert!(out.iter().all(|x| x.is_finite() && x.abs() < 40.0), "{k:?}");
+            // The EQ's twelve bands can each sit at ±30 dB now, so its wildest curve is much
+            // louder than before; what matters is that nothing goes NaN or infinite.
+            assert!(out.iter().all(|x| x.is_finite() && x.abs() < 1e6), "{k:?}");
         }
     }
 
@@ -2941,7 +2976,7 @@ mod tests {
         let moved = rms(&run(&mut fx, &tone)[10_000..]);
         assert!(moved < base * 0.4, "{moved} {base}");
         fx.set_param(gain, 500.0);
-        assert_eq!(fx.current()[gain], 18.0, "put into range");
+        assert_eq!(fx.current()[gain], 30.0, "put into range");
         fx.set_param(999, 1.0);
         fx.set_param(0, f32::NAN);
         fx.restore();
@@ -3437,7 +3472,7 @@ mod tests {
     fn the_eq_dynamics_and_oversampling_do_not_allocate_while_playing() {
         use crate::eq::field;
         let mut eq = FxKind::ChannelEq.defaults();
-        eq[crate::eq::index(0, field::DYN_RANGE)] = 12.0;
+        eq[crate::eq::index(0, field::DYN_RANGE)] = -12.0;
         eq[crate::eq::index(0, field::DYN_THRESHOLD)] = -30.0;
         let mut eq = Fx::new(FxKind::ChannelEq, eq, false, SR);
         let mut p = FxKind::Overdrive.defaults();
