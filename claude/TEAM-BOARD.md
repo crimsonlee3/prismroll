@@ -83,7 +83,7 @@ origin/plugins`). The two running today share the tree only because they are spl
 |---|---|---|
 | D1 | **Amp Room faceplates**: our own drawn amps/cabs, or family style? | asset work for Amp Room / Bass Room / Pedal Rack |
 | D2 | **Names** sign-off: Prism Verb, Tap Designer, Fat FX, Pedal Rack, Tube EQ, Electric Piano | renaming later touches presets + 16 locales |
-| D3 | **Sample content**: record or license for Studio Piano/Strings/Horns, Drum Kit | purchase decision, gates Wave 3 |
+| D3 | ~~Sample content~~ **resolved for his own use** — Kontakt 8 is installed (AU+VST3) and his libraries play through it; shipping content deferred | Wave 3 only |
 | D4 | Migrate running agents into own worktrees when they finish | prevents the collision class we hit today |
 
 ---
@@ -98,6 +98,8 @@ origin/plugins`). The two running today share the tree only because they are spl
 | I4 | Closing a plug-in window makes it unreopenable | 🟡 fix written, needs build 34 |
 | I5 | "disk too slow: 5 underruns" on the imported project | ⚪ open, unmeasured |
 | I6 | Imported Logic projects do not restore plug-ins | ⚪ open; needs AU list in the reader (import team) |
+| I7 | Sample-folder → Sampler mapping (personal use, his own WAV/FLAC folders) | ⚪ to build (instruments team) |
+| I8 | Kontakt 8 AU + VST3 smoke test (window, voices, automation, reopen) | ⚪ QC gate item |
 
 ---
 

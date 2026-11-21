@@ -115,6 +115,21 @@ Defaults if you say nothing: **U1(a) our own art**, **U2(a) drawn pedals**, **U3
 
 | # | Decision | Blocks |
 |---|---|---|
-| C1 | Studio Piano / Bass / Strings / Horns / Drum Kit: **record ourselves or license**? | all sampled instruments (Wave 3) |
+| C1 | Studio Piano / Bass / Strings / Horns / Drum Kit: **record ourselves or license**? | **only for shipped content.** RESOLVED for Traven's own use (2026-11-21): his purchased Kontakt libraries are for personal, non-redistributed use, so nothing is blocked for him — see §4. |
 | C2 | If licensing: budget and vendor preference | same |
 | C3 | Klopfgeist-class click and tape-key content: sample or synthesize? | Click, Tape Keys |
+
+---
+
+## 4. Traven's own libraries (resolved 2026-11-21)
+
+His purchased libraries are **for his own use, not redistribution**. Consequences, agreed:
+
+- **Kontakt 8 is installed** (AU + VST3), so every library he owns already plays inside Pro Wave
+  through Kontakt — no purchase, no conversion, no licence question.
+- We may also let him **map his own sample folders into our Sampler** for personal use (plain WAV /
+  FLAC folders). Not a redistribution path; a convenience for his own sessions.
+- Only *shipped* instruments (Studio family, Drum Kit, Tape Keys) still need content we own or may
+  redistribute. That decision is deferred until the instrument wave starts, not now.
+- Kontakt in Pro Wave becomes a **QC regression test**: load AU and VST3, open the window, play a
+  multi-voice library, automate a parameter, close and reopen the window, no dropouts.
