@@ -4216,6 +4216,10 @@ mod tests {
         };
         // 1/4 at 120 BPM is exactly 500 ms: 24000 samples at 48 kHz.
         assert!((delay_samples(&e) - 24_000.0).abs() < 1.0);
+        println!(
+            "H5 engine tempo: 1/4 at 120 BPM = {:.3} samples (500 ms)",
+            delay_samples(&e)
+        );
         // Changing the tempo map re-times the echo (1/4 at 140 BPM is 20571.4 samples) without
         // anyone sending the delay a tempo directly.
         assert!(tx
@@ -4228,6 +4232,7 @@ mod tests {
             e.process(&mut buf);
         }
         let retimed = delay_samples(&e);
+        println!("H5 engine tempo: 1/4 at 140 BPM = {retimed:.3} samples");
         assert!(
             (retimed - 60.0 / 140.0 * 48_000.0).abs() < 2.0,
             "the tempo map did not reach the delay: {retimed}"

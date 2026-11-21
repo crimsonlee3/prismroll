@@ -1097,11 +1097,22 @@ const DELAY_RETIME_SECONDS: f32 = 0.03;
 struct DelayState {
     lines: [Line; 2],
     tone: [f32; 2],
+    /// The sample rate the lines were made for (the glide coefficient below is precomputed for
+    /// it, so nothing transcendental runs on the audio thread).
+    sr: f32,
+    /// The parameters of the last `apply`, kept so the tempo can re-aim the glide without
+    /// walking into `Fx`.
+    params: [f32; MAX_FX_PARAMS],
     /// The delay length being played, in samples: smoothed towards what the parameters and the
     /// tempo ask for, so a tempo change re-times the repeats without a click. Kept in f64: at
     /// 48 kHz a 30 ms time constant is 1440 samples, and an f32 one-pole stalls about two
     /// samples short of its target (one ulp of the delay length is already half the step).
     current: f64,
+    /// The delay length the parameters and the tempo ask for now, in samples. Recomputed only
+    /// when one of those changes (a parameter move or the per-block tempo), never per sample.
+    target: f64,
+    /// The one-pole coefficient of the glide to a new target, precomputed for `sr`.
+    retime: f64,
     /// The project tempo in quarter notes per minute, sent by the engine.
     bpm: f32,
     /// Whether any sample has been played yet. Until then a new target is taken at once (there
@@ -1117,27 +1128,46 @@ impl DelayState {
                 Line::new((2.05 * sr) as usize),
             ],
             tone: [0.0; 2],
+            sr,
+            params: *params,
             current: 1.0,
+            target: 1.0,
+            retime: 1.0 - (-1.0 / (f64::from(DELAY_RETIME_SECONDS) * f64::from(sr))).exp(),
             bpm: DEFAULT_BPM,
             started: false,
         };
         // The free-time setting is the fallback for a project saved with sync on and played
         // before the engine sends its tempo.
-        state.current = f64::from(delay_target_samples(sr, params, state.bpm));
+        state.retarget();
+        state.current = state.target;
         state
+    }
+
+    /// Recomputes the target length from the parameters and the tempo in force.
+    fn retarget(&mut self) {
+        self.target = f64::from(delay_target_samples(self.sr, &self.params, self.bpm));
+    }
+
+    /// New parameters (already in range), which may change the synced delay length.
+    fn set_params(&mut self, params: &[f32; MAX_FX_PARAMS]) {
+        if self.params != *params {
+            self.params = *params;
+            self.retarget();
+        }
     }
 
     /// The engine sends the project tempo (at the playhead) before it processes the block.
     fn set_tempo(&mut self, bpm: f32) {
-        if bpm.is_finite() && bpm > 0.0 {
+        if bpm.is_finite() && bpm > 0.0 && bpm != self.bpm {
             self.bpm = bpm;
+            self.retarget();
         }
     }
 }
 
 /// The delay length the parameters ask for at `bpm`, in samples at `sr` (at least one).
-/// `params` must already be in range (the effect keeps them there), so this stays cheap enough
-/// to run on every sample.
+/// `params` must already be in range (the effect keeps them there). This runs when a parameter
+/// or the tempo moves, not on the per-sample path.
 fn delay_target_samples(sr: f32, params: &[f32; MAX_FX_PARAMS], bpm: f32) -> f32 {
     let ms = if params[5] >= 0.5 {
         delay_division_ms(params[6], bpm)
@@ -1556,6 +1586,9 @@ impl Fx {
             }
             State::Comp(c) => c.os.set_mode(OsMode::from_value(pr[5])),
             State::Drive(s) => s.os.set_mode(OsMode::from_value(pr[4])),
+            // The Tape Delay's length follows Sync and Division (and the tempo, separately), so
+            // an automated parameter change only re-aims the glide; the memory is kept.
+            State::Delay(s) => s.set_params(&pr),
             State::Plugin(s) => s.apply_settings(&pr),
             State::PultEq(s) => s.retune(&pr, sr),
             State::Amp(s) => {
@@ -1764,12 +1797,13 @@ impl Fx {
             State::Delay(s) => {
                 // The time comes from the tempo-sync division, or from the free Time knob when
                 // sync is off. A new time is glided to (one-pole) so a tempo change or a
-                // division change re-times the repeats instead of clicking.
+                // division change re-times the repeats instead of clicking. The target and the
+                // glide coefficient are precomputed, so the per-sample path is two adds and a
+                // multiply (plus the usual read/interpolation).
                 let limit = (s.lines[0].mask - 1) as f32;
-                let target = f64::from(delay_target_samples(sr, &pr, s.bpm).min(limit));
+                let target = s.target.min(f64::from(limit));
                 if s.started {
-                    let k = 1.0 - (-1.0 / (f64::from(DELAY_RETIME_SECONDS) * f64::from(sr))).exp();
-                    s.current += (target - s.current) * k;
+                    s.current += (target - s.current) * s.retime;
                 } else {
                     // Nothing has been played yet, so there is no sound that could click: take
                     // the time exactly, which keeps a project's first repeats on the grid.
@@ -2420,6 +2454,70 @@ mod tests {
         assert_eq!(delay_division_ms(2.0, 1e9), delay_division_ms(2.0, 990.0));
     }
 
+    /// The whole Division list at 120 BPM, in milliseconds and 48 kHz samples. The expected
+    /// column is worked out by hand (a quarter note is 500 ms at 120 BPM; dotted is 3/2 of the
+    /// plain note, a triplet 2/3), so this is a table check, not a re-derivation of the code.
+    #[test]
+    fn the_whole_division_list_at_120_bpm_is_the_note_table() {
+        let expected_ms = [
+            2_000.0f32, 1_000.0, 500.0, 250.0, 125.0, 62.5, // plain
+            1_500.0, 750.0, 375.0, 187.5, // dotted
+            666.666_7, 333.333_34, 166.666_67, 83.333_336, // triplet
+        ];
+        assert_eq!(DELAY_DIVISION_NAMES.len(), expected_ms.len());
+        for (i, (name, want)) in DELAY_DIVISION_NAMES.iter().zip(expected_ms).enumerate() {
+            let got = delay_division_ms(i as f32, 120.0);
+            let samples = (got * 0.001 * SR).round() as usize;
+            println!("H5 {name}: {got:.4} ms = {samples} samples at 120 BPM");
+            assert!(
+                (got - want).abs() < 1e-2,
+                "{name}: {got} ms, expected {want}"
+            );
+        }
+        // The exact acceptance point: 1/4 at 120 BPM is exactly 500 ms (no rounding at all).
+        let quarter = DELAY_DIVISION_NAMES
+            .iter()
+            .position(|d| *d == "1/4")
+            .unwrap_or(usize::MAX);
+        assert_eq!(delay_division_ms(quarter as f32, 120.0), 500.0);
+        assert_eq!((500.0 * 0.001 * SR) as usize, 24_000);
+    }
+
+    #[test]
+    fn the_delay_appends_its_sync_parameters_instead_of_renumbering() {
+        // Projects, presets and automation address the delay's parameters by index, so the
+        // five free-time parameters keep 0..=4 and Sync/Division are appended as 5 and 6.
+        let names: Vec<&str> = DELAY_PARAMS.iter().map(|p| p.name).collect();
+        assert_eq!(
+            names,
+            [
+                "Time",
+                "Feedback",
+                "Tone",
+                "Ping-Pong",
+                "Mix",
+                "Sync",
+                "Division"
+            ]
+        );
+        assert_eq!(DELAY_PARAMS[5].min, 0.0);
+        assert_eq!(DELAY_PARAMS[5].max, 1.0);
+        assert_eq!(DELAY_PARAMS[5].default, 0.0, "sync starts off");
+        assert_eq!(DELAY_PARAMS[6].default, 2.0, "the default division is 1/4");
+        assert_eq!(DELAY_PARAMS[6].max, DELAY_DIVISION_NAMES.len() as f32 - 1.0);
+        // A five-value project written before sync existed still gets its free time exactly,
+        // with sync off, and is unaffected by the tempo.
+        let old = [375.0f32, 0.35, 6_000.0, 0.0, 0.3];
+        let migrated = FxKind::Delay.migrate_params(&old);
+        for (i, v) in old.iter().enumerate() {
+            assert_eq!(migrated[i], *v, "parameter {i} moved");
+        }
+        assert_eq!(migrated[5], 0.0);
+        assert_eq!(FxKind::Delay.defaults()[5], 0.0);
+        assert_eq!(delay_time_ms(&migrated, 90.0), 375.0);
+        assert_eq!(delay_time_ms(&migrated, 174.0), 375.0);
+    }
+
     #[test]
     fn a_synced_delay_repeats_at_the_division_time() {
         // At 48 kHz and 120 BPM these divisions are whole numbers of samples: 1/4 is 24000,
@@ -2432,6 +2530,9 @@ mod tests {
             assert_eq!(fx.latency_samples(), 0, "a delay is a wet effect");
             let expected = (ms * 0.001 * SR).round() as usize;
             let got = echo_at(&mut fx, expected + 2_000);
+            println!(
+                "H5 synced echo at 120 BPM: division {division} = {ms:.4} ms = {expected} samples, echo at {got:?}"
+            );
             assert_eq!(got, Some(expected + 1), "division {division} ({ms} ms)");
         }
         // A tempo the engine sends before the first sample is honoured exactly on the first
@@ -2439,6 +2540,7 @@ mod tests {
         let mut fx = synced_delay(2.0);
         fx.set_tempo(90.0); // 1/4 at 90 BPM is 666.67 ms
         let got = echo_at(&mut fx, 34_000);
+        println!("H5 synced echo at 90 BPM: 1/4 = 32000 samples, echo at {got:?}");
         assert_eq!(got, Some(32_000 + 1), "90 BPM: {got:?}");
     }
 
@@ -2508,6 +2610,9 @@ mod tests {
             last = l;
         }
         assert!(worst_step < 0.1, "worst sample step {worst_step}");
+        println!(
+            "H5 tempo change 120->140 BPM: worst sample step {worst_step:.4} (a jump would step up to 0.25)"
+        );
         // The read pointer moved towards the new time gradually: after 100 ms it is most of
         // the way there but not all of it, and after a second it is exactly on it.
         let mut fx = synced_delay(2.0);
@@ -2534,6 +2639,10 @@ mod tests {
             fx.process(0.0, 0.0);
         }
 
+        println!(
+            "H5 retime glide: 1 sample {after_one:.2} -> 100 ms {after_100ms:.2} -> 1 s {:.2} samples (new {new:.2})",
+            delay_samples(&fx)
+        );
         assert!(
             (delay_samples(&fx) - new).abs() < 1.0,
             "after a second: {} (new {new})",
@@ -3126,11 +3235,15 @@ mod tests {
 
     #[test]
     fn oversampling_reports_a_latency_that_the_delay_compensation_makes_up_for() {
-        use crate::eq::field;
         let sr = SR;
+        // The parameter is 0..=4 and every position is a real factor with a real delay; this
+        // is the table the app's PDC reads (`latency_samples_with` and the same helper).
+        let table = oversampling_latencies(sr);
+        println!("H4 oversampling latency at {sr} Hz (parameter 0..=4, samples): {table:?}");
         for (kind, opt_index) in [(FxKind::Overdrive, 4usize), (FxKind::Compressor, 5)] {
             let off = Fx::new(kind, kind.defaults(), false, sr);
             assert_eq!(off.latency_samples(), 0, "{kind:?} off");
+            assert_eq!(kind.latency_samples_with(&kind.defaults(), sr), 0);
             let mut last = 0;
             for (mode, factor) in [(1.0f32, 2usize), (2.0, 4), (3.0, 8), (4.0, 16)] {
                 let mut p = kind.defaults();
@@ -3138,6 +3251,7 @@ mod tests {
                 let fx = Fx::new(kind, p, false, sr);
                 let latency = fx.latency_samples();
                 assert_eq!(latency, oversampling_latency(mode, sr), "{kind:?}");
+                assert_eq!(latency, table[mode as usize], "{kind:?}");
                 assert_eq!(oversampling_factor(mode), factor, "{kind:?}");
                 assert!(latency > 0, "{kind:?} {factor}x");
                 assert!(latency > last, "{kind:?} {factor}x: {latency} vs {last}");
@@ -3148,18 +3262,17 @@ mod tests {
                 let off = Fx::new(kind, p, true, sr);
                 assert_eq!(off.latency_samples(), 0, "{kind:?} bypassed");
             }
+            println!(
+                "H4 {kind:?}: instance and static latency agree for 2x/4x/8x/16x ({} samples at 16x)",
+                table[4]
+            );
         }
         // The higher modes are the later ones, and the factor list is monotonic.
-        let latencies = oversampling_latencies(sr);
-        assert_eq!(latencies[0], 0);
-        assert!(
-            latencies.windows(2).skip(1).all(|w| w[1] > w[0]),
-            "{latencies:?}"
-        );
+        assert_eq!(table[0], 0);
+        assert!(table.windows(2).all(|w| w[1] > w[0]), "{table:?}");
         for v in 1..=4 {
-            assert_eq!(latencies[v], oversampling_latency(v as f32, sr));
+            assert_eq!(table[v], oversampling_latency(v as f32, sr));
         }
-        let _ = field::GAIN;
     }
 
     #[test]
@@ -3183,6 +3296,9 @@ mod tests {
                     worst = worst.max((wet.0 - dry.0).abs()).max((wet.1 - dry.1).abs());
                 }
             }
+            println!(
+                "H4 overdrive null at reported latency, {factor}x: {latency} samples, worst |wet-dry| {worst:.3e}"
+            );
             assert!(worst < 1e-6, "{factor}x: misaligned by {worst}");
         }
         // A compressor whose ratio is 1:1 is a clean delay: the same null holds.
@@ -3205,6 +3321,9 @@ mod tests {
             // The four-stage cascade's passband ripple is a little larger than the one- and
             // two-stage ones, but still far below anything audible: the paths are aligned.
             let tolerance = if factor == 16 { 4e-4 } else { 1e-4 };
+            println!(
+                "H4 compressor null at reported latency, {factor}x: {latency} samples, worst |wet-dry| {worst:.3e} (tolerance {tolerance:.0e})"
+            );
             assert!(worst < tolerance, "{factor}x compressor: {worst}");
         }
     }
@@ -3342,6 +3461,7 @@ mod tests {
                 comp.process(x, x);
             }
         });
+        println!("H4 assert_no_alloc: 2000 samples at 16x on the drive and compressor passed");
     }
 
     #[test]
@@ -3368,6 +3488,7 @@ mod tests {
                 }
             }
         });
+        println!("H4 assert_no_alloc: switching Off/2x/4x/8x/16x (twice) while playing passed");
     }
 
     #[test]

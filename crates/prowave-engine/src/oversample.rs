@@ -421,8 +421,7 @@ impl Oversampler {
         cur_l[0] = l;
         cur_r[0] = r;
         let mut n = 1;
-        for s in 0..stages {
-            let [ul, ur] = &mut self.ups[s];
+        for [ul, ur] in self.ups[..stages].iter_mut() {
             for i in 0..n {
                 let (a0, a1) = ul.tick(cur_l[i]);
                 let (b0, b1) = ur.tick(cur_r[i]);
@@ -440,8 +439,7 @@ impl Oversampler {
             cur_l[i] = a;
             cur_r[i] = b;
         }
-        for s in (0..stages).rev() {
-            let [dl, dr] = &mut self.downs[s];
+        for [dl, dr] in self.downs[..stages].iter_mut().rev() {
             let mut k = 0;
             let mut i = 0;
             while i < n {
@@ -532,6 +530,46 @@ mod tests {
                 last = expected;
             }
         }
+    }
+
+    /// The measured H4 latency table at 48 kHz, and the stages behind it. The table is the
+    /// contract the PDC compensates by; if the half-band design is retuned, this number changes
+    /// with it and must be updated deliberately (an accidental change is caught here, not by a
+    /// comb filter in a mix).
+    #[test]
+    fn the_48k_latency_table_is_the_exact_cascade_sum() {
+        let sr = 48_000.0;
+        let table: [usize; 5] = std::array::from_fn(|v| Mode::from_value(v as f32).latency(sr));
+        let (designs, cascade) = cascade_designs(sr, 4);
+        let taps: [usize; 4] = designs.map(|d| d.delay * 2 + 1);
+        let delays: [usize; 4] = designs.map(|d| d.delay);
+        println!("H4 latency at 48 kHz (Off/2x/4x/8x/16x, samples): {table:?}");
+        println!("H4 stage tap counts {taps:?} and delays at their own rate {delays:?}");
+        // Off is exactly zero samples; each factor adds the delay of its extra stage, at the
+        // base rate: 36 + 12/2 + 8/4 + 8/8.
+        assert_eq!(table, [0, 36, 42, 44, 45]);
+        assert_eq!(delays, [36, 12, 8, 8]);
+        assert_eq!(taps, [73, 25, 17, 17]);
+        assert_eq!(cascade, 45);
+        assert_eq!(table[4], cascade);
+        for (n, factor) in taps.iter().zip([2, 4, 8, 16]) {
+            // Every half-band is odd length, 1 mod 4, and fits the fixed arrays.
+            assert!(
+                n % 2 == 1 && n % 4 == 1 && *n <= MAX_TAPS,
+                "{factor}x: {n} taps"
+            );
+        }
+        // The cascade is exactly the sum of the stage delays seen at the base rate.
+        assert_eq!(
+            table[4],
+            delays
+                .iter()
+                .enumerate()
+                .map(|(s, d)| d >> s)
+                .sum::<usize>()
+        );
+        // The reported latency grows monotonically with the factor at this rate.
+        assert!(table.windows(2).all(|w| w[1] > w[0]), "{table:?}");
     }
 
     /// Runs one sample through the oversampler with a gain of one and returns it.
@@ -625,6 +663,10 @@ mod tests {
                     worst = worst.max((wet - input[i - latency]).abs());
                 }
             }
+            println!(
+                "H4 null at reported latency, {}x: latency {latency} samples, worst |wet-dry| {worst:.3e}",
+                mode.factor()
+            );
             assert!(
                 worst < 5e-3,
                 "{mode:?} at {latency} samples: worst difference {worst}"
