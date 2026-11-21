@@ -54,6 +54,17 @@ cargo xtask check                          # fmt, clippy -D warnings, tests, no-
 8. Never send builds to anyone outside without Traven's OK. Never touch his Logic project "soulrise".
 
 ## Status (newest first)
+- 🟡 **Build 23**: **Quick Sampler by drop** (`quick_sampler_for`: a sample dropped on an
+  instrument track becomes its Quick Sampler at root C3, a drummer track at C2, an audio track still
+  gets a region), **Logic import loads audio files** (resolves the bundle's `Audio Files`, builds the
+  region with waveform and length from frames/rate, reports files not found), Mute tool, TrueMIDI
+  Record. Traven's test of a converted project: content imports; **drum samples play as the sine
+  synth** because no sample is assigned — the drop workflow above is the fix.
+- **Known, open:** the Logic/FLP import does not restore plug-ins (strips empty); "disk too slow: 5
+  underruns" appeared on the imported project (worth watching: block size, streaming, or first-play
+  cold cache); Quick Sampler has the engine's 3 dials + root/loop but none of Logic's window
+  (waveform, start/end, envelope, filter) — that is the "stock plug-in overhaul" Traven wants to
+  start with.
 - 🟡 **Build 21** (overnight + morning): **Mute tool works** (`Note.muted` end to end: model, project
   file, grey drawing, FL tools' mute maps in, playback filters it, split keeps it), **File > Open
   imports Logic projects** (`logic_project.rs`: tempo, tracks, MIDI regions/notes at 960 PPQ, audio
