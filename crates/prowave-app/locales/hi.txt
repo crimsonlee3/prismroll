@@ -921,3 +921,5 @@ Events = ईवेंट
 TrueMIDI = TrueMIDI
 Ruler = रूलर
 Logic Project = Logic प्रोजेक्ट
+Quick Sampler… = Quick Sampler…
+Open the Quick Sampler window = Quick Sampler विंडो खोलें

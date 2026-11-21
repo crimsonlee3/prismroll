@@ -365,6 +365,48 @@ pub struct SamplerDoc {
     pub looped: bool,
     /// The dials (Level, Attack, Release).
     pub params: Vec<f32>,
+    /// The Quick Sampler's settings, for a `audio` source.
+    pub quick: Option<QuickSamplerDoc>,
+}
+
+/// A Quick Sampler's settings in a project file (Logic's Quick Sampler).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct QuickSamplerDoc {
+    /// The played part of the sample, as fractions of it.
+    pub start: f32,
+    pub end: f32,
+    /// The loop inside it.
+    pub loop_start: f32,
+    pub loop_end: f32,
+    /// `one-shot`, `loop`, `gate` or `sustain`.
+    pub mode: String,
+    pub tune_cents: f32,
+    pub pitch_track: bool,
+    pub gain_db: f32,
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
+}
+
+impl Default for QuickSamplerDoc {
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            end: 1.0,
+            loop_start: 0.0,
+            loop_end: 1.0,
+            mode: "one-shot".to_string(),
+            tune_cents: 0.0,
+            pitch_track: true,
+            gain_db: 0.0,
+            attack: 0.001,
+            decay: 0.2,
+            sustain: 1.0,
+            release: 0.02,
+        }
+    }
 }
 
 /// A track's Drum Machine in a project file: its sixteen pads.

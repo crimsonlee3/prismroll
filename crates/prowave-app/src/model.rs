@@ -841,8 +841,8 @@ pub struct QuickSampler {
     /// Where playback starts and stops, as a fraction of the sample (0..1).
     pub start: f32,
     pub end: f32,
-    /// Loop inside the played part; `looped` off means one shot.
-    pub looped: bool,
+    /// How the sample plays: Logic's play-mode menu.
+    pub mode: QuickMode,
     pub loop_start: f32,
     pub loop_end: f32,
     /// Tuning in cents, added to the root key's pitch.
@@ -857,12 +857,43 @@ pub struct QuickSampler {
     pub release: f32,
 }
 
+/// Logic's Quick Sampler play modes, mapped onto the engine's four loop modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickMode {
+    /// Play once and stop, whatever the key does.
+    OneShot,
+    /// Loop for as long as the key is held.
+    Loop,
+    /// Play to the end after the key is let go.
+    Gate,
+    /// Loop while held, then play on to the end.
+    Sustain,
+}
+
+impl QuickMode {
+    pub const ALL: [QuickMode; 4] = [
+        QuickMode::OneShot,
+        QuickMode::Loop,
+        QuickMode::Gate,
+        QuickMode::Sustain,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OneShot => "One shot",
+            Self::Loop => "Loop",
+            Self::Gate => "Gate",
+            Self::Sustain => "Sustain",
+        }
+    }
+}
+
 impl Default for QuickSampler {
     fn default() -> Self {
         Self {
             start: 0.0,
             end: 1.0,
-            looped: false,
+            mode: QuickMode::OneShot,
             loop_start: 0.0,
             loop_end: 1.0,
             tune_cents: 0.0,

@@ -150,11 +150,12 @@ fn zone_from_audio(
         let (ls, le) = (at(q.loop_start), at(q.loop_end));
         zone.loop_start = ls;
         zone.loop_end = le.max(ls + 1).min(frames);
-        if q.looped && q.loop_end > q.loop_start {
-            zone.loop_mode = LoopMode::Continuous;
-        } else if !q.looped {
-            zone.loop_mode = LoopMode::NoLoop;
-        }
+        zone.loop_mode = match q.mode {
+            crate::model::QuickMode::OneShot => LoopMode::OneShot,
+            crate::model::QuickMode::Loop => LoopMode::Continuous,
+            crate::model::QuickMode::Gate => LoopMode::NoLoop,
+            crate::model::QuickMode::Sustain => LoopMode::Sustain,
+        };
         zone.tune_cents = q.tune_cents;
         zone.pitch_track = q.pitch_track;
         zone.volume_db = q.gain_db;
@@ -378,7 +379,7 @@ mod tests {
         let quick = crate::model::QuickSampler {
             start: 0.25,
             end: 0.75,
-            looped: true,
+            mode: crate::model::QuickMode::Loop,
             loop_start: 0.3,
             loop_end: 0.6,
             tune_cents: 12.0,

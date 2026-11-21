@@ -921,3 +921,5 @@ Events = Įvykiai
 TrueMIDI = TrueMIDI
 Ruler = Liniuotė
 Logic Project = Logic projektas
+Quick Sampler… = Quick Sampler…
+Open the Quick Sampler window = Atidaryti Quick Sampler langą

@@ -921,3 +921,5 @@ Events = Peristiwa
 TrueMIDI = TrueMIDI
 Ruler = Penggaris
 Logic Project = Proyek Logic
+Quick Sampler… = Quick Sampler…
+Open the Quick Sampler window = Buka jendela Quick Sampler

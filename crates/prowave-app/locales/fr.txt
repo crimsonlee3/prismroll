@@ -921,3 +921,5 @@ Events = Événements
 TrueMIDI = TrueMIDI
 Ruler = Règle
 Logic Project = Projet Logic
+Quick Sampler… = Quick Sampler…
+Open the Quick Sampler window = Ouvrir la fenêtre Quick Sampler

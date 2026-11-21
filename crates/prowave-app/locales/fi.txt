@@ -921,3 +921,5 @@ Events = Tapahtumat
 TrueMIDI = TrueMIDI
 Ruler = Viivain
 Logic Project = Logic-projekti
+Quick Sampler… = Quick Sampler…
+Open the Quick Sampler window = Avaa Quick Sampler -ikkuna

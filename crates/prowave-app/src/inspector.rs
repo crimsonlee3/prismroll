@@ -1155,6 +1155,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                     if let Some(next) = sampler_rows(ui, &g, (left, vx, vw), &mut y, &current) {
                         p.tracks[ti].sampler = Some(next);
                     }
+                    // A Quick Sampler opens its own window from here too, not only from the
+                    // Mixer strip.
+                    if matches!(
+                        current.source,
+                        crate::sampler_load::SamplerSource::Audio { .. }
+                    ) && ui
+                        .button(tr("Quick Sampler…"))
+                        .on_hover_text(tr("Open the Quick Sampler window"))
+                        .clicked()
+                    {
+                        s.mixer.quick_sampler = crate::quick_sampler_ui::open_for(p, ti);
+                    }
                 }
             }
             for (t, v) in [

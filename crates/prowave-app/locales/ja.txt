@@ -921,3 +921,5 @@ Events = イベント
 TrueMIDI = TrueMIDI
 Ruler = ルーラー
 Logic Project = Logicプロジェクト
+Quick Sampler… = Quick Sampler…
+Open the Quick Sampler window = Quick Samplerウインドウを開く

@@ -1296,7 +1296,62 @@ fn sampler_doc(s: &crate::model::SamplerUse) -> prowave_project::SamplerDoc {
         root_key,
         looped,
         params: s.params.to_vec(),
+        quick: (matches!(s.source, SamplerSource::Audio { .. }))
+            .then(|| quick_sampler_doc(&s.quick)),
     }
+}
+
+/// The Quick Sampler settings as the project file keeps them.
+fn quick_sampler_doc(q: &crate::model::QuickSampler) -> prowave_project::QuickSamplerDoc {
+    use crate::model::QuickMode;
+    prowave_project::QuickSamplerDoc {
+        start: q.start,
+        end: q.end,
+        loop_start: q.loop_start,
+        loop_end: q.loop_end,
+        mode: match q.mode {
+            QuickMode::OneShot => "one-shot",
+            QuickMode::Loop => "loop",
+            QuickMode::Gate => "gate",
+            QuickMode::Sustain => "sustain",
+        }
+        .to_string(),
+        tune_cents: q.tune_cents,
+        pitch_track: q.pitch_track,
+        gain_db: q.gain_db,
+        attack: q.attack,
+        decay: q.decay,
+        sustain: q.sustain,
+        release: q.release,
+    }
+}
+
+/// The Quick Sampler settings a project file kept, brought into range.
+fn quick_sampler_of(d: Option<&prowave_project::QuickSamplerDoc>) -> crate::model::QuickSampler {
+    use crate::model::QuickMode;
+    let Some(d) = d else {
+        return crate::model::QuickSampler::default();
+    };
+    let mode = match d.mode.as_str() {
+        "loop" => QuickMode::Loop,
+        "gate" => QuickMode::Gate,
+        "sustain" => QuickMode::Sustain,
+        _ => QuickMode::OneShot,
+    };
+    crate::quick_sampler_ui::sanitised(crate::model::QuickSampler {
+        start: d.start,
+        end: d.end,
+        mode,
+        loop_start: d.loop_start,
+        loop_end: d.loop_end,
+        tune_cents: d.tune_cents,
+        pitch_track: d.pitch_track,
+        gain_db: d.gain_db,
+        attack: d.attack,
+        decay: d.decay,
+        sustain: d.sustain,
+        release: d.release,
+    })
 }
 
 /// The Sampler a saved track plays: nothing for an unknown kind or an empty path; the dials are
@@ -1325,8 +1380,7 @@ fn sampler_of(t: &TrackDoc) -> Option<crate::model::SamplerUse> {
     Some(crate::model::SamplerUse {
         source,
         params: prowave_engine::sampler::clamp(params),
-        // Not saved in projects yet: the Quick Sampler window's settings are per session.
-        quick: crate::model::QuickSampler::default(),
+        quick: quick_sampler_of(d.quick.as_ref()),
     })
 }
 
@@ -1470,6 +1524,39 @@ pub(crate) mod tests {
     }
 
     /// The Mute tool's flag is part of the project: it must come back after saving.
+    /// The Quick Sampler window's settings are part of the project now.
+    #[test]
+    fn quick_sampler_settings_survive_saving_and_reopening() {
+        use crate::model::{QuickMode, QuickSampler, SamplerUse};
+        use crate::sampler_load::SamplerSource;
+        let mut p = Project::demo();
+        let mut quick = QuickSampler::default();
+        quick.start = 0.2;
+        quick.end = 0.8;
+        quick.mode = QuickMode::Loop;
+        quick.pitch_track = false;
+        quick.tune_cents = 12.0;
+        quick.sustain = 0.5;
+        p.tracks[0].sampler = Some(SamplerUse {
+            source: SamplerSource::Audio {
+                path: "/s/hit.wav".into(),
+                root: 60,
+                looped: false,
+            },
+            params: prowave_engine::sampler::defaults(),
+            quick,
+        });
+        let (doc, _) = to_doc(&p);
+        let (back, _) = from_doc(&doc, Path::new("/tmp"), &egui::Context::default());
+        let back_quick = back.tracks[0].sampler.as_ref().expect("sampler kept").quick;
+        assert_eq!(back_quick.mode, QuickMode::Loop);
+        assert!((back_quick.start - 0.2).abs() < 1e-6);
+        assert!((back_quick.end - 0.8).abs() < 1e-6);
+        assert!(!back_quick.pitch_track);
+        assert!((back_quick.tune_cents - 12.0).abs() < 1e-6);
+        assert!((back_quick.sustain - 0.5).abs() < 1e-6);
+    }
+
     #[test]
     fn a_muted_note_survives_saving_and_reopening() {
         let mut p = Project::demo();

@@ -921,3 +921,5 @@ Events = 事件
 TrueMIDI = TrueMIDI
 Ruler = 标尺
 Logic Project = Logic 项目
+Quick Sampler… = Quick Sampler…
+Open the Quick Sampler window = 打开 Quick Sampler 窗口

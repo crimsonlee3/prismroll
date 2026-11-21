@@ -174,7 +174,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
                         );
                     }
                     // Looped region, then the start/end handles on top.
-                    if q.looped {
+                    if matches!(
+                        q.mode,
+                        crate::model::QuickMode::Loop | crate::model::QuickMode::Sustain
+                    ) {
                         let a = rect.left() + q.loop_start * w;
                         let b = rect.left() + q.loop_end * w;
                         ui.painter().rect_filled(
@@ -237,7 +240,13 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
 
             // ---- controls
             ui.horizontal(|ui| {
-                ui.checkbox(&mut q.looped, "Loop");
+                egui::ComboBox::from_id_salt("quick_mode")
+                    .selected_text(q.mode.label())
+                    .show_ui(ui, |ui| {
+                        for mode in crate::model::QuickMode::ALL {
+                            ui.selectable_value(&mut q.mode, mode, mode.label());
+                        }
+                    });
                 ui.checkbox(&mut q.pitch_track, "Pitch tracking");
                 ui.label(egui::RichText::new("Tune").size(10.0).color(DIM));
                 ui.add(
@@ -298,7 +307,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, window: &mut Option<QuickSampl
                 sampler.source = SamplerSource::Audio {
                     path,
                     root,
-                    looped: q.looped,
+                    looped: matches!(
+                        q.mode,
+                        crate::model::QuickMode::Loop | crate::model::QuickMode::Sustain
+                    ),
                 };
             }
         }
