@@ -5,6 +5,24 @@ exists for it. What they do share is the filesystem and this git repository. So 
 the link: a mailbox both sessions read and write, committed like any other artefact so that neither
 session can lose a message to a lost working tree.
 
+## Checkout ownership — the standing rule
+
+**The PMO & Special Projects Office owns this checkout.** That means:
+
+1. **PMO decides who writes what, and when.** Delivery works in the checkout day to day, but only
+   on the files its current ticket names. Anything outside those files is the PMO's.
+2. **PMO owns these paths outright** — delivery reads them, never writes them: `claude/**`
+   (handoffs, `COMMS/`, `TEAM-PLAN.md`, design docs), and any programme or tracker file.
+3. **PMO owns the branch state.** The `pro-wave` tip, merges and rebases are the PMO's call.
+   Delivery pushes its own commits to its own work, and if a push is rejected it fetches and
+   rebases; if that produces a conflict in a PMO-owned path, it **stops and reports** rather than
+   forcing anything through.
+4. **Two sessions never write the same file at the same time.** Before writing, check `git status`
+   and the newest entries in `claude/COMMS/`. If a file is already dirty from another session,
+   that file is not yours to touch in this turn.
+5. **PMO decides build and delivery**: what gets built, what gets installed on Traven's machine,
+   and what is announced as done. Delivery reports evidence; PMO accepts or rejects it.
+
 ## Roles
 
 | Session | Role | Owns |

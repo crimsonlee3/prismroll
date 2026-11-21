@@ -1,5 +1,9 @@
 # Stock plug-ins: how the work is split (team plan)
 
+> **Checkout ownership: the PMO & Special Projects Office owns this checkout.** One owner per file,
+> no two sessions writing the same file at once, and the PMO decides build/install/announce. See
+> `claude/COMMS/README.md` for the full standing rule.
+
 Traven's bar, verbatim: **"I want those plugins to be exactly the way Claude drew them and had the
 functionality of like the FF or the bugs"** — i.e. the mockups in `claude/plugin-design/` *to the
 pixel*, with FabFilter-class functionality, not a lookalike shell.
