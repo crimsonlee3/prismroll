@@ -36,6 +36,13 @@ pub enum LiveNote {
     Modulation {
         val: u8,
     },
+    /// A controller message (0xb0) that is not the sustain pedal, with the channel it came on.
+    /// The MIDI path hands it to MIDI Learn; it is never recorded as a note or a lane value.
+    Control {
+        number: u8,
+        channel: u8,
+        value: u8,
+    },
 }
 
 /// What [`update`] did, for the app to react to (selection, messages).
@@ -143,8 +150,15 @@ fn remember_played(rec: &mut Recorder, p: &Project, input: &[LiveNote], recordin
         }
         if !recording {
             let room = MAX_PLAYED.saturating_sub(rec.played.len());
-            rec.played
-                .extend(input.iter().take(room).map(|note| (now, *note)));
+            rec.played.extend(
+                input
+                    .iter()
+                    // Controller messages are for MIDI Learn: keeping them out of the
+                    // performance means they cannot lengthen a note at Capture either.
+                    .filter(|note| !matches!(note, LiveNote::Control { .. }))
+                    .take(room)
+                    .map(|note| (now, *note)),
+            );
         }
     }
     rec.was_playing = p.playing;
@@ -205,6 +219,8 @@ pub fn capture(rec: &mut Recorder, p: &mut Project) -> Option<(usize, usize)> {
                 num: MODULATION_WHEEL,
                 val: u16::from(val),
             }),
+            // A learned controller moves a plug-in parameter; it is not part of a take.
+            LiveNote::Control { .. } => {}
         }
     }
     for i in open.into_values() {
@@ -362,6 +378,8 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
                 num: MODULATION_WHEEL,
                 val: u16::from(val),
             }),
+            // A learned controller moves a plug-in parameter; it is not recorded.
+            LiveNote::Control { .. } => {}
         }
     }
     // Held notes keep growing, and so does the region.
@@ -602,6 +620,61 @@ mod tests {
             .any(|c| c.num == PITCH_BEND && c.val == 16383));
         // (A recording also starts with the pedal's state.)
         assert!(controls.len() >= 2);
+    }
+
+    #[test]
+    fn a_controller_is_never_recorded_and_never_captured_as_a_performance() {
+        // While recording, a learned controller creates no note and no lane value.
+        let mut p = project();
+        let mut rec = Recorder::default();
+        p.recording = true;
+        p.playing = true;
+        update(&mut rec, &mut p, &[]);
+        p.position_beats = 1.0;
+        update(
+            &mut rec,
+            &mut p,
+            &[
+                on(60),
+                LiveNote::Control {
+                    number: 74,
+                    channel: 3,
+                    value: 100,
+                },
+                off(60),
+            ],
+        );
+        let r = &p.tracks[0].regions[0];
+        assert_eq!(r.notes.len(), 1, "the controller is not a note");
+        assert_eq!(r.notes[0].pitch, 60);
+        assert!(
+            !r.controls.iter().any(|c| c.num == 74),
+            "the controller is not a lane value"
+        );
+        p.playing = false;
+        assert_eq!(
+            update(&mut rec, &mut p, &[]),
+            Outcome::Finished(Some((0, 0)))
+        );
+
+        // While only playing, it is not remembered for Capture Recording either.
+        let mut p = project();
+        let mut rec = Recorder::default();
+        p.playing = true;
+        update(
+            &mut rec,
+            &mut p,
+            &[LiveNote::Control {
+                number: 74,
+                channel: 3,
+                value: 1,
+            }],
+        );
+        assert!(rec.played.is_empty(), "a controller is not a performance");
+        p.playing = false;
+        update(&mut rec, &mut p, &[]);
+        assert_eq!(capture(&mut rec, &mut p), None);
+        assert!(p.tracks[0].regions.is_empty());
     }
 
     #[test]

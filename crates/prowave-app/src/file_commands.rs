@@ -166,8 +166,18 @@ impl App {
 
     fn do_file_cmd(&mut self, cmd: FileCmd, ctx: &egui::Context) {
         match cmd {
-            FileCmd::New | FileCmd::Close => self.replace(Project::empty(), None),
-            FileCmd::NewFrom(t) => self.replace(t.project(), None),
+            FileCmd::New | FileCmd::Close => {
+                // The preset windows' snapshots and the MIDI Learn mappings belong to the
+                // project that was open: a fresh project starts without them.
+                crate::fx_presets::clear();
+                crate::midi_learn::clear_all();
+                self.replace(Project::empty(), None);
+            }
+            FileCmd::NewFrom(t) => {
+                crate::fx_presets::clear();
+                crate::midi_learn::clear_all();
+                self.replace(t.project(), None);
+            }
             FileCmd::Open => {
                 if let Some(path) = dialog().set_title(tr("Open Project")).pick_file() {
                     self.open(&path, ctx);
@@ -546,6 +556,10 @@ mod tests {
 
     #[test]
     fn new_with_unsaved_changes_asks_first() {
+        // New also forgets the per-project plug-in and MIDI Learn state: the locks keep that
+        // apart from the tests that exercise those tables.
+        let _fx = crate::fx_presets::test_lock();
+        let _midi = crate::midi_learn::test_lock();
         let ctx = egui::Context::default();
 
         let mut clean = app();
@@ -571,6 +585,41 @@ mod tests {
         });
         out.textures_delta.clear();
         assert_eq!(dirty.ui.ask_save, Some(FileCmd::New));
+    }
+
+    /// File > New must not carry one project's preset snapshots or learned controllers into
+    /// the next project.
+    #[test]
+    fn new_forgets_the_previous_projects_presets_and_midi_learn() {
+        let _fx = crate::fx_presets::test_lock();
+        let _midi = crate::midi_learn::test_lock();
+        let ctx = egui::Context::default();
+        let mut a = app();
+
+        let mut snapshot = [0.0; prowave_engine::MAX_FX_PARAMS];
+        snapshot[0] = -24.0;
+        crate::fx_presets::ab_store(0, 0, 0, &snapshot);
+        assert!(crate::fx_presets::ab_params(0, 0, 0).is_some());
+        crate::midi_learn::begin_learn(0, 0, 0);
+        assert_eq!(
+            crate::midi_learn::apply(0, 74, 0, 127).map(|(slot, param, _)| (slot, param)),
+            Some((0, 0))
+        );
+        assert_eq!(crate::midi_learn::mappings().len(), 1);
+
+        // The stored snapshot is part of what a save writes, so the project counts as changed.
+        a.saved = content(&a.project);
+        a.run_file_cmd(FileCmd::New, &ctx);
+        assert!(a.ui.ask_save.is_none(), "nothing to lose: New runs at once");
+        assert!(
+            crate::fx_presets::ab_params(0, 0, 0).is_none(),
+            "the old project's snapshots are gone"
+        );
+        assert!(
+            crate::midi_learn::mappings().is_empty(),
+            "the old project's learned controllers are gone"
+        );
+        assert!(!crate::midi_learn::pending(), "no pending Learn");
     }
 
     #[test]

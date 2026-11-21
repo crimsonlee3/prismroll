@@ -1138,6 +1138,19 @@ impl App {
             .tracks
             .get(track)
             .is_some_and(|t| t.kind != model::TrackKind::Audio);
+        // Controller messages are MIDI Learn's only: a mapped one moves its effect parameter
+        // through the strip's automation (so Touch, Latch and Write record it), and it does
+        // nothing else — no note, no recording, no monitoring change.
+        for note in &input {
+            if let recorder::LiveNote::Control {
+                number,
+                channel,
+                value,
+            } = *note
+            {
+                midi_learn_control(p, track, number, channel, value);
+            }
+        }
         for note in &input {
             if !plays {
                 break;
@@ -1166,6 +1179,8 @@ impl App {
                 recorder::LiveNote::Sustain { .. } | recorder::LiveNote::Pressure { .. } => {
                     continue
                 }
+                // MIDI Learn's, handled above: a learned controller makes no sound.
+                recorder::LiveNote::Control { .. } => continue,
             });
         }
         // Record on an audio track is the audio recorder's (see `record_audio`).
@@ -1601,6 +1616,28 @@ impl eframe::App for App {
         self.track_history(&ctx);
         window_chrome::resize_edges(&ctx);
     }
+}
+
+/// A controller message for MIDI Learn: when a mapping (or a pending Learn) covers
+/// `(number, channel)` on `track`, the effect parameter it names moves through the strip's
+/// automation exactly as a knob does, so Touch, Latch and Write record it. Returns the target
+/// that moved, if any.
+fn midi_learn_control(
+    p: &mut Project,
+    track: usize,
+    number: u8,
+    channel: u8,
+    value: u8,
+) -> Option<prowave_engine::AutoTarget> {
+    if track >= p.tracks.len() {
+        return None;
+    }
+    let (slot, param, norm) = crate::midi_learn::apply(track, number, channel, value)?;
+    let target = prowave_engine::AutoTarget::Fx { slot, param };
+    let v = crate::automation::natural(&p.tracks[track], target, norm);
+    p.tracks[track].auto.shown = target;
+    crate::automation::moved(&mut p.tracks[track], target, v);
+    Some(target)
 }
 
 /// The in-window menu bar; on macOS, where the menus are in the system menu bar, only a line
@@ -2347,6 +2384,60 @@ mod tests {
         let icon = eframe::icon_data::from_png_bytes(super::APP_ICON_PNG).unwrap();
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
+
+    /// The MIDI path's controller handling: a learned controller drives its effect parameter
+    /// through the same automation entry point a knob uses, so Touch, Latch and Write see it.
+    #[test]
+    fn a_learned_controller_moves_its_parameter_through_the_strip_automation() {
+        use super::midi_learn_control;
+        use crate::model::{AutoMode, Insert, Project};
+
+        let _guard = crate::midi_learn::test_lock();
+        crate::midi_learn::clear_all();
+
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(prowave_engine::FxKind::Compressor)];
+        p.tracks[0].auto.mode = AutoMode::Touch;
+        let param = 2usize;
+        let info = p.tracks[0].inserts[0].kind.params()[param];
+        let target = prowave_engine::AutoTarget::Fx { slot: 0, param: 2 };
+        let value = |p: &Project| p.tracks[0].inserts[0].params[param];
+
+        // A Learn in progress takes the first controller message and moves the parameter.
+        crate::midi_learn::begin_learn(0, 0, 2);
+        assert_eq!(midi_learn_control(&mut p, 0, 74, 3, 0), Some(target));
+        assert!(!crate::midi_learn::pending(), "the Learn took the message");
+        assert_eq!(value(&p), info.from_norm(0.0), "the parameter moved");
+        assert_eq!(p.tracks[0].auto.shown, target, "the editor follows it");
+        assert_eq!(
+            p.tracks[0].auto.held,
+            Some(target),
+            "Touch holds it, so the lane is written"
+        );
+
+        // The learned controller keeps moving it, on its channel only.
+        assert_eq!(midi_learn_control(&mut p, 0, 74, 3, 127), Some(target));
+        assert_eq!(value(&p), info.from_norm(1.0));
+        assert_eq!(
+            midi_learn_control(&mut p, 0, 74, 2, 127),
+            None,
+            "another channel"
+        );
+        assert_eq!(
+            midi_learn_control(&mut p, 0, 75, 3, 127),
+            None,
+            "another controller"
+        );
+        assert_eq!(
+            value(&p),
+            info.from_norm(1.0),
+            "unmapped messages do nothing"
+        );
+        // A track that does not exist cannot be learned or moved.
+        assert_eq!(midi_learn_control(&mut p, 9, 74, 3, 127), None);
+
+        crate::midi_learn::clear_all();
     }
 }
 

@@ -36,8 +36,10 @@ fn pick_port(names: &[String], preferred: Option<&str>, avoided: Option<&str>) -
         })
 }
 
-/// The note, sustain pedal, pitch bend or channel pressure in a raw MIDI message, if it is one
-/// (Note On with velocity 0 is a Note Off). The channel is ignored; other messages are too.
+/// The note, sustain pedal, pitch bend, channel pressure or controller in a raw MIDI message,
+/// if it is one (Note On with velocity 0 is a Note Off). Every controller other than the pedal
+/// becomes a [`LiveNote::Control`] with its channel, for MIDI Learn; other messages are
+/// ignored.
 pub fn parse(msg: &[u8]) -> Option<LiveNote> {
     let status = *msg.first()?;
     match status & 0xf0 {
@@ -68,6 +70,12 @@ pub fn parse(msg: &[u8]) -> Option<LiveNote> {
                 0xb0 if pitch == crate::recorder::SUSTAIN => {
                     Some(LiveNote::Sustain { val: vel.min(127) })
                 }
+                // Every other controller is a MIDI Learn candidate: keep the channel too.
+                0xb0 => Some(LiveNote::Control {
+                    number: pitch,
+                    channel: status & 0x0f,
+                    value: vel.min(127),
+                }),
                 0x90 if vel > 0 => Some(LiveNote::On {
                     pitch,
                     vel: vel.min(127),
@@ -209,6 +217,51 @@ mod tests {
     }
 
     #[test]
+    fn other_controllers_become_control_events_with_their_channel() {
+        // Modulation (CC 1) on channel 1.
+        assert_eq!(
+            parse(&[0xb0, 1, 127]),
+            Some(LiveNote::Control {
+                number: 1,
+                channel: 0,
+                value: 127
+            })
+        );
+        // CC 74 on channel 4 (status 0xb3).
+        assert_eq!(
+            parse(&[0xb3, 74, 64]),
+            Some(LiveNote::Control {
+                number: 74,
+                channel: 3,
+                value: 64
+            })
+        );
+        // Any controller can be learned, including one this app has no use for.
+        assert_eq!(
+            parse(&[0xbf, 7, 0]),
+            Some(LiveNote::Control {
+                number: 7,
+                channel: 15,
+                value: 0
+            })
+        );
+        // The pedal is still the pedal, not a controller, on any channel.
+        assert_eq!(
+            parse(&[0xb3, 64, 127]),
+            Some(LiveNote::Sustain { val: 127 })
+        );
+        // A data byte that is not one of the seven bits is clamped.
+        assert_eq!(
+            parse(&[0xb0, 1, 255]),
+            Some(LiveNote::Control {
+                number: 1,
+                channel: 0,
+                value: 127
+            })
+        );
+    }
+
+    #[test]
     fn pitch_bend_and_channel_pressure_are_live_events() {
         assert_eq!(
             parse(&[0xe0, 0, 64]),
@@ -228,7 +281,15 @@ mod tests {
 
     #[test]
     fn other_messages_are_ignored() {
-        assert_eq!(parse(&[0xb0, 1, 127]), None, "modulation");
+        assert_eq!(
+            parse(&[0xb0, 1, 127]),
+            Some(LiveNote::Control {
+                number: 1,
+                channel: 0,
+                value: 127
+            }),
+            "modulation is a controller message, not ignored"
+        );
         assert_eq!(parse(&[0xf8]), None, "clock");
         assert_eq!(parse(&[0x90, 60]), None, "cut short");
         assert_eq!(parse(&[0x90, 200, 100]), None, "pitch out of range");
