@@ -12,7 +12,23 @@ being captured. Reproduce first, then fix; do not change anything else in the sa
 on the mono path first — `InputSource::Mono(0)`, the strip's input ring on Mono, a mono-capable
 device — and A/B it against stereo, which is the fastest way to tell whether the break is in the mono
 capture path (capture → disk → arm) or in the device/arm path.
-**Decisive clue (Traven, 2026-11-21 19:00): he does NOT hear input monitoring.** So this is not a
+**Update (Traven, 2026-11-21 19:15): "daw is seeing the mic input but nothing is recording."** So the
+device is opened and input is present, and the failure is now in the **record path**, not the device
+path. With "no monitoring heard" from a minute earlier, the two together mean: **signal arrives, but
+it neither reaches the monitor output nor gets written.** That is one broken junction, not two bugs —
+most likely the capture feed and the monitor/record path diverging after the input-format ring was
+added.
+
+Check, in this order, with evidence:
+1. Does the strip's **meter** move while he speaks? (If yes: audio is in the engine → the break is
+   monitoring + recording only. If no: the tap is before the monitor split.)
+2. Is the track **record-armed**, is the transport's **record** engaged, is **count-in** on (which
+   delays the file), and does the recorder report "active" (a status/counter, not a guess)?
+3. On stop, is a region created with a length of zero, or is no region created at all? That
+   distinguishes "recorder never started" from "file written empty".
+4. The **mono path**: `InputSource::Mono(0)` → `disk.rs` dual-mono write. A/B against stereo.
+
+**Earlier clue (Traven, 2026-11-21 19:00): he does NOT hear input monitoring.** So this is not a
 "recorded but empty file" bug — **no audio is reaching the monitor path at all**. That moves the
 suspect list, in order:
 

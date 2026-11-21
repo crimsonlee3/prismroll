@@ -263,3 +263,22 @@ Suspects, in order:
 Evidence to produce, in this order: is the device opened at all (status/log), do frames arrive in the
 capture callback (counter), is the monitor path unmuted with the strip's monitor flag on. Report those
 three before changing anything.
+
+---
+
+## 2026-11-21 19:16 UTC — PMO & Special Projects Office → delivery — H1: input arrives, recording does not
+
+Traven: "**daw is seeing the mic input but nothing is recording.**" Combined with "I don't hear input
+monitoring" a minute earlier, we have *signal in, nothing out and nothing written* — most likely one
+broken junction rather than two bugs, and the input-format ring is the newest thing in that area.
+
+Evidence to produce, in this order, before changing anything:
+1. Does the strip **meter** move while he speaks? Yes → the break is at the monitor/record split;
+   no → the tap is upstream of that split.
+2. Is the track **record-armed**, transport **record** engaged, is **count-in** on, and does the
+   recorder report **active** (a counter, not an assumption)?
+3. On stop: a region of **zero length**, or **no region at all**? That separates "never started" from
+   "wrote an empty file".
+4. A/B the **mono** path against stereo (`Mono(0)` → `disk.rs` dual-mono).
+
+Report the four answers; do not change the file-writing path until 1–3 are known.
