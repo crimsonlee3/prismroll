@@ -14,7 +14,10 @@ use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense,
     Shape, Stroke, StrokeKind, Ui,
 };
-use prowave_engine::{FxKind, ParamInfo, AMP_CABS, AMP_MODELS};
+use prowave_engine::{
+    delay_time_ms, oversampling_latencies, FxKind, ParamInfo, AMP_CABS, AMP_MODELS,
+    DELAY_DIVISION_NAMES, OVERSAMPLING_NAMES,
+};
 
 /// Sample rate the curve of the EQs is drawn for.
 const CURVE_RATE: f32 = 48_000.0;
@@ -174,6 +177,15 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     };
     let title = format!("{} · {}", owner, insert.label());
     let beat = p.position_beats;
+    // The tempo the delay's sync divisions are measured against, taken at the window's beat so
+    // a tempo change re-times the readout the moment it is reached.
+    let bpm = p.tempo_at(beat);
+    // The output's sample rate, for the latency the oversampling selector reports. A measuring
+    // run without a device (or with audio off) falls back to the EQ curve's rate.
+    let sample_rate = s
+        .audio_info
+        .as_ref()
+        .map_or(CURVE_RATE, |info| info.sample_rate as f32);
     let mut edited = insert;
     let mut edits: Vec<Edit> = Vec::new();
     let (_, family_name, accent) = family(edited.kind);
@@ -214,6 +226,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     track,
                     slot,
                     beat,
+                    bpm,
                     reduction,
                     input_level,
                     accent,
@@ -250,12 +263,16 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     ui,
                     win,
                     &mut edited,
+                    track,
+                    beat,
+                    sample_rate,
                     input_level,
                     reduction,
                     ti,
                     slot,
                     &mut view,
                     &live,
+                    &mut edits,
                 );
             });
             fx_look::finish_window(ui, win_rect);
@@ -893,12 +910,16 @@ fn bottom_bar(
     ui: &mut Ui,
     win: Rect,
     edited: &mut Insert,
+    track: &Track,
+    beat: f64,
+    sample_rate: f32,
     input_level: f32,
     reduction: f32,
     ti: usize,
     slot: usize,
     view: &mut FxView,
     live: &fx_look::analysis::Live,
+    edits: &mut Vec<Edit>,
 ) {
     let bar = Rect::from_min_size(
         pos2(win.left(), win.bottom() - fx_look::BOTTOM_BAR_H),
@@ -994,71 +1015,99 @@ fn bottom_bar(
         }
     }
 
-    // Oversampling: the switch never pretends to be live. `Off` is the state every engine effect
-    // runs in; the faster settings are drawn quiet with the reason on hover — either the engine
-    // has no oversampled path yet, or the effect always oversamples internally and is fixed.
-    divider(painter, pos2(x, cy), bar.height());
-    x += 12.0;
-    let support = oversampling_support(edited.kind);
-    let os_label = if win.width() >= 880.0 {
-        tr("Oversampling")
-    } else {
-        tr("OS")
-    };
-    fx_look::label_text(
-        painter,
-        pos2(x, cy),
-        os_label,
-        if support.is_some() {
-            fx_look::tokens::label()
+    // Oversampling: a real Off / 2× / 4× / 8× / 16× selector where the engine has the path, with
+    // the latency it adds on hover; the Amp Designer's built-in 2× stays a fixed note. An
+    // effect with no oversampled path simply has no item here — nothing is drawn dead.
+    if let Some(support) = oversampling_support(edited.kind) {
+        divider(painter, pos2(x, cy), bar.height());
+        x += 12.0;
+        let os_label = if win.width() >= 880.0 {
+            tr("Oversampling")
         } else {
-            fx_look::tokens::faint()
-        },
-        fx_look::TrackAlign::Left,
-    );
-    x += if win.width() >= 880.0 { 82.0 } else { 26.0 };
-    for (k, label) in [tr("Off"), "2×", "4×"].iter().enumerate() {
-        let color = if k == 0 {
-            fx_look::tokens::text()
-        } else {
-            fx_look::tokens::faint()
+            tr("OS")
         };
-        let galley =
-            painter.layout_no_wrap((*label).to_string(), FontId::proportional(10.5), color);
-        let w = galley.size().x.max(12.0) + 8.0;
-        let rect = Rect::from_min_size(pos2(x, cy - 9.0), egui::vec2(w, 18.0));
-        if k == 0 {
-            painter.rect_filled(
-                rect,
-                CornerRadius::same(5),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
-            );
-        }
-        painter.galley(
-            pos2(
-                rect.center().x - galley.size().x / 2.0,
-                cy - galley.size().y / 2.0,
-            ),
-            galley,
-            color,
+        fx_look::label_text(
+            painter,
+            pos2(x, cy),
+            os_label,
+            fx_look::tokens::label(),
+            fx_look::TrackAlign::Left,
         );
-        let why = match (k, support) {
-            (0, _) => {
-                tr("Oversampling is off: the effect runs at the session's sample rate.").to_string()
+        x += if win.width() >= 880.0 { 82.0 } else { 26.0 };
+        match support {
+            Oversampling::Selector(param) => {
+                let lit = shown(edited, track, slot, param, beat)
+                    .round()
+                    .clamp(0.0, OVERSAMPLING_NAMES.len() as f32 - 1.0)
+                    as usize;
+                let mut labels = OVERSAMPLING_NAMES;
+                labels[0] = tr("Off");
+                let width = fx_look::segmented_width(painter, &labels, 10.5);
+                let track_rect =
+                    Rect::from_center_size(pos2(x + width / 2.0, cy), egui::vec2(width, 26.0));
+                fx_look::segmented_track(painter, track_rect);
+                let latencies = oversampling_latencies(sample_rate);
+                let items = fx_look::segmented_item_rects(painter, track_rect, &labels, 10.5);
+                for (value, rect) in items.iter().enumerate() {
+                    let response = ui.interact(
+                        *rect,
+                        ui.make_persistent_id(("fx_overs", value, ti, slot)),
+                        Sense::click(),
+                    );
+                    fx_look::segmented_item(
+                        painter,
+                        *rect,
+                        labels[value],
+                        10.5,
+                        value == lit,
+                        response.hovered(),
+                    );
+                    // The position's latency, from the engine's own table for the output rate.
+                    let why = if value == 0 {
+                        tr("Oversampling is off: the effect runs at the session's sample rate.")
+                            .to_string()
+                    } else if fx_look::help_mode(ui.ctx()) {
+                        tr("Oversampling: the effect runs at the chosen multiple of the session rate and adds latency.").to_string()
+                    } else {
+                        trf(
+                            "{}: {} samples of latency at {} Hz.",
+                            &[
+                                &labels[value],
+                                &latencies[value],
+                                &format!("{sample_rate:.0}"),
+                            ],
+                        )
+                    };
+                    if response.on_hover_text(why).clicked() {
+                        edits.push(Edit {
+                            param,
+                            value: value as f32,
+                            ended: true,
+                        });
+                    }
+                }
+                x += width + 4.0;
             }
-            (_, None) => {
-                tr("Not available: this effect has no oversampling path in the engine yet.")
-                    .to_string()
+            Oversampling::Fixed(note) => {
+                // The Amp Designer oversamples around its valves already; the note says so.
+                let text = trf("Fixed: {}.", &[&note]);
+                let faint = fx_look::tokens::faint();
+                let font = FontId::proportional(10.5);
+                let galley = painter.layout_no_wrap(text.clone(), font, faint);
+                let rect = Rect::from_min_size(
+                    pos2(x, cy - galley.size().y / 2.0),
+                    egui::vec2(galley.size().x, galley.size().y),
+                );
+                painter.galley(rect.min, galley, faint);
+                ui.interact(
+                    rect.expand2(egui::vec2(0.0, 6.0)),
+                    ui.make_persistent_id(("fx_overs_fixed", ti, slot)),
+                    Sense::hover(),
+                )
+                .on_hover_text(text);
+                x += rect.width() + 4.0;
             }
-            (_, Some(fixed)) => trf("Fixed: {}.", &[&fixed]),
-        };
-        ui.interact(
-            rect,
-            ui.make_persistent_id(("fx_overs", k, ti, slot)),
-            Sense::hover(),
-        )
-        .on_hover_text(why);
-        x += w + 4.0;
+        }
     }
 
     // The Analyzer button: click to cycle input → input and output → off.
@@ -1254,14 +1303,28 @@ fn bottom_bar(
     ));
 }
 
-/// Whether an effect can really oversample, and how. `None` means the engine has no path for
-/// it, so the bottom-bar switch stays off and explains itself on hover.
-fn oversampling_support(kind: FxKind) -> Option<&'static str> {
-    match kind {
+/// How an effect oversamples. Besides the effects that expose the engine's Oversampling
+/// parameter, the Amp Designer always runs its valves at twice the rate, which is a fixed note
+/// rather than a choice.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Oversampling {
+    /// The engine parameter the bottom bar's selector sets (its index in [`FxKind::params`]).
+    Selector(usize),
+    /// Built in at a fixed factor; the note says what it does.
+    Fixed(&'static str),
+}
+
+/// Whether an effect can oversample, and how. `None` means the engine has no oversampled path
+/// for it, so the bottom bar shows no oversampling item at all.
+fn oversampling_support(kind: FxKind) -> Option<Oversampling> {
+    if kind == FxKind::Amp {
         // The Amp Designer already runs its valves at twice the rate internally.
-        FxKind::Amp => Some("2× around the valves, built in"),
-        _ => None,
+        return Some(Oversampling::Fixed("2× around the valves, built in"));
     }
+    kind.params()
+        .iter()
+        .position(|info| info.name == "Oversampling")
+        .map(Oversampling::Selector)
 }
 
 /// Draws the effect's display, behind the bars and the floating control panel.
@@ -1273,6 +1336,7 @@ fn display(
     track: &Track,
     slot: usize,
     beat: f64,
+    bpm: f32,
     reduction: f32,
     input_level: f32,
     accent: Color32,
@@ -1328,8 +1392,32 @@ fn display(
                     .max_rect(area)
                     .id_salt(("fx_visual", slot)),
             );
-            visual(&mut visual_ui, insert, reduction, beat, accent);
+            visual(
+                &mut visual_ui,
+                insert,
+                reduction,
+                beat,
+                bpm,
+                slot,
+                accent,
+                edits,
+            );
         }
+    }
+}
+
+/// Whether a parameter is drawn by the window itself instead of the generic knob rack: the
+/// Oversampling position (the bottom bar's selector), and the Tape Delay's Sync and Division
+/// (the delay display's own controls). The parameter indices themselves never change.
+fn drawn_elsewhere(kind: FxKind, param: usize) -> bool {
+    match kind {
+        // Parameters 0..=4 keep their free-time meaning; Sync and Division are appended at 5
+        // and 6, so old five-parameter projects are untouched.
+        FxKind::Delay => param >= 5,
+        _ => kind
+            .params()
+            .get(param)
+            .is_some_and(|info| info.name == "Oversampling"),
     }
 }
 
@@ -1368,7 +1456,13 @@ fn control_panel(
     }
 
     let params = insert.kind.params();
-    let n = params.len();
+    // The window draws a few controls itself: the bottom bar's Oversampling selector and the
+    // Tape Delay's Sync/Division, which live in the delay display. They must not turn into
+    // knobs as well, so the rack shows every other parameter (in parameter order, unchanged).
+    let knobs: Vec<usize> = (0..params.len())
+        .filter(|param| !drawn_elsewhere(insert.kind, *param))
+        .collect();
+    let n = knobs.len();
     if n == 0 {
         return;
     }
@@ -1420,6 +1514,11 @@ fn control_panel(
         }
     }
 
+    // The Tape Delay's Time is a note value while Sync is on: the knob then shows the division
+    // and stays put, because the delay display owns the Sync and Division controls.
+    let delay_sync = insert.kind == FxKind::Delay && insert.params[5] >= 0.5;
+    let delay_division = (insert.params[6].round() as usize).min(DELAY_DIVISION_NAMES.len() - 1);
+    let delay_note = DELAY_DIVISION_NAMES[delay_division];
     let size = fx_look::KNOB_SIZE;
     let gap = 10.0;
     let row_h = size + 27.0;
@@ -1434,7 +1533,7 @@ fn control_panel(
         let left = panel.center().x - width / 2.0;
         let top = panel.bottom() - 8.0 - row_h - (rows - 1 - row) as f32 * (row_h + 3.0);
         for i in 0..count {
-            let k = first + i;
+            let k = knobs[first + i];
             let info = &params[k];
             let mut renamed;
             let info = if insert.kind == FxKind::Compressor && k == 4 {
@@ -1452,8 +1551,21 @@ fn control_panel(
             let value = played
                 .map(|n| info.from_norm(n))
                 .unwrap_or(insert.params[k]);
-            let locked = played.is_some() || !automation::editable(track, target);
+            let mut locked = played.is_some() || !automation::editable(track, target);
+            if insert.kind == FxKind::Delay && k == 0 && delay_sync {
+                locked = true;
+            }
             let automated = !track.auto.lane(target).is_empty();
+            // In sync mode the Time knob reads the note division the engine repeats at.
+            let delay_text = |v: f32| {
+                if delay_sync {
+                    delay_note.to_string()
+                } else {
+                    format!("{v:.1} ms")
+                }
+            };
+            let text: Option<&dyn Fn(f32) -> String> =
+                (insert.kind == FxKind::Delay && k == 0).then_some(&delay_text);
             let cell = Rect::from_min_size(
                 pos2(left + i as f32 * (size + gap), top),
                 egui::vec2(size, row_h),
@@ -1475,7 +1587,7 @@ fn control_panel(
                 automated,
                 accent,
                 insert.kind,
-                None,
+                text,
                 size,
                 k,
                 ti,
@@ -4999,14 +5111,24 @@ fn plugin_controls(
 
 /// The title strip: the effect's family, Bypass and Reset.
 /// The bespoke visualization of each effect.
-fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color32) {
+#[allow(clippy::too_many_arguments)]
+fn visual(
+    ui: &mut Ui,
+    insert: &Insert,
+    reduction: f32,
+    beat: f64,
+    bpm: f32,
+    slot: usize,
+    accent: Color32,
+    edits: &mut Vec<Edit>,
+) {
     let params = insert.kind.clamp_params(insert.params);
     match insert.kind {
         FxKind::Compressor | FxKind::Gate | FxKind::Limiter => {
             transfer_curve(ui, insert.kind, &params, reduction, accent)
         }
         FxKind::MultiComp => multicomp(ui, &params, reduction, accent),
-        FxKind::Delay => delay_panel(ui, &params, accent),
+        FxKind::Delay => delay_panel(ui, &params, bpm, slot, accent, edits),
         FxKind::Chorus => chorus_panel(ui, &params, accent),
         FxKind::Phaser => phaser_panel(ui, &params, beat, accent),
         FxKind::Overdrive => drive_panel(ui, &params, accent),
@@ -5789,60 +5911,155 @@ fn multicomp(
 }
 
 /// The delay line: taps at multiples of the delay, with feedback fading them out.
-fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    inset(ui, |g, rect| {
-        let time = params[0].max(1.0);
-        let feedback = params[1].clamp(0.0, 0.95);
-        let ping = params[3] >= 0.5;
-        let mix = params[4].clamp(0.0, 1.0);
-        let mid = rect.center().y;
+/// The delay display's readout: the note division and the resulting time while Sync is on, the
+/// free time in milliseconds otherwise, then the feedback. Pure, so the tempo behaviour is
+/// tested without a window.
+fn delay_readout(params: &[f32; prowave_engine::MAX_FX_PARAMS], bpm: f32) -> String {
+    let time = delay_time_ms(params, bpm);
+    let feedback = params[1].clamp(0.0, 0.95);
+    if params[5] >= 0.5 {
+        let division = (params[6].round() as usize).min(DELAY_DIVISION_NAMES.len() - 1);
+        format!(
+            "{} · {:.0} ms · fb {:.0}%",
+            DELAY_DIVISION_NAMES[division],
+            time,
+            feedback * 100.0
+        )
+    } else {
+        format!("{:.0} ms · fb {:.0}%", time, feedback * 100.0)
+    }
+}
+
+/// The delay display: taps at multiples of the repeat time, with feedback fading them out. When
+/// Sync is on the repeat is a note division of the project tempo, so the taps and the readout
+/// re-time as the tempo changes; the Sync toggle and the fourteen divisions are its controls.
+fn delay_panel(
+    ui: &mut Ui,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    bpm: f32,
+    slot: usize,
+    accent: Color32,
+    edits: &mut Vec<Edit>,
+) {
+    let sync = params[5] >= 0.5;
+    let division = (params[6].round() as usize).min(DELAY_DIVISION_NAMES.len() - 1);
+    // The delay time the engine actually uses: the free Time knob, or the synced division at
+    // the project tempo. In free mode `delay_time_ms` ignores the tempo.
+    let time = delay_time_ms(params, bpm).max(1.0);
+    let feedback = params[1].clamp(0.0, 0.95);
+    let ping = params[3] >= 0.5;
+    let mix = params[4].clamp(0.0, 1.0);
+
+    let (full, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    // The taps keep the upper part; the Sync controls sit in a strip at the bottom of the
+    // display, so both are in one picture.
+    let controls_h = 84.0;
+    let plot = Rect::from_min_max(
+        full.min,
+        pos2(
+            full.right(),
+            (full.bottom() - controls_h).max(full.top() + 70.0),
+        ),
+    );
+    let g = ui.painter_at(plot);
+    let mid = plot.center().y;
+    g.line_segment(
+        [
+            pos2(plot.left() + 16.0, mid),
+            pos2(plot.right() - 16.0, mid),
+        ],
+        Stroke::new(1.0, fx_look::tokens::grid_strong()),
+    );
+    g.text(
+        pos2(plot.left() + 16.0, mid - 10.0),
+        Align2::LEFT_BOTTOM,
+        "dry",
+        FontId::monospace(8.5),
+        dim(),
+    );
+    let span = plot.width() - 52.0;
+    let last = 4.0f32;
+    for n in 1..=4 {
+        let frac = (n as f32 / last).min(1.0);
+        let x = plot.left() + 26.0 + span * frac;
+        let level = feedback.powi(n - 1) * mix.max(0.1);
+        let y = if ping && n % 2 == 0 {
+            mid - 26.0
+        } else {
+            mid + 12.0
+        };
+        let alpha = (40.0 + 180.0 * level).min(220.0) as u8;
+        g.circle_filled(pos2(x, y), 5.5, accent.gamma_multiply(alpha as f32 / 255.0));
         g.line_segment(
-            [
-                pos2(rect.left() + 16.0, mid),
-                pos2(rect.right() - 16.0, mid),
-            ],
-            Stroke::new(1.0, fx_look::tokens::grid_strong()),
+            [pos2(x, mid), pos2(x, y)],
+            Stroke::new(1.0, accent.gamma_multiply(0.25)),
         );
         g.text(
-            pos2(rect.left() + 16.0, mid - 10.0),
-            Align2::LEFT_BOTTOM,
-            "dry",
-            FontId::monospace(8.5),
+            pos2(x, y + 9.0),
+            Align2::CENTER_TOP,
+            format!("{:.0}", time * n as f32),
+            FontId::monospace(8.0),
             dim(),
         );
-        let span = rect.width() - 52.0;
-        let last = 4.0f32;
-        for n in 1..=4 {
-            let frac = (time * n as f32 / 1000.0 / (time * last / 1000.0)).min(1.0);
-            let x = rect.left() + 26.0 + span * frac;
-            let level = feedback.powi(n - 1) * mix.max(0.1);
-            let y = if ping && n % 2 == 0 {
-                mid - 26.0
-            } else {
-                mid + 12.0
-            };
-            let alpha = (40.0 + 180.0 * level).min(220.0) as u8;
-            g.circle_filled(pos2(x, y), 5.5, accent.gamma_multiply(alpha as f32 / 255.0));
-            g.line_segment(
-                [pos2(x, mid), pos2(x, y)],
-                Stroke::new(1.0, accent.gamma_multiply(0.25)),
-            );
-            g.text(
-                pos2(x, y + 9.0),
-                Align2::CENTER_TOP,
-                format!("{:.0}", time * n as f32),
-                FontId::monospace(8.0),
-                dim(),
-            );
-        }
-        g.text(
-            pos2(rect.right() - 16.0, mid - 10.0),
-            Align2::RIGHT_BOTTOM,
-            format!("{:.0} ms · fb {:.0}%", time, feedback * 100.0),
-            FontId::monospace(8.5),
-            dim(),
-        );
-    });
+    }
+    g.text(
+        pos2(plot.right() - 16.0, mid - 10.0),
+        Align2::RIGHT_BOTTOM,
+        delay_readout(params, bpm),
+        FontId::monospace(9.0),
+        if sync { txt() } else { dim() },
+    );
+
+    // The Sync toggle, at the left of the controls strip.
+    let strip = Rect::from_min_max(pos2(full.left(), plot.bottom()), full.max);
+    let toggle_rect = Rect::from_min_size(
+        pos2(strip.left() + 14.0, strip.top() + 8.0),
+        egui::vec2(strip.width() - 28.0, 24.0),
+    );
+    let mut toggle_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(toggle_rect)
+            .layout(Layout::left_to_right(Align::Center))
+            .id_salt(("fx_delay_sync", slot)),
+    );
+    let response = fx_look::toggle(&mut toggle_ui, sync, tr("Sync to tempo"));
+    let response = fx_look::help_hover(
+        response,
+        ui.ctx(),
+        tr("The echoes follow the project tempo; the Division sets the note value."),
+    );
+    if response.clicked() {
+        edits.push(Edit {
+            param: 5,
+            value: if sync { 0.0 } else { 1.0 },
+            ended: true,
+        });
+    }
+
+    // The fourteen note divisions, below the toggle: dotted (D) and triplet (T) forms included.
+    let divisions = Rect::from_min_size(
+        pos2(strip.left() + 14.0, strip.top() + 38.0),
+        egui::vec2(strip.width() - 28.0, 26.0),
+    );
+    let mut division_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(divisions)
+            .layout(Layout::left_to_right(Align::Center))
+            .id_salt(("fx_delay_division", slot)),
+    );
+    if let Some(picked) = fx_look::segmented_help(
+        &mut division_ui,
+        egui::Id::unique(("fx_delay_division_seg", slot)),
+        &DELAY_DIVISION_NAMES,
+        division,
+        tr("The note value the echoes repeat at."),
+    ) {
+        edits.push(Edit {
+            param: 6,
+            value: picked as f32,
+            ended: true,
+        });
+    }
 }
 
 /// Chorus: two slow LFOs, one per side.
@@ -6349,6 +6566,108 @@ mod tests {
             );
             assert_eq!(s.mixer.fx_window, Some((0, slot)));
         }
+    }
+
+    #[test]
+    fn the_delay_sync_toggle_turns_the_engine_parameter_on() {
+        use crate::ui_test::Harness;
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Delay)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1000.0, 900.0);
+        let mut frame =
+            |h: &mut Harness, p: &mut Project, s: &mut UiState, events: Vec<egui::Event>| {
+                h.frame(events, |ui| show(ui.ctx(), p, s, &meters));
+            };
+        for _ in 0..3 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+            .unwrap_or(Rect::NOTHING);
+        assert!(win.width() > 800.0, "the window laid out: {win:?}");
+        // The Sync toggle sits in the display's controls strip: display top at the top bar's
+        // 44 px plus 8, the strip 84 px above the display's bottom (window bottom - 178).
+        let toggle = pos2(win.left() + 58.0, win.bottom() - 242.0);
+        let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut h,
+            &mut p,
+            &mut s,
+            vec![egui::Event::PointerMoved(toggle)],
+        );
+        frame(&mut h, &mut p, &mut s, vec![press(toggle, true)]);
+        frame(&mut h, &mut p, &mut s, vec![press(toggle, false)]);
+        frame(&mut h, &mut p, &mut s, vec![]);
+        assert_eq!(
+            p.tracks[0].inserts[0].params[5], 1.0,
+            "the Sync toggle did not write parameter 5"
+        );
+        // Sync is off again after a second click, and the free time parameters are untouched.
+        frame(
+            &mut h,
+            &mut p,
+            &mut s,
+            vec![egui::Event::PointerMoved(toggle)],
+        );
+        frame(&mut h, &mut p, &mut s, vec![press(toggle, true)]);
+        frame(&mut h, &mut p, &mut s, vec![press(toggle, false)]);
+        frame(&mut h, &mut p, &mut s, vec![]);
+        assert_eq!(p.tracks[0].inserts[0].params[5], 0.0, "sync stayed on");
+        assert_eq!(p.tracks[0].inserts[0].params[0], 375.0, "the time moved");
+    }
+
+    #[test]
+    fn the_bottom_bar_selector_sets_the_oversampling_parameter() {
+        use crate::ui_test::Harness;
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Compressor)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1000.0, 900.0);
+        let mut frame =
+            |h: &mut Harness, p: &mut Project, s: &mut UiState, events: Vec<egui::Event>| {
+                h.frame(events, |ui| show(ui.ctx(), p, s, &meters));
+            };
+        for _ in 0..3 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+            .unwrap_or(Rect::NOTHING);
+        assert!(win.width() > 700.0, "the window laid out: {win:?}");
+        // The selector follows MIDI Learn, Channel/Stereo and the "OS" label: track at
+        // win.left + 270, and the 2× item is centred about 60 px into it.
+        let two_times = pos2(win.left() + 330.0, win.bottom() - 17.0);
+        let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut h,
+            &mut p,
+            &mut s,
+            vec![egui::Event::PointerMoved(two_times)],
+        );
+        frame(&mut h, &mut p, &mut s, vec![press(two_times, true)]);
+        frame(&mut h, &mut p, &mut s, vec![press(two_times, false)]);
+        frame(&mut h, &mut p, &mut s, vec![]);
+        assert_eq!(
+            p.tracks[0].inserts[0].params[5], 1.0,
+            "the 2× position did not write the Oversampling parameter"
+        );
     }
 
     #[test]
@@ -7180,19 +7499,81 @@ mod tests {
 
     #[test]
     fn oversampling_is_offered_only_where_the_engine_has_it() {
+        // The two effects with the engine's Oversampling parameter get the selector, at that
+        // parameter's own index (4 for Overdrive, 5 for Compressor): nothing is renumbered.
+        assert_eq!(
+            oversampling_support(FxKind::Overdrive),
+            Some(Oversampling::Selector(4))
+        );
+        assert_eq!(
+            oversampling_support(FxKind::Compressor),
+            Some(Oversampling::Selector(5))
+        );
+        // The Amp Designer's 2× is built in, so it is a fixed note rather than a choice.
         assert_eq!(
             oversampling_support(FxKind::Amp),
-            Some("2× around the valves, built in")
+            Some(Oversampling::Fixed("2× around the valves, built in"))
         );
         for kind in [
-            FxKind::Compressor,
+            FxKind::Delay,
             FxKind::Limiter,
-            FxKind::Overdrive,
             FxKind::ChannelEq,
+            FxKind::MultiEq,
+            FxKind::MultiComp,
             FxKind::Gate,
+            FxKind::Filter,
+            FxKind::Chorus,
+            FxKind::Phaser,
+            FxKind::Reverb,
+            FxKind::PultEq,
         ] {
             assert_eq!(oversampling_support(kind), None, "{}", kind.name());
         }
+        // The tooltip's latency comes from the engine's table at the output rate: Off adds
+        // nothing and the factors add their half-band filters' delay.
+        let latencies = oversampling_latencies(48_000.0);
+        assert_eq!(latencies[0], 0);
+        assert_eq!(&latencies[1..], &[36, 42, 44, 45]);
+    }
+
+    #[test]
+    fn the_knob_rack_leaves_the_window_drawn_controls_out() {
+        // The bottom bar's selector owns the Oversampling parameter, so it is not a knob too...
+        assert!(drawn_elsewhere(FxKind::Overdrive, 4));
+        assert!(drawn_elsewhere(FxKind::Compressor, 5));
+        // ... and the delay display owns Sync and Division (5 and 6); 0..=4 stay knobs, so old
+        // five-parameter projects keep their controls.
+        for param in 0..5 {
+            assert!(!drawn_elsewhere(FxKind::Delay, param), "delay {param}");
+        }
+        assert!(drawn_elsewhere(FxKind::Delay, 5));
+        assert!(drawn_elsewhere(FxKind::Delay, 6));
+        // Every other effect keeps all of its knobs.
+        assert!(!drawn_elsewhere(FxKind::Filter, 2));
+        assert!(!drawn_elsewhere(FxKind::MultiComp, 5));
+        assert!(!drawn_elsewhere(FxKind::Compressor, 4));
+    }
+
+    #[test]
+    fn the_delay_readout_follows_the_tempo_only_when_synced() {
+        let free = FxKind::Delay.defaults();
+        // Free mode: the Time knob in milliseconds. The division and the tempo do not matter.
+        assert_eq!(delay_readout(&free, 120.0), "375 ms · fb 35%");
+        let mut moved = free;
+        moved[6] = 8.0;
+        assert_eq!(delay_readout(&moved, 90.0), "375 ms · fb 35%");
+        // Synced: the readout names the division and the resulting time. 1/4 D is one and a
+        // half quarter notes, so 750 ms at 120 BPM and 1500 ms at 60 BPM.
+        let mut synced = free;
+        synced[5] = 1.0;
+        synced[6] = 7.0; // DELAY_DIVISION_NAMES[7] == "1/4 D"
+        assert_eq!(delay_readout(&synced, 120.0), "1/4 D · 750 ms · fb 35%");
+        assert_eq!(delay_readout(&synced, 60.0), "1/4 D · 1500 ms · fb 35%");
+        // A triplet at 120 BPM: 1/4 T is two thirds of a quarter note.
+        synced[6] = 11.0; // DELAY_DIVISION_NAMES[11] == "1/4 T"
+        assert_eq!(delay_readout(&synced, 120.0), "1/4 T · 333 ms · fb 35%");
+        // The free time is untouched by all of that.
+        assert_eq!(delay_readout(&free, 60.0), "375 ms · fb 35%");
     }
 
     #[test]

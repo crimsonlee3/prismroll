@@ -1814,23 +1814,96 @@ pub fn toggle(ui: &mut Ui, on: bool, label: &str) -> Response {
     response
 }
 
+/// The padding inside a segmented item around its text (mockup: 22 px at the 11 px face size).
+const SEGMENT_PAD: f32 = 22.0;
+
 /// A segmented control in the mockups' style: a sunken track (height 26, radius 8) with a lit
 /// item (height 22, radius 6). Returns the item clicked.
 pub fn segmented(ui: &mut Ui, id: egui::Id, items: &[&str], lit: usize) -> Option<usize> {
-    let font = FontId::proportional(11.0);
-    let widths: Vec<f32> = items
+    segmented_impl(ui, id, items, lit, None)
+}
+
+/// [`segmented`], with a Help-mode description on every item. `help` is already translated by
+/// the caller; hovering an item always names it, and with Help mode on it also explains what
+/// the choice does.
+pub fn segmented_help(
+    ui: &mut Ui,
+    id: egui::Id,
+    items: &[&str],
+    lit: usize,
+    help: &str,
+) -> Option<usize> {
+    segmented_impl(ui, id, items, lit, Some(help))
+}
+
+fn segmented_impl(
+    ui: &mut Ui,
+    id: egui::Id,
+    items: &[&str],
+    lit: usize,
+    help: Option<&str>,
+) -> Option<usize> {
+    let widths = segment_widths(ui.painter(), items, 11.0);
+    let total: f32 = widths.iter().sum::<f32>() + 4.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(total, 26.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    segmented_track(&painter, rect);
+    let mut x = rect.left() + 2.0;
+    let mut picked = None;
+    for (k, (item, w)) in items.iter().zip(&widths).enumerate() {
+        let item_rect = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(*w, 22.0));
+        let response = ui.interact(item_rect, id.with(k), Sense::click());
+        segmented_item(
+            &painter,
+            item_rect,
+            item,
+            11.0,
+            k == lit,
+            response.hovered(),
+        );
+        let response = match help {
+            Some(help) if help_mode(ui.ctx()) => {
+                let args: [&dyn std::fmt::Display; 2] = [item, &help];
+                response.on_hover_text(crate::i18n::trf("{}: {}", &args))
+            }
+            Some(_) => response.on_hover_text(*item),
+            None => response,
+        };
+        if response.clicked() {
+            picked = Some(k);
+        }
+        x += w;
+    }
+    picked
+}
+
+/// The per-item widths of a segmented control at `font_size`: the text plus its padding.
+fn segment_widths(painter: &Painter, items: &[&str], font_size: f32) -> Vec<f32> {
+    let font = FontId::proportional(font_size);
+    items
         .iter()
         .map(|t| {
-            ui.painter()
+            painter
                 .layout_no_wrap(t.to_string(), font.clone(), tokens::text())
                 .size()
                 .x
-                + 22.0
+                + SEGMENT_PAD
         })
-        .collect();
-    let total: f32 = widths.iter().sum::<f32>() + 4.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(total, 26.0), Sense::hover());
-    let painter = ui.painter();
+        .collect()
+}
+
+/// The width a segmented control showing `items` at `font_size` needs, the track's 2 px
+/// padding on each side included.
+pub fn segmented_width(painter: &Painter, items: &[&str], font_size: f32) -> f32 {
+    segment_widths(painter, items, font_size)
+        .iter()
+        .sum::<f32>()
+        + 4.0
+}
+
+/// The sunken track of a segmented control at `rect` (`rgba(0,0,0,.28)`, radius 8, a hairline
+/// edge). Draw the items with [`segmented_item`] on top.
+pub fn segmented_track(painter: &Painter, rect: Rect) {
     painter.rect_filled(
         rect,
         CornerRadius::same(8),
@@ -1845,52 +1918,65 @@ pub fn segmented(ui: &mut Ui, id: egui::Id, items: &[&str], lit: usize) -> Optio
         ),
         StrokeKind::Inside,
     );
-    let mut x = rect.left() + 2.0;
-    let mut picked = None;
-    for (k, (item, w)) in items.iter().zip(&widths).enumerate() {
-        let item_rect = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(*w, 22.0));
-        let response = ui.interact(item_rect, id.with(k), Sense::click());
-        if k == lit {
-            painter.add(gradient_shape(
-                item_rect,
-                Color32::from_rgba_unmultiplied_const(91, 155, 255, 87),
-                Color32::from_rgba_unmultiplied_const(47, 111, 216, 77),
-                CornerRadius::same(6),
-            ));
-            painter.line_segment(
-                [
-                    pos2(item_rect.left() + 4.0, item_rect.top() + 1.0),
-                    pos2(item_rect.right() - 4.0, item_rect.top() + 1.0),
-                ],
-                Stroke::new(
-                    1.0,
-                    Color32::from_rgba_unmultiplied_const(255, 255, 255, 36),
-                ),
-            );
-        } else if response.hovered() {
-            painter.rect_filled(
-                item_rect,
-                CornerRadius::same(6),
-                Color32::from_white_alpha(10),
-            );
-        }
-        painter.text(
-            item_rect.center(),
-            Align2::CENTER_CENTER,
-            *item,
-            font.clone(),
-            if k == lit {
-                tokens::text()
-            } else {
-                tokens::label()
-            },
+}
+
+/// One item of a segmented control at `rect`: the lit item gets the accent gradient and a
+/// highlight along its top, a hovered one a faint wash.
+pub fn segmented_item(
+    painter: &Painter,
+    rect: Rect,
+    label: &str,
+    font_size: f32,
+    lit: bool,
+    hovered: bool,
+) {
+    if lit {
+        painter.add(gradient_shape(
+            rect,
+            Color32::from_rgba_unmultiplied_const(91, 155, 255, 87),
+            Color32::from_rgba_unmultiplied_const(47, 111, 216, 77),
+            CornerRadius::same(6),
+        ));
+        painter.line_segment(
+            [
+                pos2(rect.left() + 4.0, rect.top() + 1.0),
+                pos2(rect.right() - 4.0, rect.top() + 1.0),
+            ],
+            Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied_const(255, 255, 255, 36),
+            ),
         );
-        if response.clicked() {
-            picked = Some(k);
-        }
-        x += w;
+    } else if hovered {
+        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_white_alpha(10));
     }
-    picked
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(font_size),
+        if lit { tokens::text() } else { tokens::label() },
+    );
+}
+
+/// The item rectangles a segmented control's `items` occupy inside `track` at `font_size`, for
+/// a caller that draws with the pieces itself (the bottom bar's own selector).
+pub fn segmented_item_rects(
+    painter: &Painter,
+    track: Rect,
+    items: &[&str],
+    font_size: f32,
+) -> Vec<Rect> {
+    let widths = segment_widths(painter, items, font_size);
+    let mut x = track.left() + 2.0;
+    widths
+        .iter()
+        .map(|w| {
+            let rect = Rect::from_min_size(pos2(x, track.top() + 2.0), vec2(*w, 22.0));
+            x += w;
+            rect
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2104,5 +2190,40 @@ mod tests {
             run(&mut harness, vec![click(center, false)]);
         }
         assert!((value - 0.8).abs() < 1e-6, "a locked knob moved to {value}");
+    }
+
+    #[test]
+    fn a_segmented_control_reports_the_item_clicked() {
+        use crate::ui_test::Harness;
+        let items = ["1/4", "1/4 D", "1/4 T"];
+        let id = egui::Id::new("segmented_click_test");
+        let mut harness = Harness::new(400.0, 80.0);
+        let mut picked = None;
+        let mut rect = Rect::NOTHING;
+        harness.frame(vec![], |ui| {
+            seg(ui, id, &items, 1, &mut picked);
+            rect = ui.min_rect();
+        });
+        assert!(rect.width() > 100.0, "the control laid out: {rect:?}");
+        // The first item starts 2 px inside the track; its text is centred in its own pad.
+        let first = pos2(rect.left() + 22.0, rect.center().y);
+        harness.click(first, |ui| seg(ui, id, &items, 1, &mut picked));
+        assert_eq!(picked, Some(0), "the first item was clicked");
+        // The middle item, whose lit state does not swallow the click.
+        let middle = pos2(rect.left() + 64.0, rect.center().y);
+        picked = None;
+        harness.click(middle, |ui| seg(ui, id, &items, 1, &mut picked));
+        assert_eq!(picked, Some(1), "the second item was clicked");
+        // Nothing clicked: nothing reported.
+        picked = None;
+        harness.frame(vec![], |ui| seg(ui, id, &items, 1, &mut picked));
+        assert_eq!(picked, None);
+    }
+
+    /// Draws the help-aware segmented control and records what it reported.
+    fn seg(ui: &mut Ui, id: egui::Id, items: &[&str], lit: usize, picked: &mut Option<usize>) {
+        if let Some(item) = segmented_help(ui, id, items, lit, "The note value.") {
+            *picked = Some(item);
+        }
     }
 }
