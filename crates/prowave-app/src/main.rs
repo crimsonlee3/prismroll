@@ -1964,7 +1964,7 @@ fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
 /// one-band EQ window, `mixspace` the Space Designer's and `mixauto` the Automation editor;
 /// `mixplugin` puts a hosted plug-in on a strip and opens its window, `mixplugins` opens the
 /// Plugin Manager.
-fn shot_mixer_scene(app: &mut App, kind: &str) {
+fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     use model::{AutoMode, AutoTarget, Insert, SendSlot, TrackKind};
     use prowave_engine::FxKind;
     let p = &mut app.project;
@@ -2119,18 +2119,24 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     app.ui.bottom = Bottom::Mixer;
     match kind {
         "fx" => app.ui.mixer.fx_window = Some((grand_t, 1)),
-        "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
+        "eq" => {
+            app.ui.mixer.fx_window = Some((piano_t, 1));
+            // Select the dynamic band so its band panel shows the -8 dB range.
+            crate::fx_ui::shot_select(ctx, piano_t, 1, Some(1), 12.0);
+        }
         // The Pro-Q starting point (a fresh EQ shows no bands), one band, and the band panel
         // of a dynamic band (`mixeq` above).
         "eqempty" => {
             app.project.tracks[bass].inserts = vec![Insert::new(FxKind::ChannelEq)];
             app.ui.mixer.fx_window = Some((bass, 0));
+            crate::fx_ui::shot_select(ctx, bass, 0, None, 12.0);
         }
         "eqone" => {
             let mut one = Insert::new(FxKind::ChannelEq);
-            set_band(&mut one, 1, eq_engine::BandKind::Bell, 250.0, -4.0, 1.2);
+            set_band(&mut one, 0, eq_engine::BandKind::Bell, 250.0, -4.0, 1.2);
             app.project.tracks[bass].inserts = vec![one];
             app.ui.mixer.fx_window = Some((bass, 0));
+            crate::fx_ui::shot_select(ctx, bass, 0, Some(0), 12.0);
         }
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
@@ -2535,7 +2541,7 @@ fn main() -> eframe::Result {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);
                 }
                 if let Some(kind) = scene.strip_prefix("mix") {
-                    shot_mixer_scene(&mut app, kind);
+                    shot_mixer_scene(&mut app, &cc.egui_ctx, kind);
                 }
                 if scene == "pattern" || scene == "drummer" {
                     let pr = &mut app.project;

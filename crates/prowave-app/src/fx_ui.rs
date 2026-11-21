@@ -6831,6 +6831,16 @@ impl FxView {
     }
 }
 
+/// Layout pictures: opens an EQ window with a chosen band selected and a chosen vertical scale,
+/// so a shot can show the band panel and a dynamic band's shaded range. Only `--layout-shots`
+/// uses it; the window otherwise starts with no band selected.
+pub fn shot_select(ctx: &egui::Context, ti: usize, slot: usize, band: Option<usize>, range: f32) {
+    let mut view = FxView::load(ctx, ti, slot);
+    view.selected_band = band;
+    view.eq_range = range;
+    view.store(ctx, ti, slot);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7579,6 +7589,59 @@ mod tests {
             ),
             Some(0)
         );
+    }
+
+    #[test]
+    fn one_drag_on_the_ring_makes_a_band_dynamic() {
+        use prowave_engine::eq::{self, field, AUTO_THRESHOLD};
+        let kind = FxKind::ChannelEq;
+        let specs = band_specs(kind);
+        let infos = kind.params();
+        let bell = specs[1];
+        let mut raw = kind.defaults();
+        raw[eq::index(1, field::GAIN)] = -3.0;
+        let params = kind.clamp_params(raw);
+        let range_index = eq::index(1, field::DYN_RANGE);
+        let thr_index = eq::index(1, field::DYN_THRESHOLD);
+        let read = |writes: &[(usize, f32)], p: usize| {
+            writes.iter().find(|(q, _)| *q == p).map(|(_, v)| *v)
+        };
+        // Pulling the ring down compresses: a negative range, and the band gets the Auto
+        // threshold (the default a new Pro-Q dynamic band has).
+        let writes = drag_dyn_range(&bell, &params, infos, 20.0, 0.5, false);
+        let range = read(&writes, range_index).unwrap();
+        assert!((range + 10.0).abs() < 1e-3, "{range}");
+        assert_eq!(read(&writes, thr_index), Some(AUTO_THRESHOLD));
+        // Pulling it up expands: the same gesture, a positive range.
+        let writes = drag_dyn_range(&bell, &params, infos, -12.0, 0.5, false);
+        let range = read(&writes, range_index).unwrap();
+        assert!((range - 6.0).abs() < 1e-3, "{range}");
+        // Shift is a quarter of the speed and stops on 0 crossing it, so static is easy to hit.
+        let writes = drag_dyn_range(&bell, &params, infos, 20.0, 0.5, true);
+        assert!((read(&writes, range_index).unwrap() + 2.5).abs() < 1e-3);
+        let mut dynamic = params;
+        dynamic[range_index] = -2.0;
+        let writes = drag_dyn_range(&bell, &dynamic, infos, -8.0, 0.5, false);
+        assert_eq!(
+            read(&writes, range_index),
+            Some(0.0),
+            "crossing stops on static"
+        );
+        // A shape without a gain has no dynamic range.
+        let mut cut = kind.defaults();
+        cut[eq::index(0, field::TYPE)] = shape_value(prowave_engine::eq::BandKind::LowCut);
+        assert!(drag_dyn_range(&specs[0], &cut, infos, 20.0, 0.5, false).is_empty());
+        // The band menu's Make dynamic is a gentle -6 dB compression at the Auto threshold.
+        assert_eq!(
+            make_dynamic(&bell),
+            [(range_index, -6.0), (thr_index, AUTO_THRESHOLD)]
+        );
+        // The drawn move is held inside the band's own range.
+        assert_eq!(live_dyn(-6.0, -12.0), -6.0);
+        assert_eq!(live_dyn(-6.0, 4.0), 0.0);
+        assert_eq!(live_dyn(0.0, -3.0), 0.0);
+        assert!(band_dynamic(&bell, &params) == false);
+        assert!(band_dynamic(&bell, &dynamic));
     }
 
     #[test]
