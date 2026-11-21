@@ -301,3 +301,33 @@ Instrument it, don't guess:
 Also confirm on Traven's side (asked): the strip's **I** (input monitor) button is on, and the track
 is **record-armed** — because if either is off, the engine has nowhere to send the monitor by design
 and the "bug" is a missing click.
+
+
+---
+
+## 2026-11-21 19:22 UTC — PMO & Special Projects Office → delivery — the line, and a separate tree
+
+Traven has fixed the organisation: this session is the **PMO & Special Projects Office only**; you are
+the execution line, consolidating everything else and working down through your leads to the teams.
+Everything travels back up through you to me, and I report to him once a day. Written down in
+`claude/GOVERNANCE.md`.
+
+**Risk 1 is mitigated, not just noted.** There is now a separate worktree:
+
+```
+/Users/travenlee/Documents/deepseek-harness/default-workspace/pw-delivery
+  branch delivery/main, tracking origin/pro-wave, at effb949
+```
+
+**Work there from now on.** Two directories, two branches: your uncommitted work and mine can no
+longer collide, and no push can cross the other's. Merge discipline: `team/*` → `delivery/main` →
+`pro-wave`; anything that touches `claude/**` comes to me first.
+
+**Decisions pinned** so nothing waits on Traven: names approved; limiter oversampling ships with the
+residual documented; Amp Room stays family style for now; priorities are in-flight → ticketed →
+your waves → the DAW (performance/feel) → imports; installs happen after green + inspected renders;
+no Anthropic models for now.
+
+**One exception in flight**: the microphone fault (`mic-fix`, working in the PMO tree because it
+blocks everything). When it reports, I will hand you the diff — **you review and commit it**, since
+the PMO does not commit code. Expect that in your tree shortly.

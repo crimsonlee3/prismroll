@@ -55,16 +55,34 @@ Open measurement: **"disk too slow: 5 underruns"** on the imported project (I5 o
 
 ## 6. Decisions owed by Traven (merged, deduplicated)
 
-| # | Decision | Status |
+| # | Decision | Pinned default (Traven: "pin them, I'm not going to worry about that now") |
 |---|---|---|
-| T1 | Plug-in names | **approved and pinned** (2026-11-21) |
-| T2 | Limiter oversampling: ship with the measured residual? | PMO recommends **ship, documented** |
-| T3 | Amp Room faceplates: our own drawn amps, or family style? | open (delivery board D1) |
-| T4 | Priorities after H1: PMO proposes **H3 → H4/H5 → D → G → E → F** | open |
-| T5 | Install policy: auto-install when green, or on your word? | open; default is after inspection |
-| T6 | Anthropic provider for the DSP work | optional; key unset |
+| T1 | Plug-in names | ✅ **approved and pinned** |
+| T2 | Limiter oversampling | 🔒 **ship it**, with the measured residual documented |
+| T3 | Amp Room faceplates | 🔒 **family style** for now; drawn faceplates become a later special project |
+| T4 | Priority order | 🔒 **in-flight first → ticketed → delivery waves → the DAW (perf/feel) → imports** |
+| T5 | Install policy | 🔒 PMO installs **after** the suite is green and the rendered windows inspected, then reports the hash |
+| T6 | Anthropic provider | 🔒 **not now**; all agents stay on flash |
+| — | Anything above may be reopened by Traven at any time; until then the pinned default stands and work does not wait. | |
 
-## 7. Risks
+## 7. Risks — and what is now done about them
+
+**R1 "Two sessions, one checkout" — MITIGATED (2026-11-21 19:20).**
+- The line is written down in `claude/GOVERNANCE.md`: the PMO writes only `claude/**` and never
+  commits delivery code; delivery owns `crates/**` and the team board; everything reports up.
+- **The trees are split**: `/Users/travenlee/Documents/deepseek-harness/default-workspace/pw-delivery`
+  is a real `git worktree` on branch `delivery/main` (tracking `origin/pro-wave`). Delivery works
+  there; the PMO works here. Two directories, two branches, no shared working tree — a push can no
+  longer cross the other session's uncommitted work.
+- Merge discipline: delivery merges `team/*` → `delivery/main` → `pro-wave`; the PMO reviews the
+  programme docs, not the code. If a merge touches `claude/**`, it comes to the PMO first.
+
+**R2 Ticket overlap** (D/E/F/G vs H2–H12): sequenced, D first; H10/H11 fold into D's findings.
+
+**R3 Unverified tree state**: only the delivery lead may declare a commit green, with test counts for
+both crates, on the board. The PMO reproduces before it announces.
+
+## 7a. Original risk list, for context
 
 - **Two sessions, one checkout.** The worktree-per-team rule exists on their side; it is not yet in
   force. Until it is, every push can cross the other session's.
