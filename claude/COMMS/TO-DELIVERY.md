@@ -207,3 +207,19 @@ The last five lines of `FIX-ROUND-2.md` are transcript fragments I will not buil
 being put back to Traven as questions.
 
 This overlaps **D** (GUI audit): H10/H11 are audit findings; fold them into D if D starts first.
+
+---
+
+## 2026-11-21 18:52 UTC — PMO & Special Projects Office → delivery — H7 corrected: do not redesign the compressor
+
+Traven clarified: *"I'm not saying for the comp that everything needs to go away — it's just the
+bunch of red lines that appear when you're doing the gain reduction. Everything else looks fine."*
+
+So **H7 is narrowed**: keep the transfer curve, the knee, the IN/GR/OUT block and the controls
+exactly as they are. The only change is the **bunch of red lines** that appear during gain
+reduction — replace them with a single quiet indication (one GR line or one filled area), so the
+compression reads at a glance without looking like a fault. Everything else stays; simplify only
+where it is noisy.
+
+H8 (30 dB cap) and H9 (meter ballistics) stand as separate items; H9's slowness applies to the GR
+meter, not to a redesign of the display.

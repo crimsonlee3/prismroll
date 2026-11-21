@@ -35,9 +35,16 @@ triplet), following project tempo and tempo changes.
 the stereo field — nodes at their pan positions with animated echoes (the FabFilter-style picture he
 described), not a static curve. This is the design-system display for the delay family.
 
-**H7. Compressor display is confusing; simplify it.** Today it draws many red lines. It must show,
-at a glance: the transfer curve with the operating point on it, and the gain reduction the way a
-simple GR needle does. One clear curve, one clear needle, one clear number.
+**H7. Compressor display: only the red lines go.** Traven's clarification (2026-11-21): *"I'm not
+saying for the comp that everything needs to go away — it's just the bunch of red lines that appear
+when you're doing the gain reduction. Everything else looks fine, it's just some things need to be
+slightly simple."*
+
+So **do not redesign the compressor**. Keep the transfer curve, the knee, the IN/GR/OUT block and
+the controls exactly as they are. The one change: while gain reduction is happening the display
+draws a **bunch of red lines**; replace that with a single, quiet indication — one GR line or one
+filled area following the reduction — so the compression reads at a glance instead of looking like a
+fault. Everything else stays, only simplified where it is noisy.
 
 **H8. Compressor range cap.** Cap the amount of compression on the face (not the DSP) at **30 dB**,
 defaulting to a sensible 25 dB, so the control can be read at a glance.
