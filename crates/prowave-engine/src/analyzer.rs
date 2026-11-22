@@ -1,5 +1,5 @@
-//! Audio → GUI analysis tap for the plug-in windows: **spectrum fill**, **level history** and
-//! the **GR trace**.
+//! Audio → GUI analysis tap for the plug-in windows: **spectrum fill**, **level history**, the
+//! **GR trace** and the EQ's **per-bin spectral gain** (Pro-Q 4's spectral-dynamics display).
 //!
 //! The audio thread writes into preallocated triple buffers; the GUI thread reads the newest
 //! complete snapshot. The audio side is wait-free: it never locks, waits for the GUI or
@@ -40,6 +40,7 @@
 #![forbid(unsafe_code)]
 
 use crate::convolver::Fft;
+use crate::spectral::DISPLAY_BINS;
 use crate::triple::{triple_buffer, Reader, Writer};
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -120,6 +121,95 @@ impl HistoryFrame {
             latest: MeterSample::default(),
             revision: 0,
         }
+    }
+}
+
+/// One published per-bin spectral gain curve: the moving part of an EQ's spectral band, in dB,
+/// on the display's log axis ([`MIN_HZ`]..[`MAX_HZ`]). `active` is false while the watched EQ
+/// has no spectral band with a dynamic range (nothing to shade).
+#[derive(Clone, Copy)]
+struct SpectralFrame {
+    bins: [f32; DISPLAY_BINS],
+    active: bool,
+    revision: u64,
+}
+
+impl SpectralFrame {
+    fn silent() -> Self {
+        Self {
+            bins: [0.0; DISPLAY_BINS],
+            active: false,
+            revision: 0,
+        }
+    }
+}
+
+/// The GUI's per-bin spectral dynamic gain for the watched EQ: the curve a spectral band draws
+/// as a jagged, shaded area between the static response and the current one.
+///
+/// The audio side publishes a frame per STFT hop (about 20–50 Hz depending on the resolution
+/// and sample rate); call [`SpectralGain::update`] once per GUI frame, then read
+/// [`SpectralGain::bins`] or [`SpectralGain::at_hz`].
+pub struct SpectralGain {
+    reader: Reader<SpectralFrame>,
+    frame: SpectralFrame,
+}
+
+impl SpectralGain {
+    fn new(reader: Reader<SpectralFrame>) -> Self {
+        Self {
+            reader,
+            frame: SpectralFrame::silent(),
+        }
+    }
+
+    /// Takes the newest published curve. Wait-free. Returns whether a new frame arrived.
+    pub fn update(&mut self) -> bool {
+        let next = *self.reader.read();
+        if next.revision == self.frame.revision {
+            return false;
+        }
+        self.frame = next;
+        true
+    }
+
+    /// Whether a spectral band is running in the watched EQ.
+    pub fn active(&self) -> bool {
+        self.frame.active
+    }
+
+    /// Whether anything has been published yet.
+    pub fn revision(&self) -> u64 {
+        self.frame.revision
+    }
+
+    /// The dynamic gain at each display bin, in dB (negative ducks, positive lifts). The bins
+    /// are logarithmically spaced from [`MIN_HZ`] to [`MAX_HZ`].
+    pub fn bins(&self) -> &[f32] {
+        &self.frame.bins
+    }
+
+    /// The dynamic gain at `hz`, in dB, interpolated over the log axis; 0 outside the display
+    /// range or when no spectral band is running.
+    pub fn at_hz(&self, hz: f32) -> f32 {
+        if !self.frame.active || !hz.is_finite() || hz <= 0.0 {
+            return 0.0;
+        }
+        let top = MAX_HZ.min(self.frame_top()).max(MIN_HZ);
+        if hz < MIN_HZ || hz > top {
+            return 0.0;
+        }
+        let pos = (hz.ln() - MIN_HZ.ln()) / (top.ln() - MIN_HZ.ln()) * (DISPLAY_BINS - 1) as f32;
+        let i = pos.floor().clamp(0.0, (DISPLAY_BINS - 1) as f32) as usize;
+        let i1 = (i + 1).min(DISPLAY_BINS - 1);
+        let t = (pos - i as f32).clamp(0.0, 1.0);
+        self.frame.bins[i] + (self.frame.bins[i1] - self.frame.bins[i]) * t
+    }
+
+    /// The top of the published log axis. The engine publishes 20 Hz..20 kHz; the sample rate
+    /// may make it 20 kHz at every rate the engine runs at.
+    fn frame_top(&self) -> f32 {
+        MAX_HZ
     }
 }
 
@@ -309,6 +399,8 @@ pub struct Analyzer {
     pub spectrum: Spectrum,
     /// Level history and GR trace.
     pub history: History,
+    /// The watched EQ's per-bin spectral dynamic gain (all zeros while none runs).
+    pub spectral: SpectralGain,
     enabled: Arc<AtomicBool>,
     /// Which insert slot of the strip to watch, or [`NO_SLOT`] for the whole chain.
     slot: Arc<AtomicUsize>,
@@ -318,12 +410,14 @@ impl Analyzer {
     fn new(
         spectrum: Spectrum,
         history: History,
+        spectral: SpectralGain,
         enabled: Arc<AtomicBool>,
         slot: Arc<AtomicUsize>,
     ) -> Self {
         Self {
             spectrum,
             history,
+            spectral,
             enabled,
             slot,
         }
@@ -367,7 +461,8 @@ impl Analyzer {
     pub fn update(&mut self) -> bool {
         let spectrum = self.spectrum.update();
         let history = self.history.update();
-        spectrum || history
+        let spectral = self.spectral.update();
+        spectrum || history || spectral
     }
 
     /// The spectrum fill handle.
@@ -392,6 +487,11 @@ pub struct AnalyzerTap {
     slot: Arc<AtomicUsize>,
     spectrum: Writer<SpectrumFrame>,
     history_out: Writer<HistoryFrame>,
+    spectral_out: Writer<SpectralFrame>,
+    /// The watched EQ's revision the spectral output was last published for.
+    spectral_revision: u64,
+    /// Whether the watched insert last gave spectral data (an EQ); false for any other effect.
+    spectral_source: bool,
     /// Newest 512 post-insert samples, circular.
     ring: [f32; FFT_SIZE],
     ring_pos: usize,
@@ -426,6 +526,7 @@ impl AnalyzerTap {
         let history_hop = ((sample_rate / HISTORY_HZ).round() as usize).max(1);
         let (spectrum_writer, spectrum_reader) = triple_buffer(SpectrumFrame::silence(sample_rate));
         let (history_writer, history_reader) = triple_buffer(HistoryFrame::empty());
+        let (spectral_writer, spectral_reader) = triple_buffer(SpectralFrame::silent());
         let enabled = Arc::new(AtomicBool::new(false));
         let slot = Arc::new(AtomicUsize::new(NO_SLOT));
         let tap = Self {
@@ -434,6 +535,9 @@ impl AnalyzerTap {
             slot: slot.clone(),
             spectrum: spectrum_writer,
             history_out: history_writer,
+            spectral_out: spectral_writer,
+            spectral_revision: 0,
+            spectral_source: false,
             ring: [0.0; FFT_SIZE],
             ring_pos: 0,
             since_fft: 0,
@@ -455,6 +559,7 @@ impl AnalyzerTap {
         let analyzer = Analyzer::new(
             Spectrum::new(spectrum_reader, sample_rate),
             History::new(history_reader),
+            SpectralGain::new(spectral_reader),
             enabled,
             slot,
         );
@@ -502,6 +607,11 @@ impl AnalyzerTap {
         self.history_len = 0;
         self.publish_spectrum(&[FLOOR_DB; BINS]);
         self.publish_history();
+        self.spectral_revision = 0;
+        self.spectral_source = false;
+        let fresh = SpectralFrame::silent();
+        *self.spectral_out.input() = fresh;
+        self.spectral_out.publish();
     }
 
     /// One audio frame: `input` is the signal going into the insert, `output` the signal coming
@@ -552,6 +662,42 @@ impl AnalyzerTap {
                 *held = *now;
             }
         }
+    }
+
+    /// The watched insert's per-bin spectral dynamic gain for the frame just pushed (call
+    /// right after [`AnalyzerTap::push`]). `None` means the watched insert has no spectral
+    /// dynamics (it is not an EQ, or the window watches the whole chain): the display is told
+    /// once that nothing is running. A new curve is published once per STFT frame, not once per
+    /// sample. Wait-free and allocation-free.
+    #[inline]
+    pub fn push_spectral(&mut self, trace: Option<&crate::eq::SpectralTrace<'_>>) {
+        let Some(trace) = trace else {
+            // Only tell the GUI once that the watched insert has no spectral data.
+            if self.spectral_source {
+                self.spectral_source = false;
+                self.spectral_revision = 0;
+                self.publish_spectral(&SpectralFrame::silent());
+            }
+            return;
+        };
+        self.spectral_source = true;
+        if trace.revision == self.spectral_revision {
+            return;
+        }
+        self.spectral_revision = trace.revision;
+        let mut frame = SpectralFrame::silent();
+        frame.bins.copy_from_slice(trace.bins);
+        frame.active = trace.active;
+        self.publish_spectral(&frame);
+    }
+
+    /// Publishes one per-bin spectral gain frame, stamping it with the tap's revision.
+    fn publish_spectral(&mut self, frame: &SpectralFrame) {
+        let mut frame = *frame;
+        frame.revision = self.revision;
+        self.revision = self.revision.wrapping_add(1);
+        *self.spectral_out.input() = frame;
+        self.spectral_out.publish();
     }
 
     /// Runs the windowed 512-point FFT over the newest samples and publishes the dB bins.
@@ -771,7 +917,17 @@ mod tests {
                 let mut bands = [0.0; crate::eq::BANDS];
                 bands[2] = -4.0 * s.abs();
                 tap.push_bands(&bands);
+                // A spectral EQ publishes a curve per hop; the tap only copies it when the
+                // equaliser has a new frame.
+                let bins = [(-4.0 * s.abs()); DISPLAY_BINS];
+                let trace = crate::eq::SpectralTrace {
+                    revision: (n / 512) as u64,
+                    active: true,
+                    bins: &bins,
+                };
+                tap.push_spectral(Some(&trace));
             }
+            tap.push_spectral(None);
             tap.reset();
         });
     }
@@ -795,6 +951,57 @@ mod tests {
         tap.reset();
         gui.update();
         assert_eq!(gui.history.band_dynamics(), [0.0; crate::eq::BANDS]);
+    }
+
+    #[test]
+    fn the_spectral_gain_curve_is_published_once_per_frame_and_clears() {
+        let (mut tap, mut gui) = AnalyzerTap::new(48_000.0);
+        let mut bins = [0.0f32; DISPLAY_BINS];
+        for (i, db) in bins.iter_mut().enumerate() {
+            *db = -12.0 * (i as f32 / DISPLAY_BINS as f32);
+        }
+        let trace = crate::eq::SpectralTrace {
+            revision: 7,
+            active: true,
+            bins: &bins,
+        };
+        // Many samples with the same equaliser frame: one publish, same data.
+        for _ in 0..1_000 {
+            tap.push((0.1, 0.1), (0.1, 0.1), 0.0);
+            tap.push_spectral(Some(&trace));
+        }
+        assert!(gui.update());
+        assert!(gui.spectral.active());
+        assert_eq!(gui.spectral.bins().len(), DISPLAY_BINS);
+        assert_eq!(gui.spectral.bins()[0], 0.0);
+        assert!((gui.spectral.bins()[DISPLAY_BINS / 2] + 6.0).abs() < 0.2);
+        // at_hz interpolates: 1 kHz sits between display bins.
+        let db_1k = gui.spectral.at_hz(1_000.0);
+        assert!((-9.0..-3.0).contains(&db_1k), "1 kHz curve is {db_1k} dB");
+        assert_eq!(
+            gui.spectral.at_hz(10.0),
+            0.0,
+            "below 20 Hz nothing is shaded"
+        );
+
+        // The watched insert stops being an EQ: the display is told it is inactive.
+        tap.push_spectral(None);
+        assert!(gui.update());
+        assert!(!gui.spectral.active());
+        assert!(gui.spectral.bins().iter().all(|db| *db == 0.0));
+
+        // A reset clears the published curve too.
+        let trace = crate::eq::SpectralTrace {
+            revision: 9,
+            active: true,
+            bins: &bins,
+        };
+        tap.push_spectral(Some(&trace));
+        assert!(gui.update());
+        assert!(gui.spectral.active());
+        tap.reset();
+        assert!(gui.update());
+        assert!(!gui.spectral.active());
     }
 
     #[test]

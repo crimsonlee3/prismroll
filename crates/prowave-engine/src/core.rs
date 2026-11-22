@@ -959,6 +959,8 @@ fn process_chain(
                         if let Some(bands) = fx.band_dynamics() {
                             t.push_bands(&bands);
                         }
+                        let trace = fx.spectral_gain();
+                        t.push_spectral(trace.as_ref());
                     }
                 }
             }
