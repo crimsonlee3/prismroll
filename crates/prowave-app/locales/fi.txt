@@ -1144,7 +1144,6 @@ Auto Gain = Automaattivahvistus
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Automaattivahvistus mittaa efektin tulo- ja lähtötason ja lisää sen kompensaation, jonka käsittely poisti, jotta pluginin ohittaminen ei muuta äänenvoimakkuutta. Vahvistus liikkuu sekuntien aikana; lukema näyttää, mitä nyt käytetään.
 This control is being automated, so it cannot be moved here. = Tätä säädintä automatisoidaan, joten sitä ei voi siirtää tässä.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = Automaattivahvistuksen nyt käyttämä kompensaatio: {} dB (rajoitettu ±24 dB).
-Per-band solo/mute is not in the engine yet. = Kaistakohtaista soloa/mutea ei ole vielä moottorissa.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Kaista {} ({}): kynnys {} dB, {}:1, lähtö {} dB.
 Drag to move the low/mid split (50 Hz – 2 kHz). = Vedä siirtääksesi ala/keski-jaon (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = Vedä siirtääksesi keski/ylä-jaon (1 – 12 kHz).

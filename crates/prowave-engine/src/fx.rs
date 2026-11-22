@@ -110,9 +110,10 @@ const fn pl(name: &'static str, min: f32, max: f32, default: f32, unit: &'static
 }
 
 /// The appended **Auto Gain** switch, shared by every mixing effect that has it: 0 is off, 1 is
-/// on. It is the last parameter of each list, so old projects (which stop before it) load with
-/// auto gain off and sound exactly as before. The engine measures the effect's input and output
-/// level and rides a make-up gain; see [`AutoGain`].
+/// on. It is appended after each effect's own parameters, so old projects (which stop before it)
+/// load with auto gain off and sound exactly as before. (The Multi-Band Compressor appends its
+/// band mute/solo switches after it: see [`MULTICOMP_MUTE`].) The engine measures the effect's
+/// input and output level and rides a make-up gain; see [`AutoGain`].
 pub const AUTO_GAIN_PARAM: ParamInfo = p("Auto Gain", 0.0, 1.0, 0.0, "");
 
 /// The Channel EQ and the Multi-Band EQ share one twelve-band engine; see [`crate::eq`].
@@ -127,8 +128,9 @@ const COMP_PARAMS: [ParamInfo; 7] = [
     AUTO_GAIN_PARAM,
 ];
 /// The Multi-Band Compressor: three bands with their own threshold, ratio and make-up gain,
-/// the two crossovers between them, and one attack and release for all three.
-const MULTICOMP_PARAMS: [ParamInfo; 14] = [
+/// the two crossovers between them, one attack and release for all three, Auto Gain, and (last)
+/// a mute and a solo switch per band.
+const MULTICOMP_PARAMS: [ParamInfo; 20] = [
     p("Low Threshold", -60.0, 0.0, -18.0, "dB"),
     p("Low Ratio", 1.0, 20.0, 3.0, ":1"),
     p("Low Gain", 0.0, 24.0, 0.0, "dB"),
@@ -143,7 +145,24 @@ const MULTICOMP_PARAMS: [ParamInfo; 14] = [
     pl("Attack", 0.1, 100.0, 10.0, "ms"),
     pl("Release", 10.0, 1000.0, 120.0, "ms"),
     AUTO_GAIN_PARAM,
+    p("Low Mute", 0.0, 1.0, 0.0, ""),
+    p("Mid Mute", 0.0, 1.0, 0.0, ""),
+    p("High Mute", 0.0, 1.0, 0.0, ""),
+    p("Low Solo", 0.0, 1.0, 0.0, ""),
+    p("Mid Solo", 0.0, 1.0, 0.0, ""),
+    p("High Solo", 0.0, 1.0, 0.0, ""),
 ];
+/// The appended per-band **Mute** switches of the Multi-Band Compressor: band `b`'s is
+/// `MULTICOMP_MUTE + b` (0: passing, 1: silenced). They are appended after the Auto Gain
+/// switch, so every saved parameter index keeps its control and old projects load with no band
+/// muted.
+pub const MULTICOMP_MUTE: usize = 14;
+/// The appended per-band **Solo** switches of the Multi-Band Compressor: band `b`'s is
+/// `MULTICOMP_SOLO + b` (0: not soloed, 1: soloed). A soloed band plays at unity while the
+/// other two are silenced; a muted band stays silent whatever its solo switch says. As with
+/// the mutes, this is appended so nothing already saved moves.
+pub const MULTICOMP_SOLO: usize = 17;
+
 /// Space Designer (Logic's own ranges and starting values): see [`crate::convolver::sd`] for
 /// where each one sits.
 const REVERB_PARAMS: [ParamInfo; 30] = [
@@ -1911,7 +1930,20 @@ impl Fx {
         match &self.state {
             State::Eq(s) if !self.bypass => s.dynamic_reduction_db(),
             State::Comp(c) if !self.bypass => c.reduction,
-            State::MultiComp(c) if !self.bypass => c.reduction.iter().fold(0.0, |m, r| m.max(*r)),
+            // Bands that are muted, or silenced because another band is soloed, are not
+            // taking the level down; a soloed band plays at unity. Their reduction is not
+            // what the strip's GR meter should show.
+            State::MultiComp(c) if !self.bypass => {
+                let soloed = |b: usize| self.params[MULTICOMP_SOLO + b] >= 0.5;
+                if (0..3).any(soloed) {
+                    0.0
+                } else {
+                    (0..3)
+                        .filter(|b| self.params[MULTICOMP_MUTE + b] < 0.5)
+                        .map(|b| c.reduction[b])
+                        .fold(0.0, f32::max)
+                }
+            }
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
             _ => 0.0,
@@ -1933,10 +1965,23 @@ impl Fx {
     }
 
     /// The Multi-Band Compressor's gain reduction per band (low, mid, high) in dB, for the
-    /// display's per-band GR bars; `None` for every other effect.
+    /// display's per-band GR bars; `None` for every other effect. A band that is muted, or
+    /// silenced because another band is soloed, takes no gain down and reads 0; a soloed band
+    /// plays at unity, so it reads 0 too.
     pub fn multicomp_band_reduction(&self) -> Option<[f32; 3]> {
         match &self.state {
-            State::MultiComp(c) if !self.bypass => Some(c.reduction),
+            State::MultiComp(c) if !self.bypass => {
+                let muted = |b: usize| self.params[MULTICOMP_MUTE + b] >= 0.5;
+                let soloed = |b: usize| self.params[MULTICOMP_SOLO + b] >= 0.5;
+                let any_solo = (0..3).any(soloed);
+                Some(std::array::from_fn(|b| {
+                    if muted(b) || (any_solo && !soloed(b)) || soloed(b) {
+                        0.0
+                    } else {
+                        c.reduction[b]
+                    }
+                }))
+            }
             State::MultiComp(_) => Some([0.0; 3]),
             _ => None,
         }
@@ -2075,6 +2120,20 @@ impl Fx {
                         hr.iter_mut().fold(r, |v, f| f.tick(v)),
                     ],
                 ];
+                // Per-band mute and solo (Pro-MB's S and M on the band headers): a soloed
+                // band plays at unity and the other bands are pulled to -inf; a muted band is
+                // silenced, solo or not.
+                let muted = [
+                    pr[MULTICOMP_MUTE] >= 0.5,
+                    pr[MULTICOMP_MUTE + 1] >= 0.5,
+                    pr[MULTICOMP_MUTE + 2] >= 0.5,
+                ];
+                let soloed = [
+                    pr[MULTICOMP_SOLO] >= 0.5,
+                    pr[MULTICOMP_SOLO + 1] >= 0.5,
+                    pr[MULTICOMP_SOLO + 2] >= 0.5,
+                ];
+                let any_solo = soloed.iter().any(|s| *s);
                 let mut out = [0.0f32; 2];
                 for (band, [left, right]) in bands.iter().enumerate() {
                     let (threshold, ratio, make_up) = match band {
@@ -2092,7 +2151,19 @@ impl Fx {
                     };
                     let k = 1.0 - (-1.0 / (ms * 0.001 * sr)).exp();
                     s.reduction[band] += (target - s.reduction[band]) * k;
-                    let g = 10f32.powf((make_up - s.reduction[band]) / 20.0);
+                    // Unity for a soloed band (its own compression is heard through, not
+                    // applied); the mute wins over the solo.
+                    let g = if muted[band] {
+                        0.0
+                    } else if any_solo {
+                        if soloed[band] {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        10f32.powf((make_up - s.reduction[band]) / 20.0)
+                    };
                     out[0] += left * g;
                     out[1] += right * g;
                 }
@@ -2675,6 +2746,105 @@ mod tests {
         };
         assert!(level(60.0) < 0.3, "{}", level(60.0));
         assert!((level(8_000.0) - 1.0).abs() < 0.05, "{}", level(8_000.0));
+    }
+
+    /// The level of a sine at `hz` through the Multi-Band Compressor with the flat settings
+    /// plus `extra`, relative to the input (1.0 = untouched).
+    fn multicomp_level(hz: f32, extra: &[(usize, f32)]) -> f32 {
+        // The bands are flat (threshold 0 dB, ratio 1), so only the switches change the sum.
+        let mut set = vec![(0, 0.0), (1, 1.0), (4, 0.0), (5, 1.0), (8, 0.0), (9, 1.0)];
+        set.extend_from_slice(extra);
+        let mut fx = with(FxKind::MultiComp, &set);
+        let input = sine(hz, 0.5, 0.6);
+        let out = run(&mut fx, &input);
+        rms(&out[9_600..]) / rms(&input[9_600..])
+    }
+
+    #[test]
+    fn muting_a_multiband_band_silences_only_that_band() {
+        let mute_low = [(MULTICOMP_MUTE, 1.0)];
+        // The low band is muted: 60 Hz goes, the mid and high bands still sum to the input.
+        let low = multicomp_level(60.0, &mute_low);
+        assert!(
+            low < 0.02,
+            "the muted low band must be gone from the summed output, got {low}"
+        );
+        for hz in [1_000.0, 8_000.0] {
+            let level = multicomp_level(hz, &mute_low);
+            assert!(
+                (level - 1.0).abs() < 0.02,
+                "the other bands must pass at {hz} Hz, got {level}"
+            );
+        }
+        // Muting the mid band leaves 60 Hz and 8 kHz alone.
+        let mute_mid = [(MULTICOMP_MUTE + 1, 1.0)];
+        let mid_gone = multicomp_level(1_000.0, &mute_mid);
+        assert!(mid_gone < 0.02, "the muted mid band: {mid_gone}");
+        assert!((multicomp_level(60.0, &mute_mid) - 1.0).abs() < 0.02);
+        assert!((multicomp_level(8_000.0, &mute_mid) - 1.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn soloing_a_multiband_band_plays_it_alone_and_at_unity() {
+        // The low band would compress 60 Hz hard; soloed, it must play at unity and the other
+        // bands must be silenced.
+        let compressing_low = [(0, -60.0), (1, 20.0)];
+        let level = |hz: f32, extra: &[(usize, f32)]| {
+            let mut set = vec![(4, 0.0), (5, 1.0), (8, 0.0), (9, 1.0)];
+            set.extend_from_slice(&compressing_low);
+            set.extend_from_slice(extra);
+            let mut fx = with(FxKind::MultiComp, &set);
+            let input = sine(hz, 0.5, 0.6);
+            let out = run(&mut fx, &input);
+            rms(&out[9_600..]) / rms(&input[9_600..])
+        };
+        let solo_low = [(MULTICOMP_SOLO, 1.0)];
+        // The compressed low band is turned down a long way...
+        let compressed = level(60.0, &[]);
+        assert!(compressed < 0.1, "the low band should compress: {compressed}");
+        // ...but a soloed band plays at unity, whatever its own compressor is doing.
+        let soloed = level(60.0, &solo_low);
+        assert!(
+            (soloed - 1.0).abs() < 0.05,
+            "a soloed band must play at unity, got {soloed}"
+        );
+        // The other bands are pulled to -inf: their tones only leak through the crossover.
+        for hz in [1_000.0, 8_000.0] {
+            let other = level(hz, &solo_low);
+            assert!(other < 0.02, "the {hz} Hz band should be silent: {other}");
+        }
+        // A mute wins over a solo: a muted, soloed band is silent.
+        let both = [(MULTICOMP_SOLO, 1.0), (MULTICOMP_MUTE, 1.0)];
+        assert!(level(60.0, &both) < 0.02);
+    }
+
+    #[test]
+    fn a_silenced_multiband_band_reports_no_gain_reduction() {
+        let mut p = FxKind::MultiComp.defaults();
+        // The low band compresses hard.
+        p[0] = -60.0;
+        p[1] = 20.0;
+        let mut fx = Fx::new(FxKind::MultiComp, p, false, SR);
+        let input = sine(60.0, 0.5, 0.5);
+        let _ = run(&mut fx, &input);
+        let reduction = fx.multicomp_band_reduction().expect("a multiband compressor");
+        assert!(reduction[0] > 10.0, "the low band compresses: {reduction:?}");
+        // Muted (or soloed at unity), it is not turning the summed output down: the GR meter
+        // must not claim it is.
+        for param in [MULTICOMP_MUTE, MULTICOMP_SOLO] {
+            let mut p = FxKind::MultiComp.defaults();
+            p[0] = -60.0;
+            p[1] = 20.0;
+            p[param] = 1.0;
+            let mut fx = Fx::new(FxKind::MultiComp, p, false, SR);
+            let mut input = sine(60.0, 0.5, 0.5);
+            for x in input.iter_mut() {
+                fx.process(*x, *x);
+            }
+            let reduction = fx.multicomp_band_reduction().expect("a multiband compressor");
+            assert!(reduction[0] == 0.0, "a silenced band reads 0: {reduction:?}");
+            assert_eq!(fx.reduction_db(), 0.0);
+        }
     }
 
     /// The flat index of a band setting in the twelve-band EQ.

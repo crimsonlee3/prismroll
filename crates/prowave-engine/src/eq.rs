@@ -3022,4 +3022,66 @@ mod tests {
             "above the band the sweep must pass, got {above:.2} dB"
         );
     }
+    /// The settle time of the audible magnitude at the new frequency after a band's frequency
+    /// jumps from 200 Hz to 2 kHz: the EQ must be heard at the new frequency in ~10–20 ms, not
+    /// a hundred. A hard jump of the coefficients (with the filters' memory kept) settles at
+    /// once; a slow "catch up" would be a parameter- or coefficient-glide time constant in the
+    /// way, which this measurement would show as a long ramp.
+    #[test]
+    fn a_frequency_jump_settles_at_the_new_frequency_within_twenty_ms() {
+        let mut params = one_band(BandKind::Bell, 200.0, 12.0, 1.0, 12.0);
+        let mut eq = EqState::new(SR);
+        eq.set_params(&params);
+        // A +12 dB bell is swept from 200 Hz to 2 kHz, where the boost lands: the level at
+        // 2 kHz must jump from about 0 dB to +12 dB.
+        params[index(0, field::FREQ)] = 2_000.0;
+        let hz = 2_000.0f32;
+        let n = SR as usize / 2;
+        let jump = SR as usize / 10;
+        let mut out = Vec::with_capacity(n);
+        let mut phase = 0.0f64;
+        for i in 0..n {
+            if i == jump {
+                eq.set_params(&params);
+            }
+            phase += f64::from(hz) * f64::from(TAU) / f64::from(SR);
+            let x = 0.5 * (phase as f32).sin();
+            out.push(eq.process(x, x).0);
+        }
+        // The magnitude at 2 kHz, in dB, from short RMS windows (64 samples = 1.3 ms): fine
+        // enough to see a settle inside the 10–20 ms the report asks for.
+        const WINDOW: usize = 64;
+        let gain_db = |start: usize| -> f32 {
+            let sum: f64 = out[start..start + WINDOW]
+                .iter()
+                .map(|s| f64::from(*s) * f64::from(*s))
+                .sum();
+            let amp = (sum / WINDOW as f64).sqrt() * std::f64::consts::SQRT_2;
+            (20.0 * (amp / 0.5).max(1e-12).log10()) as f32
+        };
+        let final_db = gain_db(n - WINDOW - 1);
+        let before_db = gain_db(jump - WINDOW);
+        let mut settle = None;
+        let mut start = jump;
+        while start + WINDOW < n {
+            if (gain_db(start) - final_db).abs() < 1.0 {
+                settle = Some(start);
+                break;
+            }
+            start += 8;
+        }
+        let settle_ms = settle.map_or(f32::INFINITY, |s| (s - jump) as f32 * 1000.0 / SR);
+        println!(
+            "EQ frequency jump 200 Hz -> 2 kHz: {before_db:.2} dB before, {final_db:.2} dB after, settles within 1 dB in {settle_ms:.1} ms"
+        );
+        assert!(
+            final_db > before_db + 10.0,
+            "the jump must move the level at the new frequency (before {before_db:.2} dB, after {final_db:.2} dB)"
+        );
+        assert!(
+            settle_ms <= 20.0,
+            "the filter must be heard at the new frequency within 20 ms, measured {settle_ms:.1} ms"
+        );
+    }
+
 }

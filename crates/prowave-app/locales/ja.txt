@@ -1144,7 +1144,6 @@ Auto Gain = オートゲイン
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = オートゲイン：エフェクトの入力と出力のレベルを測定し、処理で失われたメイクアップを加えるので、プラグインをバイパスしてもラウドネスが変わりません。ゲインは秒単位で動き、表示は現在適用中の値です。
 This control is being automated, so it cannot be moved here. = このコントロールはオートメーション中なので、ここでは動かせません。
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = オートゲインが現在適用しているメイクアップ：{} dB（±24 dB まで）。
-Per-band solo/mute is not in the engine yet. = バンドごとのソロ/ミュートはエンジン未対応です。
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = バンド {}（{}）：しきい値 {} dB、{}:1、出力 {} dB。
 Drag to move the low/mid split (50 Hz – 2 kHz). = ドラッグして低域/中域の分割（50 Hz – 2 kHz）を移動します。
 Drag to move the mid/high split (1 – 12 kHz). = ドラッグして中域/高域の分割（1 – 12 kHz）を移動します。

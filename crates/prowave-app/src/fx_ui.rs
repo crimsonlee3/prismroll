@@ -314,9 +314,15 @@ fn top_bar(
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
 
-    // Logo: 22×22, 12 px from the left, vertically centred.
+    // Power (Logic: the blue switch at the left of the header), then the logo and name. The
+    // hosted plug-in windows and Space Designer have the same switch in their top bar.
+    if top_bar_power(ui, painter, win, edited.bypass, ti, slot) {
+        edited.bypass = !edited.bypass;
+    }
+
+    // Logo: 22×22, after the power switch, vertically centred.
     let logo = Rect::from_center_size(
-        pos2(bar.left() + 12.0 + 11.0, bar.center().y),
+        pos2(bar.left() + 12.0 + 22.0 + 10.0 + 11.0, bar.center().y),
         egui::vec2(22.0, 22.0),
     );
     fx_look::logo(painter, logo);
@@ -5617,18 +5623,21 @@ fn midi_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
 /// Logic's blue of a plug-in that is on (its power button, its slot in the Mixer).
 const POWER_BLUE: Color32 = Color32::from_rgb(0x36, 0x6f, 0xd2);
 
-/// The power button at the left of a plug-in window's header (Logic: Bypass): blue while the
-/// plug-in is on, grey while it is bypassed. Returns whether it was clicked.
-fn power_button(ui: &mut Ui, on: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::click());
-    let painter = ui.painter();
+/// The power switch, drawn the same way in the hosted plug-in window's header and in the top
+/// bar of every stock effect window (Logic: the blue power at the left of the header): blue
+/// while the effect is on, grey while it is bypassed.
+fn paint_power(painter: &egui::Painter, rect: Rect, on: bool) {
     let fill = if on {
         POWER_BLUE
     } else {
         Color32::from_gray(0x2f)
     };
     painter.rect_filled(rect, CornerRadius::same(4), fill);
-    let ink = if on { Color32::WHITE } else { dim() };
+    let ink = if on {
+        Color32::WHITE
+    } else {
+        dim()
+    };
     let c = rect.center();
     painter.circle_stroke(c + vec2(0.0, 1.0), 4.5, Stroke::new(1.4, ink));
     // The gap at the top of the ring, and the bar through it.
@@ -5641,7 +5650,46 @@ fn power_button(ui: &mut Ui, on: bool) -> bool {
         [c - vec2(0.0, 5.5), c - vec2(0.0, 0.5)],
         Stroke::new(1.4, ink),
     );
+}
+
+/// The power button at the left of a hosted plug-in window's header (Logic: Bypass): blue while
+/// the plug-in is on, grey while it is bypassed. Returns whether it was clicked.
+fn power_button(ui: &mut Ui, on: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::click());
+    paint_power(ui.painter(), rect, on);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Bypass")
+    });
     response.on_hover_text("Bypass").clicked()
+}
+
+/// The top bar's power switch, at the left of every stock effect window (where Space Designer
+/// and the hosted plug-in windows have theirs): blue while the effect is on, grey while it is
+/// bypassed. Returns whether it was clicked.
+fn top_bar_power(ui: &mut Ui, painter: &egui::Painter, win: Rect, bypass: bool, ti: usize, slot: usize) -> bool {
+    let rect = Rect::from_center_size(
+        pos2(win.left() + 12.0 + 11.0, win.top() + fx_look::TOP_BAR_H / 2.0),
+        vec2(22.0, 20.0),
+    );
+    let on = !bypass;
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("fx_power", ti, slot)),
+        Sense::click(),
+    );
+    paint_power(painter, rect, on);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Bypass")
+    });
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let why = if bypass {
+        tr("The effect is bypassed: click to hear it again.")
+    } else {
+        tr("Bypass the effect: the sound passes through it unchanged.")
+    };
+    response.on_hover_text(why).clicked()
 }
 
 /// A hosted plug-in's own window, as this side follows it: the window belongs to the plug-in's
@@ -6730,6 +6778,11 @@ struct MultiBandSpec {
     threshold: usize,
     ratio: usize,
     gain: usize,
+    /// The engine parameter index of the band's Mute switch (0: passing, 1: silenced).
+    mute: usize,
+    /// The engine parameter index of the band's Solo switch: a soloed band plays at unity and
+    /// the other two are silenced.
+    solo: usize,
     /// The band's colour in the design system's six-band palette.
     colour: usize,
 }
@@ -6740,18 +6793,24 @@ const MULTI_BANDS: [MultiBandSpec; 3] = [
         threshold: 0,
         ratio: 1,
         gain: 2,
+        mute: prowave_engine::MULTICOMP_MUTE,
+        solo: prowave_engine::MULTICOMP_SOLO,
         colour: 0,
     },
     MultiBandSpec {
         threshold: 4,
         ratio: 5,
         gain: 6,
+        mute: prowave_engine::MULTICOMP_MUTE + 1,
+        solo: prowave_engine::MULTICOMP_SOLO + 1,
         colour: 3,
     },
     MultiBandSpec {
         threshold: 8,
         ratio: 9,
         gain: 10,
+        mute: prowave_engine::MULTICOMP_MUTE + 2,
+        solo: prowave_engine::MULTICOMP_SOLO + 2,
         colour: 4,
     },
 ];
@@ -6800,6 +6859,22 @@ fn multicomp_geometry(win: Rect) -> (Rect, Rect) {
     (plot, region)
 }
 
+/// Where band `i`'s S (solo) and M (mute) chips sit in the display's header, from the band's
+/// left and right edges: shared by the drawing and its test, so a click lands on the chip that
+/// is drawn.
+fn multi_sm_rects(plot: Rect, left: f32, right: f32) -> [Rect; 2] {
+    let head = Rect::from_min_max(
+        pos2(left, plot.top()),
+        pos2(right.max(left + 1.0), plot.top() + MULTI_HEADER_H - 4.0),
+    );
+    let mut x = head.right() - 44.0;
+    std::array::from_fn(|_| {
+        let chip = Rect::from_min_size(pos2(x, head.center().y - 8.0), vec2(18.0, 16.0));
+        x += 22.0;
+        chip
+    })
+}
+
 /// The frequency span of a band, from the two crossovers (band 0 starts at 20 Hz, band 2 ends at
 /// 20 kHz): the read-out under the band name in the panel.
 fn multi_band_range(sel: usize, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> (f32, f32) {
@@ -6815,9 +6890,10 @@ fn multi_band_range(sel: usize, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -
 /// The Multi-Band Compressor's display, after Pro-MB's `Multipressor-2` board: the three bands
 /// are tinted regions across a 20 Hz–20 kHz log axis, the white crossover handles are draggable,
 /// each band has a node whose height is its threshold, a GR bar hangs from the top of the
-/// region, and the band header names the band and its threshold. The engine has three fixed
-/// bands, so the controls Pro-MB has and this engine does not (a fourth band, per-band power,
-/// solo/mute and expand) are drawn disabled with the reason on hover.
+/// region, the band header names the band and its threshold and carries its Solo and Mute
+/// switches, and the engine's three fixed bands mean the controls Pro-MB has and this engine
+/// does not (a fourth band, per-band power, expand) are drawn disabled with the reason on
+/// hover.
 #[allow(clippy::too_many_arguments)]
 fn multi_display(
     ui: &mut Ui,
@@ -6945,7 +7021,7 @@ fn multi_display(
                 StrokeKind::Inside,
             );
         }
-        // Header strip: the band's name and its threshold, with the disabled S and M chips.
+        // Header strip: the band's name and its threshold, with the Solo and Mute switches.
         let head = Rect::from_min_max(
             pos2(a, plot.top()),
             pos2(b, plot.top() + MULTI_HEADER_H - 4.0),
@@ -6961,34 +7037,10 @@ fn multi_display(
             fx_look::SECTION_TRACKING,
             fx_look::TrackAlign::Left,
         );
-        let mut sm_x = head.right() - 44.0;
-        for (label, why) in [
-            ("S", tr("Per-band solo/mute is not in the engine yet.")),
-            ("M", tr("Per-band solo/mute is not in the engine yet.")),
-        ] {
-            let chip = Rect::from_min_size(pos2(sm_x, head.center().y - 8.0), vec2(18.0, 16.0));
-            let resp = ui.interact(
-                chip,
-                ui.make_persistent_id(("fx_multi_sm", i, label, slot)),
-                Sense::hover(),
-            );
-            painter.rect_filled(
-                chip,
-                CornerRadius::same(4),
-                Color32::from_rgba_unmultiplied(10, 13, 19, 90),
-            );
-            fx_look::mono_text(
-                painter,
-                chip.center(),
-                label,
-                9.0,
-                Color32::from_rgba_unmultiplied(14, 17, 24, 150),
-                fx_look::TrackAlign::Center,
-            );
-            resp.on_hover_text(why);
-            sm_x += 22.0;
-        }
-        // Clicking anywhere in the region edits that band in the panel below.
+        let chips = multi_sm_rects(plot, a, b);
+        // Clicking anywhere in the region edits that band in the panel below. Registered
+        // before the chips so a click on a chip reaches the chip (egui gives the topmost,
+        // i.e. most recently added, widget the pointer).
         let click = ui.interact(
             band_rect,
             ui.make_persistent_id(("fx_multi_band", i, slot)),
@@ -7007,6 +7059,58 @@ fn multi_display(
                 &format!("{:.1}", params[spec.gain]),
             ],
         ));
+        // The two working switches Pro-MB has on its band headers: S solos the band at unity
+        // and silences the others, M silences this band. Both are engine parameters, so they
+        // automate and save like every other setting.
+        for (chip, label, param, why) in [
+            (
+                chips[0],
+                "S",
+                spec.solo,
+                tr("Solo: turns every other band off."),
+            ),
+            (chips[1], "M", spec.mute, tr("Mute")),
+        ] {
+            let lit = params[param] >= 0.5;
+            let resp = ui.interact(
+                chip,
+                ui.make_persistent_id(("fx_multi_sm", i, label, slot)),
+                Sense::click(),
+            );
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            painter.rect_filled(
+                chip,
+                CornerRadius::same(4),
+                if lit {
+                    Color32::from_rgba_unmultiplied(236, 242, 252, 240)
+                } else {
+                    Color32::from_rgba_unmultiplied(10, 13, 19, 90)
+                },
+            );
+            fx_look::mono_text(
+                painter,
+                chip.center(),
+                label,
+                9.0,
+                if lit {
+                    Color32::from_rgb(0x0e, 0x11, 0x18)
+                } else {
+                    Color32::from_rgba_unmultiplied(14, 17, 24, 150)
+                },
+                fx_look::TrackAlign::Center,
+            );
+            if resp.clicked() {
+                record_change(view, insert.params, ui.ctx().input(|i| i.time));
+                edits.push(Edit {
+                    param,
+                    value: if lit { 0.0 } else { 1.0 },
+                    ended: true,
+                });
+            }
+            resp.on_hover_text(why);
+        }
         // The node: its height is the band's threshold; dragging it up or down sets it.
         let node = pos2((a + b) / 2.0, y_of_db(threshold));
         let node_resp = ui.interact(
@@ -7200,8 +7304,9 @@ fn multi_display(
 
 /// The Multi-Band Compressor's Pro-MB band panel: the selected band's threshold, ratio and
 /// output, the shared attack and release, the crossover read-outs and the Auto Gain switch.
-/// Everything the engine cannot do (per-band power, solo/mute, expand, range, knee, lookahead,
-/// a side chain and advanced settings) is drawn disabled with the reason on hover.
+/// Everything the engine cannot do (per-band power, expand, range, knee, lookahead, a side
+/// chain and advanced settings) is drawn disabled with the reason on hover. The band Solo and
+/// Mute switches sit on the band headers in the display, where Pro-MB has them.
 #[allow(clippy::too_many_arguments)]
 fn multicomp_panel(
     ui: &mut Ui,
@@ -10643,6 +10748,138 @@ mod tests {
             after > before + 50.0,
             "dragging the low/mid handle right moved the split from {before} to {after}"
         );
+        // The band headers' S and M switches are real: clicking them writes the engine's
+        // per-band solo and mute parameters, and clicking again puts them back.
+        let low_mid = p.tracks[0].inserts[0].params[3].clamp(50.0, 2_000.0);
+        let mid_high = p.tracks[0].inserts[0].params[7].clamp(1_000.0, 12_000.0);
+        let x_lm = x_of_hz(low_mid, plot);
+        let x_mh = x_of_hz(mid_high, plot)
+            .max(x_lm + 24.0)
+            .min(plot.right() - 24.0);
+        let splits = [
+            region.left(),
+            x_lm,
+            x_mh.max(x_lm + 24.0),
+            region.right(),
+        ];
+        let (solo, mute) = (
+            prowave_engine::MULTICOMP_SOLO,
+            prowave_engine::MULTICOMP_MUTE,
+        );
+        let chips = multi_sm_rects(plot, splits[0], splits[1].max(splits[0] + 1.0));
+        assert!(
+            chips[0].right() <= splits[1] + 1.0,
+            "the chips sit inside their band: {chips:?}"
+        );
+        h.click(chips[1].center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert_eq!(
+            p.tracks[0].inserts[0].params[mute], 1.0,
+            "the M chip must mute the low band"
+        );
+        h.click(chips[1].center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert_eq!(
+            p.tracks[0].inserts[0].params[mute], 0.0,
+            "a second click must unmute the low band"
+        );
+        // The mid band's S chip: soloing writes the mid band's solo parameter.
+        let mid_chips = multi_sm_rects(plot, splits[1], splits[2]);
+        h.click(mid_chips[0].center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert_eq!(
+            p.tracks[0].inserts[0].params[solo + 1], 1.0,
+            "the S chip must solo the mid band"
+        );
+        h.click(mid_chips[0].center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert_eq!(p.tracks[0].inserts[0].params[solo + 1], 0.0);
+    }
+
+    /// Every stock effect window carries the power switch in its top bar (like the hosted
+    /// plug-in window and Space Designer have always had), and it really toggles the insert's
+    /// bypass — the control Traven could not find.
+    #[test]
+    fn every_stock_effect_window_power_switch_toggles_the_insert_bypass() {
+        use crate::ui_test::Harness;
+        // Plugin is a hosted plug-in's window (its own test below).
+        let kinds = FxKind::ALL
+            .iter()
+            .copied()
+            .filter(|k| *k != FxKind::Plugin);
+        for kind in kinds {
+            let mut p = Project::empty();
+            p.tracks[0].inserts = vec![Insert::new(kind)];
+            let mut s = UiState::new();
+            s.mixer.fx_window = Some((0, 0));
+            let meters = Meters::default();
+            let mut h = Harness::new(1200.0, 900.0);
+            h.record_widgets();
+            for _ in 0..3 {
+                h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            }
+            let (_, power) = h
+                .find_label_rect("Bypass")
+                .unwrap_or_else(|| panic!("{kind:?}: the window has no power switch"));
+            h.click(power.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert!(
+                p.tracks[0].inserts[0].bypass,
+                "{kind:?}: the power switch did not bypass the insert"
+            );
+            h.click(power.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert!(
+                !p.tracks[0].inserts[0].bypass,
+                "{kind:?}: the power switch did not bring the effect back"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hosted_plugin_window_power_switch_toggles_the_insert_bypass() {
+        use crate::ui_test::Harness;
+        let missing = crate::hosted_plugins::PluginInfo {
+            format: crate::hosted_plugins::Format::Vst3,
+            id: "org.test.quickfixes-bypass".into(),
+            name: "Bypass Test".into(),
+            vendor: "Test".into(),
+            path: std::path::PathBuf::from("/nonexistent/bypass-test.vst3"),
+            instrument: false,
+        };
+        let plugin = crate::hosted_plugins::add(&missing, None);
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new_hosted(plugin)];
+        let mut s = UiState::new();
+        // Controls, not the plug-in's own window: the plug-in is not installed.
+        s.mixer.plugin_controls = true;
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1200.0, 900.0);
+        h.record_widgets();
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        let (_, power) = h
+            .find_label_rect("Bypass")
+            .expect("the hosted plug-in window has a power switch");
+        h.click(power.center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert!(
+            p.tracks[0].inserts[0].bypass,
+            "the hosted window's power switch did not bypass the insert"
+        );
+        h.click(power.center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert!(!p.tracks[0].inserts[0].bypass);
     }
 
     #[test]

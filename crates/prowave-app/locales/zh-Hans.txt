@@ -1144,7 +1144,6 @@ Auto Gain = 自动增益
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = 自动增益：测量效果器的输入与输出电平，补回处理损失的电平，因此旁通插件不会改变响度。增益以秒级变化；读数显示当前施加的补偿。
 This control is being automated, so it cannot be moved here. = 此控件正被自动化，无法在此处移动。
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = 自动增益当前施加的补偿：{} dB（限制在 ±24 dB）。
-Per-band solo/mute is not in the engine yet. = 引擎尚不支持逐频段独奏/静音。
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = 频段 {}（{}）：阈值 {} dB，{}:1，输出 {} dB。
 Drag to move the low/mid split (50 Hz – 2 kHz). = 拖动以移动低频/中频分频点（50 Hz – 2 kHz）。
 Drag to move the mid/high split (1 – 12 kHz). = 拖动以移动中频/高频分频点（1 – 12 kHz）。

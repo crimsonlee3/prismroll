@@ -976,6 +976,16 @@ impl EngineSync {
         seek_done
     }
 
+    /// Pushes the effect settings the plug-in windows changed after this frame's [`Self::sync`]
+    /// ran. The sync happens near the top of the frame, before the windows are drawn, so a knob
+    /// move made in a window would otherwise reach the engine only on the next frame — two
+    /// frames from the pointer to the sound, and on a loaded session that is the "the filter
+    /// catches up slowly" a sweep sounds like. Cheap when nothing moved: every setting is
+    /// compared with what the engine already has.
+    pub fn sync_effects(&mut self, p: &Project) {
+        self.sync_strips(p);
+    }
+
     /// Effects, sends and automation. Each is sent only when it differs from what the engine
     /// has; a rejected command is tried again next frame.
     fn sync_strips(&mut self, p: &Project) {

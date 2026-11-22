@@ -1144,7 +1144,6 @@ Auto Gain = Auto-forsterkning
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Auto-forsterkning: måler nivået inn og ut av effekten og legger til kompensasjonen som behandlingen fjernet, slik at omgåelse av pluginen ikke endrer lydstyrken. Forsterkningen beveger seg over sekunder; avlesningen viser det som brukes nå.
 This control is being automated, so it cannot be moved here. = Denne kontrollen automatiseres, så den kan ikke flyttes her.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = Kompensasjonen Auto-forsterkningen bruker nå: {} dB (begrenset til ±24 dB).
-Per-band solo/mute is not in the engine yet. = Per-bånd solo/mute er ikke i motoren ennå.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Bånd {} ({}): terskel {} dB, {}:1, utgang {} dB.
 Drag to move the low/mid split (50 Hz – 2 kHz). = Dra for å flytte lav/mid-delingen (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = Dra for å flytte mid/high-delingen (1 – 12 kHz).

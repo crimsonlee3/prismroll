@@ -286,6 +286,9 @@ fn body(
         vec2(30.0 * k, 30.0 * k),
     );
     let pr = ui.interact(power, ui.scope_id().with("sd_power"), Sense::click());
+    pr.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, !edited.bypass, "Bypass")
+    });
     g.circle_filled(
         power.center(),
         14.0 * k,

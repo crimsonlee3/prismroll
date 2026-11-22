@@ -1144,7 +1144,6 @@ Auto Gain = Ganho automático
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Ganho automático: mede o nível que entra e sai do efeito e adiciona a compensação que o processamento retirou, para que contornar o plug-in não mude o volume percebido. O ganho move-se em segundos; a leitura mostra o que está a ser aplicado agora.
 This control is being automated, so it cannot be moved here. = Este controlo está a ser automatizado, por isso não pode ser movido aqui.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = A compensação que o ganho automático aplica agora: {} dB (limitada a ±24 dB).
-Per-band solo/mute is not in the engine yet. = Solo/mudo por banda ainda não existe no motor.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Banda {} ({}): limite {} dB, {}:1, saída {} dB.
 Drag to move the low/mid split (50 Hz – 2 kHz). = Arraste para mover a divisão graves/médios (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = Arraste para mover a divisão médios/agudos (1 – 12 kHz).
