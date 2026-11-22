@@ -58,7 +58,8 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.open.weak_bg_fill = p.raise_;
     v.widgets.open.bg_stroke = Stroke::new(1.0, p.hair2);
     v.widgets.open.fg_stroke = Stroke::new(1.0, p.text);
-    let r = CornerRadius::same(6);
+    // Buttons and fields: the design system's 5 px (panels 8, floating panels 10 below).
+    let r = CornerRadius::same(5);
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -70,7 +71,8 @@ pub fn apply(ctx: &egui::Context) {
     }
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        // 4 px grid: control gap 8 (two cells), row gap 4 (one cell), as the design system.
+        s.spacing.item_spacing = egui::vec2(8.0, 4.0);
         s.spacing.button_padding = egui::vec2(6.0, 2.0);
         // The design system's type scale (11 / 12 / 13 / 15 px): Inter for words, JetBrains
         // Mono for numbers that change (see `fonts`). 13 px is for values (see `fonts::VALUE`).
