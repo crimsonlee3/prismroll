@@ -504,11 +504,13 @@ pub(crate) mod tests {
         assert_eq!(tr("File"), "File");
     }
 
-    /// Latin and Cyrillic languages are drawn with egui's built-in font; Chinese, Japanese
-    /// and Hindi come from the system's fonts (checked in the layout pictures instead).
+    /// Latin and Cyrillic languages are drawn with the bundled Inter (egui's own font behind
+    /// it); Chinese, Japanese and Hindi come from the system's fonts (checked in the layout
+    /// pictures instead).
     #[test]
     fn built_in_fonts_have_every_letter_of_the_latin_and_cyrillic_languages() {
         let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
         let mut missing = Vec::new();
         let mut out = ctx.run_ui(Default::default(), |ui| {
             let font = egui::FontId::proportional(13.0);

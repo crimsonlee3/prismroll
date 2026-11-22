@@ -72,12 +72,19 @@ pub fn apply(ctx: &egui::Context) {
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
         s.spacing.button_padding = egui::vec2(6.0, 2.0);
+        // The design system's type scale (11 / 12 / 13 / 15 px): Inter for words, JetBrains
+        // Mono for numbers that change (see `fonts`). 13 px is for values (see `fonts::VALUE`).
+        use egui::{FontId, TextStyle};
         s.text_styles
-            .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+            .insert(TextStyle::Small, FontId::proportional(11.0));
         s.text_styles
-            .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
+            .insert(TextStyle::Body, FontId::proportional(12.0));
         s.text_styles
-            .insert(egui::TextStyle::Small, egui::FontId::proportional(10.0));
+            .insert(TextStyle::Button, FontId::proportional(12.0));
+        s.text_styles
+            .insert(TextStyle::Monospace, FontId::monospace(12.0));
+        s.text_styles
+            .insert(TextStyle::Heading, crate::fonts::semibold(15.0));
     });
     APPLIED.store(crate::palette::generation(), Ordering::Relaxed);
 }

@@ -22,6 +22,7 @@ mod file_browser;
 mod file_commands;
 mod fl_tools_ui;
 mod flex_edit;
+mod fonts;
 mod fx_blocks;
 mod fx_look;
 mod fx_presets;
@@ -2489,6 +2490,7 @@ fn main() -> eframe::Result {
         "Pro Wave",
         opts,
         Box::new(|cc| {
+            fonts::install(&cc.egui_ctx);
             theme::apply(&cc.egui_ctx);
             // Cmd/Ctrl + = / - / 0 resize the interface through `ui_scale` instead, which
             // also keeps the fit for small windows.
