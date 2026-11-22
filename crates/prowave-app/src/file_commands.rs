@@ -316,18 +316,13 @@ impl App {
             match crate::logic_project::import(&mut project, path, ctx) {
                 Ok(done) => {
                     self.replace(project, None);
-                    let mut message = format!(
-                        "imported {} tracks, {} notes, {} audio regions from {}",
-                        done.tracks,
-                        done.notes,
-                        done.audio_loaded,
+                    // A real project says what the import did: counts, the plug-ins it could
+                    // and could not put on a strip, the instruments it substituted.
+                    self.ui.status = Some(format!(
+                        "imported {} from {}",
+                        done.summary(),
                         path.display()
-                    );
-                    if !done.missing.is_empty() {
-                        message
-                            .push_str(&format!(" · {} audio files not found", done.missing.len()));
-                    }
-                    self.ui.status = Some(message);
+                    ));
                 }
                 Err(e) => {
                     self.ui.status = Some(format!("cannot open {}: {e}", path.display()));

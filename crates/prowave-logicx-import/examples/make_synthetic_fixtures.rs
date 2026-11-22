@@ -1,0 +1,502 @@
+//! Builds the synthetic `.logicx` fixtures the reader and importer tests use.
+//!
+//! The donor is `tests/fixtures/F4b_midinotes.logicx` (LogicProFormatWriter, MIT). The
+//! synthetic fixtures are the donor with a handful of records cloned and patched:
+//!
+//! - `SYNTHETIC_strips.logicx`: three arrange tracks whose channel strips carry plug-ins and
+//!   instruments (a Drum Kit Designer kit, a Quick Sampler single sample, two Audio Units and
+//!   two native effects), two one-bar MIDI regions on the first track, and the kit's and the
+//!   Quick Sampler's samples in `Media/Audio Files` (one kit sample deliberately missing).
+//! - `SYNTHETIC_34.logicx`: the donor in 3/4 with a region at bar 3 that is one bar long, to
+//!   check the tick → bar conversion against a signature that is not 4/4.
+//!
+//! Run from the crate: `cargo run --example make_synthetic_fixtures --offline`.
+//!
+//! Record layouts are the ones the reader understands (see `src/song.rs` and
+//! `LOGICX-FORMAT-SPEC.md`): 24-byte root header, then 36-byte-header records whose payload
+//! size is a `u32` at +0x1c; `ivnE` environment channel at `idx = slot << 16`, name length at
+//! raw 0xc2 and name at raw 0xc4, channel UUID at name-end + 0x11f; `OCuA` mixer strip with
+//! the magic `0x1235` at payload + 0x0a, name at payload + 0x3c and the channel UUID at raw
+//! 0xbd; `UCuA` insert grouped by `header ordinal >> 16` with the plug-in name at payload
+//! + 0x78 and the identity (native `GAME` or an AudioUnit triple) at payload + 0x84.
+
+use std::path::{Path, PathBuf};
+
+const MAGIC: [u8; 4] = [0x23, 0x47, 0xc0, 0xab];
+const ARRANGE_IDX: u32 = 0x40000;
+const REGION_IDX: u32 = 0x1c0000;
+const NEW_REGION_IDX: u32 = 0x200000;
+/// Region placements count from bar 1 at 34560 ticks (9 bars of 4/4).
+const REGION_ORIGIN: u32 = 34_560;
+
+fn u16_at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+
+fn u32_at(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+
+fn put_u16(b: &mut [u8], o: usize, v: u16) {
+    b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+}
+
+fn put_u32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn tag(raw: &[u8]) -> &[u8] {
+    &raw[0..4]
+}
+
+/// Walks the donor into its root header and the raw bytes of every record.
+fn parse(data: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+    assert_eq!(&data[0..4], &MAGIC, "donor magic");
+    let root_len = u32_at(data, 0x10) as usize;
+    let end = 24 + root_len;
+    assert_eq!(end, data.len(), "donor root length");
+    let mut records = Vec::new();
+    let mut pos = 24;
+    while pos < end {
+        let t = &data[pos..pos + 4];
+        let size = if t == MAGIC {
+            24 + u32_at(data, pos + 0x10) as usize
+        } else {
+            36 + u32_at(data, pos + 0x1c) as usize
+        };
+        assert!(pos + size <= end, "record at {pos:#x} runs past the end");
+        records.push(data[pos..pos + size].to_vec());
+        pos += size;
+    }
+    (data[0..24].to_vec(), records)
+}
+
+/// The record list back to a `ProjectData`, with the root length patched.
+fn serialize(header: &[u8], records: &[Vec<u8>]) -> Vec<u8> {
+    let body: Vec<u8> = records.iter().flatten().copied().collect();
+    let mut out = header.to_vec();
+    put_u32(&mut out, 0x10, body.len() as u32);
+    out.extend(body);
+    out
+}
+
+fn find<'a>(records: &'a [Vec<u8>], wanted: &[u8], test: impl Fn(&[u8]) -> bool) -> &'a Vec<u8> {
+    records
+        .iter()
+        .find(|r| tag(r) == wanted && test(r))
+        .unwrap_or_else(|| panic!("donor has no {} record", String::from_utf8_lossy(wanted)))
+}
+
+fn payload(raw: &[u8]) -> &[u8] {
+    &raw[36..]
+}
+
+/// The 16-byte UUID a full `OCuA` strip carries at raw 0xbd.
+fn strip_uuid(raw: &[u8]) -> [u8; 16] {
+    let mut uuid = [0u8; 16];
+    uuid.copy_from_slice(&raw[0xbd..0xcd]);
+    uuid
+}
+
+/// A new environment channel-strip object (`ivnE`) for `slot`, named `name`, bound to the
+/// mixer strip with `uuid`.
+fn environment(template: &[u8], slot: u32, name: &str, uuid: &[u8; 16]) -> Vec<u8> {
+    assert!(name.len() < 40, "name fits the fixed field");
+    let mut raw = template.to_vec();
+    put_u32(&mut raw, 0x08, slot << 16);
+    put_u32(&mut raw, 0x34, slot); // payload + 0x10: the slot, as ivnE keeps it
+    let len = name.len() as u16;
+    put_u16(&mut raw, 0xc2, len);
+    raw[0xc4..0xc4 + name.len()].copy_from_slice(name.as_bytes());
+    for b in &mut raw[0xc4 + name.len()..0xc4 + name.len() + 8] {
+        *b = 0;
+    }
+    let name_end = 0xc4 + name.len() + (name.len() & 1);
+    let at = name_end + 0x11f;
+    raw[at..at + 16].copy_from_slice(uuid);
+    raw
+}
+
+/// An arrange row (`karT`, 93 bytes) placed at `ordinal` and pointing at environment `slot`.
+fn arrange_row(template: &[u8], ordinal: u16, slot: u32) -> Vec<u8> {
+    let mut raw = template.to_vec();
+    put_u16(&mut raw, 0x12, ordinal);
+    put_u16(&mut raw, 0x14, 0); // populated
+    put_u32(&mut raw, 0x2a, slot << 16); // environment channel index
+    put_u32(&mut raw, 0x2c, slot); // the same channel as a slot number
+    raw[0x24] = 1; // a normal arrange track
+    raw
+}
+
+/// A `UCuA` insert record on strip `strip`, slot `slot`.
+fn insert(
+    header_template: &[u8],
+    strip: u32,
+    slot: u16,
+    preset: &str,
+    name: &str,
+    identity: Identity,
+    samples: &[&str],
+) -> Vec<u8> {
+    let mut pay = vec![0u8; 0x90];
+    put_u32(&mut pay, 0x00, 0x90);
+    put_u16(&mut pay, 0x04, 2); // KIND 2: native plugin-setting blob
+    put_u16(&mut pay, 0x06, slot);
+    put_u16(&mut pay, 0x0a, 0x1235);
+    pay[0x0e..0x0e + preset.len()].copy_from_slice(preset.as_bytes());
+    pay[0x78..0x78 + name.len()].copy_from_slice(name.as_bytes());
+    match identity {
+        Identity::Native => pay[0x84..0x88].copy_from_slice(b"GAME"),
+        Identity::AudioUnit {
+            kind,
+            subtype,
+            manufacturer,
+        } => {
+            pay[0x84..0x88].copy_from_slice(&reversed(manufacturer));
+            pay[0x88..0x8c].copy_from_slice(&reversed(kind));
+            pay[0x8c..0x90].copy_from_slice(&reversed(subtype));
+        }
+    }
+    if !samples.is_empty() {
+        pay.extend_from_slice(aupreset(samples).as_bytes());
+    }
+    let mut raw = header_template.to_vec();
+    put_u32(&mut raw, 0x1c, pay.len() as u32);
+    raw.extend(pay);
+    put_u32(&mut raw, 0x0c, strip << 16); // owning channel strip
+    put_u16(&mut raw, 0x12, slot);
+    put_u32(&mut raw, 0x08, 0x240000); // the shared channel-strip pool
+    raw
+}
+
+/// AudioUnit OSTypes are stored byte-reversed.
+fn reversed(code: &str) -> [u8; 4] {
+    let b = code.as_bytes();
+    assert_eq!(b.len(), 4, "a 4CC");
+    [b[3], b[2], b[1], b[0]]
+}
+
+#[derive(Clone, Copy)]
+enum Identity {
+    Native,
+    AudioUnit {
+        kind: &'static str,
+        subtype: &'static str,
+        manufacturer: &'static str,
+    },
+}
+
+/// The embedded `.aupreset`: an XML property list naming the instrument's samples, the way an
+/// AudioUnit's saved state carries them (the reader scans the strings of an XML plist).
+fn aupreset(samples: &[&str]) -> String {
+    let mut items = String::new();
+    for s in samples {
+        items.push_str(&format!("<string>{s}</string>"));
+    }
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\"><dict><key>samples</key><array>{items}</array></dict></plist>"
+    )
+}
+
+/// A cloned MIDI region (`qeSM` + notes `qSvE`) at `idx`.
+fn region(records: &[Vec<u8>], idx: u32, length: Option<u32>) -> [Vec<u8>; 2] {
+    let seq = find(records, b"qeSM", |r| u32_at(r, 0x08) == REGION_IDX);
+    let notes = find(records, b"qSvE", |r| {
+        u32_at(r, 0x08) == REGION_IDX && u16_at(r, 0x06) == 0x17
+    });
+    let mut seq = seq.clone();
+    let mut notes = notes.clone();
+    put_u32(&mut seq, 0x08, idx);
+    put_u32(&mut notes, 0x08, idx);
+    if let Some(length) = length {
+        // The name is at payload + 0x34; the region length follows it at +0x3c.
+        let len = u16_at(&seq, 0x34) as usize;
+        let mut end = 0x34 + 2 + len;
+        end += end & 1;
+        put_u32(&mut seq, end + 0x3c, length);
+    }
+    [seq, notes]
+}
+
+/// The arrange placement event (`0x20`) for a MIDI region at `tick`, on track `track`,
+/// content cluster `child`.
+fn placement(template: &[u8], tick: u32, track: u16, child: u32) -> Vec<u8> {
+    let mut ev = template[0..80].to_vec();
+    put_u32(&mut ev, 0x04, REGION_ORIGIN.wrapping_add(tick));
+    put_u16(&mut ev, 0x14, track);
+    put_u32(&mut ev, 0x20, child * 4);
+    // Logic's cached arrangement counter moves with the bar.
+    let add = (tick / 3840) * 0x100;
+    let counter = u32_at(&ev, 0x30).wrapping_add(add);
+    put_u32(&mut ev, 0x30, counter);
+    ev
+}
+
+/// A tiny valid 16-bit mono WAV of `frames` samples at 44.1 kHz.
+fn wav(frames: u32, hz: f32) -> Vec<u8> {
+    let mut data = Vec::new();
+    for i in 0..frames {
+        let t = i as f32 / 44_100.0;
+        let v = (f32::sin(std::f32::consts::TAU * hz * t) * 8000.0) as i16;
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&44_100u32.to_le_bytes());
+    out.extend_from_slice(&88_200u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+struct Bundle {
+    out: PathBuf,
+}
+
+impl Bundle {
+    fn new(root: &Path, name: &str) -> Self {
+        let out = root.join(name);
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(out.join("Alternatives/000")).expect("fixture folder");
+        std::fs::create_dir_all(out.join("Media/Audio Files")).expect("media folder");
+        Self { out }
+    }
+
+    fn project_data(&self, header: &[u8], records: &[Vec<u8>]) {
+        std::fs::write(
+            self.out.join("Alternatives/000/ProjectData"),
+            serialize(header, records),
+        )
+        .expect("ProjectData");
+    }
+
+    fn metadata(&self, donor: &Path) {
+        let src = donor.join("Alternatives/000/MetaData.plist");
+        std::fs::copy(src, self.out.join("Alternatives/000/MetaData.plist"))
+            .expect("MetaData.plist");
+    }
+
+    fn sample(&self, name: &str, hz: f32) {
+        std::fs::write(self.out.join("Media/Audio Files").join(name), wav(4410, hz))
+            .expect("sample");
+    }
+
+    fn done(&self) -> PathBuf {
+        println!("wrote {}", self.out.display());
+        self.out.clone()
+    }
+}
+
+fn main() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let donor = root.join("F4b_midinotes.logicx");
+    let data = std::fs::read(donor.join("Alternatives/000/ProjectData")).expect("donor");
+    let (header, records) = parse(&data);
+
+    // ---- the donor's records our fixtures clone -----------------------------------------
+    let env_template = find(&records, b"ivnE", |r| u32_at(r, 0x08) >> 16 == 0x58).clone();
+    let inst2_strip = find(&records, b"OCuA", |r| {
+        u16_at(r, 0x24 + 0x0a) == 0x1235 && payload(r)[4] == 0x43 && {
+            let name = &payload(r)[0x3c..0x4c];
+            name.starts_with(b" Inst 2")
+        }
+    })
+    .clone();
+    let audio1_strip = find(&records, b"OCuA", |r| {
+        u16_at(r, 0x24 + 0x0a) == 0x1235 && payload(r)[4] == 0x40 && {
+            let name = &payload(r)[0x3c..0x4c];
+            name.starts_with(b" Audio 1")
+        }
+    })
+    .clone();
+    let track_row = find(&records, b"karT", |r| {
+        u32_at(r, 0x08) == ARRANGE_IDX && u16_at(r, 0x14) == 0 && r[0x24] == 1
+    })
+    .clone();
+    let master_row = find(&records, b"karT", |r| {
+        u32_at(r, 0x08) == ARRANGE_IDX && u16_at(r, 0x14) == 0 && r[0x24] == 3
+    })
+    .clone();
+    let insert_header = find(&records, b"UCuA", |r| u32_at(r, 0x08) == 0x240000)[0..36].to_vec();
+    // The donor's metronome instrument sits on the Inst 2 strip; the fixture reuses that strip
+    // as the Keys track's channel, so drop the metronome from it (a synthetic simplification).
+    let records: Vec<Vec<u8>> = records
+        .into_iter()
+        .filter(|r| {
+            !(tag(r) == b"UCuA"
+                && payload(r)
+                    .get(0x78..0x84)
+                    .is_some_and(|n| n.split(|b| *b == 0).next() == Some(&b"Klopfgeist"[..])))
+        })
+        .collect();
+
+    // ---- SYNTHETIC_strips: three tracks, strips with plug-ins, two one-bar regions -------
+    // Track 0 keeps the donor's `Inst 1` channel (environment 0x58, mixer strip 37).
+    // Tracks 1 and 2 get new environment objects bound by UUID to the donor's Inst 2 (38) and
+    // Audio 1 (0) strips, so a positional strip list would attach their plug-ins wrongly.
+    let inst2_uuid = strip_uuid(&inst2_strip);
+    let audio1_uuid = strip_uuid(&audio1_strip);
+    let mut strips_records = records.clone();
+    strips_records.push(environment(&env_template, 0x5c, "Keys", &inst2_uuid));
+    strips_records.push(environment(&env_template, 0x60, "GTR", &audio1_uuid));
+    strips_records.push(arrange_row(&track_row, 1, 0x5c));
+    strips_records.push(arrange_row(&track_row, 2, 0x60));
+    let mut master = master_row.clone();
+    put_u16(&mut master, 0x12, 3);
+    strips_records.push(master);
+    // Plug-ins: strip 37 (Drums) gets the kit and a FabFilter effect; strip 38 (Keys) gets the
+    // Quick Sampler and a Compressor; strip 0 (Audio 1) gets an unofficial UAD effect (no
+    // catalog entry: it must be reported, not dropped) and a Channel EQ.
+    strips_records.push(insert(
+        &insert_header,
+        37,
+        0,
+        "SoCal Kit.pst",
+        "Drum Kit Designer",
+        Identity::Native,
+        &[
+            "kick.wav",
+            "snare.wav",
+            "hat.wav",
+            "tom.wav", // not in the bundle: reported as missing
+        ],
+    ));
+    strips_records.push(insert(
+        &insert_header,
+        37,
+        1,
+        "",
+        "Pro-Q 4",
+        Identity::AudioUnit {
+            kind: "aufx",
+            subtype: "FQ4p",
+            manufacturer: "FabF",
+        },
+        &[],
+    ));
+    strips_records.push(insert(
+        &insert_header,
+        38,
+        0,
+        "vox.aupreset",
+        "Quick Sampler",
+        Identity::AudioUnit {
+            kind: "aumu",
+            subtype: "QSam",
+            manufacturer: "appl",
+        },
+        &["vox.wav"],
+    ));
+    strips_records.push(insert(
+        &insert_header,
+        38,
+        1,
+        "",
+        "Compressor",
+        Identity::Native,
+        &[],
+    ));
+    strips_records.push(insert(
+        &insert_header,
+        0,
+        0,
+        "",
+        "Fairchild 660",
+        Identity::AudioUnit {
+            kind: "aufx",
+            subtype: "Fair",
+            manufacturer: "UADx",
+        },
+        &[],
+    ));
+    strips_records.push(insert(
+        &insert_header,
+        0,
+        1,
+        "",
+        "Channel EQ",
+        Identity::Native,
+        &[],
+    ));
+    // A second one-bar MIDI region at bar 2 on track 1, cloned from the donor's bar-1 region.
+    let [seq, notes] = region(&records, NEW_REGION_IDX, None);
+    strips_records.push(seq);
+    strips_records.push(notes);
+    {
+        let pos = strips_records
+            .iter()
+            .position(|r| {
+                tag(r) == b"qSvE" && u32_at(r, 0x08) == ARRANGE_IDX && u16_at(r, 0x06) == 0x17
+            })
+            .expect("arrange sequence");
+        let old = strips_records[pos].clone();
+        let body = &old[36..];
+        let events = &body[..body.len() - 16]; // everything before the 16-byte tail
+        let tail = &body[body.len() - 16..];
+        let mut payload = events.to_vec();
+        payload.extend(placement(&events[0..80], 3840, 1, 8));
+        payload.extend_from_slice(tail);
+        let mut raw = old[0..36].to_vec();
+        put_u32(&mut raw, 0x1c, payload.len() as u32);
+        raw.extend(payload);
+        strips_records[pos] = raw;
+    }
+    let strips = Bundle::new(&root, "SYNTHETIC_strips.logicx");
+    strips.metadata(&donor);
+    strips.project_data(&header, &strips_records);
+    for (name, hz) in [
+        ("kick.wav", 60.0),
+        ("snare.wav", 180.0),
+        ("hat.wav", 900.0),
+        ("vox.wav", 440.0),
+    ] {
+        strips.sample(name, hz);
+    }
+    strips.done();
+
+    // ---- SYNTHETIC_34: 3/4, a one-bar region at bar 3 ------------------------------------
+    let mut threefour = records.clone();
+    let at = threefour
+        .iter()
+        .position(|r| tag(r) == b"qSvE" && &payload(r)[0..4] == [0x30, 0, 0, 0])
+        .expect("signature sequence");
+    put_u16(&mut threefour[at], 36 + 0x0c, 3); // numerator 3: 3/4
+    let [seq, notes] = region(&records, NEW_REGION_IDX, Some(2880));
+    threefour.push(seq);
+    threefour.push(notes);
+    {
+        let pos = threefour
+            .iter()
+            .position(|r| {
+                tag(r) == b"qSvE" && u32_at(r, 0x08) == ARRANGE_IDX && u16_at(r, 0x06) == 0x17
+            })
+            .expect("arrange sequence");
+        let old = threefour[pos].clone();
+        let body = &old[36..];
+        let events = &body[..body.len() - 16];
+        let tail = &body[body.len() - 16..];
+        let mut payload = events.to_vec();
+        // Bar 3 starts 2 bars in: 2 × 3 beats × 960 ticks.
+        payload.extend(placement(&events[0..80], 5760, 1, 8));
+        payload.extend_from_slice(tail);
+        let mut raw = old[0..36].to_vec();
+        put_u32(&mut raw, 0x1c, payload.len() as u32);
+        raw.extend(payload);
+        threefour[pos] = raw;
+    }
+    let tf = Bundle::new(&root, "SYNTHETIC_34.logicx");
+    tf.metadata(&donor);
+    tf.project_data(&header, &threefour);
+    tf.done();
+}
