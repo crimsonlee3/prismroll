@@ -1051,9 +1051,10 @@ fn bottom_bar(
     if edited.kind == FxKind::Compressor && win.width() >= 880.0 {
         divider(painter, pos2(x, cy), bar.height());
         x += 12.0;
-        let in_db = level_db(input_level);
-        let out_db = in_db - reduction.clamp(0.0, 24.0) + edited.params[4];
-        for (label, value) in [(tr("In"), in_db), (tr("Out"), out_db)] {
+        // The same numbers as the window's meters: the insert's own input and output, so a
+        // silent input cannot become a large negative reading (the -88.5 dB bug).
+        let meter = dyn_levels(reduction, live);
+        for (label, value) in [(tr("In"), meter.in_db), (tr("Out"), meter.out_db)] {
             fx_look::label_text(
                 painter,
                 pos2(x, cy),
@@ -1462,6 +1463,8 @@ fn display(
                 bpm,
                 slot,
                 accent,
+                view,
+                live,
                 edits,
             );
         }
@@ -1601,18 +1604,12 @@ fn auto_gain_widget(
         Color32::WHITE,
     );
     painter.galley(
-        pos2(
-            track_rect.right() + gap,
-            cy - label_galley.size().y / 2.0,
-        ),
+        pos2(track_rect.right() + gap, cy - label_galley.size().y / 2.0),
         label_galley,
         fx_look::tokens::text(),
     );
     painter.galley(
-        pos2(
-            rect.right() - read_w,
-            cy - read_galley.size().y / 2.0,
-        ),
+        pos2(rect.right() - read_w, cy - read_galley.size().y / 2.0),
         read_galley,
         if on {
             fx_look::tokens::text()
@@ -1632,10 +1629,7 @@ fn auto_gain_widget(
     response.clone().on_hover_text(why);
     // Hovering the read-out explains the number on its own.
     ui.interact(
-        Rect::from_min_size(
-            pos2(rect.right() - read_w, cy - 9.0),
-            vec2(read_w, 18.0),
-        ),
+        Rect::from_min_size(pos2(rect.right() - read_w, cy - 9.0), vec2(read_w, 18.0)),
         ui.make_persistent_id(("fx_auto_gain_readout", ti, slot, param)),
         Sense::hover(),
     )
@@ -4910,15 +4904,21 @@ fn dynamics_display(
     // bottom of the display, then the gain reduction traced in red from the top. Both come from
     // the engine tap when it is connected; before that the same ring is fed by the meters the
     // window already receives, so the display moves with real audio either way.
-    let peak_db = live
+    //
+    // IN, GR and OUT are the insert's own numbers now (see [`dyn_levels`]): silence is 0 dB of
+    // gain reduction, not a floor minus a reduction.
+    let mut meter = dyn_levels(reduction, live);
+    // The GR meters move at the engine's rate, which is too fast to read (Traven: "the GR
+    // meters move too fast"). The number, the needle and the peak tick all come from one shared
+    // ballistics filter (8 ms attack, 350 ms release, 200 ms hold at 20 dB/s), so they agree.
+    let raw_gr = live
         .history
         .as_ref()
-        .map_or_else(|| level_db(input_level), |h| level_db(h.peak()));
-    let gr_now = live
-        .history
-        .as_ref()
-        .map_or(reduction, |h| h.reduction_db());
-    view.push_history(now, peak_db, gr_now);
+        .map_or(reduction, |history| history.reduction_db());
+    let dt = ui.input(|i| i.stable_dt);
+    let reading = view.gr_meter.update(raw_gr, dt);
+    meter.gr_db = gr_face_db(reading.level);
+    view.push_history(now, meter.in_db, meter.gr_db);
     // The engine's tap keeps its own 2 s level trace; use it when it is connected, and the
     // local ring (filled by the meters above) otherwise.
     let engine_levels: Option<Vec<(f64, f32)>> = live
@@ -4987,51 +4987,50 @@ fn dynamics_display(
                 ));
             }
         }
-        // The GR trace: the tap's own history when it is there, else the ring just filled.
-        let trace: Vec<(f32, f32)> = live
-            .history
-            .as_ref()
-            .map(|h| h.trace().to_vec())
-            .unwrap_or_default();
-        let gr_curve: Vec<Pos2> = if trace.len() >= 2 {
-            let last = trace.last().map_or(0.0, |p| p.0);
-            trace
+        // The gain-reduction trace: ONE quiet band, not the bunch of red lines (Traven: "it's
+        // just the bunch of red lines when doing gain reduction — everything else looks fine").
+        // The engine publishes the raw reduction at 60 Hz; the display runs that history through
+        // the meters' own ballistics (fast attack, deliberately slow release) and fills under
+        // the envelope with a low-alpha red plus one 1 px top edge. A silent history has no
+        // band: its top edge is 0 dB.
+        let (ages, raw): (Vec<f64>, Vec<f32>) = match live.history.as_ref() {
+            Some(history) => {
+                let points: Vec<(f64, f32)> = history
+                    .trace()
+                    .iter()
+                    // The app-side history keeps time as seconds from now (0.0 = newest,
+                    // negative = older); the trace wants the age as a positive number.
+                    .map(|(t, gr)| ((-*t) as f64, *gr))
+                    .filter(|(age, _)| *age <= window)
+                    .collect();
+                points.into_iter().unzip()
+            }
+            None => view
+                .level_history
                 .iter()
-                .filter(|(t, _)| (last - t) as f64 <= window)
-                .map(|(t, gr)| {
-                    let x = plot.left()
-                        + (1.0 - ((last - t) as f64 / window) as f32).clamp(0.0, 1.0)
-                            * plot.width();
+                .map(|(t, _, gr)| ((now - t).max(0.0), *gr))
+                .filter(|(age, _)| *age <= window)
+                .unzip(),
+        };
+        let smoothed = fx_look::GrBallistics::trace(&raw);
+        if smoothed.len() >= 2 && gr_trace_visible(&smoothed) {
+            let points: Vec<Pos2> = smoothed
+                .iter()
+                .zip(ages.iter())
+                .map(|(gr, age)| {
+                    let t = (1.0 - age / window).clamp(0.0, 1.0) as f32;
+                    let x = plot.left() + t * plot.width();
                     pos2(
                         x,
-                        plot.top() + (*gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
+                        plot.top() + fx_look::GrBallistics::fraction(*gr) * plot.height() * 0.30,
                     )
                 })
-                .collect()
-        } else {
-            view.level_history
-                .iter()
-                .filter(|(t, _, _)| now - t <= window)
-                .map(|(t, _, gr)| {
-                    pos2(
-                        x_of_time(*t),
-                        plot.top() + (gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
-                    )
-                })
-                .collect()
-        };
-        if gr_curve.len() >= 2 {
-            let mut shape = gr_curve.clone();
-            shape.push(pos2(plot.right(), plot.top()));
-            shape.push(pos2(plot.left(), plot.top()));
-            painter.add(Shape::convex_polygon(
-                shape,
-                fx_look::tokens::reduction().gamma_multiply(0.16),
-                Stroke::NONE,
-            ));
+                .collect();
+            let color = fx_look::tokens::reduction();
+            fill_to(painter, &points, plot.top(), color.gamma_multiply(0.12));
             painter.add(Shape::line(
-                gr_curve,
-                Stroke::new(1.6, fx_look::tokens::reduction()),
+                points,
+                Stroke::new(1.0, color.gamma_multiply(0.55)),
             ));
         }
     }
@@ -5137,31 +5136,33 @@ fn dynamics_display(
         egui::vec2(116.0, 242.0),
     );
     fx_look::glass(&painter, meters_rect, fx_look::RADIUS_FLOAT);
-    let in_db = level_db(input_level);
-    let out_db = in_db - reduction.clamp(0.0, 24.0) + params.get(4).copied().unwrap_or(0.0);
-    let gr = reduction.clamp(0.0, 30.0);
     let meter_w = 12.0;
     let meter_h = 180.0;
     let top = meters_rect.top() + 30.0;
     for (i, (value, color, label, downward)) in [
-        (in_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "IN", false),
-        (gr, fx_look::tokens::reduction(), "GR", true),
-        (out_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "OUT", false),
+        (
+            meter.in_db,
+            Color32::from_rgb(0x8f, 0xb6, 0xff),
+            "IN",
+            false,
+        ),
+        (meter.gr_db, fx_look::tokens::reduction(), "GR", true),
+        (
+            meter.out_db,
+            Color32::from_rgb(0x8f, 0xb6, 0xff),
+            "OUT",
+            false,
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         // Three 32 px columns inside the 116 px panel, centred.
         let cx = meters_rect.left() + 26.0 + i as f32 * 32.0;
-        let shown = if value.abs() >= 9.95 {
-            format!("{value:.0}")
-        } else {
-            format!("{value:.1}")
-        };
         fx_look::mono_text(
             painter,
             pos2(cx, meters_rect.top() + 14.0),
-            &shown,
+            &meter_text(value),
             9.5,
             if downward {
                 color
@@ -5180,11 +5181,22 @@ fn dynamics_display(
             egui::vec2(meter_w - 4.0, meter_h - 4.0),
         );
         if downward {
-            let h = (gr / 30.0).clamp(0.0, 1.0) * bar.height();
+            // The GR needle runs down from 0 dB, on the face's 30 dB scale.
+            let h = fx_look::GrBallistics::fraction(value) * bar.height();
             painter.rect_filled(
                 Rect::from_min_size(bar.min, egui::vec2(bar.width(), h)),
                 CornerRadius::same(2),
                 color,
+            );
+            // The peak-hold tick: held 200 ms, then falling at 20 dB/s. It is the meter's
+            // second needle, and it never sits above the bar.
+            let peak = fx_look::GrBallistics::fraction(reading.peak) * bar.height();
+            painter.line_segment(
+                [
+                    pos2(bar.left(), bar.top() + peak),
+                    pos2(bar.right(), bar.top() + peak),
+                ],
+                Stroke::new(1.6, fx_look::tokens::text()),
             );
         } else {
             let norm = ((value.clamp(-60.0, 0.0) + 60.0) / 60.0).clamp(0.0, 1.0);
@@ -5354,12 +5366,92 @@ fn dashed_line(
     }
 }
 
+/// The display's meter floor in dB: a dB conversion of silence (a linear level of 0) reads
+/// this, not `-infinity`, so the meter scale has a bottom.
+const LEVEL_FLOOR_DB: f32 = -60.0;
+/// The largest gain reduction the face shows, in dB: the GR meters' 0..=30 dB scale, shared
+/// with the meter ballistics so the number, the needle and the trace agree.
+const GR_FACE_MAX_DB: f32 = fx_look::GR_METER_MAX_DB;
+
 /// A value in dB from a linear meter level.
 fn level_db(level: f32) -> f32 {
     if level > 0.000_001 {
         20.0 * level.log10()
     } else {
-        -60.0
+        LEVEL_FLOOR_DB
+    }
+}
+
+/// Whether the GR trace has anything to draw: a silent history is the display's top edge, so
+/// the trace draws nothing at all rather than a line across a silent display.
+fn gr_trace_visible(values: &[f32]) -> bool {
+    values.iter().any(|gr| *gr > 0.05)
+}
+
+/// A gain reduction at or below this reads as exactly 0.00 dB on the face: it is 1/600 of the
+/// meter's scale (sub-pixel), and snapping it makes "at rest" an exact number instead of a
+/// residue of the last release.
+const GR_REST_DB: f32 = 0.05;
+
+/// A gain reduction as the face shows it: silence (and a signal below the threshold) is exactly
+/// 0 dB — a compressor cannot add gain by compressing — nothing reads past the 30 dB scale, and
+/// a bad number cannot reach the painter.
+fn gr_face_db(reduction: f32) -> f32 {
+    if !reduction.is_finite() {
+        return 0.0;
+    }
+    let db = reduction.clamp(0.0, GR_FACE_MAX_DB);
+    if db < GR_REST_DB {
+        0.0
+    } else {
+        db
+    }
+}
+
+/// A meter number in the design's own units: whole dB past 10 (the mockup's "−70" at the
+/// floor), one decimal below it ("−6.2", "0.0").
+fn meter_text(db: f32) -> String {
+    let db = if db.is_finite() { db } else { 0.0 };
+    if db.abs() >= 9.95 {
+        format!("{db:.0}")
+    } else {
+        format!("{db:.1}")
+    }
+}
+
+/// The three numbers over a dynamics window's meters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DynLevels {
+    in_db: f32,
+    gr_db: f32,
+    out_db: f32,
+}
+
+/// The IN, GR and OUT numbers of a dynamics window.
+///
+/// The analyzer tap has the watched insert's own peaks in and out, so those are the IN and OUT
+/// numbers while a window is open; silence sits at [`LEVEL_FLOOR_DB`]. The engine's per-track
+/// `fx_input` meter is *the Space Designer's* input — its decaying reverb input, 0 for a
+/// compressor — and the old code used it for IN anyway, so a compressor at rest could read a
+/// stale negative level (Traven's "-8.5 dB without any audio") and OUT, which was that level
+/// *minus* the reduction, could go far below the scale. IN and OUT come from the tap only: with
+/// no tap there is no measured level, so they stay on the floor rather than reporting a stale
+/// number or one floor minus a gain reduction.
+fn dyn_levels(reduction: f32, live: &fx_look::analysis::Live) -> DynLevels {
+    let gr_db = gr_face_db(reduction);
+    match live.history.as_ref() {
+        Some(history) => DynLevels {
+            in_db: level_db(history.peak()),
+            gr_db,
+            out_db: level_db(history.output_peak()),
+        },
+        // No tap yet (the window's first frames, or no audio device): nothing has been
+        // measured at this insert, so both meters sit at the floor and GR is the engine's.
+        None => DynLevels {
+            in_db: LEVEL_FLOOR_DB,
+            gr_db,
+            out_db: LEVEL_FLOOR_DB,
+        },
     }
 }
 
@@ -5882,10 +5974,12 @@ fn visual(
     ui: &mut Ui,
     insert: &Insert,
     reduction: f32,
-    beat: f64,
+    _beat: f64,
     bpm: f32,
     slot: usize,
     accent: Color32,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
     edits: &mut Vec<Edit>,
 ) {
     let params = insert.kind.clamp_params(insert.params);
@@ -5893,9 +5987,9 @@ fn visual(
         FxKind::Compressor | FxKind::Gate | FxKind::Limiter => {
             transfer_curve(ui, insert.kind, &params, reduction, accent)
         }
-        FxKind::Delay => delay_panel(ui, &params, bpm, slot, accent, edits),
-        FxKind::Chorus => chorus_panel(ui, &params, accent),
-        FxKind::Phaser => phaser_panel(ui, &params, beat, accent),
+        FxKind::Delay => delay_panel(ui, &params, bpm, slot, insert, accent, view, live, edits),
+        FxKind::Chorus => chorus_panel(ui, &params, insert, live, accent),
+        FxKind::Phaser => phaser_panel(ui, &params, insert, live, accent),
         FxKind::Overdrive => drive_panel(ui, &params, accent),
         FxKind::Filter => filter_panel(ui, &params, accent),
         // The EQs and the Pult EQ have their own displays; the Amp and Space Designer their own
@@ -6568,7 +6662,7 @@ fn transfer_curve(
             pos2(rect.right() - 18.0, plot.bottom()),
         );
         g.rect_filled(meter, CornerRadius::same(2), Color32::from_gray(0x0c));
-        let amount = reduction.clamp(0.0, 24.0) / 24.0;
+        let amount = fx_look::GrBallistics::fraction(reduction);
         let fill = Rect::from_min_max(
             pos2(meter.left(), meter.top()),
             pos2(meter.right(), meter.top() + meter.height() * amount),
@@ -6579,7 +6673,7 @@ fn transfer_curve(
             Align2::LEFT_BOTTOM,
             trf(
                 "Gain Reduction: {} dB",
-                &[&format!("{:.1}", reduction.clamp(0.0, 24.0))],
+                &[&format!("{:.1}", gr_face_db(reduction))],
             ),
             FontId::monospace(8.5),
             accent,
@@ -6722,7 +6816,8 @@ fn multi_display(
     let x_mh = x_of(mid_high).max(x_lm + 24.0).min(plot.right() - 24.0);
     let splits = [region.left(), x_lm, x_mh.max(x_lm + 24.0), region.right()];
     let y_of_db = |db: f32| {
-        region.top() + (-db).clamp(0.0, MULTI_THRESHOLD_SPAN) / MULTI_THRESHOLD_SPAN * region.height()
+        region.top()
+            + (-db).clamp(0.0, MULTI_THRESHOLD_SPAN) / MULTI_THRESHOLD_SPAN * region.height()
     };
     let sel = view.selected_band.unwrap_or(0).min(MULTI_BANDS.len() - 1);
 
@@ -6831,11 +6926,7 @@ fn multi_display(
         fx_look::tracked_text(
             painter,
             pos2(head.left() + 10.0, head.center().y),
-            &format!(
-                "{}  {:.1} dB",
-                multi_band_name(i).to_uppercase(),
-                threshold
-            ),
+            &format!("{}  {:.1} dB", multi_band_name(i).to_uppercase(), threshold),
             FontId::proportional(9.5),
             Color32::from_rgb(0x0e, 0x11, 0x18),
             fx_look::SECTION_TRACKING,
@@ -6900,10 +6991,7 @@ fn multi_display(
         if node_resp.dragged() {
             if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
                 let db = (-(pos.y - region.top()) / region.height() * MULTI_THRESHOLD_SPAN)
-                    .clamp(
-                        infos[spec.threshold].min,
-                        infos[spec.threshold].max,
-                    );
+                    .clamp(infos[spec.threshold].min, infos[spec.threshold].max);
                 view.selected_band = Some(i);
                 edits.push(Edit {
                     param: spec.threshold,
@@ -6915,10 +7003,7 @@ fn multi_display(
         if node_resp.drag_stopped() {
             if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
                 let db = (-(pos.y - region.top()) / region.height() * MULTI_THRESHOLD_SPAN)
-                    .clamp(
-                        infos[spec.threshold].min,
-                        infos[spec.threshold].max,
-                    );
+                    .clamp(infos[spec.threshold].min, infos[spec.threshold].max);
                 edits.push(Edit {
                     param: spec.threshold,
                     value: db,
@@ -7129,7 +7214,11 @@ fn multicomp_panel(
         ui.make_persistent_id(("fx_multi_power", slot)),
         Sense::hover(),
     );
-    painter.circle_filled(power.center(), 9.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16));
+    painter.circle_filled(
+        power.center(),
+        9.0,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+    );
     painter.circle_stroke(
         power.center(),
         9.0,
@@ -7203,7 +7292,9 @@ fn multicomp_panel(
         fx_look::tokens::faint(),
         fx_look::TrackAlign::Center,
     );
-    exp_resp.on_hover_text(tr("Expand is not in the engine yet: each band only compresses."));
+    exp_resp.on_hover_text(tr(
+        "Expand is not in the engine yet: each band only compresses.",
+    ));
 
     // Advanced and Side chain: Pro-MB has them, this engine does not.
     let mut stub_x = seg.right() + 12.0;
@@ -7301,7 +7392,10 @@ fn multicomp_panel(
         pos2(panel.left() + 430.0, row2 + 11.0),
         &trf(
             "X-OVERS {} · {}",
-            &[&hz_text(params[MULTI_LOW_MID]), &hz_text(params[MULTI_MID_HIGH])],
+            &[
+                &hz_text(params[MULTI_LOW_MID]),
+                &hz_text(params[MULTI_MID_HIGH]),
+            ],
         ),
         fx_look::tokens::label(),
         fx_look::TrackAlign::Left,
@@ -7396,88 +7490,441 @@ fn delay_readout(params: &[f32; prowave_engine::MAX_FX_PARAMS], bpm: f32) -> Str
     }
 }
 
-/// The delay display: taps at multiples of the repeat time, with feedback fading them out. When
-/// Sync is on the repeat is a note division of the project tempo, so the taps and the readout
-/// re-time as the tempo changes; the Sync toggle and the fourteen divisions are its controls.
+// ---------------------------------------------------------------------------------------------
+// The time-based effects' displays: the Tape Delay echo field, the Chorus voice field and the
+// Phaser's sweeping response. All three animate with the modulation the audio thread publishes
+// (see the engine's `AnalyzerTap::push_motion`), at the display's clock, never per-frame steps.
+// ---------------------------------------------------------------------------------------------
+
+/// `color` at `a` of its alpha (0..1).
+fn faint_alpha(color: Color32, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(
+        color.r(),
+        color.g(),
+        color.b(),
+        (color.a() as f32 * a.clamp(0.0, 1.0)) as u8,
+    )
+}
+
+/// A point on the cubic Bézier the motion mockups use for a travel path: it leaves `from`
+/// horizontally and arrives at `to` horizontally.
+fn travel_point(from: Pos2, to: Pos2, t: f32) -> Pos2 {
+    let dx = to.x - from.x;
+    let c1 = pos2(from.x + dx * 0.55, from.y);
+    let c2 = pos2(to.x - dx * 0.55, to.y);
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    pos2(
+        a * from.x + b * c1.x + c * c2.x + d * to.x,
+        a * from.y + b * c1.y + c * c2.y + d * to.y,
+    )
+}
+
+/// A solid travel path, sampled along the mockup's curve (no per-frame allocation beyond the
+/// painter's own shapes).
+fn travel_path(painter: &egui::Painter, from: Pos2, to: Pos2, stroke: Stroke) {
+    let dx = to.x - from.x;
+    if dx.abs() < 4.0 {
+        painter.line_segment([from, to], stroke);
+        return;
+    }
+    let mut points: Vec<Pos2> = Vec::with_capacity(21);
+    for i in 0..=20 {
+        points.push(travel_point(from, to, i as f32 / 20.0));
+    }
+    painter.add(Shape::line(points, stroke));
+}
+
+/// The same path, dashed: the travel of echoes the now line has not reached yet.
+fn dashed_travel_path(
+    painter: &egui::Painter,
+    from: Pos2,
+    to: Pos2,
+    dash: f32,
+    gap: f32,
+    stroke: Stroke,
+) {
+    let dx = to.x - from.x;
+    if dx.abs() < 4.0 {
+        dashed_line(painter, [from, to], dash, gap, stroke.color, stroke.width);
+        return;
+    }
+    let mut previous = from;
+    let mut travelled = 0.0f32;
+    for i in 1..=40 {
+        let point = travel_point(from, to, i as f32 / 40.0);
+        let step = (point - previous).length();
+        if travelled.rem_euclid(dash + gap) < dash {
+            painter.line_segment([previous, point], stroke);
+        }
+        travelled += step;
+        previous = point;
+    }
+}
+
+/// One echo (or the dry tap) in the Tape Delay field: a soft bloom, a ring and a bright core,
+/// at `brightness` 0..1.
+fn echo_node(painter: &egui::Painter, at: Pos2, radius: f32, color: Color32, brightness: f32) {
+    let b = brightness.clamp(0.0, 1.2);
+    painter.circle_filled(at, radius * 1.9, faint_alpha(color, 0.10 * b));
+    painter.circle_stroke(
+        at,
+        radius * 1.15,
+        Stroke::new(1.3, faint_alpha(color, 0.42 * b)),
+    );
+    painter.circle_filled(at, radius * 0.72, faint_alpha(color, 0.88 * b));
+    painter.circle_filled(
+        at,
+        radius * 0.30,
+        faint_alpha(Color32::WHITE, 0.65 * b.min(1.0)),
+    );
+}
+
+/// A linear level in dBFS as the echo field's brightness: -60 dB is dim, 0 dB is full.
+fn echo_brightness(db: f32) -> f32 {
+    if !db.is_finite() {
+        // Not reached yet: the mockups draw those echoes at half strength, over dashed paths.
+        return 0.35;
+    }
+    (0.22 + 0.85 * ((db + 60.0) / 60.0).clamp(0.0, 1.0)).clamp(0.18, 1.1)
+}
+
+/// The delay display: the Tape Delay's echo field.
+///
+/// x is time since the now line's origin (0–2 s), y is the stereo position (L / C / R lanes).
+/// The L tap (cyan) and R tap (orange) sit at the smoothed time the audio thread is really
+/// playing, in the lanes the engine sends them to; echo k sits at k × that time and, with
+/// ping-pong on, swaps sides every repeat. Radius follows the feedback (3 + 7·fb^(k−1) px) and
+/// brightness is the level measured on that side when the now line crossed it (50 % while the
+/// line has not reached an echo, dashed travel paths). The line restarts at every onset the
+/// tap reports (-30 dBFS, 80 ms hold) and wraps after 2 s; at rest (1.5 s without signal) the
+/// field dims to 35 % over 600 ms and the window stops asking for repaints. When Sync is on the
+/// nodes re-time with the tempo, because the published time is the glided one the ears hear.
+#[allow(clippy::too_many_arguments)]
 fn delay_panel(
     ui: &mut Ui,
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
     bpm: f32,
     slot: usize,
+    insert: &Insert,
     accent: Color32,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
     edits: &mut Vec<Edit>,
 ) {
+    use fx_look::analysis::MotionKind;
+
     let sync = params[5] >= 0.5;
     let division = (params[6].round() as usize).min(DELAY_DIVISION_NAMES.len() - 1);
-    // The delay time the engine actually uses: the free Time knob, or the synced division at
-    // the project tempo. In free mode `delay_time_ms` ignores the tempo.
-    let time = delay_time_ms(params, bpm).max(1.0);
-    let feedback = params[1].clamp(0.0, 0.95);
-    let ping = params[3] >= 0.5;
-    let mix = params[4].clamp(0.0, 1.0);
+    let param_ms = delay_time_ms(params, bpm).max(1.0);
+    let param_feedback = params[1].clamp(0.0, 0.95);
+    let param_ping = params[3] >= 0.5;
+
+    // The effect's real state, as the audio thread publishes it; the parameters are the fall
+    // back for the first frame (or a strip whose tap has not run yet).
+    let motion = live.motion.as_ref().filter(|m| m.kind == MotionKind::Delay);
+    let running = motion.is_none_or(|m| m.active) && !insert.bypass;
+    let time = motion
+        .map(|m| m.delay_ms[0])
+        .filter(|ms| ms.is_finite() && *ms > 1.0)
+        .unwrap_or(param_ms);
+    let feedback = motion
+        .map_or(param_feedback, |m| m.feedback)
+        .clamp(0.0, 0.95);
+    let ping = motion.map_or(param_ping, |m| m.ping_pong >= 0.5);
+    let levels = motion.map_or([-120.0f32; 2], |m| m.level_db);
+    let input_db = motion.map_or(-120.0, |m| m.input_db);
 
     let (full, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    // The taps keep the upper part; the Sync controls sit in a strip at the bottom of the
-    // display, so both are in one picture.
+    // The Sync controls keep a strip at the bottom of the display, as before.
     let controls_h = 84.0;
-    let plot = Rect::from_min_max(
-        full.min,
+    let strip = Rect::from_min_max(
         pos2(
-            full.right(),
+            full.left(),
             (full.bottom() - controls_h).max(full.top() + 70.0),
         ),
+        full.max,
     );
-    let g = ui.painter_at(plot);
-    let mid = plot.center().y;
-    g.line_segment(
-        [
-            pos2(plot.left() + 16.0, mid),
-            pos2(plot.right() - 16.0, mid),
-        ],
-        Stroke::new(1.0, fx_look::tokens::grid_strong()),
+    let panel = Rect::from_min_max(full.min, pos2(full.right(), strip.top() - 6.0));
+    let painter = ui.painter_at(panel);
+    fx_look::glass(&painter, panel, fx_look::RADIUS_FLOAT);
+    let plot = Rect::from_min_max(
+        pos2(panel.left() + 34.0, panel.top() + 18.0),
+        pos2(panel.right() - 12.0, panel.bottom() - 22.0),
     );
-    g.text(
-        pos2(plot.left() + 16.0, mid - 10.0),
-        Align2::LEFT_BOTTOM,
-        "dry",
-        FontId::monospace(8.5),
-        dim(),
-    );
-    let span = plot.width() - 52.0;
-    let last = 4.0f32;
-    for n in 1..=4 {
-        let frac = (n as f32 / last).min(1.0);
-        let x = plot.left() + 26.0 + span * frac;
-        let level = feedback.powi(n - 1) * mix.max(0.1);
-        let y = if ping && n % 2 == 0 {
-            mid - 26.0
+    let lane_y = |y: f32| plot.top() + (plot.bottom() - plot.top()) * y;
+    let x_of = |ms: f32| {
+        plot.left() + (ms / (DELAY_FIELD_SECONDS * 1000.0)).clamp(0.0, 1.0) * plot.width()
+    };
+
+    // The animation's clock, and the at-rest fade: 35 % after 1.5 s without signal, over 600 ms.
+    let now = ui.input(|i| i.time);
+    let field_state = &mut view.delay_field;
+    let signal = running && (input_db > -60.0 || levels[0] > -60.0 || levels[1] > -60.0);
+    if signal {
+        field_state.last_signal = now;
+    }
+    let idle = ((now - field_state.last_signal) as f32 - 1.5).max(0.0) / 0.6;
+    let dim = if running {
+        1.0 - 0.65 * idle.clamp(0.0, 1.0)
+    } else {
+        0.4
+    };
+
+    // The now line restarts whenever the tap reports a new onset.
+    let mut line: Option<f32> = None;
+    if running {
+        if let Some(m) = motion {
+            if m.onset_count != field_state.onset_seen {
+                field_state.onset_seen = m.onset_count;
+                field_state.onset_at = now;
+                field_state.restart();
+            }
+        }
+        let since = (now - field_state.onset_at) as f32;
+        if since.is_finite() && (0.0..600.0).contains(&since) {
+            let t = since % DELAY_FIELD_SECONDS;
+            if t < field_state.line {
+                // The line wrapped after 2 s (or an onset restarted it): a new sweep.
+                field_state.restart();
+            }
+            field_state.line = t;
+            line = Some(t);
+        }
+    }
+
+    // The L / C / R lanes and the 0–2 s time grid.
+    for (name, frac, strong) in [("L", 0.0f32, false), ("C", 0.5, true), ("R", 1.0, false)] {
+        let y = lane_y(frac);
+        if strong {
+            painter.line_segment(
+                [pos2(plot.left(), y), pos2(plot.right(), y)],
+                Stroke::new(1.0, fx_look::tokens::grid_strong()),
+            );
         } else {
-            mid + 12.0
-        };
-        let alpha = (40.0 + 180.0 * level).min(220.0) as u8;
-        g.circle_filled(pos2(x, y), 5.5, accent.gamma_multiply(alpha as f32 / 255.0));
-        g.line_segment(
-            [pos2(x, mid), pos2(x, y)],
-            Stroke::new(1.0, accent.gamma_multiply(0.25)),
-        );
-        g.text(
-            pos2(x, y + 9.0),
-            Align2::CENTER_TOP,
-            format!("{:.0}", time * n as f32),
-            FontId::monospace(8.0),
-            dim(),
+            dashed_line(
+                &painter,
+                [pos2(plot.left(), y), pos2(plot.right(), y)],
+                3.0,
+                4.0,
+                fx_look::tokens::grid(),
+                1.0,
+            );
+        }
+        painter.text(
+            pos2(plot.left() - 8.0, y),
+            Align2::RIGHT_CENTER,
+            name,
+            FontId::monospace(9.5),
+            if strong { txt() } else { faint() },
         );
     }
-    g.text(
-        pos2(plot.right() - 16.0, mid - 10.0),
-        Align2::RIGHT_BOTTOM,
+    for (ms, label) in [
+        (0.0f32, "0"),
+        (500.0, "500"),
+        (1_000.0, "1000"),
+        (1_500.0, "1500"),
+        (2_000.0, "2000 ms"),
+    ] {
+        let x = x_of(ms);
+        painter.line_segment(
+            [pos2(x, plot.top()), pos2(x, plot.bottom())],
+            Stroke::new(
+                1.0,
+                if ms == 1_000.0 {
+                    fx_look::tokens::grid_strong()
+                } else {
+                    fx_look::tokens::grid()
+                },
+            ),
+        );
+        painter.text(
+            pos2(x + 3.0, plot.bottom() + 5.0),
+            Align2::LEFT_TOP,
+            label,
+            FontId::monospace(8.5),
+            faint(),
+        );
+    }
+    painter.text(
+        pos2(panel.right() - 14.0, panel.top() + 8.0),
+        Align2::RIGHT_TOP,
         delay_readout(params, bpm),
         FontId::monospace(9.0),
-        if sync { txt() } else { dim() },
+        if sync {
+            txt()
+        } else {
+            fx_look::tokens::label()
+        },
+    );
+    // The insert's input level against the -30 dB onset threshold: it says why the now line
+    // restarts, and it is the analyzer's "what goes in" next to the echo field's "what comes
+    // back".
+    let meter = Rect::from_min_size(
+        pos2(panel.left() + 46.0, panel.top() + 7.0),
+        egui::vec2(84.0, 3.0),
+    );
+    painter.rect_filled(meter, 1.0, fx_look::tokens::track());
+    let input_frac = ((input_db + 60.0) / 60.0).clamp(0.0, 1.0);
+    painter.rect_filled(
+        Rect::from_min_size(
+            meter.min,
+            egui::vec2(meter.width() * input_frac, meter.height()),
+        ),
+        1.0,
+        fx_look::tokens::level().gamma_multiply(dim),
+    );
+    let threshold_x = meter.left() + meter.width() * 0.5;
+    painter.line_segment(
+        [
+            pos2(threshold_x, meter.top() - 1.0),
+            pos2(threshold_x, meter.bottom() + 1.0),
+        ],
+        Stroke::new(1.0, accent),
+    );
+    painter.text(
+        pos2(panel.left() + 42.0, meter.center().y),
+        Align2::RIGHT_CENTER,
+        "IN",
+        FontId::monospace(8.0),
+        faint(),
     );
 
-    // The Sync toggle, at the left of the controls strip.
-    let strip = Rect::from_min_max(pos2(full.left(), plot.bottom()), full.max);
+    // The nodes, in order: the dry origin (centre lane), each tap at the delay time, then the
+    // echoes at 2×, 3×, … the time (the mockups count the tap as echo 0). With ping-pong on,
+    // every repeat after the tap crosses to the other side. Travel paths are dashed until the
+    // now line reaches their far end.
+    let colors = [
+        fx_look::tokens::stereo_left(),
+        fx_look::tokens::stereo_right(),
+    ];
+    let origin = pos2(x_of(0.0), lane_y(0.5));
+    let lane_of = |tap: usize, echo: usize| -> usize {
+        if ping && echo % 2 == 1 {
+            1 - tap
+        } else {
+            tap
+        }
+    };
+    for (tap, color) in colors.iter().copied().enumerate() {
+        let tap_at = pos2(x_of(time), lane_y(if tap == 0 { 0.0 } else { 1.0 }));
+        let reached_tap = line.is_some_and(|t| t * 1000.0 >= time);
+        let stroke = Stroke::new(1.2, faint_alpha(color, 0.34 * dim));
+        if reached_tap {
+            travel_path(&painter, origin, tap_at, stroke);
+        } else {
+            dashed_travel_path(&painter, origin, tap_at, 2.0, 3.0, stroke);
+        }
+        let mut from = tap_at;
+        for echo in 1..=DELAY_ECHOES {
+            let cross = time * (echo + 1) as f32;
+            if cross > DELAY_FIELD_SECONDS * 1000.0 {
+                break;
+            }
+            let to = pos2(
+                x_of(cross),
+                lane_y(if lane_of(tap, echo) == 0 { 0.0 } else { 1.0 }),
+            );
+            let reached = line.is_some_and(|t| t * 1000.0 >= cross);
+            let a = (0.30 * feedback.powi(echo as i32 - 1) + 0.06) * dim;
+            let stroke = Stroke::new(1.2, faint_alpha(color, a));
+            if reached {
+                travel_path(&painter, from, to, stroke);
+            } else {
+                dashed_travel_path(&painter, from, to, 2.0, 3.0, stroke);
+            }
+            from = to;
+        }
+    }
+
+    // The echoes: brightness from the level measured when the now line crossed them.
+    for (tap, color) in colors.iter().copied().enumerate() {
+        for echo in 1..=DELAY_ECHOES {
+            let cross = time * (echo + 1) as f32;
+            if cross > DELAY_FIELD_SECONDS * 1000.0 {
+                break;
+            }
+            let at = pos2(
+                x_of(cross),
+                lane_y(if lane_of(tap, echo) == 0 { 0.0 } else { 1.0 }),
+            );
+            if let Some(t) = line {
+                if t * 1000.0 >= cross && !field_state.lit_db[tap][echo - 1].is_finite() {
+                    // The now line just crossed this echo: light it with the level of the side
+                    // it is on, and start its ripple.
+                    field_state.lit_db[tap][echo - 1] = levels[lane_of(tap, echo)];
+                    field_state.ripple_at[tap][echo - 1] = now;
+                }
+            }
+            let lit = field_state.lit_db[tap][echo - 1];
+            let brightness = echo_brightness(lit) * dim;
+            let radius = 3.0 + 7.0 * feedback.powi(echo as i32 - 1);
+            echo_node(&painter, at, radius, color, brightness);
+        }
+    }
+
+    // Ripples: a ring growing 0 → 18 px over 160 ms when the now line crosses an echo.
+    for (tap, color) in colors.iter().copied().enumerate() {
+        for echo in 1..=DELAY_ECHOES {
+            let started = field_state.ripple_at[tap][echo - 1];
+            if !started.is_finite() {
+                continue;
+            }
+            let p = ((now - started) as f32 / 0.16).clamp(0.0, 1.0);
+            if p >= 1.0 {
+                continue;
+            }
+            let at = pos2(
+                x_of(time * (echo + 1) as f32),
+                lane_y(if lane_of(tap, echo) == 0 { 0.0 } else { 1.0 }),
+            );
+            let ease = 1.0 - (1.0 - p).powi(3);
+            painter.circle_stroke(
+                at,
+                18.0 * ease,
+                Stroke::new(1.6, faint_alpha(color, (1.0 - p) * 0.6 * dim)),
+            );
+        }
+    }
+
+    // The now line, over the field but under the tap orbs.
+    if let Some(t) = line {
+        let x = x_of(t * 1000.0);
+        let ink = fx_look::tokens::accent_light();
+        painter.line_segment(
+            [pos2(x, plot.top()), pos2(x, plot.bottom())],
+            Stroke::new(6.0, faint_alpha(ink, 0.10 * dim)),
+        );
+        painter.line_segment(
+            [pos2(x, plot.top()), pos2(x, plot.bottom())],
+            Stroke::new(1.2, faint_alpha(ink, 0.85 * dim)),
+        );
+    }
+
+    // The taps themselves: where the feedback starts, at the delay time actually playing.
+    for (tap, color) in colors.iter().copied().enumerate() {
+        let at = pos2(x_of(time), lane_y(if tap == 0 { 0.0 } else { 1.0 }));
+        let b = echo_brightness(levels[tap]) * dim;
+        painter.circle_filled(at, 14.0, faint_alpha(color, 0.12 * b));
+        painter.circle_stroke(at, 10.0, Stroke::new(1.2, faint_alpha(color, 0.55 * b)));
+        painter.circle_filled(at, 7.0, faint_alpha(color, 0.90 * b));
+        painter.text(
+            at,
+            Align2::CENTER_CENTER,
+            if tap == 0 { "L" } else { "R" },
+            FontId::proportional(9.0),
+            Color32::from_rgb(0x0a, 0x0d, 0x13),
+        );
+        painter.text(
+            pos2(at.x, at.y + 13.0),
+            Align2::CENTER_TOP,
+            format!("{time:.0}"),
+            FontId::monospace(8.0),
+            faint(),
+        );
+    }
+
+    // The Sync toggle, at the left of the controls strip, and the fourteen divisions below it.
     let toggle_rect = Rect::from_min_size(
         pos2(strip.left() + 14.0, strip.top() + 8.0),
         egui::vec2(strip.width() - 28.0, 24.0),
@@ -7501,8 +7948,6 @@ fn delay_panel(
             ended: true,
         });
     }
-
-    // The fourteen note divisions, below the toggle: dotted (D) and triplet (T) forms included.
     let divisions = Rect::from_min_size(
         pos2(strip.left() + 14.0, strip.top() + 38.0),
         egui::vec2(strip.width() - 28.0, 26.0),
@@ -7526,83 +7971,411 @@ fn delay_panel(
             ended: true,
         });
     }
+
+    // Repaint only while the window is open and the effect has signal to animate: at rest the
+    // pattern holds still (the mockups' 35 % state) and the window stops asking for frames.
+    if signal {
+        ui.ctx().request_repaint();
+    }
 }
 
-/// Chorus: two slow LFOs, one per side.
-fn chorus_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
+/// The Chorus display: each voice is a dot at (its current delay, its pan). The engine
+/// publishes the LFO phase, rate, depth and each voice's offset, and the dot's delay is
+/// `base + depth·sin(phase + 2πv/N)` exactly as the audio thread reads its lines; a 300 ms
+/// trail (24 analytic samples, alpha 0.35 → 0) shows the path. Bypassed: the dots hold still at
+/// their base positions, at 40 % alpha. The strip under the field shows the LFO with a dot at
+/// the current phase.
+fn chorus_panel(
+    ui: &mut Ui,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    insert: &Insert,
+    live: &fx_look::analysis::Live,
+    _accent: Color32,
+) {
+    use fx_look::analysis::MotionKind;
+
+    let motion = live
+        .motion
+        .as_ref()
+        .filter(|m| m.kind == MotionKind::Chorus);
+    let running = motion.is_none_or(|m| m.active) && !insert.bypass;
+    let rate = motion.map_or(params[0], |m| m.rate_hz).max(0.01);
+    let depth = motion.map_or(params[1], |m| m.depth).clamp(0.0, 8.0);
+    let mix = motion.map_or(params[2], |m| m.mix);
+    let phase = motion.map_or(0.0, |m| m.phase);
+    let voices = motion.map_or(2, |m| m.voices as usize).clamp(1, 4);
+    let dim = if running { 1.0 } else { 0.4 };
+    let signal = motion.is_some_and(|m| m.has_signal()) && running;
+    if signal {
+        ui.ctx().request_repaint();
+    }
+
+    let colors = [
+        fx_look::tokens::stereo_left(),
+        fx_look::tokens::stereo_right(),
+    ];
     inset(ui, |g, rect| {
-        let rate = params[0].max(0.01);
-        let depth = params[1].clamp(0.0, 8.0) / 8.0;
-        let mid = rect.center().y;
-        let amp = rect.height() * 0.3 * depth;
-        for (offset, alpha) in [(0.0f32, 0.9f32), (std::f32::consts::PI, 0.55f32)] {
-            let pts: Vec<Pos2> = (0..=140)
+        let field = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 34.0));
+        fx_look::glass(g, field, fx_look::RADIUS_FLOAT);
+        let plot = Rect::from_min_max(
+            pos2(field.left() + 30.0, field.top() + 18.0),
+            pos2(field.right() - 12.0, field.bottom() - 20.0),
+        );
+        // x is the voice's delay, 0–25 ms; y is its pan, L / C / R.
+        let x_of = |ms: f32| plot.left() + (ms / 25.0).clamp(0.0, 1.0) * plot.width();
+        // Pan -1 (left) is the top lane and +1 (right) the bottom lane.
+        let y_of = |pan: f32| plot.center().y + pan.clamp(-1.0, 1.0) * plot.height() * 0.42;
+        for (ms, label) in [
+            (5.0f32, "5"),
+            (10.0, "10"),
+            (15.0, "15"),
+            (20.0, "20"),
+            (25.0, "25 ms"),
+        ] {
+            let x = x_of(ms);
+            g.line_segment(
+                [pos2(x, plot.top()), pos2(x, plot.bottom())],
+                Stroke::new(1.0, fx_look::tokens::grid()),
+            );
+            g.text(
+                pos2(x + 3.0, plot.bottom() + 5.0),
+                Align2::LEFT_TOP,
+                label,
+                FontId::monospace(8.5),
+                faint(),
+            );
+        }
+        for (name, pan, strong) in [("L", -1.0f32, false), ("C", 0.0, true), ("R", 1.0, false)] {
+            let y = y_of(pan);
+            if strong {
+                g.line_segment(
+                    [pos2(plot.left(), y), pos2(plot.right(), y)],
+                    Stroke::new(1.0, fx_look::tokens::grid_strong()),
+                );
+            } else {
+                dashed_line(
+                    g,
+                    [pos2(plot.left(), y), pos2(plot.right(), y)],
+                    3.0,
+                    4.0,
+                    fx_look::tokens::grid(),
+                    1.0,
+                );
+            }
+            g.text(
+                pos2(plot.left() - 8.0, y),
+                Align2::RIGHT_CENTER,
+                name,
+                FontId::monospace(9.5),
+                if strong { txt() } else { faint() },
+            );
+        }
+        for v in 0..voices {
+            let pan = motion.map_or(if v == 0 { -1.0 } else { 1.0 }, |m| m.voice_pan[v.min(3)]);
+            let color = if pan < 0.0 { colors[0] } else { colors[1] };
+            let offset = if voices == 2 {
+                if v == 0 {
+                    0.0
+                } else {
+                    0.25
+                }
+            } else {
+                v as f32 / voices as f32
+            };
+            let next_delay = |turns: f32, v: usize| -> f32 {
+                // The published per-voice offset when there is one; the engine's formula
+                // (base 12 ms + depth · sin) otherwise.
+                if let Some(m) = motion {
+                    if turns == phase {
+                        return m.voice_delay_ms[v.min(3)];
+                    }
+                }
+                12.0 + depth * (std::f32::consts::TAU * (turns + offset)).sin()
+            };
+            // The trail: 24 samples over the last 300 ms, oldest first.
+            for i in (1..24).rev() {
+                let age = i as f32 * (0.3 / 24.0);
+                let turns = (phase - rate * age).rem_euclid(1.0);
+                let fade = 0.35 * (1.0 - i as f32 / 24.0) * dim;
+                g.circle_filled(
+                    pos2(x_of(next_delay(turns, v)), y_of(pan)),
+                    2.0,
+                    faint_alpha(color, fade),
+                );
+            }
+            let at = pos2(x_of(next_delay(phase, v)), y_of(pan));
+            g.circle_filled(at, 9.0, faint_alpha(color, 0.16 * dim));
+            g.circle_stroke(at, 5.5, Stroke::new(1.3, faint_alpha(color, 0.6 * dim)));
+            g.circle_filled(at, 3.2, faint_alpha(color, 0.92 * dim));
+            g.text(
+                pos2(at.x, at.y - 9.0),
+                Align2::CENTER_BOTTOM,
+                if pan < 0.0 { "L" } else { "R" },
+                FontId::proportional(9.0),
+                faint_alpha(color, dim),
+            );
+        }
+        g.text(
+            pos2(field.left() + 12.0, field.top() + 8.0),
+            Align2::LEFT_TOP,
+            format!(
+                "{:.2} Hz · depth {:.1} ms · {} voices · mix {:.0}%",
+                rate,
+                depth,
+                voices,
+                mix * 100.0
+            ),
+            FontId::monospace(9.0),
+            fx_look::tokens::label(),
+        );
+        // The LFO strip: a full cycle per voice and a dot at the current phase.
+        let lfo = Rect::from_min_max(
+            pos2(rect.left() + 30.0, rect.bottom() - 28.0),
+            pos2(rect.right() - 12.0, rect.bottom() - 6.0),
+        );
+        g.line_segment(
+            [
+                pos2(lfo.left(), lfo.center().y),
+                pos2(lfo.right(), lfo.center().y),
+            ],
+            Stroke::new(1.0, fx_look::tokens::grid()),
+        );
+        for v in 0..voices {
+            let pan = motion.map_or(if v == 0 { -1.0 } else { 1.0 }, |m| m.voice_pan[v.min(3)]);
+            let color = if pan < 0.0 { colors[0] } else { colors[1] };
+            let offset = if voices == 2 {
+                if v == 0 {
+                    0.0
+                } else {
+                    0.25
+                }
+            } else {
+                v as f32 / voices as f32
+            };
+            let points: Vec<Pos2> = (0..=96)
                 .map(|i| {
-                    let t = i as f32 / 140.0;
-                    let a = t * rate * std::f32::consts::TAU + offset;
+                    let t = i as f32 / 96.0;
                     pos2(
-                        rect.left() + 10.0 + t * (rect.width() - 20.0),
-                        mid + a.sin() * amp,
+                        lfo.left() + t * lfo.width(),
+                        lfo.center().y
+                            - (std::f32::consts::TAU * (t + offset)).sin() * lfo.height() * 0.4,
                     )
                 })
                 .collect();
             g.add(Shape::line(
-                pts,
-                Stroke::new(1.6, accent.gamma_multiply(alpha)),
+                points,
+                Stroke::new(1.2, faint_alpha(color, 0.45 * dim)),
             ));
+            let x = lfo.left() + phase * lfo.width();
+            let y = lfo.center().y
+                - (std::f32::consts::TAU * (phase + offset)).sin() * lfo.height() * 0.4;
+            g.circle_filled(pos2(x, y), 4.0, faint_alpha(color, dim));
         }
-        g.line_segment(
-            [
-                pos2(rect.left() + 10.0, mid),
-                pos2(rect.right() - 10.0, mid),
-            ],
-            Stroke::new(1.0, fx_look::tokens::grid_strong()),
-        );
         g.text(
-            pos2(rect.left() + 12.0, rect.bottom() - 8.0),
-            Align2::LEFT_BOTTOM,
-            format!("{:.2} Hz · depth {:.1} ms", rate, params[1]),
-            FontId::monospace(8.5),
-            dim(),
+            pos2(rect.left() + 10.0, lfo.center().y),
+            Align2::LEFT_CENTER,
+            "LFO",
+            FontId::monospace(8.0),
+            faint(),
         );
     });
 }
 
-/// Phaser: the notches sweep with the LFO; `beat` drives the animation.
+/// The Phaser display: the real magnitude response at the current LFO phase, redrawn each
+/// frame — four first-order allpass stages in series with feedback, from the coefficient the
+/// audio thread publishes, so the notches are where the effect's are. The post spectrum is the
+/// analyzer's, so the notches visibly carve it; the strip at the bottom shows the LFO's phase
+/// as a dot. Bypassed: the curve holds still, dimmed.
 fn phaser_panel(
     ui: &mut Ui,
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
-    beat: f64,
+    insert: &Insert,
+    live: &fx_look::analysis::Live,
     accent: Color32,
 ) {
+    use fx_look::analysis::MotionKind;
+
+    let motion = live
+        .motion
+        .as_ref()
+        .filter(|m| m.kind == MotionKind::Phaser);
+    let running = motion.is_none_or(|m| m.active) && !insert.bypass;
+    let sr = motion.map_or(48_000.0, |m| m.sample_rate).max(8_000.0);
+    let feedback = motion.map_or(params[2], |m| m.feedback).clamp(0.0, 0.9);
+    let mix = motion.map_or(params[3], |m| m.mix).clamp(0.0, 1.0);
+    let phase = motion.map_or(0.0, |m| m.phase);
+    let rate = motion.map_or(params[0], |m| m.rate_hz);
+    let depth = motion.map_or(params[1], |m| m.depth);
+    let stages = motion.map_or(4, |m| m.stages).max(1);
+    // The allpass coefficient the audio thread is filtering with; without a published frame,
+    // a static response at the bottom of the sweep from the parameters.
+    let a = motion
+        .map(|m| m.allpass_a)
+        .filter(|a| a.is_finite())
+        .unwrap_or_else(|| {
+            let t = (std::f32::consts::PI * 300.0 / sr).tan();
+            (t - 1.0) / (t + 1.0)
+        });
+    let dim = if running { 1.0 } else { 0.4 };
+    let signal = motion.is_some_and(|m| m.has_signal()) && running;
+    if signal {
+        ui.ctx().request_repaint();
+    }
+
+    // One allpass stage's complex response at `hz`: (a + z⁻¹) / (1 + a z⁻¹).
+    let cmul = |x: (f32, f32), y: (f32, f32)| (x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0);
+    let cdiv = |x: (f32, f32), y: (f32, f32)| {
+        let d = (y.0 * y.0 + y.1 * y.1).max(1e-12);
+        ((x.0 * y.0 + x.1 * y.1) / d, (x.1 * y.0 - x.0 * y.1) / d)
+    };
+    let response = |hz: f32| -> f32 {
+        let w = std::f32::consts::TAU * hz / sr;
+        let z = (w.cos(), -w.sin());
+        let stage = cdiv((a + z.0, z.1), (1.0 + a * z.0, a * z.1));
+        let mut chain = stage;
+        for _ in 1..stages {
+            chain = cmul(chain, stage);
+        }
+        // Feedback around the chain, then the dry/wet mix the effect applies.
+        let wet = cdiv(chain, (1.0 - feedback * chain.0, -feedback * chain.1));
+        let total = ((1.0 - mix * 0.5) + mix * 0.5 * wet.0, mix * 0.5 * wet.1);
+        (total.0 * total.0 + total.1 * total.1).sqrt().max(1e-6)
+    };
+
+    let center_hz = motion.map_or(300.0, |m| m.center_hz);
     inset(ui, |g, rect| {
-        let rate = params[0].max(0.01);
-        let depth = params[1].clamp(0.0, 1.0);
-        let phase = ((beat * f64::from(rate)) as f32).fract() * std::f32::consts::TAU;
-        let mid = rect.center().y;
-        let pts: Vec<Pos2> = (0..=160)
+        let plot = Rect::from_min_max(
+            pos2(rect.left() + 12.0, rect.top() + 10.0),
+            pos2(rect.right() - 12.0, rect.bottom() - 44.0),
+        );
+        // The post spectrum under the response: what the notches have to carve.
+        if let Some(post) = live.post.as_ref() {
+            spectrum_fill_mapped(
+                g,
+                plot,
+                post,
+                fx_look::tokens::level().gamma_multiply(0.28 * dim),
+                &|db: f32, _hz: f32| {
+                    plot.bottom() - ((db + 60.0) / 60.0).clamp(0.0, 1.0) * plot.height()
+                },
+            );
+        }
+        // Frequency grid (100 Hz, 1 kHz, 10 kHz) and the 0 dB line.
+        for (hz, label, strong) in [
+            (100.0f32, "100", false),
+            (1_000.0, "1k", true),
+            (10_000.0, "10k", false),
+        ] {
+            let x = x_of_hz(hz, plot);
+            g.line_segment(
+                [pos2(x, plot.top()), pos2(x, plot.bottom())],
+                Stroke::new(
+                    1.0,
+                    if strong {
+                        fx_look::tokens::grid_strong()
+                    } else {
+                        fx_look::tokens::grid()
+                    },
+                ),
+            );
+            g.text(
+                pos2(x + 3.0, plot.bottom() + 4.0),
+                Align2::LEFT_TOP,
+                label,
+                FontId::monospace(8.5),
+                faint(),
+            );
+        }
+        for db in [6.0f32, 0.0, -6.0] {
+            let y = plot.center().y - db / 12.0 * plot.height() * 0.5;
+            g.line_segment(
+                [pos2(plot.left(), y), pos2(plot.right(), y)],
+                Stroke::new(
+                    1.0,
+                    if db == 0.0 {
+                        fx_look::tokens::grid_strong()
+                    } else {
+                        fx_look::tokens::grid()
+                    },
+                ),
+            );
+        }
+        // The real response, ±24 dB across the plot.
+        let mut points: Vec<Pos2> = Vec::with_capacity(241);
+        for i in 0..=240 {
+            let t = i as f32 / 240.0;
+            let hz = 20.0 * 1000f32.powf(t);
+            let db = 20.0 * response(hz).log10();
+            points.push(pos2(
+                plot.left() + t * plot.width(),
+                plot.center().y - (db / 12.0).clamp(-1.0, 1.0) * plot.height() * 0.5,
+            ));
+        }
+        fill_to(
+            g,
+            &points,
+            plot.center().y,
+            accent.gamma_multiply(0.10 * dim),
+        );
+        g.add(Shape::line(
+            points,
+            Stroke::new(2.0, accent.gamma_multiply(dim)),
+        ));
+        g.text(
+            pos2(plot.left(), rect.top() + 2.0),
+            Align2::LEFT_TOP,
+            format!(
+                "{:.2} Hz · centre {:.0} Hz · {stages} stages · feedback {:.0}% · mix {:.0}%",
+                rate,
+                center_hz,
+                feedback * 100.0,
+                mix * 100.0
+            ),
+            FontId::monospace(9.0),
+            fx_look::tokens::label(),
+        );
+        // The LFO strip: the sweep range with a dot at the current phase.
+        let lfo = Rect::from_min_max(
+            pos2(rect.left() + 34.0, rect.bottom() - 30.0),
+            pos2(rect.right() - 12.0, rect.bottom() - 8.0),
+        );
+        g.line_segment(
+            [
+                pos2(lfo.left(), lfo.center().y),
+                pos2(lfo.right(), lfo.center().y),
+            ],
+            Stroke::new(1.0, fx_look::tokens::grid()),
+        );
+        let lfo_curve: Vec<Pos2> = (0..=96)
             .map(|i| {
-                let t = i as f32 / 160.0;
-                let hz = 20.0 * 1000f32.powf(t);
-                let mut gain = 0.0f32;
-                for notch in 0..4 {
-                    let center = 180.0 * 2.4f32.powi(notch) * (1.0 + 0.35 * depth * phase.sin());
-                    let d = (hz / center.max(1.0)).ln().abs();
-                    gain -= 14.0 * depth * (-(d * d) / 0.08).exp();
-                }
+                let t = i as f32 / 96.0;
                 pos2(
-                    rect.left() + 10.0 + t * (rect.width() - 20.0),
-                    mid - gain / 28.0 * rect.height(),
+                    lfo.left() + t * lfo.width(),
+                    lfo.center().y - (std::f32::consts::TAU * t).sin() * lfo.height() * 0.38,
                 )
             })
             .collect();
-        g.add(Shape::line(pts, Stroke::new(1.8, accent)));
+        g.add(Shape::line(
+            lfo_curve,
+            Stroke::new(1.2, faint_alpha(accent, 0.5 * dim)),
+        ));
+        let x = lfo.left() + phase * lfo.width();
+        let y = lfo.center().y - (std::f32::consts::TAU * phase).sin() * lfo.height() * 0.38;
+        g.circle_filled(pos2(x, y), 4.5, faint_alpha(accent, 0.35 * dim));
+        g.circle_filled(pos2(x, y), 2.5, faint_alpha(accent, dim));
         g.text(
-            pos2(rect.left() + 12.0, rect.bottom() - 8.0),
-            Align2::LEFT_BOTTOM,
-            format!("{:.2} Hz · feedback {:.0}%", rate, params[2] * 100.0),
-            FontId::monospace(8.5),
-            dim(),
+            pos2(rect.left() + 10.0, lfo.center().y),
+            Align2::LEFT_CENTER,
+            "LFO",
+            FontId::monospace(8.0),
+            faint(),
+        );
+        g.text(
+            pos2(lfo.right(), lfo.bottom()),
+            Align2::RIGHT_BOTTOM,
+            format!("depth {:.0}%", depth * 100.0),
+            FontId::monospace(8.0),
+            faint(),
         );
     });
 }
@@ -7869,6 +8642,53 @@ struct SketchFit {
     when: f64,
 }
 
+/// Echoes the Tape Delay's field draws before the 2 s window runs out.
+const DELAY_ECHOES: usize = 8;
+/// How far the Tape Delay's now line sweeps before it wraps, in seconds.
+const DELAY_FIELD_SECONDS: f32 = 2.0;
+
+/// The Tape Delay echo field's animation state: when the now line restarted, which echoes it
+/// has lit (and with what measured level), and when their ripples started. Time-based: the
+/// line's position comes from egui's clock, the crossings from the line's own movement, so a
+/// dropped frame never steps the animation.
+#[derive(Clone, Copy, Debug)]
+struct DelayField {
+    /// egui time the display last saw signal (for the 1.5 s at-rest dim).
+    last_signal: f64,
+    /// egui time the now line last restarted (an onset, or a 2 s wrap).
+    onset_at: f64,
+    /// The onset counter the display last saw, so a new onset restarts the line.
+    onset_seen: u32,
+    /// The now line's position last frame, in seconds since the restart.
+    line: f32,
+    /// The level (dBFS) each echo was lit with when the line crossed it, per tap (L, R);
+    /// `f32::NEG_INFINITY` means "not reached yet" and draws at 50 %.
+    lit_db: [[f32; DELAY_ECHOES]; 2],
+    /// egui time each echo's ripple started, per tap; `f64::NEG_INFINITY` for none.
+    ripple_at: [[f64; DELAY_ECHOES]; 2],
+}
+
+impl Default for DelayField {
+    fn default() -> Self {
+        Self {
+            last_signal: f64::NEG_INFINITY,
+            onset_at: f64::NEG_INFINITY,
+            onset_seen: 0,
+            line: 0.0,
+            lit_db: [[f32::NEG_INFINITY; DELAY_ECHOES]; 2],
+            ripple_at: [[f64::NEG_INFINITY; DELAY_ECHOES]; 2],
+        }
+    }
+}
+
+impl DelayField {
+    /// Forgets which echoes are lit and their ripples: a new sweep starts dark.
+    fn restart(&mut self) {
+        self.lit_db = [[f32::NEG_INFINITY; DELAY_ECHOES]; 2];
+        self.ripple_at = [[f64::NEG_INFINITY; DELAY_ECHOES]; 2];
+    }
+}
+
 /// Everything a stock plug-in window remembers between frames: the selected band and the display
 /// range, the A/B/C/D snapshots, the preset field, the plug-in's undo history and the MIDI-learn
 /// state. It lives in egui's memory keyed by (strip, slot), so closing and reopening the window
@@ -7912,8 +8732,12 @@ struct FxView {
     size: usize,
     /// The compressor's scrolling level history, filled from the live tap each frame.
     level_history: Vec<(f64, f32, f32)>,
+    /// The GR meter's movement: fast attack, deliberately slow release, short peak hold.
+    gr_meter: fx_look::GrBallistics,
     /// When the history was last appended, so it advances at a steady rate.
     last_history: f64,
+    /// The Tape Delay echo field's now line, lit echoes and ripples.
+    delay_field: DelayField,
 }
 
 impl Default for FxView {
@@ -7938,7 +8762,9 @@ impl Default for FxView {
             analyzer_post: true,
             size: 1,
             level_history: Vec::new(),
+            gr_meter: fx_look::GrBallistics::default(),
             last_history: -10.0,
+            delay_field: DelayField::default(),
         }
     }
 }
@@ -8013,6 +8839,15 @@ pub fn shot_open_dynamics(ctx: &egui::Context, ti: usize, slot: usize) {
 mod tests {
     use super::*;
     use crate::model::Insert;
+
+    /// Serialises the tests that install a snapshot in the global `LIVE` slot: tests run in
+    /// parallel, and another test's publish or clear must not land between a publish and the
+    /// frame that draws it.
+    static LIVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn live_guard() -> std::sync::MutexGuard<'static, ()> {
+        LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn every_effect_window_draws_without_changing_its_insert() {
@@ -8453,6 +9288,7 @@ mod tests {
             &analyzer.spectrum,
             &analyzer.history,
             &analyzer.spectral,
+            &analyzer.motion,
         )
     }
 
@@ -8504,6 +9340,7 @@ mod tests {
                     &analyzer.spectrum,
                     &analyzer.history,
                     &analyzer.spectral,
+                    &analyzer.motion,
                 );
                 let spectrum = live.pre.as_ref().expect("the tap publishes a spectrum");
                 xs.push(drawn_peak(spectrum, plot).0);
@@ -8554,6 +9391,7 @@ mod tests {
 
     #[test]
     fn the_analyzer_and_history_draw_without_a_tap() {
+        let _live = live_guard();
         let mut p = Project::empty();
         p.tracks[0].inserts = vec![
             Insert::new(FxKind::ChannelEq),
@@ -8579,6 +9417,7 @@ mod tests {
             post: Some(fx_look::analysis::Spectrum::fixture()),
             history: Some(fx_look::analysis::History::fixture()),
             spectral: Some(fx_look::analysis::SpectralCurve::fixture()),
+            motion: None,
             revision: 1,
         });
         for slot in 0..2 {
@@ -8593,6 +9432,289 @@ mod tests {
             );
         }
         fx_look::analysis::clear();
+    }
+
+    /// A live tap snapshot: the insert's input and output peaks (linear) and its reduction.
+    fn tap_live(in_peak: f32, out_peak: f32, reduction_db: f32) -> fx_look::analysis::Live {
+        let history = fx_look::analysis::History::new(
+            in_peak,
+            in_peak,
+            out_peak,
+            reduction_db,
+            (0..120)
+                .map(|i| (-(i as f32) / 60.0, reduction_db))
+                .collect(),
+        );
+        fx_look::analysis::Live {
+            history: Some(history),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn silence_reads_exactly_zero_gain_reduction_in_the_number_the_needle_and_the_trace() {
+        // Traven: "there was just a point where it was showing negative 8.5 without any audio
+        // ... and obviously a compressor should be at zero dB unless you're doing compression."
+        // At rest the number is exactly 0.0, the needle has no length and the trace has nothing
+        // above the top edge -- in the first frames before the tap publishes, and on a live tap
+        // whose engine says 0 dB of reduction.
+        let no_tap = fx_look::analysis::Live::default();
+        let levels = dyn_levels(0.0, &no_tap);
+        assert_eq!(levels.gr_db, 0.0_f32);
+        assert_eq!(meter_text(levels.gr_db), "0.0");
+        let reading = fx_look::GrBallistics::default().update(levels.gr_db, 1.0 / 60.0);
+        assert_eq!(reading.level, 0.0_f32);
+        assert_eq!(reading.peak, 0.0_f32);
+        assert_eq!(fx_look::GrBallistics::fraction(reading.level), 0.0_f32);
+        // A live tap on silence: 0 peaks and 0 dB of reduction.
+        let live = tap_live(0.0, 0.0, 0.0);
+        let levels = dyn_levels(0.0, &live);
+        assert_eq!(
+            levels,
+            DynLevels {
+                in_db: LEVEL_FLOOR_DB,
+                gr_db: 0.0,
+                out_db: LEVEL_FLOOR_DB,
+            }
+        );
+        assert_eq!(meter_text(levels.gr_db), "0.0");
+        let trace: Vec<f32> = live
+            .history
+            .as_ref()
+            .map(|h| h.trace().iter().map(|(_, gr)| *gr).collect())
+            .unwrap_or_default();
+        assert!(!trace.is_empty());
+        assert!(!gr_trace_visible(&fx_look::GrBallistics::trace(&trace)));
+    }
+
+    #[test]
+    fn a_signal_below_the_threshold_reads_exactly_zero_gain_reduction() {
+        // The "unless you're doing compression" half: audio is present (-40 dBFS) but the
+        // engine's compressor is under its threshold, so its reduction is exactly 0 dB and the
+        // face reads 0.0 -- number, needle and trace.
+        let live = tap_live(10f32.powf(-40.0 / 20.0), 10f32.powf(-40.0 / 20.0), 0.0);
+        let levels = dyn_levels(0.0, &live);
+        assert_eq!(levels.gr_db, 0.0_f32);
+        assert_eq!(meter_text(levels.gr_db), "0.0");
+        assert_eq!(fx_look::GrBallistics::fraction(levels.gr_db), 0.0_f32);
+        // The meter still knows there is audio (IN is real), it just is not compressing.
+        assert!((levels.in_db + 40.0).abs() < 0.01, "IN {}", levels.in_db);
+        let trace: Vec<f32> = live
+            .history
+            .as_ref()
+            .map(|h| h.trace().iter().map(|(_, gr)| *gr).collect())
+            .unwrap_or_default();
+        assert!(!gr_trace_visible(&fx_look::GrBallistics::trace(&trace)));
+        // A reduction that is only a residue of the last release is snapped to exact rest.
+        assert_eq!(gr_face_db(0.02), 0.0);
+        assert!((gr_face_db(0.2) - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_compressor_meters_never_show_a_stale_level_at_rest() {
+        // The old IN number came from the engine's `fx_input` meter, which is the Space
+        // Designer's decaying input: a compressor at rest could read its leftover negative
+        // level (Traven's -8.5 dB) and OUT was that level minus the reduction. With no tap
+        // there is no measured level, so both sit on the floor; with a tap they are the
+        // insert's own peaks.
+        let no_tap = fx_look::analysis::Live::default();
+        let levels = dyn_levels(28.5, &no_tap);
+        assert_eq!(levels.in_db, LEVEL_FLOOR_DB);
+        assert_eq!(levels.out_db, LEVEL_FLOOR_DB);
+        assert_eq!(levels.gr_db, 28.5);
+        // Live: -6 dB in and -20 dB out read as those numbers, whatever the reduction is.
+        let live = tap_live(10f32.powf(-6.0 / 20.0), 10f32.powf(-20.0 / 20.0), 14.0);
+        let levels = dyn_levels(14.0, &live);
+        assert!((levels.in_db + 6.0).abs() < 0.01, "IN {}", levels.in_db);
+        assert!((levels.out_db + 20.0).abs() < 0.01, "OUT {}", levels.out_db);
+        assert!((levels.gr_db - 14.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_bad_reduction_number_reads_as_silence_not_a_number() {
+        let no_tap = fx_look::analysis::Live::default();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -12.0] {
+            let levels = dyn_levels(bad, &no_tap);
+            assert_eq!(levels.gr_db, 0.0, "{bad} became {}", levels.gr_db);
+            assert_eq!(meter_text(levels.gr_db), "0.0");
+        }
+    }
+
+    /// What the engine's motion snapshot maps to on the display side: each effect's kind and
+    /// the values the windows draw (the engine type is tested in the engine crate).
+    #[test]
+    fn the_engine_motion_maps_into_the_display_snapshot() {
+        use fx_look::analysis::{Motion, MotionKind};
+        use prowave_engine::{FxMotion, MotionData, MotionSource};
+        let data = MotionData {
+            motion: FxMotion {
+                source: MotionSource::Chorus,
+                active: true,
+                phase: 0.25,
+                rate_hz: 0.6,
+                depth: 3.0,
+                voices: 2,
+                voice_delay_ms: [13.0, 10.0, 0.0, 0.0],
+                voice_pan: [-1.0, 1.0, 0.0, 0.0],
+                ..FxMotion::default()
+            },
+            level_db: [-9.0, -11.0],
+            input_db: -20.0,
+            onset_count: 3,
+            sample_rate: 44_100.0,
+        };
+        let m = Motion::from_engine(&data);
+        assert_eq!(m.kind, MotionKind::Chorus);
+        assert!(m.active && m.has_signal());
+        assert!((m.phase - 0.25).abs() < 1e-6);
+        assert!((m.voice_delay_ms[1] - 10.0).abs() < 1e-6);
+        assert_eq!(m.onset_count, 3);
+        assert!((m.sample_rate - 44_100.0).abs() < 1e-3);
+        // Silence has nothing to animate, so a window at rest asks for no repaints.
+        let quiet = Motion {
+            level_db: [-120.0, -120.0],
+            input_db: -120.0,
+            ..m
+        };
+        assert!(!quiet.has_signal());
+        // A different effect reports its own kind.
+        let delay = Motion::from_engine(&MotionData {
+            motion: FxMotion {
+                source: MotionSource::Delay,
+                active: true,
+                delay_ms: [375.0, 375.0],
+                feedback: 0.35,
+                ..FxMotion::default()
+            },
+            level_db: [-120.0; 2],
+            input_db: -120.0,
+            ..MotionData::default()
+        });
+        assert_eq!(delay.kind, MotionKind::Delay);
+        assert!((delay.delay_ms[0] - 375.0).abs() < 1e-6);
+        assert!(!delay.has_signal(), "no level yet: nothing to animate");
+    }
+
+    /// The Tape Delay's echo field is driven by the published motion: the now line restarts on
+    /// an onset, the echoes are lit when the line crosses them (with the measured level of the
+    /// side they are on), and a new onset starts a fresh, dark sweep.
+    #[test]
+    fn the_delay_echo_field_animates_from_the_published_motion() {
+        let _live = live_guard();
+        use fx_look::analysis::{Live, Motion, MotionKind};
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Delay)];
+        p.tracks[0].inserts[0].params[0] = 375.0;
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1100.0, 900.0);
+        s.mixer.fx_window = Some((0, 0));
+        let motion = |onset: u32| Motion {
+            kind: MotionKind::Delay,
+            active: true,
+            delay_ms: [375.0, 375.0],
+            feedback: 0.35,
+            ping_pong: 1.0,
+            mix: 0.3,
+            level_db: [-12.0, -18.0],
+            input_db: -20.0,
+            onset_count: onset,
+            sample_rate: 48_000.0,
+            ..Motion::default()
+        };
+        let publish = |m: Motion| {
+            fx_look::analysis::publish(Live {
+                pre: None,
+                post: None,
+                history: None,
+                spectral: None,
+                motion: Some(m),
+                revision: 1,
+            });
+        };
+        let mut frame = |h: &mut crate::ui_test::Harness| {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        };
+        // The first onset starts the now line at zero; no echo is lit yet.
+        publish(motion(1));
+        frame(&mut h);
+        let field = FxView::load(&h.ctx, 0, 0).delay_field;
+        assert_eq!(field.onset_seen, 1);
+        assert!(
+            field.line < 0.02,
+            "the line starts at the onset: {}",
+            field.line
+        );
+        assert!(field.lit_db[0].iter().all(|db| !db.is_finite()));
+        // The tap sits at the delay time; the first echo at twice it. Nearly a second later
+        // the line has crossed both, so the 750 ms echo is lit with the level of the side
+        // ping-pong moved it to (the right, -18 dBFS here).
+        for _ in 0..55 {
+            frame(&mut h);
+        }
+        let field = FxView::load(&h.ctx, 0, 0).delay_field;
+        assert!(
+            field.line > 0.85 && field.line < 1.05,
+            "line {}",
+            field.line
+        );
+        assert!(
+            (field.lit_db[0][0] - (-18.0)).abs() < 1.0,
+            "first echo on the right: {}",
+            field.lit_db[0][0]
+        );
+        assert!(
+            field.ripple_at[0][0].is_finite(),
+            "the crossing made a ripple"
+        );
+        // The other tap's first echo stays on the left and carries the left level.
+        assert!((field.lit_db[1][0] - (-12.0)).abs() < 1.0);
+        // A new onset restarts the line and clears the sweep.
+        publish(motion(2));
+        frame(&mut h);
+        let field = FxView::load(&h.ctx, 0, 0).delay_field;
+        assert_eq!(field.onset_seen, 2);
+        assert!(field.line < 0.02, "a new onset restarts the line");
+        assert!(field.lit_db[0].iter().all(|db| !db.is_finite()));
+        fx_look::analysis::clear();
+    }
+
+    /// Both modulation displays draw from the published LFO without touching the insert:
+    /// the chorus voice field and the phaser's response curve, on the same window harness as
+    /// the real app.
+    #[test]
+    fn the_chorus_and_phaser_displays_draw_from_the_published_lfo() {
+        let _live = live_guard();
+        use fx_look::analysis::{Live, Motion};
+        for (kind, motion) in [
+            (FxKind::Chorus, Motion::chorus_fixture()),
+            (FxKind::Phaser, Motion::phaser_fixture()),
+        ] {
+            let mut p = Project::empty();
+            p.tracks[0].inserts = vec![Insert::new(kind)];
+            let mut s = UiState::new();
+            let meters = Meters::default();
+            let mut h = crate::ui_test::Harness::new(1100.0, 900.0);
+            s.mixer.fx_window = Some((0, 0));
+            fx_look::analysis::publish(Live {
+                pre: None,
+                post: Some(fx_look::analysis::Spectrum::fixture()),
+                history: None,
+                spectral: None,
+                motion: Some(motion),
+                revision: 1,
+            });
+            for _ in 0..3 {
+                h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            }
+            assert_eq!(
+                p.tracks[0].inserts[0],
+                Insert::new(kind),
+                "{:?} drawing changed the insert",
+                kind
+            );
+            fx_look::analysis::clear();
+        }
     }
 
     #[test]
@@ -9372,7 +10494,10 @@ mod tests {
                 .ctx
                 .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
                 .unwrap_or(Rect::NOTHING);
-            assert!(win.width() > 700.0, "{kind:?}: the window laid out: {win:?}");
+            assert!(
+                win.width() > 700.0,
+                "{kind:?}: the window laid out: {win:?}"
+            );
             // The switch is right-aligned in its 190 px strip: the panel's top right for the
             // dynamics, the bottom bar's Auto Gain item for the EQs.
             let switch = if matches!(kind, FxKind::ChannelEq | FxKind::MultiEq) {
@@ -9381,7 +10506,10 @@ mod tests {
                 let panel_top = win.bottom() - 48.0 - fx_look::CONTROL_PANEL_H;
                 pos2(win.right() - 14.0 - 135.0, panel_top + 20.0)
             };
-            assert_eq!(p.tracks[0].inserts[0].params[auto], 0.0, "{kind:?}: on by default");
+            assert_eq!(
+                p.tracks[0].inserts[0].params[auto], 0.0,
+                "{kind:?}: on by default"
+            );
             h.click(switch, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
             assert_eq!(
                 p.tracks[0].inserts[0].params[auto], 1.0,

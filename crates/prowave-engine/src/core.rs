@@ -978,6 +978,7 @@ fn process_chain(
                         }
                         let trace = fx.spectral_gain();
                         t.push_spectral(trace.as_ref());
+                        t.push_motion(fx.motion());
                     }
                 }
             }

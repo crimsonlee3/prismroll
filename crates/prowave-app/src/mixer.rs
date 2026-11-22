@@ -636,7 +636,7 @@ fn fader_and_meter(
     let gr = Rect::from_min_max(pos2(meter_left - 6.0, top), pos2(meter_left - 2.0, bottom));
     g.rect_filled(gr, 0.5, palette::palette().well);
     if reduction > 0.05 && !inactive {
-        let f = (reduction / 24.0).clamp(0.0, 1.0);
+        let f = crate::fx_look::GrBallistics::fraction(reduction);
         let h = (bottom - top) * f;
         g.rect_filled(
             Rect::from_min_max(pos2(gr.left(), top), pos2(gr.right(), top + h)),
@@ -1681,7 +1681,7 @@ pub fn channel_strip(
             .map(|x| (x.kind, x.params)),
         _ => None,
     };
-    let reduction = match key {
+    let raw_reduction = match key {
         StripKey::Track(i) => {
             let stock = meters.reduction.get(i).copied().unwrap_or(0.0);
             if stock > 0.01 {
@@ -1692,6 +1692,21 @@ pub fn channel_strip(
             }
         }
         _ => 0.0,
+    };
+    // The GR meters move too fast to read at the engine's rate (Traven: "the GR meters move too
+    // fast"), so both of the strip's GR indicators (the meter well's column and the bar under
+    // Setting) show the shared ballistics: 8 ms attack, 350 ms release, 200 ms peak hold. Kept
+    // per strip in egui's memory, so the columns of two strips never share a value.
+    let reduction = {
+        let meter_id = id(ns, (key, "gr_ballistics"));
+        let mut ballistics = ui
+            .ctx()
+            .data(|d| d.get_temp::<crate::fx_look::GrBallistics>(meter_id))
+            .unwrap_or_default();
+        let dt = ui.input(|i| i.stable_dt);
+        let level = ballistics.update(raw_reduction, dt).level;
+        ui.ctx().data_mut(|d| d.insert_temp(meter_id, ballistics));
+        level
     };
 
     // A VCA strip is a fader with Mute and Solo: none of the channel strip's slots.
@@ -1721,7 +1736,7 @@ pub fn channel_strip(
         let gr_bar = row(r.gain_red + 1.0, 4.0);
         g.rect_filled(gr_bar, 2.0, slot_empty());
         if reduction > 0.05 {
-            let w = gr_bar.width() * (reduction / 24.0).min(1.0);
+            let w = gr_bar.width() * crate::fx_look::GrBallistics::fraction(reduction);
             let colour = if inactive {
                 alpha(palette::MONITOR, 45)
             } else {
