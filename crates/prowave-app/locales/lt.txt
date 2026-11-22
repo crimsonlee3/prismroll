@@ -1144,7 +1144,6 @@ Auto Gain = Automatinis stiprinimas
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Automatinis stiprinimas: matuoja efekto įėjimo ir išėjimo lygį ir prideda kompensacinį stiprinimą, kurį atėmė apdorojimas, kad aplenkus papildinį garsumas nepasikeistų. Stiprinimas keičiasi per sekundes; rodmuo rodo, kas taikoma dabar.
 This control is being automated, so it cannot be moved here. = Šis valdiklis automatizuojamas, todėl jis čia nejudinamas.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = Automatinio stiprinimo dabar taikoma kompensacija: {} dB (ribojama ±24 dB).
-Per-band solo/mute is not in the engine yet. = Juostos solo/mute dar neįdiegtas variklyje.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Juosta {} ({}): slenkstis {} dB, {}:1, išėjimas {} dB.
 Drag to move the low/mid split (50 Hz – 2 kHz). = Vilkite, kad perkeltumėte žemų/vidutinių dažnių ribą (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = Vilkite, kad perkeltumėte vidutinių/aukštų dažnių ribą (1 – 12 kHz).

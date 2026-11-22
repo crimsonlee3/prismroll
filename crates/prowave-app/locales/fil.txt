@@ -1144,7 +1144,6 @@ Auto Gain = Auto Gain
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Sinusukat ng Auto Gain ang papasok at papalabas na antas ng effect at idinadagdag ang make-up na inalis ng processing, para hindi mabago ang lakas kapag ini-bypass ang plug-in. Segundos ang paggalaw ng gain; ang readout ang kasalukuyang inilalapat.
 This control is being automated, so it cannot be moved here. = Ina-automate ang control na ito, kaya hindi ito maigagalaw dito.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = Ang make-up na inilalapat ng Auto Gain ngayon: {} dB (limitado sa ±24 dB).
-Per-band solo/mute is not in the engine yet. = Wala pa sa engine ang solo/mute bawat band.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Band {} ({}): threshold {} dB, {}:1, output {} dB.
 Drag to move the low/mid split (50 Hz – 2 kHz). = I-drag para ilipat ang low/mid split (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = I-drag para ilipat ang mid/high split (1 – 12 kHz).

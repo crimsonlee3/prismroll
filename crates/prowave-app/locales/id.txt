@@ -1144,7 +1144,6 @@ Auto Gain = Auto Gain
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Auto Gain: mengukur level masuk dan keluar efek dan menambahkan make-up yang dihilangkan pemrosesan, sehingga melewati plug-in tidak mengubah kenyaringan. Gain bergerak dalam hitungan detik; bacaan menunjukkan apa yang sedang diterapkan.
 This control is being automated, so it cannot be moved here. = Kontrol ini sedang diotomasi, jadi tidak dapat dipindahkan di sini.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = Make-up yang diterapkan Auto Gain sekarang: {} dB (dibatasi ±24 dB).
-Per-band solo/mute is not in the engine yet. = Solo/mute per band belum ada di mesin.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Band {} ({}): threshold {} dB, {}:1, output {} dB.
 Drag to move the low/mid split (50 Hz – 2 kHz). = Seret untuk memindahkan pemisah low/mid (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = Seret untuk memindahkan pemisah mid/high (1 – 12 kHz).

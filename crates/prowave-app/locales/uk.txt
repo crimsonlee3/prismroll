@@ -1144,7 +1144,6 @@ Auto Gain = Автопідсилення
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Автопідсилення: вимірює рівень на вході та виході ефекту й додає компенсацію, яку забрала обробка, щоб обхід плагіна не змінював гучність. Підсилення змінюється за секунди; індикатор показує поточне значення.
 This control is being automated, so it cannot be moved here. = Цей регулятор автоматизується, тому його не можна рухати тут.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = Компенсація, яку зараз застосовує автопідсилення: {} dB (обмежено ±24 dB).
-Per-band solo/mute is not in the engine yet. = Соло/м'ют на смугу ще не в рушії.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Смуга {} ({}): поріг {} дБ, {}:1, вихід {} дБ.
 Drag to move the low/mid split (50 Hz – 2 kHz). = Перетягніть, щоб пересунути поділ низькі/середні (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = Перетягніть, щоб пересунути поділ середні/високі (1 – 12 kHz).

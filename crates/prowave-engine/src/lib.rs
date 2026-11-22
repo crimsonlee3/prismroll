@@ -78,7 +78,7 @@ pub use crate::fx::{
     delay_division_ms, delay_time_ms, eq_response_db, oversampling_factor, oversampling_latencies,
     oversampling_latency, response_db, Chain, Fx, FxKind, FxMotion, MotionSource, ParamInfo, Pdc,
     AMP_CABS, AMP_MODELS, DELAY_DIVISION_NAMES, MAX_FX_PARAMS, MAX_INSERTS, MAX_MOTION_VOICES,
-    OVERSAMPLING_NAMES,
+    MULTICOMP_MUTE, MULTICOMP_SOLO, OVERSAMPLING_NAMES,
 };
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{

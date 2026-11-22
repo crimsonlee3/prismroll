@@ -3677,6 +3677,59 @@ mod stack_io_tests {
     }
 
     #[test]
+    fn an_old_multiband_compressor_loads_with_its_future_band_switches_off() {
+        use prowave_engine::{FxKind, MULTICOMP_MUTE, MULTICOMP_SOLO};
+        // A project written before the per-band Mute and Solo switches stops at the 14
+        // parameters that existed then (13 settings and Auto Gain). The new switches are
+        // appended, so the old file must load with every parameter where it was and no band
+        // muted or soloed.
+        let mut old = FxKind::MultiComp.defaults();
+        old[0] = -30.0; // Low Threshold
+        old[1] = 4.0; // Low Ratio
+        old[13] = 1.0; // Auto Gain, the last of the old parameters
+        let used_then = 14;
+        let doc = ProjectDoc {
+            format_version: prowave_project::FORMAT_VERSION,
+            tracks: vec![prowave_project::TrackDoc {
+                fx: vec![prowave_project::InsertDoc {
+                    kind: FxKind::MultiComp.name().into(),
+                    params: old[..used_then].to_vec(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let (mut p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        {
+            let ins = &p.tracks[0].inserts[0];
+            assert_eq!(ins.kind, FxKind::MultiComp);
+            for b in 0..3 {
+                assert_eq!(
+                    ins.params[MULTICOMP_MUTE + b], 0.0,
+                    "band {b} must load unmuted"
+                );
+                assert_eq!(
+                    ins.params[MULTICOMP_SOLO + b], 0.0,
+                    "band {b} must load unsoloed"
+                );
+            }
+            assert_eq!(ins.params[0], -30.0);
+            assert_eq!(ins.params[1], 4.0);
+            assert_eq!(ins.params[13], 1.0);
+        }
+        // The switches save with the effect and survive a round trip.
+        p.tracks[0].inserts[0].params[MULTICOMP_MUTE] = 1.0;
+        p.tracks[0].inserts[0].params[MULTICOMP_SOLO + 2] = 1.0;
+        let (doc, _) = to_doc(&p);
+        let saved = &doc.tracks[0].fx[0].params;
+        assert_eq!(saved.len(), FxKind::MultiComp.params().len());
+        let (back, _) =
+            from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
+    }
+
+    #[test]
     fn a_version_2_dynamic_band_and_its_lane_keep_their_sound() {
         use prowave_engine::eq;
         let kind = prowave_engine::FxKind::ChannelEq;

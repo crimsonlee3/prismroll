@@ -1144,7 +1144,6 @@ Auto Gain = ऑटो गेन
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = ऑटो गेन: प्रभाव में जाने और बाहर आने वाले स्तर को मापता है और प्रोसेसिंग द्वारा हटाए गए मेकअप को जोड़ता है, ताकि प्लग-इन बायपास करने पर लाउडनेस न बदले। गेन सेकंडों में बदलता है; रीडआउट दिखाता है कि अभी क्या लागू हो रहा है।
 This control is being automated, so it cannot be moved here. = यह नियंत्रण ऑटोमेट किया जा रहा है, इसलिए इसे यहाँ से नहीं हिलाया जा सकता।
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = ऑटो गेन अभी जो मेकअप लागू कर रहा है: {} dB (±24 dB तक सीमित)।
-Per-band solo/mute is not in the engine yet. = प्रति-बैंड सोलो/म्यूट अभी इंजन में नहीं है।
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = बैंड {} ({}): थ्रेशोल्ड {} dB, {}:1, आउटपुट {} dB।
 Drag to move the low/mid split (50 Hz – 2 kHz). = लो/मिड विभाजन (50 Hz – 2 kHz) हिलाने के लिए खींचें।
 Drag to move the mid/high split (1 – 12 kHz). = मिड/हाई विभाजन (1 – 12 kHz) हिलाने के लिए खींचें।

@@ -1144,7 +1144,6 @@ Auto Gain = Automatyczne wzmocnienie
 Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now. = Automatyczne wzmocnienie: mierzy poziom wejściowy i wyjściowy efektu i dodaje wzmocnienie wyrównujące, które zabrało przetwarzanie, aby ominięcie wtyczki nie zmieniało głośności. Wzmocnienie zmienia się w sekundach; odczyt pokazuje, co jest teraz stosowane.
 This control is being automated, so it cannot be moved here. = Ten element jest automatyzowany, więc nie można go tu przesunąć.
 The make-up Auto Gain is applying now: {} dB (limited to ±24 dB). = Wzmocnienie stosowane teraz przez automatyczne wzmocnienie: {} dB (ograniczone do ±24 dB).
-Per-band solo/mute is not in the engine yet. = Solo/mute na pasmo nie jest jeszcze w silniku.
 Band {} ({}): {} dB threshold, {}:1, {} dB output. = Pasmo {} ({}): próg {} dB, {}:1, wyjście {} dB.
 Drag to move the low/mid split (50 Hz – 2 kHz). = Przeciągnij, aby przesunąć podział niskie/średnie (50 Hz – 2 kHz).
 Drag to move the mid/high split (1 – 12 kHz). = Przeciągnij, aby przesunąć podział średnie/wysokie (1 – 12 kHz).
