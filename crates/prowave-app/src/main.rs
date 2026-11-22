@@ -2211,6 +2211,76 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             crate::fx_ui::shot_open_dynamics(ctx, bass, 0);
         }
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
+        // The multi-band compressor's Pro-MB display: three bands apart, the middle one
+        // selected so the band panel below shows its controls. Run it with
+        // PROWAVE_FX_SHOT_ANALYZER=1 for the spectrum and the per-band GR bars.
+        "multicomp" => {
+            let mut mc = Insert::new(FxKind::MultiComp);
+            mc.params[0] = -24.0;
+            mc.params[1] = 3.0;
+            mc.params[2] = 2.0;
+            mc.params[3] = 220.0;
+            mc.params[4] = -18.0;
+            mc.params[5] = 4.0;
+            mc.params[6] = 1.0;
+            mc.params[7] = 3_500.0;
+            mc.params[8] = -12.0;
+            mc.params[9] = 2.0;
+            mc.params[10] = 3.0;
+            mc.params[11] = 15.0;
+            mc.params[12] = 180.0;
+            if let Some(auto) = FxKind::MultiComp.auto_gain_param() {
+                mc.params[auto] = 1.0;
+            }
+            app.project.tracks[pad].inserts = vec![Insert::new(FxKind::Chorus), mc];
+            app.ui.mixer.fx_window = Some((pad, 1));
+            crate::fx_ui::shot_select(ctx, pad, 1, Some(1), 12.0);
+        }
+        // Auto Gain on a compressor: the switch lit and the make-up read-out (the analyzer
+        // fixture supplies the number in a layout picture).
+        "autogain" => {
+            let mut comp = Insert::new(FxKind::Compressor);
+            comp.params[0] = -30.0;
+            comp.params[1] = 4.0;
+            if let Some(auto) = FxKind::Compressor.auto_gain_param() {
+                comp.params[auto] = 1.0;
+            }
+            app.project.tracks[grand].inserts = vec![comp];
+            app.ui.mixer.fx_window = Some((grand, 0));
+        }
+        // Auto Gain on the EQs, the gate and the limiter: the switch lit and the make-up
+        // read-out, the EQ's in the bottom bar (it has no knob rack), the others in the panel.
+        "autogain-eq" => {
+            let mut eq = Insert::new(FxKind::ChannelEq);
+            set_band(&mut eq, 0, eq_engine::BandKind::Bell, 250.0, -4.0, 1.2);
+            set_band(&mut eq, 1, eq_engine::BandKind::HighShelf, 6_000.0, 3.0, 0.7);
+            if let Some(auto) = FxKind::ChannelEq.auto_gain_param() {
+                eq.params[auto] = 1.0;
+            }
+            app.project.tracks[bass].inserts = vec![eq];
+            app.ui.mixer.fx_window = Some((bass, 0));
+            crate::fx_ui::shot_select(ctx, bass, 0, Some(0), 12.0);
+        }
+        "autogain-gate" => {
+            let mut gate = Insert::new(FxKind::Gate);
+            gate.params[0] = -40.0;
+            gate.params[1] = -50.0;
+            if let Some(auto) = FxKind::Gate.auto_gain_param() {
+                gate.params[auto] = 1.0;
+            }
+            app.project.tracks[bass].inserts = vec![gate];
+            app.ui.mixer.fx_window = Some((bass, 0));
+        }
+        "autogain-limiter" => {
+            let mut lim = Insert::new(FxKind::Limiter);
+            lim.params[0] = 6.0;
+            lim.params[1] = -1.0;
+            if let Some(auto) = FxKind::Limiter.auto_gain_param() {
+                lim.params[auto] = 1.0;
+            }
+            app.project.tracks[bass].inserts = vec![lim];
+            app.ui.mixer.fx_window = Some((bass, 0));
+        }
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
         "master" => {
             // The Mastering Glue preset on the Stereo Out strip.
