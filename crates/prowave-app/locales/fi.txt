@@ -1048,6 +1048,7 @@ How fine the spectral FFT is: higher resolution finds narrower resonances and ad
 Spectral {} resolution, {} samples of latency. = Spektrin {} resoluutio, {} näytteen viive.
 Appearance = Ulkoasu
 Black = Musta
+Pro Wave Classic = Pro Wave Classic
 Colour Mixer Strips by Track = Väritä miksauskanavat raidan värin mukaan
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Kanalin runko käyttää raidan väriä 13 %, nimikilpi 25 %. Oletuksena päällä Mustassa.
 Key = Sävel

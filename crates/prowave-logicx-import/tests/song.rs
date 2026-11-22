@@ -120,6 +120,37 @@ fn truncated_and_corrupted_projects_are_errors_not_panics() {
 // synthetic fixture's three strips sit in the file in a different order than its tracks, so a
 // positional match shifts every insert; matching on the strip's Environment channel does not.
 
+/// The import fault's fixture: one-bar regions at bars 1, 2 and 3 on the first track, and a
+/// two-bar child sequence placed twice (bars 5 and 7). The reader reports one region per
+/// placement and does not expand the repeated content: five regions, no duplicates.
+#[test]
+fn reads_every_placement_of_the_repeated_region() {
+    let song = synthetic_song("SYNTHETIC_strips.logicx");
+    let regions: Vec<(u32, u32)> = song.tracks[0]
+        .midi
+        .iter()
+        .map(|r| (r.start, r.length))
+        .collect();
+    assert_eq!(
+        regions,
+        vec![
+            (0, 3840),      // bar 1, one 4/4 bar
+            (3840, 3840),   // bar 2
+            (7680, 3840),   // bar 3
+            (15_360, 7680), // bar 5, the two-bar repeating region
+            (23_040, 7680), // bar 7, its second placement
+        ]
+    );
+    // The repeated region's content is stored once and read once: three notes, not six.
+    let repeated: Vec<usize> = song.tracks[0]
+        .midi
+        .iter()
+        .filter(|r| r.length == 7680)
+        .map(|r| r.notes.len())
+        .collect();
+    assert_eq!(repeated, vec![3, 3]);
+}
+
 #[test]
 fn reads_the_strips_and_the_track_each_belongs_to() {
     let song = synthetic_song("SYNTHETIC_strips.logicx");

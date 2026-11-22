@@ -1048,6 +1048,7 @@ How fine the spectral FFT is: higher resolution finds narrower resonances and ad
 Spectral {} resolution, {} samples of latency. = Résolution spectrale {}, {} échantillons de latence.
 Appearance = Apparence
 Black = Noir
+Pro Wave Classic = Pro Wave Classique
 Colour Mixer Strips by Track = Colorer les tranches de la console selon la couleur de la piste
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Le corps de la tranche reprend la couleur de la piste à 13 %, la plaque de nom à 25 %. Activé par défaut en Noir.
 Key = Tonalité

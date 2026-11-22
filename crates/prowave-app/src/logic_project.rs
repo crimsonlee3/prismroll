@@ -342,6 +342,46 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Impor
     import_with_catalog(p, path, ctx, &hosted_plugins::catalog())
 }
 
+/// Puts Logic's time signatures (ticks from bar 1 at `ppq` per quarter note) on the project's
+/// signature track: the first is bar 1's signature, each later one starts the 1-based bar its
+/// tick lands on. The song used to import as 4/4 always, so a 3/4 region at bar 3 was placed at
+/// bar 2.5 and a one-bar region became 0.75 bars.
+fn import_signatures(p: &mut Project, signatures: &[(u32, u8, u8)], ppq: f64) {
+    let Some(&(_, num, den)) = signatures.first() else {
+        return;
+    };
+    // Quarter notes in a bar of `num/den`.
+    let bar_len = |num: u8, den: u8| f64::from(num.max(1)) * 4.0 / f64::from(den.max(1));
+    p.sig = (num.max(1), den.max(1));
+    p.sig_changes.clear();
+    let mut cur = p.sig;
+    let mut bar0: u32 = 0; // 0-based bar at `at`
+    let mut at: f64 = 0.0; // beats at the start of `bar0`
+    for &(ticks, num, den) in signatures.iter().skip(1) {
+        let beats = f64::from(ticks) / ppq;
+        if beats <= at + 1e-9 {
+            continue; // a duplicate, or a change inside the current bar
+        }
+        let len = bar_len(cur.0, cur.1);
+        let whole = (((beats - at) / len) - 1e-9).floor().max(0.0) as u32;
+        bar0 += whole;
+        at += f64::from(whole) * len;
+        // A Logic signature change is on a bar line; one that is not takes effect next bar.
+        if beats > at + 1e-9 {
+            bar0 += 1;
+            at += len;
+        }
+        let (num, den) = (num.max(1), den.max(1));
+        p.sig_changes.push(crate::model::SigChange {
+            bar: bar0 + 1,
+            num,
+            den,
+        });
+        cur = (num, den);
+    }
+    p.tidy_signatures();
+}
+
 /// Reads a Logic project into `p`, matching plug-ins against `catalog` (the installed
 /// plug-ins). Tests pass a synthetic catalog; the app passes `hosted_plugins::catalog()`.
 pub fn import_with_catalog(
@@ -367,6 +407,8 @@ pub fn import_with_catalog(
         .tempos
         .first()
         .map_or(info.tempo as f32, |(_, bpm)| *bpm as f32);
+    // The signature track too: the ticks-to-bars maths below reads it.
+    import_signatures(p, &song.signatures, ppq);
 
     // A fresh project carries one empty track; an import replaces it rather than leaving a
     // stray empty channel beside the imported material.
@@ -402,8 +444,15 @@ pub fn import_with_catalog(
                 })
                 .collect();
             out.notes += notes.len();
-            let start_bar = p.beats_to_bar(f64::from(region.start) / ppq) as f32 + 1.0;
-            let len_bars = (f64::from(region.length) / ppq).max(1.0) as f32;
+            // Logic's positions are ticks at 960 PPQ; the model's regions are in bars. Convert
+            // the ticks to beats once, then let the signature map turn beats into bars: the old
+            // `length / ppq` read beats as bars, so every imported region was beats-per-bar too
+            // long (a 4/4 bar became four bars) and neighbours overlapped.
+            let start_beats = f64::from(region.start) / ppq;
+            let len_beats = f64::from(region.length) / ppq;
+            let start_bar = p.beats_to_bar(start_beats) as f32 + 1.0;
+            let len_bars =
+                (p.beats_to_bar(start_beats + len_beats) - p.beats_to_bar(start_beats)) as f32;
             p.tracks[ti].regions.push(Region {
                 name: if region.name.is_empty() {
                     "Region".to_string()
@@ -561,7 +610,110 @@ mod tests {
         let starts: Vec<f32> = region.notes.iter().map(|n| n.start).collect();
         assert_eq!(starts, vec![0.0, 1.0, 2.0]);
         assert_eq!(region.notes[0].pitch, 36);
-        assert!(region.len_bars >= 1.0);
+        // One bar of 4/4 is one bar in the model, not four (the length used to be taken as
+        // beats and labelled bars).
+        assert_eq!((region.start_bar, region.len_bars), (1.0, 1.0));
+    }
+
+    /// The import fault's fixture: one-bar regions at bars 1, 2 and 3 (bars 1 and 3 on the same
+    /// track, so a region that is too long overlaps its neighbour) and a repeating region at
+    /// bars 5 and 7 whose child carries one bar of notes over a two-bar span. Every region must
+    /// land on its own bar with its real length, so the imported pattern does not overlap.
+    #[test]
+    fn regions_sit_on_their_bars_and_do_not_overlap() {
+        let (p, done) = imported();
+        assert_eq!(done.tracks, 3);
+        let spans = |name: &str| {
+            p.tracks
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap_or_else(|| panic!("no track {name}"))
+                .regions
+                .iter()
+                .map(|r| (r.start_bar, r.len_bars))
+                .collect::<Vec<_>>()
+        };
+        // Bars 2 and 3 join the bar-1 region on one track (where a too-long region overlaps its
+        // neighbour); the repeating two-bar region sits at bars 5 and 7, one child placed twice.
+        assert_eq!(
+            spans("Inst 1"),
+            vec![(1.0, 1.0), (2.0, 1.0), (3.0, 1.0), (5.0, 2.0), (7.0, 2.0)]
+        );
+        assert_eq!(spans("Keys"), Vec::<(f32, f32)>::new());
+        assert!(
+            spans("GTR").is_empty(),
+            "an audio track has no MIDI regions"
+        );
+        // No region may overlap the next on a track: each begins where the previous ends or
+        // later. (The old `length / ppq` gave every region four bars in 4/4, so bar 1 ran over
+        // bar 3, bar 3 over bar 5, and the imported pattern looked overlapped and repeated.)
+        for t in &p.tracks {
+            for pair in t.regions.windows(2) {
+                let (a, b) = (&pair[0], &pair[1]);
+                assert!(
+                    a.start_bar + a.len_bars <= b.start_bar + 1e-4,
+                    "{}: region at bar {} ({} bars) overlaps the region at bar {}",
+                    t.name,
+                    a.start_bar,
+                    a.len_bars,
+                    b.start_bar
+                );
+            }
+        }
+        // One child sequence feeds two placements: that is two regions, not one and not three.
+        assert_eq!(done.regions, 5, "five regions, one per placement");
+        // A repeating region keeps its content once: the notes play where they were stored, they
+        // are not expanded over the loop span (a loop expanded twice would double them).
+        let drums = p.tracks.iter().find(|t| t.name == "Inst 1").unwrap();
+        let repeated: Vec<usize> = drums
+            .regions
+            .iter()
+            .filter(|r| r.start_bar >= 5.0)
+            .map(|r| r.notes.len())
+            .collect();
+        assert_eq!(repeated, vec![3, 3]);
+    }
+
+    /// Signature changes after bar 1 land on the bar their tick falls on: 3/4 from bar 1,
+    /// 6/8 from bar 5 (4 bars of 3/4 = 12 beats in), 4/4 from bar 9 (4 bars of 6/8 = 12 beats
+    /// later, 24 beats in).
+    #[test]
+    fn signature_changes_land_on_their_bars() {
+        let mut p = Project::empty();
+        let ppq = 960.0;
+        let sigs = [(0, 3, 4), (12 * 960, 6, 8), (24 * 960, 4, 4)];
+        import_signatures(&mut p, &sigs, ppq);
+        assert_eq!(p.sig, (3, 4));
+        let changes: Vec<(u32, u8, u8)> = p
+            .sig_changes
+            .iter()
+            .map(|c| (c.bar, c.num, c.den))
+            .collect();
+        assert_eq!(changes, vec![(5, 6, 8), (9, 4, 4)]);
+        // The map itself: bar 5 starts at beat 12, bar 9 at beat 24.
+        assert_eq!(p.bar_to_beats(4.0), 12.0);
+        assert_eq!(p.bar_to_beats(8.0), 24.0);
+        assert_eq!(p.bar_to_beats(5.0), 15.0); // one 6/8 bar later
+    }
+
+    /// The synthetic 3/4 fixture: its bar-3 region is one bar long (2880 ticks = 3 beats). The
+    /// conversion must go through the signature map, not assume four beats to the bar.
+    #[test]
+    fn a_region_in_three_four_lands_on_its_bar() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_34.logicx");
+        let mut p = Project::empty();
+        import_with_catalog(&mut p, &path, &egui::Context::default(), &catalog()).expect("imports");
+        // The song itself is 3/4 now, not the default 4/4.
+        assert_eq!(p.sig, (3, 4));
+        let regions = &p.tracks[0].regions;
+        assert_eq!(
+            regions.len(),
+            2,
+            "the donor's bar-1 region and the bar-3 one"
+        );
+        // Bar 3 of 3/4 starts 6 beats in; its 2880 ticks are exactly one 3/4 bar.
+        assert_eq!((regions[1].start_bar, regions[1].len_bars), (3.0, 1.0));
     }
 
     /// The donor's Inst 1 strip carries the metronome only (a native Klopfgeist); with no

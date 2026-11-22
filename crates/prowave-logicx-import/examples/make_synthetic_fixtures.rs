@@ -5,8 +5,13 @@
 //!
 //! - `SYNTHETIC_strips.logicx`: three arrange tracks whose channel strips carry plug-ins and
 //!   instruments (a Drum Kit Designer kit, a Quick Sampler single sample, two Audio Units and
-//!   two native effects), two one-bar MIDI regions on the first track, and the kit's and the
-//!   Quick Sampler's samples in `Media/Audio Files` (one kit sample deliberately missing).
+//!   two native effects), and the kit's and the Quick Sampler's samples in `Media/Audio Files`
+//!   (one kit sample deliberately missing). Its MIDI regions are the import fault's fixture:
+//!   one-bar regions at bars 1, 2 and 3 (the bar-1 and bar-3 ones on the same track, so a
+//!   region whose length is converted wrongly overlaps its neighbour), and a repeating region
+//!   at bar 5 whose content is two bars long (its child carries one bar of notes and a two-bar
+//!   span, as Logic keeps a looped region) placed twice, at bars 5 and 7, so one child sequence
+//!   feeds two placements.
 //! - `SYNTHETIC_34.logicx`: the donor in 3/4 with a region at bar 3 that is one bar long, to
 //!   check the tick → bar conversion against a signature that is not 4/4.
 //!
@@ -429,10 +434,17 @@ fn main() {
         Identity::Native,
         &[],
     ));
-    // A second one-bar MIDI region at bar 2 on track 1, cloned from the donor's bar-1 region.
-    let [seq, notes] = region(&records, NEW_REGION_IDX, None);
-    strips_records.push(seq);
-    strips_records.push(notes);
+    // More MIDI regions, each a clone of the donor's bar-1 region at a new child index:
+    // child 8 is the bar-2 region on track 1; child 9 the bar-3 region on track 0 (the same
+    // track as the bar-1 region); child 10 is the repeating region, whose stored length is two
+    // bars while its notes still cover one, as a looped region's content is kept once. Child
+    // 10 is placed twice (bars 5 and 7) so one child sequence feeds two arrangements.
+    let [seq8, notes8] = region(&records, NEW_REGION_IDX, None);
+    let [seq9, notes9] = region(&records, NEW_REGION_IDX + 0x40000, None);
+    let [seq10, notes10] = region(&records, NEW_REGION_IDX + 0x80000, Some(7680));
+    for part in [seq8, notes8, seq9, notes9, seq10, notes10] {
+        strips_records.push(part);
+    }
     {
         let pos = strips_records
             .iter()
@@ -444,8 +456,16 @@ fn main() {
         let body = &old[36..];
         let events = &body[..body.len() - 16]; // everything before the 16-byte tail
         let tail = &body[body.len() - 16..];
+        let template = &events[0..80];
         let mut payload = events.to_vec();
-        payload.extend(placement(&events[0..80], 3840, 1, 8));
+        // 960 ticks a beat, 3840 a 4/4 bar.
+        // A placement's track field is 1-based (the reader subtracts one). Everything goes on
+        // track 1 so the bar-1 and bar-3 regions share a track: a length converted wrongly makes
+        // one run over the other, which is the overlap this fixture pins down.
+        payload.extend(placement(template, 3840, 1, 8)); // bar 2
+        payload.extend(placement(template, 7680, 1, 9)); // bar 3, same track as bar 1
+        payload.extend(placement(template, 15_360, 1, 10)); // bar 5, the two-bar repeat
+        payload.extend(placement(template, 23_040, 1, 10)); // bar 7, its repeated placement
         payload.extend_from_slice(tail);
         let mut raw = old[0..36].to_vec();
         put_u32(&mut raw, 0x1c, payload.len() as u32);

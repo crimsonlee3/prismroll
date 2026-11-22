@@ -2,7 +2,9 @@
 //!
 //! Every generic widget — menus, pop-ups, text fields, scroll bars, windows — takes its
 //! colours and metrics from the active palette here. The areas that paint themselves (control
-//! bar, tracks, mixer, inspector) read the same palette directly.
+//! bar, tracks, mixer, inspector) read the same palette directly. The four palettes are Dark,
+//! Light, Black and Pro Wave Classic (the app's own look before the design pass, on the same
+//! structure and metrics as the other three).
 use egui::{Color32, CornerRadius, Stroke};
 use std::sync::atomic::{AtomicU8, Ordering};
 

@@ -170,15 +170,16 @@ fn disabled_row(ui: &mut egui::Ui, label: &str, reason: &str) {
 }
 
 /// The appearance half of Logic's Settings > General (design handoff §8c): the palette
-/// (Dark / Light / Black "night mode"), the coloured mixer, and the language. These are the
-/// user's choices, not the project's: they are saved in the config folder and the whole chrome
-/// reads them every frame.
+/// (Dark / Light / Black "night mode" / Pro Wave Classic, the app's own look before the design
+/// pass), the coloured mixer, and the language. These are the user's choices, not the
+/// project's: they are saved in the config folder and the whole chrome reads them every frame.
 fn appearance(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label(tr("Theme"));
         for id in PaletteId::ALL {
             let name = match id {
                 PaletteId::Black => tr("Black"),
+                PaletteId::Classic => tr("Pro Wave Classic"),
                 other => tr(other.name()),
             };
             if ui
