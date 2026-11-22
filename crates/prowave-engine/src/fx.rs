@@ -109,19 +109,26 @@ const fn pl(name: &'static str, min: f32, max: f32, default: f32, unit: &'static
     }
 }
 
+/// The appended **Auto Gain** switch, shared by every mixing effect that has it: 0 is off, 1 is
+/// on. It is the last parameter of each list, so old projects (which stop before it) load with
+/// auto gain off and sound exactly as before. The engine measures the effect's input and output
+/// level and rides a make-up gain; see [`AutoGain`].
+pub const AUTO_GAIN_PARAM: ParamInfo = p("Auto Gain", 0.0, 1.0, 0.0, "");
+
 /// The Channel EQ and the Multi-Band EQ share one twelve-band engine; see [`crate::eq`].
 const EQ_PARAMS: &[ParamInfo] = crate::eq::info();
-const COMP_PARAMS: [ParamInfo; 6] = [
+const COMP_PARAMS: [ParamInfo; 7] = [
     p("Threshold", -60.0, 0.0, -18.0, "dB"),
     p("Ratio", 1.0, 20.0, 3.0, ":1"),
     pl("Attack", 0.1, 100.0, 10.0, "ms"),
     pl("Release", 10.0, 1000.0, 120.0, "ms"),
     p("Make-up", 0.0, 24.0, 0.0, "dB"),
     p("Oversampling", 0.0, 4.0, 0.0, ""),
+    AUTO_GAIN_PARAM,
 ];
 /// The Multi-Band Compressor: three bands with their own threshold, ratio and make-up gain,
 /// the two crossovers between them, and one attack and release for all three.
-const MULTICOMP_PARAMS: [ParamInfo; 13] = [
+const MULTICOMP_PARAMS: [ParamInfo; 14] = [
     p("Low Threshold", -60.0, 0.0, -18.0, "dB"),
     p("Low Ratio", 1.0, 20.0, 3.0, ":1"),
     p("Low Gain", 0.0, 24.0, 0.0, "dB"),
@@ -135,6 +142,7 @@ const MULTICOMP_PARAMS: [ParamInfo; 13] = [
     p("High Gain", 0.0, 24.0, 0.0, "dB"),
     pl("Attack", 0.1, 100.0, 10.0, "ms"),
     pl("Release", 10.0, 1000.0, 120.0, "ms"),
+    AUTO_GAIN_PARAM,
 ];
 /// Space Designer (Logic's own ranges and starting values): see [`crate::convolver::sd`] for
 /// where each one sits.
@@ -204,17 +212,19 @@ const FILTER_PARAMS: [ParamInfo; 3] = [
     pl("Resonance", 0.5, 10.0, 0.7, ""),
     p("Mode", 0.0, 2.0, 0.0, ""),
 ];
-const GATE_PARAMS: [ParamInfo; 5] = [
+const GATE_PARAMS: [ParamInfo; 6] = [
     p("Threshold", -80.0, 0.0, -50.0, "dB"),
     p("Range", -80.0, 0.0, -60.0, "dB"),
     pl("Attack", 0.1, 50.0, 1.0, "ms"),
     p("Hold", 0.0, 500.0, 50.0, "ms"),
     pl("Release", 5.0, 1000.0, 150.0, "ms"),
+    AUTO_GAIN_PARAM,
 ];
-const LIMIT_PARAMS: [ParamInfo; 3] = [
+const LIMIT_PARAMS: [ParamInfo; 4] = [
     p("Gain", 0.0, 24.0, 0.0, "dB"),
     p("Ceiling", -12.0, 0.0, -0.3, "dB"),
     pl("Release", 10.0, 1000.0, 100.0, "ms"),
+    AUTO_GAIN_PARAM,
 ];
 /// A hosted plug-in's parameters: 32 positions from 0 to 1. The app names them and shows
 /// their real ranges from the plug-in's own description.
@@ -688,6 +698,15 @@ impl FxKind {
             FxKind::Plugin => &PLUGIN_PARAMS,
             FxKind::PultEq => &PULT_PARAMS,
         }
+    }
+
+    /// The index of the appended **Auto Gain** parameter for the effects that have one (the
+    /// compressor, the multi-band compressor, the gate, the limiter and both EQs), or `None`.
+    /// It is always the last parameter, so a project written before it loads with it off.
+    pub fn auto_gain_param(self) -> Option<usize> {
+        self.params()
+            .iter()
+            .position(|info| info.name == AUTO_GAIN_PARAM.name)
     }
 
     /// The parameters of a new effect of this kind.
@@ -1370,6 +1389,121 @@ impl AmpState {
     }
 }
 
+/// Per-effect **Auto Gain** (Logic's Compressor has one; FabFilter calls it Auto Gain on Pro-C
+/// and Pro-L): the level the effect's own processing takes away is measured and put back by a
+/// make-up gain, so bypassing the effect does not change how loud it sounds.
+///
+/// **What is measured.** A short-window RMS of the signal going into the effect and of the
+/// signal coming out of it, after a first-order high-pass at 38 Hz on each channel: the corner
+/// of the high-pass stage of BS.1770 / ITU-R K-weighting, so DC and rumble do not dominate the
+/// measure. The high shelf stage is left out (it needs two more biquads per channel for a few
+/// tenths of a dB on bright material), so this is "K-weighted-ish RMS", not a full LUFS meter.
+/// The window is a one-pole average of the power with a time constant of 50 ms, for both
+/// signals; the same filter memory is used whether the switch is on or off, but the work is
+/// skipped entirely while it is off.
+///
+/// **The correction.** The target make-up is the ratio of the two powers in dB, limited to
+/// plus or minus [`AUTO_GAIN_LIMIT_DB`] so a near-silent output cannot ask for an enormous
+/// gain. It is not applied at once: the make-up rides up with a 1.5 s time constant and down
+/// with a 3 s one (Logic/FabFilter times are in this range too), so a compressor's own 10 ms
+/// envelope cannot pump the auto gain; the gain moves over seconds. The measurement freezes
+/// while the input is below [`AUTO_GAIN_FLOOR_DB`] (or the output is effectively silent), so
+/// silence does not wind the gain up to the ceiling and produce a jump when the music returns.
+///
+/// The applied make-up is reported by [`Fx::auto_gain_db`] for the window's read-out. Nothing
+/// here runs while the parameter is 0, so a project saved before the parameter existed sounds
+/// bit-identically (the golden checksum test covers that).
+#[derive(Clone, Copy, Debug)]
+struct AutoGain {
+    /// One-pole high-pass memory of the input and the output: the previous input and previous
+    /// high-passed output, per channel.
+    in_prev: [[f32; 2]; 2],
+    out_prev: [[f32; 2]; 2],
+    /// The high-pass coefficient and the measurement one-pole's coefficient.
+    hp: f32,
+    meas: f32,
+    /// Mean-square power of the (weighted) input and output.
+    in_pow: f32,
+    out_pow: f32,
+    /// The make-up gain being applied now, in dB (0 while off).
+    makeup_db: f32,
+}
+
+/// The most make-up Auto Gain may apply, up or down, in dB.
+pub const AUTO_GAIN_LIMIT_DB: f32 = 24.0;
+/// The Auto Gain measurement window: a one-pole on the power, in seconds.
+pub const AUTO_GAIN_WINDOW_S: f32 = 0.05;
+/// How fast the make-up rises towards a larger value (the compressor starting to work), in
+/// seconds. In the seconds range on purpose: the auto gain must not follow the compressor's
+/// own envelope.
+pub const AUTO_GAIN_RISE_S: f32 = 1.5;
+/// How fast it falls back (the processing letting go), in seconds.
+pub const AUTO_GAIN_FALL_S: f32 = 3.0;
+/// The input level below which the measurement freezes, in dBFS.
+pub const AUTO_GAIN_FLOOR_DB: f32 = -70.0;
+/// The high-pass corner of the measurement weighting, in Hz (BS.1770's high-pass stage).
+pub const AUTO_GAIN_HP_HZ: f32 = 38.0;
+
+impl AutoGain {
+    fn new(sr: f32) -> Self {
+        Self {
+            in_prev: [[0.0; 2]; 2],
+            out_prev: [[0.0; 2]; 2],
+            hp: (-std::f32::consts::TAU * AUTO_GAIN_HP_HZ / sr).exp(),
+            meas: 1.0 - (-1.0 / (AUTO_GAIN_WINDOW_S * sr)).exp(),
+            in_pow: 0.0,
+            out_pow: 0.0,
+            makeup_db: 0.0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.in_prev = [[0.0; 2]; 2];
+        self.out_prev = [[0.0; 2]; 2];
+        self.in_pow = 0.0;
+        self.out_pow = 0.0;
+        self.makeup_db = 0.0;
+    }
+
+    /// One sample of measurement and gain. `input` and `output` are the effect's stereo pair
+    /// before and after its processing; returns the make-up gain in dB to apply to the output.
+    #[inline]
+    fn tick(&mut self, input: (f32, f32), output: (f32, f32), sr: f32) -> f32 {
+        let mut pin = 0.0;
+        let mut pout = 0.0;
+        let a = self.hp;
+        for ch in 0..2 {
+            let x = if ch == 0 { input.0 } else { input.1 };
+            let hp = x - self.in_prev[0][ch] + a * self.in_prev[1][ch];
+            self.in_prev[0][ch] = x;
+            self.in_prev[1][ch] = hp;
+            pin += hp * hp;
+            let y = if ch == 0 { output.0 } else { output.1 };
+            let hp = y - self.out_prev[0][ch] + a * self.out_prev[1][ch];
+            self.out_prev[0][ch] = y;
+            self.out_prev[1][ch] = hp;
+            pout += hp * hp;
+        }
+        let k = self.meas;
+        self.in_pow += (pin - self.in_pow) * k;
+        self.out_pow += (pout - self.out_pow) * k;
+        // Below the floor there is nothing to measure, and below an effectively silent output
+        // the ratio would ask for the ceiling: freeze instead of winding the gain up.
+        if self.in_pow > 10f32.powf(AUTO_GAIN_FLOOR_DB / 10.0) && self.out_pow > 1e-10 {
+            let target = (10.0 * (self.in_pow / self.out_pow).log10())
+                .clamp(-AUTO_GAIN_LIMIT_DB, AUTO_GAIN_LIMIT_DB);
+            let secs = if target > self.makeup_db {
+                AUTO_GAIN_RISE_S
+            } else {
+                AUTO_GAIN_FALL_S
+            };
+            let k = 1.0 - (-1.0 / (secs * sr)).exp();
+            self.makeup_db += (target - self.makeup_db) * k;
+        }
+        self.makeup_db
+    }
+}
+
 #[derive(Clone, Debug)]
 enum State {
     Gate(GateState),
@@ -1400,6 +1534,10 @@ pub struct Fx {
     base: [f32; MAX_FX_PARAMS],
     bypass: bool,
     state: State,
+    /// The appended Auto Gain parameter's index, for the effects that have one.
+    auto_param: Option<usize>,
+    /// The auto-gain measurement and make-up (see [`AutoGain`]).
+    auto: AutoGain,
 }
 
 impl Fx {
@@ -1461,6 +1599,8 @@ impl Fx {
             base: kind.defaults(),
             bypass,
             state,
+            auto_param: kind.auto_gain_param(),
+            auto: AutoGain::new(sr),
         };
         fx.set(params, bypass);
         fx
@@ -1718,6 +1858,30 @@ impl Fx {
         }
     }
 
+    /// The make-up gain **Auto Gain** is applying now, in dB (0 while it is off, while the
+    /// effect is bypassed, or for an effect that has no Auto Gain): the read-out next to the
+    /// switch. It is the number the engine adds to the effect's own output.
+    pub fn auto_gain_db(&self) -> f32 {
+        let on = self
+            .auto_param
+            .is_some_and(|i| self.params.get(i).is_some_and(|v| *v >= 0.5));
+        if on && !self.bypass {
+            self.auto.makeup_db
+        } else {
+            0.0
+        }
+    }
+
+    /// The Multi-Band Compressor's gain reduction per band (low, mid, high) in dB, for the
+    /// display's per-band GR bars; `None` for every other effect.
+    pub fn multicomp_band_reduction(&self) -> Option<[f32; 3]> {
+        match &self.state {
+            State::MultiComp(c) if !self.bypass => Some(c.reduction),
+            State::MultiComp(_) => Some([0.0; 3]),
+            _ => None,
+        }
+    }
+
     /// A watched EQ's per-bin spectral dynamic gain (the moving part of a spectral band's
     /// curve), for the display's shaded spectral area; `None` for every other effect.
     pub fn spectral_gain(&self) -> Option<crate::eq::SpectralTrace<'_>> {
@@ -1745,7 +1909,7 @@ impl Fx {
         }
         let pr = self.params;
         let sr = self.sr;
-        let (ol, or) = match &mut self.state {
+        let (mut ol, mut or) = match &mut self.state {
             State::Eq(s) => s.process(l, r),
             State::Comp(c) => {
                 // The gain computer runs at the oversampled rate when the mode is on, so the
@@ -2058,6 +2222,17 @@ impl Fx {
                 )
             }
         };
+        // Auto Gain: the level the processing just took away (or added) is measured and put
+        // back, so bypassing the effect does not change the perceived loudness. It is off in
+        // every project saved before the parameter existed, and then this costs one compare.
+        if let Some(i) = self.auto_param {
+            if pr[i] >= 0.5 {
+                let db = self.auto.tick((l, r), (ol, or), sr);
+                let g = 10f32.powf(db / 20.0);
+                ol *= g;
+                or *= g;
+            }
+        }
         // A bad sample (NaN, infinity) never travels on: it becomes silence and the
         // effect's memory is dropped by the caller's next reset.
         if ol.is_finite() && or.is_finite() {
@@ -2141,6 +2316,7 @@ impl Fx {
                 s.dc_out = [0.0; 2];
             }
         }
+        self.auto.reset();
     }
 }
 
@@ -3222,6 +3398,10 @@ mod tests {
             if info.name == "Oversampling" {
                 p[i] = 0.0;
             }
+            // Auto Gain is appended; the golden sound is the effect as it was without it.
+            if info.name == AUTO_GAIN_PARAM.name {
+                p[i] = 0.0;
+            }
         }
         match kind {
             FxKind::Delay => {
@@ -3275,6 +3455,109 @@ mod tests {
                 "{kind:?} changed: its output no longer matches the previous build"
             );
         }
+    }
+
+    /// The null test for old projects, after Auto Gain was appended: the parameter arrays a
+    /// project saved before it existed (the old lengths) go through the same
+    /// [`FxKind::migrate_params`] the project loader uses, the appended switch lands at its
+    /// default 0, and the output is the previous build's, sample for sample (16-bit quantised
+    /// checksums: the values the effects put out before Auto Gain was added).
+    #[test]
+    fn old_projects_load_with_auto_gain_off_and_sound_identical() {
+        for (kind, old_len, want) in [
+            (
+                FxKind::ChannelEq,
+                crate::eq::BAND_PARAMS,
+                0xfe37_88ee_7a29_b3d9u64,
+            ),
+            (
+                FxKind::MultiEq,
+                crate::eq::BAND_PARAMS,
+                0xfe37_88ee_7a29_b3d9,
+            ),
+            (FxKind::Compressor, 6, 0xe61b_bd33_b2ab_e550),
+            (FxKind::MultiComp, 13, 0x4e84_b0d7_18a1_5cf1),
+            (FxKind::Gate, 5, 0xed63_51ba_618b_844e),
+            (FxKind::Limiter, 3, 0x7117_753b_d493_5bb7),
+        ] {
+            let auto = kind
+                .auto_gain_param()
+                .unwrap_or_else(|| panic!("{kind:?} has no Auto Gain parameter"));
+            assert_eq!(kind.params()[auto].name, "Auto Gain");
+            assert_eq!(kind.params()[auto].default, 0.0, "{kind:?}");
+            let old = golden_params(kind)[..old_len].to_vec();
+            let migrated = kind.migrate_params(&old);
+            assert_eq!(migrated[auto], 0.0, "{kind:?}: auto gain came on by itself");
+            assert_eq!(
+                golden_checksum(kind, migrated),
+                want,
+                "{kind:?}'s old project no longer sounds as it did"
+            );
+        }
+        // The effects without the feature did not gain a parameter.
+        for kind in [FxKind::Reverb, FxKind::Delay, FxKind::Amp] {
+            assert_eq!(kind.auto_gain_param(), None, "{kind:?}");
+        }
+    }
+
+    /// The measured level correction: a tone into the compressor with 12 dB of gain reduction,
+    /// with Auto Gain on, comes out at the level it went in; with it off it comes out 12 dB
+    /// down (the number the brief asks for). Runs the effect for several seconds so the
+    /// seconds-range make-up has settled, and measures the last second.
+    #[test]
+    fn a_compressed_tone_with_auto_gain_comes_back_to_its_input_level() {
+        // A 100 Hz tone at -20 dBFS peak. 4:1 over a -36 dB threshold is 12 dB of reduction;
+        // the test's 1 ms attack and 1 s release make it steady (the stock 10 ms/120 ms pair
+        // lets the reduction follow the waveform, which is real but not what this measures).
+        let tone = sine(100.0, 6.0, 0.1);
+        let level = |x: &[f32]| 20.0 * rms(&x[x.len() - 48_000..]).log10();
+        let input_db = level(&tone);
+        let params = |auto: f32| {
+            let mut p = FxKind::Compressor.defaults();
+            p[0] = -36.0;
+            p[1] = 4.0;
+            p[2] = 1.0;
+            p[3] = 1000.0;
+            p[4] = 0.0;
+            p[6] = auto;
+            p
+        };
+        let mut off = Fx::new(FxKind::Compressor, params(0.0), false, SR);
+        let out_off = run(&mut off, &tone);
+        let off_db = level(&out_off);
+        assert!(
+            (input_db - off_db - 12.0).abs() < 1.0,
+            "auto gain off: {:.2} dB in, {:.2} dB out",
+            input_db,
+            off_db
+        );
+        assert_eq!(off.auto_gain_db(), 0.0);
+        assert!(
+            (off.reduction_db() - 12.0).abs() < 0.5,
+            "the test's gain reduction is {:.2} dB, not 12",
+            off.reduction_db()
+        );
+        let mut on = Fx::new(FxKind::Compressor, params(1.0), false, SR);
+        let out_on = run(&mut on, &tone);
+        let on_db = level(&out_on);
+        assert!(
+            (on_db - input_db).abs() < 1.0,
+            "auto gain on: {:.2} dB in, {:.2} dB out (make-up {:.2} dB)",
+            input_db,
+            on_db,
+            on.auto_gain_db()
+        );
+        // The make-up it found is the reduction it removed: about +12 dB.
+        let makeup = on.auto_gain_db();
+        assert!(
+            (makeup - 12.0).abs() < 1.0,
+            "auto gain made up {makeup:.2} dB"
+        );
+        println!(
+            "Auto Gain: input {input_db:.2} dBFS, off {off_db:.2} dBFS ({:.2} dB down), \
+             on {on_db:.2} dBFS (make-up {makeup:.2} dB)",
+            input_db - off_db
+        );
     }
 
     #[test]
