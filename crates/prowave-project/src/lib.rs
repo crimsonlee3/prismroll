@@ -124,8 +124,8 @@ pub struct RegionDoc {
     pub quantize: Option<f32>,
     pub transpose: i8,
     pub velocity: i8,
-    /// Audio regions: gain in dB, fades in quarter-note beats, fade curve ("linear",
-    /// "s_curve", anything else = equal power), reverse.
+    /// Region gain in dB (audio: staged by the engine; MIDI/pattern: scales the notes'
+    /// velocity). Older files have no field: unity, so they sound exactly as they did.
     pub gain_db: f32,
     pub fade_in: f32,
     pub fade_out: f32,
@@ -993,6 +993,32 @@ mod tests {
             ],
             ..ProjectDoc::default()
         }
+    }
+
+    #[test]
+    fn a_region_saved_before_the_gain_field_loads_at_unity_gain() {
+        // The project format appends fields with `#[serde(default)]`: a region document from a
+        // build without the field must load with gain 0 dB, i.e. sound the same as before.
+        let json =
+            r#"{"name":"old take","start_bar":1.0,"len_bars":4.0,"audio":"media/0_take.wav"}"#;
+        let region: RegionDoc = serde_json::from_str(json).unwrap();
+        assert_eq!(region.gain_db, 0.0);
+        assert_eq!(region.fade_in, 0.0);
+        // And it is saved back with the field, so the next load keeps the gain.
+        let doc = ProjectDoc {
+            tracks: vec![TrackDoc {
+                regions: vec![RegionDoc {
+                    gain_db: -6.0,
+                    ..region
+                }],
+                ..TrackDoc::default()
+            }],
+            ..ProjectDoc::default()
+        };
+        let json = serde_json::to_string(&doc).unwrap();
+        assert!(json.contains("\"gain_db\":-6.0"), "{json}");
+        let again: ProjectDoc = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.tracks[0].regions[0].gain_db, -6.0);
     }
 
     #[test]

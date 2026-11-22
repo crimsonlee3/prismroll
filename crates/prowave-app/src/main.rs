@@ -2060,6 +2060,34 @@ fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     }
 }
 
+/// The Pointer and Smart Tool pictures (`PROWAVE_SHOT_SCENE=tools…` and `smart-…`): a real drum
+/// loop as an audio region on the first track, with a fade in and out, the view zoomed in far
+/// enough that the click zones' handles are legible.
+fn shot_pointer_scene(app: &mut App, ctx: &egui::Context) {
+    shot_flex_scene(app, ctx, "");
+    let pr = &mut app.project;
+    if pr.tracks.len() > 5 {
+        let track = pr.tracks.remove(5);
+        pr.tracks.insert(0, track);
+    }
+    if let Some(reg) = pr.tracks.first_mut().and_then(|t| t.regions.first_mut()) {
+        reg.params.fade_in = 1.0;
+        reg.params.fade_out = 0.75;
+        // Flex markers every half beat would sit under the pictured pointer; the picture is
+        // of the Pointer's own click zones.
+        if let Some(flex) = reg.audio.as_mut().and_then(|a| a.flex.as_mut()) {
+            flex.markers.clear();
+        }
+    }
+    pr.selected_track = 0;
+    app.ui.tracks.select_only(0, 0);
+    // Zoomed in enough that the handles are legible.
+    app.ui.tracks.bar_w = 200.0;
+    app.ui.tracks.row_h = 60.0;
+    app.ui.tracks.scroll_x = 8.0 * (200.0 / pr.bar_len(0) as f32) - 60.0;
+    app.ui.tracks.scroll_y = 0.0;
+}
+
 /// The Mixer layout pictures (`PROWAVE_SHOT_SCENE=mix…`): the demo project playing, with two
 /// Aux strips (a reverb and a delay), sends to them, effects on the strips, a compressor
 /// working, and automation in its different modes. `mixfx` also opens the compressor's window,
@@ -2885,35 +2913,39 @@ fn main() -> eframe::Result {
                 // handles, trim brackets and move light drawn; `tools-menu`: the Left-click Tool
                 // menu open, all 14 tools selectable.
                 if scene == "tools" || scene == "tools-menu" || scene == "tools-menu-r" {
-                    // A real drum loop as an audio region, moved to the first track so the
-                    // pictures see it.
-                    shot_flex_scene(&mut app, &cc.egui_ctx, "");
-                    let pr = &mut app.project;
-                    if pr.tracks.len() > 5 {
-                        let track = pr.tracks.remove(5);
-                        pr.tracks.insert(0, track);
-                    }
-                    if let Some(reg) = pr.tracks.first_mut().and_then(|t| t.regions.first_mut()) {
-                        reg.params.fade_in = 1.0;
-                        reg.params.fade_out = 0.75;
-                        // Flex markers every half beat would sit under the pictured pointer;
-                        // the picture is of the Pointer's own click zones.
-                        if let Some(flex) = reg.audio.as_mut().and_then(|a| a.flex.as_mut()) {
-                            flex.markers.clear();
-                        }
-                    }
-                    pr.selected_track = 0;
-                    app.ui.tracks.select_only(0, 0);
-                    // Zoomed in enough that the handles are legible.
-                    app.ui.tracks.bar_w = 200.0;
-                    app.ui.tracks.row_h = 60.0;
-                    app.ui.tracks.scroll_x = 8.0 * (200.0 / pr.bar_len(0) as f32) - 60.0;
-                    app.ui.tracks.scroll_y = 0.0;
+                    shot_pointer_scene(&mut app, &cc.egui_ctx);
                     match scene.as_str() {
                         "tools" => app.ui.tracks.shot_hover = Some((0, 0, 0.5, 0.2)),
                         "tools-menu" => app.ui.tracks.shot_tools_menu = true,
                         _ => app.ui.tracks.shot_menu_command = true,
                     }
+                }
+                // `smart-<zone>`: the Smart Tool's seven hover zones, one picture each on the
+                // same audio region (a few pixels inside its 16 px edges, the gain band its top
+                // 30 % and the slice band its bottom 25 %). `smart-slice` shows the snapped line.
+                if let Some(zone) = scene.strip_prefix("smart-") {
+                    shot_pointer_scene(&mut app, &cc.egui_ctx);
+                    if zone == "gain" {
+                        // A region gain, so the band's knob and dB label are visible.
+                        if let Some(reg) = app
+                            .project
+                            .tracks
+                            .first_mut()
+                            .and_then(|t| t.regions.first_mut())
+                        {
+                            reg.params.gain_db = -6.0;
+                        }
+                    }
+                    let (fx, fy) = match zone {
+                        "trim-start" => (0.008, 0.55),
+                        "trim-end" => (0.992, 0.55),
+                        "fade-in" => (0.008, 0.06),
+                        "fade-out" => (0.992, 0.06),
+                        "gain" => (0.5, 0.10),
+                        "slice" => (0.55, 0.90),
+                        _ => (0.5, 0.55),
+                    };
+                    app.ui.tracks.shot_hover = Some((0, 0, fx, fy));
                 }
                 if scene == "pattern" || scene == "drummer" {
                     let pr = &mut app.project;

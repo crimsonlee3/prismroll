@@ -446,6 +446,43 @@ pub const TRIM_END_CURSOR: &[&[(f32, f32)]] = &[
     &[(10.0, 8.0), (15.0, 8.0)],
     &[(13.0, 6.0), (15.0, 8.0), (13.0, 10.0)],
 ];
+/// The Pointer's fade cursors: the fade's triangle, rising for a fade in and falling for a
+/// fade out.
+pub const FADE_IN_CURSOR: &[&[(f32, f32)]] =
+    &[&[(2.0, 13.0), (13.0, 2.0), (2.0, 2.0), (2.0, 13.0)]];
+pub const FADE_OUT_CURSOR: &[&[(f32, f32)]] =
+    &[&[(13.0, 13.0), (2.0, 2.0), (13.0, 2.0), (13.0, 13.0)]];
+/// The Pointer over the body: a hand (the Smart Tool moves the region from there).
+pub const MOVE_CURSOR: &[&[(f32, f32)]] = &[&[
+    (4.5, 15.0),
+    (3.0, 11.5),
+    (3.0, 8.0),
+    (4.3, 8.0),
+    (4.3, 3.5),
+    (5.6, 3.5),
+    (5.6, 8.0),
+    (6.6, 8.0),
+    (6.6, 3.0),
+    (7.9, 3.0),
+    (7.9, 8.0),
+    (8.9, 8.0),
+    (8.9, 4.0),
+    (10.2, 4.0),
+    (10.2, 8.0),
+    (11.4, 8.0),
+    (11.4, 6.0),
+    (12.7, 6.0),
+    (12.7, 10.5),
+    (11.5, 14.0),
+    (9.0, 15.5),
+    (4.5, 15.0),
+]];
+/// The Pointer in the gain band: up/down arrows, the drag that raises or lowers the region.
+pub const GAIN_CURSOR: &[&[(f32, f32)]] = &[
+    &[(8.0, 2.0), (8.0, 14.0)],
+    &[(5.5, 4.5), (8.0, 2.0), (10.5, 4.5)],
+    &[(5.5, 11.5), (8.0, 14.0), (10.5, 11.5)],
+];
 
 // ------------------------------------------------------------------ the two menus, persisted
 
@@ -514,20 +551,27 @@ impl ToolPrefs {
 
 // ------------------------------------------------------------------ the Pointer's click zones
 
-/// What a drag with the Pointer does where it starts on a region (Logic's click zones).
+/// What a drag with the Pointer does where it starts on a region (the Smart Tool's seven
+/// zones: trim start, trim end, fade in, fade out, gain, slice, move — plus the handle that
+/// bends a fade's curve and Logic's marquee click zone).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SmartZone {
-    /// The upper-left edge of an audio region: its fade in.
+    /// The upper-left corner of an audio region: its fade in.
     FadeIn,
-    /// The upper-right edge of an audio region: its fade out.
+    /// The upper-right corner of an audio region: its fade out.
     FadeOut,
     /// The handle on a fade's line: its curve.
     FadeCurveIn,
     FadeCurveOut,
-    /// The left and right edges: the region's start and end.
+    /// The left edge band, full height except the corners: the region's start.
     TrimStart,
+    /// The right edge band: the region's end.
     TrimEnd,
-    /// The lower half, when the Command-click tool is the Marquee: a marquee selection.
+    /// The top band between the fade corners: the region's gain.
+    Gain,
+    /// The bottom band: hover shows a snapped slice line, a click cuts the region there.
+    Slice,
+    /// The band under the middle, when the Command-click tool is the Marquee.
     Marquee,
     /// Elsewhere: the region moves.
     Move,
@@ -537,11 +581,12 @@ impl SmartZone {
     /// The system pointer for the zone, or `None` when one is drawn.
     pub fn os_cursor(self) -> Option<egui::CursorIcon> {
         match self {
-            SmartZone::Move => Some(egui::CursorIcon::Default),
+            SmartZone::Move => Some(egui::CursorIcon::Grab),
             SmartZone::Marquee => Some(egui::CursorIcon::Crosshair),
             SmartZone::FadeCurveIn | SmartZone::FadeCurveOut => {
-                Some(egui::CursorIcon::ResizeVertical)
+                Some(egui::CursorIcon::ResizeHorizontal)
             }
+            SmartZone::Gain => Some(egui::CursorIcon::ResizeVertical),
             _ => None,
         }
     }
@@ -551,6 +596,14 @@ impl SmartZone {
         match self {
             SmartZone::TrimStart => (TRIM_START_CURSOR, (8.0, 8.0)),
             SmartZone::TrimEnd => (TRIM_END_CURSOR, (8.0, 8.0)),
+            SmartZone::FadeIn => (FADE_IN_CURSOR, (8.0, 8.0)),
+            SmartZone::FadeOut => (FADE_OUT_CURSOR, (8.0, 8.0)),
+            SmartZone::Slice => {
+                let (lines, hot) = TrackTool::Scissors.icon();
+                (lines, hot)
+            }
+            SmartZone::Gain => (GAIN_CURSOR, (8.0, 8.0)),
+            SmartZone::Move | SmartZone::Marquee => (MOVE_CURSOR, (8.0, 8.0)),
             _ => {
                 let (lines, _) = TrackTool::Fade.icon();
                 (lines, (8.0, 8.0))
@@ -560,44 +613,122 @@ impl SmartZone {
 }
 
 /// The smallest a click zone gets, in points, however small the region is drawn.
-pub const MIN_ZONE: f32 = 9.0;
+pub const MIN_ZONE: f32 = 8.0;
 
-/// How wide the edge zones and how tall the upper (fade) zones of a region drawn at `r` are:
-/// they grow with the region's height, never below [`MIN_ZONE`], and leave the middle of a
-/// narrow region to the move zone (each edge takes at most a quarter of its width).
-pub fn zone_sizes(r: Rect) -> (f32, f32) {
+/// The sizes (in points) of the Pointer's click zones of a region drawn at `r`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ZoneSizes {
+    /// The trim start/end bands: 16 px, 25 % of the height, capped at 24 px.
+    pub edge: f32,
+    /// The gain band: the top 30 % of the height, between the corner handles.
+    pub gain: f32,
+    /// The slice band: the bottom 25 % of the height.
+    pub slice: f32,
+    /// The fade corners: 16 px wide...
+    pub corner_w: f32,
+    /// ...and 12 px tall, or 30 % of the height.
+    pub corner: f32,
+}
+
+impl ZoneSizes {
+    /// The top of the gain band, in the region's own coordinates.
+    pub fn gain_bottom(&self, region: Rect) -> f32 {
+        (region.top() + self.gain).min(region.bottom())
+    }
+
+    /// The top of the slice band.
+    pub fn slice_top(&self, region: Rect) -> f32 {
+        (region.bottom() - self.slice).max(region.top())
+    }
+}
+
+/// The Smart Tool's zone sizes for a region drawn at `r` (Studio One's forgiving targets:
+/// nothing under 8 points, the edges grow with the track height, the top band is the gain
+/// zone and the bottom band the slice zone).
+pub fn zone_sizes(r: Rect) -> ZoneSizes {
     let h = r.height().max(1.0);
-    let edge = (h * 0.2).clamp(MIN_ZONE, 16.0).min(r.width() / 4.0);
-    let top = (h * 0.3).clamp(MIN_ZONE, 24.0).min(h / 2.0);
-    (edge, top)
+    let w = r.width().max(1.0);
+    let narrow = (w / 3.0).max(MIN_ZONE / 2.0);
+    ZoneSizes {
+        edge: (h * 0.25).clamp(16.0, 24.0).min(narrow),
+        gain: (h * 0.30).max(MIN_ZONE).min(h / 2.0),
+        slice: (h * 0.25).max(MIN_ZONE).min(h / 2.0),
+        corner_w: 16.0f32.min(narrow),
+        corner: (h * 0.30).max(12.0).min(h),
+    }
 }
 
 /// What a drag at `pointer` does on a region drawn at `region` (its whole extent, not just the
 /// part on screen). `fades`: an audio region (MIDI and pattern regions have none, so their
-/// upper corners trim). `marquee`: the Command-click tool is the Marquee, so the lower half
-/// is a marquee zone.
+/// upper corners trim). `marquee`: the Command-click tool is the Marquee, so the band under
+/// the middle is a marquee zone.
+///
+/// The priority is the approved Smart Tool's: corners (fades) beat the edges, the edges beat
+/// the gain band, gain beats slice, and the body moves.
 pub fn smart_zone(region: Rect, pointer: Pos2, fades: bool, marquee: bool) -> SmartZone {
-    let (edge, top) = zone_sizes(region);
-    let at_start = (pointer.x - region.left()).abs() <= edge;
-    let at_end = (region.right() - pointer.x).abs() <= edge;
-    if fades && (pointer.y - region.top()).abs() <= top {
-        if at_start {
+    let z = zone_sizes(region);
+    // 1. the corners of an audio region (a MIDI one trims there instead).
+    if fades && pointer.y <= region.top() + z.corner {
+        if pointer.x <= region.left() + z.corner_w {
             return SmartZone::FadeIn;
         }
-        if at_end {
+        if pointer.x >= region.right() - z.corner_w {
             return SmartZone::FadeOut;
         }
     }
-    if at_start {
+    // 2. the edges: full height, over the gain and slice bands.
+    if pointer.x <= region.left() + z.edge {
         return SmartZone::TrimStart;
     }
-    if at_end {
+    if pointer.x >= region.right() - z.edge {
         return SmartZone::TrimEnd;
+    }
+    // 3. the gain band along the top, between the two corners (between the edges on a MIDI
+    // region, whose corners are not fade handles).
+    let (left, right) = if fades {
+        (region.left() + z.corner_w, region.right() - z.corner_w)
+    } else {
+        (region.left() + z.edge, region.right() - z.edge)
+    };
+    if pointer.x > left && pointer.x < right && pointer.y <= z.gain_bottom(region) {
+        return SmartZone::Gain;
+    }
+    // 4. the slice band along the bottom.
+    if pointer.y >= z.slice_top(region) {
+        return SmartZone::Slice;
     }
     if marquee && pointer.y > region.center().y {
         return SmartZone::Marquee;
     }
     SmartZone::Move
+}
+
+/// Draws the slice line the Pointer's slice band shows before a cut: a dashed line through the
+/// region, snapped to the project's Snap (or free with Option held).
+pub fn draw_slice_line(g: &Painter, full: Rect, x: f32) {
+    let stroke = Stroke::new(1.0, Color32::from_white_alpha(235));
+    let dark = Stroke::new(2.6, Color32::from_black_alpha(130));
+    let x = x.clamp(full.left(), full.right());
+    let y0 = full.top() + 2.0;
+    let y1 = full.bottom() - 2.0;
+    let mut y = y0;
+    while y < y1 {
+        let end = (y + 5.0).min(y1);
+        g.line_segment([pos2(x, y), pos2(x, end)], dark);
+        g.line_segment([pos2(x, y), pos2(x, end)], stroke);
+        y += 9.0;
+    }
+    for (at, dir) in [(y0, 1.0f32), (y1, -1.0f32)] {
+        g.add(Shape::convex_polygon(
+            vec![
+                pos2(x - 3.5, at),
+                pos2(x + 3.5, at),
+                pos2(x, at + 5.0 * dir),
+            ],
+            Color32::WHITE,
+            Stroke::new(1.0, Color32::from_black_alpha(140)),
+        ));
+    }
 }
 
 /// How near (in points) the pointer must be to a fade's curve handle to take it.
@@ -665,10 +796,10 @@ pub fn pointer_zone(
     smart_zone(full, pointer, fades, marquee)
 }
 
-/// Draws what the Pointer can do on the region it hovers: the fade handles at the top corners
-/// (and the curve handles on fades that are there), the trim brackets at the edges, the
-/// marquee line in the lower half, and a light over the region for a move. `zone` is the
-/// one under the pointer; it is drawn brighter.
+/// Draws what the Pointer can do on the region it hovers: the fade corners (and the curve
+/// handles on fades that are there), the trim brackets at the edges, the gain line and knob,
+/// the marquee line, the snapped slice line, and a light over the region for a move. `zone`
+/// is the one under the pointer; it is drawn brighter.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_hover(
     g: &Painter,
@@ -679,9 +810,11 @@ pub fn draw_hover(
     (fin, fout): (f32, f32),
     handles: [Option<Pos2>; 2],
     pointer: Pos2,
+    slice_x: Option<f32>,
+    gain_db: f32,
 ) {
     let g = g.with_clip_rect(g.clip_rect().intersect(clip.expand(1.0)));
-    let (edge, top) = zone_sizes(full);
+    let z = zone_sizes(full);
     let lit = Color32::WHITE;
     let dim = Color32::from_white_alpha(130);
     let dark = Stroke::new(3.0, Color32::from_black_alpha(150));
@@ -696,9 +829,9 @@ pub fn draw_hover(
             egui::StrokeKind::Inside,
         );
     }
-    // Trim brackets at both edges, below the fade zones.
+    // Trim brackets at both edges, below the fade corners.
     let y0 = if fades {
-        full.top() + top
+        full.top() + z.corner
     } else {
         full.top() + 2.0
     };
@@ -709,9 +842,9 @@ pub fn draw_hover(
             (false, zone == SmartZone::TrimEnd),
         ] {
             let (x, tick) = if start {
-                (full.left() + 2.0, edge.min(6.0))
+                (full.left() + 2.0, z.edge.min(6.0))
             } else {
-                (full.right() - 2.0, -edge.min(6.0))
+                (full.right() - 2.0, -z.edge.min(6.0))
             };
             let pts = vec![
                 pos2(x + tick, y0),
@@ -726,7 +859,61 @@ pub fn draw_hover(
             ));
         }
     }
+    // The gain band: a thin line across the region with a knob at its middle.
+    let gain_on = zone == SmartZone::Gain;
+    let gy = z.gain_bottom(full) - z.gain / 2.0;
+    let line = Stroke::new(
+        if gain_on { 1.6 } else { 1.0 },
+        if gain_on {
+            Color32::WHITE
+        } else {
+            Color32::from_white_alpha(110)
+        },
+    );
+    g.line_segment(
+        [pos2(full.left() + 1.0, gy), pos2(full.right() - 1.0, gy)],
+        line,
+    );
+    let knob = pos2(full.center().x, gy);
+    g.circle_filled(
+        knob,
+        if gain_on { 4.0 } else { 3.0 },
+        Color32::from_black_alpha(160),
+    );
+    g.circle_filled(knob, if gain_on { 3.0 } else { 2.2 }, col(gain_on));
+    if gain_on || gain_db != 0.0 {
+        // The region's gain, next to its knob, as Studio One shows it.
+        g.text(
+            knob + vec2(9.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            gain_text(gain_db),
+            egui::FontId::proportional(10.0),
+            Color32::WHITE,
+        );
+    }
     if fades {
+        // Fade corners: the fade's triangle in each top corner.
+        for (corner, on, fade_in) in [
+            (full.left_top(), zone == SmartZone::FadeIn, true),
+            (full.right_top(), zone == SmartZone::FadeOut, false),
+        ] {
+            let w = z.corner_w;
+            let h = z.corner;
+            let tri = if fade_in {
+                vec![corner, corner + vec2(w, 0.0), corner + vec2(0.0, h)]
+            } else {
+                vec![corner, corner - vec2(w, 0.0), corner + vec2(0.0, h)]
+            };
+            g.add(Shape::convex_polygon(
+                tri,
+                if on {
+                    Color32::from_white_alpha(60)
+                } else {
+                    Color32::from_white_alpha(20)
+                },
+                Stroke::new(if on { 1.6 } else { 1.0 }, col(on)),
+            ));
+        }
         // Fade handles at the top, where each fade ends (at the corner when there is none).
         for (x, on) in [
             (full.left() + fin.max(0.0), zone == SmartZone::FadeIn),
@@ -781,6 +968,69 @@ pub fn draw_hover(
             [pos2(x, full.center().y), pos2(x, full.bottom())],
             Stroke::new(1.0, lit),
         );
+    }
+    // The slice zone: the snapped line a click would cut at.
+    if let Some(x) = slice_x {
+        draw_slice_line(&g, full, x);
+    }
+}
+
+/// How many dB a region gain drag moves per point: slow enough to land on a half dB, quick
+/// enough to cross the whole range in a screen.
+pub const GAIN_DB_PER_POINT: f32 = 0.25;
+
+/// The region gain a vertical drag from `db0` at `y0` to `y` sets, in 0.1 dB steps inside the
+/// region gain range (Studio One: drag up to raise, down to lower).
+pub fn gain_after_drag(db0: f32, y0: f32, y: f32) -> f32 {
+    let db = db0 + (y0 - y) * GAIN_DB_PER_POINT;
+    (db.clamp(crate::model::MIN_REGION_GAIN, crate::model::MAX_REGION_GAIN) * 10.0).round() / 10.0
+}
+
+/// A position in the project's bars, beats and ticks as the trim bubble shows it: bar 5,
+/// beat 3, tick 0 is "5 3 0" (Logic's ruler position). A free (Option) trim shows its ticks.
+pub fn position_text(p: &Project, beats: f64) -> String {
+    let beats = if beats.is_finite() {
+        beats.max(0.0)
+    } else {
+        0.0
+    };
+    let bar = p.beats_to_bar(beats).floor().max(0.0);
+    let unit = p.beat_unit_at(beats).max(1e-6);
+    let in_bar = ((beats - p.bar_to_beats(bar)) / unit).max(0.0);
+    let beat = in_bar.floor() as i64 + 1;
+    let tick = ((in_bar.fract() * 960.0).round() as i64).clamp(0, 959);
+    format!("{} {} {}", bar as i64 + 1, beat, tick)
+}
+
+/// A small bubble with `text`, its bottom centre over `at`, kept inside `bounds` (the gain
+/// bubble while a region gain is dragged, and the position bubble while an edge is trimmed).
+pub fn draw_bubble(g: &Painter, bounds: Rect, at: Pos2, text: &str) {
+    let galley = g.layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(11.0),
+        Color32::WHITE,
+    );
+    let size = galley.size() + vec2(12.0, 6.0);
+    let x =
+        (at.x - size.x / 2.0).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
+    let y = (at.y - size.y - 6.0).clamp(bounds.top(), (bounds.bottom() - size.y).max(bounds.top()));
+    let rect = Rect::from_min_size(pos2(x, y), size);
+    g.rect_filled(rect, 4.0, Color32::from_black_alpha(210));
+    g.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0, Color32::from_white_alpha(70)),
+        egui::StrokeKind::Inside,
+    );
+    g.galley(rect.center() - galley.size() * 0.5, galley, Color32::WHITE);
+}
+
+/// A gain in dB as the region's bubble shows it: "0 dB", "+3.0 dB", "-6.0 dB".
+pub fn gain_text(db: f32) -> String {
+    if db.abs() < 0.05 {
+        "0 dB".into()
+    } else {
+        format!("{db:+.1} dB")
     }
 }
 
@@ -1175,18 +1425,91 @@ mod tests {
     fn the_zones_grow_with_the_region_but_never_get_too_small() {
         let small = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 20.0));
         let big = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 120.0));
-        let (edge_s, top_s) = zone_sizes(small);
-        let (edge_b, top_b) = zone_sizes(big);
-        assert!(edge_s >= MIN_ZONE && top_s >= MIN_ZONE);
-        assert!(edge_b > edge_s && top_b > top_s);
-        assert!(edge_b <= 16.0 && top_b <= 24.0);
+        let (zs, zb) = (zone_sizes(small), zone_sizes(big));
+        assert_eq!(zs.edge, 16.0, "16 px on a short region");
+        assert_eq!(zb.edge, 24.0, "24 px on a tall one");
+        assert!(zs.corner >= 12.0 && zb.corner >= 12.0, "corner height");
+        assert!(zs.gain >= MIN_ZONE && zs.slice >= MIN_ZONE, "nothing tiny");
+        assert!(zb.gain > zs.gain && zb.slice > zs.slice);
+        // No band is taller than the region.
+        assert!(zs.gain <= small.height() && zs.slice <= small.height());
         // A narrow region keeps its middle for the move zone.
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(20.0, 60.0));
-        let (edge, _) = zone_sizes(narrow);
-        assert!(edge <= 5.0 + 1e-6);
+        let z = zone_sizes(narrow);
+        assert!(z.edge <= 20.0 / 3.0 + 1e-6);
         assert_eq!(
             smart_zone(narrow, narrow.center(), false, false),
             SmartZone::Move
+        );
+    }
+
+    #[test]
+    fn the_seven_zones_sit_where_the_approved_spec_puts_them() {
+        let r = region(); // 200 x 40 at (100, 50)
+        let z = zone_sizes(r);
+        // A fade corner; just below it the edge trims.
+        assert_eq!(
+            smart_zone(r, pos2(r.left() + 3.0, r.top() + 3.0), true, false),
+            SmartZone::FadeIn
+        );
+        assert_eq!(
+            smart_zone(
+                r,
+                pos2(r.left() + 3.0, r.top() + z.corner + 2.0),
+                true,
+                false
+            ),
+            SmartZone::TrimStart
+        );
+        // The top band between the corners is the gain zone; the bottom band is the slice.
+        assert_eq!(
+            smart_zone(r, pos2(r.center().x, r.top() + 3.0), true, false),
+            SmartZone::Gain
+        );
+        assert_eq!(
+            smart_zone(r, pos2(r.center().x, r.top() + z.gain / 2.0), true, false),
+            SmartZone::Gain
+        );
+        assert_eq!(
+            smart_zone(r, pos2(r.center().x, r.bottom() - 3.0), true, false),
+            SmartZone::Slice
+        );
+        // The slice band cuts even with the marquee as the Command tool.
+        assert_eq!(
+            smart_zone(r, pos2(r.center().x, r.bottom() - 3.0), true, true),
+            SmartZone::Slice
+        );
+        // The body moves.
+        assert_eq!(
+            smart_zone(r, pos2(r.center().x, r.center().y + 5.0), true, false),
+            SmartZone::Move
+        );
+        // A tall region: the 24 px edge beats the gain band (the fade corner is 16 px wide).
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 120.0));
+        assert_eq!(
+            smart_zone(tall, pos2(20.0, 5.0), true, false),
+            SmartZone::TrimStart
+        );
+        assert_eq!(
+            smart_zone(tall, pos2(150.0, 5.0), true, false),
+            SmartZone::Gain
+        );
+        assert_eq!(
+            smart_zone(tall, pos2(5.0, 110.0), true, false),
+            SmartZone::TrimStart
+        );
+        assert_eq!(
+            smart_zone(tall, pos2(150.0, 115.0), true, false),
+            SmartZone::Slice
+        );
+        // MIDI: the corners are its trim edges; the gain band is between the edges.
+        assert_eq!(
+            smart_zone(r, pos2(r.left() + 3.0, r.top() + 3.0), false, false),
+            SmartZone::TrimStart
+        );
+        assert_eq!(
+            smart_zone(r, pos2(r.center().x, r.top() + 3.0), false, false),
+            SmartZone::Gain
         );
     }
 
@@ -1214,15 +1537,18 @@ mod tests {
     }
 
     #[test]
-    fn the_marquee_zone_is_the_lower_half_when_marquee_is_the_command_tool() {
+    fn the_marquee_zone_is_between_the_middle_and_the_slice_band() {
         let r = region();
+        let z = zone_sizes(r);
+        // The band under the middle, above the slice's bottom quarter.
+        let y = (r.center().y + z.slice_top(r)) / 2.0;
         assert_eq!(
-            smart_zone(r, pos2(r.left() + 20.0, r.bottom() - 4.0), true, true),
+            smart_zone(r, pos2(r.center().x, y), true, true),
             SmartZone::Marquee
         );
         // Without it, the same point moves the region.
         assert_eq!(
-            smart_zone(r, pos2(r.left() + 20.0, r.bottom() - 4.0), true, false),
+            smart_zone(r, pos2(r.center().x, y), true, false),
             SmartZone::Move
         );
         // The edges still trim, even in the lower half (Logic's click zones).
@@ -1230,6 +1556,93 @@ mod tests {
             smart_zone(r, pos2(r.left() + 2.0, r.bottom() - 4.0), true, true),
             SmartZone::TrimStart
         );
+    }
+
+    #[test]
+    fn every_zone_has_its_own_pointer() {
+        // The drawn handles hide the system pointer and draw their own; the rest use one.
+        for zone in [
+            SmartZone::FadeIn,
+            SmartZone::FadeOut,
+            SmartZone::TrimStart,
+            SmartZone::TrimEnd,
+            SmartZone::Slice,
+        ] {
+            assert!(zone.os_cursor().is_none(), "{zone:?} draws its pointer");
+        }
+        assert_eq!(
+            SmartZone::Gain.os_cursor(),
+            Some(egui::CursorIcon::ResizeVertical),
+            "the gain's up/down pointer"
+        );
+        assert_eq!(
+            SmartZone::Move.os_cursor(),
+            Some(egui::CursorIcon::Grab),
+            "the hand"
+        );
+        assert_eq!(
+            SmartZone::Marquee.os_cursor(),
+            Some(egui::CursorIcon::Crosshair)
+        );
+        assert_eq!(
+            SmartZone::FadeCurveIn.os_cursor(),
+            Some(egui::CursorIcon::ResizeHorizontal),
+            "bending the curve is a left/right drag"
+        );
+        // The drawn pointers are distinct: trimming in is not trimming out, nor a fade...
+        let mut seen: Vec<*const [&[(f32, f32)]]> = Vec::new();
+        for zone in [
+            SmartZone::FadeIn,
+            SmartZone::FadeOut,
+            SmartZone::TrimStart,
+            SmartZone::TrimEnd,
+            SmartZone::Slice,
+        ] {
+            let lines = zone.drawn_cursor().0;
+            assert!(
+                !seen.iter().any(|p| std::ptr::eq(*p, lines)),
+                "{zone:?} shares its pointer"
+            );
+            seen.push(lines);
+        }
+    }
+
+    #[test]
+    fn a_position_reads_as_bar_beat_and_tick() {
+        let p = Project::demo();
+        assert_eq!(position_text(&p, 0.0), "1 1 0");
+        assert_eq!(position_text(&p, 16.0), "5 1 0");
+        assert_eq!(position_text(&p, 14.5), "4 3 480");
+        assert_eq!(position_text(&p, -3.0), "1 1 0", "never before the song");
+        assert_eq!(position_text(&p, f64::NAN), "1 1 0");
+    }
+
+    #[test]
+    fn a_gain_drag_moves_in_quarter_db_steps_and_stays_in_range() {
+        assert_eq!(gain_after_drag(0.0, 100.0, 100.0), 0.0);
+        assert_eq!(
+            gain_after_drag(0.0, 100.0, 80.0),
+            5.0,
+            "up 20 points: +5 dB"
+        );
+        assert_eq!(gain_after_drag(0.0, 100.0, 120.0), -5.0, "down 20: -5 dB");
+        assert_eq!(
+            gain_after_drag(-3.0, 100.0, 100.0),
+            -3.0,
+            "it adds to the region's own gain"
+        );
+        assert_eq!(gain_after_drag(0.0, 100.0, 80.1), 5.0, "0.1 dB steps");
+        assert_eq!(
+            gain_after_drag(0.0, 0.0, 10_000.0),
+            crate::model::MIN_REGION_GAIN
+        );
+        assert_eq!(
+            gain_after_drag(0.0, 10_000.0, 0.0),
+            crate::model::MAX_REGION_GAIN
+        );
+        assert_eq!(gain_text(0.0), "0 dB");
+        assert_eq!(gain_text(-6.0), "-6.0 dB");
+        assert_eq!(gain_text(3.5), "+3.5 dB");
     }
 
     #[test]

@@ -156,8 +156,10 @@ pub struct RegionParams {
     pub transpose: i8,
     /// Added to every note velocity.
     pub velocity: i8,
-    /// Audio regions (Logic: Region Inspector Gain, Fade In / Out, Curve, Reverse), applied
-    /// non-destructively by the engine. Gain in dB; fades in quarter-note beats.
+    /// Region gain in dB (the Smart Tool's top band and the Inspector's Gain). An audio
+    /// region's is applied by the engine with its fades; a MIDI, Pattern or Drummer region's
+    /// scales its notes' velocity when the song is built (Logic's Region Inspector Gain is
+    /// audio-only, Studio One's region gain is not).
     pub gain_db: f32,
     pub fade_in: f32,
     pub fade_out: f32,
