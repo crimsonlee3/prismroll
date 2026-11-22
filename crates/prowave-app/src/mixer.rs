@@ -130,6 +130,8 @@ pub struct MixerView {
     pub quick_sampler: Option<crate::quick_sampler_ui::QuickSamplerWindow>,
     /// The Auto Sampler window, while it is open (see `auto_sampler`).
     pub auto_sampler: Option<crate::auto_sampler::Window>,
+    /// The read-only Sampler zone viewer, while it is open (see `sampler_view`).
+    pub sampler_view: Option<crate::sampler_view::SamplerView>,
     /// The text in a hosted plug-in window's parameter search field (see `fx_ui`).
     pub plugin_search: String,
     /// A hosted plug-in is shown as its Controls (the sliders) and not in its own window:
@@ -184,6 +186,7 @@ impl Default for MixerView {
             fx_drag: None,
             quick_sampler: None,
             auto_sampler: None,
+            sampler_view: None,
             fx_drop: None,
             fx_sweep: None,
             shot_menu: None,
@@ -1772,6 +1775,7 @@ pub fn channel_strip(
                         &mut v.instrument_search,
                         &mut v.quick_sampler,
                         &mut v.auto_sampler,
+                        &mut v.sampler_view,
                         i,
                         slot_id,
                         plug,
@@ -2329,6 +2333,7 @@ fn instrument_slot(
     search: &mut String,
     quick_sampler: &mut Option<crate::quick_sampler_ui::QuickSamplerWindow>,
     auto_sampler: &mut Option<crate::auto_sampler::Window>,
+    sampler_view: &mut Option<crate::sampler_view::SamplerView>,
     i: usize,
     id: egui::Id,
     fill: Color32,
@@ -2349,6 +2354,8 @@ fn instrument_slot(
             instance.open_editor(&p.tracks[i].name, false);
         } else if let Some(window) = crate::quick_sampler_ui::open_for(p, i) {
             *quick_sampler = Some(window);
+        } else if let Some(viewer) = crate::sampler_view::open_for(p, i) {
+            *sampler_view = Some(viewer);
         }
     }
     if resp.clicked() {

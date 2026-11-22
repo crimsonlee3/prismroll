@@ -1552,6 +1552,7 @@ pub fn window(
     state: &mut Option<Window>,
     audition: &mut Vec<crate::piano_roll::Audition>,
     quick: &mut Option<crate::quick_sampler_ui::QuickSamplerWindow>,
+    view: &mut Option<crate::sampler_view::SamplerView>,
     source_meter: (f32, f32),
 ) {
     let Some(win) = state.as_mut() else {
@@ -1644,7 +1645,7 @@ pub fn window(
         }
     }
     if actions.open {
-        open_built(p, win, quick);
+        open_built(p, win, quick, view);
     }
 
     // ---- one take a frame; the window repaints while a run is on, so the grid fills in
@@ -1728,6 +1729,7 @@ fn open_built(
     p: &mut Project,
     win: &mut Window,
     quick: &mut Option<crate::quick_sampler_ui::QuickSamplerWindow>,
+    view: &mut Option<crate::sampler_view::SamplerView>,
 ) {
     let Some(built) = win.result.clone().or_else(|| win.demo_built.clone()) else {
         return;
@@ -1738,6 +1740,11 @@ fn open_built(
     p.selected_track = built.track;
     if let Some(window) = crate::quick_sampler_ui::open_for(p, built.track) {
         *quick = Some(window);
+        win.status.clear();
+    } else if let Some(viewer) = crate::sampler_view::open_for(p, built.track) {
+        // The built multi-zone Sampler opens in the read-only zone viewer: that is the editor
+        // this build has for a mapped instrument.
+        *view = Some(viewer);
         win.status.clear();
     } else {
         win.status = tr("The Sampler zone editor is not in this build yet.").to_string();
@@ -1820,7 +1827,13 @@ fn demo_spark(note: u8, velocity: u8) -> [f32; SPARK_POINTS] {
 // The drawing
 // ---------------------------------------------------------------------------------------------
 
-fn draw(ui: &mut egui::Ui, p: &Project, win: &mut Window, g: G, source_meter: (f32, f32)) -> Actions {
+fn draw(
+    ui: &mut egui::Ui,
+    p: &Project,
+    win: &mut Window,
+    g: G,
+    source_meter: (f32, f32),
+) -> Actions {
     let mut actions = Actions::default();
     let painter = ui.painter_at(g.r(0.0, 0.0, WIN_W, WIN_H));
     top_bar(ui, p, win, g, &mut actions);
@@ -2607,7 +2620,16 @@ fn panel(
     if let Some(built) = built {
         result_column(ui, &painter, g, win, right_x, right_w, &built, actions);
     } else if win.run_view().is_some() {
-        run_column(ui, &painter, g, win, right_x, right_w, actions, source_meter);
+        run_column(
+            ui,
+            &painter,
+            g,
+            win,
+            right_x,
+            right_w,
+            actions,
+            source_meter,
+        );
     } else {
         ready_column(ui, &painter, g, win, right_x, right_w, actions);
     }
@@ -2963,9 +2985,9 @@ fn run_column(
     // The IN meter shows the source track itself, through the same per-track engine meter the
     // mixer draws, so it moves with the instrument that is being sampled. A layout picture has
     // no engine, so it draws the board's fixture level instead.
-    let level_db = view.demo_level_db.unwrap_or_else(|| {
-        crate::mixer::lin_to_db(source_meter.0.max(source_meter.1).max(0.0))
-    });
+    let level_db = view
+        .demo_level_db
+        .unwrap_or_else(|| crate::mixer::lin_to_db(source_meter.0.max(source_meter.1).max(0.0)));
     in_meter(ui, painter, g, x, row_center(g, 3), w, level_db, live);
     let keep = trf("Stop and keep {}", &[&view.kept]);
     let keep_resp = action_button(
@@ -2998,19 +3020,10 @@ fn run_column(
 /// ([`crate::mixer::db_to_frac`]) with the mixer's 12 dB/s peak-hold fall. The board draws it
 /// as a 6 px horizontal bar — "IN" on the left, the level on the right — filled with the
 /// design system's level green to its level yellow (red once the source clips).
-fn in_meter(
-    ui: &egui::Ui,
-    painter: &Painter,
-    g: G,
-    x: f32,
-    y: f32,
-    w: f32,
-    db: f32,
-    live: bool,
-) {
+fn in_meter(ui: &egui::Ui, painter: &Painter, g: G, x: f32, y: f32, w: f32, db: f32, live: bool) {
     // The hold line lives in egui's temporary state so it survives frames, exactly as the
     // mixer's strips keep theirs (the same 12 dB/s fall).
-    let hold_id = egui::Id::new("auto_sampler_in_hold");
+    let hold_id = egui::Id::unique("auto_sampler_in_hold");
     let dt = ui.input(|i| i.stable_dt).min(0.1);
     let previous: f32 = ui.ctx().data(|d| d.get_temp(hold_id).unwrap_or(-120.0));
     let hold = db.max(previous - 12.0 * dt).clamp(-120.0, 12.0);
@@ -3031,7 +3044,11 @@ fn in_meter(
     // Board points, mapped to the screen like everything else the window draws.
     let bar = g.r(left, y - 3.0, right - left, 6.0);
     let radius = CornerRadius::same((g.d(3.0) as u8).max(1));
-    painter.rect_filled(bar, radius, Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+    painter.rect_filled(
+        bar,
+        radius,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+    );
     let frac = crate::mixer::db_to_frac(db);
     if frac > 0.0 {
         let filled = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
@@ -3055,7 +3072,10 @@ fn in_meter(
         if hold > -60.0 {
             let hx = bar.left() + bar.width() * crate::mixer::db_to_frac(hold);
             painter.line_segment(
-                [pos2(hx, bar.top() - g.d(1.0)), pos2(hx, bar.bottom() + g.d(1.0))],
+                [
+                    pos2(hx, bar.top() - g.d(1.0)),
+                    pos2(hx, bar.bottom() + g.d(1.0)),
+                ],
                 Stroke::new(
                     g.d(1.5),
                     crate::mixer::meter_colour(hold).lerp_to_gamma(Color32::WHITE, 0.4),
@@ -3108,12 +3128,7 @@ fn result_lines(built: &Built, partial: bool) -> ResultLines {
             &[&built.zones, &built.looped, &built.one_shot],
         ),
         size: format!("{} · {}", size_text(built.bytes), clock(built.seconds)),
-        kept: partial.then(|| {
-            trf(
-                "Kept {} of {} samples",
-                &[&built.zones, &built.planned],
-            )
-        }),
+        kept: partial.then(|| trf("Kept {} of {} samples", &[&built.zones, &built.planned])),
         one_shot: (built.one_shot > 0 && !partial).then(|| {
             trf(
                 "{} zones had no clean loop and play one-shot.",
@@ -4162,9 +4177,14 @@ mod tests {
         let mut p = bass_project();
         let mut win = Window::picture("result", 0);
         let mut quick = None;
-        open_built(&mut p, &mut win, &mut quick);
+        let mut view = None;
+        open_built(&mut p, &mut win, &mut quick, &mut view);
         assert_eq!(p.selected_track, 0, "the built track is selected");
         assert!(quick.is_none());
+        assert!(
+            view.is_none(),
+            "the demo picture's track is not a mapped instrument"
+        );
         assert_eq!(
             win.status,
             "The Sampler zone editor is not in this build yet."
@@ -4188,9 +4208,34 @@ mod tests {
             seconds: 1.0,
             folder: PathBuf::new(),
         });
-        open_built(&mut p, &mut win, &mut quick);
+        open_built(&mut p, &mut win, &mut quick, &mut view);
         assert!(quick.is_some(), "a Quick Sampler opens its window");
         assert!(win.status.is_empty());
+
+        // A built multi-zone Sampler instrument opens in the read-only zone viewer.
+        let dir = std::env::temp_dir().join(format!(
+            "prowave-auto-sampler-viewer-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sfz = dir.join("instrument.sfz");
+        std::fs::write(
+            &sfz,
+            "<region> sample=a.wav lokey=60 hikey=60 pitch_keycenter=60\n",
+        )
+        .unwrap();
+        p.tracks[0].sampler = Some(SamplerUse::new(SamplerSource::Sfz(sfz.clone())));
+        let mut quick = None;
+        let mut view = None;
+        open_built(&mut p, &mut win, &mut quick, &mut view);
+        assert!(view.is_some(), "a mapped Sampler opens the zone viewer");
+        assert!(quick.is_none());
+        assert!(
+            win.status.is_empty(),
+            "the viewer is the editor this build has"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The brief's acceptance test: a 3-note × 2-layer plan renders, maps and plays without
@@ -4306,6 +4351,7 @@ mod tests {
         let mut state = Some(Window::picture("run", 0));
         let mut audition = Vec::new();
         let mut quick = None;
+        let mut view = None;
         let mut h = crate::ui_test::Harness::new(1200.0, 900.0);
         for _ in 0..3 {
             h.frame(vec![], |ui| {
@@ -4315,6 +4361,7 @@ mod tests {
                     &mut state,
                     &mut audition,
                     &mut quick,
+                    &mut view,
                     (0.0, 0.0),
                 )
             });
@@ -4334,6 +4381,7 @@ mod tests {
                     &mut state,
                     &mut audition,
                     &mut quick,
+                    &mut view,
                     (0.0, 0.0),
                 )
             });
@@ -4350,6 +4398,7 @@ mod tests {
         let mut state = Some(Window::picture("run", 0));
         let mut audition = Vec::new();
         let mut quick = None;
+        let mut view = None;
         let mut h = crate::ui_test::Harness::new(1200.0, 900.0);
         for _ in 0..3 {
             h.frame(vec![], |ui| {
@@ -4359,6 +4408,7 @@ mod tests {
                     &mut state,
                     &mut audition,
                     &mut quick,
+                    &mut view,
                     (0.0, 0.0),
                 )
             });
@@ -4367,7 +4417,7 @@ mod tests {
         assert_eq!((view.done, view.total, view.kept), (48, 84, 47));
         let hold: f32 = h
             .ctx
-            .data(|d| d.get_temp(egui::Id::new("auto_sampler_in_hold")))
+            .data(|d| d.get_temp(egui::Id::unique("auto_sampler_in_hold")))
             .expect("the IN meter's peak hold");
         assert!(
             (hold - -9.1).abs() < 0.05,
@@ -4378,7 +4428,7 @@ mod tests {
         // mixer's 12 dB/s, and the level read is the source track's own peak.
         assert!((crate::mixer::lin_to_db(0.35) - -9.12).abs() < 0.05);
         let mut h = crate::ui_test::Harness::new(400.0, 200.0);
-        let id = egui::Id::new("auto_sampler_in_hold");
+        let id = egui::Id::unique("auto_sampler_in_hold");
         h.frame(vec![], |ui| {
             let painter = ui.painter().clone();
             let g = G {

@@ -67,6 +67,7 @@ mod recent_files;
 mod recorder;
 mod region_edit;
 mod sampler_load;
+mod sampler_view;
 mod score;
 mod score_export;
 mod scripter;
@@ -1555,8 +1556,10 @@ impl eframe::App for App {
             &mut self.ui.mixer.auto_sampler,
             &mut self.ui.audition,
             &mut self.ui.mixer.quick_sampler,
+            &mut self.ui.mixer.sampler_view,
             auto_sampler_source,
         );
+        crate::sampler_view::show(&ctx, &self.project, &mut self.ui.mixer.sampler_view);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2264,7 +2267,14 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         "autogain-eq" => {
             let mut eq = Insert::new(FxKind::ChannelEq);
             set_band(&mut eq, 0, eq_engine::BandKind::Bell, 250.0, -4.0, 1.2);
-            set_band(&mut eq, 1, eq_engine::BandKind::HighShelf, 6_000.0, 3.0, 0.7);
+            set_band(
+                &mut eq,
+                1,
+                eq_engine::BandKind::HighShelf,
+                6_000.0,
+                3.0,
+                0.7,
+            );
             if let Some(auto) = FxKind::ChannelEq.auto_gain_param() {
                 eq.params[auto] = 1.0;
             }
@@ -2708,6 +2718,15 @@ fn main() -> eframe::Result {
                         app.project.tracks[ti].sampler = Some(sampler);
                         app.ui.mixer.quick_sampler =
                             crate::quick_sampler_ui::open_for(&app.project, ti);
+                    }
+                }
+                // `sampler-viewer`: the read-only Sampler zone viewer on a small SFZ made
+                // here, in the temp folder, so the picture never depends on the user's files.
+                #[cfg(not(test))]
+                if scene == "sampler-viewer" {
+                    if let Some(ti) = crate::sampler_view::shot_instrument(&mut app.project) {
+                        app.project.selected_track = ti;
+                        app.ui.mixer.sampler_view = crate::sampler_view::open_for(&app.project, ti);
                     }
                 }
                 // `autosampler` / `autosampler-result`: the Auto Sampler window on the design
