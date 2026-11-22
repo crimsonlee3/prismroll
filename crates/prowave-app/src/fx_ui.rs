@@ -197,6 +197,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     // The analyzer's newest snapshot: the engine tap's consumer publishes it once per frame;
     // until that line is wired the window simply draws without a spectrum.
     let live = fx_look::analysis::snapshot();
+    // The raw FFT repaints faster than a human can read peaks, so smooth its bins at the
+    // selected speed on the GUI copy, once per frame (frame-rate independent via `stable_dt`).
+    let dt = ctx.input(|i| i.stable_dt);
+    let live = view.smoothed_analyzer(&live, dt);
     egui::Window::new(title)
         .id(egui::Id::unique("fx_window"))
         .title_bar(false)
@@ -883,6 +887,31 @@ fn settings_menu(
         }
         ui.checkbox(&mut view.analyzer_pre, tr("Analyzer: input spectrum"));
         ui.checkbox(&mut view.analyzer_post, tr("Analyzer: output spectrum"));
+        ui.separator();
+        ui.label(
+            RichText::new(tr("Analyzer speed"))
+                .size(11.0)
+                .color(fx_look::tokens::label()),
+        );
+        let speeds = [
+            (fx_look::analysis::Speed::Slow, tr("Slow")),
+            (fx_look::analysis::Speed::Medium, tr("Medium")),
+            (fx_look::analysis::Speed::Fast, tr("Fast")),
+        ];
+        ui.horizontal(|ui| {
+            for (speed, label) in speeds {
+                if ui
+                    .add(
+                        egui::Button::new(label)
+                            .selected(fx_look::analysis::speed() == speed),
+                    )
+                    .clicked()
+                {
+                    fx_look::analysis::set_speed(speed);
+                }
+            }
+        });
+        ui.checkbox(&mut view.analyzer_freeze, tr("Freeze"));
         if fx_look::analysis::snapshot().pre.is_none() {
             ui.label(
                 RichText::new(tr(
@@ -8728,6 +8757,12 @@ struct FxView {
     /// Which analyzers the display draws.
     analyzer_pre: bool,
     analyzer_post: bool,
+    /// The analyzer's speed smoothing: one smoother per trace (input and output), so the raw
+    /// engine FFT is filtered once per frame on the GUI copy, never on the audio thread.
+    spectrum_pre: fx_look::analysis::SpectrumSmoother,
+    spectrum_post: fx_look::analysis::SpectrumSmoother,
+    /// Hold the analyzer's curve where it is until the user clears the Freeze setting.
+    analyzer_freeze: bool,
     /// The window size index: 0 S, 1 M, 2 L, 3 XL.
     size: usize,
     /// The compressor's scrolling level history, filled from the live tap each frame.
@@ -8760,6 +8795,9 @@ impl Default for FxView {
             preset_favourites_only: false,
             analyzer_pre: true,
             analyzer_post: true,
+            spectrum_pre: fx_look::analysis::SpectrumSmoother::default(),
+            spectrum_post: fx_look::analysis::SpectrumSmoother::default(),
+            analyzer_freeze: false,
             size: 1,
             level_history: Vec::new(),
             gr_meter: fx_look::GrBallistics::default(),
@@ -8788,11 +8826,17 @@ impl FxView {
         }
         let mut view = Self::default();
         #[cfg(not(test))]
-        if let Some(size) = std::env::var("PROWAVE_FX_SIZE")
-            .ok()
-            .and_then(|size| shot_size_index(&size))
         {
-            view.size = size;
+            if let Some(size) = std::env::var("PROWAVE_FX_SIZE")
+                .ok()
+                .and_then(|size| shot_size_index(&size))
+            {
+                view.size = size;
+            }
+            // `PROWAVE_FX_SPECTRUM_FREEZE=1` photographs the frozen curve for the layout pictures.
+            if std::env::var("PROWAVE_FX_SPECTRUM_FREEZE").ok().as_deref() == Some("1") {
+                view.analyzer_freeze = true;
+            }
         }
         view
     }
@@ -8814,6 +8858,27 @@ impl FxView {
         if self.level_history.len() > 600 {
             self.level_history.remove(0);
         }
+    }
+
+    /// The analyzer's bins, smoothed at the selected speed (and held when frozen). Called once a
+    /// frame with the newest tap snapshot and the frame time; the smoothing lives on the GUI copy
+    /// so the audio thread never sees it.
+    fn smoothed_analyzer(
+        &mut self,
+        live: &fx_look::analysis::Live,
+        dt: f32,
+    ) -> fx_look::analysis::Live {
+        let tau = fx_look::analysis::speed().tau();
+        let mut out = live.clone();
+        out.pre = live.pre.as_ref().map(|raw| {
+            self.spectrum_pre
+                .update(raw, dt, tau, self.analyzer_freeze)
+        });
+        out.post = live.post.as_ref().map(|raw| {
+            self.spectrum_post
+                .update(raw, dt, tau, self.analyzer_freeze)
+        });
+        out
     }
 }
 

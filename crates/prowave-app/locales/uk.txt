@@ -1189,3 +1189,7 @@ Loop mode = Режим петлі
 Read-only: the zone editor is not in this build yet. = Лише читання: редактора зон у цій збірці ще немає.
 The instrument file could not be read: {} = Не вдалося прочитати файл інструмента: {}
 Not a mapped instrument = Не мапований інструмент
+Slow = Повільна
+Fast = Швидка
+Analyzer speed = Швидкість аналізатора
+Freeze = Заморозити

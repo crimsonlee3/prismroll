@@ -1189,3 +1189,7 @@ Loop mode = Loopläge
 Read-only: the zone editor is not in this build yet. = Skrivskyddat: zonredigeraren finns inte i den här versionen än.
 The instrument file could not be read: {} = Instrumentfilen kunde inte läsas: {}
 Not a mapped instrument = Inte ett karterat instrument
+Slow = Långsam
+Fast = Snabb
+Analyzer speed = Analysatorns hastighet
+Freeze = Frys

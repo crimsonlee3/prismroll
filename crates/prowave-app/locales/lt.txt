@@ -1189,3 +1189,7 @@ Loop mode = Ciklo režimas
 Read-only: the zone editor is not in this build yet. = Tik skaitymui: zonų redaktoriaus šiame kūrinyje dar nėra.
 The instrument file could not be read: {} = Nepavyko perskaityti instrumento failo: {}
 Not a mapped instrument = Neatvaizduotas instrumentas
+Slow = Lėta
+Fast = Greita
+Analyzer speed = Analizatoriaus greitis
+Freeze = Užšaldyti

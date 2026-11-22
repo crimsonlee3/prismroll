@@ -1189,3 +1189,7 @@ Loop mode = Loop mode
 Read-only: the zone editor is not in this build yet. = Read-only: wala pang zone editor sa build na ito.
 The instrument file could not be read: {} = Hindi mabasa ang instrument file: {}
 Not a mapped instrument = Hindi mapped instrument
+Slow = Mabagal
+Fast = Mabilis
+Analyzer speed = Bilis ng analyzer
+Freeze = I-freeze

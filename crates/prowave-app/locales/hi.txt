@@ -1189,3 +1189,7 @@ Loop mode = लूप मोड
 Read-only: the zone editor is not in this build yet. = केवल पढ़ने के लिए: ज़ोन एडिटर अभी इस बिल्ड में नहीं है।
 The instrument file could not be read: {} = इंस्ट्रुमेंट फ़ाइल पढ़ी नहीं जा सकी: {}
 Not a mapped instrument = मैप किया गया इंस्ट्रुमेंट नहीं
+Slow = धीमी
+Fast = तेज़
+Analyzer speed = एनालाइज़र गति
+Freeze = फ़्रीज़

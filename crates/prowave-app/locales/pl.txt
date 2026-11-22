@@ -1189,3 +1189,7 @@ Loop mode = Tryb pętli
 Read-only: the zone editor is not in this build yet. = Tylko do odczytu: edytor stref nie jest jeszcze dostępny w tej kompilacji.
 The instrument file could not be read: {} = Nie udało się odczytać pliku instrumentu: {}
 Not a mapped instrument = Instrument niezmapowany
+Slow = Wolna
+Fast = Szybka
+Analyzer speed = Szybkość analizatora
+Freeze = Zamroź

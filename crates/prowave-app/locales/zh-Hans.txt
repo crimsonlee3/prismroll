@@ -1189,3 +1189,7 @@ Loop mode = 循环模式
 Read-only: the zone editor is not in this build yet. = 只读：此版本尚无区域编辑器。
 The instrument file could not be read: {} = 无法读取乐器文件：{}
 Not a mapped instrument = 不是映射乐器
+Slow = 慢
+Fast = 快
+Analyzer speed = 分析器速度
+Freeze = 冻结
