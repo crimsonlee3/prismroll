@@ -91,3 +91,30 @@ supports them.
 **Why this is better:** five zones fit the "hover and it just works" promise; slice is discoverable (a visible
 snapped line before you commit) and cannot be hit by accident while trimming; and it matches what every DAW he
 has used does.
+
+
+---
+
+# APPROVED (Traven, 2026-11-22): seven zones, slice and gain included
+
+"the slice tool and the gain tool need to be part of it because I do that a lot when mixing — I'm always
+slicing and chopping audio and always messing with the gain. Fade in, fade out, move body — maybe yes,
+seven to start right now."
+
+## The seven, and where they sit (no ambiguity, no overlap)
+
+| # | Zone | Geometry | Cursor | Behaviour |
+|---|---|---|---|---|
+| 1 | **Trim start** | left edge band, 16 px (25 % of height, cap 24) | bracket | Drag = shorten from the left, content anchored, snapped |
+| 2 | **Trim end** | right edge band, same | bracket | Drag = shorten from the right |
+| 3 | **Fade in** | **top-left corner** square 16 × max(12, 30 % of height) — audio only | fade triangle | Drag = fade-in length |
+| 4 | **Fade out** | **top-right corner** square — audio only | fade triangle | Drag = fade-out length |
+| 5 | **Gain** | **top band, centre** (everything in the top 30 % between the two fade corners), with a small knob at the middle and a thin line across the region | ↕ with dB bubble | Drag up/down = region gain; double-click = 0 dB. Needs a per-region gain field (small model + engine addition) |
+| 6 | **Slice** | **bottom band, 25 % of height** | scissors | Hover shows a **snapped vertical slice line**; click cuts there. Snaps to the project Snap (bar/beat/1-16); Option-slice = no snap. Audio = real split (+ optional brief crossfade), MIDI = notes and region split, pattern = step row splits |
+| 7 | **Move** | the middle body | ✋ | Move, with the whole selection |
+
+**Priority:** corners (3,4) > edges (1,2) > gain (5) > slice (6) > move (7). The zone is **latched on
+mouse-down** and holds for the gesture — that is the bug that made trimming feel like moving.
+
+**Audio-only:** fades (3,4). **Everything:** trim, gain, slice, move. On MIDI/pattern regions the top corners
+become trim, as Logic does.
