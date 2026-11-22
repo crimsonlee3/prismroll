@@ -1,0 +1,62 @@
+diff --git a/crates/prowave-app/src/i18n.rs b/crates/prowave-app/src/i18n.rs
+index 73d862a..544ed00 100644
+--- a/crates/prowave-app/src/i18n.rs
++++ b/crates/prowave-app/src/i18n.rs
+@@ -504,11 +504,13 @@ pub(crate) mod tests {
+         assert_eq!(tr("File"), "File");
+     }
+ 
+-    /// Latin and Cyrillic languages are drawn with egui's built-in font; Chinese, Japanese
+-    /// and Hindi come from the system's fonts (checked in the layout pictures instead).
++    /// Latin and Cyrillic languages are drawn with the bundled Inter (egui's own font behind
++    /// it); Chinese, Japanese and Hindi come from the system's fonts (checked in the layout
++    /// pictures instead).
+     #[test]
+     fn built_in_fonts_have_every_letter_of_the_latin_and_cyrillic_languages() {
+         let ctx = egui::Context::default();
++        crate::fonts::install(&ctx);
+         let mut missing = Vec::new();
+         let mut out = ctx.run_ui(Default::default(), |ui| {
+             let font = egui::FontId::proportional(13.0);
+diff --git a/crates/prowave-app/src/main.rs b/crates/prowave-app/src/main.rs
+index d9c108e..a52b458 100644
+--- a/crates/prowave-app/src/main.rs
++++ b/crates/prowave-app/src/main.rs
+@@ -22,6 +22,7 @@ mod file_browser;
+ mod file_commands;
+ mod fl_tools_ui;
+ mod flex_edit;
++mod fonts;
+ mod fx_blocks;
+ mod fx_look;
+ mod fx_presets;
+@@ -2306,6 +2307,7 @@ fn main() -> eframe::Result {
+         "Pro Wave",
+         opts,
+         Box::new(|cc| {
++            fonts::install(&cc.egui_ctx);
+             theme::apply(&cc.egui_ctx);
+             // Cmd/Ctrl + = / - / 0 resize the interface through `ui_scale` instead, which
+             // also keeps the fit for small windows.
+diff --git a/crates/prowave-app/src/theme.rs b/crates/prowave-app/src/theme.rs
+index cbe20a7..ab0a310 100644
+--- a/crates/prowave-app/src/theme.rs
++++ b/crates/prowave-app/src/theme.rs
+@@ -28,9 +28,13 @@ pub fn apply(ctx: &egui::Context) {
+     ctx.global_style_mut(|s| {
+         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+         s.spacing.button_padding = egui::vec2(6.0, 2.0);
+-        s.text_styles
+-            .insert(egui::TextStyle::Body, egui::FontId::proportional(12.5));
+-        s.text_styles
+-            .insert(egui::TextStyle::Button, egui::FontId::proportional(12.5));
++        // The design system's type scale (11 / 12 / 13 / 15 px): Inter for words, JetBrains
++        // Mono for numbers that change (see `fonts`).
++        use egui::{FontId, TextStyle};
++        s.text_styles.insert(TextStyle::Small, FontId::proportional(11.0));
++        s.text_styles.insert(TextStyle::Body, FontId::proportional(12.5));
++        s.text_styles.insert(TextStyle::Button, FontId::proportional(12.5));
++        s.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.0));
++        s.text_styles.insert(TextStyle::Heading, crate::fonts::semibold(15.0));
+     });
+ }
