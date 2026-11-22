@@ -47,8 +47,9 @@ use std::sync::Arc;
 
 /// FFT length: 512 points, as the plug-in display asks for.
 pub const FFT_SIZE: usize = 512;
-/// Magnitudes published to the GUI: 512 bins, linearly spaced from 0 Hz to Nyquist (the FFT
-/// axis the plug-in displays draw). This is the number the spectrum fill draws.
+/// Magnitudes published to the GUI: 512 bins, the **display's log frequency axis** from
+/// [`MIN_HZ`] to [`MAX_HZ`] (or Nyquist when the device runs lower). Every plug-in display
+/// draws this axis across its full width, so the tap publishes bins already on it.
 pub const BINS: usize = 512;
 /// Lowest frequency of the audible range the spectrum display labels, in Hz.
 pub const MIN_HZ: f32 = 20.0;
@@ -131,7 +132,7 @@ struct Kernel {
     window: [f32; FFT_SIZE],
     sample_rate: f32,
     hop: usize,
-    /// Fractional FFT bin of each display bin.
+    /// Fractional FFT bin of each published log display bin.
     bin_pos: [f32; BINS],
 }
 
@@ -147,11 +148,15 @@ impl Kernel {
         // One FFT per 20 ms: 50 Hz at every sample rate, with a floor so very low rates do not
         // turn into a per-sample FFT.
         let hop = ((sample_rate / TARGET_SPECTRUM_HZ).round() as usize).clamp(FFT_SIZE / 8, 8192);
-        // The display is linear from 0 Hz to Nyquist, so display bin i sits at `i / BINS` of the
-        // one-sided FFT. Two display bins share each FFT bin; the peak-preserving pick in
-        // `analyze` keeps a narrow line from falling between them.
-        let bin_pos =
-            std::array::from_fn(|i| i.min(BINS - 1) as f32 * (FFT_SIZE as f32 * 0.5) / BINS as f32);
+        // The published bins are the display's log axis from 20 Hz to 20 kHz (Nyquist when it
+        // is lower). `bin_pos` is where each display bin sits in FFT bins, as a fraction so the
+        // tap can interpolate between FFT bins instead of snapping to one.
+        let top = top_hz(sample_rate);
+        let fft_bin_hz = sample_rate / FFT_SIZE as f32;
+        let bin_pos = std::array::from_fn(|i| {
+            let t = i as f32 / (BINS - 1) as f32;
+            MIN_HZ * (top / MIN_HZ).powf(t) / fft_bin_hz
+        });
         Self {
             fft,
             window,
@@ -162,8 +167,35 @@ impl Kernel {
     }
 }
 
-/// The GUI's spectrum fill: magnitudes in dB, 512 bins linearly spaced from 0 Hz to Nyquist.
-/// The display's audible 20 Hz–20 kHz range ([`MIN_HZ`]..[`MAX_HZ`]) is inside that axis.
+/// The top of the display's log frequency axis: 20 kHz, or Nyquist when the device runs lower.
+fn top_hz(sample_rate: f32) -> f32 {
+    (sample_rate * 0.5).clamp(MIN_HZ, MAX_HZ)
+}
+
+/// The dB magnitude of the spectrum at fractional FFT bin `pos`, found by interpolating
+/// between FFT bins. A tone rarely sits on an FFT bin, and on a log axis the bin edges are
+/// tens of pixels apart, so snap-to-bin would put a 1 kHz sine up to a pixel or two off its
+/// grid line: the three nearest bins are fitted with a parabola (in dB, where the window's
+/// mainlobe is close to one) and read at `pos`. `last` is the highest one-sided FFT bin.
+fn db_at(mags_db: &[f32; FFT_SIZE / 2 + 1], pos: f32, last: usize) -> f32 {
+    if pos < 1.0 {
+        // Below the first FFT bin there is nothing to interpolate between: ramp from DC.
+        let t = pos.clamp(0.0, 1.0);
+        return mags_db[0] + (mags_db[1] - mags_db[0]) * t;
+    }
+    if pos >= last as f32 - 1.0 {
+        let t = (pos - (last - 1) as f32).clamp(0.0, 1.0);
+        return mags_db[last - 1] + (mags_db[last] - mags_db[last - 1]) * t;
+    }
+    let k = pos as usize;
+    let t = pos - k as f32;
+    let (a, b, c) = (mags_db[k - 1], mags_db[k], mags_db[k + 1]);
+    (b + 0.5 * t * (c - a) + 0.5 * t * t * (a - 2.0 * b + c)).clamp(FLOOR_DB, 0.0)
+}
+
+/// The GUI's spectrum fill: magnitudes in dB, 512 bins logarithmically spaced over the
+/// display's 20 Hz–20 kHz range (Nyquist when the device runs lower) — the axis every plug-in
+/// display draws across its full width.
 ///
 /// Call [`Spectrum::update`] once per GUI frame (or use [`Analyzer::update`]), then read
 /// [`Spectrum::bins`].
@@ -190,8 +222,9 @@ impl Spectrum {
         changed
     }
 
-    /// The newest 512 magnitudes in dB, lowest frequency first (0 Hz to Nyquist). Feeds the
-    /// plug-in window's spectrum fill. Silence is [`FLOOR_DB`] in every bin.
+    /// The newest 512 magnitudes in dB, lowest frequency first, on the display's log axis
+    /// ([`MIN_HZ`] to [`MAX_HZ`], or Nyquist when it is lower). Feeds the plug-in window's
+    /// spectrum fill. Silence is [`FLOOR_DB`] in every bin.
     pub fn bins(&self) -> &[f32] {
         &self.frame.bins
     }
@@ -201,11 +234,11 @@ impl Spectrum {
         self.frame.sample_rate
     }
 
-    /// Frequency of display bin `i`, in Hz. The bins are linearly spaced from 0 Hz to Nyquist,
-    /// the same axis the plug-in displays draw.
+    /// Frequency of display bin `i`, in Hz: 20 Hz at the first bin, 20 kHz at the last (Nyquist
+    /// when it is lower), evenly spaced in octaves — the log axis every display draws.
     pub fn bin_hz(&self, i: usize) -> f32 {
-        let rate = self.frame.sample_rate;
-        i.min(BINS - 1) as f32 * (rate * 0.5) / BINS as f32
+        let t = i.min(BINS - 1) as f32 / (BINS - 1) as f32;
+        MIN_HZ * (top_hz(self.frame.sample_rate) / MIN_HZ).powf(t)
     }
 }
 
@@ -564,29 +597,25 @@ impl AnalyzerTap {
         }
         self.kernel.fft.run(&mut self.re, &mut self.im, false);
 
-        // One-sided magnitude of each FFT bin, scaled so a full-scale sine reads 0 dB.
-        let mut mags = [0.0f32; FFT_SIZE / 2 + 1];
-        for (k, mag) in mags.iter_mut().enumerate() {
-            *mag = (self.re[k] * self.re[k] + self.im[k] * self.im[k]).sqrt() * SCALE;
-        }
-
-        // Resample the one-sided FFT onto the display's 512 linear bins. Taking the larger of
-        // the two neighbours keeps a narrow peak from falling between two display bins.
-        let mut bins = [FLOOR_DB; BINS];
+        // One-sided magnitude of each FFT bin, scaled so a full-scale sine reads 0 dB, in dB
+        // for the interpolation onto the display's log axis below.
         let last = FFT_SIZE / 2;
-        for (i, db) in bins.iter_mut().enumerate() {
-            let pos = self.kernel.bin_pos[i];
-            let k = (pos as usize).min(last);
-            let m = if k >= last {
-                mags[last]
-            } else {
-                mags[k].max(mags[k + 1])
-            };
+        let mut mags_db = [FLOOR_DB; FFT_SIZE / 2 + 1];
+        for (k, db) in mags_db.iter_mut().enumerate() {
+            let m = (self.re[k] * self.re[k] + self.im[k] * self.im[k]).sqrt() * SCALE;
             *db = if m > 0.0 {
                 (20.0 * m.log10()).max(FLOOR_DB)
             } else {
                 FLOOR_DB
             };
+        }
+
+        // Read the spectrum at the frequency of each published display bin. The bins are the
+        // display's log axis (20 Hz–20 kHz across the width), so a 1 kHz sine lands on the
+        // 1 kHz line no matter where the FFT bins fall.
+        let mut bins = [FLOOR_DB; BINS];
+        for (i, db) in bins.iter_mut().enumerate() {
+            *db = db_at(&mags_db, self.kernel.bin_pos[i], last);
         }
         self.publish_spectrum(&bins);
     }
@@ -690,28 +719,59 @@ mod tests {
     }
 
     #[test]
-    fn a_kilohertz_sine_lands_in_the_expected_spectrum_bin() {
-        let rate = 48_000.0;
+    fn the_spectrum_axis_is_the_log_display_range() {
+        for rate in [44_100.0f32, 48_000.0] {
+            let (_tap, gui) = AnalyzerTap::new(rate);
+            assert_eq!(gui.spectrum.bins().len(), BINS);
+            assert_eq!(gui.spectrum.sample_rate(), rate);
+            assert!((gui.spectrum.bin_hz(0) - MIN_HZ).abs() < 0.01);
+            // The axis ends at 20 kHz, or at Nyquist when the device runs lower.
+            let top = (rate * 0.5).min(MAX_HZ);
+            assert!((gui.spectrum.bin_hz(BINS - 1) - top).abs() < 1.0);
+            for i in 1..BINS {
+                assert!(
+                    gui.spectrum.bin_hz(i) > gui.spectrum.bin_hz(i - 1),
+                    "bin {i} at {rate} Hz runs backwards"
+                );
+            }
+        }
+    }
+
+    fn tone_peak(rate: f32, hz: f32) -> (f32, f32) {
         let (mut tap, mut gui) = AnalyzerTap::new(rate);
-        // More than the 512-sample window plus one publish hop.
         for n in 0..(rate as usize / 4) {
-            let s = 0.5 * sine(rate, 1000.0, n);
+            let s = 0.5 * sine(rate, hz, n);
             tap.push((s, s), (s, s), 0.0);
         }
         gui.update();
         let (bin, db) = loudest_bin(&gui.spectrum);
-        let hz = gui.spectrum.bin_hz(bin);
-        // One FFT bin at 48 kHz is 93.75 Hz; the display peak must be inside that.
-        assert!(
-            (hz - 1000.0).abs() <= rate / FFT_SIZE as f32,
-            "1 kHz peak landed at bin {bin} = {hz} Hz"
-        );
+        (gui.spectrum.bin_hz(bin), db)
+    }
+
+    #[test]
+    fn a_kilohertz_sine_lands_in_the_expected_spectrum_bin() {
+        let rate = 48_000.0;
+        let (hz, db) = tone_peak(rate, 1000.0);
+        // The published bins are the display's log axis: one bin at 1 kHz is 13.5 Hz, and the
+        // parabolic bin interpolation puts a tone between two FFT bins on its own axis line.
+        assert!((hz - 1000.0).abs() < 20.0, "1 kHz peak landed at {hz} Hz");
         assert!(
             (db - (-6.02)).abs() < 2.0,
             "a half-scale sine should read about -6 dB, got {db} dB"
         );
-        assert_eq!(gui.spectrum.bins().len(), BINS);
-        assert_eq!(gui.spectrum.sample_rate(), rate);
+    }
+
+    #[test]
+    fn sine_tones_land_on_their_display_bin_at_44_and_48_khz() {
+        for rate in [44_100.0f32, 48_000.0] {
+            for hz in [1_000.0f32, 10_000.0, 15_000.0] {
+                let (found, db) = tone_peak(rate, hz);
+                assert!(
+                    (found / hz - 1.0).abs() < 0.01,
+                    "a {hz} Hz sine at {rate} Hz peaks at {found} Hz ({db:.1} dB)"
+                );
+            }
+        }
     }
 
     #[test]
