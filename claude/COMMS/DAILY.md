@@ -81,3 +81,24 @@ ISSUES
 
 DECISIONS NEEDED
 1. None that block. The PMO has decided: **the analyzer bug (E0) goes to the front of the queue** — a spectrum that shows only the bass makes every other display look broken — then the design round 2/2b review, then dynamics. Traven can overrule at any time.
+
+## 2026-11-22 22:05 Manila — PMO — QC verdict and the hold
+
+**QC said DO NOT SHIP (1 A finding).** Nothing installed; Traven still has build 42.
+
+- **A: Logic import fails on a real Logic 11 project.** Copy of `~/Music/Logic/test 3.logicx` imports
+  11 tracks / 19 regions / 138 notes but reports `plug-ins 0 matched, 0 unmatched` and "no instrument
+  identity readable" on every instrument track — the strip identity is not parsed out of a real Logic 11
+  ProjectData, only out of our synthetic fixture. Team `logicstrip` is on it, working on a copy of the
+  project and deleting the copy (his originals untouched, `soulrise` never opened).
+- **Red gate:** `flex::tests::huge_edits_are_cut_to_a_size_that_finishes` is wall-clock bound and fails
+  under load (65 s, 95 s vs <60 s). Being changed to bound by work done. Same team.
+- **Also unverified:** the spectrum-speed merge (`4a592d31`) landed after QC's tested binary — the re-run
+  must cover it.
+- **B/C findings queued:** the import report is one unwrapped line clipped at 1024×700 (`menus.rs:1263`);
+  the picker's search inherits a previous scroll offset; slot labels elide (`Drum Machi…`); Auto Sampler
+  settings not dimmed during a run; TrueMIDI dock needs scrolling at 1024.
+- **QC confirmed working:** both build-42 menu defects (scroll + search), GR exactly 0.0 dB at rest,
+  delay taps animated, chorus/phaser moving, all four palettes legible, Inter/JetBrains Mono bundled,
+  Auto Gain on six plug-ins, multiband understandable, sampler viewer, Auto Sampler meter, spectrum speed.
+- Evidence: `claude/QC-AUDIT.md` (commit `cb42493`), 94 pictures in `claude/shots/qc/`.
