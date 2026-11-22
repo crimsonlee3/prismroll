@@ -81,12 +81,25 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// `GET /health`. `Ok(None)` means nothing is listening, which is the normal "not started" state.
-pub fn health() -> Result<Option<Health>, Error> {
-    match request("GET", "/health", None) {
-        Ok(body) => Ok(Some(parse_health(&body)?)),
-        Err(Error::Unreachable(_)) => Ok(None),
-        Err(e) => Err(e),
+/// `GET /health`, with the three answers the engine's lifecycle has to tell apart: nothing is
+/// listening (`Ok(None)`, the normal "not started" state), the engine answered, or something
+/// answered that is not the engine (`Err` with what it said — another program on the port, a
+/// timeout). The dock's Start button uses that difference to report the real reason.
+pub fn health_check() -> Result<Option<Health>, String> {
+    let url = format!("{ENDPOINT}/health");
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .new_agent();
+    match agent.get(&url).call() {
+        Ok(mut response) => match response.body_mut().read_to_string() {
+            Ok(body) => parse_health(&body).map(Some).map_err(|e| e.to_string()),
+            Err(e) => Err(format!("its answer could not be read ({e})")),
+        },
+        // Nothing is listening: that is the normal down state, not a failure.
+        Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => Ok(None),
+        Err(ureq::Error::StatusCode(code)) => Err(format!("the port answered HTTP {code}")),
+        Err(e) => Err(e.to_string()),
     }
 }
 
