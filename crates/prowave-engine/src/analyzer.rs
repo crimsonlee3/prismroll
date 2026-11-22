@@ -1,5 +1,7 @@
 //! Audio → GUI analysis tap for the plug-in windows: **spectrum fill**, **level history**, the
-//! **GR trace** and the EQ's **per-bin spectral gain** (Pro-Q 4's spectral-dynamics display).
+//! **GR trace**, the EQ's **per-bin spectral gain** (Pro-Q 4's spectral-dynamics display), and
+//! the time-based effects' **motion** (the Tape Delay's echo field, the Chorus' voices and the
+//! Phaser's sweep — see [`Motion`]).
 //!
 //! The audio thread writes into preallocated triple buffers; the GUI thread reads the newest
 //! complete snapshot. The audio side is wait-free: it never locks, waits for the GUI or

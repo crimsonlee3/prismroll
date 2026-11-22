@@ -497,6 +497,7 @@ mod tests {
             clock_follow: crate::clock_follow::ClockFollower::default(),
             chase: crate::mtc_in::Chase::default(),
             updater: crate::updater::Updater::new(),
+            watched_analyzer: None,
         }
     }
 
