@@ -50,7 +50,7 @@ impl fmt::Display for SongError {
 
 /// A note in a MIDI region: start (ticks from the region's start), pitch, velocity, length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Note { 
+pub struct Note {
     pub tick: u32,
     pub pitch: u8,
     pub velocity: u8,
@@ -113,11 +113,124 @@ pub enum TrackKind {
     Audio,
 }
 
+/// The kind of mixer channel a channel strip is (`OCuA`'s type byte).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripKind {
+    Audio,
+    Input,
+    Aux,
+    Instrument,
+    Output,
+    Bus,
+    Master,
+    Rewire,
+}
+
+impl StripKind {
+    fn from_byte(byte: u8) -> Option<Self> {
+        Some(match byte {
+            0x40 => Self::Audio,
+            0x41 | 0x49 => Self::Input,
+            0x42 => Self::Aux,
+            0x43 => Self::Instrument,
+            0x44 | 0x4c => Self::Output,
+            0x45 => Self::Bus,
+            0x46 => Self::Master,
+            0x4b => Self::Rewire,
+            _ => return None,
+        })
+    }
+}
+
+/// What a channel strip's insert plays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginKind {
+    /// One of Logic's own plug-ins: only its display name is stored (the `GAME` tag).
+    Native,
+    /// A third-party Audio Unit, stored as its `type`/`subtype`/`manufacturer` four-character
+    /// codes (in the file byte-reversed; here they are the readable codes, e.g. `aufx`).
+    AudioUnit {
+        type_code: String,
+        subtype: String,
+        manufacturer: String,
+    },
+}
+
+impl PluginKind {
+    /// The id the plug-in host knows an Audio Unit by: its three codes as hexadecimal, which
+    /// is the `id` a scanned Audio Unit gets in `prowave-plugin-host`.
+    pub fn audio_unit_id(&self) -> Option<String> {
+        let Self::AudioUnit {
+            type_code,
+            subtype,
+            manufacturer,
+        } = self
+        else {
+            return None;
+        };
+        let code = |text: &str| -> Option<String> {
+            let bytes = text.as_bytes();
+            (bytes.len() == 4).then(|| bytes.iter().map(|b| format!("{b:02x}")).collect())
+        };
+        Some(format!(
+            "{}:{}:{}",
+            code(type_code)?,
+            code(subtype)?,
+            code(manufacturer)?
+        ))
+    }
+
+    /// The identity in one line, for a report.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Native => "Logic plug-in".to_string(),
+            Self::AudioUnit {
+                type_code,
+                subtype,
+                manufacturer,
+            } => format!("Audio Unit {type_code}/{subtype}/{manufacturer}"),
+        }
+    }
+}
+
+/// One plug-in on a channel strip's insert rack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginInsert {
+    /// The insert slot, 0 first.
+    pub slot: u16,
+    /// The display name Logic shows ("Channel EQ", "Pro-Q 4").
+    pub name: String,
+    pub plugin: PluginKind,
+    /// The preset file the strip has loaded (`.pst`, `.aupreset`, `.exs`), when there is one.
+    pub preset: String,
+    /// Audio files the plug-in's saved state names (an instrument's samples), as written: a
+    /// file name inside the bundle or a path. Best effort: only an XML `.aupreset` or a
+    /// printable file name is recovered; an opaque state gives none.
+    pub samples: Vec<String>,
+}
+
+/// One mixer channel strip: its identity and the plug-ins in its insert rack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Strip {
+    /// The strip's own ordinal in the mixer strip pool — the key `UCuA` inserts use.
+    pub ordinal: u32,
+    /// The Environment channel the strip belongs to (`ivnE` slot), when the strip's UUID
+    /// matches an Environment object. This is what an arrange track points at, so it is the
+    /// strip identity to match a track on — not the strip's position in the file.
+    pub channel: Option<u32>,
+    pub name: String,
+    pub kind: StripKind,
+    pub inserts: Vec<PluginInsert>,
+}
+
 /// An arrange track, in the order Logic shows them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub name: String,
     pub kind: TrackKind,
+    /// The Environment channel slot this track's channel points at (`karT` channel index
+    /// `>> 16`), matched against [`Strip::channel`]. 0 when the row names no channel.
+    pub channel: u32,
     pub midi: Vec<MidiRegion>,
     pub audio: Vec<AudioRegion>,
 }
@@ -130,6 +243,9 @@ pub struct Song {
     /// Time signatures: (ticks from bar 1, numerator, denominator). The first is at 0.
     pub signatures: Vec<(u32, u8, u8)>,
     pub tracks: Vec<Track>,
+    /// The mixer's channel strips, one per channel, with their insert racks. Matched to the
+    /// tracks by [`Strip::channel`], not by their order here.
+    pub strips: Vec<Strip>,
 }
 
 /// One record: its tag and its whole bytes (header + payload).
@@ -248,7 +364,7 @@ fn region_content(body: &[u8]) -> (Vec<Note>, Vec<Control>) {
             .saturating_sub(EVENT_ORIGIN);
         let (d1, d2) = (body[i + 0x0c], body[i + 0x0b]);
         match status & 0xF0 {
-            0x90 => notes.push(Note { 
+            0x90 => notes.push(Note {
                 tick,
                 pitch: d1.min(127),
                 velocity: d2.clamp(1, 127),
@@ -294,6 +410,235 @@ fn cstr_at(b: &[u8], o: usize, max: usize) -> String {
     let s = b.get(o..(o + max).min(b.len())).unwrap_or(&[]);
     let s = s.split(|c| *c == 0).next().unwrap_or(&[]);
     String::from_utf8_lossy(s).to_string()
+}
+
+/// A four-character code stored byte-reversed in the file, as the readable text.
+fn reversed_code(b: &[u8]) -> Option<String> {
+    let bytes = b.get(..4)?;
+    if !bytes.iter().all(|c| (0x20..0x7f).contains(c)) {
+        return None;
+    }
+    Some(bytes.iter().rev().map(|c| *c as char).collect())
+}
+
+/// The AudioUnit type codes a third-party plug-in insert can carry.
+const AU_TYPES: [&str; 12] = [
+    "aufx", "aumu", "aumf", "augn", "aumi", "auol", "aupn", "aufc", "aumx", "avol", "adsp", "aunt",
+];
+
+/// The instruments Logic's own plug-ins are, so a strip's instrument slot can be told from its
+/// effects by name alone (a `GAME` insert carries no type code).
+pub const NATIVE_INSTRUMENT_NAMES: [&str; 14] = [
+    "drum kit",
+    "drum machine",
+    "drummer",
+    "sampler",
+    "quick sampl",
+    "alchemy",
+    "es2",
+    "retro synth",
+    "ultrabeat",
+    "sculpture",
+    "vintage b3",
+    "vintage electric piano",
+    "studio strings",
+    "studio horns",
+];
+
+/// The sample-file extensions an instrument's saved state may name.
+fn is_audio_file_name(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    [
+        ".wav", ".aif", ".aiff", ".caf", ".mp3", ".m4a", ".aac", ".flac",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext) && lower.len() > ext.len())
+}
+
+/// Every audio file name an XML property list inside `payload` holds, in order, without
+/// duplicates. An AudioUnit's saved state (`.aupreset`) is an XML plist; a native plug-in's
+/// state is opaque, so a name simply spelled in the payload is taken too.
+fn sample_refs(payload: &[u8]) -> Vec<String> {
+    fn push(out: &mut Vec<String>, text: &str) {
+        let text = text.trim().to_string();
+        if is_audio_file_name(&text) && !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    fn collect(value: &plist::Value, out: &mut Vec<String>) {
+        match value {
+            plist::Value::String(text) => push(out, text),
+            plist::Value::Array(items) => {
+                for item in items {
+                    collect(item, out);
+                }
+            }
+            plist::Value::Dictionary(dictionary) => {
+                for (_, item) in dictionary {
+                    collect(item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(start) = payload.windows(5).position(|w| w == b"<?xml") {
+        if let Some(rel) = payload[start..].windows(8).position(|w| w == b"</plist>") {
+            let xml = &payload[start..start + rel + 8];
+            if let Ok(plist::Value::Dictionary(dictionary)) = plist::from_bytes::<plist::Value>(xml)
+            {
+                collect(&plist::Value::Dictionary(dictionary), &mut out);
+            }
+        }
+    }
+    if out.is_empty() {
+        // No XML state: take printable runs that end in an audio extension.
+        for run in payload.split(|b| !(0x20..0x7f).contains(b)) {
+            if run.len() > 4 && run.len() <= 1024 {
+                push(&mut out, &String::from_utf8_lossy(run));
+            }
+        }
+    }
+    out
+}
+
+/// The plugin inserts of every channel strip, grouped by the strip ordinal the record names.
+fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<PluginInsert>> {
+    let mut out: std::collections::HashMap<u32, Vec<PluginInsert>> =
+        std::collections::HashMap::new();
+    for r in records.iter().filter(|r| &r.tag == b"UCuA") {
+        let payload = r.payload();
+        if payload.len() < 0x90 || u16_at(payload, 0x0a) != Some(0x1235) {
+            continue;
+        }
+        // KIND 1 and 2 are the native plugin-setting forms; the others are reserved slots,
+        // Smart Controls (kind 7, an NSKeyedArchiver bplist) or unknown.
+        if !matches!(u16_at(payload, 0x04), Some(1 | 2)) {
+            continue;
+        }
+        let native = payload.get(0x84..0x88) == Some(&b"GAME"[..]);
+        let plugin = if native {
+            PluginKind::Native
+        } else {
+            let Some(type_code) = reversed_code(payload.get(0x88..0x8c).unwrap_or(&[])) else {
+                continue;
+            };
+            if !AU_TYPES.contains(&type_code.as_str()) {
+                continue;
+            }
+            let Some(subtype) = reversed_code(payload.get(0x8c..0x90).unwrap_or(&[])) else {
+                continue;
+            };
+            let Some(manufacturer) = reversed_code(payload.get(0x84..0x88).unwrap_or(&[])) else {
+                continue;
+            };
+            PluginKind::AudioUnit {
+                type_code,
+                subtype,
+                manufacturer,
+            }
+        };
+        let strip = u32_at(r.raw, 0x0c).unwrap_or(0) >> 16;
+        let name = cstr_at(payload, 0x78, 12);
+        if name.is_empty() {
+            continue;
+        }
+        out.entry(strip).or_default().push(PluginInsert {
+            slot: u16_at(r.raw, 0x12).unwrap_or(0),
+            name,
+            plugin,
+            preset: cstr_at(payload, 0x0e, 0x78 - 0x0e),
+            samples: sample_refs(payload),
+        });
+    }
+    for inserts in out.values_mut() {
+        inserts.sort_by_key(|insert| insert.slot);
+    }
+    out
+}
+
+/// A channel strip's Environment link: the slot it belongs to and the UUID shared with its
+/// `ivnE` object.
+struct EnvironmentLink {
+    slot: u32,
+    name: String,
+    uuid: [u8; 16],
+}
+
+/// The UUID of an `ivnE` channel-strip object: at its name field's end + 0x11f (the offset
+/// that holds whatever the name's length is; a fixed offset only works for `Inst N`).
+fn environment_uuid(raw: &[u8]) -> Option<[u8; 16]> {
+    let len = u16_at(raw, 0xc2)? as usize;
+    if len >= 256 {
+        return None;
+    }
+    let name_end = 0xc4 + len + (len & 1);
+    let at = name_end + 0x11f;
+    let uuid = raw.get(at..at + 16)?;
+    let mut out = [0u8; 16];
+    out.copy_from_slice(uuid);
+    Some(out)
+}
+
+/// The mixer's channel strips, with their Environment slot and insert rack filled in from
+/// the `ivnE` objects (identity link: the channel UUID) and the `UCuA` inserts.
+fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
+    let links: Vec<EnvironmentLink> = records
+        .iter()
+        .filter(|r| &r.tag == b"ivnE")
+        .filter(|r| u16_at(r.raw, 0x06) == Some(0x14))
+        .filter_map(|r| {
+            let kind = u16_at(r.raw, 0x24 + 0x5a)?;
+            if !matches!(kind, 4 | 5) {
+                return None;
+            }
+            let slot = r.idx() >> 16;
+            let len = u16_at(r.raw, 0xc2)? as usize;
+            let name = if len > 0 && len < 256 {
+                cstr_at(r.raw, 0xc4, len)
+            } else {
+                String::new()
+            };
+            Some(EnvironmentLink {
+                slot,
+                name,
+                uuid: environment_uuid(r.raw)?,
+            })
+        })
+        .collect();
+    let inserts = plugin_inserts(records);
+    let mut strips: Vec<Strip> = records
+        .iter()
+        .filter(|r| &r.tag == b"OCuA")
+        .filter_map(|r| {
+            let payload = r.payload();
+            let kind = StripKind::from_byte(*payload.get(0x04)?)?;
+            if u16_at(payload, 0x0a) != Some(0x1235) || payload.len() < 0x5a {
+                return None;
+            }
+            let ordinal = u32_at(r.raw, 0x0c)? >> 16;
+            let name = cstr_at(payload, 0x3c, 16).trim().to_string();
+            let mut uuid = [0u8; 16];
+            if let Some(bytes) = r.raw.get(0xbd..0xbd + 16) {
+                uuid.copy_from_slice(bytes);
+            }
+            let linked = links
+                .iter()
+                .find(|link| link.uuid != [0u8; 16] && link.uuid == uuid);
+            Some(Strip {
+                ordinal,
+                channel: linked.map(|link| link.slot),
+                name: linked
+                    .map(|link| link.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(name),
+                kind,
+                inserts: inserts.get(&ordinal).cloned().unwrap_or_default(),
+            })
+        })
+        .collect();
+    strips.sort_by_key(|strip| strip.ordinal);
+    strips
 }
 
 /// Reads the musical content of a `ProjectData` file.
@@ -356,34 +701,38 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
         }
     }
     // The arrange rows, in order (row type 1 = a track; 3 = the master track, skipped).
+    // The row's channel index (`u32` at +0x2a) is the Environment channel the track drives;
+    // its slot is that index >> 16. It is the track's identity against the mixer strips.
     let mut rows: Vec<(u16, u8, u32)> = recs
         .iter()
         .filter(|r| &r.tag == b"karT" && r.idx() == ARRANGE)
         .filter(|r| u16_at(r.raw, 0x14) == Some(0))
         .filter_map(|r| {
-            Some((
-                u16_at(r.raw, 0x12)?,
-                *r.raw.get(0x24)?,
-                u32_at(r.raw, 0x2c)?,
-            ))
+            let channel = u32_at(r.raw, 0x2a)
+                .map(|index| index >> 16)
+                .filter(|slot| *slot != 0)
+                .or_else(|| u32_at(r.raw, 0x2c).map(|slot| slot & 0xffff))?;
+            Some((u16_at(r.raw, 0x12)?, *r.raw.get(0x24)?, channel))
         })
         .collect();
     rows.sort_by_key(|r| r.0);
     rows.truncate(MAX_TRACKS);
     let mut tracks: Vec<Option<Track>> = rows
         .iter()
-        .map(|&(ordinal, row_type, slot)| {
+        .map(|&(ordinal, row_type, channel)| {
             (row_type == 1).then(|| Track {
                 name: strip_names
-                    .get(&slot)
+                    .get(&channel)
                     .cloned()
                     .unwrap_or_else(|| format!("Track {}", ordinal + 1)),
                 kind: TrackKind::Instrument,
+                channel,
                 midi: Vec::new(),
                 audio: Vec::new(),
             })
         })
         .collect();
+    let strips = read_strips(&recs);
 
     // MIDI region records by their cluster index: the placement names the index, not an id.
     let mut region_by_idx = std::collections::HashMap::new();
@@ -472,9 +821,19 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
     }
     song.tracks = tracks.into_iter().flatten().collect();
     for t in &mut song.tracks {
+        // The mixer strip says whether the channel is an instrument or an audio channel; a
+        // track whose strip was not found keeps the kind the regions gave it.
+        if let Some(strip) = strips.iter().find(|strip| strip.channel == Some(t.channel)) {
+            match strip.kind {
+                StripKind::Instrument => t.kind = TrackKind::Instrument,
+                StripKind::Audio => t.kind = TrackKind::Audio,
+                _ => {}
+            }
+        }
         t.midi.sort_by_key(|r| r.start);
         t.audio.sort_by_key(|r| r.start);
     }
+    song.strips = strips;
     Ok(song)
 }
 
