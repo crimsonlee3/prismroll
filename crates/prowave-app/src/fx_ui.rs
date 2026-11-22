@@ -256,6 +256,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                         beat,
                         accent,
                         &mut view,
+                        &live,
                         &mut edits,
                     );
                 }
@@ -989,6 +990,17 @@ fn bottom_bar(
     );
     x += 52.0;
 
+    // Auto Gain on the EQs: they have no knob rack, so the switch lives in the bottom bar (as
+    // the design system's common block places it for the EQs), with the make-up it is applying.
+    if matches!(edited.kind, FxKind::ChannelEq | FxKind::MultiEq) {
+        let width = 178.0;
+        let rect = Rect::from_min_size(pos2(x, cy - 12.0), egui::vec2(width, 24.0));
+        if let Some(edit) = auto_gain_widget(ui, rect, edited, track, beat, ti, slot, live) {
+            edits.push(edit);
+        }
+        x += width + 4.0;
+    }
+
     // Spectral mode: while a band of this EQ is spectral, the bottom bar names the processing
     // resolution ("Spectral Medium" in the mockup), with the latency it adds on hover.
     if matches!(edited.kind, FxKind::ChannelEq | FxKind::MultiEq) && win.width() >= 880.0 {
@@ -1425,6 +1437,9 @@ fn display(
             let mut amp_insert = *insert;
             amp_faceplate(&mut amp_ui, &mut amp_insert, track, slot, beat, edits);
         }
+        FxKind::MultiComp => multi_display(
+            ui, win, insert, track, slot, beat, accent, view, live, edits,
+        ),
         FxKind::Plugin => {}
         _ => {
             let area = Rect::from_min_max(
@@ -1461,10 +1476,181 @@ fn drawn_elsewhere(kind: FxKind, param: usize) -> bool {
         // Parameters 0..=4 keep their free-time meaning; Sync and Division are appended at 5
         // and 6, so old five-parameter projects are untouched.
         FxKind::Delay => param >= 5,
+        // Auto Gain is a switch with a dB read-out, not a knob: every window that has the
+        // parameter draws it itself (the dynamics racks, the multi-band panel, the EQ bar).
         _ => kind
             .params()
             .get(param)
-            .is_some_and(|info| info.name == "Oversampling"),
+            .is_some_and(|info| info.name == "Oversampling" || info.name == "Auto Gain"),
+    }
+}
+
+/// The Auto Gain parameter of a kind, if it has one (the compressor, the multi-band
+/// compressor, the gate, the limiter and both EQs).
+fn auto_gain_param(kind: FxKind) -> Option<usize> {
+    kind.auto_gain_param()
+}
+
+/// The applied Auto Gain make-up in dB for the read-out: the engine's number from the watched
+/// insert's history while the window is fed by the tap, 0 when the switch is off (or before the
+/// first audio block has arrived).
+fn auto_gain_shown(live: &fx_look::analysis::Live, on: bool) -> f32 {
+    if on {
+        live.history.as_ref().map_or(0.0, |h| h.auto_gain_db())
+    } else {
+        0.0
+    }
+}
+
+/// The **Auto Gain** switch and its make-up read-out ("[switch] Auto Gain +12.3 dB"), drawn
+/// right-aligned inside `rect` in a mixing plug-in's control area. The switch is a real
+/// parameter: a click writes the appended Auto Gain parameter through the same `Edit` path as
+/// the knobs, so automation, undo and the Stereo Out strip all see it. The read-out is the
+/// make-up the engine is applying now, in dB; it is dim when the switch is off.
+#[allow(clippy::too_many_arguments)]
+fn auto_gain_widget(
+    ui: &mut Ui,
+    rect: Rect,
+    insert: &Insert,
+    track: &Track,
+    beat: f64,
+    ti: usize,
+    slot: usize,
+    live: &fx_look::analysis::Live,
+) -> Option<Edit> {
+    let param = auto_gain_param(insert.kind)?;
+    let info = insert.kind.params().get(param)?;
+    let target = AutoTarget::Fx {
+        slot: slot as u8,
+        param: param as u8,
+    };
+    let played = track.auto.played(target, beat);
+    let value = played
+        .map(|n| info.from_norm(n))
+        .unwrap_or(insert.params[param]);
+    let on = value >= 0.5;
+    let locked = played.is_some() || !automation::editable(track, target);
+
+    let makeup = auto_gain_shown(live, on);
+    let readout = format!("{makeup:+.1} dB");
+    let painter = &ui.painter_at(rect);
+    let read_galley = painter.layout_no_wrap(
+        readout.clone(),
+        FontId::monospace(11.0),
+        if on {
+            fx_look::tokens::text()
+        } else {
+            fx_look::tokens::faint()
+        },
+    );
+    // The switch and its label sit to the left of the read-out, right-aligned in `rect`.
+    let label = tr("Auto Gain");
+    let label_galley = painter.layout_no_wrap(
+        label.to_string(),
+        FontId::proportional(11.0),
+        if on {
+            fx_look::tokens::text()
+        } else {
+            fx_look::tokens::label()
+        },
+    );
+    let switch_w = 28.0;
+    let gap = 8.0;
+    let read_w = read_galley.size().x;
+    let total = switch_w + gap + label_galley.size().x + 12.0 + read_w;
+    let left = (rect.right() - total).max(rect.left());
+    let cy = rect.center().y;
+    let switch = Rect::from_min_size(pos2(left, cy - 8.0), vec2(switch_w, 16.0));
+    let label_right = switch.right() + gap + label_galley.size().x;
+    let response = ui.interact(
+        Rect::from_min_max(
+            pos2(switch.left() - 2.0, cy - 10.0),
+            pos2(label_right + 2.0, cy + 10.0),
+        ),
+        ui.make_persistent_id(("fx_auto_gain", ti, slot, param)),
+        Sense::click(),
+    );
+    // The switch, in the toggle style of the design system.
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("fx_auto_gain_on"), on, 0.09);
+    let track_rect = switch;
+    if t > 0.01 {
+        for (grow, alpha) in [(4.0, 18), (2.0, 30), (0.0, 45)] {
+            painter.rect_filled(
+                track_rect.expand(grow),
+                CornerRadius::same(fx_look::RADIUS_TOGGLE),
+                Color32::from_rgba_unmultiplied_const(91, 155, 255, (alpha as f32 * t) as u8),
+            );
+        }
+        painter.rect_filled(
+            track_rect,
+            CornerRadius::same(fx_look::RADIUS_TOGGLE),
+            fx_look::tokens::accent().gamma_multiply(t),
+        );
+    } else {
+        painter.rect_filled(
+            track_rect,
+            CornerRadius::same(fx_look::RADIUS_TOGGLE),
+            Color32::from_rgba_unmultiplied_const(255, 255, 255, 26),
+        );
+    }
+    painter.circle_filled(
+        pos2(track_rect.left() + 8.0 + t * 12.0, cy),
+        6.0,
+        Color32::WHITE,
+    );
+    painter.galley(
+        pos2(
+            track_rect.right() + gap,
+            cy - label_galley.size().y / 2.0,
+        ),
+        label_galley,
+        fx_look::tokens::text(),
+    );
+    painter.galley(
+        pos2(
+            rect.right() - read_w,
+            cy - read_galley.size().y / 2.0,
+        ),
+        read_galley,
+        if on {
+            fx_look::tokens::text()
+        } else {
+            fx_look::tokens::faint()
+        },
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let help = tr("Auto Gain: measures the level going into and out of the effect and adds the make-up the processing removed, so bypassing the plug-in does not change its loudness. The gain moves over seconds; the read-out is what it is applying now.");
+    let why = if locked {
+        tr("This control is being automated, so it cannot be moved here.")
+    } else {
+        help
+    };
+    response.clone().on_hover_text(why);
+    // Hovering the read-out explains the number on its own.
+    ui.interact(
+        Rect::from_min_size(
+            pos2(rect.right() - read_w, cy - 9.0),
+            vec2(read_w, 18.0),
+        ),
+        ui.make_persistent_id(("fx_auto_gain_readout", ti, slot, param)),
+        Sense::hover(),
+    )
+    .on_hover_text(trf(
+        "The make-up Auto Gain is applying now: {} dB (limited to ±24 dB).",
+        &[&format!("{makeup:+.1}")],
+    ));
+    if response.clicked() && !locked {
+        Some(Edit {
+            param,
+            value: if on { 0.0 } else { 1.0 },
+            ended: true,
+        })
+    } else {
+        None
     }
 }
 
@@ -1481,10 +1667,19 @@ fn control_panel(
     beat: f64,
     accent: Color32,
     view: &mut FxView,
+    live: &fx_look::analysis::Live,
     edits: &mut Vec<Edit>,
 ) {
     // The EQs' face is the display and its floating band panel, not a knob rack (as the mockup).
     if matches!(insert.kind, FxKind::ChannelEq | FxKind::MultiEq) {
+        return;
+    }
+    // The Multi-Band Compressor's Pro-MB panel: the selected band's own controls, not a rack of
+    // all thirteen parameters.
+    if insert.kind == FxKind::MultiComp {
+        multicomp_panel(
+            ui, win, insert, track, ti, slot, beat, accent, view, live, edits,
+        );
         return;
     }
     if insert.kind == FxKind::Plugin {
@@ -1558,6 +1753,18 @@ fn control_panel(
             advanced = !advanced;
             ui.ctx()
                 .data_mut(|data| data.insert_temp(advanced_id, advanced));
+        }
+    }
+
+    // The Auto Gain switch and its make-up read-out: at the panel's top right, in the same
+    // control area as the gain/output knob it makes up for.
+    if insert.kind.auto_gain_param().is_some() {
+        let rect = Rect::from_min_size(
+            pos2(panel.right() - 196.0, panel.top() + 8.0),
+            egui::vec2(190.0, 24.0),
+        );
+        if let Some(edit) = auto_gain_widget(ui, rect, insert, track, beat, ti, slot, live) {
+            edits.push(edit);
         }
     }
 
@@ -5686,17 +5893,18 @@ fn visual(
         FxKind::Compressor | FxKind::Gate | FxKind::Limiter => {
             transfer_curve(ui, insert.kind, &params, reduction, accent)
         }
-        FxKind::MultiComp => multicomp(ui, &params, reduction, accent),
         FxKind::Delay => delay_panel(ui, &params, bpm, slot, accent, edits),
         FxKind::Chorus => chorus_panel(ui, &params, accent),
         FxKind::Phaser => phaser_panel(ui, &params, beat, accent),
         FxKind::Overdrive => drive_panel(ui, &params, accent),
         FxKind::Filter => filter_panel(ui, &params, accent),
         // The EQs and the Pult EQ have their own displays; the Amp and Space Designer their own
-        // windows; a hosted plug-in is drawn by its own process.
+        // windows; the multi-band compressor has its own Pro-MB display in `display`; a hosted
+        // plug-in is drawn by its own process.
         FxKind::ChannelEq
         | FxKind::MultiEq
         | FxKind::PultEq
+        | FxKind::MultiComp
         | FxKind::Amp
         | FxKind::Reverb
         | FxKind::Plugin => {}
@@ -6393,80 +6601,779 @@ fn transfer_curve(
     });
 }
 
-/// The three-band compressor: where the bands split and how each one is set.
-fn multicomp(
+/// One band of the Multi-Band Compressor, in the engine's parameter order.
+struct MultiBandSpec {
+    /// The engine parameter indices of the band's threshold, ratio and output gain.
+    threshold: usize,
+    ratio: usize,
+    gain: usize,
+    /// The band's colour in the design system's six-band palette.
+    colour: usize,
+}
+
+/// The engine's three bands (see `MULTICOMP_PARAMS` in `prowave-engine/src/fx.rs`).
+const MULTI_BANDS: [MultiBandSpec; 3] = [
+    MultiBandSpec {
+        threshold: 0,
+        ratio: 1,
+        gain: 2,
+        colour: 0,
+    },
+    MultiBandSpec {
+        threshold: 4,
+        ratio: 5,
+        gain: 6,
+        colour: 3,
+    },
+    MultiBandSpec {
+        threshold: 8,
+        ratio: 9,
+        gain: 10,
+        colour: 4,
+    },
+];
+/// A band's name, translated where it is drawn. The literals must stay visible to the i18n
+/// scan, which is why this is a match and not a table field.
+fn multi_band_name(i: usize) -> &'static str {
+    match i {
+        0 => tr("Low"),
+        1 => tr("Mid"),
+        _ => tr("High"),
+    }
+}
+
+/// The two crossover parameters (low/mid, mid/high).
+const MULTI_LOW_MID: usize = 3;
+const MULTI_MID_HIGH: usize = 7;
+/// The one attack and one release the engine has, shared by all three bands.
+const MULTI_ATTACK: usize = 11;
+const MULTI_RELEASE: usize = 12;
+/// The height of the Pro-MB style band panel at the bottom of the window.
+const MULTICOMP_PANEL_H: f32 = 190.0;
+/// The display's threshold axis: 0 dB at the top of the band area, -60 dB at the bottom.
+const MULTI_THRESHOLD_SPAN: f32 = 60.0;
+/// The gain reduction at which a band's GR bar fills the region.
+const MULTI_GR_FULL_DB: f32 = 24.0;
+/// The height of the band header strip at the top of the display.
+const MULTI_HEADER_H: f32 = 30.0;
+/// The height of the two self-explaining hint lines at the bottom of the display.
+const MULTI_HINT_H: f32 = 44.0;
+
+/// Where the Multi-Band Compressor's plot and its band region sit inside a window. Shared by the
+/// display and its layout test, so a change to one cannot leave the other measuring the old
+/// rectangle.
+fn multicomp_geometry(win: Rect) -> (Rect, Rect) {
+    let display = display_rect(win);
+    let panel_top = win.bottom() - fx_look::BOTTOM_BAR_H - MULTICOMP_PANEL_H;
+    let plot = Rect::from_min_max(
+        pos2(display.left() + 14.0, display.top() + 8.0),
+        pos2(display.right() - 14.0, panel_top - 8.0),
+    );
+    // The three regions and nodes live between the band headers and the hint lines.
+    let region = Rect::from_min_max(
+        pos2(plot.left(), plot.top() + MULTI_HEADER_H),
+        pos2(plot.right(), plot.bottom() - MULTI_HINT_H),
+    );
+    (plot, region)
+}
+
+/// The frequency span of a band, from the two crossovers (band 0 starts at 20 Hz, band 2 ends at
+/// 20 kHz): the read-out under the band name in the panel.
+fn multi_band_range(sel: usize, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> (f32, f32) {
+    let low_mid = params[MULTI_LOW_MID].clamp(DISPLAY_LOW_HZ, DISPLAY_HIGH_HZ);
+    let mid_high = params[MULTI_MID_HIGH].clamp(low_mid, DISPLAY_HIGH_HZ);
+    match sel {
+        0 => (DISPLAY_LOW_HZ, low_mid),
+        1 => (low_mid, mid_high),
+        _ => (mid_high, DISPLAY_HIGH_HZ),
+    }
+}
+
+/// The Multi-Band Compressor's display, after Pro-MB's `Multipressor-2` board: the three bands
+/// are tinted regions across a 20 Hz–20 kHz log axis, the white crossover handles are draggable,
+/// each band has a node whose height is its threshold, a GR bar hangs from the top of the
+/// region, and the band header names the band and its threshold. The engine has three fixed
+/// bands, so the controls Pro-MB has and this engine does not (a fourth band, per-band power,
+/// solo/mute and expand) are drawn disabled with the reason on hover.
+#[allow(clippy::too_many_arguments)]
+fn multi_display(
     ui: &mut Ui,
-    params: &[f32; prowave_engine::MAX_FX_PARAMS],
-    reduction: f32,
+    win: Rect,
+    insert: &Insert,
+    track: &Track,
+    slot: usize,
+    beat: f64,
     accent: Color32,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
+    edits: &mut Vec<Edit>,
 ) {
-    inset(ui, |g, rect| {
-        let plot = rect.shrink2(vec2(12.0, 18.0));
-        let low_mid = params[3].clamp(20.0, 20_000.0);
-        let mid_high = params[7].clamp(low_mid, 20_000.0);
-        let x = |hz: f32| plot.left() + (hz / 20.0).log10() / 3.0 * plot.width();
-        let bands = [
-            (plot.left(), x(low_mid), "LOW", params[0], params[1]),
-            (x(low_mid), x(mid_high), "MID", params[4], params[5]),
-            (x(mid_high), plot.right(), "HIGH", params[8], params[9]),
-        ];
-        for (a, b, name, threshold, ratio) in bands {
-            let band = Rect::from_x_y_ranges(a..=b, plot.top()..=plot.bottom());
-            g.rect_filled(
-                band.shrink(2.0),
-                CornerRadius::same(4),
-                accent.gamma_multiply(0.08),
-            );
-            g.rect_stroke(
-                band.shrink(2.0),
-                CornerRadius::same(4),
-                Stroke::new(1.0, accent.gamma_multiply(0.35)),
-                StrokeKind::Inside,
-            );
-            g.text(
-                band.center() - vec2(0.0, 12.0),
-                Align2::CENTER_CENTER,
-                name,
-                FontId::monospace(10.0),
-                accent,
-            );
-            g.text(
-                band.center() + vec2(0.0, 6.0),
-                Align2::CENTER_CENTER,
-                format!("{:.0} dB  {:.1}:1", threshold, ratio),
-                FontId::monospace(8.5),
-                dim(),
+    let kind = insert.kind;
+    let params = kind.clamp_params(insert.params);
+    let infos = kind.params();
+    let painter = &ui.painter_at(win);
+    let (plot, region) = multicomp_geometry(win);
+    let low_mid = params[MULTI_LOW_MID].clamp(50.0, 2000.0);
+    let mid_high = params[MULTI_MID_HIGH].clamp(1000.0, 12000.0);
+    let x_of = |hz: f32| x_of_hz(hz, plot);
+    let hz_of = |x: f32| hz_of_x(x, plot);
+    // The crossover lines never cross each other on screen even while a drag has them close.
+    let x_lm = x_of(low_mid);
+    let x_mh = x_of(mid_high).max(x_lm + 24.0).min(plot.right() - 24.0);
+    let splits = [region.left(), x_lm, x_mh.max(x_lm + 24.0), region.right()];
+    let y_of_db = |db: f32| {
+        region.top() + (-db).clamp(0.0, MULTI_THRESHOLD_SPAN) / MULTI_THRESHOLD_SPAN * region.height()
+    };
+    let sel = view.selected_band.unwrap_or(0).min(MULTI_BANDS.len() - 1);
+
+    // -----------------------------------------------------------------------------------
+    // Background: the analyzer's input spectrum, then the frequency and threshold grids.
+    // -----------------------------------------------------------------------------------
+    painter.rect_filled(plot, CornerRadius::same(6), Color32::from_black_alpha(70));
+    if view.analyzer_pre {
+        if let Some(pre) = live.pre.as_ref() {
+            spectrum_fill_mapped(
+                painter,
+                region,
+                pre,
+                fx_look::tokens::level().gamma_multiply(0.16),
+                &|db, hz| analyzer_y(db, hz, region),
             );
         }
-        for crossover in [low_mid, mid_high] {
-            let cx = x(crossover);
-            g.line_segment(
-                [pos2(cx, plot.top()), pos2(cx, plot.bottom())],
-                Stroke::new(1.0, Color32::from_gray(0x4a)),
-            );
-            g.text(
-                pos2(cx, plot.top() - 4.0),
-                Align2::CENTER_BOTTOM,
-                format!("{crossover:.0} Hz"),
-                FontId::monospace(8.0),
+    }
+    const FREQS: [(f32, &str, bool); 10] = [
+        (20.0, "20", false),
+        (50.0, "50", false),
+        (100.0, "100", true),
+        (200.0, "200", false),
+        (500.0, "500", false),
+        (1_000.0, "1k", true),
+        (2_000.0, "2k", false),
+        (5_000.0, "5k", false),
+        (10_000.0, "10k", true),
+        (20_000.0, "20k", false),
+    ];
+    for (hz, label, strong) in FREQS {
+        let x = x_of(hz);
+        painter.line_segment(
+            [pos2(x, region.top()), pos2(x, region.bottom())],
+            Stroke::new(
+                1.0,
+                if strong {
+                    fx_look::tokens::grid_strong()
+                } else {
+                    fx_look::tokens::grid()
+                },
+            ),
+        );
+        if hz > 20.0 && hz < 20_000.0 {
+            // Inside the region's bottom edge, so the hint lines underneath have the whole
+            // strip below the display and the two never share a line.
+            painter.text(
+                pos2(x + 4.0, region.bottom() - 3.0),
+                Align2::LEFT_BOTTOM,
+                label,
+                FontId::monospace(9.0),
                 faint(),
             );
         }
-        let meter = Rect::from_min_max(
-            pos2(rect.right() - 16.0, plot.top()),
-            pos2(rect.right() - 6.0, plot.bottom()),
-        );
-        g.rect_filled(meter, CornerRadius::same(2), Color32::from_gray(0x0c));
-        let amount = reduction.clamp(0.0, 24.0) / 24.0;
-        g.rect_filled(
-            Rect::from_min_max(
-                pos2(meter.left(), meter.top()),
-                pos2(meter.right(), meter.top() + meter.height() * amount),
+    }
+    for db in [-0.0f32, -10.0, -20.0, -30.0, -40.0, -50.0, -60.0] {
+        let y = y_of_db(db);
+        painter.line_segment(
+            [pos2(region.left(), y), pos2(region.right(), y)],
+            Stroke::new(
+                1.0,
+                if db == 0.0 {
+                    fx_look::tokens::grid_strong()
+                } else {
+                    fx_look::tokens::grid()
+                },
             ),
-            CornerRadius::same(2),
-            fx_look::tokens::reduction(),
         );
-    });
+        painter.text(
+            pos2(region.left() + 4.0, y + 1.0),
+            Align2::LEFT_TOP,
+            format!("{db:.0}"),
+            FontId::monospace(8.0),
+            faint(),
+        );
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The bands: tinted region, header strip, node (threshold) and GR bar.
+    // -----------------------------------------------------------------------------------
+    for (i, spec) in MULTI_BANDS.iter().enumerate() {
+        let a = splits[i];
+        let b = splits[i + 1].max(a + 1.0);
+        let band_rect = Rect::from_min_max(pos2(a, region.top()), pos2(b, region.bottom()));
+        let colour = fx_look::tokens::bands(spec.colour);
+        painter.rect_filled(
+            band_rect.shrink2(vec2(1.0, 0.0)),
+            CornerRadius::same(4),
+            colour.gamma_multiply(0.10),
+        );
+        if i == sel {
+            painter.rect_stroke(
+                band_rect.shrink2(vec2(1.0, 0.0)),
+                CornerRadius::same(4),
+                Stroke::new(1.2, accent.gamma_multiply(0.75)),
+                StrokeKind::Inside,
+            );
+        }
+        // Header strip: the band's name and its threshold, with the disabled S and M chips.
+        let head = Rect::from_min_max(
+            pos2(a, plot.top()),
+            pos2(b, plot.top() + MULTI_HEADER_H - 4.0),
+        );
+        painter.rect_filled(head, CornerRadius::same(4), colour.gamma_multiply(0.55));
+        let threshold = params[spec.threshold];
+        fx_look::tracked_text(
+            painter,
+            pos2(head.left() + 10.0, head.center().y),
+            &format!(
+                "{}  {:.1} dB",
+                multi_band_name(i).to_uppercase(),
+                threshold
+            ),
+            FontId::proportional(9.5),
+            Color32::from_rgb(0x0e, 0x11, 0x18),
+            fx_look::SECTION_TRACKING,
+            fx_look::TrackAlign::Left,
+        );
+        let mut sm_x = head.right() - 44.0;
+        for (label, why) in [
+            ("S", tr("Per-band solo/mute is not in the engine yet.")),
+            ("M", tr("Per-band solo/mute is not in the engine yet.")),
+        ] {
+            let chip = Rect::from_min_size(pos2(sm_x, head.center().y - 8.0), vec2(18.0, 16.0));
+            let resp = ui.interact(
+                chip,
+                ui.make_persistent_id(("fx_multi_sm", i, label, slot)),
+                Sense::hover(),
+            );
+            painter.rect_filled(
+                chip,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(10, 13, 19, 90),
+            );
+            fx_look::mono_text(
+                painter,
+                chip.center(),
+                label,
+                9.0,
+                Color32::from_rgba_unmultiplied(14, 17, 24, 150),
+                fx_look::TrackAlign::Center,
+            );
+            resp.on_hover_text(why);
+            sm_x += 22.0;
+        }
+        // Clicking anywhere in the region edits that band in the panel below.
+        let click = ui.interact(
+            band_rect,
+            ui.make_persistent_id(("fx_multi_band", i, slot)),
+            Sense::click(),
+        );
+        if click.clicked() {
+            view.selected_band = Some(i);
+        }
+        click.on_hover_text(trf(
+            "Band {} ({}): {} dB threshold, {}:1, {} dB output.",
+            &[
+                &(i + 1),
+                &multi_band_name(i),
+                &format!("{threshold:.1}"),
+                &format!("{:.1}", params[spec.ratio]),
+                &format!("{:.1}", params[spec.gain]),
+            ],
+        ));
+        // The node: its height is the band's threshold; dragging it up or down sets it.
+        let node = pos2((a + b) / 2.0, y_of_db(threshold));
+        let node_resp = ui.interact(
+            Rect::from_center_size(node, vec2(30.0, 30.0)),
+            ui.make_persistent_id(("fx_multi_node", i, slot)),
+            Sense::drag(),
+        );
+        if node_resp.hovered() || node_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        if node_resp.dragged() {
+            if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
+                let db = (-(pos.y - region.top()) / region.height() * MULTI_THRESHOLD_SPAN)
+                    .clamp(
+                        infos[spec.threshold].min,
+                        infos[spec.threshold].max,
+                    );
+                view.selected_band = Some(i);
+                edits.push(Edit {
+                    param: spec.threshold,
+                    value: db,
+                    ended: false,
+                });
+            }
+        }
+        if node_resp.drag_stopped() {
+            if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
+                let db = (-(pos.y - region.top()) / region.height() * MULTI_THRESHOLD_SPAN)
+                    .clamp(
+                        infos[spec.threshold].min,
+                        infos[spec.threshold].max,
+                    );
+                edits.push(Edit {
+                    param: spec.threshold,
+                    value: db,
+                    ended: true,
+                });
+            }
+        }
+        painter.circle_filled(node, 10.0, colour.gamma_multiply(0.25));
+        painter.circle_filled(node, 7.0, colour);
+        painter.circle_stroke(
+            node,
+            7.0,
+            Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 200)),
+        );
+        if i == sel {
+            painter.circle_stroke(node, 11.0, Stroke::new(1.0, accent));
+        }
+        // The band's GR bar, hanging from the top of the region.
+        let gr = live
+            .history
+            .as_ref()
+            .map_or(0.0, |h| h.multicomp_reduction()[i]);
+        let bar = Rect::from_min_size(
+            pos2(b - 15.0, region.top() + 2.0),
+            vec2(9.0, region.height() - 4.0),
+        );
+        painter.rect_filled(bar, CornerRadius::same(3), Color32::from_black_alpha(80));
+        let fill_h = (gr / MULTI_GR_FULL_DB).clamp(0.0, 1.0) * bar.height();
+        painter.rect_filled(
+            Rect::from_min_size(bar.min, vec2(bar.width(), fill_h)),
+            CornerRadius::same(3),
+            colour,
+        );
+        if gr > 0.05 {
+            // Right-aligned to the bar, so the number of the last band's bar stays inside the
+            // band instead of crossing the display's edge.
+            fx_look::mono_text(
+                painter,
+                pos2(bar.right(), region.top() + fill_h + 10.0),
+                &format!("-{gr:.1}"),
+                8.5,
+                colour,
+                fx_look::TrackAlign::Right,
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The crossover handles: white vertical pills between the bands, dragged left/right.
+    // -----------------------------------------------------------------------------------
+    for (param, x, why) in [
+        (
+            MULTI_LOW_MID,
+            x_lm,
+            tr("Drag to move the low/mid split (50 Hz – 2 kHz)."),
+        ),
+        (
+            MULTI_MID_HIGH,
+            x_mh,
+            tr("Drag to move the mid/high split (1 – 12 kHz)."),
+        ),
+    ] {
+        let handle = Rect::from_center_size(
+            pos2(x, region.center().y),
+            vec2(12.0, (region.height() * 0.42).clamp(40.0, 120.0)),
+        );
+        let resp = ui.interact(
+            handle.expand2(vec2(4.0, 0.0)),
+            ui.make_persistent_id(("fx_multi_xover", param, slot)),
+            Sense::drag(),
+        );
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        let lit = resp.hovered() || resp.dragged();
+        painter.rect_filled(
+            handle,
+            CornerRadius::same(6),
+            if lit {
+                Color32::WHITE
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 220)
+            },
+        );
+        painter.rect_stroke(
+            handle,
+            CornerRadius::same(6),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 90)),
+            StrokeKind::Inside,
+        );
+        if resp.dragged() {
+            if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
+                let hz = hz_of(pos.x).clamp(infos[param].min, infos[param].max);
+                edits.push(Edit {
+                    param,
+                    value: hz,
+                    ended: false,
+                });
+            }
+        }
+        if resp.drag_stopped() {
+            if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
+                let hz = hz_of(pos.x).clamp(infos[param].min, infos[param].max);
+                edits.push(Edit {
+                    param,
+                    value: hz,
+                    ended: true,
+                });
+            }
+        }
+        resp.on_hover_text(why);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The two lines that make the picture explain itself, and the disabled add-band control.
+    // -----------------------------------------------------------------------------------
+    fx_look::label_text(
+        painter,
+        pos2(plot.left() + 2.0, plot.bottom() - MULTI_HINT_H + 10.0),
+        tr("The tinted regions are the three bands. Drag a white crossover handle to move a split, drag a band's node to set its threshold, click a band to edit it."),
+        fx_look::tokens::label(),
+        fx_look::TrackAlign::Left,
+    );
+    fx_look::label_text(
+        painter,
+        pos2(plot.left() + 2.0, plot.bottom() - MULTI_HINT_H + 26.0),
+        tr("One attack and one release are shared by all three bands."),
+        fx_look::tokens::faint(),
+        fx_look::TrackAlign::Left,
+    );
+    let add = Rect::from_min_size(
+        pos2(plot.right() - 96.0, plot.bottom() - MULTI_HINT_H + 8.0),
+        vec2(92.0, 26.0),
+    );
+    let add_resp = ui.interact(
+        add,
+        ui.make_persistent_id(("fx_multi_add", slot)),
+        Sense::hover(),
+    );
+    painter.rect_filled(
+        add,
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 8),
+    );
+    painter.rect_stroke(
+        add,
+        CornerRadius::same(fx_look::RADIUS_BUTTON),
+        Stroke::new(1.0, fx_look::tokens::edge()),
+        StrokeKind::Inside,
+    );
+    fx_look::label_text(
+        painter,
+        add.center(),
+        tr("+ Band"),
+        fx_look::tokens::faint(),
+        fx_look::TrackAlign::Center,
+    );
+    add_resp.on_hover_text(tr(
+        "A fourth band needs a new crossover design; the engine has three fixed bands.",
+    ));
+
+    let _ = track;
+    let _ = beat;
+}
+
+/// The Multi-Band Compressor's Pro-MB band panel: the selected band's threshold, ratio and
+/// output, the shared attack and release, the crossover read-outs and the Auto Gain switch.
+/// Everything the engine cannot do (per-band power, solo/mute, expand, range, knee, lookahead,
+/// a side chain and advanced settings) is drawn disabled with the reason on hover.
+#[allow(clippy::too_many_arguments)]
+fn multicomp_panel(
+    ui: &mut Ui,
+    win: Rect,
+    insert: &mut Insert,
+    track: &Track,
+    ti: usize,
+    slot: usize,
+    beat: f64,
+    accent: Color32,
+    view: &mut FxView,
+    live: &fx_look::analysis::Live,
+    edits: &mut Vec<Edit>,
+) {
+    let infos = insert.kind.params();
+    let params = insert.kind.clamp_params(insert.params);
+    let sel = view.selected_band.unwrap_or(0).min(MULTI_BANDS.len() - 1);
+    let band = &MULTI_BANDS[sel];
+    let panel = Rect::from_min_max(
+        pos2(
+            win.left() + fx_look::CONTROL_PANEL_SIDE,
+            win.bottom() - fx_look::BOTTOM_BAR_H - MULTICOMP_PANEL_H,
+        ),
+        pos2(
+            win.right() - fx_look::CONTROL_PANEL_SIDE,
+            win.bottom() - fx_look::BOTTOM_BAR_H,
+        ),
+    );
+    let painter = &ui.painter_at(win);
+    fx_look::glass(painter, panel, fx_look::RADIUS_PANEL);
+
+    // Row 1: the band's power (disabled: no per-band power in the engine), its name, the
+    // Compress/Expand pair (Expand disabled), the Advanced/Side-chain stubs (disabled), and the
+    // Auto Gain switch on the right.
+    let row1 = panel.top() + 8.0;
+    let power = Rect::from_min_size(pos2(panel.left() + 18.0, row1), vec2(30.0, 24.0));
+    let power_resp = ui.interact(
+        power,
+        ui.make_persistent_id(("fx_multi_power", slot)),
+        Sense::hover(),
+    );
+    painter.circle_filled(power.center(), 9.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16));
+    painter.circle_stroke(
+        power.center(),
+        9.0,
+        Stroke::new(1.4, fx_look::tokens::faint()),
+    );
+    painter.line_segment(
+        [
+            pos2(power.center().x, power.center().y - 6.0),
+            pos2(power.center().x, power.center().y + 1.0),
+        ],
+        Stroke::new(1.4, fx_look::tokens::faint()),
+    );
+    power_resp.on_hover_text(tr("Per-band power is not in the engine yet."));
+
+    fx_look::tracked_text(
+        painter,
+        pos2(panel.left() + 60.0, row1 + 12.0),
+        &trf("Band {} · {}", &[&(sel + 1), &multi_band_name(sel)]),
+        FontId::proportional(10.5),
+        fx_look::tokens::text(),
+        fx_look::SECTION_TRACKING,
+        fx_look::TrackAlign::Left,
+    );
+    // The band's own frequency span, so the panel says which part of the spectrum the knobs
+    // are editing (the engine's crossovers own these two numbers).
+    let (f0, f1) = multi_band_range(sel, &params);
+    fx_look::label_text(
+        painter,
+        pos2(panel.left() + 60.0, row1 + 30.0),
+        &format!("{} – {}", hz_text(f0), hz_text(f1)),
+        fx_look::tokens::faint(),
+        fx_look::TrackAlign::Left,
+    );
+
+    // Compress (lit, the engine only compresses) and Expand (disabled).
+    let seg = Rect::from_min_size(pos2(panel.left() + 224.0, row1), vec2(158.0, 24.0));
+    painter.rect_filled(
+        seg,
+        CornerRadius::same(7),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 70),
+    );
+    let comp = Rect::from_min_size(seg.min + vec2(2.0, 2.0), vec2(80.0, 20.0));
+    let expd = Rect::from_min_size(pos2(seg.left() + 82.0, seg.top() + 2.0), vec2(74.0, 20.0));
+    painter.rect_filled(
+        comp,
+        CornerRadius::same(6),
+        Color32::from_rgba_unmultiplied(91, 155, 255, 60),
+    );
+    painter.rect_stroke(
+        comp,
+        CornerRadius::same(6),
+        Stroke::new(1.0, accent.gamma_multiply(0.7)),
+        StrokeKind::Inside,
+    );
+    fx_look::label_text(
+        painter,
+        comp.center(),
+        tr("Compress"),
+        fx_look::tokens::text(),
+        fx_look::TrackAlign::Center,
+    );
+    let exp_resp = ui.interact(
+        expd,
+        ui.make_persistent_id(("fx_multi_expand", slot)),
+        Sense::hover(),
+    );
+    fx_look::label_text(
+        painter,
+        expd.center(),
+        tr("Expand"),
+        fx_look::tokens::faint(),
+        fx_look::TrackAlign::Center,
+    );
+    exp_resp.on_hover_text(tr("Expand is not in the engine yet: each band only compresses."));
+
+    // Advanced and Side chain: Pro-MB has them, this engine does not.
+    let mut stub_x = seg.right() + 12.0;
+    for (label, why) in [
+        (
+            tr("Advanced"),
+            tr("The engine has no advanced multi-band settings yet."),
+        ),
+        (
+            tr("Side chain"),
+            tr("Side-chain input is not in the engine yet."),
+        ),
+    ] {
+        let rect = Rect::from_min_size(pos2(stub_x, row1 + 1.0), vec2(86.0, 22.0));
+        let resp = ui.interact(
+            rect,
+            ui.make_persistent_id(("fx_multi_stub", label, slot)),
+            Sense::hover(),
+        );
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(7),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 8),
+        );
+        fx_look::label_text(
+            painter,
+            rect.center(),
+            label,
+            fx_look::tokens::faint(),
+            fx_look::TrackAlign::Center,
+        );
+        resp.on_hover_text(why);
+        stub_x += 94.0;
+    }
+
+    // Auto Gain, top right.
+    let auto_rect = Rect::from_min_size(
+        pos2(panel.right() - 196.0, row1 - 1.0),
+        egui::vec2(190.0, 24.0),
+    );
+    if let Some(edit) = auto_gain_widget(ui, auto_rect, insert, track, beat, ti, slot, live) {
+        edits.push(edit);
+    }
+
+    // Row 2: the disabled Pro-MB sliders (range, knee, lookahead) with their crossovers named.
+    let row2 = panel.top() + 54.0;
+    let mut disabled_x = panel.left() + 18.0;
+    for (label, why) in [
+        (
+            "RANGE",
+            tr("Range, knee and lookahead are not in the engine yet."),
+        ),
+        (
+            "KNEE",
+            tr("Range, knee and lookahead are not in the engine yet."),
+        ),
+        (
+            "LOOKAHEAD",
+            tr("Range, knee and lookahead are not in the engine yet."),
+        ),
+    ] {
+        let rect = Rect::from_min_size(pos2(disabled_x, row2), vec2(108.0, 22.0));
+        let resp = ui.interact(
+            rect,
+            ui.make_persistent_id(("fx_multi_disabled", label, slot)),
+            Sense::hover(),
+        );
+        let track_rect = Rect::from_min_size(
+            pos2(rect.left(), rect.top() + 11.0),
+            vec2(rect.width(), 8.0),
+        );
+        painter.rect_filled(
+            track_rect,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 80),
+        );
+        painter.rect_filled(
+            Rect::from_min_size(track_rect.min, vec2(3.0, 8.0)),
+            CornerRadius::same(2),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+        );
+        painter.text(
+            pos2(rect.left() + 2.0, rect.top() - 1.0),
+            Align2::LEFT_BOTTOM,
+            label,
+            FontId::proportional(8.0),
+            fx_look::tokens::faint(),
+        );
+        resp.on_hover_text(why);
+        disabled_x += 120.0;
+    }
+    // The crossover read-outs: where the band regions split (the white handles move them).
+    fx_look::label_text(
+        painter,
+        pos2(panel.left() + 430.0, row2 + 11.0),
+        &trf(
+            "X-OVERS {} · {}",
+            &[&hz_text(params[MULTI_LOW_MID]), &hz_text(params[MULTI_MID_HIGH])],
+        ),
+        fx_look::tokens::label(),
+        fx_look::TrackAlign::Left,
+    );
+
+    // Row 3: the selected band's threshold, ratio and output; then the shared attack/release.
+    let size = fx_look::KNOB_SIZE;
+    let gap = 10.0;
+    let row_h = size + 27.0;
+    let knobs: [(usize, Option<&'static str>); 5] = [
+        (band.threshold, None),
+        (band.ratio, None),
+        (band.gain, Some("Output")),
+        (MULTI_ATTACK, None),
+        (MULTI_RELEASE, None),
+    ];
+    let width = knobs.len() as f32 * size + (knobs.len() - 1) as f32 * gap;
+    let left = panel.center().x - width / 2.0;
+    let top = panel.bottom() - 8.0 - row_h;
+    for (i, (k, rename)) in knobs.iter().enumerate() {
+        let info = &infos[*k];
+        let mut renamed;
+        let info = if let Some(name) = rename {
+            renamed = *info;
+            renamed.name = name;
+            &renamed
+        } else {
+            info
+        };
+        let target = AutoTarget::Fx {
+            slot: slot as u8,
+            param: *k as u8,
+        };
+        let played = track.auto.played(target, beat);
+        let value = played
+            .map(|n| info.from_norm(n))
+            .unwrap_or(insert.params[*k]);
+        let locked = played.is_some() || !automation::editable(track, target);
+        let automated = !track.auto.lane(target).is_empty();
+        let cell = Rect::from_min_size(
+            pos2(left + i as f32 * (size + gap), top),
+            egui::vec2(size, row_h),
+        );
+        let mut knob_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(cell)
+                .layout(Layout::top_down(Align::Center))
+                .id_salt(("fx_multi_knob", slot, *k)),
+        );
+        let change = param_knob(
+            &mut knob_ui,
+            info,
+            value,
+            locked,
+            automated,
+            accent,
+            FxKind::MultiComp,
+            None,
+            size,
+            *k,
+            ti,
+            slot,
+            view,
+        );
+        if let Some((value, ended)) = change {
+            edits.push(Edit {
+                param: *k,
+                value,
+                ended,
+            });
+        }
+    }
 }
 
 /// The delay line: taps at multiples of the delay, with feedback fading them out.
@@ -8431,6 +9338,118 @@ mod tests {
         assert_eq!(delay_readout(&synced, 120.0), "1/4 T · 333 ms · fb 35%");
         // The free time is untouched by all of that.
         assert_eq!(delay_readout(&free, 60.0), "375 ms · fb 35%");
+    }
+
+    #[test]
+    fn the_auto_gain_switch_writes_the_appended_parameter() {
+        use crate::ui_test::Harness;
+        // Every mixing plug-in that got Auto Gain: the switch sits in the control panel for the
+        // dynamics, and in the bottom bar for the EQs (they have no knob rack).
+        for kind in [
+            FxKind::Compressor,
+            FxKind::Gate,
+            FxKind::Limiter,
+            FxKind::ChannelEq,
+            FxKind::MultiEq,
+        ] {
+            let auto = kind
+                .auto_gain_param()
+                .unwrap_or_else(|| panic!("{kind:?} has no Auto Gain"));
+            let mut p = Project::empty();
+            p.tracks[0].inserts = vec![Insert::new(kind)];
+            let mut s = UiState::new();
+            s.mixer.fx_window = Some((0, 0));
+            let meters = Meters::default();
+            let mut h = Harness::new(1200.0, 900.0);
+            let mut frame =
+                |h: &mut Harness, p: &mut Project, s: &mut UiState, events: Vec<egui::Event>| {
+                    h.frame(events, |ui| show(ui.ctx(), p, s, &meters));
+                };
+            for _ in 0..3 {
+                frame(&mut h, &mut p, &mut s, vec![]);
+            }
+            let win = h
+                .ctx
+                .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+                .unwrap_or(Rect::NOTHING);
+            assert!(win.width() > 700.0, "{kind:?}: the window laid out: {win:?}");
+            // The switch is right-aligned in its 190 px strip: the panel's top right for the
+            // dynamics, the bottom bar's Auto Gain item for the EQs.
+            let switch = if matches!(kind, FxKind::ChannelEq | FxKind::MultiEq) {
+                pos2(win.left() + 310.0, win.bottom() - 17.0)
+            } else {
+                let panel_top = win.bottom() - 48.0 - fx_look::CONTROL_PANEL_H;
+                pos2(win.right() - 14.0 - 135.0, panel_top + 20.0)
+            };
+            assert_eq!(p.tracks[0].inserts[0].params[auto], 0.0, "{kind:?}: on by default");
+            h.click(switch, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            assert_eq!(
+                p.tracks[0].inserts[0].params[auto], 1.0,
+                "{kind:?}: the Auto Gain switch did not write parameter {auto}"
+            );
+            h.click(switch, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            assert_eq!(
+                p.tracks[0].inserts[0].params[auto], 0.0,
+                "{kind:?}: the Auto Gain switch stayed on"
+            );
+        }
+    }
+
+    #[test]
+    fn the_multiband_display_writes_its_nodes_and_crossovers() {
+        use crate::ui_test::Harness;
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::MultiComp)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1200.0, 900.0);
+        let mut frame =
+            |h: &mut Harness, p: &mut Project, s: &mut UiState, events: Vec<egui::Event>| {
+                h.frame(events, |ui| show(ui.ctx(), p, s, &meters));
+            };
+        for _ in 0..3 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+            .unwrap_or(Rect::NOTHING);
+        assert!(win.width() > 800.0, "the window laid out: {win:?}");
+        // The same geometry the display uses: the band regions between the header and the hint
+        // lines, 0 dB at the top of the region and -60 dB at the bottom.
+        let (plot, region) = multicomp_geometry(win);
+        assert!(region.height() > 150.0, "the band region: {region:?}");
+        // The default mid band's node: -18 dB threshold.
+        let node = pos2(
+            (x_of_hz(250.0, plot) + x_of_hz(3_000.0, plot)) / 2.0,
+            region.top() + 18.0 / 60.0 * region.height(),
+        );
+        let before = p.tracks[0].inserts[0].params[4];
+        h.drag(
+            &[node, node + vec2(0.0, 40.0), node + vec2(0.0, 80.0)],
+            egui::PointerButton::Primary,
+            |ui| show(ui.ctx(), &mut p, &mut s, &meters),
+        );
+        let after = p.tracks[0].inserts[0].params[4];
+        assert!(
+            after < before - 5.0,
+            "dragging the mid node down lowered its threshold from {before} to {after}"
+        );
+        // The low/mid crossover handle, dragged right, moves the split frequency up.
+        let low_mid = x_of_hz(250.0, plot);
+        let handle = pos2(low_mid, region.center().y);
+        let before = p.tracks[0].inserts[0].params[3];
+        h.drag(
+            &[handle, handle + vec2(30.0, 0.0), handle + vec2(70.0, 0.0)],
+            egui::PointerButton::Primary,
+            |ui| show(ui.ctx(), &mut p, &mut s, &meters),
+        );
+        let after = p.tracks[0].inserts[0].params[3];
+        assert!(
+            after > before + 50.0,
+            "dragging the low/mid handle right moved the split from {before} to {after}"
+        );
     }
 
     #[test]

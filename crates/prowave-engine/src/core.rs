@@ -969,8 +969,12 @@ fn process_chain(
                 if i == slot {
                     if let Some(t) = tap.as_deref_mut() {
                         t.push(pre, (xl, xr), fx.reduction_db());
+                        t.push_auto_gain(fx.auto_gain_db());
                         if let Some(bands) = fx.band_dynamics() {
                             t.push_bands(&bands);
+                        }
+                        if let Some(bands) = fx.multicomp_band_reduction() {
+                            t.push_multicomp(&bands);
                         }
                         let trace = fx.spectral_gain();
                         t.push_spectral(trace.as_ref());

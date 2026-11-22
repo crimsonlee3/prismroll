@@ -37,6 +37,11 @@
 //!   spectral band is active the EQ reports the STFT's latency (size - 1 samples) so the
 //!   mixer's delay compensation makes up for it; with no spectral band it reports 0.
 //!
+//! **Auto Gain** (Pro-Q and Pro-C's control, common to the stock mixing effects) is appended
+//! after the spectral parameters as [`AUTO_GAIN`]; the engine's shared [`crate::fx::AutoGain`]
+//! rides the make-up gain that keeps the EQ's loudness the same, so bypassing an EQ boost does
+//! not change the level. Old projects stop before it and load with it off.
+//!
 //! Everything is allocated when the effect is made; [`EqState::process`] allocates nothing.
 //!
 //! Parameter layout: [`index(band, field)`](index) with [`field`] offsets; [`info`] gives the
@@ -61,10 +66,16 @@ pub const SPECTRAL_RESOLUTION: usize = BAND_PARAMS;
 /// The appended per-band **Spectral** mode parameters start here: band `b`'s is
 /// `SPECTRAL_MODE + b` (0 = a normal band, 1 = spectral dynamics).
 pub const SPECTRAL_MODE: usize = SPECTRAL_RESOLUTION + 1;
-/// Parameters the EQ has in all: the twelve bands' fields, then the appended spectral ones.
-/// Appending them after [`BAND_PARAMS`] keeps every saved parameter index and automation lane
-/// on the same control, and old projects (which stop at 120) load with spectral off.
-pub const PARAMS: usize = SPECTRAL_MODE + BANDS;
+/// The appended **Auto Gain** switch (0 off, 1 on), after the spectral parameters. Appended
+/// last so every saved index and automation lane keeps its control; a project saved before it
+/// loads with auto gain off. Its meaning and behaviour are the engine's shared one, see
+/// [`crate::fx::AUTO_GAIN_PARAM`] and [`crate::fx::AutoGain`].
+pub const AUTO_GAIN: usize = SPECTRAL_MODE + BANDS;
+/// Parameters the EQ has in all: the twelve bands' fields, then the appended spectral ones, then
+/// Auto Gain. Appending after [`BAND_PARAMS`] keeps every saved parameter index and automation
+/// lane on the same control, and old projects (which stop at 120) load with spectral and auto
+/// gain off.
+pub const PARAMS: usize = AUTO_GAIN + 1;
 
 /// Where each band setting sits inside its band's [`FIELDS`] parameters.
 pub mod field {
@@ -450,6 +461,9 @@ const fn make_info() -> [ParamInfo; PARAMS] {
         a[SPECTRAL_MODE + b] = p(BAND_SPECTRAL[b], 0.0, 1.0, 0.0, "");
         b += 1;
     }
+    // The appended Auto Gain switch, last of all. Off by default: a project saved before it
+    // existed is read literally up to the twelve bands and sounds exactly as it did.
+    a[AUTO_GAIN] = crate::fx::AUTO_GAIN_PARAM;
     a
 }
 
@@ -1952,11 +1966,15 @@ mod tests {
     #[test]
     fn the_layout_is_twelve_bands_of_ten_fields_then_the_spectral_parameters() {
         // The twelve bands keep their indices (120 parameters); spectral dynamics appends the
-        // resolution and one mode flag per band after them, so no saved index moves.
+        // resolution and one mode flag per band after them, then Auto Gain last, so no saved
+        // index moves.
         assert_eq!(BAND_PARAMS, 120);
-        assert_eq!(PARAMS, 133);
+        assert_eq!(PARAMS, 134);
         assert_eq!(SPECTRAL_RESOLUTION, 120);
         assert_eq!(SPECTRAL_MODE, 121);
+        assert_eq!(AUTO_GAIN, 133);
+        assert_eq!(info()[AUTO_GAIN].name, "Auto Gain");
+        assert_eq!(info()[AUTO_GAIN].default, 0.0, "off by default");
         assert_eq!(info().len(), PARAMS);
         assert_eq!(
             info()[SPECTRAL_RESOLUTION].default,

@@ -524,6 +524,10 @@ pub mod analysis {
         levels: Vec<(f32, f32)>,
         /// A watched EQ's per-band dynamic gain change now (dB; negative while compressing).
         bands: [f32; prowave_engine::eq::BANDS],
+        /// The watched insert's Auto Gain make-up in dB (0 while off).
+        auto_gain_db: f32,
+        /// The watched Multi-Band Compressor's gain reduction per band (low, mid, high) in dB.
+        multicomp: [f32; 3],
     }
 
     impl History {
@@ -535,7 +539,21 @@ pub mod analysis {
                 trace,
                 levels: Vec::new(),
                 bands: [0.0; prowave_engine::eq::BANDS],
+                auto_gain_db: 0.0,
+                multicomp: [0.0; 3],
             }
+        }
+
+        /// The watched insert's Auto Gain make-up in dB (0 while off), for the read-out next
+        /// to the switch.
+        pub fn auto_gain_db(&self) -> f32 {
+            self.auto_gain_db
+        }
+
+        /// The watched Multi-Band Compressor's gain reduction per band in dB, for its per-band
+        /// GR bars; all zero for every other effect.
+        pub fn multicomp_reduction(&self) -> [f32; 3] {
+            self.multicomp
         }
 
         /// A watched EQ's per-band dynamic gain change now (dB; negative while a band
@@ -575,6 +593,8 @@ pub mod analysis {
                 trace,
                 levels,
                 bands: history.band_dynamics(),
+                auto_gain_db: history.auto_gain_db(),
+                multicomp: history.multicomp_reduction(),
             }
         }
 
@@ -626,6 +646,11 @@ pub mod analysis {
             // A dynamic EQ band caught mid-move: 4.5 dB of compression (or expansion; the
             // display holds the move inside each band's own range).
             history.bands = [-4.5; prowave_engine::eq::BANDS];
+            // Auto Gain mid-ride on a compressor, and three bands of a multi-band compressor
+            // at different depths, so the layout pictures show the read-out and the per-band
+            // GR bars doing their job.
+            history.auto_gain_db = 6.4;
+            history.multicomp = [5.2, 7.8, 3.1];
             history
         }
     }
