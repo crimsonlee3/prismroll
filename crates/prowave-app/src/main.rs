@@ -379,8 +379,11 @@ impl UiState {
     fn reset_views(&mut self) {
         self.status = None;
         // The Tool menus are a preference, not a project setting: they survive a new project.
-        let (tool, cmd_tool, save_tools) =
-            (self.tracks.tool, self.tracks.cmd_tool, self.tracks.save_tools);
+        let (tool, cmd_tool, save_tools) = (
+            self.tracks.tool,
+            self.tracks.cmd_tool,
+            self.tracks.save_tools,
+        );
         self.tracks = tracks_area::TracksView::default();
         self.tracks.tool = tool;
         self.tracks.cmd_tool = cmd_tool;
@@ -1493,12 +1496,10 @@ impl eframe::App for App {
         // of the live tap, so the shot shows a spectrum and spectral curve even when the machine
         // taking the picture has no audio device.
         static LIVE_FIXTURE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let live_fixture = *LIVE_FIXTURE
-            .get_or_init(|| std::env::var("PROWAVE_FX_SHOT_ANALYZER").is_ok());
+        let live_fixture =
+            *LIVE_FIXTURE.get_or_init(|| std::env::var("PROWAVE_FX_SHOT_ANALYZER").is_ok());
         if !live_fixture {
-            if let (Some(sync), Some((ti, slot))) =
-                (self.sync.as_mut(), self.ui.mixer.fx_window)
-            {
+            if let (Some(sync), Some((ti, slot))) = (self.sync.as_mut(), self.ui.mixer.fx_window) {
                 let track = if ti == crate::mixer::MASTER_STRIP {
                     u16::MAX
                 } else {
@@ -1507,13 +1508,11 @@ impl eframe::App for App {
                 if let Some(a) = sync.engine.analyzer(track) {
                     a.set_enabled(true);
                     a.watch_slot(slot);
-                    crate::fx_look::analysis::publish(
-                        crate::fx_look::analysis::Live::from_engine(
-                            a.spectrum(),
-                            a.history(),
-                            &a.spectral,
-                        ),
-                    );
+                    crate::fx_look::analysis::publish(crate::fx_look::analysis::Live::from_engine(
+                        a.spectrum(),
+                        a.history(),
+                        &a.spectral,
+                    ));
                 }
             }
         }

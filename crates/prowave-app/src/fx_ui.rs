@@ -7542,7 +7542,11 @@ mod tests {
             tap.push((s, s), (s, s), 0.0);
         }
         analyzer.update();
-        fx_look::analysis::Live::from_engine(analyzer.spectrum(), analyzer.history())
+        fx_look::analysis::Live::from_engine(
+            &analyzer.spectrum,
+            &analyzer.history,
+            &analyzer.spectral,
+        )
     }
 
     /// E0: every analyzer spans 20 Hz–20 kHz on a log axis across the full display width. A sine
@@ -7589,8 +7593,11 @@ mod tests {
                     tap.push((s, s), (s, s), 0.0);
                 }
                 analyzer.update();
-                let live =
-                    fx_look::analysis::Live::from_engine(analyzer.spectrum(), analyzer.history());
+                let live = fx_look::analysis::Live::from_engine(
+                    &analyzer.spectrum,
+                    &analyzer.history,
+                    &analyzer.spectral,
+                );
                 let spectrum = live.pre.as_ref().expect("the tap publishes a spectrum");
                 xs.push(drawn_peak(spectrum, plot).0);
             }
