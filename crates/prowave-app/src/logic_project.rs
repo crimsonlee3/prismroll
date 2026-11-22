@@ -129,27 +129,129 @@ fn resolve_audio_file(bundle: &Path, region: &song::AudioRegion) -> Option<PathB
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Where a sample an instrument names lives. The state saves a name (relative to the bundle),
-/// a path, or just a file name; the bundle's own media folder is tried for each.
-fn resolve_sample(bundle: &Path, reference: &str) -> Option<PathBuf> {
+/// Percent-decode a URL path (`%20`, `%C3%A9`, …); a malformed escape stays as written.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16).map(|digit| digit as u8);
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(high * 16 + low);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The path a saved sample reference names. Logic's state carries a bare file name, a path
+/// inside the bundle, the absolute path of the machine that saved it, or a macOS bookmark URL.
+/// The bookmark scheme varies by bookmark type: real Logic 11 saves use `gfile://`/`cfile://`
+/// (and `bfile://`), and every URL path is percent-encoded.
+fn decoded_sample_path(reference: &str) -> Option<String> {
     let reference = reference.trim();
     if reference.is_empty() {
         return None;
     }
-    let path = Path::new(reference);
-    if path.is_absolute() && path.is_file() {
-        return Some(path.to_path_buf());
-    }
+    let lower = reference.to_ascii_lowercase();
+    let path = match lower.find("file://") {
+        Some(at) => &reference[at + "file://".len()..],
+        None => reference,
+    };
+    let decoded = percent_decode(path);
+    (!decoded.is_empty()).then_some(decoded)
+}
+
+/// The file name a saved reference names, after decoding the URL scheme and percent escapes.
+fn sample_file_name(reference: &str) -> Option<String> {
+    let decoded = decoded_sample_path(reference)?;
+    Path::new(&decoded)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
+/// Where a sample an instrument names lives. The state saves a name (relative to the bundle),
+/// a path, an absolute path, or a `gfile://`/`cfile://` bookmark URL; the bundle's own copies are
+/// tried first, because the project is imported from a copy (or moved) and the absolute path in
+/// the state is the machine that saved it.
+fn resolve_sample(bundle: &Path, reference: &str) -> Option<PathBuf> {
+    let reference = decoded_sample_path(reference)?;
+    let path = Path::new(&reference);
     let name = path.file_name()?;
-    let mut candidates: Vec<PathBuf> = vec![bundle.join(path)];
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if !path.is_absolute() {
+        candidates.push(bundle.join(path));
+    }
     candidates.push(bundle.join("Media").join("Audio Files").join(name));
     candidates.push(bundle.join("Audio Files").join(name));
     // Logic 11 keeps Quick Sampler/Sampler media under `Media/Samples/…`, not `Media/Audio
     // Files`; the saved state spells a bare file name, a bundle path, or a `gfile://` URL.
-    candidates.push(bundle.join("Media").join("Samples").join("Quick Sampler").join(name));
+    candidates.push(
+        bundle
+            .join("Media")
+            .join("Samples")
+            .join("Quick Sampler")
+            .join(name),
+    );
     candidates.push(bundle.join("Media").join("Samples").join(name));
+    candidates.push(bundle.join("Media").join(name));
     candidates.push(bundle.join(name));
+    // No copy in the bundle: an absolute path the project was saved with (the original
+    // project's media, or media kept outside it) is still the right file when it exists.
+    if path.is_absolute() {
+        candidates.push(path.to_path_buf());
+    }
     candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Every sample an instrument's state names, resolved: the files found (first-seen order, no
+/// duplicates) and the names that are in none of them. The state spells the same sample several
+/// ways (a display name with Logic's `TBOS` marker in front, a bare name, an absolute path, a
+/// percent-encoded bookmark URL): one spelling that names the file is the sample, so a missing
+/// spelling is only reported when no sibling copy of that file name resolved.
+fn resolve_samples(bundle: &Path, references: &[String]) -> (Vec<PathBuf>, Vec<String>) {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut unresolved: Vec<String> = Vec::new();
+    for reference in references {
+        match resolve_sample(bundle, reference) {
+            Some(path) => {
+                if !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+            None => {
+                if let Some(name) = sample_file_name(reference) {
+                    unresolved.push(name);
+                }
+            }
+        }
+    }
+    let resolved: Vec<String> = files
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let mut missing: Vec<String> = Vec::new();
+    for name in unresolved {
+        let key = name.to_ascii_lowercase();
+        if key.is_empty() || missing.iter().any(|seen| seen.to_ascii_lowercase() == key) {
+            continue;
+        }
+        // A prefixed display name (`TBOS100 clip kick.wav`) names the file it ends with.
+        if resolved
+            .iter()
+            .any(|found| key == *found || key.ends_with(found.as_str()))
+        {
+            continue;
+        }
+        missing.push(name);
+    }
+    (files, missing)
 }
 
 /// The `.logicx` bundle itself: the path, or the single bundle inside a folder project.
@@ -271,15 +373,12 @@ fn apply_instrument(
             return;
         }
     }
-    // The samples the instrument's state names; those the bundle does not hold are reported.
-    let mut samples = Vec::new();
-    for reference in &insert.samples {
-        match resolve_sample(bundle, reference) {
-            Some(path) => samples.push(path),
-            None => out
-                .samples_missing
-                .push(format!("{track_name}: {reference}")),
-        }
+    // The samples the instrument's state names; those the bundle does not hold are reported
+    // once, by name, and only after none of the state's spellings of that sample resolved.
+    let (samples, missing) = resolve_samples(bundle, &insert.samples);
+    let samples_missing = missing.len();
+    for name in missing {
+        out.samples_missing.push(format!("{track_name}: {name}"));
     }
     let label = if insert.preset.trim().is_empty() {
         insert.name.clone()
@@ -303,10 +402,9 @@ fn apply_instrument(
         let pads = samples.len().min(PADS);
         p.tracks[ti].instrument = Some("Drum Machine");
         p.tracks[ti].drums = Some(drums);
-        let missing = insert.samples.len().saturating_sub(pads);
-        out.instruments.push(if missing > 0 {
+        out.instruments.push(if samples_missing > 0 {
             format!(
-                "{track_name} → Drum Machine \"{label}\" ({pads} pads; {missing} samples missing, default drums on the rest)"
+                "{track_name} → Drum Machine \"{label}\" ({pads} pads; {samples_missing} samples missing, default drums on the rest)"
             )
         } else {
             format!("{track_name} → Drum Machine \"{label}\" ({pads} pads)")
@@ -806,6 +904,77 @@ mod tests {
         assert!(resolve_sample(&bundle, "kick.wav").is_some());
         assert!(resolve_sample(&bundle, "Media/Audio Files/vox.wav").is_some());
         assert_eq!(resolve_sample(&bundle, "tom.wav"), None);
+    }
+
+    /// A bundle holding a Quick Sampler sample the way a real Logic 11 project does: the file
+    /// under `Media/Samples/Quick Sampler`, and the saved state naming it.
+    fn sample_bundle() -> (std::path::PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join("pro-wave-logic-sample-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join("Media").join("Samples").join("Quick Sampler");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("100 clip kick.wav");
+        std::fs::write(&file, b"x").unwrap();
+        (dir, file)
+    }
+
+    /// A real Logic 11 save spells one sample four ways: a display name with a `TBOS` marker, a
+    /// bare file name, the absolute path of the machine that saved the project, and a
+    /// percent-encoded `gfile://`/`cfile://`/`bfile://` bookmark URL. All of them must find the
+    /// copy in the bundle (the project is opened on a copy, so the absolute path is stale).
+    #[test]
+    fn a_saved_sample_reference_decodes_urls_percent_escapes_and_media_folders() {
+        let (bundle, file) = sample_bundle();
+        for reference in [
+            "100 clip kick.wav",
+            "Media/Samples/Quick Sampler/100 clip kick.wav",
+            "Media/Samples/Quick%20Sampler/100%20clip%20kick.wav",
+            "/Users/travenlee/Music/Logic/test 3.logicx/Media/Samples/Quick Sampler/100 clip kick.wav",
+            "gfile:///Users/travenlee/Music/Logic/test%203.logicx/Media/Samples/Quick%20Sampler/100%20clip%20kick.wav",
+            "cfile:///Users/travenlee/Music/Logic/test%203.logicx/Media/Samples/Quick%20Sampler/100%20clip%20kick.wav",
+            "bfile:///Users/travenlee/Music/Logic/PR-Test%20QS%20loaded.logicx/Media/Samples/100%20clip%20kick.wav",
+        ] {
+            assert_eq!(
+                resolve_sample(&bundle, reference),
+                Some(file.clone()),
+                "a saved reference did not resolve: {reference}"
+            );
+        }
+        // Decoding does not invent a file: one the bundle does not have stays missing.
+        assert_eq!(
+            resolve_sample(
+                &bundle,
+                "gfile:///Users/travenlee/Music/Logic/test%203.logicx/Media/Samples/Quick%20Sampler/gone.wav"
+            ),
+            None
+        );
+        // Percent escapes are decoded, and UTF-8 survives multi-byte escapes.
+        assert_eq!(percent_decode("100%20clip%20kick.wav"), "100 clip kick.wav");
+        assert_eq!(percent_decode("caf%C3%A9.wav"), "café.wav");
+        assert_eq!(percent_decode("50%.wav"), "50%.wav");
+    }
+
+    /// The same sample is written several ways and one spelling (`TBOS…`) is a display name,
+    /// not a path: it must not be reported missing when a sibling copy of the same file name
+    /// resolved, and a sample the copy really does not have is named once, without duplicates.
+    #[test]
+    fn a_sample_is_reported_missing_once_and_not_when_a_sibling_copy_resolved() {
+        let (bundle, file) = sample_bundle();
+        let references: Vec<String> = [
+            "TBOS100 clip kick.wav",
+            "100 clip kick.wav",
+            "/Users/travenlee/Music/Logic/test 3.logicx/Media/Samples/Quick Sampler/100 clip kick.wav",
+            "gfile:///Users/travenlee/Music/Logic/test%203.logicx/Media/Samples/Quick%20Sampler/100%20clip%20kick.wav",
+            "gone.wav",
+            "gone.wav",
+            "gfile:///Users/travenlee/Music/Logic/test%203.logicx/Media/Samples/Quick%20Sampler/gone.wav",
+        ]
+        .iter()
+        .map(|reference| (*reference).to_string())
+        .collect();
+        let (resolved, missing) = resolve_samples(&bundle, &references);
+        assert_eq!(resolved, vec![file]);
+        assert_eq!(missing, vec!["gone.wav".to_string()]);
     }
 
     #[test]
