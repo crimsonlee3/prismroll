@@ -1,5 +1,10 @@
 # Common rules for every team (read first)
 
+**Traven's own work is untouchable.** Never open, edit, move, rename, copy or "clean up" his Logic
+projects, FL projects, samples, plugins' presets or any file outside this repository and its
+worktrees. `soulrise` especially. If a task seems to need one of his files, stop and ask the PMO.
+ for every team (read first)
+
 - Work ONLY in your worktree `/Users/travenlee/Documents/deepseek-harness/default-workspace/pw-<team>` on branch `team/<team>`. It may already contain partial work from a previous attempt that stopped: inspect `git status`/`git diff`, keep what is good, continue from there.
 - ENV (shared build cache; never delete it):
   `export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/Users/travenlee/Documents/deepseek-harness/default-workspace/.cargo-home CARGO_TARGET_DIR=/Users/travenlee/Documents/deepseek-harness/default-workspace/pw-delivery/target CARGO_INCREMENTAL=0`
