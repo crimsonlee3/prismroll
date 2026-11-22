@@ -1136,7 +1136,10 @@ pub struct Built {
     /// The track the instrument was added as.
     pub track: usize,
     pub name: String,
+    /// The zones the instrument has: the takes that were captured.
     pub zones: usize,
+    /// How many of those takes the plan asked for (so a stopped run can say what was kept).
+    pub planned: usize,
     pub looped: usize,
     pub one_shot: usize,
     pub bytes: u64,
@@ -1402,21 +1405,38 @@ impl Window {
         }
     }
 
-    /// A window for the layout pictures: `kind` is `run` or `result`, and the plan grid and the
-    /// run column are filled in without touching the source instrument.
+    /// A window for the layout pictures: `kind` is `run`, `result` or `partial` (a run stopped
+    /// early), and the plan grid and the run/result column are filled in without touching the
+    /// source instrument.
     pub fn picture(kind: &str, track: usize) -> Self {
         let mut win = Self::new(track);
         win.name = "Juno Pad".to_string();
-        if kind == "result" {
-            win.demo_done = win.plan.key_ranges().len();
+        if kind == "result" || kind == "partial" {
+            let takes = win.plan.takes().len();
+            let partial = kind == "partial";
+            // The result picture is the board's 84-take run; the partial one is the same plan
+            // stopped after 12 of its 21 notes.
+            win.partial = partial;
+            win.demo_done = if partial {
+                12
+            } else {
+                win.plan.key_ranges().len()
+            };
             win.demo_built = Some(Built {
                 track,
                 name: win.name.clone(),
-                zones: win.plan.takes().len(),
-                looped: win.plan.takes().len().saturating_sub(5),
-                one_shot: 5,
-                bytes: 312 * 1024 * 1024,
-                seconds: 309.0,
+                zones: if partial { 48 } else { takes },
+                planned: takes,
+                // The grid marks the one-shot takes it has captured: 5 of the board's 84,
+                // 3 of the partial picture's 48.
+                looped: if partial { 45 } else { takes.saturating_sub(5) },
+                one_shot: if partial { 3 } else { 5 },
+                bytes: if partial {
+                    12 * 1024 * 1024
+                } else {
+                    312 * 1024 * 1024
+                },
+                seconds: if partial { 31.0 } else { 309.0 },
                 folder: win.out_dir.clone(),
             });
         } else {
@@ -1624,17 +1644,7 @@ pub fn window(
         }
     }
     if actions.open {
-        if let Some(index) = win
-            .result
-            .as_ref()
-            .or(win.demo_built.as_ref())
-            .map(|b| b.track)
-        {
-            if index < p.tracks.len() {
-                p.selected_track = index;
-                *quick = crate::quick_sampler_ui::open_for(p, index);
-            }
-        }
+        open_built(p, win, quick);
     }
 
     // ---- one take a frame; the window repaints while a run is on, so the grid fills in
@@ -1654,6 +1664,7 @@ pub fn window(
                 track: 0,
                 name: job.name().to_string(),
                 zones: job.captured_count(),
+                planned: job.total(),
                 looped: job.looped(),
                 one_shot: job.one_shot(),
                 bytes: job.bytes(),
@@ -1705,6 +1716,31 @@ pub fn window(
             audition.push(crate::piano_roll::Audition::Off { pitch });
         }
         *state = None;
+    }
+}
+
+/// The result view's "Open in Sampler": select the built track and open the editor the app has
+/// for it. A Quick Sampler instrument opens in its own window. The multi-zone Sampler the Auto
+/// Sampler builds has no editor window in this build yet, so the result view says so instead of
+/// the click doing nothing (the instrument is loaded on the selected track, and its folder sits
+/// beside it).
+fn open_built(
+    p: &mut Project,
+    win: &mut Window,
+    quick: &mut Option<crate::quick_sampler_ui::QuickSamplerWindow>,
+) {
+    let Some(built) = win.result.clone().or_else(|| win.demo_built.clone()) else {
+        return;
+    };
+    if built.track >= p.tracks.len() {
+        return;
+    }
+    p.selected_track = built.track;
+    if let Some(window) = crate::quick_sampler_ui::open_for(p, built.track) {
+        *quick = Some(window);
+        win.status.clear();
+    } else {
+        win.status = tr("The Sampler zone editor is not in this build yet.").to_string();
     }
 }
 
@@ -2575,7 +2611,7 @@ fn panel(
     } else {
         ready_column(ui, &painter, g, win, right_x, right_w, actions);
     }
-    if !win.status.is_empty() && win.job.is_none() && win.result.is_none() {
+    if !win.status.is_empty() && win.job.is_none() {
         text(
             &painter,
             g,
@@ -3046,7 +3082,49 @@ fn job_plan_first(plan: &Plan) -> u8 {
     plan.key_ranges().first().map_or(60, |r| r.0)
 }
 
+/// The result column's texts, so the window and the tests agree on exactly what it says.
+#[derive(Clone, Debug, PartialEq)]
+struct ResultLines {
+    title: String,
+    /// The counts: zones, looped and one-shot, in that order.
+    counts: String,
+    /// The instrument's size and how long its run took.
+    size: String,
+    /// What a stopped run kept, when there was a partial run.
+    kept: Option<String>,
+    /// Why the zones marked with a dot play one-shot.
+    one_shot: Option<String>,
+}
+
+fn result_lines(built: &Built, partial: bool) -> ResultLines {
+    let mut title = trf("{} built", &[&built.name]);
+    if partial {
+        title = format!("{} · {}", title, tr("stopped early"));
+    }
+    ResultLines {
+        title,
+        counts: trf(
+            "{} zones · {} looped · {} one-shot",
+            &[&built.zones, &built.looped, &built.one_shot],
+        ),
+        size: format!("{} · {}", size_text(built.bytes), clock(built.seconds)),
+        kept: partial.then(|| {
+            trf(
+                "Kept {} of {} samples",
+                &[&built.zones, &built.planned],
+            )
+        }),
+        one_shot: (built.one_shot > 0 && !partial).then(|| {
+            trf(
+                "{} zones had no clean loop and play one-shot.",
+                &[&built.one_shot],
+            )
+        }),
+    }
+}
+
 /// The result column: what the run made, and the three things to do with it.
+#[allow(clippy::too_many_arguments)]
 fn result_column(
     ui: &mut egui::Ui,
     painter: &Painter,
@@ -3070,51 +3148,58 @@ fn result_column(
         g.font(12.0),
         board_green(),
     );
-    let mut title = trf("{} built", &[&built.name]);
-    if win.partial {
-        title = format!("{} · {}", title, tr("stopped early"));
-    }
+    let lines = result_lines(built, win.partial);
     text(
         painter,
         g,
         x + 28.0,
         row_center(g, 0),
-        &title,
+        &lines.title,
         13.0,
         txt(),
         Align2::LEFT_CENTER,
-    );
-    let summary = trf(
-        "{} zones · {} looped · {} · {}",
-        &[
-            &built.zones,
-            &built.looped,
-            &size_text(built.bytes),
-            &clock(built.seconds),
-        ],
     );
     mono(
         painter,
         g,
         x,
         row_center(g, 1) - 4.0,
-        &summary,
+        &lines.counts,
         11.0,
         dim(),
         Align2::LEFT_CENTER,
     );
-    if built.one_shot > 0 {
-        let note = trf(
-            "{} zones had no clean loop and play one-shot.",
-            &[&built.one_shot],
-        );
+    mono(
+        painter,
+        g,
+        x,
+        row_center(g, 2) + 4.0,
+        &lines.size,
+        11.0,
+        faint(),
+        Align2::LEFT_CENTER,
+    );
+    // Row three says what a stopped run kept (the counts above already say what it is); a
+    // complete run says instead why some zones play one-shot, as the board does.
+    if let Some(kept) = &lines.kept {
         text(
             painter,
             g,
             x,
-            row_center(g, 2) + 4.0,
-            &note,
-            11.0,
+            row_center(g, 3),
+            kept,
+            10.5,
+            dim(),
+            Align2::LEFT_CENTER,
+        );
+    } else if let Some(note) = &lines.one_shot {
+        text(
+            painter,
+            g,
+            x,
+            row_center(g, 3),
+            note,
+            10.5,
             faint(),
             Align2::LEFT_CENTER,
         );
@@ -3973,6 +4058,31 @@ mod tests {
         assert!(!job.step(), "the run stops when asked");
         assert_eq!(job.done(), 1);
         assert_eq!(job.captured_count(), 1);
+        assert_eq!(job.total(), 4, "the plan asked for four takes");
+        assert_eq!(
+            job.looped() + job.one_shot(),
+            job.captured_count(),
+            "every kept zone is counted as looped or one-shot"
+        );
+        // What the result view will say about the stopped run.
+        let built = Built {
+            track: 0,
+            name: job.name().to_string(),
+            zones: job.captured_count(),
+            planned: job.total(),
+            looped: job.looped(),
+            one_shot: job.one_shot(),
+            bytes: job.bytes(),
+            seconds: job.elapsed(),
+            folder: job.folder().to_path_buf(),
+        };
+        let lines = result_lines(&built, true);
+        assert_eq!(lines.kept.as_deref(), Some("Kept 1 of 4 samples"));
+        assert!(
+            lines.counts.starts_with("1 zones · ") && lines.counts.ends_with(" one-shot"),
+            "the counts say what was kept: {}",
+            lines.counts
+        );
         let sfz = job.finish().unwrap();
         let instrument = prowave_sfz::load(&sfz).unwrap();
         assert_eq!(
@@ -3981,7 +4091,106 @@ mod tests {
             "the kept take is an instrument"
         );
         assert!(sfz.parent().is_some_and(|p| p.join("README.txt").is_file()));
+
+        // And it is playable, not only written: its zone builds and sounds.
+        let zones = crate::sampler_load::build_zones(&SamplerSource::Sfz(sfz.clone())).unwrap();
+        assert_eq!(zones.len(), 1);
+        assert!(!zones[0].sample.frames.is_empty());
+        let mut sampler = prowave_engine::sampler::Sampler::new(
+            zones,
+            48_000.0,
+            prowave_engine::sampler::defaults(),
+        );
+        sampler.note_on(48, 100);
+        let mut peak = 0.0f32;
+        for _ in 0..2_400 {
+            let (l, r) = sampler.render();
+            peak = peak.max(l.abs()).max(r.abs());
+        }
+        assert!(peak > 1e-4, "the kept sample was silent (peak {peak})");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_result_view_says_exactly_what_was_kept() {
+        // A complete run: the board's line, and why the dotted zones play one-shot.
+        let full = Built {
+            track: 0,
+            name: "Juno Pad".to_string(),
+            zones: 84,
+            planned: 84,
+            looped: 79,
+            one_shot: 5,
+            bytes: 312 * 1024 * 1024,
+            seconds: 309.0,
+            folder: PathBuf::new(),
+        };
+        let lines = result_lines(&full, false);
+        assert_eq!(lines.title, "Juno Pad built");
+        assert_eq!(lines.counts, "84 zones · 79 looped · 5 one-shot");
+        assert_eq!(lines.size, "312 MB · 5:09");
+        assert!(lines.kept.is_none(), "a complete run kept the plan");
+        assert_eq!(
+            lines.one_shot.as_deref(),
+            Some("5 zones had no clean loop and play one-shot.")
+        );
+
+        // A stopped run: the counts are the kept ones and the kept-of-planned line says how
+        // much of the plan they are.
+        let partial = Built {
+            track: 0,
+            name: "Juno Pad".to_string(),
+            zones: 47,
+            planned: 84,
+            looped: 41,
+            one_shot: 6,
+            bytes: 12 * 1024 * 1024,
+            seconds: 31.0,
+            folder: PathBuf::new(),
+        };
+        let lines = result_lines(&partial, true);
+        assert_eq!(lines.title, "Juno Pad built · stopped early");
+        assert_eq!(lines.counts, "47 zones · 41 looped · 6 one-shot");
+        assert_eq!(lines.size, "12 MB · 0:31");
+        assert_eq!(lines.kept.as_deref(), Some("Kept 47 of 84 samples"));
+    }
+
+    #[test]
+    fn open_in_sampler_opens_the_editor_or_says_why_it_cannot() {
+        // A multi-zone Sampler result: this build has no Sampler editor window, so the result
+        // view selects the new track and says so rather than the click doing nothing.
+        let mut p = bass_project();
+        let mut win = Window::picture("result", 0);
+        let mut quick = None;
+        open_built(&mut p, &mut win, &mut quick);
+        assert_eq!(p.selected_track, 0, "the built track is selected");
+        assert!(quick.is_none());
+        assert_eq!(
+            win.status,
+            "The Sampler zone editor is not in this build yet."
+        );
+
+        // A Quick Sampler instrument opens its own window.
+        p.tracks[0].sampler = Some(SamplerUse::new(SamplerSource::Audio {
+            path: PathBuf::from("/tmp/never-read-by-this-test.wav"),
+            root: 60,
+            looped: false,
+        }));
+        let mut win = Window::new(0);
+        win.result = Some(Built {
+            track: 0,
+            name: "Quick".to_string(),
+            zones: 1,
+            planned: 1,
+            looped: 0,
+            one_shot: 1,
+            bytes: 1024,
+            seconds: 1.0,
+            folder: PathBuf::new(),
+        });
+        open_built(&mut p, &mut win, &mut quick);
+        assert!(quick.is_some(), "a Quick Sampler opens its window");
+        assert!(win.status.is_empty());
     }
 
     /// The brief's acceptance test: a 3-note × 2-layer plan renders, maps and plays without
@@ -4065,7 +4274,24 @@ mod tests {
         );
         let built = done.demo_built.as_ref().expect("the result view has data");
         assert_eq!(built.zones, 84);
+        assert_eq!(built.planned, 84);
         assert_eq!(built.one_shot, 5);
+        // The partial picture: 12 of the 21 notes kept, and the result says what was kept.
+        let stopped = Window::picture("partial", t);
+        assert!(stopped.partial);
+        assert_eq!(stopped.demo_done, 12);
+        let kept = stopped.demo_built.as_ref().expect("the partial result");
+        assert_eq!((kept.zones, kept.planned), (48, 84));
+        assert_eq!(kept.looped + kept.one_shot, kept.zones);
+        let dotless: usize = roots
+            .iter()
+            .flat_map(|root| stopped.plan.velocities.iter().map(move |v| (*root, *v)))
+            .filter(|&(root, vel)| stopped.cell_one_shot(root, vel))
+            .count();
+        assert_eq!(
+            dotless, kept.one_shot,
+            "the partial picture dots exactly its one-shot takes"
+        );
         let dots: usize = roots
             .iter()
             .flat_map(|root| done.plan.velocities.iter().map(move |v| (*root, *v)))

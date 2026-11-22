@@ -2717,7 +2717,9 @@ fn main() -> eframe::Result {
                     app.project.selected_track = ti;
                     app.project.tracks[ti].name = "Juno Pad".to_string();
                     app.project.tracks[ti].instrument = Some("Sampler");
-                    let kind = if scene.ends_with("result") {
+                    let kind = if scene.ends_with("partial") {
+                        "partial"
+                    } else if scene.ends_with("result") {
                         "result"
                     } else {
                         "run"
