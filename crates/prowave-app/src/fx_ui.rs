@@ -314,9 +314,15 @@ fn top_bar(
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
 
-    // Logo: 22×22, 12 px from the left, vertically centred.
+    // Power (Logic: the blue switch at the left of the header), then the logo and name. The
+    // hosted plug-in windows and Space Designer have the same switch in their top bar.
+    if top_bar_power(ui, painter, win, edited.bypass, ti, slot) {
+        edited.bypass = !edited.bypass;
+    }
+
+    // Logo: 22×22, after the power switch, vertically centred.
     let logo = Rect::from_center_size(
-        pos2(bar.left() + 12.0 + 11.0, bar.center().y),
+        pos2(bar.left() + 12.0 + 22.0 + 10.0 + 11.0, bar.center().y),
         egui::vec2(22.0, 22.0),
     );
     fx_look::logo(painter, logo);
@@ -5617,18 +5623,21 @@ fn midi_glyph(painter: &egui::Painter, c: Pos2, color: Color32) {
 /// Logic's blue of a plug-in that is on (its power button, its slot in the Mixer).
 const POWER_BLUE: Color32 = Color32::from_rgb(0x36, 0x6f, 0xd2);
 
-/// The power button at the left of a plug-in window's header (Logic: Bypass): blue while the
-/// plug-in is on, grey while it is bypassed. Returns whether it was clicked.
-fn power_button(ui: &mut Ui, on: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::click());
-    let painter = ui.painter();
+/// The power switch, drawn the same way in the hosted plug-in window's header and in the top
+/// bar of every stock effect window (Logic: the blue power at the left of the header): blue
+/// while the effect is on, grey while it is bypassed.
+fn paint_power(painter: &egui::Painter, rect: Rect, on: bool) {
     let fill = if on {
         POWER_BLUE
     } else {
         Color32::from_gray(0x2f)
     };
     painter.rect_filled(rect, CornerRadius::same(4), fill);
-    let ink = if on { Color32::WHITE } else { dim() };
+    let ink = if on {
+        Color32::WHITE
+    } else {
+        dim()
+    };
     let c = rect.center();
     painter.circle_stroke(c + vec2(0.0, 1.0), 4.5, Stroke::new(1.4, ink));
     // The gap at the top of the ring, and the bar through it.
@@ -5641,7 +5650,46 @@ fn power_button(ui: &mut Ui, on: bool) -> bool {
         [c - vec2(0.0, 5.5), c - vec2(0.0, 0.5)],
         Stroke::new(1.4, ink),
     );
+}
+
+/// The power button at the left of a hosted plug-in window's header (Logic: Bypass): blue while
+/// the plug-in is on, grey while it is bypassed. Returns whether it was clicked.
+fn power_button(ui: &mut Ui, on: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::click());
+    paint_power(ui.painter(), rect, on);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Bypass")
+    });
     response.on_hover_text("Bypass").clicked()
+}
+
+/// The top bar's power switch, at the left of every stock effect window (where Space Designer
+/// and the hosted plug-in windows have theirs): blue while the effect is on, grey while it is
+/// bypassed. Returns whether it was clicked.
+fn top_bar_power(ui: &mut Ui, painter: &egui::Painter, win: Rect, bypass: bool, ti: usize, slot: usize) -> bool {
+    let rect = Rect::from_center_size(
+        pos2(win.left() + 12.0 + 11.0, win.top() + fx_look::TOP_BAR_H / 2.0),
+        vec2(22.0, 20.0),
+    );
+    let on = !bypass;
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("fx_power", ti, slot)),
+        Sense::click(),
+    );
+    paint_power(painter, rect, on);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Bypass")
+    });
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let why = if bypass {
+        tr("The effect is bypassed: click to hear it again.")
+    } else {
+        tr("Bypass the effect: the sound passes through it unchanged.")
+    };
+    response.on_hover_text(why).clicked()
 }
 
 /// A hosted plug-in's own window, as this side follows it: the window belongs to the plug-in's
@@ -10750,6 +10798,88 @@ mod tests {
             show(ui.ctx(), &mut p, &mut s, &meters)
         });
         assert_eq!(p.tracks[0].inserts[0].params[solo + 1], 0.0);
+    }
+
+    /// Every stock effect window carries the power switch in its top bar (like the hosted
+    /// plug-in window and Space Designer have always had), and it really toggles the insert's
+    /// bypass — the control Traven could not find.
+    #[test]
+    fn every_stock_effect_window_power_switch_toggles_the_insert_bypass() {
+        use crate::ui_test::Harness;
+        // Plugin is a hosted plug-in's window (its own test below).
+        let kinds = FxKind::ALL
+            .iter()
+            .copied()
+            .filter(|k| *k != FxKind::Plugin);
+        for kind in kinds {
+            let mut p = Project::empty();
+            p.tracks[0].inserts = vec![Insert::new(kind)];
+            let mut s = UiState::new();
+            s.mixer.fx_window = Some((0, 0));
+            let meters = Meters::default();
+            let mut h = Harness::new(1200.0, 900.0);
+            h.record_widgets();
+            for _ in 0..3 {
+                h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            }
+            let (_, power) = h
+                .find_label_rect("Bypass")
+                .unwrap_or_else(|| panic!("{kind:?}: the window has no power switch"));
+            h.click(power.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert!(
+                p.tracks[0].inserts[0].bypass,
+                "{kind:?}: the power switch did not bypass the insert"
+            );
+            h.click(power.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert!(
+                !p.tracks[0].inserts[0].bypass,
+                "{kind:?}: the power switch did not bring the effect back"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hosted_plugin_window_power_switch_toggles_the_insert_bypass() {
+        use crate::ui_test::Harness;
+        let missing = crate::hosted_plugins::PluginInfo {
+            format: crate::hosted_plugins::Format::Vst3,
+            id: "org.test.quickfixes-bypass".into(),
+            name: "Bypass Test".into(),
+            vendor: "Test".into(),
+            path: std::path::PathBuf::from("/nonexistent/bypass-test.vst3"),
+            instrument: false,
+        };
+        let plugin = crate::hosted_plugins::add(&missing, None);
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new_hosted(plugin)];
+        let mut s = UiState::new();
+        // Controls, not the plug-in's own window: the plug-in is not installed.
+        s.mixer.plugin_controls = true;
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1200.0, 900.0);
+        h.record_widgets();
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        let (_, power) = h
+            .find_label_rect("Bypass")
+            .expect("the hosted plug-in window has a power switch");
+        h.click(power.center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert!(
+            p.tracks[0].inserts[0].bypass,
+            "the hosted window's power switch did not bypass the insert"
+        );
+        h.click(power.center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert!(!p.tracks[0].inserts[0].bypass);
     }
 
     #[test]
