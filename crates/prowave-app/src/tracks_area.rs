@@ -96,7 +96,6 @@ impl DragMode {
     }
 }
 
-
 use crate::track_tools::{SmartZone, TrackTool};
 
 /// A Normalize Region Gain scan running on its own thread: reading a long recording to find
@@ -1243,11 +1242,21 @@ fn tool_row(ui: &mut Ui, tool: TrackTool, current: bool) -> bool {
     if current {
         let c = pos2(rect.left() + 10.0, rect.center().y);
         g.add(Shape::line(
-            vec![c + vec2(-4.0, 0.0), c + vec2(-1.0, 3.5), c + vec2(4.5, -4.0)],
+            vec![
+                c + vec2(-4.0, 0.0),
+                c + vec2(-1.0, 3.5),
+                c + vec2(4.5, -4.0),
+            ],
             Stroke::new(1.6, ink),
         ));
     }
-    crate::track_tools::draw_icon(g, tool, pos2(rect.left() + 32.0, rect.center().y), 15.0, ink);
+    crate::track_tools::draw_icon(
+        g,
+        tool,
+        pos2(rect.left() + 32.0, rect.center().y),
+        15.0,
+        ink,
+    );
     g.text(
         pos2(rect.left() + 48.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -1275,11 +1284,13 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32, keys: 
             pos2(rx - 40.0 - (1 - i) as f32 * 44.0, cy - 10.0),
             vec2(40.0, 20.0),
         );
-        let resp = ui.interact(r, id(*key), Sense::click()).on_hover_text(if command {
-            tr("Command-click Tool")
-        } else {
-            tr("Left-click Tool")
-        });
+        let resp = ui
+            .interact(r, id(*key), Sense::click())
+            .on_hover_text(if command {
+                tr("Command-click Tool")
+            } else {
+                tr("Left-click Tool")
+            });
         if resp.hovered() {
             g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
         }
@@ -1318,7 +1329,8 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32, keys: 
                 .color(TEXT_DIM),
             );
             for tool in TrackTool::ALL {
-                let typed = was_open && ui.input(|k| k.modifiers.is_none() && k.key_pressed(tool.key()));
+                let typed =
+                    was_open && ui.input(|k| k.modifiers.is_none() && k.key_pressed(tool.key()));
                 if tool_row(ui, tool, current == tool) || typed {
                     v.set_tool(command, tool);
                     ui.close();
@@ -3670,10 +3682,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 _ => SmartZone::Move,
             };
             // The pointer over the region (or where the layout pictures show it).
-            let shot_pt = v
-                .shot_hover
-                .filter(|h| (h.0, h.1) == (ti, ri))
-                .map(|h| pos2(full.left() + h.2 * full.width(), rr.top() + h.3 * rr.height()));
+            let shot_pt = v.shot_hover.filter(|h| (h.0, h.1) == (ti, ri)).map(|h| {
+                pos2(
+                    full.left() + h.2 * full.width(),
+                    rr.top() + h.3 * rr.height(),
+                )
+            });
             let hover_pt = shot_pt.or_else(|| resp.hovered().then(|| resp.hover_pos()).flatten());
             let busy = v.flex_drag.is_some() || v.rect_drag.is_some();
             let flex_hover = if matches!(tool, TrackTool::Pointer | TrackTool::Flex) {
@@ -3702,13 +3716,31 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     } else {
                         zone.drawn_cursor()
                     };
-                    tool_cursor(ui.ctx(), zone.os_cursor(), (lines, hot), pt, shot_pt.is_some());
+                    tool_cursor(
+                        ui.ctx(),
+                        zone.os_cursor(),
+                        (lines, hot),
+                        pt,
+                        shot_pt.is_some(),
+                    );
                 } else if tool == TrackTool::Pencil && zone != SmartZone::Move {
                     let (lines, hot) = zone.drawn_cursor();
-                    tool_cursor(ui.ctx(), zone.os_cursor(), (lines, hot), pt, shot_pt.is_some());
+                    tool_cursor(
+                        ui.ctx(),
+                        zone.os_cursor(),
+                        (lines, hot),
+                        pt,
+                        shot_pt.is_some(),
+                    );
                 } else {
                     let (lines, hot) = tool.icon();
-                    tool_cursor(ui.ctx(), tool.os_cursor(), (lines, hot), pt, shot_pt.is_some());
+                    tool_cursor(
+                        ui.ctx(),
+                        tool.os_cursor(),
+                        (lines, hot),
+                        pt,
+                        shot_pt.is_some(),
+                    );
                 }
             }
             let press = ui
@@ -3719,15 +3751,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             // is the Command-click tool (Logic). A plain click or drag on a region that is
             // selected keeps the whole selection. The Glue, Zoom and Marquee tools, and the
             // Pointer's marquee zone, leave the selection to the tool.
-            let selects = !matches!(
-                tool,
-                TrackTool::Glue | TrackTool::Zoom | TrackTool::Marquee
-            ) && !(resp.drag_started() && press_zone == Some(SmartZone::Marquee));
+            let selects = !matches!(tool, TrackTool::Glue | TrackTool::Zoom | TrackTool::Marquee)
+                && !(resp.drag_started() && press_zone == Some(SmartZone::Marquee));
             if resp.clicked() && mods.shift {
                 v.toggle(ti, ri);
                 p.selected_track = ti;
-            } else if (selects && (resp.clicked() || resp.drag_started())) || context_click(&resp)
-            {
+            } else if (selects && (resp.clicked() || resp.drag_started())) || context_click(&resp) {
                 if !v.is_selected(ti, ri) {
                     v.select_only(ti, ri);
                 } else if resp.clicked() {
@@ -3767,9 +3796,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         ri,
                         b < start_beat + len_beats / 2.0,
                     )),
-                    (TrackTool::Flex, Some(_)) if audio && flex_hover.is_none() => {
-                        resp.interact_pointer_pos().map(|pt| ToolClick::FlexMarker(ti, ri, full, pt.x))
-                    }
+                    (TrackTool::Flex, Some(_)) if audio && flex_hover.is_none() => resp
+                        .interact_pointer_pos()
+                        .map(|pt| ToolClick::FlexMarker(ti, ri, full, pt.x)),
                     _ => None,
                 };
             }
@@ -3777,8 +3806,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             if tool == TrackTool::Solo {
                 if v.solo_hold.is_none() && resp.is_pointer_button_down_on() {
                     if let Some(pt) = press {
-                        v.solo_hold =
-                            crate::track_tools::solo_start(p, ti, ri, beat_of(pt.x));
+                        v.solo_hold = crate::track_tools::solo_start(p, ti, ri, beat_of(pt.x));
                     }
                 }
                 if let (true, Some(pt)) = (resp.dragged(), resp.interact_pointer_pos()) {
@@ -4240,7 +4268,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     RectKind::Marquee => {
                         let first = row_at(&rows, rd.y).unwrap_or(0);
                         let last = row_at(&rows, cur_y).unwrap_or(first);
-                        let m = crate::track_tools::Marquee::new((first, rd.beat), (last, cur_beat));
+                        let m =
+                            crate::track_tools::Marquee::new((first, rd.beat), (last, cur_beat));
                         if m.has_length() {
                             v.marquee = Some(m);
                             p.position_beats = m.from;
@@ -4254,8 +4283,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                             pos2((cur_beat * f64::from(beat_px)) as f32, cur_y),
                         );
                         if picked.width() >= 4.0 && picked.height() >= 4.0 {
-                            v.zoom_back
-                                .push((v.bar_w, v.row_h, v.scroll_x, v.scroll_y));
+                            v.zoom_back.push((v.bar_w, v.row_h, v.scroll_x, v.scroll_y));
                             let (bar_w, row_h, sx, sy) = crate::track_tools::zoom_to_rect(
                                 v.bar_w,
                                 v.row_h,
