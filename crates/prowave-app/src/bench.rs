@@ -325,11 +325,24 @@ impl LayoutShots {
         }
     }
 
+    /// `PROWAVE_SHOT_SIZE=800x520`: one picture at that window size instead of the four standard
+    /// ones (how a team photographs a layout at the smallest window the app allows).
+    fn sizes() -> Vec<(f32, f32)> {
+        std::env::var("PROWAVE_SHOT_SIZE")
+            .ok()
+            .and_then(|t| {
+                let (w, h) = t.split_once(['x', 'X'])?;
+                Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+            })
+            .map_or_else(|| LAYOUT_SIZES.to_vec(), |one| vec![one])
+    }
+
     /// Call once per frame. Returns true when every picture is saved and the app should close.
     pub fn frame(&mut self, ctx: &egui::Context) -> bool {
         use std::sync::atomic::Ordering;
         ctx.request_repaint();
-        let Some(&(w, h)) = LAYOUT_SIZES.get(self.size) else {
+        let sizes = Self::sizes();
+        let Some(&(w, h)) = sizes.get(self.size) else {
             return true;
         };
         if self.frames == 0 {

@@ -2817,6 +2817,99 @@ fn main() -> eframe::Result {
                         }
                     }
                 }
+                // `pianoroll` / `pianoroll-zoom` / `pianoroll-dock`: the piano roll on the demo
+                // project's electric piano, with the legibility test bed (a velocity spread, a
+                // muted note and a selection); `pianoroll-zoom` draws taller rows so the notes
+                // show their names; `pianoroll-dock` opens the TrueMIDI dock with a finished job.
+                if scene == "pianoroll"
+                    || scene == "pianoroll-zoom"
+                    || scene == "pianoroll-dock"
+                    || scene == "pianoroll-dock-parts"
+                    || scene == "pianoroll-dock-off"
+                {
+                    if let Some(notes) = app
+                        .project
+                        .tracks
+                        .get_mut(0)
+                        .and_then(|t| t.regions.get_mut(0))
+                        .map(|r| &mut r.notes)
+                    {
+                        for (i, n) in notes.iter_mut().enumerate() {
+                            n.vel = [28u8, 52, 74, 96, 112, 127][i % 6];
+                            n.muted = i % 13 == 4;
+                        }
+                    }
+                    app.project.selected_track = 0;
+                    app.ui.tracks.select_only(0, 0);
+                    app.ui.bottom = Bottom::PianoRoll;
+                    app.ui.piano.selected = vec![2, 3, 5];
+                    // Show that selection on the first frame (opening a region would clear it).
+                    app.ui.piano.keep_selection_for_shot();
+                    if scene == "pianoroll-zoom" {
+                        // Taller rows and a closer zoom: the note names and the selection rings.
+                        let notes = app
+                            .project
+                            .tracks
+                            .get(0)
+                            .and_then(|t| t.regions.get(0))
+                            .map(|r| r.notes.clone())
+                            .unwrap_or_default();
+                        app.ui.piano.zoom_for_shot(&notes);
+                    }
+                    if scene == "pianoroll-dock"
+                        || scene == "pianoroll-dock-parts"
+                        || scene == "pianoroll-dock-off"
+                    {
+                        app.ui.piano.show_truemidi = true;
+                        app.ui.piano.truemidi_checked = Some(1.0e18);
+                        if scene == "pianoroll-dock-parts" {
+                            // Scrolled to the parts: the dock is taller than a small window.
+                            app.ui.piano.truemidi_scroll = 240.0;
+                        }
+                        if scene != "pianoroll-dock-off" {
+                            // A ready engine and a finished job, so the dock's whole layout is
+                            // drawn (the shot never talks to a real engine).
+                            app.ui.piano.truemidi_health = Some(crate::truemidi::Health {
+                                version: "0.1.6".into(),
+                                muscriptor: true,
+                                classic: true,
+                                busy: false,
+                            });
+                        }
+                        let part = |name: &str, drum: bool, notes: usize, lo: u8, hi: u8| {
+                            crate::truemidi::Part {
+                                name: name.into(),
+                                program: 0,
+                                is_drum: drum,
+                                notes,
+                                midi: format!("/tmp/prowave-shots/{name}.mid"),
+                                range: Some((lo, hi)),
+                            }
+                        };
+                        // Only the ready scene has a finished job: the offline one shows the
+                        // idle dock with its engine controls disabled.
+                        app.ui.piano.truemidi_job =
+                            (scene != "pianoroll-dock-off").then(|| crate::truemidi::Tracking {
+                                id: "shot".into(),
+                                input: std::path::PathBuf::from("/tmp/prowave-shots/take.wav"),
+                                progress: Some(crate::truemidi::Progress::Done(
+                                    crate::truemidi::JobResult {
+                                        output_dir: "/tmp/prowave-shots".into(),
+                                        bpm: 140.0,
+                                        key: "F minor".into(),
+                                        parts: vec![
+                                            part("All parts", false, 82, 41, 79),
+                                            part("Lead vocal → melody", false, 42, 60, 79),
+                                            part("Bass", false, 11, 29, 36),
+                                            part("Drums", true, 29, 36, 51),
+                                        ],
+                                        all_parts_midi: "/tmp/prowave-shots/all.mid".into(),
+                                    },
+                                )),
+                                checked: 1.0e18,
+                            });
+                    }
+                }
                 app.saved = file_commands::content(&app.project);
                 app.history.reset(&app.project);
             }
