@@ -69,6 +69,15 @@ impl Harness {
         self.frame(vec![], &mut ui);
     }
 
+    /// A left click with `modifiers` held down (an Option-click or a Shift-click). egui learns
+    /// the modifiers from [`Event::ModifiersChanged`], so they are set for the click's frames
+    /// and released after it.
+    pub fn click_with(&mut self, pos: Pos2, modifiers: Modifiers, mut ui: impl FnMut(&mut Ui)) {
+        self.frame(vec![Event::ModifiersChanged(modifiers)], &mut ui);
+        self.click(pos, &mut ui);
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)], &mut ui);
+    }
+
     pub fn right_click(&mut self, pos: Pos2, mut ui: impl FnMut(&mut Ui)) {
         self.press(pos, PointerButton::Secondary, &mut ui);
         self.release(pos, PointerButton::Secondary, &mut ui);

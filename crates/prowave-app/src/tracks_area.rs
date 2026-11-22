@@ -161,7 +161,8 @@ enum ToolClick {
 }
 
 /// The region the Pointer hovers, and what to draw over it: its click zones, its fade handles
-/// and a light over the part a drag would move (Logic's Smart Tool, made visible).
+/// and a light over the part a drag would move (Logic's Smart Tool, made visible). `slice_x`
+/// is where the snapped slice line in the slice band is.
 #[derive(Clone, Copy)]
 struct HoverPaint {
     full: Rect,
@@ -171,6 +172,8 @@ struct HoverPaint {
     fades: (f32, f32),
     handles: [Option<Pos2>; 2],
     pointer: Pos2,
+    slice_x: Option<f32>,
+    gain_db: f32,
 }
 
 pub struct TracksView {
@@ -250,6 +253,9 @@ pub struct TracksView {
     /// Studio One's Smart Tool: a drag on a region edge trims it. (region, start bar, end bar
     /// counted from the song's start, true = the start edge is held).
     trim_drag: Option<(usize, usize, f32, f32, bool)>,
+    /// A drag of the whole selection began in the body; the other click zones do their own
+    /// thing instead of moving the region.
+    move_drag: bool,
     /// The Smart Tool zone the mouse went down in, and on which region: it is captured at the
     /// press and holds for the whole gesture. Recomputing the zone once the pointer had moved
     /// is what turned "grab the edge and trim" into "move the whole region".
@@ -499,6 +505,7 @@ impl Default for TracksView {
             grab_beats: 0.0,
             group_drag: Vec::new(),
             trim_drag: None,
+            move_drag: false,
             press_zone: None,
             cycle_anchor: None,
             swipe: None,
@@ -3825,7 +3832,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 TrackTool::Pointer => {
                     crate::track_tools::pointer_zone(full, pt, audio, marquee_zone, handles)
                 }
-                TrackTool::Pencil => crate::track_tools::smart_zone(full, pt, false, false),
+                TrackTool::Pencil => {
+                    let zone = crate::track_tools::smart_zone(full, pt, false, false);
+                    // The Smart Tool's gain and slice bands work with the Pointer only.
+                    if matches!(zone, SmartZone::Gain | SmartZone::Slice) {
+                        SmartZone::Move
+                    } else {
+                        zone
+                    }
+                }
                 _ => SmartZone::Move,
             };
             // The Smart Tool's zone is decided where the mouse goes down and kept for the whole
@@ -3860,6 +3875,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             };
             if let (Some(pt), false) = (hover_pt, busy) {
                 let zone = latched.unwrap_or_else(|| zone_at(pt));
+                // The slice band previews a cut: a snapped line at the project's Snap, or the
+                // free pointer position while Option is held.
+                let slice_x = (zone == SmartZone::Slice).then(|| {
+                    let beat = beat_of(pt.x);
+                    x_of(if mods.alt { beat } else { snap_pos(beat) })
+                });
                 if flex_hover.is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 } else if tool == TrackTool::Pointer {
@@ -3873,11 +3894,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         fades: fades_px,
                         handles,
                         pointer: pt,
+                        slice_x,
+                        gain_db: p.tracks[ti].regions[ri].params.gain_db,
                     });
-                    let (lines, hot) = if zone == SmartZone::Move {
-                        TrackTool::Pointer.icon()
-                    } else {
+                    let (lines, hot) = if zone.is_handle() {
                         zone.drawn_cursor()
+                    } else {
+                        TrackTool::Pointer.icon()
                     };
                     tool_cursor(
                         ui.ctx(),
@@ -3886,12 +3909,19 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         pt,
                         shot_pt.is_some(),
                     );
-                } else if tool == TrackTool::Pencil && zone != SmartZone::Move {
-                    let (lines, hot) = zone.drawn_cursor();
+                } else if tool == TrackTool::Pencil
+                    && matches!(
+                        zone,
+                        SmartZone::FadeIn
+                            | SmartZone::FadeOut
+                            | SmartZone::TrimStart
+                            | SmartZone::TrimEnd
+                    )
+                {
                     tool_cursor(
                         ui.ctx(),
                         zone.os_cursor(),
-                        (lines, hot),
+                        zone.drawn_cursor(),
                         pt,
                         shot_pt.is_some(),
                     );
@@ -3945,6 +3975,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             if resp.clicked() && !mods.shift {
                 let at = resp.interact_pointer_pos().map(|pt| beat_of(pt.x));
                 tool_click = match (tool, at) {
+                    // The Smart Tool's slice band: a click cuts the region at the snapped line
+                    // (Option: without snapping), through the Scissors tool's own split.
+                    (TrackTool::Pointer, Some(b)) if press_zone == Some(SmartZone::Slice) => Some(
+                        ToolClick::Scissors(ti, ri, if mods.alt { b } else { snap_pos(b) }, false),
+                    ),
                     (TrackTool::Eraser, _) => Some(ToolClick::Erase(ti, ri)),
                     (TrackTool::Mute, _) => Some(ToolClick::Mute(ti, ri)),
                     (TrackTool::Glue, _) => Some(ToolClick::Glue(ti, ri)),
@@ -4086,6 +4121,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     // is trimmed, and its start where it is when the end is.
                     let span = (reg.start_bar - 1.0, reg.start_bar - 1.0 + reg.len_bars);
                     v.trim_drag = None;
+                    v.move_drag = false;
                     match press_zone {
                         Some(SmartZone::FadeIn) => v.fade_drag = Some(true),
                         Some(SmartZone::FadeOut) => v.fade_drag = Some(false),
@@ -4097,7 +4133,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         Some(SmartZone::TrimEnd) => {
                             v.trim_drag = Some((ti, ri, span.0, span.1, false))
                         }
-                        _ => {}
+                        // The gain and slice bands get their own gestures.
+                        Some(SmartZone::Gain) | Some(SmartZone::Slice) => {}
+                        _ => v.move_drag = true,
                     }
                     // Every selected region moves with the one being dragged: each remembers
                     // where it started.
@@ -4148,7 +4186,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                             }
                             moved = true;
                         }
-                    } else {
+                    } else if v.move_drag {
                         let nb = snap_pos((beat_of(pt.x) - v.grab_beats).max(0.0));
                         let grabbed = v
                             .group_drag
@@ -4177,6 +4215,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     v.trim_drag = None;
                     v.fade_drag = None;
                     v.curve_drag = None;
+                    v.move_drag = false;
                     v.group_drag.clear();
                     moved = true;
                     // Dropped on another audio region: X-Fade crossfades them, the other
@@ -4387,7 +4426,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     // ---- what the Pointer would do on the region it hovers (Logic's Smart Tool, drawn)
     if let Some(h) = hover {
         crate::track_tools::draw_hover(
-            &g, h.full, h.clip, h.zone, h.audio, h.fades, h.handles, h.pointer,
+            &g, h.full, h.clip, h.zone, h.audio, h.fades, h.handles, h.pointer, h.slice_x,
+            h.gain_db,
         );
     }
     // The marquee selection: a band over the tracks it covers; Delete removes what is inside.
@@ -5614,7 +5654,7 @@ mod smart_tool_tests {
     // ---------------------------------------------------------------- the gesture in the harness
 
     use super::*;
-    use crate::model::{AudioRegion, RegionParams};
+    use crate::model::{AudioRegion, Note, RegionParams};
     use crate::ui_test::Harness;
     use egui::PointerButton;
     use prowave_engine::AudioFile;
@@ -5795,5 +5835,222 @@ mod smart_tool_tests {
             (3.0, 4.0),
             "not moved or trimmed"
         );
+    }
+
+    // ---------------------------------------------------------------- the slice band
+
+    /// The y of the slice band of the rigs' region: the bottom quarter of the lane's region.
+    const SLICE_Y: f32 = 100.0;
+
+    /// Clicks the slice band at screen x `x` (the region under it is cut at the snapped line).
+    fn slice_click(
+        p: &mut Project,
+        s: &mut UiState,
+        h: &mut Harness,
+        x: f32,
+        modifiers: egui::Modifiers,
+    ) {
+        let meters = crate::mixer::Meters::default();
+        if modifiers == egui::Modifiers::NONE {
+            h.click(pos2(x, SLICE_Y), |ui| show(ui, p, s, &meters));
+        } else {
+            h.click_with(pos2(x, SLICE_Y), modifiers, |ui| show(ui, p, s, &meters));
+        }
+    }
+
+    #[test]
+    fn a_click_in_the_slice_band_cuts_the_audio_region_in_two_playing_pieces() {
+        let (mut p, mut s) = audio_rig();
+        s.tracks.snap = Snap::Bar;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        slice_click(&mut p, &mut s, &mut h, BAR3_X + 70.0, egui::Modifiers::NONE);
+        let regions = &p.tracks[0].regions;
+        assert_eq!(regions.len(), 2, "two pieces");
+        let (left, right) = (&regions[0], &regions[1]);
+        // Bar snap: the nearest bar line to beat 12.5 is beat 12 (bar 4).
+        assert_eq!((left.start_bar, left.len_bars), (3.0, 1.0));
+        assert_eq!((right.start_bar, right.len_bars), (4.0, 3.0));
+        // The right piece plays on from where the left one stops (the existing splitter's
+        // start_frame offset), so the two sound like the one region.
+        let (ls, ll) = left.audio.as_ref().unwrap().part();
+        let (rs, rl) = right.audio.as_ref().unwrap().part();
+        assert_eq!(
+            (ls, ll),
+            (0, 88_200),
+            "the left piece plays the first two seconds"
+        );
+        assert_eq!(
+            (rs, rl),
+            (88_200, 88_200),
+            "the right one plays on from there"
+        );
+    }
+
+    #[test]
+    fn the_slice_follows_the_project_snap_setting_and_option_ignores_it() {
+        // The same click (beat 10.5 of the region's bar) cuts at a different place for each
+        // Snap setting: the slice inherits the project's Snap, it has no grid of its own.
+        for (snap, expected_bar) in [
+            (Snap::Bar, 4.0),
+            (Snap::Beat, 3.75),
+            (Snap::Division, 3.625),
+        ] {
+            let (mut p, mut s) = audio_rig();
+            s.tracks.snap = snap;
+            let mut h = Harness::new(1200.0, 600.0);
+            let meters = crate::mixer::Meters::default();
+            for _ in 0..2 {
+                h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+            }
+            let x = BAR3_X + 2.5 * 15.5; // beat 10.5, between the bar's beats
+            slice_click(&mut p, &mut s, &mut h, x, egui::Modifiers::NONE);
+            assert_eq!(p.tracks[0].regions.len(), 2, "{} did not cut", snap.label());
+            assert!(
+                (p.tracks[0].regions[1].start_bar - expected_bar).abs() < 1e-4,
+                "{}: right piece at {} not {expected_bar}",
+                snap.label(),
+                p.tracks[0].regions[1].start_bar
+            );
+        }
+        // Option: the same click, but where the pointer is.
+        let (mut p, mut s) = audio_rig();
+        s.tracks.snap = Snap::Bar;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let x = BAR3_X + 2.5 * 15.5;
+        slice_click(&mut p, &mut s, &mut h, x, egui::Modifiers::ALT);
+        assert!(
+            (p.tracks[0].regions[1].start_bar - 3.625).abs() < 1e-4,
+            "Option cuts where the pointer is: {}",
+            p.tracks[0].regions[1].start_bar
+        );
+    }
+
+    #[test]
+    fn the_slice_band_cuts_midi_regions_through_their_notes() {
+        let (mut p, mut s) = midi_rig();
+        p.tracks[0].regions[0].notes = vec![
+            Note {
+                start: 0.5,
+                len: 0.5,
+                pitch: 60,
+                vel: 90,
+                muted: false,
+            },
+            // Crosses the cut at 4 beats into the region: it ends there.
+            Note {
+                start: 3.5,
+                len: 1.0,
+                pitch: 62,
+                vel: 90,
+                muted: false,
+            },
+            // Starts after the cut: it moves to the right piece's start.
+            Note {
+                start: 5.0,
+                len: 0.5,
+                pitch: 64,
+                vel: 90,
+                muted: false,
+            },
+        ];
+        s.tracks.snap = Snap::Bar;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        slice_click(&mut p, &mut s, &mut h, BAR3_X + 70.0, egui::Modifiers::NONE);
+        let regions = &p.tracks[0].regions;
+        assert_eq!(regions.len(), 2, "the region split");
+        let (left, right) = (&regions[0], &regions[1]);
+        assert_eq!((left.start_bar, right.start_bar), (3.0, 4.0));
+        assert_eq!(left.notes.len(), 2, "the notes before the cut");
+        assert!(
+            (left.notes[1].len - 0.5).abs() < 1e-5,
+            "the note across the cut ends at it"
+        );
+        assert_eq!(right.notes.len(), 1, "the note after the cut");
+        assert!(
+            (right.notes[0].start - 1.0).abs() < 1e-5,
+            "moved to the right piece's start: {}",
+            right.notes[0].start
+        );
+    }
+
+    #[test]
+    fn the_slice_band_cuts_a_pattern_region_and_keeps_both_pieces_patterns() {
+        let mut p = Project::empty();
+        // A drum track gets the drum pattern (the melodic default starts with empty rows).
+        p.tracks[0].instrument = Some("Drum Kit");
+        let ri = p.add_generated_region(0, false, 3.0).expect("a pattern");
+        let before = p.tracks[0].regions[ri].notes.len();
+        assert!(before > 0, "the pattern made notes");
+        let mut s = UiState::new();
+        s.tracks.select_only(0, ri);
+        s.tracks.tool = TrackTool::Pointer;
+        s.tracks.cmd_tool = TrackTool::Marquee;
+        s.tracks.snap = Snap::Bar;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        slice_click(&mut p, &mut s, &mut h, BAR3_X + 70.0, egui::Modifiers::NONE);
+        let regions = &p.tracks[0].regions;
+        assert_eq!(regions.len(), 2, "the pattern region split");
+        let (left, right) = (&regions[0], &regions[1]);
+        assert_eq!((left.start_bar, right.start_bar), (3.0, 4.0));
+        // Both pieces are still patterns, each with its cut share of the notes.
+        assert!(
+            left.generated.is_some() && right.generated.is_some(),
+            "the pieces lost their pattern settings"
+        );
+        assert!(
+            left.notes.len() + right.notes.len() == before,
+            "the notes were split, not lost or doubled: {before} -> {} + {}",
+            left.notes.len(),
+            right.notes.len()
+        );
+        assert!(
+            left.notes.iter().all(|n| n.start < 4.0),
+            "the left piece keeps only the notes before its cut"
+        );
+        // The pieces keep their notes as they are: no regeneration is due for them.
+        for r in regions {
+            assert_eq!(
+                r.generated.as_ref().unwrap().made_for,
+                p.generated_key(r),
+                "the cut notes would be made again from the settings"
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_press_in_the_slice_band_does_not_move_or_cut_the_region() {
+        // A drag that begins in the slice band leaves the region alone: the slice is a click,
+        // and the band is not the move zone.
+        let (mut p, mut s) = audio_rig();
+        s.tracks.snap = Snap::Bar;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        h.drag(
+            &[pos2(BAR3_X + 100.0, 100.0), pos2(BAR3_X + 200.0, 100.0)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        assert_eq!(p.tracks[0].regions.len(), 1, "no cut on a drag");
+        let r = &p.tracks[0].regions[0];
+        assert_eq!((r.start_bar, r.len_bars), (3.0, 4.0), "not moved");
     }
 }
