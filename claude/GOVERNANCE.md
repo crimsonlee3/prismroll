@@ -51,6 +51,21 @@ accepts the work does not also write it.
 | Names, portfolio scope, hiring of new workstreams | **Traven**, on PMO recommendation |
 | Anything that changes the product's promise to Traven | **Traven** |
 
+## Hold the install until the queue is clear (Traven, 2026-11-22)
+
+"Finish everything before pushing the next app." So: **no new build is installed until every queued
+item is merged, the suites are green, and the QC pass on the merged app is written up.** Merging and
+pushing branches continues; only the *install* waits. The queue, in order:
+
+1. `dynamics` — −88.5 dB at silence, the red GR lines, the 30 dB cap, meter ballistics, meter alignment
+2. `motion` — delay taps animated in the stereo field, chorus/phaser movement
+3. `classic` — the OG palette as a fourth option; the MIDI pattern overlap on import
+4. `gui` — bundle Inter + JetBrains Mono app-wide, then the per-window polish pass
+5. `analog` — §10 faceplates verified against `ANALOG-LOGIC-CONVERSION.md`
+6. `research` — FabFilter measurement specs for §9
+7. `autosampler` — the remaining refinements (IN meter, partial stop)
+8. `qc` — the pass over the merged app, then the single install
+
 ## The QC gate (added 2026-11-22 after four defects reached the sponsor in one build)
 
 Traven: "this is why QC is important." Four things shipped in build 42 that a single pass of actually
