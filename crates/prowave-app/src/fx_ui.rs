@@ -7261,6 +7261,108 @@ mod tests {
         assert!(analyzer_y(-30.0, 10_000.0, plot) < analyzer_y(-30.0, 100.0, plot));
     }
 
+    /// The peak x of a published spectrum, read the way the display draws it: sample the log
+    /// frequency axis across the full width, take the dB level at each x and keep the loudest.
+    fn drawn_peak(spectrum: &fx_look::analysis::Spectrum, plot: Rect) -> (f32, f32) {
+        let steps = 4_096;
+        let (mut db, mut hz) = (f32::NEG_INFINITY, DISPLAY_LOW_HZ);
+        for i in 0..=steps {
+            let f = DISPLAY_LOW_HZ * 1_000f32.powf(i as f32 / steps as f32);
+            let level = spectrum.at(f);
+            if level > db {
+                db = level;
+                hz = f;
+            }
+        }
+        (x_of_hz(hz, plot), hz)
+    }
+
+    /// The engine tap fed a steady sine, as the EQ window gets it while audio runs.
+    fn sine_through_the_tap(rate: f32, hz: f32) -> fx_look::analysis::Live {
+        let (mut tap, mut analyzer) = prowave_engine::analyzer::AnalyzerTap::new(rate);
+        let n = (rate * 0.25) as usize;
+        for i in 0..n {
+            let s = 0.5 * (std::f32::consts::TAU * hz * i as f32 / rate).sin();
+            tap.push((s, s), (s, s), 0.0);
+        }
+        analyzer.update();
+        fx_look::analysis::Live::from_engine(analyzer.spectrum(), analyzer.history())
+    }
+
+    /// E0: every analyzer spans 20 Hz–20 kHz on a log axis across the full display width. A sine
+    /// through the engine tap must land at the log x of its own frequency — 1 kHz and 10 kHz
+    /// within a pixel — at both 44.1 and 48 kHz. The reported bug drew a 1 kHz tone at about
+    /// 30 Hz because the linear engine bins were labelled as log bins.
+    #[test]
+    fn a_sine_lands_at_the_log_x_of_its_frequency() {
+        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(920.0, 482.0));
+        for rate in [44_100.0f32, 48_000.0] {
+            for tone in [1_000.0f32, 10_000.0] {
+                let live = sine_through_the_tap(rate, tone);
+                let spectrum = live.pre.as_ref().expect("the tap publishes a spectrum");
+                let (got, peak_hz) = drawn_peak(spectrum, plot);
+                let want = x_of_hz(tone, plot);
+                assert!(
+                    (got - want).abs() <= 1.0,
+                    "a {tone} Hz sine at {rate} Hz peaks at {peak_hz} Hz, x = {got:.1} px; \
+                     the log x of {tone} Hz is {want:.1} px (plot {} px wide)",
+                    plot.width()
+                );
+            }
+        }
+    }
+
+    /// E0: a rising sine sweep moves the drawn peak monotonically from the left edge to the
+    /// right, across the whole width, at both rates.
+    #[test]
+    fn a_sine_sweep_moves_the_peak_left_to_right() {
+        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(920.0, 482.0));
+        const LOW: f32 = 200.0;
+        const HIGH: f32 = 15_000.0;
+        const STEPS: usize = 20;
+        for rate in [44_100.0f32, 48_000.0] {
+            let (mut tap, mut analyzer) = prowave_engine::analyzer::AnalyzerTap::new(rate);
+            let block = (rate * 0.08) as usize;
+            let mut phase = 0.0f32;
+            let mut xs: Vec<f32> = Vec::with_capacity(STEPS);
+            for step in 0..STEPS {
+                let hz = LOW * (HIGH / LOW).powf((step + 1) as f32 / STEPS as f32);
+                for _ in 0..block {
+                    let s = 0.5 * phase.sin();
+                    phase = (phase + std::f32::consts::TAU * hz / rate) % std::f32::consts::TAU;
+                    tap.push((s, s), (s, s), 0.0);
+                }
+                analyzer.update();
+                let live =
+                    fx_look::analysis::Live::from_engine(analyzer.spectrum(), analyzer.history());
+                let spectrum = live.pre.as_ref().expect("the tap publishes a spectrum");
+                xs.push(drawn_peak(spectrum, plot).0);
+            }
+            assert_eq!(xs.len(), STEPS);
+            for (i, pair) in xs.windows(2).enumerate() {
+                assert!(
+                    pair[1] > pair[0],
+                    "the sweep went backwards at {rate} Hz, step {i}: {:.1} px then {:.1} px",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            assert!(
+                xs[0] < plot.width() * 0.45 && xs[STEPS - 1] > plot.width() * 0.9,
+                "the sweep runs from {:.1} px to {:.1} px of the {} px display",
+                xs[0],
+                xs[STEPS - 1],
+                plot.width()
+            );
+            assert!(
+                xs[STEPS - 1] - xs[0] > plot.width() * 0.5,
+                "the sweep covers only {:.1} px of the {} px display",
+                xs[STEPS - 1] - xs[0],
+                plot.width()
+            );
+        }
+    }
+
     #[test]
     fn the_history_fixture_has_a_real_level_envelope() {
         let h = fx_look::analysis::History::fixture();

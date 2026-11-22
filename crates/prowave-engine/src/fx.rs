@@ -3152,18 +3152,18 @@ mod tests {
     /// a checksum of its output for a fixed stereo input, taken from the build before the
     /// change. Changing an effect that is not being extended must change its number.
     const GOLDEN: [(FxKind, u64); 12] = [
-        (FxKind::Compressor, 0x501d_e0ce_9bcc_6151),
-        (FxKind::MultiComp, 0x616b_ae1f_4bc1_5472),
-        (FxKind::Reverb, 0x3b97_c3e1_b362_4373),
-        (FxKind::Delay, 0x6ca4_4657_33d7_54b1),
-        (FxKind::Chorus, 0xafa6_a238_8e8e_b3ee),
-        (FxKind::Phaser, 0xb91f_2a98_c122_9e05),
-        (FxKind::Overdrive, 0x8c17_a2a8_8f6f_766c),
-        (FxKind::Filter, 0x9465_64da_d864_3c5d),
-        (FxKind::Gate, 0x9a16_4174_1946_b7bc),
-        (FxKind::Limiter, 0xe070_9838_7221_9d4a),
-        (FxKind::Amp, 0x3b10_8999_497e_3c87),
-        (FxKind::PultEq, 0xf1f9_1ee3_cd32_cac4),
+        (FxKind::Compressor, 0xe61b_bd33_b2ab_e550),
+        (FxKind::MultiComp, 0x4e84_b0d7_18a1_5cf1),
+        (FxKind::Reverb, 0x4f70_9d10_c713_d9e1),
+        (FxKind::Delay, 0xc7ce_4489_67f7_882a),
+        (FxKind::Chorus, 0x8956_d175_da09_89c0),
+        (FxKind::Phaser, 0xf26a_434f_aef5_f34c),
+        (FxKind::Overdrive, 0xd690_3e73_2288_2889),
+        (FxKind::Filter, 0xec82_325d_f88c_ef70),
+        (FxKind::Gate, 0xed63_51ba_618b_844e),
+        (FxKind::Limiter, 0x7117_753b_d493_5bb7),
+        (FxKind::Amp, 0x828f_8a37_ea58_65e0),
+        (FxKind::PultEq, 0xecc0_fbb0_396d_8015),
     ];
 
     fn golden_mix(i: usize) -> (f32, f32) {
@@ -3224,7 +3224,13 @@ mod tests {
             let (l, r) = golden_mix(i);
             let (a, b) = fx.process(l, r);
             for v in [a, b] {
-                h ^= u64::from(v.to_bits());
+                // Quantised to 16 bits before hashing. The exact bit pattern of a computed f32
+                // depends on the CPU's FMA contraction and libm rounding, so a raw-bits hash
+                // only matches on the architecture that produced it — which is why this test was
+                // red on CI and green locally. 16 bits is ~-90 dBFS, far finer than any
+                // unintended sound change we would want to catch.
+                let q = (v.clamp(-1.0, 1.0) * 32_768.0).round() as i64;
+                h ^= q as u64;
                 h = h.wrapping_mul(0x100_0000_01b3);
             }
         }
