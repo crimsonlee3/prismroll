@@ -59,6 +59,12 @@ const FORMATS: [Format; 3] = [Format::AudioUnit, Format::Clap, Format::Vst3];
 /// the window is left for the list itself.
 const MENU_CHROME: f32 = 170.0;
 
+/// A `--layout-shots` scene asks the next plug-in lists to be drawn scrolled to their end, so
+/// a picture can show the tail a wheel or the arrow keys reach (see `shot_mixer_scene`). Never
+/// set by the app.
+pub static SHOT_SCROLL_TO_END: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// The tallest a plug-in list inside a menu may be: a long list gets the window's height less
 /// the menu's own chrome, never more than a comfortable menu. Keeping the list this short is
 /// what keeps the whole menu on screen, where its tail can be scrolled to.
@@ -85,14 +91,28 @@ pub fn scrollable_list<R>(
     id_salt: &str,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> egui::scroll_area::ScrollAreaOutput<R> {
-    egui::ScrollArea::vertical()
+    let shot_end = SHOT_SCROLL_TO_END.load(std::sync::atomic::Ordering::Relaxed);
+    // The `--layout-shots` picture of a menu's end: the shot shows the tail of the list, which
+    // is what the wheel and the arrow keys reach. Never set by the app. The offset that puts the
+    // end in view is only known after a pass has measured the list, so it is kept per list.
+    let end_id = ui.make_persistent_id((id_salt, "shot-scroll-end"));
+    let mut area = egui::ScrollArea::vertical()
         .id_salt(id_salt)
         .max_height(list_max_height(ui.ctx()))
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
+        .auto_shrink([false, true]);
+    if shot_end {
+        let offset = ui.data(|d| d.get_temp::<f32>(end_id).unwrap_or(0.0));
+        area = area.vertical_scroll_offset(offset);
+    }
+    let out = area.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+    if shot_end {
+        let end = (out.content_size.y - out.inner_rect.height()).max(0.0);
+        ui.data_mut(|d| d.insert_temp(end_id, end));
+    }
+    out
 }
 
 /// A row in a menu list: a button that the list scrolls to when the arrow keys put the focus on
@@ -275,6 +295,7 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
         return;
     }
     ui.separator();
+    let before = ui.min_rect().height();
     for format in FORMATS {
         let of_format: Vec<&PluginInfo> = catalog.iter().filter(|i| i.format == format).collect();
         if of_format.is_empty() {
@@ -455,10 +476,7 @@ mod tests {
         for _ in 0..4 {
             picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
         }
-        assert!(
-            egui::Popup::is_any_open(&h.ctx),
-            "the insert menu opened"
-        );
+        assert!(egui::Popup::is_any_open(&h.ctx), "the insert menu opened");
         let field = h
             .find_hint_rect("Search")
             .expect("the search field is on screen");

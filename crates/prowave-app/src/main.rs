@@ -2251,6 +2251,24 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.mixer.auto_editor.track = Some(piano_t);
             app.ui.mixer.auto_editor.span = 72.0;
         }
+        // `pickermenu`, `pickermenuend` and `pickersearch`: an insert slot's plug-in menu open
+        // on the stand-in catalog, so the picture shows what the list does with more plug-ins
+        // than fit. `pickermenuend` scrolls the list to its end (the tail a wheel or the arrow
+        // keys reach) and `pickersearch` has a search typed and the menu still open, Traven's
+        // second bug. See `hosted_plugins::install_shot_catalog`.
+        "pickermenu" | "pickermenuend" | "pickersearch" => {
+            hosted_plugins::install_shot_catalog();
+            app.project.tracks[piano].inserts.clear();
+            app.ui.mixer.scroll_x = 0.0;
+            app.ui.mixer.shot_menu = Some((piano, 0));
+            if kind == "pickersearch" {
+                app.ui.mixer.picker_search = "a".to_string();
+            }
+            if kind == "pickermenuend" {
+                crate::plugin_picker::SHOT_SCROLL_TO_END
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         _ => {}
     }
 }

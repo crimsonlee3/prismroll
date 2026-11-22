@@ -143,6 +143,8 @@ pub struct MixerView {
     pub fx_drop: Option<(usize, usize, f64)>,
     /// A swipe from a Bypass button: the strip and the bypass state the swept slots take.
     pub fx_sweep: Option<(usize, bool)>,
+    /// A `--layout-shots` scene keeps this insert menu open: (strip, slot). Never set by the app.
+    pub shot_menu: Option<(usize, usize)>,
 }
 
 /// A plug-in being dragged: from (strip, slot), and whether it is copied.
@@ -184,6 +186,7 @@ impl Default for MixerView {
             auto_sampler: None,
             fx_drop: None,
             fx_sweep: None,
+            shot_menu: None,
         }
     }
 }
@@ -1259,8 +1262,12 @@ fn insert_slot(
     // click that focuses the field, which is "the whole window disappears when I try to use the
     // search bar". `search_menu` keeps it open on clicks inside (and still closes on a click
     // outside or on Escape).
+    let shot_open = v.shot_menu == Some((i, k));
     let menu = crate::plugin_picker::search_menu(&resp).open_memory(if open_menu {
         Some(egui::SetOpenCommand::Toggle)
+    } else if shot_open {
+        // A picture of the open menu, for `--layout-shots` (see `shot_mixer_scene`).
+        Some(egui::SetOpenCommand::Bool(true))
     } else {
         None
     });

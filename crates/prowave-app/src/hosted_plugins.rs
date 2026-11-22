@@ -80,6 +80,10 @@ struct Rack {
     scan: Scan,
     /// Asks for a new picture when the catalog changes, since the scan runs on another thread.
     repaint: Option<egui::Context>,
+    /// `--layout-shots` pictures of the plug-in menus list these stand-ins for third-party
+    /// plug-ins after the real catalog, so the picture is the same on a machine with none
+    /// installed (see [`install_shot_catalog`]). Empty in the app.
+    shot_catalog: Vec<PluginInfo>,
 }
 
 impl Rack {
@@ -88,6 +92,8 @@ impl Rack {
     fn rebuild(&mut self) {
         let mut catalog = self.audio_units.clone();
         catalog.extend(self.files.iter().flat_map(|f| f.plugins.iter().cloned()));
+        // The shot stand-ins outlive the scan's rebuilds, so a picture does not change under it.
+        catalog.extend(self.shot_catalog.iter().cloned());
         sort(&mut catalog);
         if catalog != self.catalog {
             self.catalog = catalog;
@@ -543,6 +549,56 @@ pub fn install_catalog_for_menu_tests(
     rack.scan = Scan::Done;
     drop(rack);
     guard
+}
+
+/// The `--layout-shots` scenes need a plug-in menu with many entries on any machine: this puts
+/// four dozen stand-ins for third-party plug-ins at the end of the catalog (only a shot scene
+/// calls it). The scan's own rebuilds keep them, so a picture taken a few frames after the scene
+/// ran is stable.
+pub fn install_shot_catalog() {
+    let mut catalog = Vec::new();
+    let mut add = |format: Format, vendor: &str, name: &str, instrument: bool| {
+        catalog.push(PluginInfo {
+            format,
+            id: format!("org.shot.{name}").to_lowercase().replace(' ', "-"),
+            name: name.to_string(),
+            vendor: vendor.to_string(),
+            path: std::path::PathBuf::from("/plug-ins/shot.plugin"),
+            instrument,
+        });
+    };
+    for n in 1..=12 {
+        add(
+            Format::AudioUnit,
+            "Eventide",
+            &format!("H9 Algorithm {n:02}"),
+            false,
+        );
+        add(
+            Format::Clap,
+            "FabFilter-ish Audio",
+            &format!("Pro-Test {n:02}"),
+            false,
+        );
+        add(
+            Format::Vst3,
+            "Zeta Sound",
+            &format!("Zeta Space {n:02}"),
+            false,
+        );
+    }
+    for n in 1..=8 {
+        add(
+            Format::AudioUnit,
+            "Zeta Instruments",
+            &format!("Zeta Pad {n:02}"),
+            true,
+        );
+    }
+    let mut rack = rack();
+    rack.shot_catalog = catalog;
+    rack.rebuild();
+    rack.scan = Scan::Done;
 }
 
 pub fn scan_status() -> Scan {
