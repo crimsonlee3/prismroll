@@ -1040,3 +1040,7 @@ Make dynamic = Padaryti dinamišką
 Clear dynamics = Išvalyti dinamiką
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dinaminis diapazonas {} dB: vilkite aukštyn arba žemyn, kad pakeistumėte; dukart spustelėkite žiedą, kad juosta būtų statiška.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Vilkite žiedą aukštyn arba žemyn, kad juosta taptų dinamiška: žemyn suspaudžia, kai garsu, aukštyn išplečia.
+Appearance = Išvaizda
+Black = Juodas
+Colour Mixer Strips by Track = Spalvinti maišytuvo juostas pagal takelio spalvą
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Juostos korpusas naudoja takelio spalvą 13 %, pavadinimo plokštė – 25 %. Pagal numatytuosius nustatymus įjungta Juodoje.

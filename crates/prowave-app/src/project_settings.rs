@@ -14,7 +14,8 @@
 //! - MIDI: which MIDI input plays live notes.
 
 use crate::audio_prefs::AudioPrefs;
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, trf, Lang};
+use crate::palette::{self, PaletteId};
 use crate::model::{
     Project, DEFAULT_CLICK_DB, MAX_COUNT_IN_BARS, MAX_TUNING_HZ, MIN_CLICK_DB, MIN_TUNING_HZ,
 };
@@ -125,6 +126,59 @@ fn general(ui: &mut egui::Ui, p: &mut Project) {
         {
             p.name = name;
         }
+    });
+    ui.separator();
+    ui.label(egui::RichText::new(tr("Appearance")).strong());
+    appearance(ui);
+}
+
+/// The appearance half of Logic's Settings > General (design handoff §8c): the palette
+/// (Dark / Light / Black "night mode"), the coloured mixer, and the language. These are the
+/// user's choices, not the project's: they are saved in the config folder and the whole chrome
+/// reads them every frame.
+fn appearance(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.label(tr("Theme"));
+        for id in PaletteId::ALL {
+            let name = match id {
+                PaletteId::Black => tr("Black"),
+                other => tr(other.name()),
+            };
+            if ui
+                .selectable_label(palette::current() == id, name)
+                .clicked()
+            {
+                palette::set(id);
+                ui.ctx().request_repaint();
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        let mut on = palette::colour_strips();
+        let resp = ui.checkbox(&mut on, tr("Colour Mixer Strips by Track"));
+        if resp.changed() {
+            palette::set_colour_strips(on);
+            ui.ctx().request_repaint();
+        }
+        resp.on_hover_text(tr(
+            "The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black.",
+        ));
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("Language"));
+        let current = crate::i18n::current();
+        egui::ComboBox::from_id_salt("settings_language")
+            .selected_text(current.native_name())
+            .show_ui(ui, |ui| {
+                for lang in Lang::ALL {
+                    if ui
+                        .selectable_label(lang == current, lang.native_name())
+                        .clicked()
+                    {
+                        crate::i18n::choose(lang);
+                    }
+                }
+            });
     });
 }
 

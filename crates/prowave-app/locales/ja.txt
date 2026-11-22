@@ -1040,3 +1040,7 @@ Make dynamic = ダイナミックにする
 Clear dynamics = ダイナミックを解除
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = ダイナミックレンジ {} dB：上下にドラッグして変更、リングをダブルクリックするとバンドが静的になります。
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = リングを上下にドラッグするとバンドがダイナミックになります：下は音が大きいときに圧縮、上は拡張します。
+Appearance = 外観
+Black = ブラック
+Colour Mixer Strips by Track = トラックのカラーでミキサーストリップを着色
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = ストリップ本体はトラックカラーの13%、ネームプレートは25%。ブラックでは既定でオン。

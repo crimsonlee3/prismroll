@@ -1040,3 +1040,7 @@ Make dynamic = Gjør dynamisk
 Clear dynamics = Fjern dynamikk
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynamisk område {} dB: dra opp eller ned for å endre det, dobbeltklikk på ringen for å gjøre båndet statisk.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Dra ringen opp eller ned for å gjøre båndet dynamisk: ned komprimerer når det er høyt, opp utvider.
+Appearance = Utseende
+Black = Svart
+Colour Mixer Strips by Track = Fargelegg mikserstriper etter sporfarge
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Stripens kropp tar sporfargen ved 13 %, navneplaten 25 %. På som standard i Svart.

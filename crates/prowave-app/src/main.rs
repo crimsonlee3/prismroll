@@ -53,6 +53,7 @@ mod musical_typing;
 mod native_menu;
 mod new_track_dialog;
 mod note_edit;
+mod palette;
 mod patches;
 mod pattern;
 mod piano_roll;
@@ -1425,6 +1426,9 @@ impl eframe::App for App {
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
         ui_scale::apply(&ctx, self.ui.ui_scale);
+        // The palette can change while running (Settings › Theme): rebuild the widget style
+        // the frame it does.
+        theme::apply_if_needed(&ctx);
         if let Some(cmd) = self.ui.window_cmd.take() {
             ctx.send_viewport_cmd(match cmd {
                 menus::WindowCmd::Minimize => egui::ViewportCommand::Minimized(true),

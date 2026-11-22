@@ -1040,3 +1040,7 @@ Make dynamic = डायनामिक बनाएं
 Clear dynamics = डायनामिक हटाएं
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = डायनामिक रेंज {} dB: इसे बदलने के लिए ऊपर या नीचे खींचें, बैंड को स्थिर बनाने के लिए रिंग पर डबल-क्लिक करें।
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = बैंड को डायनामिक बनाने के लिए रिंग को ऊपर या नीचे खींचें: नीचे तेज़ आवाज़ पर कंप्रेस करता है, ऊपर विस्तार करता है।
+Appearance = रूप-रंग
+Black = काला
+Colour Mixer Strips by Track = ट्रैक रंग के अनुसार मिक्सर स्ट्रिप रंगें
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = स्ट्रिप बॉडी ट्रैक रंग का 13%, नेम प्लेट 25% लेती है। काला में डिफ़ॉल्ट रूप से चालू।

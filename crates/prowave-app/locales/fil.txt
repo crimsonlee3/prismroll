@@ -1040,3 +1040,7 @@ Make dynamic = Gawing dynamic
 Clear dynamics = Alisin ang dynamic
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynamic range {} dB: i-drag pataas o pababa para baguhin ito, i-double-click ang ring para gawing static ang band.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = I-drag ang ring pataas o pababa para gawing dynamic ang band: pababa ay nagko-compress kapag malakas, pataas ay nagpapalawak.
+Appearance = Itsura
+Black = Itim
+Colour Mixer Strips by Track = Kulayan ang mga strip ng mixer ayon sa kulay ng track
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Kinukuha ng katawan ng strip ang kulay ng track sa 13%, ang name plate sa 25%. Naka-on bilang default sa Itim.

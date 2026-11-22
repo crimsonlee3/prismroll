@@ -1040,3 +1040,7 @@ Make dynamic = Rendre dynamique
 Clear dynamics = Effacer la dynamique
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Plage dynamique {} dB : faites glisser vers le haut ou le bas pour la modifier, double-cliquez sur l'anneau pour rendre la bande statique.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Faites glisser l'anneau vers le haut ou le bas pour rendre la bande dynamique : vers le bas, elle compresse quand le son est fort, vers le haut elle s'étend.
+Appearance = Apparence
+Black = Noir
+Colour Mixer Strips by Track = Colorer les tranches de la console selon la couleur de la piste
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Le corps de la tranche reprend la couleur de la piste à 13 %, la plaque de nom à 25 %. Activé par défaut en Noir.

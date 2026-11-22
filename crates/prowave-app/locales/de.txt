@@ -1040,3 +1040,7 @@ Make dynamic = Dynamisch machen
 Clear dynamics = Dynamik entfernen
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Dynamikbereich {} dB: nach oben oder unten ziehen, um ihn zu ändern; Doppelklick auf den Ring macht das Band statisch.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Ring nach oben oder unten ziehen, um das Band dynamisch zu machen: nach unten komprimiert es bei lauten Signalen, nach oben expandiert es.
+Appearance = Darstellung
+Black = Schwarz
+Colour Mixer Strips by Track = Mixer-Kanalzüge nach Tonspurfarbe einfärben
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Der Kanalzug nimmt die Tonspurfarbe zu 13 %, das Namensschild zu 25 %. In Schwarz standardmäßig an.

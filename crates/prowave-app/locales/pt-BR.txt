@@ -1040,3 +1040,7 @@ Make dynamic = Tornar dinâmica
 Clear dynamics = Limpar dinâmica
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Faixa dinâmica {} dB: arraste para cima ou para baixo para alterar; clique duas vezes no anel para deixar a banda estática.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Arraste o anel para cima ou para baixo para tornar a banda dinâmica: para baixo comprime quando está alto, para cima expande.
+Appearance = Aparência
+Black = Preto
+Colour Mixer Strips by Track = Colorir as tiras da mesa pela cor da faixa
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = O corpo da tira usa a cor da faixa a 13% e a placa de nome a 25%. Ativado por padrão em Preto.

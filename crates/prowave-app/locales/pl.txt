@@ -1040,3 +1040,7 @@ Make dynamic = Uczyń dynamiczne
 Clear dynamics = Wyczyść dynamikę
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Zakres dynamiczny {} dB: przeciągnij w górę lub w dół, aby go zmienić; kliknij dwukrotnie pierścień, aby pasmo było statyczne.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Przeciągnij pierścień w górę lub w dół, aby uczyć pasmo dynamicznym: w dół kompresuje, gdy jest głośno, w górę rozszerza.
+Appearance = Wygląd
+Black = Czarny
+Colour Mixer Strips by Track = Koloruj paski miksera według koloru ścieżki
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Korpus paska przyjmuje kolor ścieżki w 13 %, tabliczka nazwy w 25 %. Domyślnie włączone w Czarnym.

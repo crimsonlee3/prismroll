@@ -1040,3 +1040,7 @@ Make dynamic = 设为动态
 Clear dynamics = 清除动态
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = 动态范围 {} dB：上下拖动可更改，双击圆环可让频段恢复静态。
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = 上下拖动圆环可使频段变为动态：向下在声音大时压缩，向上则扩展。
+Appearance = 外观
+Black = 黑色
+Colour Mixer Strips by Track = 按轨道颜色为混音器通道条着色
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = 通道条主体使用轨道颜色 13%，名称牌 25%。黑色主题默认开启。

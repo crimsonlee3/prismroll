@@ -1040,3 +1040,7 @@ Make dynamic = Зробити динамічною
 Clear dynamics = Очистити динаміку
 Dynamic range {} dB: drag up or down to change it, double-click the ring to make the band static. = Динамічний діапазон {} дБ: перетягніть угору або вниз, щоб змінити його; двічі клацніть кільце, щоб зробити смугу статичною.
 Drag the ring up or down to make the band dynamic: down compresses it when it is loud, up expands it. = Перетягніть кільце вгору або вниз, щоб зробити смугу динамічною: вниз стискає, коли гучно, вгору розширює.
+Appearance = Вигляд
+Black = Чорний
+Colour Mixer Strips by Track = Забарвлювати смуги мікшера за кольором доріжки
+The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Тіло смуги бере колір доріжки на 13 %, табличка назви — на 25 %. У чорній темі ввімкнено за замовчуванням.
