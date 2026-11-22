@@ -2812,7 +2812,7 @@ fn volume_slider(
     );
     let pushed = reduction.max(0.0);
     if pushed > 0.05 {
-        let h = (pushed / 24.0).clamp(0.0, 1.0) * gr.height();
+        let h = crate::fx_look::GrBallistics::fraction(pushed) * gr.height();
         g.rect_filled(
             Rect::from_min_max(gr.min, pos2(gr.right(), gr.top() + h)),
             1.0,
