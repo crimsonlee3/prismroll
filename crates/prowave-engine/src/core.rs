@@ -602,6 +602,9 @@ pub struct EngineState {
     /// The same two for the master bus's effects: gain reduction in dB and Space Designer input.
     pub master_reduction: f32,
     pub master_fx_input: f32,
+    /// Where each track's Sampler playhead is (0..1 of the played part of its sample), or −1
+    /// when that track's Sampler is not sounding.
+    pub sampler_playhead: [f32; MAX_TRACKS],
     /// Frames in the most recent device callback.
     pub block_frames: u32,
     /// Device-reported delay from callback to DAC, in microseconds (0 if unknown).
@@ -619,6 +622,7 @@ impl Default for EngineState {
             fx_input: [0.0; MAX_TRACKS],
             master_reduction: 0.0,
             master_fx_input: 0.0,
+            sampler_playhead: [-1.0; MAX_TRACKS],
             block_frames: 0,
             output_latency_us: 0,
         }
@@ -629,6 +633,15 @@ impl EngineState {
     /// Gain reduction in dB of the compressors of `track` (0 when there is none).
     pub fn gain_reduction(&self, track: usize) -> f32 {
         self.gain_reduction.get(track).copied().unwrap_or(0.0)
+    }
+
+    /// Where `track`'s Sampler playhead is (0..1 of the played part of its sample), or `None`
+    /// when its Sampler is not sounding.
+    pub fn sampler_playhead(&self, track: usize) -> Option<f32> {
+        self.sampler_playhead
+            .get(track)
+            .copied()
+            .filter(|f| *f >= 0.0)
     }
 
     /// The level going into the Space Designer of `track` (linear; 0 when it has none).
@@ -2151,6 +2164,8 @@ impl EngineCore {
                 continue;
             };
             let (x, y) = player.render();
+            // The Quick Sampler window draws this as a playhead over its waveform.
+            self.shown.sampler_playhead[t] = player.sampler_playhead().unwrap_or(-1.0);
             if self.track_audible[t] {
                 self.in_l[t] += finite_or_zero(x) as f64;
                 self.in_r[t] += finite_or_zero(y) as f64;

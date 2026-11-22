@@ -249,7 +249,13 @@ impl TrackTool {
                         (13.0, 7.0),
                         (13.0, 10.0),
                     ],
-                    &[(2.0, 10.0), (5.0, 10.0), (5.0, 14.5), (2.0, 14.5), (2.0, 10.0)],
+                    &[
+                        (2.0, 10.0),
+                        (5.0, 10.0),
+                        (5.0, 14.5),
+                        (2.0, 14.5),
+                        (2.0, 10.0),
+                    ],
                     &[
                         (11.0, 10.0),
                         (14.0, 10.0),
@@ -328,21 +334,36 @@ impl TrackTool {
                         (11.4, 5.0),
                         (14.0, 2.5),
                     ],
-                    &[(1.0, 12.5), (3.0, 12.5), (3.0, 14.5), (1.0, 14.5), (1.0, 12.5)],
-                    &[(13.0, 1.5), (15.0, 1.5), (15.0, 3.5), (13.0, 3.5), (13.0, 1.5)],
+                    &[
+                        (1.0, 12.5),
+                        (3.0, 12.5),
+                        (3.0, 14.5),
+                        (1.0, 14.5),
+                        (1.0, 12.5),
+                    ],
+                    &[
+                        (13.0, 1.5),
+                        (15.0, 1.5),
+                        (15.0, 3.5),
+                        (13.0, 3.5),
+                        (13.0, 1.5),
+                    ],
                 ],
                 (8.0, 8.0),
             ),
             TrackTool::Marquee => (
-                &[
-                    &[(8.0, 1.0), (8.0, 15.0)],
-                    &[(1.0, 8.0), (15.0, 8.0)],
-                ],
+                &[&[(8.0, 1.0), (8.0, 15.0)], &[(1.0, 8.0), (15.0, 8.0)]],
                 (8.0, 8.0),
             ),
             TrackTool::Flex => (
                 &[
-                    &[(2.0, 3.0), (14.0, 13.0), (14.0, 3.0), (2.0, 13.0), (2.0, 3.0)],
+                    &[
+                        (2.0, 3.0),
+                        (14.0, 13.0),
+                        (14.0, 3.0),
+                        (2.0, 13.0),
+                        (2.0, 3.0),
+                    ],
                     &[(8.0, 1.0), (8.0, 15.0)],
                 ],
                 (8.0, 8.0),
@@ -380,18 +401,9 @@ impl TrackTool {
 
 /// Draws a polyline icon (16 × 16 box) with its box's top-left corner at `at`, `scale` points
 /// per unit.
-pub fn draw_lines(
-    g: &Painter,
-    lines: &[&[(f32, f32)]],
-    at: Pos2,
-    scale: f32,
-    stroke: Stroke,
-) {
+pub fn draw_lines(g: &Painter, lines: &[&[(f32, f32)]], at: Pos2, scale: f32, stroke: Stroke) {
     for line in lines {
-        let pts: Vec<Pos2> = line
-            .iter()
-            .map(|&(x, y)| at + vec2(x, y) * scale)
-            .collect();
+        let pts: Vec<Pos2> = line.iter().map(|&(x, y)| at + vec2(x, y) * scale).collect();
         g.add(Shape::line(pts, stroke));
     }
 }
@@ -413,7 +425,13 @@ pub fn draw_icon(g: &Painter, tool: TrackTool, center: Pos2, size: f32, color: C
 pub fn draw_cursor(g: &Painter, lines: &[&[(f32, f32)]], hot: (f32, f32), pointer: Pos2) {
     let scale = 1.15;
     let at = pointer - vec2(hot.0, hot.1) * scale;
-    draw_lines(g, lines, at, scale, Stroke::new(3.4, Color32::from_black_alpha(200)));
+    draw_lines(
+        g,
+        lines,
+        at,
+        scale,
+        Stroke::new(3.4, Color32::from_black_alpha(200)),
+    );
     draw_lines(g, lines, at, scale, Stroke::new(1.4, Color32::WHITE));
 }
 
@@ -679,7 +697,11 @@ pub fn draw_hover(
         );
     }
     // Trim brackets at both edges, below the fade zones.
-    let y0 = if fades { full.top() + top } else { full.top() + 2.0 };
+    let y0 = if fades {
+        full.top() + top
+    } else {
+        full.top() + 2.0
+    };
     let y1 = full.bottom() - 2.0;
     if y1 - y0 >= 6.0 {
         for (start, on) in [
@@ -698,7 +720,10 @@ pub fn draw_hover(
                 pos2(x + tick, y1),
             ];
             g.add(Shape::line(pts.clone(), dark));
-            g.add(Shape::line(pts, Stroke::new(if on { 2.0 } else { 1.4 }, col(on))));
+            g.add(Shape::line(
+                pts,
+                Stroke::new(if on { 2.0 } else { 1.4 }, col(on)),
+            ));
         }
     }
     if fades {
@@ -708,7 +733,11 @@ pub fn draw_hover(
             (full.right() - fout.max(0.0), zone == SmartZone::FadeOut),
         ] {
             let c = pos2(x, full.top() + 3.5);
-            g.circle_filled(c, if on { 4.5 } else { 3.5 }, Color32::from_black_alpha(170));
+            g.circle_filled(
+                c,
+                if on { 4.5 } else { 3.5 },
+                Color32::from_black_alpha(170),
+            );
             g.circle_filled(c, if on { 3.5 } else { 2.6 }, col(on));
         }
         if zone == SmartZone::FadeIn || zone == SmartZone::FadeOut {
@@ -797,7 +826,14 @@ pub fn mute(p: &mut Project, v: &TracksView, t: usize, r: usize) {
 /// under that beat, when the clicked one is selected (Logic). With `repeat` (Option-click)
 /// each region is cut into pieces as long as the first one, all along it. The right pieces
 /// are selected. Returns whether anything was cut.
-pub fn scissors(p: &mut Project, v: &mut TracksView, t: usize, r: usize, at: f64, repeat: bool) -> bool {
+pub fn scissors(
+    p: &mut Project,
+    v: &mut TracksView,
+    t: usize,
+    r: usize,
+    at: f64,
+    repeat: bool,
+) -> bool {
     let mut targets = if v.is_selected(t, r) {
         v.selection()
     } else {
@@ -1099,12 +1135,24 @@ mod tests {
         let mut v = TracksView::default();
         assert!(!v.show_auto);
         v.set_tool(false, TrackTool::Zoom);
-        assert!(!v.show_auto, "an ordinary tool leaves the automation lanes alone");
+        assert!(
+            !v.show_auto,
+            "an ordinary tool leaves the automation lanes alone"
+        );
         v.set_tool(true, TrackTool::AutomationCurve);
         assert!(v.show_auto, "an automation tool needs its lanes shown");
-        assert_eq!(TrackTool::AutomationSelect.lane_mode(), crate::automation::LaneMode::Select);
-        assert_eq!(TrackTool::AutomationCurve.lane_mode(), crate::automation::LaneMode::Curve);
-        assert_eq!(TrackTool::Pointer.lane_mode(), crate::automation::LaneMode::Normal);
+        assert_eq!(
+            TrackTool::AutomationSelect.lane_mode(),
+            crate::automation::LaneMode::Select
+        );
+        assert_eq!(
+            TrackTool::AutomationCurve.lane_mode(),
+            crate::automation::LaneMode::Curve
+        );
+        assert_eq!(
+            TrackTool::Pointer.lane_mode(),
+            crate::automation::LaneMode::Normal
+        );
     }
 
     #[test]
@@ -1136,17 +1184,32 @@ mod tests {
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(20.0, 60.0));
         let (edge, _) = zone_sizes(narrow);
         assert!(edge <= 5.0 + 1e-6);
-        assert_eq!(smart_zone(narrow, narrow.center(), false, false), SmartZone::Move);
+        assert_eq!(
+            smart_zone(narrow, narrow.center(), false, false),
+            SmartZone::Move
+        );
     }
 
     #[test]
     fn audio_corners_fade_and_midi_corners_trim() {
         let r = region();
         let top = r.top() + 4.0;
-        assert_eq!(smart_zone(r, pos2(r.left() + 2.0, top), true, false), SmartZone::FadeIn);
-        assert_eq!(smart_zone(r, pos2(r.right() - 2.0, top), true, false), SmartZone::FadeOut);
-        assert_eq!(smart_zone(r, pos2(r.left() + 2.0, top), false, false), SmartZone::TrimStart);
-        assert_eq!(smart_zone(r, pos2(r.right() - 2.0, top), false, false), SmartZone::TrimEnd);
+        assert_eq!(
+            smart_zone(r, pos2(r.left() + 2.0, top), true, false),
+            SmartZone::FadeIn
+        );
+        assert_eq!(
+            smart_zone(r, pos2(r.right() - 2.0, top), true, false),
+            SmartZone::FadeOut
+        );
+        assert_eq!(
+            smart_zone(r, pos2(r.left() + 2.0, top), false, false),
+            SmartZone::TrimStart
+        );
+        assert_eq!(
+            smart_zone(r, pos2(r.right() - 2.0, top), false, false),
+            SmartZone::TrimEnd
+        );
         assert_eq!(smart_zone(r, r.center(), true, false), SmartZone::Move);
     }
 
@@ -1193,8 +1256,14 @@ mod tests {
         assert!((a.x - (full.left() + 40.0 * CURVE_AT)).abs() < 1e-6);
         assert!((b.x - (full.right() - 30.0 * CURVE_AT)).abs() < 1e-6);
         assert!((a.y - (inner.bottom() - CURVE_AT * inner.height())).abs() < 1e-4);
-        assert_eq!(pointer_zone(full, a, true, false, h), SmartZone::FadeCurveIn);
-        assert_eq!(pointer_zone(full, b, true, false, h), SmartZone::FadeCurveOut);
+        assert_eq!(
+            pointer_zone(full, a, true, false, h),
+            SmartZone::FadeCurveIn
+        );
+        assert_eq!(
+            pointer_zone(full, b, true, false, h),
+            SmartZone::FadeCurveOut
+        );
     }
 
     // ---------------------------------------------------------------- what the tools do
@@ -1227,7 +1296,10 @@ mod tests {
         let (mut p, _v) = rig();
         assert!(rename(&mut p, 0, 0, "  Verse  "));
         assert_eq!(p.tracks[0].regions[0].name, "Verse");
-        assert!(!rename(&mut p, 0, 0, "   "), "an empty name changes nothing");
+        assert!(
+            !rename(&mut p, 0, 0, "   "),
+            "an empty name changes nothing"
+        );
         assert_eq!(p.tracks[0].regions[0].name, "Verse");
     }
 
@@ -1324,7 +1396,11 @@ mod tests {
         assert!((p.region_end_beats(&regs[0]) - (start + 4.0)).abs() < 1e-6);
         assert!((p.region_start_beats(&regs[1]) - (start + 8.0)).abs() < 1e-6);
         // A click-sized marquee changes nothing.
-        let none = Marquee { from: start, to: start, ..m };
+        let none = Marquee {
+            from: start,
+            to: start,
+            ..m
+        };
         assert!(!marquee_delete(&mut p, &mut v, &none));
     }
 
@@ -1342,7 +1418,12 @@ mod tests {
         assert!((sx - 800.0).abs() < 1e-4);
         assert!((sy - 400.0).abs() < 1e-4);
         // Clamped to what the view allows.
-        let (bw, rh, _, _) = zoom_to_rect(600.0, 400.0, Rect::from_min_size(pos2(0.0, 0.0), vec2(4.0, 4.0)), vec2(400.0, 200.0));
+        let (bw, rh, _, _) = zoom_to_rect(
+            600.0,
+            400.0,
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(4.0, 4.0)),
+            vec2(400.0, 200.0),
+        );
         assert_eq!(bw, 600.0);
         assert_eq!(rh, 400.0);
     }

@@ -1454,6 +1454,23 @@ fn quick_sampler_doc(q: &crate::model::QuickSampler) -> prowave_project::QuickSa
         decay: q.decay,
         sustain: q.sustain,
         release: q.release,
+        filter_on: q.filter_on,
+        filter_mode: match q.filter_mode {
+            crate::model::QuickFilter::LowPass => "low-pass",
+            crate::model::QuickFilter::HighPass => "high-pass",
+            crate::model::QuickFilter::BandPass => "band-pass",
+        }
+        .to_string(),
+        cutoff_hz: q.cutoff_hz,
+        resonance: q.resonance,
+        filter_env: q.filter_env,
+        reverse: q.reverse,
+        xfade_ms: q.xfade_ms,
+        fade_in_ms: q.fade_in_ms,
+        fade_out_ms: q.fade_out_ms,
+        snap_zero: q.snap_zero,
+        normalise: q.normalise,
+        vel_sensitivity: q.vel_sensitivity,
     }
 }
 
@@ -1469,6 +1486,11 @@ fn quick_sampler_of(d: Option<&prowave_project::QuickSamplerDoc>) -> crate::mode
         "sustain" => QuickMode::Sustain,
         _ => QuickMode::OneShot,
     };
+    let filter_mode = match d.filter_mode.as_str() {
+        "high-pass" => crate::model::QuickFilter::HighPass,
+        "band-pass" => crate::model::QuickFilter::BandPass,
+        _ => crate::model::QuickFilter::LowPass,
+    };
     crate::quick_sampler_ui::sanitised(crate::model::QuickSampler {
         start: d.start,
         end: d.end,
@@ -1482,6 +1504,18 @@ fn quick_sampler_of(d: Option<&prowave_project::QuickSamplerDoc>) -> crate::mode
         decay: d.decay,
         sustain: d.sustain,
         release: d.release,
+        filter_on: d.filter_on,
+        filter_mode,
+        cutoff_hz: d.cutoff_hz,
+        resonance: d.resonance,
+        filter_env: d.filter_env,
+        reverse: d.reverse,
+        xfade_ms: d.xfade_ms,
+        fade_in_ms: d.fade_in_ms,
+        fade_out_ms: d.fade_out_ms,
+        snap_zero: d.snap_zero,
+        normalise: d.normalise,
+        vel_sensitivity: d.vel_sensitivity,
     })
 }
 
@@ -1847,6 +1881,18 @@ pub(crate) mod tests {
         quick.pitch_track = false;
         quick.tune_cents = 12.0;
         quick.sustain = 0.5;
+        quick.filter_on = true;
+        quick.filter_mode = crate::model::QuickFilter::BandPass;
+        quick.cutoff_hz = 1_200.0;
+        quick.resonance = 0.3;
+        quick.filter_env = -0.4;
+        quick.reverse = true;
+        quick.xfade_ms = 40.0;
+        quick.fade_in_ms = 5.0;
+        quick.fade_out_ms = 12.0;
+        quick.snap_zero = true;
+        quick.normalise = true;
+        quick.vel_sensitivity = 0.5;
         p.tracks[0].sampler = Some(SamplerUse {
             source: SamplerSource::Audio {
                 path: "/s/hit.wav".into(),
@@ -1865,6 +1911,18 @@ pub(crate) mod tests {
         assert!(!back_quick.pitch_track);
         assert!((back_quick.tune_cents - 12.0).abs() < 1e-6);
         assert!((back_quick.sustain - 0.5).abs() < 1e-6);
+        // The E6 controls are part of the project too.
+        assert!(back_quick.filter_on);
+        assert_eq!(back_quick.filter_mode, crate::model::QuickFilter::BandPass);
+        assert!((back_quick.cutoff_hz - 1_200.0).abs() < 1e-6);
+        assert!((back_quick.resonance - 0.3).abs() < 1e-6);
+        assert!((back_quick.filter_env + 0.4).abs() < 1e-6);
+        assert!(back_quick.reverse);
+        assert!((back_quick.xfade_ms - 40.0).abs() < 1e-6);
+        assert!((back_quick.fade_in_ms - 5.0).abs() < 1e-6);
+        assert!((back_quick.fade_out_ms - 12.0).abs() < 1e-6);
+        assert!(back_quick.snap_zero && back_quick.normalise);
+        assert!((back_quick.vel_sensitivity - 0.5).abs() < 1e-6);
     }
 
     #[test]

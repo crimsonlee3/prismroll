@@ -9,21 +9,26 @@
 use crate::i18n::tr;
 use crate::mixer::{channel_strip, fx_rows_for, rows, send_rows_for, Meters, NameStyle, StripKey};
 use crate::model::{Project, SoundFontUse, TrackKind, MAX_REGION_GAIN, MIN_REGION_GAIN};
+use crate::palette;
 use crate::track_icons::{draw_icon, track_icon};
-use crate::widgets::{stroke, BTN_BG, TEXT, TEXT_DIM};
+use crate::widgets::stroke;
 use crate::UiState;
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
 };
 use prowave_engine::FadeCurve;
 
-const PANEL_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-const HEADER_BG: Color32 = Color32::from_rgb(0x42, 0x42, 0x42);
-const ROW_H: f32 = 20.0;
-const HEADER_H: f32 = 24.0;
+fn panel_bg() -> Color32 {
+    palette::palette().panel
+}
+fn header_bg() -> Color32 {
+    palette::palette().ctrl
+}
+const ROW_H: f32 = 21.0;
+const HEADER_H: f32 = 26.0;
 /// The inspector's width: Logic's, which is two channel strips of the Mixer's width side by
 /// side (the selected track's and its output's).
-pub const WIDTH: f32 = 180.0;
+pub const WIDTH: f32 = 188.0;
 const LABEL_RIGHT: f32 = 76.0;
 const VALUE_LEFT: f32 = 82.0;
 const STRIPS_MIN_H: f32 = 430.0;
@@ -366,7 +371,7 @@ fn section_header(
     name: &str,
 ) -> bool {
     let resp = ui.interact(r, id(("section", key)), Sense::click());
-    g.rect_filled(r, 0.0, HEADER_BG);
+    g.rect_filled(r, 0.0, header_bg());
     g.line_segment(
         [r.left_bottom(), r.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x2a)),
@@ -385,13 +390,17 @@ fn section_header(
             c + vec2(-2.0, 4.0),
         ]
     };
-    g.add(Shape::convex_polygon(tri, TEXT, Stroke::NONE));
+    g.add(Shape::convex_polygon(
+        tri,
+        palette::palette().text,
+        Stroke::NONE,
+    ));
     let t = g.text(
         pos2(r.left() + 24.0, r.center().y),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(12.5),
-        TEXT_DIM,
+        palette::palette().label,
     );
     let name_left = t.right() + 5.0;
     let font = FontId::proportional(12.5);
@@ -401,7 +410,7 @@ fn section_header(
         Align2::LEFT_CENTER,
         shown,
         font,
-        TEXT,
+        palette::palette().text,
     );
     resp.clicked()
 }
@@ -437,7 +446,7 @@ fn checkbox(ui: &Ui, g: &Painter, at: Pos2, key: &str, value: bool, enabled: boo
         r,
         2.5,
         if value {
-            crate::widgets::BLUE
+            crate::palette::palette().accent
         } else {
             Color32::from_gray(0x2c)
         },
@@ -466,7 +475,7 @@ fn popup(
     enabled: bool,
 ) -> Option<egui::Response> {
     let col = if enabled {
-        TEXT
+        palette::palette().text
     } else {
         Color32::from_gray(0x70)
     };
@@ -478,7 +487,7 @@ fn popup(
         if hovered {
             Color32::from_gray(0x5c)
         } else if enabled {
-            BTN_BG
+            palette::palette().ctrl
         } else {
             Color32::from_gray(0x44)
         },
@@ -520,7 +529,7 @@ fn drag_value(
     enabled: bool,
 ) -> Option<i32> {
     let col = if enabled {
-        TEXT
+        palette::palette().text
     } else {
         Color32::from_gray(0x70)
     };
@@ -566,7 +575,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let panel = ui.available_rect_before_wrap();
     ui.allocate_rect(panel, Sense::hover());
     let g = ui.painter_at(panel);
-    g.rect_filled(panel, 0.0, PANEL_BG);
+    g.rect_filled(panel, 0.0, panel_bg());
     let left = panel.left();
     let w = panel.width();
 
@@ -791,13 +800,17 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 c + vec2(-2.0, 3.5),
             ]
         };
-        g.add(Shape::convex_polygon(tri, TEXT_DIM, Stroke::NONE));
+        g.add(Shape::convex_polygon(
+            tri,
+            palette::palette().label,
+            Stroke::NONE,
+        ));
         g.text(
             pos2(left + 22.0, more.center().y),
             Align2::LEFT_CENTER,
             tr("More"),
             FontId::proportional(11.5),
-            TEXT_DIM,
+            palette::palette().label,
         );
         y += ROW_H;
         if s.inspector.more_open {

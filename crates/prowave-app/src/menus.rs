@@ -372,7 +372,10 @@ pub(crate) fn is_checkable(label: &str) -> bool {
 /// bar at the top of the screen instead (`native_menu`).
 pub const IN_WINDOW: bool = !cfg!(target_os = "macos");
 
-/// Colours of one menu look.
+/// Colours of one menu look, read from the palette in use (design handoff §2). `light` is the
+/// Smart Controls button's preview of the light macOS menus; the Light palette already gives
+/// the light look everywhere.
+#[derive(Clone, Copy)]
 struct Look {
     bar: Color32,
     bar_text: Color32,
@@ -384,34 +387,22 @@ struct Look {
     separator: Color32,
 }
 
-const DARK: Look = Look {
-    bar: Color32::from_rgb(0x3a, 0x3a, 0x3c),
-    bar_text: Color32::from_rgb(0xdc, 0xdc, 0xdc),
-    menu: Color32::from_rgb(0x4a, 0x4a, 0x4c),
-    text: Color32::from_rgb(0xe6, 0xe6, 0xe6),
-    dim: Color32::from_rgb(0x8a, 0x8a, 0x8c),
-    hover: Color32::from_rgb(0x2f, 0x6f, 0xd8),
-    hover_text: Color32::WHITE,
-    separator: Color32::from_rgb(0x5e, 0x5e, 0x60),
-};
-
-/// macOS light menu bar and menus, as in Logic with the system in light mode.
-const LIGHT: Look = Look {
-    bar: Color32::from_rgb(0xf5, 0xf5, 0xf5),
-    bar_text: Color32::from_rgb(0x1d, 0x1d, 0x1f),
-    menu: Color32::from_rgb(0xec, 0xec, 0xec),
-    text: Color32::from_rgb(0x1d, 0x1d, 0x1f),
-    dim: Color32::from_rgb(0xa8, 0xa8, 0xaa),
-    hover: Color32::from_rgb(0x2f, 0x7b, 0xf6),
-    hover_text: Color32::WHITE,
-    separator: Color32::from_rgb(0xd2, 0xd2, 0xd4),
-};
-
-fn look(light: bool) -> &'static Look {
-    if light {
-        &LIGHT
+fn look(light: bool) -> Look {
+    let id = if light {
+        crate::palette::PaletteId::Light
     } else {
-        &DARK
+        crate::palette::current()
+    };
+    let p = crate::palette::palette_for(id);
+    Look {
+        bar: p.bar,
+        bar_text: p.text,
+        menu: p.raise_,
+        text: p.text,
+        dim: p.dim,
+        hover: p.sel,
+        hover_text: p.text,
+        separator: p.hair2,
     }
 }
 
@@ -1110,7 +1101,7 @@ fn recent_items(ui: &mut egui::Ui, s: &mut crate::UiState, look: &Look) {
 
 /// The entries of one menu or submenu.
 fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::UiState) {
-    let look = look(s.light_menus);
+    let look = &look(s.light_menus);
     let labels: Vec<String> = items.iter().map(|it| it.to_string()).collect();
     ui.set_width(menu_width(ui, &labels));
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -1143,7 +1134,9 @@ fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::Ui
 }
 
 fn menu(ui: &mut egui::Ui, title: &str, items: &[&str], p: &mut Project, s: &mut crate::UiState) {
-    let title = egui::RichText::new(tr(title)).color(look(s.light_menus).bar_text);
+    let title = egui::RichText::new(tr(title))
+        .size(12.0)
+        .color(look(s.light_menus).bar_text);
     ui.menu_button(title, |ui| entries(ui, items, p, s));
 }
 
@@ -1152,23 +1145,19 @@ fn menu_style(light: bool) -> impl Fn(&mut egui::Style) + Send + Sync + 'static 
     move |style: &mut egui::Style| {
         egui::containers::menu::menu_style(style);
         let l = look(light);
-        let hover_fill = if light {
-            Color32::from_rgb(0xdc, 0xdc, 0xdc)
-        } else {
-            Color32::from_rgb(0x55, 0x55, 0x58)
-        };
+        let hover_fill = l.hover;
         let v = &mut style.visuals;
         v.window_fill = l.menu;
         v.window_stroke = Stroke::new(1.0, l.separator);
-        v.menu_corner_radius = egui::CornerRadius::same(6);
+        v.menu_corner_radius = egui::CornerRadius::same(8);
         v.override_text_color = None;
         v.widgets.noninteractive.fg_stroke.color = l.text;
         v.widgets.inactive.fg_stroke.color = l.bar_text;
         v.widgets.hovered.weak_bg_fill = hover_fill;
-        v.widgets.hovered.fg_stroke.color = l.bar_text;
+        v.widgets.hovered.fg_stroke.color = l.hover_text;
         v.widgets.open.weak_bg_fill = hover_fill;
-        v.widgets.open.fg_stroke.color = l.bar_text;
-        v.widgets.active.fg_stroke.color = l.bar_text;
+        v.widgets.open.fg_stroke.color = l.hover_text;
+        v.widgets.active.fg_stroke.color = l.hover_text;
     }
 }
 
@@ -1232,15 +1221,28 @@ pub fn menu_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState) -> f
         .style(menu_style(light))
         .config(egui::containers::menu::MenuConfig::new().style(menu_style(light)));
     bar.ui(ui, |ui| {
+        let l = look(light);
+        // The design's menu bar: 12 px items, 18 px apart, the project title centred in `dim`.
+        ui.spacing_mut().item_spacing.x = 18.0;
         ui.label(
             egui::RichText::new("Pro Wave")
+                .size(12.0)
                 .strong()
-                .color(look(light).bar_text),
+                .color(l.bar_text),
         );
         for (title, items) in MENUS {
             menu(ui, title, items, p, s);
         }
         status_line(ui, p, s);
+        let bar_rect = ui.max_rect();
+        let title = format!("{} — Tracks", p.name);
+        ui.painter().text(
+            bar_rect.center(),
+            Align2::CENTER_CENTER,
+            &title,
+            FontId::proportional(12.0),
+            l.dim,
+        );
         ui.cursor().left()
     })
     .inner
