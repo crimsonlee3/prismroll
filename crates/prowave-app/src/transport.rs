@@ -5,6 +5,7 @@
 //! same on Windows, Linux and macOS.
 use crate::file_browser::Tab;
 use crate::i18n::{tr, trf};
+use crate::palette;
 use crate::{
     model::{Project, SigPart},
     Bottom, UiState,
@@ -15,18 +16,26 @@ use egui::{
     StrokeKind, Ui,
 };
 
-const BAR_BG: Color32 = Color32::from_rgb(0x47, 0x47, 0x47);
-const SEG_BG: Color32 = Color32::from_rgb(0x56, 0x56, 0x56);
-const SEG_BORDER: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-const SEG_ON: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
-const ICON: Color32 = Color32::from_rgb(0xb4, 0xb4, 0xb4);
-const ICON_ON: Color32 = Color32::from_rgb(0xec, 0xec, 0xec);
-const ICON_DIM: Color32 = Color32::from_rgb(0x7a, 0x7a, 0x7a);
-const LCD_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
-const LCD_TEXT: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
-const LCD_MID: Color32 = Color32::from_rgb(0x9c, 0x9c, 0x9c);
-const LCD_DIM: Color32 = Color32::from_rgb(0x4e, 0x4e, 0x50);
-const PLAY_GREEN: Color32 = Color32::from_rgb(0x30, 0xa8, 0x4b);
+/// The bar's fill (design handoff §2: the palette's `bar`).
+fn bar_bg() -> Color32 {
+    palette::palette().bar
+}
+/// A button's resting fill.
+fn seg_bg() -> Color32 {
+    palette::palette().ctrl
+}
+fn seg_border() -> Color32 {
+    palette::palette().hair
+}
+fn icon() -> Color32 {
+    palette::palette().label
+}
+fn icon_on() -> Color32 {
+    palette::palette().text
+}
+fn icon_dim() -> Color32 {
+    palette::palette().dim
+}
 /// The LCD while recording turns red, as in Logic.
 const LCD_REC_BG: Color32 = Color32::from_rgb(19, 10, 10);
 const LCD_REC_TEXT: Color32 = Color32::from_rgb(244, 98, 86);
@@ -45,6 +54,7 @@ struct LcdColors {
 
 impl LcdColors {
     fn new(recording: bool) -> Self {
+        let p = palette::palette();
         if recording {
             Self {
                 bg: LCD_REC_BG,
@@ -54,18 +64,27 @@ impl LcdColors {
             }
         } else {
             Self {
-                bg: LCD_BG,
-                text: LCD_TEXT,
-                mid: LCD_MID,
-                dim: LCD_DIM,
+                bg: p.lcd_bottom,
+                text: p.text,
+                mid: p.label,
+                dim: p.dim,
             }
         }
     }
 }
 
-const REC_RED: Color32 = Color32::from_rgb(0xe6, 0x34, 0x2c);
-const CYCLE_YELLOW: Color32 = Color32::from_rgb(0xe8, 0xa6, 0x2a);
-const PURPLE: Color32 = Color32::from_rgb(0x9b, 0x3f, 0xd6);
+/// The record glyph (arm red, handoff §2's fixed colours).
+fn rec_red() -> Color32 {
+    palette::ARM
+}
+/// The cycle state's yellow.
+fn cycle_yellow() -> Color32 {
+    palette::CYCLE
+}
+/// Count-in and metronome, Logic's purple.
+fn purple() -> Color32 {
+    palette::VCA
+}
 
 fn stroke(c: Color32) -> Stroke {
     Stroke::new(1.4, c)
@@ -283,6 +302,17 @@ fn icon_cycle(g: &Painter, r: Rect, c: Color32) {
     );
 }
 
+/// The record glyph: a filled red dot (handoff §1: Record = #ff5468 glyph).
+fn icon_rec(g: &Painter, r: Rect, c: Color32) {
+    g.circle_filled(r.center(), 6.5, c);
+}
+
+/// Capture Recording: a red dot inside a ring.
+fn icon_capture(g: &Painter, r: Rect, c: Color32) {
+    g.circle_stroke(r.center(), 7.5, stroke(c));
+    g.circle_filled(r.center(), 4.8, rec_red());
+}
+
 fn icon_low_latency(g: &Painter, r: Rect, c: Color32) {
     // Shield with a check mark.
     let p = r.center();
@@ -382,58 +412,50 @@ fn icon_browsers(g: &Painter, r: Rect, c: Color32) {
     let back = Rect::from_center_size(p + vec2(2.5, -2.0), vec2(11.0, 9.0));
     let front = Rect::from_center_size(p + vec2(-2.0, 2.5), vec2(11.0, 9.0));
     g.rect_stroke(back, 1.5, stroke(c), StrokeKind::Middle);
-    g.rect_filled(front, 1.5, BAR_BG);
+    g.rect_filled(front, 1.5, bar_bg());
     g.rect_stroke(front, 1.5, stroke(c), StrokeKind::Middle);
 }
 
 // ---------------------------------------------------------------- widgets
 
-/// A joined segmented control (Logic's grouped toolbar buttons). Returns the clicked index.
-fn segmented(
-    ui: &Ui,
-    g: &Painter,
-    left: f32,
-    cy: f32,
-    key: &str,
-    items: &[(IconFn, bool)],
-) -> Option<usize> {
-    let seg = vec2(30.0, 24.0);
-    let full = Rect::from_min_size(
-        pos2(left, cy - seg.y / 2.0),
-        vec2(seg.x * items.len() as f32, seg.y),
-    );
-    g.rect_filled(full, 5.0, SEG_BG);
+/// The seven view toggles on the bar's left (design handoff §1: 26 px squares, radius 7,
+/// 2 px apart; on = `sel` fill with a 1 px accent ring). Returns the clicked index.
+fn view_toggles(ui: &Ui, g: &Painter, left: f32, cy: f32, items: &[(IconFn, bool)]) -> Option<usize> {
+    let side = 26.0;
+    let gap = 2.0;
     let mut hit = None;
     for (i, (draw, on)) in items.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(left + i as f32 * seg.x, full.top()), seg);
+        let x = left + i as f32 * (side + gap);
+        let r = Rect::from_min_size(pos2(x, cy - side / 2.0), vec2(side, side));
+        let p = palette::palette();
         if *on {
-            let cr = CornerRadius {
-                nw: if i == 0 { 5 } else { 0 },
-                sw: if i == 0 { 5 } else { 0 },
-                ne: if i + 1 == items.len() { 5 } else { 0 },
-                se: if i + 1 == items.len() { 5 } else { 0 },
-            };
-            g.rect_filled(r, cr, SEG_ON);
-        }
-        if i > 0 {
-            g.line_segment(
-                [
-                    pos2(r.left(), r.top() + 4.0),
-                    pos2(r.left(), r.bottom() - 4.0),
-                ],
-                Stroke::new(1.0, SEG_BORDER),
+            g.rect_filled(r, 7.0, p.sel);
+            g.rect_stroke(
+                r,
+                7.0,
+                Stroke::new(1.0, p.accent.gamma_multiply(0.45)),
+                StrokeKind::Inside,
             );
+            draw(g, r, p.text);
+        } else {
+            if ui
+                .interact(r, egui::Id::unique(("control_bar", "view", i)), Sense::click())
+                .hovered()
+            {
+                g.rect_filled(r, 7.0, p.hover);
+            }
+            draw(g, r, p.label);
         }
-        draw(g, r, if *on { ICON_ON } else { ICON });
-        if clicked(ui, r, &format!("{key}{i}")) {
+        if clicked(ui, r, &format!("view{i}")) {
             hit = Some(i);
         }
     }
-    g.rect_stroke(full, 5.0, Stroke::new(1.0, SEG_BORDER), StrokeKind::Inside);
     hit
 }
 
-/// Transport-style button: icon only, or icon on a coloured rounded square when active.
+/// Transport-style button: icon only, or icon on a tinted rounded square when active
+/// (design handoff §1: 34 × 30, radius 8, 4 px apart; a lit state is the state colour at
+/// 16 % with a 1 px ring at 55 %).
 fn tbutton(
     ui: &Ui,
     g: &Painter,
@@ -443,13 +465,17 @@ fn tbutton(
     active_bg: Option<Color32>,
     icon: Color32,
 ) -> bool {
-    let r = Rect::from_center_size(center, vec2(30.0, 26.0));
+    let r = Rect::from_center_size(center, vec2(34.0, 30.0));
     let resp = ui.interact(r, egui::Id::unique(("control_bar", key)), Sense::click());
     tip(&resp, key);
     if let Some(bg) = active_bg {
-        g.rect_filled(r, 6.0, bg);
+        // 16 % fill, 55 % ring of the state colour (handoff §1's transport states).
+        let fill = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 41);
+        let ring = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 140);
+        g.rect_filled(r, 8.0, fill);
+        g.rect_stroke(r, 8.0, Stroke::new(1.0, ring), StrokeKind::Inside);
     } else if resp.hovered() {
-        g.rect_filled(r, 6.0, Color32::from_white_alpha(14));
+        g.rect_filled(r, 8.0, palette::palette().hover);
     }
     draw(g, r, icon);
     resp.clicked()
@@ -526,6 +552,10 @@ fn take_steps(leftover: &mut f32, delta_px: f32, px_per_step: f32) -> i32 {
     steps as i32
 }
 
+/// The LCD: 42 px tall, radius 10, a `lcd` gradient with a 1 px inset `hair2` edge and a soft
+/// inner shadow; cells split by `hair`, 12 px side padding (design handoff §1). Position is
+/// 20 px mono over the 10.5 px time; tempo, signature and key are 15 px mono over a 9.5 px
+/// caps label; CPU and DSK are 46 × 4 bars.
 fn lcd(
     ui: &mut Ui,
     g: &Painter,
@@ -536,67 +566,137 @@ fn lcd(
     hd_load: f32,
 ) {
     let pal = LcdColors::new(p.recording);
-    g.rect_filled(rect, 6.0, pal.bg);
+    let th = palette::palette();
+    g.rect_filled(rect, 10.0, pal.bg);
+    // The gradient's lit top half (the design's `lcd` runs from #06090e to #0a0f16 in Dark).
+    if !p.recording {
+        let top_half = Rect::from_min_max(rect.min, pos2(rect.right(), rect.center().y));
+        g.rect_filled(
+            top_half,
+            CornerRadius {
+                nw: 10,
+                ne: 10,
+                sw: 0,
+                se: 0,
+            },
+            th.lcd_top,
+        );
+    }
+    g.rect_stroke(rect, 10.0, Stroke::new(1.0, th.hair2), StrokeKind::Inside);
     g.rect_stroke(
-        rect,
-        6.0,
-        Stroke::new(1.0, Color32::from_gray(0x10)),
+        rect.shrink(2.0),
+        8.0,
+        Stroke::new(1.0, Color32::from_black_alpha(45)),
         StrokeKind::Inside,
     );
+
+    // Cell edges: position, locators, tempo, signature, key, load meters. 12 px inner padding.
+    let scale = rect.width() / LCD_WIDTH;
+    let at = |x: f32| rect.left() + x * scale;
+    let cells = [
+        at(0.0),
+        at(148.0),
+        at(244.0),
+        at(322.0),
+        at(378.0),
+        at(436.0),
+        at(550.0),
+    ];
+    for x in &cells[1..cells.len() - 1] {
+        g.line_segment(
+            [pos2(*x, rect.top() + 7.0), pos2(*x, rect.bottom() - 7.0)],
+            Stroke::new(1.0, th.hair),
+        );
+    }
+    let mids = |i: usize| {
+        Rect::from_min_max(
+            pos2(cells[i], rect.top()),
+            pos2(cells[i + 1], rect.bottom()),
+        )
+    };
+    let mono = |size: f32| FontId::monospace(size);
+    let small_caps = FontId::proportional(9.5);
     let top = rect.top() + 4.0;
     let bot = rect.center().y + 1.0;
-    let x0 = rect.left();
 
     // Column 1: SMPTE over bars/beats. Right-click the time for its frame rate and the MIDI
     // Time Code ports.
+    let pos_cell = mids(0);
     let smpte = ui
         .interact(
-            Rect::from_min_size(pos2(x0 + 4.0, rect.top()), vec2(150.0, bot - rect.top())),
+            pos_cell,
             egui::Id::unique(("control_bar", "smpte")),
             Sense::click(),
         )
         .on_hover_text(tr("Right-click for the SMPTE and synchronization settings"));
     crate::widgets::context_menu(&smpte, |ui| crate::sync_menu::items(ui, p));
-    let mut job = LayoutJob::default();
-    lcd_seg(&mut job, &p.timecode(), 0, 18.0, pal.text, pal.dim);
-    g.galley(pos2(x0 + 8.0, top), g.layout_job(job), pal.text);
-    let pos = p.bbdt(p.position_beats);
-    g.galley(
-        pos2(x0 + 14.0, bot),
-        g.layout_job(position_job(pos, 18.0, pal.text, pal.dim)),
+    let (bar, beat, div, tick) = p.bbdt(p.position_beats);
+    let position = format!("{bar} . {beat} . {div} . {tick:03}");
+    let fit = |text: &str, size: f32, max_w: f32| -> FontId {
+        let w = g
+            .layout_no_wrap(text.to_owned(), mono(size), pal.text)
+            .size()
+            .x;
+        if w > max_w {
+            mono((size * max_w / w).max(8.0))
+        } else {
+            mono(size)
+        }
+    };
+    let inner_w = pos_cell.width() - 24.0;
+    g.text(
+        pos2(pos_cell.left() + 12.0, top),
+        Align2::LEFT_TOP,
+        &position,
+        fit(&position, 20.0, inner_w),
         pal.text,
     );
-
-    // Column 2: left/right locators (dimmer).
-    let l = p.bbdt(p.cycle_start);
-    let r = p.bbdt(p.cycle_end);
-    g.galley(
-        pos2(x0 + 158.0, top + 1.0),
-        g.layout_job(position_job(l, 15.0, pal.mid, pal.dim)),
+    let time = p.timecode();
+    g.text(
+        pos2(pos_cell.left() + 12.0, bot),
+        Align2::LEFT_TOP,
+        &time,
+        fit(&time, 10.5, inner_w),
         pal.mid,
     );
-    g.galley(
-        pos2(x0 + 158.0, bot + 1.0),
-        g.layout_job(position_job(r, 15.0, pal.mid, pal.dim)),
-        pal.mid,
+
+    // Column 2: the cycle locators, dim.
+    let loc = mids(1);
+    let (l, r) = (p.bbdt(p.cycle_start), p.bbdt(p.cycle_end));
+    for (row, (b, be, dv, tk)) in [(0, l), (1, r)] {
+        let text = format!("{b} . {be} . {dv} . {tk:03}");
+        g.text(
+            pos2(loc.left() + 10.0, if row == 0 { top + 2.0 } else { bot }),
+            Align2::LEFT_TOP,
+            &text,
+            fit(&text, 11.0, loc.width() - 20.0),
+            pal.dim,
+        );
+    }
+    // The locators' bracket shape, so the two numbers read as a range.
+    g.line_segment(
+        [
+            pos2(loc.left() + 3.0, rect.top() + 10.0),
+            pos2(loc.left() + 3.0, rect.bottom() - 10.0),
+        ],
+        Stroke::new(1.0, th.hair2),
     );
 
     // Column 3: tempo (drag vertically to change it, like Logic).
-    let tempo_rect = Rect::from_min_size(pos2(x0 + 248.0, rect.top()), vec2(76.0, rect.height()));
+    let tempo_cell = mids(2);
     let resp = ui.interact(
-        tempo_rect,
+        tempo_cell,
         egui::Id::unique(("control_bar", "tempo")),
         Sense::click_and_drag(),
     );
-    // Logic lets you type the tempo as well as drag it.
     if resp.double_clicked() {
         s.tempo_edit = Some(format!("{:.2}", p.tempo_at(p.position_beats)));
         s.tempo_edit_fresh = true;
     }
     if s.tempo_edit.is_some() {
         let edit = Rect::from_min_size(
-            pos2(tempo_rect.center().x - 36.0, tempo_rect.top() + 1.0),
-            vec2(72.0, 22.0),
+            pos2(tempo_cell.center().x - 34.0, tempo_cell.top() + 3.0),
+            vec2(68.0, 20.0),
         );
         let fresh = std::mem::take(&mut s.tempo_edit_fresh);
         let mut text = s.tempo_edit.take().unwrap_or_default();
@@ -607,7 +707,7 @@ fn lcd(
                 .id(egui::Id::unique(("control_bar", "tempo_edit")))
                 .align(egui::Align2::CENTER_CENTER)
                 .font(egui::TextStyle::Body)
-                .desired_width(70.0),
+                .desired_width(66.0),
         );
         if fresh {
             field.request_focus();
@@ -633,41 +733,38 @@ fn lcd(
             s.tempo_edit = Some(text);
         }
     }
-    // With a Tempo track, this is the tempo at the playhead, and dragging changes that one.
     let tempo_now = p.tempo_at(p.position_beats);
     if resp.dragged() {
         p.set_tempo_at(p.position_beats, tempo_now - resp.drag_delta().y * 0.5);
     }
+    let tempo = format!("{:.2}", tempo_now);
     g.text(
-        pos2(tempo_rect.center().x, top),
+        pos2(tempo_cell.center().x, top),
         Align2::CENTER_TOP,
-        format!("{:.2}", p.tempo_at(p.position_beats)),
-        FontId::proportional(18.0),
+        &tempo,
+        fit(&tempo, 15.0, tempo_cell.width() - 10.0),
         pal.text,
     );
     g.text(
-        pos2(tempo_rect.center().x, bot + 2.0),
+        pos2(tempo_cell.center().x, bot + 1.0),
         Align2::CENTER_TOP,
-        tr("Keep Tempo"),
-        fitting_font(g, tr("Keep Tempo"), 12.0, 70.0),
-        pal.text,
+        tr("Keep Tempo").to_uppercase(),
+        small_caps.clone(),
+        pal.dim,
     );
 
     // Column 4: time signature / division. Drag the numerator or the denominator up or down,
     // like the tempo.
-    let sig_x = x0 + 352.0;
-    let half = vec2(24.0, bot - rect.top());
+    let sig_cell = mids(3);
+    let sig_x = sig_cell.center().x;
+    let half = vec2(sig_cell.width() / 2.0, sig_cell.height());
     for (part, left) in [
-        (SigPart::Numerator, sig_x - 24.0),
+        (SigPart::Numerator, sig_cell.left()),
         (SigPart::Denominator, sig_x),
     ] {
         let id = egui::Id::unique(("control_bar", "signature", part as u8));
         let resp = ui
-            .interact(
-                Rect::from_min_size(pos2(left, rect.top()), half),
-                id,
-                Sense::drag(),
-            )
+            .interact(Rect::from_min_size(pos2(left, rect.top()), half), id, Sense::drag())
             .on_hover_cursor(egui::CursorIcon::ResizeVertical)
             .on_hover_text(tr("Drag to change the time signature"));
         let mut leftover = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
@@ -685,98 +782,89 @@ fn lcd(
             p.step_signature_at(bar0, part, steps);
         }
     }
+    let (num, den) = p.signature_of_bar(p.beats_to_bar(p.position_beats) as u32);
+    let sig = format!("{num}/{den}");
     g.text(
         pos2(sig_x, top),
         Align2::CENTER_TOP,
-        {
-            let (num, den) = p.signature_of_bar(p.beats_to_bar(p.position_beats) as u32);
-            format!("{num}/{den}")
-        },
-        FontId::proportional(18.0),
+        &sig,
+        fit(&sig, 15.0, sig_cell.width() - 8.0),
         pal.text,
     );
     g.text(
-        pos2(sig_x, bot + 2.0),
+        pos2(sig_x, bot + 1.0),
         Align2::CENTER_TOP,
         "1/16",
-        FontId::proportional(13.0),
-        pal.text,
+        small_caps.clone(),
+        pal.dim,
     );
 
-    // Column 5: MIDI in/out activity.
+    // Column 5: the project key.
+    let key_cell = mids(4);
+    let key = key_text(p.key);
     g.text(
-        pos2(x0 + 392.0, top + 3.0),
-        Align2::LEFT_TOP,
-        tr("No In"),
-        fitting_font(g, tr("No In"), 11.5, 44.0),
+        pos2(key_cell.center().x, top),
+        Align2::CENTER_TOP,
+        &key,
+        fit(&key, 15.0, key_cell.width() - 8.0),
         pal.text,
     );
     g.text(
-        pos2(x0 + 392.0, bot + 2.0),
-        Align2::LEFT_TOP,
-        tr("No Out"),
-        fitting_font(g, tr("No Out"), 11.5, 44.0),
-        pal.text,
+        pos2(key_cell.center().x, bot + 1.0),
+        Align2::CENTER_TOP,
+        tr("Key").to_uppercase(),
+        small_caps,
+        pal.dim,
     );
 
-    // A hairline between the timing values and the load meters.
-    g.line_segment(
-        [
-            pos2(rect.right() - 128.0, rect.top() + 6.0),
-            pos2(rect.right() - 128.0, rect.bottom() - 6.0),
-        ],
-        Stroke::new(1.0, Color32::from_black_alpha(90)),
-    );
-    // Column 6: CPU (audio-callback DSP load) and HD (disk streaming load) meters.
+    // Column 6: CPU (audio-callback DSP load) and DSK (disk streaming load) bars, 46 × 4.
+    let cpu_cell = mids(5);
     for (i, (label, load, hint)) in [
         ("CPU", cpu_load, tr("Audio DSP load: {}%")),
-        ("HD", hd_load, tr("Disk streaming load: {}%")),
+        ("DSK", hd_load, tr("Disk streaming load: {}%")),
     ]
     .into_iter()
     .enumerate()
     {
-        let y = rect.top() + 13.0 + i as f32 * 19.0;
-        let label_x = rect.right() - 118.0;
+        let y = rect.top() + 13.0 + i as f32 * 15.0;
+        let label_x = cpu_cell.left() + 8.0;
         g.text(
             pos2(label_x, y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(8.5),
+            FontId::proportional(9.0),
             pal.dim,
         );
-        let m = Rect::from_min_size(pos2(label_x + 26.0, y - 3.0), vec2(58.0, 6.0));
+        let m = Rect::from_min_size(pos2(label_x + 26.0, y - 2.0), vec2(46.0, 4.0));
         if label == "CPU" {
             // Clicking the CPU meter shows how the machine's cores are being used.
-            let hit = Rect::from_min_size(pos2(label_x - 6.0, y - 8.0), vec2(96.0, 16.0));
+            let hit = m.expand2(vec2(10.0, 6.0));
             let r = ui.interact(hit, egui::Id::unique("control_bar_cores"), Sense::click());
             if r.clicked() {
                 s.show_cores = !s.show_cores;
             }
-            r.on_hover_text("CPU load: click for the cores");
+            r.on_hover_text(tr("CPU load: click for the cores"));
         }
-        g.rect_filled(m, 1.0, Color32::from_gray(0x2c));
-        // A load that is not a real number must not paint an overload: the meter read 100% red
-        // while idle, which is the worst possible lie for a CPU meter.
+        g.rect_filled(m, 2.0, th.hair);
         let load = if load.is_finite() {
             load.clamp(0.0, 1.0)
         } else {
             0.0
         };
         let fill = Rect::from_min_size(m.min, vec2(m.width() * load, m.height()));
-        let color = if load >= 0.9 {
-            Color32::from_rgb(0xe0, 0x40, 0x30)
-        } else {
-            pal.text
-        };
-        g.rect_filled(fill, 1.0, color);
-        g.text(
-            pos2(m.right() + 5.0, y),
-            Align2::LEFT_CENTER,
-            format!("{:.0}%", load * 100.0),
-            FontId::proportional(8.0),
-            pal.dim,
+        g.rect_filled(
+            fill,
+            2.0,
+            if load >= 0.9 {
+                palette::ARM
+            } else {
+                palette::PLAY
+            },
         );
-        let hover = m.expand2(vec2(14.0, 4.0)).with_min_x(label_x - 6.0);
+        let hover = m
+            .expand2(vec2(4.0, 4.0))
+            .with_min_x(label_x - 2.0)
+            .with_max_x(m.right());
         ui.interact(
             hover,
             egui::Id::unique(("lcd", "meter", label)),
@@ -784,146 +872,73 @@ fn lcd(
         )
         .on_hover_text(trf(hint, &[&format!("{:.0}", load * 100.0)]));
     }
-
-    // Chevron (display mode menu).
-    let c = pos2(rect.right() - 11.0, rect.center().y);
-    g.add(Shape::line(
-        vec![
-            c + vec2(-4.0, -2.0),
-            c + vec2(0.0, 2.0),
-            c + vec2(4.0, -2.0),
-        ],
-        Stroke::new(1.6, pal.mid),
-    ));
-    g.line_segment(
-        [
-            pos2(rect.right() - 22.0, rect.top() + 6.0),
-            pos2(rect.right() - 22.0, rect.bottom() - 6.0),
-        ],
-        Stroke::new(1.0, Color32::from_gray(0x2a)),
-    );
 }
 
-/// Level (0..1) for a peak amplitude: -60 dB at the left end, +6 dB at the right end.
-fn meter_frac(peak: f32) -> f32 {
-    if peak <= 1e-6 {
-        return 0.0;
+/// "Cmaj" as the LCD's "C maj".
+fn key_text(key: &str) -> String {
+    match key.strip_suffix("maj") {
+        Some(root) => format!("{root} maj"),
+        None => match key.strip_suffix("min") {
+            Some(root) => format!("{root} min"),
+            None => key.to_string(),
+        },
     }
-    ((20.0 * peak.log10() + 60.0) / 66.0).clamp(0.0, 1.0)
 }
 
-/// Master volume as in Logic Pro: a dark pill holding two thin stereo meter bars (green, yellow
-/// above -6 dB, red above 0 dB) with a translucent round knob sliding over them.
+/// Master volume (design handoff §1): a 112 px track, 4 px tall, the accent fill (a gradient
+/// from 50 % to 100 %), and a 16 px near-white thumb with a drop shadow.
 pub(crate) fn master_volume(
     ui: &Ui,
     g: &Painter,
     p: &mut Project,
     rect: Rect,
-    peaks: Option<(f32, f32)>,
+    _peaks: Option<(f32, f32)>,
     id: egui::Id,
 ) {
-    const RAD: f32 = 10.0;
-    let travel = (rect.left() + RAD + 1.0, rect.right() - RAD - 1.0);
-    let resp = ui.interact(rect.expand2(vec2(4.0, 4.0)), id, Sense::click_and_drag());
+    let th = palette::palette();
+    let track = Rect::from_min_max(
+        pos2(rect.left() + 8.0, rect.center().y - 2.0),
+        pos2(rect.right() - 8.0, rect.center().y + 2.0),
+    );
+    let travel = (track.left(), track.right());
+    let resp = ui.interact(rect.expand2(vec2(2.0, 2.0)), id, Sense::click_and_drag());
     if let Some(pt) = resp.interact_pointer_pos() {
         p.master_vol = ((pt.x - travel.0) / (travel.1 - travel.0)).clamp(0.0, 1.0);
     }
-
-    // Pill with a soft inner edge.
-    let r = rect.height() / 2.0;
-    g.rect_filled(rect, r, Color32::from_gray(0x2b));
-    g.rect_stroke(
-        rect,
-        r,
-        Stroke::new(1.0, Color32::from_gray(0x4c)),
-        egui::StrokeKind::Inside,
+    let thumb_x = travel.0 + (travel.1 - travel.0) * p.master_vol;
+    g.rect_filled(track, 2.0, th.hair2);
+    // The filled part: the accent, lit from the left to the thumb.
+    let fill = Rect::from_min_max(track.min, pos2(thumb_x, track.bottom()));
+    g.rect_filled(
+        fill,
+        2.0,
+        Color32::from_rgba_unmultiplied(th.accent.r(), th.accent.g(), th.accent.b(), 140),
     );
-    g.rect_stroke(
-        rect.shrink(1.5),
-        r - 1.5,
-        Stroke::new(1.0, Color32::from_gray(0x1c)),
-        egui::StrokeKind::Inside,
+    g.rect_filled(
+        Rect::from_min_max(pos2(thumb_x - fill.width() * 0.35, track.top()), track.max),
+        2.0,
+        th.accent,
     );
-
-    // Two stereo meter bars.
-    let inner = Rect::from_min_max(
-        pos2(rect.left() + 9.0, rect.top() + 5.0),
-        pos2(rect.right() - 9.0, rect.bottom() - 5.0),
-    );
-    let bar_h = ((inner.height() - 2.0) / 2.0).floor().max(3.0);
-    let green = Color32::from_rgb(0x2f, 0xa8, 0x3c);
-    let yellow = Color32::from_rgb(0xb4, 0xa0, 0x20);
-    let red = Color32::from_rgb(0xd8, 0x3a, 0x2c);
-    let (l, rr) = peaks.unwrap_or((0.0, 0.0));
-    for (i, peak) in [l, rr].into_iter().enumerate() {
-        let y = inner.top() + i as f32 * (bar_h + 2.0);
-        let bar = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), bar_h));
-        g.rect_filled(bar, 2.0, Color32::from_gray(0x1d));
-        let f = meter_frac(peak);
-        for (lo, hi, col) in [
-            (0.0f32, 0.82f32, green),
-            (0.82, 0.91, yellow),
-            (0.91, 1.0, red),
-        ] {
-            let x1 = bar.left() + bar.width() * lo;
-            let x2 = bar.left() + bar.width() * hi.min(f);
-            if x2 > x1 {
-                let seg = Rect::from_min_max(pos2(x1, bar.top()), pos2(x2, bar.bottom()));
-                g.rect_filled(seg, 1.5, col);
-                // Light centre line and a darker lower edge give the bar its soft round look.
-                let mid = seg.center().y;
-                g.line_segment(
-                    [pos2(seg.left(), mid), pos2(seg.right(), mid)],
-                    Stroke::new(1.0, col.lerp_to_gamma(Color32::WHITE, 0.35)),
-                );
-                g.line_segment(
-                    [
-                        pos2(seg.left(), seg.bottom() - 0.5),
-                        pos2(seg.right(), seg.bottom() - 0.5),
-                    ],
-                    Stroke::new(1.0, col.lerp_to_gamma(Color32::BLACK, 0.35)),
-                );
-            }
-        }
-    }
-
-    // Translucent glassy knob.
-    let c = pos2(
-        travel.0 + (travel.1 - travel.0) * p.master_vol,
-        rect.center().y,
-    );
-    g.circle_filled(c + vec2(0.0, 1.0), RAD + 1.0, Color32::from_black_alpha(70));
-    g.circle_filled(
-        c,
-        RAD,
-        Color32::from_rgba_unmultiplied(0xd2, 0xd2, 0xd2, 0xc8),
-    );
-    g.circle_stroke(
-        c,
-        RAD,
-        Stroke::new(1.2, Color32::from_rgba_unmultiplied(0xf2, 0xf2, 0xf2, 0xe6)),
-    );
-    g.circle_stroke(
-        c,
-        RAD - 3.5,
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x8a, 0x8a, 0x8a, 0x90)),
-    );
+    // The thumb: 16 px, near white, with the design's drop shadow.
+    let c = pos2(thumb_x, rect.center().y);
+    g.circle_filled(c + vec2(0.0, 1.5), 8.0, Color32::from_black_alpha(60));
+    g.circle_filled(c, 8.0, Color32::from_rgb(0xf4, 0xf6, 0xfa));
 }
 
-/// Where the Smart Controls / Mixer / Editors buttons start, from the bar's left edge, and how
-/// wide they are together (three 30-point buttons).
-const PANES_LEFT: f32 = 140.0;
-const PANES_WIDTH: f32 = 90.0;
+/// Where the seven view toggles start, from the bar's left edge, and how wide they are
+/// together (seven 26-point squares, 2 points apart).
+const PANES_LEFT: f32 = 12.0;
+const PANES_WIDTH: f32 = 194.0;
 /// The LCD's width, and how far the transport buttons reach to its left (the Rewind button's
-/// left edge is 213 points before the LCD).
-const LCD_WIDTH: f32 = 555.0;
-const TRANSPORT_REACH: f32 = 213.0;
-/// The least space between the Editors button and the Rewind button.
+/// left edge is 274 points before the LCD: seven 34-point buttons, 4 apart, 12 from the LCD).
+const LCD_WIDTH: f32 = 550.0;
+const TRANSPORT_REACH: f32 = 274.0;
+/// The least space between the view toggles and the Rewind button.
 const PANES_GAP: f32 = 16.0;
 
-/// What the buttons right of the LCD need: the metronome's right edge is 156 points after it,
+/// What the buttons right of the LCD need: the metronome's right edge is 145 points after it,
 /// and the four editor icons start 121 points before the bar's right edge.
-const RIGHT_REACH: f32 = 156.0;
+const RIGHT_REACH: f32 = 145.0;
 const RIGHT_ICONS: f32 = 121.0;
 
 /// The LCD's centre. Usually a little right of the bar's middle; moved right when the Rewind
@@ -950,42 +965,37 @@ pub fn control_bar(
 ) {
     let bar = ui.max_rect();
     let g = ui.painter_at(bar);
-    g.rect_filled(bar, 0.0, BAR_BG);
+    g.rect_filled(bar, 0.0, bar_bg());
     g.line_segment(
         [bar.left_bottom(), bar.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x24)),
     );
     let cy = bar.center().y;
 
-    // Left: Library / Inspector / Quick Help / Toolbar.
-    let left = [
-        (icon_library as IconFn, s.show_library),
+    // Left: the seven view toggles (Library, Inspector, Quick Help, Toolbar, Smart Controls,
+    // Mixer, Editors), as the board's 26 px squares.
+    let editors_on = s.bottom == Bottom::PianoRoll;
+    let toggles: [(IconFn, bool); 7] = [
+        (icon_library, s.show_library),
         (icon_inspector, s.show_inspector),
         (icon_help, s.show_quick_help),
         (icon_toolbar, s.show_toolbar),
+        (icon_smart_controls, s.light_menus),
+        (icon_mixer, s.show_mixer && s.bottom == Bottom::Mixer),
+        (icon_editors, editors_on),
     ];
-    match segmented(ui, &g, bar.left() + 8.0, cy, "view", &left) {
+    match view_toggles(ui, &g, bar.left() + PANES_LEFT, cy, &toggles) {
         Some(0) => s.show_library = !s.show_library,
         Some(1) => s.show_inspector = !s.show_inspector,
         Some(2) => s.show_quick_help = !s.show_quick_help,
         Some(3) => s.show_toolbar = !s.show_toolbar,
-        _ => {}
-    }
-    // Smart Controls / Mixer / Editors.
-    let editors_on = s.bottom == Bottom::PianoRoll;
-    let mid = [
-        (icon_smart_controls as IconFn, s.light_menus),
-        (icon_mixer, s.show_mixer && s.bottom == Bottom::Mixer),
-        (icon_editors, editors_on),
-    ];
-    match segmented(ui, &g, bar.left() + PANES_LEFT, cy, "panes", &mid) {
         // Switches the menu bar and its menus between dark and light (white).
-        Some(0) => s.light_menus = !s.light_menus,
-        Some(1) => {
+        Some(4) => s.light_menus = !s.light_menus,
+        Some(5) => {
             s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
             s.bottom = Bottom::Mixer;
         }
-        Some(2) => {
+        Some(6) => {
             s.bottom = if editors_on {
                 Bottom::Mixer
             } else {
@@ -1000,8 +1010,12 @@ pub fn control_bar(
     let lcd_rect = Rect::from_center_size(pos2(lcd_center_x(bar), cy), vec2(lcd_w, 44.0));
     lcd(ui, &g, p, s, lcd_rect, s.cpu_load, s.hd_load);
 
+    // Transport (handoff §1: 34 × 30, radius 8, 4 px apart). Centres are 38 px apart,
+    // ending 12 px before the LCD.
     let tx = |dx: f32| pos2(lcd_rect.left() + dx, cy);
-    if tbutton(ui, &g, tx(-198.0), "rew", icon_rewind, None, ICON) {
+    let (rew_x, ff_x, start_x, play_x, rec_x, cap_x, cyc_x) =
+        (-257.0, -219.0, -181.0, -143.0, -105.0, -67.0, -29.0);
+    if tbutton(ui, &g, tx(rew_x), "rew", icon_rewind, None, icon()) {
         // Back to the start of this bar, or of the one before when already there.
         let bar = p.beats_to_bar(p.position_beats);
         let back = if bar.fract() < 1e-6 {
@@ -1011,37 +1025,36 @@ pub fn control_bar(
         };
         p.position_beats = p.bar_to_beats(back.max(0.0));
     }
-    if tbutton(ui, &g, tx(-170.0), "ffw", icon_forward, None, ICON) {
+    if tbutton(ui, &g, tx(ff_x), "ffw", icon_forward, None, icon()) {
         p.position_beats = p.next_bar_start(p.position_beats);
     }
-    if tbutton(ui, &g, tx(-142.0), "start", icon_to_start, None, ICON) {
+    if tbutton(ui, &g, tx(start_x), "start", icon_to_start, None, icon()) {
         p.position_beats = 0.0;
     }
-    // Logic keeps the triangle while playing; only the background turns green.
-    let play_icon: IconFn = icon_play;
-    let play_bg = p.playing.then_some(PLAY_GREEN);
+    // Logic keeps the triangle while playing; only the state fills in.
+    let play_bg = p.playing.then_some(palette::PLAY);
     if tbutton(
         ui,
         &g,
-        tx(-108.0),
+        tx(play_x),
         "play",
-        play_icon,
+        icon_play,
         play_bg,
-        if p.playing { Color32::WHITE } else { ICON },
+        if p.playing { palette::PLAY } else { icon() },
     ) {
         p.playing = !p.playing;
     }
-    // Record: red dot (white dot on red while recording).
-    let rec_r = Rect::from_center_size(tx(-76.0), vec2(30.0, 26.0));
-    if p.recording {
-        g.rect_filled(rec_r, 6.0, REC_BUTTON_ON);
-    }
-    g.circle_filled(
-        rec_r.center(),
-        6.5,
-        if p.recording { Color32::WHITE } else { REC_RED },
-    );
-    if clicked(ui, rec_r, "rec") {
+    // Record: the arm-red glyph; recording fills the button with the same red at 16 %.
+    let rec_bg = p.recording.then_some(palette::ARM);
+    if tbutton(
+        ui,
+        &g,
+        tx(rec_x),
+        "rec",
+        icon_rec,
+        rec_bg,
+        if p.recording { palette::ARM } else { rec_red() },
+    ) {
         p.recording = !p.recording;
         // Logic rolls the transport when Record is pressed: the recorders only run while the
         // song is playing, so arming without playing recorded nothing.
@@ -1049,68 +1062,75 @@ pub fn control_bar(
             p.playing = true;
         }
     }
-    // Capture Recording: red dot inside a ring.
-    let cap_r = Rect::from_center_size(tx(-48.0), vec2(30.0, 26.0));
-    g.circle_stroke(
-        cap_r.center(),
-        7.5,
-        Stroke::new(1.6, Color32::from_rgb(0xe8, 0x6a, 0x3a)),
-    );
-    g.circle_filled(cap_r.center(), 4.8, REC_RED);
-    if clicked(ui, cap_r, "capture") {
+    if tbutton(ui, &g, tx(cap_x), "capture", icon_capture, None, icon()) {
         s.capture_cmd = true;
     }
-    let cyc_bg = p.cycle.then_some(CYCLE_YELLOW);
+    let cyc_bg = p.cycle.then_some(cycle_yellow());
     if tbutton(
         ui,
         &g,
-        tx(-18.0),
+        tx(cyc_x),
         "cycle",
         icon_cycle,
         cyc_bg,
-        if p.cycle { Color32::WHITE } else { ICON },
+        if p.cycle {
+            cycle_yellow()
+        } else {
+            icon()
+        },
     ) {
         p.cycle = !p.cycle;
     }
 
     let rx = |dx: f32| pos2(lcd_rect.right() + dx, cy);
-    let _low_latency = tbutton(ui, &g, rx(24.0), "lowlat", icon_low_latency, None, ICON);
-    let _tuner = tbutton(ui, &g, rx(54.0), "tuner", icon_tuner, None, ICON_DIM);
+    // Tuner: drawn but not built yet, so it says why instead of doing nothing.
+    let tuner_r = Rect::from_center_size(rx(26.0), vec2(34.0, 30.0));
+    let tuner = ui.interact(
+        tuner_r,
+        egui::Id::unique(("control_bar", "tuner")),
+        Sense::hover(),
+    );
+    icon_tuner(&g, tuner_r, icon_dim());
+    tuner.on_hover_text(tr("The tuner is not available yet."));
     // Count-in "1234": purple when on.
-    let ci = Rect::from_center_size(rx(110.0), vec2(28.0, 24.0));
-    g.rect_filled(ci, 5.0, if p.count_in { PURPLE } else { SEG_BG });
+    let ci = Rect::from_center_size(rx(86.0), vec2(30.0, 26.0));
+    g.rect_filled(ci, 7.0, if p.count_in { purple() } else { seg_bg() });
     g.text(
         ci.center(),
         Align2::CENTER_CENTER,
         "1234",
         FontId::proportional(10.0),
-        Color32::WHITE,
+        if p.count_in {
+            Color32::WHITE
+        } else {
+            icon()
+        },
     );
     if clicked(ui, ci, "countin") {
         p.count_in = !p.count_in;
     }
-    let met_bg = p.metronome.then_some(PURPLE);
+    let met_bg = p.metronome.then_some(purple());
     if tbutton(
         ui,
         &g,
-        rx(140.0),
+        rx(128.0),
         "metronome",
         icon_metronome,
         met_bg,
         if p.metronome {
             Color32::WHITE
         } else {
-            Color32::from_rgb(0xc0, 0xa8, 0xd8)
+            icon_dim()
         },
     ) {
         p.metronome = !p.metronome;
     }
 
-    // Right: master volume, then List Editors / Note Pads / Loop Browser / Browsers.
-    // The volume sits after the metronome and before the icons, narrower if it must be.
-    let (vol_left, vol_w) = volume_span(rx(156.0).x, bar.right());
+    // Right: master volume (112 px, handoff §1), then List Editors / Note Pads / Loop Browser
+    // / Browsers.
+    let (vol_left, vol_w) = volume_span(rx(150.0).x, bar.right());
     if vol_w > 0.0 {
-        let vol = Rect::from_min_size(pos2(vol_left, cy - 11.0), vec2(vol_w, 22.0));
+        let vol = Rect::from_min_size(pos2(vol_left, cy - 9.0), vec2(vol_w, 18.0));
         master_volume(
             ui,
             &g,
@@ -1129,8 +1149,8 @@ pub fn control_bar(
             2 => s.browser.open == Some(Tab::Loops),
             _ => s.browser.open == Some(Tab::Files),
         };
-        let on = shown.then_some(crate::widgets::BLUE);
-        let color = if on.is_some() { Color32::WHITE } else { ICON };
+        let on = shown.then_some(palette::palette().accent);
+        let color = if on.is_some() { icon_on() } else { icon() };
         if tbutton(ui, &g, c, &format!("right{i}"), *draw, on, color) {
             match i {
                 0 => s.show_lists = !s.show_lists,
@@ -1142,14 +1162,14 @@ pub fn control_bar(
     }
 }
 
-/// Master volume slider: its usual place and width (140 points, 188 from the right edge),
-/// moved right of the metronome (which ends at `after`) and narrowed so it never reaches the
-/// icons at the right edge. Width 0 = no room at all, leave it out.
+/// Master volume slider: 112 points wide (handoff §1) at the bar's right, moved right of the
+/// metronome (which ends at `after`) and narrowed so it never reaches the icons at the right
+/// edge. Width 0 = no room at all, leave it out.
 fn volume_span(after: f32, right: f32) -> (f32, f32) {
-    const WIDTH: f32 = 140.0;
+    const WIDTH: f32 = 112.0;
     const MIN_WIDTH: f32 = 60.0;
     let icons_left = right - 120.0;
-    let left = (right - 188.0 - WIDTH).max(after + 14.0);
+    let left = (right - RIGHT_ICONS - 16.0 - WIDTH).max(after + 14.0);
     let width = WIDTH.min(icons_left - 8.0 - left);
     if width < MIN_WIDTH {
         (left, 0.0)
@@ -1162,7 +1182,7 @@ fn volume_span(after: f32, right: f32) -> (f32, f32) {
 /// fixed width, and some languages need more room (German, Finnish).
 fn fitting_font(g: &Painter, text: &str, size: f32, max_w: f32) -> FontId {
     let w = g
-        .layout_no_wrap(text.to_owned(), FontId::proportional(size), LCD_TEXT)
+        .layout_no_wrap(text.to_owned(), FontId::proportional(size), palette::palette().text)
         .size()
         .x;
     FontId::proportional(if w > max_w {
@@ -1315,7 +1335,7 @@ mod layout_tests {
 
     #[test]
     fn a_bar_that_fits_both_sides_keeps_the_editors_button_clear_of_rewind() {
-        for w in (1320..1700).step_by(20) {
+        for w in (1340..1700).step_by(20) {
             let (left, right) = gaps(w as f32);
             assert!(
                 left >= PANES_GAP - 0.01,
@@ -1330,7 +1350,7 @@ mod layout_tests {
 
     #[test]
     fn a_narrow_bar_is_better_than_before_and_shares_the_squeeze() {
-        for w in (1000..1320).step_by(40) {
+        for w in (1000..1340).step_by(40) {
             let w = w as f32;
             let before =
                 (w / 2.0 + 20.0) - LCD_WIDTH / 2.0 - TRANSPORT_REACH - (PANES_LEFT + PANES_WIDTH);

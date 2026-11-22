@@ -1586,13 +1586,15 @@ impl eframe::App for App {
         let s = &mut self.ui;
 
         top_bar(ui, p, s);
+        // Handoff §1: the control bar is 54 px tall, in the palette's `bar` colour.
         egui::Panel::top("control")
-            .exact_size(58.0)
-            .frame(egui::Frame::new().fill(egui::Color32::from_gray(0x47)))
+            .exact_size(54.0)
+            .frame(egui::Frame::new().fill(crate::palette::palette().bar))
             .show(ui, |ui| transport::control_bar(ui, p, s, master_peaks));
         if s.show_library {
+            // Handoff §1: the Library is 232 px wide.
             egui::Panel::left("library")
-                .exact_size(290.0)
+                .exact_size(232.0)
                 .frame(egui::Frame::new())
                 .show(ui, |ui| library::show(ui, p, s));
         }
@@ -1803,7 +1805,9 @@ fn top_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
     // `AudioRecorder::input_status_line`. The normal status is left exactly as it was otherwise.
     let input = input_status_line(p, s);
     if menus::IN_WINDOW {
+        // Handoff §1: the menu bar is 26 px tall.
         let bar = egui::Panel::top("menu")
+            .exact_size(26.0)
             .frame(frame)
             .show(ui, |ui| menus::menu_bar(ui, p, s));
         if window_chrome::CUSTOM {
