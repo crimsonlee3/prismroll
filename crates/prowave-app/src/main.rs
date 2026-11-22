@@ -2171,6 +2171,11 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     p.selected_track = grand_t;
     p.position_beats = 16.0;
     p.playing = true;
+    // The silence pictures (`PROWAVE_SHOT_SILENT=1`): the transport stopped, so the dynamics
+    // windows can be photographed reading 0 dB of gain reduction and a flat trace.
+    if std::env::var("PROWAVE_SHOT_SILENT").is_ok() {
+        p.playing = false;
+    }
     app.ui.show_mixer = true;
     app.ui.bottom = Bottom::Mixer;
     match kind {
@@ -2253,7 +2258,14 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         "autogain-eq" => {
             let mut eq = Insert::new(FxKind::ChannelEq);
             set_band(&mut eq, 0, eq_engine::BandKind::Bell, 250.0, -4.0, 1.2);
-            set_band(&mut eq, 1, eq_engine::BandKind::HighShelf, 6_000.0, 3.0, 0.7);
+            set_band(
+                &mut eq,
+                1,
+                eq_engine::BandKind::HighShelf,
+                6_000.0,
+                3.0,
+                0.7,
+            );
             if let Some(auto) = FxKind::ChannelEq.auto_gain_param() {
                 eq.params[auto] = 1.0;
             }

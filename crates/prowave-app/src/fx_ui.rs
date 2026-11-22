@@ -1051,9 +1051,10 @@ fn bottom_bar(
     if edited.kind == FxKind::Compressor && win.width() >= 880.0 {
         divider(painter, pos2(x, cy), bar.height());
         x += 12.0;
-        let in_db = level_db(input_level);
-        let out_db = in_db - reduction.clamp(0.0, 24.0) + edited.params[4];
-        for (label, value) in [(tr("In"), in_db), (tr("Out"), out_db)] {
+        // The same numbers as the window's meters: the insert's own input and output, so a
+        // silent input cannot become a large negative reading (the -88.5 dB bug).
+        let meter = dyn_levels(reduction, live);
+        for (label, value) in [(tr("In"), meter.in_db), (tr("Out"), meter.out_db)] {
             fx_look::label_text(
                 painter,
                 pos2(x, cy),
@@ -1601,18 +1602,12 @@ fn auto_gain_widget(
         Color32::WHITE,
     );
     painter.galley(
-        pos2(
-            track_rect.right() + gap,
-            cy - label_galley.size().y / 2.0,
-        ),
+        pos2(track_rect.right() + gap, cy - label_galley.size().y / 2.0),
         label_galley,
         fx_look::tokens::text(),
     );
     painter.galley(
-        pos2(
-            rect.right() - read_w,
-            cy - read_galley.size().y / 2.0,
-        ),
+        pos2(rect.right() - read_w, cy - read_galley.size().y / 2.0),
         read_galley,
         if on {
             fx_look::tokens::text()
@@ -1632,10 +1627,7 @@ fn auto_gain_widget(
     response.clone().on_hover_text(why);
     // Hovering the read-out explains the number on its own.
     ui.interact(
-        Rect::from_min_size(
-            pos2(rect.right() - read_w, cy - 9.0),
-            vec2(read_w, 18.0),
-        ),
+        Rect::from_min_size(pos2(rect.right() - read_w, cy - 9.0), vec2(read_w, 18.0)),
         ui.make_persistent_id(("fx_auto_gain_readout", ti, slot, param)),
         Sense::hover(),
     )
@@ -4910,15 +4902,21 @@ fn dynamics_display(
     // bottom of the display, then the gain reduction traced in red from the top. Both come from
     // the engine tap when it is connected; before that the same ring is fed by the meters the
     // window already receives, so the display moves with real audio either way.
-    let peak_db = live
+    //
+    // IN, GR and OUT are the insert's own numbers now (see [`dyn_levels`]): silence is 0 dB of
+    // gain reduction, not a floor minus a reduction.
+    let mut meter = dyn_levels(reduction, live);
+    // The GR meters move at the engine's rate, which is too fast to read (Traven: "the GR
+    // meters move too fast"). The number, the needle and the peak tick all come from one shared
+    // ballistics filter (8 ms attack, 350 ms release, 200 ms hold at 20 dB/s), so they agree.
+    let raw_gr = live
         .history
         .as_ref()
-        .map_or_else(|| level_db(input_level), |h| level_db(h.peak()));
-    let gr_now = live
-        .history
-        .as_ref()
-        .map_or(reduction, |h| h.reduction_db());
-    view.push_history(now, peak_db, gr_now);
+        .map_or(reduction, |history| history.reduction_db());
+    let dt = ui.input(|i| i.stable_dt);
+    let reading = view.gr_meter.update(raw_gr, dt);
+    meter.gr_db = gr_face_db(reading.level);
+    view.push_history(now, meter.in_db, meter.gr_db);
     // The engine's tap keeps its own 2 s level trace; use it when it is connected, and the
     // local ring (filled by the meters above) otherwise.
     let engine_levels: Option<Vec<(f64, f32)>> = live
@@ -4987,51 +4985,50 @@ fn dynamics_display(
                 ));
             }
         }
-        // The GR trace: the tap's own history when it is there, else the ring just filled.
-        let trace: Vec<(f32, f32)> = live
-            .history
-            .as_ref()
-            .map(|h| h.trace().to_vec())
-            .unwrap_or_default();
-        let gr_curve: Vec<Pos2> = if trace.len() >= 2 {
-            let last = trace.last().map_or(0.0, |p| p.0);
-            trace
+        // The gain-reduction trace: ONE quiet band, not the bunch of red lines (Traven: "it's
+        // just the bunch of red lines when doing gain reduction — everything else looks fine").
+        // The engine publishes the raw reduction at 60 Hz; the display runs that history through
+        // the meters' own ballistics (fast attack, deliberately slow release) and fills under
+        // the envelope with a low-alpha red plus one 1 px top edge. A silent history has no
+        // band: its top edge is 0 dB.
+        let (ages, raw): (Vec<f64>, Vec<f32>) = match live.history.as_ref() {
+            Some(history) => {
+                let points: Vec<(f64, f32)> = history
+                    .trace()
+                    .iter()
+                    // The app-side history keeps time as seconds from now (0.0 = newest,
+                    // negative = older); the trace wants the age as a positive number.
+                    .map(|(t, gr)| ((-*t) as f64, *gr))
+                    .filter(|(age, _)| *age <= window)
+                    .collect();
+                points.into_iter().unzip()
+            }
+            None => view
+                .level_history
                 .iter()
-                .filter(|(t, _)| (last - t) as f64 <= window)
-                .map(|(t, gr)| {
-                    let x = plot.left()
-                        + (1.0 - ((last - t) as f64 / window) as f32).clamp(0.0, 1.0)
-                            * plot.width();
+                .map(|(t, _, gr)| ((now - t).max(0.0), *gr))
+                .filter(|(age, _)| *age <= window)
+                .unzip(),
+        };
+        let smoothed = fx_look::GrBallistics::trace(&raw);
+        if smoothed.len() >= 2 && gr_trace_visible(&smoothed) {
+            let points: Vec<Pos2> = smoothed
+                .iter()
+                .zip(ages.iter())
+                .map(|(gr, age)| {
+                    let t = (1.0 - age / window).clamp(0.0, 1.0) as f32;
+                    let x = plot.left() + t * plot.width();
                     pos2(
                         x,
-                        plot.top() + (*gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
+                        plot.top() + fx_look::GrBallistics::fraction(*gr) * plot.height() * 0.30,
                     )
                 })
-                .collect()
-        } else {
-            view.level_history
-                .iter()
-                .filter(|(t, _, _)| now - t <= window)
-                .map(|(t, _, gr)| {
-                    pos2(
-                        x_of_time(*t),
-                        plot.top() + (gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
-                    )
-                })
-                .collect()
-        };
-        if gr_curve.len() >= 2 {
-            let mut shape = gr_curve.clone();
-            shape.push(pos2(plot.right(), plot.top()));
-            shape.push(pos2(plot.left(), plot.top()));
-            painter.add(Shape::convex_polygon(
-                shape,
-                fx_look::tokens::reduction().gamma_multiply(0.16),
-                Stroke::NONE,
-            ));
+                .collect();
+            let color = fx_look::tokens::reduction();
+            fill_to(painter, &points, plot.top(), color.gamma_multiply(0.12));
             painter.add(Shape::line(
-                gr_curve,
-                Stroke::new(1.6, fx_look::tokens::reduction()),
+                points,
+                Stroke::new(1.0, color.gamma_multiply(0.55)),
             ));
         }
     }
@@ -5137,31 +5134,33 @@ fn dynamics_display(
         egui::vec2(116.0, 242.0),
     );
     fx_look::glass(&painter, meters_rect, fx_look::RADIUS_FLOAT);
-    let in_db = level_db(input_level);
-    let out_db = in_db - reduction.clamp(0.0, 24.0) + params.get(4).copied().unwrap_or(0.0);
-    let gr = reduction.clamp(0.0, 30.0);
     let meter_w = 12.0;
     let meter_h = 180.0;
     let top = meters_rect.top() + 30.0;
     for (i, (value, color, label, downward)) in [
-        (in_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "IN", false),
-        (gr, fx_look::tokens::reduction(), "GR", true),
-        (out_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "OUT", false),
+        (
+            meter.in_db,
+            Color32::from_rgb(0x8f, 0xb6, 0xff),
+            "IN",
+            false,
+        ),
+        (meter.gr_db, fx_look::tokens::reduction(), "GR", true),
+        (
+            meter.out_db,
+            Color32::from_rgb(0x8f, 0xb6, 0xff),
+            "OUT",
+            false,
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         // Three 32 px columns inside the 116 px panel, centred.
         let cx = meters_rect.left() + 26.0 + i as f32 * 32.0;
-        let shown = if value.abs() >= 9.95 {
-            format!("{value:.0}")
-        } else {
-            format!("{value:.1}")
-        };
         fx_look::mono_text(
             painter,
             pos2(cx, meters_rect.top() + 14.0),
-            &shown,
+            &meter_text(value),
             9.5,
             if downward {
                 color
@@ -5180,11 +5179,22 @@ fn dynamics_display(
             egui::vec2(meter_w - 4.0, meter_h - 4.0),
         );
         if downward {
-            let h = (gr / 30.0).clamp(0.0, 1.0) * bar.height();
+            // The GR needle runs down from 0 dB, on the face's 30 dB scale.
+            let h = fx_look::GrBallistics::fraction(value) * bar.height();
             painter.rect_filled(
                 Rect::from_min_size(bar.min, egui::vec2(bar.width(), h)),
                 CornerRadius::same(2),
                 color,
+            );
+            // The peak-hold tick: held 200 ms, then falling at 20 dB/s. It is the meter's
+            // second needle, and it never sits above the bar.
+            let peak = fx_look::GrBallistics::fraction(reading.peak) * bar.height();
+            painter.line_segment(
+                [
+                    pos2(bar.left(), bar.top() + peak),
+                    pos2(bar.right(), bar.top() + peak),
+                ],
+                Stroke::new(1.6, fx_look::tokens::text()),
             );
         } else {
             let norm = ((value.clamp(-60.0, 0.0) + 60.0) / 60.0).clamp(0.0, 1.0);
@@ -5354,12 +5364,92 @@ fn dashed_line(
     }
 }
 
+/// The display's meter floor in dB: a dB conversion of silence (a linear level of 0) reads
+/// this, not `-infinity`, so the meter scale has a bottom.
+const LEVEL_FLOOR_DB: f32 = -60.0;
+/// The largest gain reduction the face shows, in dB: the GR meters' 0..=30 dB scale, shared
+/// with the meter ballistics so the number, the needle and the trace agree.
+const GR_FACE_MAX_DB: f32 = fx_look::GR_METER_MAX_DB;
+
 /// A value in dB from a linear meter level.
 fn level_db(level: f32) -> f32 {
     if level > 0.000_001 {
         20.0 * level.log10()
     } else {
-        -60.0
+        LEVEL_FLOOR_DB
+    }
+}
+
+/// Whether the GR trace has anything to draw: a silent history is the display's top edge, so
+/// the trace draws nothing at all rather than a line across a silent display.
+fn gr_trace_visible(values: &[f32]) -> bool {
+    values.iter().any(|gr| *gr > 0.05)
+}
+
+/// A gain reduction at or below this reads as exactly 0.00 dB on the face: it is 1/600 of the
+/// meter's scale (sub-pixel), and snapping it makes "at rest" an exact number instead of a
+/// residue of the last release.
+const GR_REST_DB: f32 = 0.05;
+
+/// A gain reduction as the face shows it: silence (and a signal below the threshold) is exactly
+/// 0 dB — a compressor cannot add gain by compressing — nothing reads past the 30 dB scale, and
+/// a bad number cannot reach the painter.
+fn gr_face_db(reduction: f32) -> f32 {
+    if !reduction.is_finite() {
+        return 0.0;
+    }
+    let db = reduction.clamp(0.0, GR_FACE_MAX_DB);
+    if db < GR_REST_DB {
+        0.0
+    } else {
+        db
+    }
+}
+
+/// A meter number in the design's own units: whole dB past 10 (the mockup's "−70" at the
+/// floor), one decimal below it ("−6.2", "0.0").
+fn meter_text(db: f32) -> String {
+    let db = if db.is_finite() { db } else { 0.0 };
+    if db.abs() >= 9.95 {
+        format!("{db:.0}")
+    } else {
+        format!("{db:.1}")
+    }
+}
+
+/// The three numbers over a dynamics window's meters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DynLevels {
+    in_db: f32,
+    gr_db: f32,
+    out_db: f32,
+}
+
+/// The IN, GR and OUT numbers of a dynamics window.
+///
+/// The analyzer tap has the watched insert's own peaks in and out, so those are the IN and OUT
+/// numbers while a window is open; silence sits at [`LEVEL_FLOOR_DB`]. The engine's per-track
+/// `fx_input` meter is *the Space Designer's* input — its decaying reverb input, 0 for a
+/// compressor — and the old code used it for IN anyway, so a compressor at rest could read a
+/// stale negative level (Traven's "-8.5 dB without any audio") and OUT, which was that level
+/// *minus* the reduction, could go far below the scale. IN and OUT come from the tap only: with
+/// no tap there is no measured level, so they stay on the floor rather than reporting a stale
+/// number or one floor minus a gain reduction.
+fn dyn_levels(reduction: f32, live: &fx_look::analysis::Live) -> DynLevels {
+    let gr_db = gr_face_db(reduction);
+    match live.history.as_ref() {
+        Some(history) => DynLevels {
+            in_db: level_db(history.peak()),
+            gr_db,
+            out_db: level_db(history.output_peak()),
+        },
+        // No tap yet (the window's first frames, or no audio device): nothing has been
+        // measured at this insert, so both meters sit at the floor and GR is the engine's.
+        None => DynLevels {
+            in_db: LEVEL_FLOOR_DB,
+            gr_db,
+            out_db: LEVEL_FLOOR_DB,
+        },
     }
 }
 
@@ -6568,7 +6658,7 @@ fn transfer_curve(
             pos2(rect.right() - 18.0, plot.bottom()),
         );
         g.rect_filled(meter, CornerRadius::same(2), Color32::from_gray(0x0c));
-        let amount = reduction.clamp(0.0, 24.0) / 24.0;
+        let amount = fx_look::GrBallistics::fraction(reduction);
         let fill = Rect::from_min_max(
             pos2(meter.left(), meter.top()),
             pos2(meter.right(), meter.top() + meter.height() * amount),
@@ -6579,7 +6669,7 @@ fn transfer_curve(
             Align2::LEFT_BOTTOM,
             trf(
                 "Gain Reduction: {} dB",
-                &[&format!("{:.1}", reduction.clamp(0.0, 24.0))],
+                &[&format!("{:.1}", gr_face_db(reduction))],
             ),
             FontId::monospace(8.5),
             accent,
@@ -6722,7 +6812,8 @@ fn multi_display(
     let x_mh = x_of(mid_high).max(x_lm + 24.0).min(plot.right() - 24.0);
     let splits = [region.left(), x_lm, x_mh.max(x_lm + 24.0), region.right()];
     let y_of_db = |db: f32| {
-        region.top() + (-db).clamp(0.0, MULTI_THRESHOLD_SPAN) / MULTI_THRESHOLD_SPAN * region.height()
+        region.top()
+            + (-db).clamp(0.0, MULTI_THRESHOLD_SPAN) / MULTI_THRESHOLD_SPAN * region.height()
     };
     let sel = view.selected_band.unwrap_or(0).min(MULTI_BANDS.len() - 1);
 
@@ -6831,11 +6922,7 @@ fn multi_display(
         fx_look::tracked_text(
             painter,
             pos2(head.left() + 10.0, head.center().y),
-            &format!(
-                "{}  {:.1} dB",
-                multi_band_name(i).to_uppercase(),
-                threshold
-            ),
+            &format!("{}  {:.1} dB", multi_band_name(i).to_uppercase(), threshold),
             FontId::proportional(9.5),
             Color32::from_rgb(0x0e, 0x11, 0x18),
             fx_look::SECTION_TRACKING,
@@ -6900,10 +6987,7 @@ fn multi_display(
         if node_resp.dragged() {
             if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
                 let db = (-(pos.y - region.top()) / region.height() * MULTI_THRESHOLD_SPAN)
-                    .clamp(
-                        infos[spec.threshold].min,
-                        infos[spec.threshold].max,
-                    );
+                    .clamp(infos[spec.threshold].min, infos[spec.threshold].max);
                 view.selected_band = Some(i);
                 edits.push(Edit {
                     param: spec.threshold,
@@ -6915,10 +6999,7 @@ fn multi_display(
         if node_resp.drag_stopped() {
             if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
                 let db = (-(pos.y - region.top()) / region.height() * MULTI_THRESHOLD_SPAN)
-                    .clamp(
-                        infos[spec.threshold].min,
-                        infos[spec.threshold].max,
-                    );
+                    .clamp(infos[spec.threshold].min, infos[spec.threshold].max);
                 edits.push(Edit {
                     param: spec.threshold,
                     value: db,
@@ -7129,7 +7210,11 @@ fn multicomp_panel(
         ui.make_persistent_id(("fx_multi_power", slot)),
         Sense::hover(),
     );
-    painter.circle_filled(power.center(), 9.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16));
+    painter.circle_filled(
+        power.center(),
+        9.0,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+    );
     painter.circle_stroke(
         power.center(),
         9.0,
@@ -7203,7 +7288,9 @@ fn multicomp_panel(
         fx_look::tokens::faint(),
         fx_look::TrackAlign::Center,
     );
-    exp_resp.on_hover_text(tr("Expand is not in the engine yet: each band only compresses."));
+    exp_resp.on_hover_text(tr(
+        "Expand is not in the engine yet: each band only compresses.",
+    ));
 
     // Advanced and Side chain: Pro-MB has them, this engine does not.
     let mut stub_x = seg.right() + 12.0;
@@ -7301,7 +7388,10 @@ fn multicomp_panel(
         pos2(panel.left() + 430.0, row2 + 11.0),
         &trf(
             "X-OVERS {} · {}",
-            &[&hz_text(params[MULTI_LOW_MID]), &hz_text(params[MULTI_MID_HIGH])],
+            &[
+                &hz_text(params[MULTI_LOW_MID]),
+                &hz_text(params[MULTI_MID_HIGH]),
+            ],
         ),
         fx_look::tokens::label(),
         fx_look::TrackAlign::Left,
@@ -7912,6 +8002,8 @@ struct FxView {
     size: usize,
     /// The compressor's scrolling level history, filled from the live tap each frame.
     level_history: Vec<(f64, f32, f32)>,
+    /// The GR meter's movement: fast attack, deliberately slow release, short peak hold.
+    gr_meter: fx_look::GrBallistics,
     /// When the history was last appended, so it advances at a steady rate.
     last_history: f64,
 }
@@ -7938,6 +8030,7 @@ impl Default for FxView {
             analyzer_post: true,
             size: 1,
             level_history: Vec::new(),
+            gr_meter: fx_look::GrBallistics::default(),
             last_history: -10.0,
         }
     }
@@ -8593,6 +8686,112 @@ mod tests {
             );
         }
         fx_look::analysis::clear();
+    }
+
+    /// A live tap snapshot: the insert's input and output peaks (linear) and its reduction.
+    fn tap_live(in_peak: f32, out_peak: f32, reduction_db: f32) -> fx_look::analysis::Live {
+        let history = fx_look::analysis::History::new(
+            in_peak,
+            in_peak,
+            out_peak,
+            reduction_db,
+            (0..120)
+                .map(|i| (-(i as f32) / 60.0, reduction_db))
+                .collect(),
+        );
+        fx_look::analysis::Live {
+            history: Some(history),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn silence_reads_exactly_zero_gain_reduction_in_the_number_the_needle_and_the_trace() {
+        // Traven: "there was just a point where it was showing negative 8.5 without any audio
+        // ... and obviously a compressor should be at zero dB unless you're doing compression."
+        // At rest the number is exactly 0.0, the needle has no length and the trace has nothing
+        // above the top edge -- in the first frames before the tap publishes, and on a live tap
+        // whose engine says 0 dB of reduction.
+        let no_tap = fx_look::analysis::Live::default();
+        let levels = dyn_levels(0.0, &no_tap);
+        assert_eq!(levels.gr_db, 0.0_f32);
+        assert_eq!(meter_text(levels.gr_db), "0.0");
+        let reading = fx_look::GrBallistics::default().update(levels.gr_db, 1.0 / 60.0);
+        assert_eq!(reading.level, 0.0_f32);
+        assert_eq!(reading.peak, 0.0_f32);
+        assert_eq!(fx_look::GrBallistics::fraction(reading.level), 0.0_f32);
+        // A live tap on silence: 0 peaks and 0 dB of reduction.
+        let live = tap_live(0.0, 0.0, 0.0);
+        let levels = dyn_levels(0.0, &live);
+        assert_eq!(
+            levels,
+            DynLevels {
+                in_db: LEVEL_FLOOR_DB,
+                gr_db: 0.0,
+                out_db: LEVEL_FLOOR_DB,
+            }
+        );
+        assert_eq!(meter_text(levels.gr_db), "0.0");
+        let trace: Vec<f32> = live
+            .history
+            .as_ref()
+            .map(|h| h.trace().iter().map(|(_, gr)| *gr).collect())
+            .unwrap_or_default();
+        assert!(!trace.is_empty());
+        assert!(!gr_trace_visible(&fx_look::GrBallistics::trace(&trace)));
+    }
+
+    #[test]
+    fn a_signal_below_the_threshold_reads_exactly_zero_gain_reduction() {
+        // The "unless you're doing compression" half: audio is present (-40 dBFS) but the
+        // engine's compressor is under its threshold, so its reduction is exactly 0 dB and the
+        // face reads 0.0 -- number, needle and trace.
+        let live = tap_live(10f32.powf(-40.0 / 20.0), 10f32.powf(-40.0 / 20.0), 0.0);
+        let levels = dyn_levels(0.0, &live);
+        assert_eq!(levels.gr_db, 0.0_f32);
+        assert_eq!(meter_text(levels.gr_db), "0.0");
+        assert_eq!(fx_look::GrBallistics::fraction(levels.gr_db), 0.0_f32);
+        // The meter still knows there is audio (IN is real), it just is not compressing.
+        assert!((levels.in_db + 40.0).abs() < 0.01, "IN {}", levels.in_db);
+        let trace: Vec<f32> = live
+            .history
+            .as_ref()
+            .map(|h| h.trace().iter().map(|(_, gr)| *gr).collect())
+            .unwrap_or_default();
+        assert!(!gr_trace_visible(&fx_look::GrBallistics::trace(&trace)));
+        // A reduction that is only a residue of the last release is snapped to exact rest.
+        assert_eq!(gr_face_db(0.02), 0.0);
+        assert!((gr_face_db(0.2) - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_compressor_meters_never_show_a_stale_level_at_rest() {
+        // The old IN number came from the engine's `fx_input` meter, which is the Space
+        // Designer's decaying input: a compressor at rest could read its leftover negative
+        // level (Traven's -8.5 dB) and OUT was that level minus the reduction. With no tap
+        // there is no measured level, so both sit on the floor; with a tap they are the
+        // insert's own peaks.
+        let no_tap = fx_look::analysis::Live::default();
+        let levels = dyn_levels(28.5, &no_tap);
+        assert_eq!(levels.in_db, LEVEL_FLOOR_DB);
+        assert_eq!(levels.out_db, LEVEL_FLOOR_DB);
+        assert_eq!(levels.gr_db, 28.5);
+        // Live: -6 dB in and -20 dB out read as those numbers, whatever the reduction is.
+        let live = tap_live(10f32.powf(-6.0 / 20.0), 10f32.powf(-20.0 / 20.0), 14.0);
+        let levels = dyn_levels(14.0, &live);
+        assert!((levels.in_db + 6.0).abs() < 0.01, "IN {}", levels.in_db);
+        assert!((levels.out_db + 20.0).abs() < 0.01, "OUT {}", levels.out_db);
+        assert!((levels.gr_db - 14.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_bad_reduction_number_reads_as_silence_not_a_number() {
+        let no_tap = fx_look::analysis::Live::default();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -12.0] {
+            let levels = dyn_levels(bad, &no_tap);
+            assert_eq!(levels.gr_db, 0.0, "{bad} became {}", levels.gr_db);
+            assert_eq!(meter_text(levels.gr_db), "0.0");
+        }
     }
 
     #[test]
@@ -9372,7 +9571,10 @@ mod tests {
                 .ctx
                 .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
                 .unwrap_or(Rect::NOTHING);
-            assert!(win.width() > 700.0, "{kind:?}: the window laid out: {win:?}");
+            assert!(
+                win.width() > 700.0,
+                "{kind:?}: the window laid out: {win:?}"
+            );
             // The switch is right-aligned in its 190 px strip: the panel's top right for the
             // dynamics, the bottom bar's Auto Gain item for the EQs.
             let switch = if matches!(kind, FxKind::ChannelEq | FxKind::MultiEq) {
@@ -9381,7 +9583,10 @@ mod tests {
                 let panel_top = win.bottom() - 48.0 - fx_look::CONTROL_PANEL_H;
                 pos2(win.right() - 14.0 - 135.0, panel_top + 20.0)
             };
-            assert_eq!(p.tracks[0].inserts[0].params[auto], 0.0, "{kind:?}: on by default");
+            assert_eq!(
+                p.tracks[0].inserts[0].params[auto], 0.0,
+                "{kind:?}: on by default"
+            );
             h.click(switch, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
             assert_eq!(
                 p.tracks[0].inserts[0].params[auto], 1.0,

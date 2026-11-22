@@ -516,6 +516,8 @@ pub mod analysis {
     pub struct History {
         peak: f32,
         rms: f32,
+        /// The signal after the watched insert (linear), for the OUT meter.
+        output_peak: f32,
         reduction_db: f32,
         /// (time in seconds, gain reduction in dB), oldest first. The newest point is at 0.0 and
         /// older ones are negative, so a display can draw age as `-time`.
@@ -531,10 +533,17 @@ pub mod analysis {
     }
 
     impl History {
-        pub fn new(peak: f32, rms: f32, reduction_db: f32, trace: Vec<(f32, f32)>) -> Self {
+        pub fn new(
+            peak: f32,
+            rms: f32,
+            output_peak: f32,
+            reduction_db: f32,
+            trace: Vec<(f32, f32)>,
+        ) -> Self {
             Self {
                 peak,
                 rms,
+                output_peak,
                 reduction_db,
                 trace,
                 levels: Vec::new(),
@@ -589,6 +598,7 @@ pub mod analysis {
             Self {
                 peak: history.peak(),
                 rms: history.rms(),
+                output_peak: history.output_peak(),
                 reduction_db: history.reduction_db(),
                 trace,
                 levels,
@@ -601,6 +611,11 @@ pub mod analysis {
         /// The newest peak (linear).
         pub fn peak(&self) -> f32 {
             self.peak
+        }
+
+        /// The newest peak after the watched insert (linear), for the OUT meter.
+        pub fn output_peak(&self) -> f32 {
+            self.output_peak
         }
 
         /// The newest RMS level (linear).
@@ -641,7 +656,8 @@ pub mod analysis {
                 trace.push((-age, gr));
             }
             let peak = 10f32.powf(last_db / 20.0);
-            let mut history = Self::new(peak, peak * 0.45, last_gr, trace);
+            // The compressor takes 28 dB of reduction off the top, so OUT follows IN down.
+            let mut history = Self::new(peak, peak * 0.45, peak * 0.04, last_gr, trace);
             history.levels = levels;
             // A dynamic EQ band caught mid-move: 4.5 dB of compression (or expansion; the
             // display holds the move inside each band's own range).
@@ -815,6 +831,241 @@ pub mod analysis {
             })
             .collect();
         Spectrum::log_spaced(bins, pre.sample_rate())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gain-reduction meter ballistics
+// ---------------------------------------------------------------------------------------------
+
+/// The gain-reduction meters' full scale, in dB: the bar, the number and the trace read 0 at the
+/// top down to 30 dB at the bottom, and nothing on the face shows more.
+pub const GR_METER_MAX_DB: f32 = 30.0;
+
+/// What a GR meter shows for one frame: the needle ([`GrReading::level`]) and the peak tick
+/// ([`GrReading::peak`]), both in dB on the meter's 30 dB scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GrReading {
+    /// The needle: what the number, the bar and the trace show.
+    pub level: f32,
+    /// The peak-hold tick's position, always at or below the needle.
+    pub peak: f32,
+}
+
+/// The gain-reduction meters' ballistics: fast attack, deliberately slow release and a short
+/// peak hold. The engine's reduction is exact per sample, and drawn exactly it moves too fast to
+/// read (Traven: "the GR meters move too fast"), so the face filters it:
+///
+/// * **attack 8 ms** — a transient is caught but a single spiky sample cannot flash the meter;
+/// * **release 350 ms** — the needle falls to 37 % in 350 ms and to 6 % in a second, so a phrase
+///   reads instead of flickering;
+/// * **peak hold 200 ms**, then the tick falls at 20 dB/s — long enough to read, and the number
+///   and the needle agree again a quarter second later.
+///
+/// All of it is a one-pole in dB (so the movement is the same at 3 dB and at 20 dB), plus the
+/// peak tick. `update` runs at the display's frame rate; [`GrBallistics::trace`] runs the same
+/// filter over the engine's 60 Hz history for the display's GR trace.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GrBallistics {
+    /// The needle's value in dB.
+    level: f32,
+    /// The peak tick's value in dB.
+    peak: f32,
+    /// Seconds left of the peak hold.
+    hold: f32,
+}
+
+impl GrBallistics {
+    /// The attack time constant, in seconds.
+    pub const ATTACK_S: f32 = 0.008;
+    /// The release time constant, in seconds.
+    pub const RELEASE_S: f32 = 0.35;
+    /// How long the peak tick stays where it is, in seconds.
+    pub const HOLD_S: f32 = 0.2;
+    /// How fast the peak tick falls once the hold is over, in dB per second.
+    pub const PEAK_FALL_DB_PER_S: f32 = 20.0;
+    /// The step the engine publishes its meter history at (60 Hz), for [`Self::trace`].
+    pub const TRACE_STEP_S: f32 = 1.0 / 60.0;
+
+    /// One frame: `raw` is the engine's gain reduction now in dB, `dt` the frame time. A bad
+    /// number reads as no reduction, and nothing goes past the meter's 30 dB scale.
+    pub fn update(&mut self, raw: f32, dt: f32) -> GrReading {
+        let raw = if raw.is_finite() {
+            raw.clamp(0.0, GR_METER_MAX_DB)
+        } else {
+            0.0
+        };
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        // Fast attack, slow release: one pole in dB, so the times are the same at any depth.
+        let tau = if raw > self.level {
+            Self::ATTACK_S
+        } else {
+            Self::RELEASE_S
+        };
+        let k = 1.0 - (-dt / tau).exp();
+        self.level += (raw - self.level) * k;
+        // The peak tick: hold a new peak, then let it fall at a readable rate.
+        if raw >= self.peak {
+            self.peak = raw;
+            self.hold = Self::HOLD_S;
+        } else if self.hold > 0.0 {
+            self.hold = (self.hold - dt).max(0.0);
+        } else {
+            self.peak = (self.peak - Self::PEAK_FALL_DB_PER_S * dt).max(self.level);
+        }
+        self.peak = self.peak.max(self.level);
+        GrReading {
+            level: self.level,
+            peak: self.peak,
+        }
+    }
+
+    /// The display trace: the same filter run over a history of raw reductions (oldest first),
+    /// one 60 Hz step apart. One display value per sample, in dB.
+    pub fn trace(samples: &[f32]) -> Vec<f32> {
+        let mut meter = Self::default();
+        samples
+            .iter()
+            .map(|raw| meter.update(*raw, Self::TRACE_STEP_S).level)
+            .collect()
+    }
+
+    /// A needle position as 0..=1 of the meter's 30 dB scale.
+    pub fn fraction(level_db: f32) -> f32 {
+        if level_db.is_finite() {
+            (level_db / GR_METER_MAX_DB).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+#[cfg(test)]
+mod ballistics_tests {
+    use super::*;
+
+    /// The display rate the pictures and the numbers below are stated for (60 fps).
+    const DT: f32 = 1.0 / 60.0;
+
+    /// Runs `frames` frames at `raw` dB and returns the last reading.
+    fn run(meter: &mut GrBallistics, raw: f32, frames: usize) -> GrReading {
+        (0..frames).fold(GrReading::default(), |_, _| meter.update(raw, DT))
+    }
+
+    #[test]
+    fn the_gain_reduction_meter_attacks_fast_and_releases_slowly() {
+        let mut meter = GrBallistics::default();
+        // One 60 Hz frame of a 20 dB step: the 8 ms attack is already 88 % of the way.
+        let first = meter.update(20.0, DT);
+        assert!(
+            (17.0..18.3).contains(&first.level),
+            "first frame reads {:.2} dB",
+            first.level
+        );
+        // Three frames (50 ms) and the needle is at the step.
+        let settled = run(&mut meter, 20.0, 2);
+        assert!(
+            settled.level > 19.4,
+            "50 ms in the needle is at {:.2} dB",
+            settled.level
+        );
+        // Let go: the 350 ms release barely moves in 100 ms...
+        let after_100ms = run(&mut meter, 0.0, 6);
+        assert!(
+            (13.5..16.5).contains(&after_100ms.level),
+            "100 ms after the step the needle is at {:.2} dB",
+            after_100ms.level
+        );
+        // ...has fallen to a few percent in a second, and is at silence after three.
+        let after_1s = run(&mut meter, 0.0, 54);
+        assert!(
+            after_1s.level < 2.0,
+            "one second after the step the needle is at {:.2} dB",
+            after_1s.level
+        );
+        let after_3s = run(&mut meter, 0.0, 120);
+        assert!(
+            after_3s.level < 0.05,
+            "three seconds after the step the needle is at {:.3} dB",
+            after_3s.level
+        );
+    }
+
+    #[test]
+    fn the_peak_tick_holds_for_200_ms_then_falls_at_20_db_a_second() {
+        let mut meter = GrBallistics::default();
+        let full = run(&mut meter, 20.0, 30);
+        assert!((full.peak - 20.0).abs() < 1e-3);
+        // 150 ms after the reduction stops the tick has not moved...
+        let held = run(&mut meter, 0.0, 9);
+        assert!(
+            (19.9..20.01).contains(&held.peak),
+            "after 150 ms the tick is at {:.2} dB",
+            held.peak
+        );
+        // ...at 250 ms it has fallen 50 ms at 20 dB/s (19 dB)...
+        let at_250 = run(&mut meter, 0.0, 6);
+        assert!(
+            (18.4..19.6).contains(&at_250.peak),
+            "after 250 ms the tick is at {:.2} dB",
+            at_250.peak
+        );
+        // ...and at 500 ms it has fallen 300 ms (14 dB), still above the releasing needle.
+        let at_500 = run(&mut meter, 0.0, 15);
+        assert!(
+            (13.2..14.8).contains(&at_500.peak),
+            "after 500 ms the tick is at {:.2} dB",
+            at_500.peak
+        );
+        assert!(at_500.peak > at_500.level);
+    }
+
+    #[test]
+    fn a_bad_or_out_of_range_value_is_a_safe_needle() {
+        // 45 dB of reduction is past the face's scale: the needle is full, not past it.
+        let full = run(&mut GrBallistics::default(), 45.0, 120);
+        assert_eq!(full.level, GR_METER_MAX_DB);
+        assert_eq!(full.peak, GR_METER_MAX_DB);
+        assert_eq!(GrBallistics::fraction(45.0), 1.0);
+        // A stale or broken engine value is silence, never a needle below zero.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -9.0] {
+            let reading = run(&mut GrBallistics::default(), bad, 60);
+            assert_eq!(reading.level, 0.0, "{bad} reads {:.2} dB", reading.level);
+            assert_eq!(reading.peak, 0.0);
+        }
+        assert_eq!(GrBallistics::fraction(GR_METER_MAX_DB), 1.0);
+        assert_eq!(GrBallistics::fraction(15.0), 0.5);
+        assert_eq!(GrBallistics::fraction(-3.0), 0.0);
+        assert_eq!(GrBallistics::fraction(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn the_trace_runs_the_same_filter_over_the_history() {
+        // A 20 dB step at 60 Hz: the trace rises quickly and falls slowly, exactly like the
+        // needle, and never past the scale.
+        let raw: Vec<f32> = (0..30).map(|_| 20.0).chain((0..30).map(|_| 0.0)).collect();
+        let trace = GrBallistics::trace(&raw);
+        assert_eq!(trace.len(), raw.len());
+        assert!(
+            trace[4] > 19.0,
+            "the trace takes {:.2} dB after 5 samples",
+            trace[4]
+        );
+        assert!(
+            (12.0..18.0).contains(&trace[35]),
+            "five samples after letting go the trace is at {:.2} dB",
+            trace[35]
+        );
+        assert!(
+            trace[59] < 6.0,
+            "half a second after letting go the trace is at {:.2} dB",
+            trace[59]
+        );
+        assert!(trace.iter().all(|db| (0.0..=GR_METER_MAX_DB).contains(db)));
     }
 }
 
