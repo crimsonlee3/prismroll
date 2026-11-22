@@ -45,3 +45,14 @@ So the fix is to copy these five, not to invent a behaviour:
 3. **Tilt 4.5 dB/oct around 1 kHz**, default on.
 4. **Freeze accumulates the maximum** over time rather than just holding the last frame.
 5. Resolution setting (1024–8192) — optional if the engine tap's 512-bin axis is fixed; report if so.
+
+
+---
+
+## Addition (Traven, 2026-11-23): the Multi-Band Compressor needs the analyzer too
+
+Pro-MB draws its bands over a live spectrum. Our Multi-Band Compressor must do the same: the same mapping,
+tilt, range and release behaviour as the EQ, with the band regions and per-band GR bars over it. Check whether
+the analyzer snapshot reaches that window at all (the tap publishes per open insert slot — it may simply not be
+wired for this effect); wire it if not. Acceptance: with a vocal playing the display shows a curve filling the
+middle that holds through gaps, band regions on top; screenshot Dark and Light.
