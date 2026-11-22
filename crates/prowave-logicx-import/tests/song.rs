@@ -4,7 +4,7 @@
 //! `fixtures/ATTRIBUTION.md`): one software-instrument track named `Inst 1` holding one 4/4 bar
 //! with three notes — C1, C3 and C5 at velocities 32, 64 and 100 on beats 1, 2 and 3.
 
-use prowave_logicx_import::song::{read_song, Song, SongError, TrackKind};
+use prowave_logicx_import::song::{read_song, PluginKind, Song, SongError, Strip, TrackKind};
 use std::path::PathBuf;
 
 fn fixture() -> Vec<u8> {
@@ -13,8 +13,35 @@ fn fixture() -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// A synthetic fixture built from the donor by `examples/make_synthetic_fixtures.rs`: it has
+/// records the donor does not (three arrange tracks, channel strips with plug-ins, a drum kit
+/// and a Quick Sampler).
+fn synthetic(name: &str) -> Vec<u8> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+        .join("Alternatives/000/ProjectData");
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 fn song() -> Song {
     read_song(&fixture()).expect("the fixture decodes")
+}
+
+fn synthetic_song(name: &str) -> Song {
+    read_song(&synthetic(name)).expect("the synthetic fixture decodes")
+}
+
+fn track_strip<'a>(song: &'a Song, name: &str) -> &'a Strip {
+    let track = song
+        .tracks
+        .iter()
+        .find(|t| t.name == name)
+        .unwrap_or_else(|| panic!("no track {name}"));
+    song.strips
+        .iter()
+        .find(|strip| strip.channel == Some(track.channel))
+        .unwrap_or_else(|| panic!("track {name} has no channel strip"))
 }
 
 #[test]
@@ -86,4 +113,128 @@ fn truncated_and_corrupted_projects_are_errors_not_panics() {
         let _ = read_song(&corrupted);
         corrupted[index] = corrupted[index].wrapping_sub(1);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Channel strips and their insert racks (the "plug-ins on the correct strip" fault). The
+// synthetic fixture's three strips sit in the file in a different order than its tracks, so a
+// positional match shifts every insert; matching on the strip's Environment channel does not.
+
+#[test]
+fn reads_the_strips_and_the_track_each_belongs_to() {
+    let song = synthetic_song("SYNTHETIC_strips.logicx");
+    assert_eq!(
+        song.tracks
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Inst 1", "Keys", "GTR"]
+    );
+    let (drums, keys, gtr) = (
+        track_strip(&song, "Inst 1"),
+        track_strip(&song, "Keys"),
+        track_strip(&song, "GTR"),
+    );
+    // The mixer strip pool's order is Audio 1, Inst 1, Inst 2 — not the tracks' order.
+    assert_eq!((drums.ordinal, keys.ordinal, gtr.ordinal), (37, 38, 0));
+    // A track's kind comes from its strip when it has no audio region of its own.
+    let kind = |name: &str| {
+        song.tracks
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| t.kind)
+            .unwrap()
+    };
+    assert_eq!(kind("Inst 1"), TrackKind::Instrument);
+    assert_eq!(kind("Keys"), TrackKind::Instrument);
+    assert_eq!(kind("GTR"), TrackKind::Audio);
+}
+
+#[test]
+fn reads_the_insert_rack_of_each_strip_by_its_identity() {
+    let song = synthetic_song("SYNTHETIC_strips.logicx");
+    let names = |strip: &Strip| {
+        strip
+            .inserts
+            .iter()
+            .map(|insert| insert.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(track_strip(&song, "Inst 1")),
+        ["Drum Kit Des", "Pro-Q 4"]
+    );
+    assert_eq!(
+        names(track_strip(&song, "Keys")),
+        ["Quick Sample", "Compressor"]
+    );
+    assert_eq!(
+        names(track_strip(&song, "GTR")),
+        ["Fairchild 66", "Channel EQ"]
+    );
+
+    let proq = &track_strip(&song, "Inst 1").inserts[1];
+    assert_eq!(proq.slot, 1);
+    assert_eq!(
+        proq.plugin,
+        PluginKind::AudioUnit {
+            type_code: "aufx".to_string(),
+            subtype: "FQ4p".to_string(),
+            manufacturer: "FabF".to_string(),
+        }
+    );
+    // The id the plug-in host scans an Audio Unit under: the codes as hexadecimal.
+    assert_eq!(
+        proq.plugin.audio_unit_id().as_deref(),
+        Some("61756678:46513470:46616246")
+    );
+    // A native Logic plug-in carries only its name.
+    let kit = &track_strip(&song, "Inst 1").inserts[0];
+    assert_eq!(kit.plugin, PluginKind::Native);
+    assert_eq!(kit.plugin.audio_unit_id(), None);
+    assert_eq!(kit.preset, "SoCal Kit.pst");
+    // The inserted slot is the strip's slot, not the track's position.
+    let eq = &track_strip(&song, "GTR").inserts[1];
+    assert_eq!((eq.slot, eq.plugin.clone()), (1, PluginKind::Native));
+    // Exactly the three channel strips an arrange track points at are the ones a track gets;
+    // the mixer's other strips (Master, Outputs, the metronome's Click) have channels too, but
+    // no track names them, so nothing can attach their plug-ins to a track.
+    let attached = song
+        .strips
+        .iter()
+        .filter(|strip| {
+            strip.channel.is_some() && song.tracks.iter().any(|t| Some(t.channel) == strip.channel)
+        })
+        .count();
+    assert_eq!(attached, 3);
+    assert!(song
+        .strips
+        .iter()
+        .filter(|strip| strip.channel.is_none())
+        .all(|strip| strip.inserts.is_empty()));
+}
+
+#[test]
+fn reads_the_samples_an_instrument_names() {
+    let song = synthetic_song("SYNTHETIC_strips.logicx");
+    let kit = &track_strip(&song, "Inst 1").inserts[0];
+    assert_eq!(kit.samples, ["kick.wav", "snare.wav", "hat.wav", "tom.wav"]);
+    let quick = &track_strip(&song, "Keys").inserts[0];
+    assert_eq!(quick.samples, ["vox.wav"]);
+    assert_eq!(quick.preset, "vox.aupreset");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The synthetic 3/4 project: the reader reports ticks, and the importer turns them into bars.
+
+#[test]
+fn reads_a_three_four_project() {
+    let song = synthetic_song("SYNTHETIC_34.logicx");
+    assert_eq!(song.signatures, vec![(0, 3, 4)]);
+    let midi = &song.tracks[0].midi;
+    assert_eq!(midi.len(), 2);
+    // Bar 3 in 3/4 starts 2 bars in: 2 × 3 × 960 ticks.
+    assert_eq!(midi[1].start, 5760);
+    assert_eq!(midi[1].length, 2880);
+    assert_eq!(midi[1].notes.len(), 3);
 }
