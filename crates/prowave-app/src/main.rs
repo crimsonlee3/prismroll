@@ -68,6 +68,7 @@ mod recent_files;
 mod recorder;
 mod region_edit;
 mod sampler_load;
+mod sampler_view;
 mod score;
 mod score_export;
 mod scripter;
@@ -1563,13 +1564,26 @@ impl eframe::App for App {
             quick_playhead,
             &mut self.ui.audition,
         );
+        // The Auto Sampler's IN meter is the source track's own meter: read the same per-track
+        // engine peaks the mixer draws, before the window runs (the mixer's copy of them is
+        // taken later in the frame). No allocation and no second audio path.
+        let auto_sampler_source = {
+            let track = self.ui.mixer.auto_sampler.as_ref().map(|w| w.track);
+            match (track, self.sync.as_mut()) {
+                (Some(track), Some(sync)) => sync.track_peaks(track),
+                _ => (0.0, 0.0),
+            }
+        };
         crate::auto_sampler::window(
             &ctx,
             &mut self.project,
             &mut self.ui.mixer.auto_sampler,
             &mut self.ui.audition,
             &mut self.ui.mixer.quick_sampler,
+            &mut self.ui.mixer.sampler_view,
+            auto_sampler_source,
         );
+        crate::sampler_view::show(&ctx, &self.project, &mut self.ui.mixer.sampler_view);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2777,6 +2791,15 @@ fn main() -> eframe::Result {
                             crate::quick_sampler_ui::open_for(&app.project, ti);
                     }
                 }
+                // `sampler-viewer`: the read-only Sampler zone viewer on a small SFZ made
+                // here, in the temp folder, so the picture never depends on the user's files.
+                #[cfg(not(test))]
+                if scene == "sampler-viewer" {
+                    if let Some(ti) = crate::sampler_view::shot_instrument(&mut app.project) {
+                        app.project.selected_track = ti;
+                        app.ui.mixer.sampler_view = crate::sampler_view::open_for(&app.project, ti);
+                    }
+                }
                 // `autosampler` / `autosampler-result`: the Auto Sampler window on the design
                 // system, with a plan grid and a run or a result filled in (see auto_sampler).
                 if scene.starts_with("autosampler") {
@@ -2784,7 +2807,9 @@ fn main() -> eframe::Result {
                     app.project.selected_track = ti;
                     app.project.tracks[ti].name = "Juno Pad".to_string();
                     app.project.tracks[ti].instrument = Some("Sampler");
-                    let kind = if scene.ends_with("result") {
+                    let kind = if scene.ends_with("partial") {
+                        "partial"
+                    } else if scene.ends_with("result") {
                         "result"
                     } else {
                         "run"
