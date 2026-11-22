@@ -85,4 +85,40 @@ impl Harness {
         self.release(last, button, &mut ui);
         self.frame(vec![], &mut ui);
     }
+
+    /// Records each widget's description (`WidgetInfo`) from now on, so a test can find a
+    /// button by its label or a text field by its hint with [`Self::find_label_rect`] and
+    /// [`Self::find_hint_rect`]. egui keeps that only in debug builds, and only with this debug
+    /// switch on; tests are debug builds, and they draw nothing that the switch changes.
+    pub fn record_widgets(&mut self) {
+        self.ctx
+            .all_styles_mut(|style| style.debug.show_interactive_widgets = true);
+    }
+
+    /// The widget whose hint text is `hint` (a [`egui::TextEdit`]'s placeholder) in the last
+    /// frame drawn, with its rect. Lets a test click the search field the user clicks instead of
+    /// guessing where the menu put it.
+    pub fn find_hint_rect(&self, hint: &str) -> Option<(egui::Id, Rect)> {
+        self.find_widget(|info| info.hint_text.as_deref() == Some(hint))
+    }
+
+    /// The widget whose label is exactly `label` in the last frame drawn, with its rect.
+    pub fn find_label_rect(&self, label: &str) -> Option<(egui::Id, Rect)> {
+        self.find_widget(|info| info.label.as_deref() == Some(label))
+    }
+
+    fn find_widget(
+        &self,
+        mut matches: impl FnMut(&egui::WidgetInfo) -> bool,
+    ) -> Option<(egui::Id, Rect)> {
+        self.ctx.viewport(|viewport| {
+            let widgets = &viewport.prev_pass.widgets;
+            widgets.layers().find_map(|(_, rects)| {
+                rects.iter().find_map(|widget| {
+                    let info = widgets.info(widget.id)?;
+                    matches(info).then_some((widget.id, widget.rect))
+                })
+            })
+        })
+    }
 }

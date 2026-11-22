@@ -29,6 +29,11 @@ const MENU_BUSES: u16 = 32;
 /// The row-label column and the strip gap (handoff §1: labels 64 px, strips 72 + 4 gap).
 const LABEL_W: f32 = 64.0;
 const GAP: f32 = 4.0;
+/// The id of the Instrument slot's search field. Fixed, not an auto id: the rows above the list
+/// (Pro Wave's own instruments) disappear when the search stops being empty, and an auto id
+/// would shift with them and take the keyboard's focus out of the field after the first
+/// character.
+const INSTRUMENT_SEARCH_ID: &str = "prowave.mixer.instrument_search";
 /// The strip's bottom block: the 2-point inset, the M/S buttons (26 points above the bottom)
 /// and the name label (22 points).
 const STRIP_FOOTER_H: f32 = 50.0;
@@ -138,6 +143,8 @@ pub struct MixerView {
     pub fx_drop: Option<(usize, usize, f64)>,
     /// A swipe from a Bypass button: the strip and the bypass state the swept slots take.
     pub fx_sweep: Option<(usize, bool)>,
+    /// A `--layout-shots` scene keeps this insert menu open: (strip, slot). Never set by the app.
+    pub shot_menu: Option<(usize, usize)>,
 }
 
 /// A plug-in being dragged: from (strip, slot), and whether it is copied.
@@ -179,6 +186,7 @@ impl Default for MixerView {
             auto_sampler: None,
             fx_drop: None,
             fx_sweep: None,
+            shot_menu: None,
         }
     }
 }
@@ -1250,8 +1258,16 @@ fn insert_slot(
     if resp.secondary_clicked() {
         open_menu = true;
     }
-    let menu = egui::Popup::menu(&resp).open_memory(if open_menu {
+    // The insert menu holds the picker's search field: a plain `Popup::menu` closes on the
+    // click that focuses the field, which is "the whole window disappears when I try to use the
+    // search bar". `search_menu` keeps it open on clicks inside (and still closes on a click
+    // outside or on Escape).
+    let shot_open = v.shot_menu == Some((i, k));
+    let menu = crate::plugin_picker::search_menu(&resp).open_memory(if open_menu {
         Some(egui::SetOpenCommand::Toggle)
+    } else if shot_open {
+        // A picture of the open menu, for `--layout-shots` (see `shot_mixer_scene`).
+        Some(egui::SetOpenCommand::Bool(true))
     } else {
         None
     });
@@ -2341,7 +2357,10 @@ fn instrument_slot(
     let mut picked: Option<Option<crate::hosted_plugins::PluginInfo>> = None;
     let mut show_window = false;
     let mut quick_sampler_picked = false;
-    egui::Popup::menu(&resp).show(|ui| {
+    // The search field stays at the top of the menu and the list below it scrolls, so the whole
+    // menu fits on screen and the tail of a long instrument list is reachable (with the wheel
+    // and with the arrow keys, which the list follows).
+    crate::plugin_picker::search_menu(&resp).show(|ui| {
         ui.set_min_width(220.0);
         if plugin.is_some() {
             if ui.button(tr("Show Plug-in Window")).clicked() {
@@ -2354,22 +2373,12 @@ fn instrument_slot(
             }
             ui.separator();
         }
-        // Pro Wave's own instrument, in the same menu as the hosted ones: a Quick Sampler
-        // starts empty and asks for a sample in its window.
-        if search.trim().is_empty() {
-            ui.label(egui::RichText::new("Pro Wave").size(9.5).weak());
-            if ui.button("Quick Sampler").clicked() {
-                quick_sampler_picked = true;
-                ui.close();
-            }
-            if ui.button("Auto Sample…").clicked() {
-                *auto_sampler = Some(crate::auto_sampler::Window::new(i));
-                ui.close();
-            }
-            ui.separator();
-        }
         ui.add(
             egui::TextEdit::singleline(search)
+                // A fixed id: the rows above the list (Pro Wave's own instruments) go away when
+                // the search stops being empty, and an auto id would shift with them and take
+                // the keyboard's focus out of the field after the first character.
+                .id(ui.make_persistent_id(INSTRUMENT_SEARCH_ID))
                 .hint_text(tr("Search instruments"))
                 .desired_width(f32::INFINITY),
         );
@@ -2383,43 +2392,57 @@ fn instrument_slot(
                     || info.vendor.to_lowercase().contains(&query)
             })
             .collect();
-        if found.is_empty() {
-            ui.label(tr("No instrument plug-ins found"));
-        }
-        egui::ScrollArea::vertical()
-            .max_height(360.0)
-            .show(ui, |ui| {
-                if query.is_empty() {
-                    // By maker, like Logic's Instrument slot menu.
-                    let mut vendors: Vec<String> = found.iter().map(|f| f.vendor.clone()).collect();
-                    vendors.dedup();
-                    for vendor in vendors {
-                        let shown = if vendor.is_empty() {
-                            tr("Other").to_string()
-                        } else {
-                            vendor.clone()
-                        };
-                        ui.menu_button(shown, |ui| {
+        let found_empty = found.is_empty();
+        crate::plugin_picker::scrollable_list(ui, "instrument-picker", |ui| {
+            if query.is_empty() {
+                // Pro Wave's own instruments, in the same menu as the hosted ones: a Quick
+                // Sampler starts empty and asks for a sample in its window.
+                ui.label(egui::RichText::new("Pro Wave").size(9.5).weak());
+                if crate::plugin_picker::row(ui, "Quick Sampler").clicked() {
+                    quick_sampler_picked = true;
+                    ui.close();
+                }
+                if crate::plugin_picker::row(ui, "Auto Sample…").clicked() {
+                    *auto_sampler = Some(crate::auto_sampler::Window::new(i));
+                    ui.close();
+                }
+                ui.separator();
+            }
+            if found_empty && !query.is_empty() {
+                ui.label(tr("No instrument plug-ins found"));
+            } else if query.is_empty() {
+                // By maker, like Logic's Instrument slot menu; the makers' own lists scroll
+                // too, since one maker can have more instruments than a menu is tall.
+                let mut vendors: Vec<String> = found.iter().map(|f| f.vendor.clone()).collect();
+                vendors.dedup();
+                for vendor in vendors {
+                    let shown = if vendor.is_empty() {
+                        tr("Other").to_string()
+                    } else {
+                        vendor.clone()
+                    };
+                    crate::plugin_picker::submenu_row(ui, shown, |ui| {
+                        crate::plugin_picker::scrollable_list(ui, "instrument-vendor", |ui| {
                             for info in found.iter().filter(|f| f.vendor == vendor) {
                                 let text = format!("{} ({})", info.name, info.format.name());
-                                if ui.button(text).clicked() {
+                                if crate::plugin_picker::row(ui, text).clicked() {
                                     picked = Some(Some(info.clone()));
                                     ui.close();
                                 }
                             }
                         });
-                    }
-                } else {
-                    for info in &found {
-                        let text =
-                            format!("{} — {} ({})", info.name, info.vendor, info.format.name());
-                        if ui.button(text).clicked() {
-                            picked = Some(Some(info.clone()));
-                            ui.close();
-                        }
+                    });
+                }
+            } else {
+                for info in &found {
+                    let text = format!("{} — {} ({})", info.name, info.vendor, info.format.name());
+                    if crate::plugin_picker::row(ui, text).clicked() {
+                        picked = Some(Some(info.clone()));
+                        ui.close();
                     }
                 }
-            });
+            }
+        });
     });
     if show_window {
         if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
@@ -3340,6 +3363,91 @@ mod tests {
         assert_eq!(v.fx_window, Some((t, 1)));
         open_or_insert(&mut p, &mut v, t, FxKind::Compressor);
         assert_eq!(p.tracks[t].inserts.len(), 2, "no duplicate compressor");
+    }
+
+    /// The Instrument slot's menu holds a search field. Clicking the field must not close the
+    /// menu (Traven: "the whole window disappears when I try to use the search bar"), the field
+    /// must keep the keyboard while the rows around it change, and the narrowed list is live.
+    #[test]
+    fn the_instrument_menu_keeps_its_search_field_open_and_narrows_live() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        let instrument = |name: &str, vendor: &str| PluginInfo {
+            format: Format::Clap,
+            id: format!("org.test.{}", name.to_lowercase().replace(' ', "-")),
+            name: name.to_string(),
+            vendor: vendor.to_string(),
+            path: "/plug-ins/instruments.clap".into(),
+            instrument: true,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![
+            instrument("Zeta One", "Zeta Audio"),
+            instrument("Zeta Two", "Zeta Audio"),
+            instrument("Beta Pad", "Beta DSP"),
+        ]);
+        let mut p = Project::empty();
+        // The empty project's first track is an instrument strip ("Inst 1"), and the first
+        // strip of the Mixer is that track's.
+        let t = 0;
+        p.selected_track = t;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        let keys = strip_keys(&p, &s.mixer);
+        let r = rows(TOOLBAR_H, fx_rows_for(&p, &keys), send_rows_for(&p, &keys));
+        // The first strip is the instrument track's: its Input row is the Instrument slot.
+        let slot = Rect::from_min_size(pos2(LABEL_W + 4.0 + 4.0, r.input), vec2(72.0 - 8.0, 16.0));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        h.click(slot.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the Instrument menu opened"
+        );
+        let field = h
+            .find_hint_rect("Search instruments")
+            .expect("the Instrument menu holds its search field");
+        h.click(field.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "clicking the search field closed the Instrument menu"
+        );
+        assert_eq!(
+            h.ctx.memory(|m| m.focused()),
+            Some(field.0),
+            "the search field has the keyboard"
+        );
+        for c in ["z", "e", "t", "a"] {
+            h.frame(vec![egui::Event::Text(c.to_string())], |ui| {
+                show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        assert_eq!(
+            s.mixer.instrument_search, "zeta",
+            "every keystroke reached the field: the rows around it changed and the focus stayed"
+        );
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the search narrowed the list without closing the menu"
+        );
+        let result = h
+            .find_label_rect("Zeta Two — Zeta Audio (CLAP)")
+            .expect("the narrowed list shows the matching instrument");
+        h.click(result.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            p.tracks[t].plugin_instrument.is_some(),
+            "the matching instrument was chosen"
+        );
+        assert_eq!(p.tracks[t].instrument.as_deref(), Some("Zeta Two"));
     }
 
     #[test]
