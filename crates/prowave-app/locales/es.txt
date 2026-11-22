@@ -1189,3 +1189,7 @@ Loop mode = Modo de bucle
 Read-only: the zone editor is not in this build yet. = Solo lectura: el editor de zonas aún no está en esta versión.
 The instrument file could not be read: {} = No se pudo leer el archivo del instrumento: {}
 Not a mapped instrument = No es un instrumento mapeado
+Slow = Lento
+Fast = Rápido
+Analyzer speed = Velocidad del analizador
+Freeze = Congelar

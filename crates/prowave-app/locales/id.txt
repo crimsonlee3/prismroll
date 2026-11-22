@@ -1189,3 +1189,7 @@ Loop mode = Mode loop
 Read-only: the zone editor is not in this build yet. = Hanya baca: editor zona belum ada di build ini.
 The instrument file could not be read: {} = File instrumen tidak bisa dibaca: {}
 Not a mapped instrument = Bukan instrumen yang dipetakan
+Slow = Lambat
+Fast = Cepat
+Analyzer speed = Kecepatan analyzer
+Freeze = Bekukan

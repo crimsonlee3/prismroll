@@ -1189,3 +1189,7 @@ Loop mode = ループモード
 Read-only: the zone editor is not in this build yet. = 読み取り専用：ゾーンエディタはこのビルドにはまだありません。
 The instrument file could not be read: {} = インストゥルメントファイルを読み込めませんでした：{}
 Not a mapped instrument = マッピングされたインストゥルメントではありません
+Slow = 遅い
+Fast = 速い
+Analyzer speed = アナライザーの速度
+Freeze = フリーズ

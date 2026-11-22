@@ -1189,3 +1189,7 @@ Loop mode = Loop-Modus
 Read-only: the zone editor is not in this build yet. = Schreibgeschützt: Der Zonen-Editor ist in dieser Version noch nicht enthalten.
 The instrument file could not be read: {} = Die Instrumentdatei konnte nicht gelesen werden: {}
 Not a mapped instrument = Kein zugeordnetes Instrument
+Slow = Langsam
+Fast = Schnell
+Analyzer speed = Analyzer-Geschwindigkeit
+Freeze = Einfrieren

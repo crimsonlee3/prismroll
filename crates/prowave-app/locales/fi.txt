@@ -1189,3 +1189,7 @@ Loop mode = Loop-tila
 Read-only: the zone editor is not in this build yet. = Vain luku: vyöhyke-editori ei ole vielä tässä versiossa.
 The instrument file could not be read: {} = Instrumenttitiedostoa ei voitu lukea: {}
 Not a mapped instrument = Ei kartoitettu instrumentti
+Slow = Hidas
+Fast = Nopea
+Analyzer speed = Analysaattorin nopeus
+Freeze = Jäädytä

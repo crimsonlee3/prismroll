@@ -1189,3 +1189,7 @@ Loop mode = Løkkemodus
 Read-only: the zone editor is not in this build yet. = Skrivebeskyttet: soneeditoren er ikke i denne versjonen ennå.
 The instrument file could not be read: {} = Instrumentfilen kunne ikke leses: {}
 Not a mapped instrument = Ikke et kartlagt instrument
+Slow = Treg
+Fast = Rask
+Analyzer speed = Analyzer-hastighet
+Freeze = Frys

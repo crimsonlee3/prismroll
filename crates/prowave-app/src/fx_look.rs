@@ -396,7 +396,8 @@ pub mod tokens {
 /// engine module is in the tree, the window installs the engine's snapshot through
 /// [`analysis::publish`] (one line in the sync path); nothing else in the drawing changes.
 pub mod analysis {
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::{Mutex, Once};
 
     /// The number of bins the design's analyzer uses ("e.g. 512-point").
     pub const BINS: usize = 512;
@@ -534,6 +535,151 @@ pub mod analysis {
                 bins.push((pink + bass + presence + ripple).clamp(-96.0, -6.0));
             }
             Self::log_spaced(bins, 48_000.0)
+        }
+    }
+
+    /// How fast the analyzer's curve settles: the one-pole time constant for each speed. The
+    /// engine's FFT repaints far faster than a human can read peaks, so the GUI smooths the bins
+    /// toward their newest level; `tau` is the time a step takes to reach 63 % of its new level,
+    /// which is what the "Speed" setting advertises.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum Speed {
+        /// A steady 1.5 s rolling average: read peaks, then decide.
+        Slow,
+        /// 500 ms: slow enough to read the peaks, fast enough to follow a transient. The default.
+        #[default]
+        Medium,
+        /// 150 ms: responsive, for watching a transient or a fast riff.
+        Fast,
+    }
+
+    impl Speed {
+        /// The one-pole time constant (seconds to 63 % of a step) for each speed.
+        pub const FAST_S: f32 = 0.15;
+        pub const MEDIUM_S: f32 = 0.5;
+        pub const SLOW_S: f32 = 1.5;
+
+        pub const ALL: [Speed; 3] = [Speed::Slow, Speed::Medium, Speed::Fast];
+
+        pub fn tau(self) -> f32 {
+            match self {
+                Self::Slow => Self::SLOW_S,
+                Self::Medium => Self::MEDIUM_S,
+                Self::Fast => Self::FAST_S,
+            }
+        }
+
+        /// The value saved to (and read from) the settings file; not user-facing.
+        pub fn code(self) -> &'static str {
+            match self {
+                Self::Slow => "slow",
+                Self::Medium => "medium",
+                Self::Fast => "fast",
+            }
+        }
+
+        fn from_code(code: &str) -> Option<Self> {
+            Self::ALL
+                .into_iter()
+                .find(|s| s.code().eq_ignore_ascii_case(code.trim()))
+        }
+    }
+
+    static SPEED: AtomicU8 = AtomicU8::new(Speed::Medium as u8);
+    static SPEED_INIT: Once = Once::new();
+
+    fn speed_file() -> Option<std::path::PathBuf> {
+        Some(crate::recent_files::config_dir()?.join("fx-spectrum-speed.txt"))
+    }
+
+    fn saved_speed() -> Option<Speed> {
+        let text = std::fs::read_to_string(speed_file()?).ok()?;
+        Speed::from_code(&text)
+    }
+
+    /// The analyzer speed in use. Read once from `<config>/prowave/fx-spectrum-speed.txt`;
+    /// Medium when none is saved, and always Medium in tests so a developer's choice cannot
+    /// change a run.
+    pub fn speed() -> Speed {
+        SPEED_INIT.call_once(|| {
+            let start = if cfg!(test) {
+                Speed::Medium
+            } else {
+                match std::env::var("PROWAVE_FX_SPECTRUM_SPEED")
+                    .ok()
+                    .as_deref()
+                {
+                    Some(code) => Speed::from_code(code).unwrap_or(Speed::Medium),
+                    None => saved_speed().unwrap_or(Speed::Medium),
+                }
+            };
+            SPEED.store(start as u8, Ordering::Relaxed);
+        });
+        Speed::ALL[(SPEED.load(Ordering::Relaxed) as usize) % Speed::ALL.len()]
+    }
+
+    /// Picks a speed and remembers it for the next launch (never under test).
+    pub fn set_speed(speed: Speed) {
+        SPEED.store(speed as u8, Ordering::Relaxed);
+        SPEED_INIT.call_once(|| {});
+        if cfg!(test) {
+            return;
+        }
+        let Some(f) = speed_file() else { return };
+        let written = f
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&f, format!("{}\n", speed.code())));
+        if let Err(e) = written {
+            tracing::warn!("cannot save the analyzer speed to {}: {e}", f.display());
+        }
+    }
+
+    /// One-pole smoothing of the analyzer's bins, run on the GUI copy so the audio thread never
+    /// sees it. Each bin moves toward its newest level at the selected [`Speed`]'s time constant
+    /// (`smooth += (raw - smooth) * (1 - exp(-dt / tau))`), so the curve settles at the same
+    /// rate regardless of frame rate.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct SpectrumSmoother {
+        /// The smoothed bins, dBFS, lowest frequency first. Empty until the first update.
+        bins: Vec<f32>,
+        /// The bins' sample rate and spacing, so the smoothed spectrum is rebuilt identically.
+        sample_rate: f32,
+        spacing: Spacing,
+    }
+
+    impl SpectrumSmoother {
+        /// One frame: `raw` is the engine's newest spectrum, `dt` the frame time in seconds,
+        /// `tau` the selected speed's time constant, and `frozen` holds the curve. Returns the
+        /// spectrum to draw. The first spectrum (or a changed bin count) is taken as-is so the
+        /// display does not fade in from silence.
+        pub fn update(&mut self, raw: &Spectrum, dt: f32, tau: f32, frozen: bool) -> Spectrum {
+            let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
+            if self.bins.len() != raw.bins().len() {
+                self.bins = raw.bins().to_vec();
+                self.sample_rate = raw.sample_rate();
+                self.spacing = raw.spacing();
+            } else if !frozen {
+                let tau = if tau.is_finite() && tau > 0.0 {
+                    tau
+                } else {
+                    Speed::MEDIUM_S
+                };
+                let k = 1.0 - (-dt / tau).exp();
+                for (smooth, &level) in self.bins.iter_mut().zip(raw.bins()) {
+                    let level = if level.is_finite() { level } else { *smooth };
+                    *smooth += (level - *smooth) * k;
+                }
+            }
+            self.spectrum()
+        }
+
+        /// The smoothed spectrum, keeping the original's log or linear spacing.
+        fn spectrum(&self) -> Spectrum {
+            match self.spacing {
+                Spacing::Linear => Spectrum::new(self.bins.clone(), self.sample_rate),
+                Spacing::Log => Spectrum::log_spaced(self.bins.clone(), self.sample_rate),
+            }
         }
     }
 
@@ -1020,6 +1166,87 @@ pub mod analysis {
             })
             .collect();
         Spectrum::log_spaced(bins, pre.sample_rate())
+    }
+
+    #[cfg(test)]
+    mod spectrum_tests {
+        use super::*;
+
+        /// Runs a 40 dB step (all bins -60 dB → -20 dB) through a fresh smoother for `total_s`
+        /// seconds, split into `steps` frames, and returns the first smoothed bin.
+        fn level_after_step(tau: f32, total_s: f32, steps: usize) -> f32 {
+            let before = Spectrum::new(vec![-60.0; 8], 48_000.0);
+            let after = Spectrum::new(vec![-20.0; 8], 48_000.0);
+            let mut s = SpectrumSmoother::default();
+            s.update(&before, 1.0 / 60.0, tau, false);
+            let dt = total_s / steps as f32;
+            let mut out = s.update(&after, dt, tau, false);
+            for _ in 1..steps {
+                out = s.update(&after, dt, tau, false);
+            }
+            out.bins()[0]
+        }
+
+        /// The settled fraction of a 40 dB step (0..1): 1 when the bin is at the new level.
+        fn settled(before: f32, after: f32) -> f32 {
+            (after - before) / 40.0
+        }
+
+        #[test]
+        fn a_step_reaches_63_percent_in_the_advertised_time_at_every_speed() {
+            let want = 1.0 - (-1.0f32).exp(); // 63.2 % after one time constant
+            for speed in Speed::ALL {
+                let tau = speed.tau();
+                let after = level_after_step(tau, tau, 200);
+                let fraction = settled(-60.0, after);
+                assert!(
+                    (fraction - want).abs() < 1e-3,
+                    "{speed:?} reached {fraction:.3} of the step after {tau} s, want {want:.3}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_default_speed_sits_between_fast_and_slow() {
+            assert!(Speed::FAST_S < Speed::MEDIUM_S && Speed::MEDIUM_S < Speed::SLOW_S);
+            assert_eq!(Speed::default(), Speed::Medium);
+        }
+
+        #[test]
+        fn the_same_total_time_moves_the_curve_the_same_at_any_frame_rate() {
+            for tau in [Speed::FAST_S, Speed::MEDIUM_S, Speed::SLOW_S] {
+                let at_120 = level_after_step(tau, tau, 120);
+                let at_30 = level_after_step(tau, tau, 30);
+                assert!(
+                    (at_120 - at_30).abs() < 1e-3,
+                    "{tau} s over 120 fps read {at_120}, over 30 fps {at_30}"
+                );
+            }
+        }
+
+        #[test]
+        fn freeze_holds_the_curve_until_cleared() {
+            let before = Spectrum::new(vec![-60.0; 8], 48_000.0);
+            let after = Spectrum::new(vec![-20.0; 8], 48_000.0);
+            let mut s = SpectrumSmoother::default();
+            s.update(&before, 1.0 / 60.0, Speed::MEDIUM_S, false);
+            // Frozen: the new level is ignored and the old curve is held.
+            let held = s.update(&after, 1.0 / 60.0, Speed::MEDIUM_S, true);
+            assert_eq!(held.bins()[0], -60.0, "freeze must hold the old level");
+            // Cleared: one time constant of the medium speed moves the curve toward the step.
+            let moving = s.update(&after, Speed::MEDIUM_S, Speed::MEDIUM_S, false);
+            assert!(moving.bins()[0] > -60.0 && moving.bins()[0] < -20.0);
+        }
+
+        #[test]
+        fn a_non_finite_bin_or_frame_time_is_a_safe_curve() {
+            let before = Spectrum::new(vec![-60.0; 8], 48_000.0);
+            let after = Spectrum::new(vec![f32::NAN; 8], 48_000.0);
+            let mut s = SpectrumSmoother::default();
+            s.update(&before, 1.0 / 60.0, Speed::MEDIUM_S, false);
+            let out = s.update(&after, f32::NAN, Speed::MEDIUM_S, false);
+            assert!(out.bins().iter().all(|b| b.is_finite()), "curve went non-finite");
+        }
     }
 }
 
