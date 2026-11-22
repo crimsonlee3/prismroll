@@ -6,10 +6,10 @@
 `Alternatives/000/MetaData.plist` are copied here: they are the smallest project that carries
 MIDI notes (C1/C3/C5 at velocity 32/64/100 on beats 1/2/3), which `tests/song.rs` asserts against.
 
-`SYNTHETIC_strips.logicx` and `SYNTHETIC_34.logicx` are generated from that donor by
-`examples/make_synthetic_fixtures.rs` (`cargo run -p prowave-logicx-import --example
-make_synthetic_fixtures`). They add records the donor does not have, so the tests can check
-reading plug-ins and instruments and converting positions:
+`SYNTHETIC_strips.logicx`, `SYNTHETIC_34.logicx` and `SYNTHETIC_logic11.logicx` are generated
+from that donor by `examples/make_synthetic_fixtures.rs` (`cargo run -p
+prowave-logicx-import --example make_synthetic_fixtures`). They add records the donor does not
+have, so the tests can check reading plug-ins and instruments and converting positions:
 
 - `SYNTHETIC_strips.logicx`: three arrange tracks whose mixer strips sit in a different order in
   the file than the tracks (a positional match would shift every plug-in). The first track's strip
@@ -20,6 +20,10 @@ reading plug-ins and instruments and converting positions:
   bar 2.
 - `SYNTHETIC_34.logicx`: the donor in 3/4 with a region at bar 3 that is one bar long, for the
   ticks → beats → bars conversion.
+- `SYNTHETIC_logic11.logicx`: the donor with every `ivnE` channel-strip UUID removed, so the
+  reader must link a track to its strip by the 1-based channel number the `ivnE` stores right
+  after its name (the real Logic 11 shape). Its first strip also carries a Quick Sampler named
+  `Q-Sampler` and identified by its own `MELC` 4CC instead of `GAME`.
 
-Regenerate both after changing the reader's record layouts; the files are committed so the tests
+Regenerate all after changing the reader's record layouts; the files are committed so the tests
 do not need the donor bundle to be writable.
