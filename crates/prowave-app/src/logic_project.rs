@@ -39,6 +39,10 @@ pub struct Imported {
     /// Plug-in inserts that could not be put on a strip, each as
     /// `Track "name", insert N: display name (Audio Unit codes)`.
     pub plugins_unmatched: Vec<String>,
+    /// Plug-ins loaded as another installed version or edition of the same product, each as
+    /// `Track "name": saved name → installed name`. Logic cannot substitute silently, so a
+    /// project from another machine says what it substituted.
+    pub plugins_substituted: Vec<String>,
     /// Instrument substitutions, one line per instrument track.
     pub instruments: Vec<String>,
     /// Sample files an instrument names that were not found in the bundle.
@@ -67,6 +71,10 @@ impl Imported {
             line.push_str(" (");
             line.push_str(&self.plugins_unmatched.join("; "));
             line.push(')');
+        }
+        if !self.plugins_substituted.is_empty() {
+            line.push_str("; different version of: ");
+            line.push_str(&self.plugins_substituted.join("; "));
         }
         if !self.instruments.is_empty() {
             line.push_str("; instruments: ");
@@ -292,12 +300,86 @@ fn is_instrument_insert(insert: &PluginInsert) -> bool {
     }
 }
 
+/// How an Audio Unit the project names was matched against the installed catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AuMatch {
+    /// The same type/subtype/manufacturer triple: the plug-in itself.
+    Exact,
+    /// Another installed version or edition of the same product (the saved one is not
+    /// installed here); Logic cannot substitute silently, so the import says it did.
+    ByName,
+}
+
+/// Whether the shorter name is the longer one with only a version or edition appended:
+/// `Analog Lab` and `Analog Lab V`, `Serum` and `Serum 2`, `Pro-Q` and `Pro-Q 4`. The remainder
+/// must start a new word, so `Kick` never names `Kickbox` and `Pro` never names `Pro-Q 4` (which
+/// could be a different product of the same line).
+fn name_match(saved: &str, installed: &str) -> Option<u8> {
+    if saved == installed {
+        return Some(0);
+    }
+    let (shorter, longer) = if installed.len() > saved.len() {
+        (saved, installed)
+    } else {
+        (installed, saved)
+    };
+    if shorter.is_empty() || !longer.starts_with(shorter) {
+        return None;
+    }
+    longer[shorter.len()..]
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_whitespace() || first.is_ascii_digit())
+        .then_some(1)
+}
+
+/// The catalog's Audio Unit for the one the project names. The type/subtype/manufacturer
+/// triple is the identity Logic loads by, so an exact match is the plug-in itself. When that
+/// version is not installed, the installed AU of the same product (the saved name is a prefix
+/// of its name, or the other way round) is used — the way Traven's own converter loads the
+/// newest installed version of the same product (KNOWN-BUGS 16) — and reported as a
+/// substitution. The instrument/effect class must agree: an instrument is never loaded as an
+/// effect.
+fn match_audio_unit(
+    insert: &PluginInsert,
+    catalog: &[hosted_plugins::PluginInfo],
+) -> Option<(hosted_plugins::PluginInfo, AuMatch)> {
+    let id = insert.plugin.audio_unit_id()?;
+    let instrument = is_instrument_insert(insert);
+    let candidates = || {
+        catalog
+            .iter()
+            .filter(move |info| info.format == Format::AudioUnit && info.instrument == instrument)
+    };
+    if let Some(info) = candidates().find(|info| info.id == id) {
+        return Some((info.clone(), AuMatch::Exact));
+    }
+    let saved = insert.name.trim().to_ascii_lowercase();
+    if saved.is_empty() {
+        return None;
+    }
+    candidates()
+        .filter_map(|info| {
+            let installed = info.name.trim().to_ascii_lowercase();
+            Some((name_match(&saved, &installed)?, info))
+        })
+        // The closest name wins: an exact name before a longer version, the shortest longer
+        // name before the rest, so `Analog Lab` picks `Analog Lab V`, not `Analog Lab V X`.
+        .min_by_key(|(how, info)| (*how, info.name.len(), info.name.clone()))
+        .map(|(_, info)| (info.clone(), AuMatch::ByName))
+}
+
 /// What an insert became: a built-in effect, a hosted plug-in, or nothing.
 enum Matched {
     Builtin(prowave_engine::FxKind),
-    Hosted(u32),
+    /// The hosted plug-in's number, and the saved name when another version took its place.
+    Hosted {
+        plugin: u32,
+        substituted: Option<String>,
+    },
     Instrument,
-    Unmatched,
+    /// Not put on the strip, and why (for the report).
+    Unmatched(String),
 }
 
 /// Puts one reader insert (its saved identity, not its position) on the track's strip.
@@ -310,22 +392,26 @@ fn match_insert(insert: &PluginInsert, catalog: &[hosted_plugins::PluginInfo]) -
     match &insert.plugin {
         PluginKind::Native => match prowave_engine::FxKind::from_name(&insert.name) {
             Some(kind) => Matched::Builtin(kind),
-            None => Matched::Unmatched,
-        },
-        PluginKind::AudioUnit { .. } => {
-            let Some(id) = insert.plugin.audio_unit_id() else {
-                return Matched::Unmatched;
-            };
-            match catalog
-                .iter()
-                .find(|info| info.format == Format::AudioUnit && info.id == id)
-            {
-                // The strip gets the plug-in this project used, with its saved state put
-                // aside for the engine to restore when it loads it.
-                Some(info) => Matched::Hosted(hosted_plugins::add(info, None)),
-                None => Matched::Unmatched,
+            None => {
+                Matched::Unmatched("Logic plug-in, no built-in effect of that name".to_string())
             }
-        }
+        },
+        PluginKind::AudioUnit { .. } => match match_audio_unit(insert, catalog) {
+            Some((info, how)) => {
+                // The strip gets the plug-in this project used, with the state the project
+                // saved for it put aside for the engine to restore when it loads it.
+                let substituted = (how == AuMatch::ByName)
+                    .then(|| format!("{} → {}", insert.name.trim(), info.name));
+                Matched::Hosted {
+                    plugin: hosted_plugins::add(&info, insert.state.clone()),
+                    substituted,
+                }
+            }
+            None => Matched::Unmatched(format!(
+                "{} not installed as this Mac's Audio Unit",
+                insert.plugin.describe()
+            )),
+        },
     }
 }
 
@@ -350,23 +436,30 @@ fn apply_instrument(
         ));
         return;
     }
-    // A third-party Audio Unit instrument: play it through the plug-in host.
+    // A third-party Audio Unit instrument: play it through the plug-in host, with the state the
+    // project saved for it.
     if let PluginKind::AudioUnit { type_code, .. } = &insert.plugin {
         if type_code == "aumu" {
-            let installed = insert.plugin.audio_unit_id().and_then(|id| {
-                catalog
-                    .iter()
-                    .find(|info| info.format == Format::AudioUnit && info.id == id)
-            });
-            match installed {
-                Some(info) => {
-                    let hosted = hosted_plugins::add(info, None);
+            match match_audio_unit(insert, catalog) {
+                Some((info, how)) => {
+                    let hosted = hosted_plugins::add(&info, insert.state.clone());
                     p.tracks[ti].plugin_instrument = Some(hosted);
-                    out.instruments
-                        .push(format!("{track_name} → hosted Audio Unit \"{}\"", insert.name));
+                    let mut line = format!("{track_name} → hosted Audio Unit \"{}\"", info.name);
+                    if how == AuMatch::ByName {
+                        line.push_str(&format!(
+                            " (different version of \"{}\")",
+                            insert.name.trim()
+                        ));
+                        out.plugins_substituted
+                            .push(format!("{}: {} → {}", track_name, insert.name.trim(), info.name));
+                    }
+                    if insert.state.is_some() {
+                        line.push_str(" with its saved settings");
+                    }
+                    out.instruments.push(line);
                 }
                 None => out.instruments.push(format!(
-                    "{track_name}: Audio Unit instrument \"{}\" not installed, kept the default synth",
+                    "{track_name}: Audio Unit instrument \"{}\" not installed as this Mac's Audio Unit, kept the default synth",
                     insert.name
                 )),
             }
@@ -443,7 +536,10 @@ fn apply_instrument(
 
 /// Reads a Logic project into `p`, adding its tracks, with the plug-ins installed here.
 pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Imported, Error> {
-    import_with_catalog(p, path, ctx, &hosted_plugins::catalog())
+    // The app lists installed plug-ins in the background at start; a project opened before that
+    // scan publishes the Audio Units must still get its AUs, so this also asks the system's own
+    // AU list (which runs no plug-in code).
+    import_with_catalog(p, path, ctx, &hosted_plugins::catalog_for_import())
 }
 
 /// Puts Logic's time signatures (ticks from bar 1 at `ppq` per quarter note) on the project's
@@ -633,19 +729,23 @@ pub fn import_with_catalog(
                         p.tracks[ti].inserts.push(crate::model::Insert::new(kind));
                         out.plugins_matched += 1;
                     }
-                    Matched::Hosted(hosted) => {
+                    Matched::Hosted {
+                        plugin,
+                        substituted,
+                    } => {
                         p.tracks[ti]
                             .inserts
-                            .push(crate::model::Insert::new_hosted(hosted));
+                            .push(crate::model::Insert::new_hosted(plugin));
                         out.plugins_matched += 1;
+                        if let Some(note) = substituted {
+                            out.plugins_substituted
+                                .push(format!("{}: {note}", track.name));
+                        }
                     }
                     Matched::Instrument => {}
-                    Matched::Unmatched => out.plugins_unmatched.push(format!(
-                        "{}: {} ({})",
-                        track.name,
-                        insert.name,
-                        insert.plugin.describe()
-                    )),
+                    Matched::Unmatched(why) => out
+                        .plugins_unmatched
+                        .push(format!("{}: {} ({why})", track.name, insert.name)),
                 }
             }
         }
@@ -864,6 +964,173 @@ mod tests {
         assert!(
             unmatched.contains("Audio Unit aufx/Fair/UADx"),
             "{unmatched}"
+        );
+    }
+
+    /// A reader insert of an Audio Unit, for the matching tests.
+    fn audio_unit_insert(name: &str, kind: &str, subtype: &str) -> PluginInsert {
+        PluginInsert {
+            slot: 0,
+            name: name.to_string(),
+            plugin: PluginKind::AudioUnit {
+                type_code: kind.to_string(),
+                subtype: subtype.to_string(),
+                manufacturer: "FabF".to_string(),
+            },
+            preset: String::new(),
+            samples: Vec::new(),
+            state: None,
+        }
+    }
+
+    /// The three 4CC codes are the identity Logic loads by, so an exact match is the plug-in
+    /// itself; a version that is not installed is loaded as the installed edition of the same
+    /// product (reported), and an instrument is never loaded as an effect of the same name.
+    #[test]
+    fn an_installed_audio_unit_is_matched_by_its_identity_then_by_name() {
+        // A scanned AU is listed by its component name, without the vendor ("FabFilter: Pro-Q 4"
+        // becomes name "Pro-Q 4", vendor "FabFilter"); the project saves the same display name.
+        let installed = vec![hosted_plugins::PluginInfo {
+            format: Format::AudioUnit,
+            id: "61756678:46513470:46616246".to_string(),
+            name: "Pro-Q 4".to_string(),
+            vendor: "FabFilter".to_string(),
+            path: PathBuf::new(),
+            instrument: false,
+        }];
+        let exact = audio_unit_insert("Pro-Q 4", "aufx", "FQ4p");
+        let (info, how) = match_audio_unit(&exact, &installed).expect("the exact AU");
+        assert_eq!((info.name.as_str(), how), ("Pro-Q 4", AuMatch::Exact));
+        // The project saved an older Pro-Q whose subtype is not installed: the installed Pro-Q
+        // of the same product is loaded instead, and the importer says so.
+        let older = audio_unit_insert("Pro-Q", "aufx", "FQ30");
+        let (info, how) = match_audio_unit(&older, &installed).expect("the same product");
+        assert_eq!((info.name.as_str(), how), ("Pro-Q 4", AuMatch::ByName));
+        // A name that matches only inside a word, or an instrument where the catalog has only
+        // effects, is not a substitution.
+        assert_eq!(
+            match_audio_unit(&audio_unit_insert("Pro", "aufx", "FQ30"), &installed),
+            None
+        );
+        assert_eq!(
+            match_audio_unit(&audio_unit_insert("Pro-Q", "aumu", "FQ30"), &installed),
+            None
+        );
+        assert_eq!(name_match("analog lab", "analog lab v"), Some(1));
+        assert_eq!(name_match("serum", "serum 2"), Some(1));
+        assert_eq!(name_match("pro-q", "pro-q 4"), Some(1));
+        assert_eq!(
+            name_match("fabfilter pro-q 4", "fabfilter pro-q 4"),
+            Some(0)
+        );
+        assert_eq!(name_match("kick", "kickbox"), None);
+        assert_eq!(name_match("pro-q", "pro-c 2"), None);
+        assert_eq!(name_match("", "analog lab"), None);
+    }
+
+    /// The Audio Unit's state the project saved is handed to the hosted plug-in, so the engine
+    /// restores the project's settings instead of the plug-in's defaults.
+    #[test]
+    fn the_plug_ins_saved_state_is_handed_to_the_host() {
+        let (p, _done) = imported();
+        let drums = p.tracks.iter().find(|t| t.name == "Inst 1").unwrap();
+        let hosted = drums.inserts[0].hosted;
+        assert_ne!(hosted, 0);
+        let state = hosted_plugins::state(hosted).expect("the state the project saved");
+        let text = std::str::from_utf8(&state).expect("XML state");
+        assert!(text.contains("ProQ4 saved settings"), "{text}");
+    }
+
+    /// A project saved with an Audio Unit version that is not installed here still gets its
+    /// plug-in: the installed version of the same product is loaded and the report names the
+    /// substitution (never silent, the way Traven's converter does it).
+    #[test]
+    fn a_plug_in_saved_under_another_version_is_loaded_and_reported() {
+        let mut older = catalog();
+        older[0].id = "61756678:46513330:46616246".to_string(); // aufx/FQ30/FabF
+        older[0].name = "Pro-Q 4".to_string();
+        let mut p = Project::empty();
+        let done = import_with_catalog(&mut p, &synthetic(), &egui::Context::default(), &older)
+            .expect("imports");
+        let drums = p.tracks.iter().find(|t| t.name == "Inst 1").unwrap();
+        assert_eq!(drums.inserts[0].name(), "Pro-Q 4");
+        assert_eq!(done.plugins_matched, 3);
+        assert!(
+            done.plugins_substituted
+                .iter()
+                .any(|line| line.contains("Pro-Q 4")),
+            "{:?}",
+            done.plugins_substituted
+        );
+        // Only the uninstalled Fairchild is still unmatched, and it says why.
+        assert_eq!(
+            done.plugins_unmatched.len(),
+            1,
+            "{:?}",
+            done.plugins_unmatched
+        );
+        assert!(
+            done.plugins_unmatched[0].contains("not installed"),
+            "{:?}",
+            done.plugins_unmatched
+        );
+    }
+
+    /// The acceptance check on a copy of a real Logic project (never the original). It needs
+    /// the project's plug-ins installed on this machine, so it only runs when asked:
+    /// `PW_REAL_LOGICX=/tmp/test3.logicx cargo test -p prowave-app --offline real_logic_project
+    /// -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn a_real_logic_project_imports_with_its_plug_ins_and_samples() {
+        let Ok(path) = std::env::var("PW_REAL_LOGICX") else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        if !path.exists() {
+            return;
+        }
+        let mut p = Project::empty();
+        let done = import(&mut p, &path, &egui::Context::default()).expect("imports");
+        eprintln!("real copy: {}", done.summary());
+        assert!(
+            done.samples_missing.is_empty(),
+            "samples missing: {:?}",
+            done.samples_missing
+        );
+        assert!(
+            done.plugins_matched > 0,
+            "no plug-in matched: {}",
+            done.summary()
+        );
+        // Every Audio Unit instrument the project names is on its own track, via the plug-in
+        // host, with the state the project saved.
+        let hosted: Vec<&str> = p
+            .tracks
+            .iter()
+            .filter(|track| {
+                track.instrument == Some("Sampler") && track.plugin_instrument.is_some()
+            })
+            .map(|track| track.name.as_str())
+            .collect();
+        assert!(
+            !hosted.is_empty(),
+            "no hosted AU instrument: {}",
+            done.summary()
+        );
+        let spawn = p
+            .tracks
+            .iter()
+            .find(|t| t.name == "Inst 1")
+            .expect("Inst 1");
+        let id = spawn
+            .plugin_instrument
+            .expect("the AU instrument on Inst 1");
+        assert_eq!(hosted_plugins::name(id), "Spawn");
+        let state = hosted_plugins::state(id).expect("the saved AU state");
+        assert!(
+            std::str::from_utf8(&state).is_ok_and(|text| text.contains("<plist")),
+            "the AU state is the saved aupreset"
         );
     }
 

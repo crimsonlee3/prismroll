@@ -255,6 +255,26 @@ fn reads_the_samples_an_instrument_names() {
     assert_eq!(quick.preset, "vox.aupreset");
 }
 
+/// An Audio Unit insert keeps its saved state (the `.aupreset` property list Logic stores after
+/// the record's fixed fields) so the importer can restore the plug-in's settings. Logic's own
+/// plug-ins keep their state opaque, so they expose none; a saved XML sample list is not an AU
+/// state.
+#[test]
+fn reads_the_saved_state_of_an_audio_unit_insert() {
+    let song = synthetic_song("SYNTHETIC_strips.logicx");
+    let strip = track_strip(&song, "Inst 1");
+    let proq = &strip.inserts[1];
+    let state = proq.state.as_deref().expect("the AU's saved state");
+    let text = std::str::from_utf8(state).expect("XML state");
+    assert!(text.starts_with("<?xml"), "{text}");
+    assert!(text.contains("pro-wave-test-state"), "{text}");
+    assert!(text.contains("ProQ4 saved settings"), "{text}");
+    // The Fairchild AU has no saved state (a fresh insert) and the native kit's state is
+    // Logic's own, so neither exposes one even though the kit's state names samples.
+    assert_eq!(track_strip(&song, "GTR").inserts[0].state, None);
+    assert_eq!(strip.inserts[0].state, None);
+}
+
 /// The real Logic 11 shape: the environment object links to its strip by the 1-based channel
 /// number stored right after its name (no `ivnE` UUID), and a Quick Sampler is named `Q-Sampler`
 /// and identified by its own `MELC` 4CC rather than `GAME`.

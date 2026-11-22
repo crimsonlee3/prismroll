@@ -207,6 +207,10 @@ pub struct PluginInsert {
     /// file name inside the bundle or a path. Best effort: only an XML `.aupreset` or a
     /// printable file name is recovered; an opaque state gives none.
     pub samples: Vec<String>,
+    /// An Audio Unit's saved state — the `.aupreset` property list Logic keeps after the
+    /// insert's fixed fields — so the importer can give the plug-in its saved settings. `None`
+    /// for Logic's own plug-ins (their state is opaque) and for an AU saved without one.
+    pub state: Option<Vec<u8>>,
 }
 
 /// One mixer channel strip: its identity and the plug-ins in its insert rack.
@@ -504,6 +508,37 @@ fn sample_refs(payload: &[u8]) -> Vec<String> {
     out
 }
 
+/// The end of a binary property list (`bplist00…`) from its 32-byte trailer: the offset table's
+/// offset plus one offset per object plus the trailer. `None` when the trailer does not add up.
+fn binary_plist_len(bytes: &[u8]) -> Option<usize> {
+    let trailer = bytes.get(bytes.len().checked_sub(32)?..)?;
+    let offset_size = usize::from(*trailer.get(6)?);
+    let objects = u64::from_be_bytes(trailer.get(8..16)?.try_into().ok()?);
+    let table = u64::from_be_bytes(trailer.get(24..32)?.try_into().ok()?) as usize;
+    let len = table
+        .checked_add(usize::try_from(objects).ok()?.checked_mul(offset_size)?)?
+        .checked_add(32)?;
+    (offset_size > 0 && len <= bytes.len()).then_some(len)
+}
+
+/// An Audio Unit's saved state inside a `UCuA` payload: Logic writes the AU's `.aupreset`
+/// property list (XML in the saves seen so far; a binary plist is taken to the end its trailer
+/// declares) after the record's fixed fields. `None` when the insert carries none — a fresh
+/// instance, or a state in a form that cannot be delimited.
+fn saved_state(payload: &[u8]) -> Option<Vec<u8>> {
+    if let Some(start) = payload.windows(5).position(|window| window == b"<?xml") {
+        let end = payload[start..]
+            .windows(8)
+            .position(|window| window == b"</plist>")?;
+        return Some(payload[start..start + end + 8].to_vec());
+    }
+    let start = payload
+        .windows(8)
+        .position(|window| window == b"bplist00")?;
+    let len = binary_plist_len(&payload[start..])?;
+    Some(payload[start..start + len].to_vec())
+}
+
 /// The plugin inserts of every channel strip, grouped by the strip ordinal the record names.
 fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<PluginInsert>> {
     let mut out: std::collections::HashMap<u32, Vec<PluginInsert>> =
@@ -546,12 +581,19 @@ fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<
         } else {
             PluginKind::Native
         };
+        // Only an Audio Unit has a state this tool can carry back into the plug-in; a native
+        // plug-in's blob is Logic's own and is not restored here.
+        let state = match &plugin {
+            PluginKind::AudioUnit { .. } => saved_state(payload),
+            PluginKind::Native => None,
+        };
         out.entry(strip).or_default().push(PluginInsert {
             slot: u16_at(r.raw, 0x12).unwrap_or(0),
             name,
             plugin,
             preset: cstr_at(payload, 0x0e, 0x78 - 0x0e),
             samples: sample_refs(payload),
+            state,
         });
     }
     for inserts in out.values_mut() {
