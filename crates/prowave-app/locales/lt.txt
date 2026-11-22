@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Pasirinkite arba numeskite dabar: t
 Engine failed to start = Variklio paleisti nepavyko
 Engine not running — Start engine, or queue a file = Variklis neveikia — Paleisti variklį arba įtraukti failą į eilę
 Recording… press Stop recording when the take is done = Įrašoma… paspauskite „Sustabdyti įrašymą”, kai įrašas bus baigtas
+Start engine at launch = Paleisti variklį atidarius
 Start engine = Paleisti variklį
 Starting engine… {} s = Paleidžiamas variklis… {} s
 Starting the TrueMIDI engine — press Record again once it is ready = TrueMIDI variklis paleidžiamas — paspauskite „Įrašyti” dar kartą, kai jis bus paruoštas

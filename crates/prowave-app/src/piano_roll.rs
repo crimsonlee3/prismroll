@@ -3120,6 +3120,8 @@ struct DockLayout {
     quant_label: Rect,
     quant_slider: Rect,
     options: [Rect; 2],
+    /// "Start engine at launch": the engine preference (default on).
+    autostart: Rect,
     parts_head: Rect,
     rows: Vec<PartRow>,
 }
@@ -3192,6 +3194,8 @@ fn dock_layout(dock: Rect, parts: usize) -> DockLayout {
     let option0 = row(DOCK_OPTION_H, &mut y);
     y += 2.0;
     let option1 = row(DOCK_OPTION_H, &mut y);
+    y += 2.0;
+    let autostart = row(DOCK_OPTION_H, &mut y);
     y += DOCK_GAP;
     let parts_head = row(DOCK_PARTS_HEAD_H, &mut y);
     y += 4.0;
@@ -3226,6 +3230,7 @@ fn dock_layout(dock: Rect, parts: usize) -> DockLayout {
         quant_label,
         quant_slider,
         options: [option0, option1],
+        autostart,
         parts_head,
         rows,
     }
@@ -3411,7 +3416,9 @@ fn short_name(path: &std::path::Path) -> String {
 fn queued_message(path: &std::path::Path, engine: &crate::truemidi_engine::Lifecycle) -> String {
     let name = short_name(path);
     match engine.state() {
-        crate::truemidi_engine::State::Starting { .. } => trf("{} queued — transcribed when ready", &[&name]),
+        crate::truemidi_engine::State::Starting { .. } => {
+            trf("{} queued — transcribed when ready", &[&name])
+        }
         _ => trf("{} queued — Start engine or Record", &[&name]),
     }
 }
@@ -3711,8 +3718,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
             tr("Audio or MIDI · drop a region from the Tracks area").to_string()
         }
         crate::truemidi_engine::State::Starting { .. } => {
-            tr("Choose or drop now: transcribed when ready")
-                .to_string()
+            tr("Choose or drop now: transcribed when ready").to_string()
         }
         crate::truemidi_engine::State::Down { .. } => {
             tr("Choose or drop now: it waits for the engine").to_string()
@@ -3923,8 +3929,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
                     crate::truemidi_engine::State::Down { why: None } => (
                         0.0,
                         crate::palette::ARM,
-                        tr("Engine not running — Start engine, or queue a file")
-                            .to_string(),
+                        tr("Engine not running — Start engine, or queue a file").to_string(),
                         lk.label,
                     ),
                 }
@@ -4068,6 +4073,24 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
     {
         s.piano.truemidi_from_audio = !s.piano.truemidi_from_audio;
     }
+    // The engine preference: once TrueMIDI has been started once, open Pro Wave with it already
+    // starting (on by default; quitting stops it again).
+    let auto_r = clipped(at(lay.autostart));
+    if auto_r.height() > 2.0
+        && dock_toggle(
+            ui,
+            &g,
+            auto_r,
+            egui::Id::unique("truemidi_autostart"),
+            s.piano.truemidi_engine.prefs().autostart,
+            tr("Start engine at launch"),
+            lk,
+        )
+    {
+        let on = s.piano.truemidi_engine.prefs().autostart;
+        s.piano.truemidi_engine.set_autostart(!on);
+    }
+
     // PARTS: heading, then one row per part. The heading's right side says how the rows behave.
     let head = at(lay.parts_head);
     g.text(
@@ -4581,6 +4604,7 @@ mod tests {
                     ("quantize slider", lay.quant_slider),
                     ("option 1", lay.options[0]),
                     ("option 2", lay.options[1]),
+                    ("engine preference", lay.autostart),
                     ("parts heading", lay.parts_head),
                 ];
                 for (i, card) in lay.cards.iter().enumerate() {
@@ -4735,6 +4759,16 @@ mod tests {
         assert_ne!(
             s.piano.truemidi_align, align_before,
             "the tempo-alignment option must be live"
+        );
+        // The engine preference (on by default) flips on click: no dead control either.
+        let auto_before = s.piano.truemidi_engine.prefs().autostart;
+        h.click(at(lay.autostart).center(), |ui| {
+            truemidi_dock(ui, &mut p, &mut s, dock, &lk)
+        });
+        assert_ne!(
+            s.piano.truemidi_engine.prefs().autostart,
+            auto_before,
+            "the start-at-launch preference must be live"
         );
         // The slider at the left end takes the quantize strength near zero.
         let slider = at(lay.quant_slider);

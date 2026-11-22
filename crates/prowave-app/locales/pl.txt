@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Wybierz albo upuść teraz: transkr
 Engine failed to start = Nie udało się uruchomić silnika
 Engine not running — Start engine, or queue a file = Silnik nie działa — Uruchom silnik lub dodaj plik do kolejki
 Recording… press Stop recording when the take is done = Nagrywanie… naciśnij „Zatrzymaj nagrywanie”, gdy ujęcie będzie gotowe
+Start engine at launch = Uruchamiaj silnik przy starcie
 Start engine = Uruchom silnik
 Starting engine… {} s = Uruchamianie silnika… {} s
 Starting the TrueMIDI engine — press Record again once it is ready = Silnik TrueMIDI się uruchamia — naciśnij „Nagraj” ponownie, gdy będzie gotowy

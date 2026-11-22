@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Elige o suelta ahora: se transcribe
 Engine failed to start = El motor no pudo iniciarse
 Engine not running — Start engine, or queue a file = Motor parado — Iniciar motor o encolar un archivo
 Recording… press Stop recording when the take is done = Grabando… pulsa «Detener grabación» cuando la toma esté lista
+Start engine at launch = Iniciar el motor al abrir
 Start engine = Iniciar motor
 Starting engine… {} s = Iniciando el motor… {} s
 Starting the TrueMIDI engine — press Record again once it is ready = El motor TrueMIDI se está iniciando — vuelve a pulsar «Grabar» cuando esté listo

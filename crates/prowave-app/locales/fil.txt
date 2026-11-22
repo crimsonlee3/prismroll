@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Pumili o mag-drop ngayon: ita-trans
 Engine failed to start = Hindi nagsimula ang engine
 Engine not running — Start engine, or queue a file = Hindi tumatakbo ang engine — Start engine o ipila ang file
 Recording… press Stop recording when the take is done = Nagre-record… pindutin ang «Itigil ang pag-record» kapag tapos na ang take
+Start engine at launch = Simulan ang engine sa pagbubukas
 Start engine = Start engine
 Starting engine… {} s = Nagsisimula ang engine… {} s
 Starting the TrueMIDI engine — press Record again once it is ready = Nagsisimula ang TrueMIDI engine — pindutin muli ang «Record» kapag handa na

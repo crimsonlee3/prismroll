@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = अभी चुनें या �
 Engine failed to start = इंजन शुरू नहीं हो सका
 Engine not running — Start engine, or queue a file = इंजन नहीं चल रहा — इंजन शुरू करें या फ़ाइल कतार में रखें
 Recording… press Stop recording when the take is done = रिकॉर्ड हो रहा है… टेक पूरा होने पर «रिकॉर्डिंग रोकें» दबाएँ
+Start engine at launch = खुलने पर इंजन शुरू करें
 Start engine = इंजन शुरू करें
 Starting engine… {} s = इंजन शुरू हो रहा है… {} से
 Starting the TrueMIDI engine — press Record again once it is ready = TrueMIDI इंजन शुरू हो रहा है — तैयार होने पर «रिकॉर्ड» फिर दबाएँ

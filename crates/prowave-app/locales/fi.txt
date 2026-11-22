@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Valitse tai pudota nyt: transkriboi
 Engine failed to start = Moottori ei käynnistynyt
 Engine not running — Start engine, or queue a file = Moottori ei ole käynnissä — Käynnistä moottori tai lisää tiedosto jonoon
 Recording… press Stop recording when the take is done = Tallennetaan… paina ”Lopeta tallennus”, kun otto on valmis
+Start engine at launch = Käynnistä moottori avattaessa
 Start engine = Käynnistä moottori
 Starting engine… {} s = Käynnistetään moottoria… {} s
 Starting the TrueMIDI engine — press Record again once it is ready = TrueMIDI-moottori käynnistyy — paina ”Tallenna” uudelleen, kun se on valmis

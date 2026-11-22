@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = 现在选择或拖入：就绪后�
 Engine failed to start = 引擎启动失败
 Engine not running — Start engine, or queue a file = 引擎未运行 — 启动引擎或排队文件
 Recording… press Stop recording when the take is done = 正在录音… 完成后按“停止录音”
+Start engine at launch = 启动时启动引擎
 Start engine = 启动引擎
 Starting engine… {} s = 正在启动引擎… {} 秒
 Starting the TrueMIDI engine — press Record again once it is ready = TrueMIDI 引擎正在启动 — 就绪后再按一次“录音”

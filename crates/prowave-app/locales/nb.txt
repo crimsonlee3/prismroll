@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Velg eller slipp nå: transkriberes
 Engine failed to start = Motoren kunne ikke starte
 Engine not running — Start engine, or queue a file = Motoren kjører ikke — Start motor eller sett en fil i kø
 Recording… press Stop recording when the take is done = Tar opp… trykk «Stopp opptak» når opptaket er ferdig
+Start engine at launch = Start motoren ved oppstart
 Start engine = Start motor
 Starting engine… {} s = Starter motoren… {} s
 Starting the TrueMIDI engine — press Record again once it is ready = TrueMIDI-motoren starter — trykk «Ta opp» igjen når den er klar

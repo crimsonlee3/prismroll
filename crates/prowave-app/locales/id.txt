@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Pilih atau jatuhkan sekarang: ditra
 Engine failed to start = Engine gagal dimulai
 Engine not running — Start engine, or queue a file = Engine tidak berjalan — Mulai engine atau antrekan berkas
 Recording… press Stop recording when the take is done = Merekam… tekan «Hentikan rekaman» saat take selesai
+Start engine at launch = Mulai engine saat dibuka
 Start engine = Mulai engine
 Starting engine… {} s = Memulai engine… {} dtk
 Starting the TrueMIDI engine — press Record again once it is ready = Engine TrueMIDI sedang dimulai — tekan «Rekam» lagi saat sudah siap

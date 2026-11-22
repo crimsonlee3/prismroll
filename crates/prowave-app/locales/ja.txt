@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = 今すぐ選択またはドロッ�
 Engine failed to start = エンジンを起動できませんでした
 Engine not running — Start engine, or queue a file = エンジン停止中 — エンジン開始、またはファイルを待機
 Recording… press Stop recording when the take is done = 録音中… テイクが終わったら「録音を停止」を押してください
+Start engine at launch = 起動時にエンジンを開始
 Start engine = エンジン開始
 Starting engine… {} s = エンジンを起動中… {} 秒
 Starting the TrueMIDI engine — press Record again once it is ready = TrueMIDI エンジンを起動中です — 準備ができたら、もう一度「録音」を押してください

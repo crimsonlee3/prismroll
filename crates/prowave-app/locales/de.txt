@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Jetzt auswählen oder ablegen: tran
 Engine failed to start = Engine konnte nicht starten
 Engine not running — Start engine, or queue a file = Engine läuft nicht — Engine starten oder Datei einreihen
 Recording… press Stop recording when the take is done = Aufnahme… drücke „Aufnahme stoppen“, wenn die Aufnahme fertig ist
+Start engine at launch = Engine beim Öffnen starten
 Start engine = Engine starten
 Starting engine… {} s = Engine startet… {} s
 Starting the TrueMIDI engine — press Record again once it is ready = Die TrueMIDI-Engine startet — drücke erneut „Aufnahme“, sobald sie bereit ist

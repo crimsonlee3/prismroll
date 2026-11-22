@@ -1199,6 +1199,7 @@ Choose or drop now: transcribed when ready = Виберіть або перет�
 Engine failed to start = Рушій не вдалося запустити
 Engine not running — Start engine, or queue a file = Рушій не працює — Запустити рушій або поставити файл у чергу
 Recording… press Stop recording when the take is done = Запис… натисніть «Зупинити запис», коли дубль буде готовий
+Start engine at launch = Запускати рушій під час відкриття
 Start engine = Запустити рушій
 Starting engine… {} s = Запуск рушія… {} с
 Starting the TrueMIDI engine — press Record again once it is ready = Рушій TrueMIDI запускається — натисніть «Запис» ще раз, коли він буде готовий

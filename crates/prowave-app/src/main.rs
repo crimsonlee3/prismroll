@@ -1853,6 +1853,12 @@ impl eframe::App for App {
         self.track_history(&ctx);
         window_chrome::resize_edges(&ctx);
     }
+
+    /// Called once on shutdown: the TrueMIDI engine this run started stops with the app, so
+    /// quitting does not leave a Python server running in the background.
+    fn on_exit(&mut self) {
+        self.ui.piano.truemidi_engine.shutdown();
+    }
 }
 
 /// A controller message for MIDI Learn: when a mapping (or a pending Learn) covers
@@ -2656,6 +2662,10 @@ fn main() -> eframe::Result {
             if !measuring {
                 app.ui.update_auto = updater::auto_enabled();
                 app.updater.check_at_startup();
+                // TrueMIDI: if the user has started the engine before and the preference is on
+                // (the default), open Pro Wave with it already starting. A measuring or picture
+                // run never touches it.
+                app.ui.piano.truemidi_engine.start_at_launch();
             }
             #[cfg(target_os = "macos")]
             {
