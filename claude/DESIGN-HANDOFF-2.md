@@ -560,6 +560,18 @@ Logic projects must load into Pro Wave with matching plug-ins:
 | Vintage Graphic EQ | Graphic 560 | API 560 |
 | Vintage Tube EQ | Tube EQP (+ Tube MEQ for the lower section) | Pultec EQP-1A + MEQ-5 |
 
+**Every Logic control is on every unit (Traven, 22 Nov: "map one to one").** Under each faceplate
+sits a fold-down **Advanced drawer** (shown open on the board) that carries the complete control set
+of the Logic plug-in the unit loads from, in the same hardware style:
+- Compressor units: Input, Threshold, Ratio, Knee, Attack, Release, Auto release, Make Up,
+  Auto Gain Off/0/−12, Limiter on + threshold, Distortion Off/Soft/Hard/Clip, Mix, Output; side chain
+  Detect Max/Sum, Filter Off/Listen/On, Mode LP/BP/HP/ParEQ/HS, Freq, Q, Gain, Source Int/Ext.
+  Classic VCA greys Knee/Attack/Release exactly as Logic hides them.
+- EQ units: every band on/off and shape button, Graphic Tune, EQP/MEQ In, and the shared Output
+  stage Drive, Output Model Silky/Punchy/Smooth, Phase Natural/Linear, Volume.
+The faceplate controls and the drawer drive the same parameters, so an imported Logic setting
+shows on both and round-trips exactly. Parameter IDs follow `ANALOG-LOGIC-CONVERSION.md`.
+
 **Controls per unit** (all wired; ranges follow the hardware and Logic's matching circuit):
 
 | Unit | Controls |

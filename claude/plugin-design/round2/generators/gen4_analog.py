@@ -452,11 +452,76 @@ def tubemeq():
     return h, s
 
 
-UNITS = [("FET 76", "Logic Compressor · Vintage FET", fet76), ("Opto 2A", "Logic Compressor · Vintage Opto", opto2a),
-         ("Bus VCA", "Logic Compressor · Vintage VCA", busvca), ("Classic VCA", "Logic Compressor · Classic VCA", classicvca),
-         ("Console 73", "Logic Vintage Console EQ", console73), ("Graphic 560", "Logic Vintage Graphic EQ", graphic560),
-         ("Tube EQP", "Logic Vintage Tube EQ · upper section", tubeeqp),
-         ("Tube MEQ", "Logic Vintage Tube EQ · lower (mid-range) section", tubemeq)]
+DRAWER_H = 104
+
+
+def drawer(y0, items, note="ADVANCED · LOGIC-MATCHED CONTROLS (one-to-one with the Logic plug-in this unit loads from)"):
+    """Fold-down Advanced drawer under a faceplate: every control the matching Logic plug-in has,
+    in the same hardware language (small black knobs, push buttons). Greyed = present in Logic but hidden for this circuit there too."""
+    s = [f'<rect x="{EAR + 6}" y="{y0}" width="{PW - 2 * EAR - 12}" height="{DRAWER_H}" rx="6" fill="#0c0d10"/>',
+         f'<rect x="{EAR + 6}" y="{y0}" width="{PW - 2 * EAR - 12}" height="{DRAWER_H}" rx="6" fill="#000" filter="url(#fgrain)"/>',
+         f'<rect x="{EAR + 6}" y="{y0}" width="{PW - 2 * EAR - 12}" height="8" fill="#000" fill-opacity="0.6"/>',
+         f'<rect x="{EAR + 6.5}" y="{y0 + 0.5}" width="{PW - 2 * EAR - 13}" height="{DRAWER_H - 1}" rx="6" fill="none" stroke="#fff" stroke-opacity="0.08"/>',
+         etxt(EAR + 20, y0 + 22, note, 8, 700, "#9aa2ae", 1.4)]
+    x = EAR + 34
+    cy = y0 + 58
+    for it in items:
+        kind = it[0]
+        dim = it[-1] == "dim"
+        op = 0.35 if dim else 1
+        if kind == "k":
+            _, label, frac = it[:3]
+            s.append(f'<g opacity="{op}">' + knob(x + 14, cy - 4, 12, frac, "kblk", None, None, INK, "#f4f4f4", sweep=270) + etxt(x + 14, cy + 30, label, 7.5, 700, "#c9ced6", 0.8, "middle") + '</g>')
+            x += 62
+        elif kind == "b":
+            _, label, opts, lit = it[:4]
+            w = max(34, max(len(o) for o in opts) * 7 + 12)
+            s.append(f'<g opacity="{op}">')
+            for i, o in enumerate(opts):
+                bx = x + i * (w + 3)
+                on = i == lit
+                s.append(f'<rect x="{bx}" y="{cy - 14}" width="{w}" height="20" rx="3" fill="{"url(#btnW)" if on else "url(#btnD)"}" stroke="#000" stroke-opacity="0.6"/>'
+                         f'<text x="{bx + w / 2}" y="{cy}" text-anchor="middle" font-family="Inter" font-size="8.5" font-weight="700" fill="{"#1a1a1a" if on else "#c9ced6"}">{o}</text>')
+            tw = len(opts) * (w + 3) - 3
+            s.append(etxt(x + tw / 2, cy + 30, label, 7.5, 700, "#c9ced6", 0.8, "middle") + '</g>')
+            x += tw + 18
+        elif kind == "sep":
+            s.append(f'<line x1="{x}" y1="{y0 + 32}" x2="{x}" y2="{y0 + DRAWER_H - 10}" stroke="#fff" stroke-opacity="0.1"/>')
+            s.append(etxt(x + 8, y0 + 40, it[1], 7.5, 800, "#7c889c", 1.2))
+            x += 14
+    return "".join(s)
+
+
+COMP_ITEMS = [("k", "INPUT", 0.5), ("k", "THRESHOLD", 0.6), ("k", "RATIO", 0.35), ("k", "KNEE", 0.2), ("k", "ATTACK", 0.3), ("k", "RELEASE", 0.45),
+              ("b", "AUTO REL", ["AUTO"], 0), ("k", "MAKE UP", 0.4), ("b", "AUTO GAIN", ["OFF", "0", "−12"], 2),
+              ("sep", "OUTPUT"), ("b", "LIMITER", ["ON"], -1), ("k", "LIM THR", 0.9), ("b", "DISTORTION", ["OFF", "SOFT", "HARD", "CLIP"], 0), ("k", "MIX", 1.0), ("k", "OUTPUT", 0.5)]
+SC_ITEMS = [("sep", "SIDE CHAIN"), ("b", "DETECT", ["MAX", "SUM"], 0), ("b", "FILTER", ["OFF", "LISTEN", "ON"], 0), ("b", "MODE", ["LP", "BP", "HP", "PAR", "HS"], 2),
+            ("k", "FREQ", 0.3), ("k", "Q", 0.4), ("k", "GAIN", 0.5), ("b", "SOURCE", ["INT", "EXT"], 0)]
+EQ_OUT = [("sep", "OUTPUT"), ("k", "DRIVE", 0.45), ("b", "MODEL", ["SILKY", "PUNCHY", "SMOOTH"], 0), ("b", "PHASE", ["NATURAL", "LINEAR"], 0), ("k", "VOLUME", 0.5)]
+
+
+def with_drawers(unit_fn, rows):
+    """Append one or two drawer rows under a unit's faceplate."""
+    def f():
+        h, parts = unit_fn()
+        y = h + 8
+        for r in rows:
+            parts.append(drawer(y, r))
+            y += DRAWER_H + 8
+        return y, parts
+    return f
+
+
+CV_ITEMS = [it if it[1] not in ("KNEE", "ATTACK", "RELEASE", "AUTO REL") else it + ("dim",) for it in COMP_ITEMS]
+UNITS = [("FET 76", "Logic Compressor · Vintage FET", with_drawers(fet76, [COMP_ITEMS, SC_ITEMS])),
+         ("Opto 2A", "Logic Compressor · Vintage Opto", with_drawers(opto2a, [COMP_ITEMS, SC_ITEMS])),
+         ("Bus VCA", "Logic Compressor · Vintage VCA", with_drawers(busvca, [COMP_ITEMS, SC_ITEMS])),
+         ("Classic VCA", "Logic Compressor · Classic VCA (Knee/Attack/Release greyed: Logic hides them for this circuit)", with_drawers(classicvca, [CV_ITEMS, SC_ITEMS])),
+         ("Console 73", "Logic Vintage Console EQ", with_drawers(console73, [[("b", "EQ", ["IN"], 0), ("b", "LOW CUT", ["ON"], 0), ("b", "LOW", ["ON"], 0), ("b", "LOW SHAPE", ["SHELF", "PEAK"], 0),
+                                                                              ("b", "MID", ["ON"], 0), ("b", "HIGH", ["ON"], 0), ("b", "HIGH SHAPE", ["SHELF", "PEAK"], 0)] + EQ_OUT])),
+         ("Graphic 560", "Logic Vintage Graphic EQ", with_drawers(graphic560, [[("b", "EQ", ["IN"], 0), ("k", "TUNE", 0.5)] + EQ_OUT])),
+         ("Tube EQP", "Logic Vintage Tube EQ · upper section", with_drawers(tubeeqp, [[("b", "EQP", ["IN"], 0), ("b", "MEQ", ["IN"], 0)] + EQ_OUT])),
+         ("Tube MEQ", "Logic Vintage Tube EQ · lower (mid-range) section (shares the Tube EQP output stage)", tubemeq)]
 
 
 def board():
