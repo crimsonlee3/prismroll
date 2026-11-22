@@ -2227,8 +2227,15 @@ impl Fx {
         // every project saved before the parameter existed, and then this costs one compare.
         if let Some(i) = self.auto_param {
             if pr[i] >= 0.5 {
-                let db = self.auto.tick((l, r), (ol, or), sr);
-                let g = 10f32.powf(db / 20.0);
+                // A gate closing is the effect doing its job, not a level the loudness should
+                // make up for: while it is shut the measurement is frozen, the same way it is
+                // frozen below the input floor. Otherwise a held quiet passage would wind the
+                // make-up up and boost the next open one when the gate lets go.
+                let measuring = !matches!(&self.state, State::Gate(g) if g.gain <= 0.5);
+                if measuring {
+                    self.auto.tick((l, r), (ol, or), sr);
+                }
+                let g = 10f32.powf(self.auto.makeup_db / 20.0);
                 ol *= g;
                 or *= g;
             }
@@ -3557,6 +3564,47 @@ mod tests {
             "Auto Gain: input {input_db:.2} dBFS, off {off_db:.2} dBFS ({:.2} dB down), \
              on {on_db:.2} dBFS (make-up {makeup:.2} dB)",
             input_db - off_db
+        );
+    }
+
+    /// A gate's closed spans must not wind Auto Gain up: the drop from a shut gate is the
+    /// gate's own work, so the make-up holds while it is shut instead of climbing towards the
+    /// limit and boosting the next passage that opens it.
+    #[test]
+    fn auto_gain_on_a_gate_holds_while_the_gate_is_shut() {
+        // A tone 30 dB below the threshold, so the gate stays shut for the whole test; a
+        // 30 dB range leaves the output above the measurement's silence floor, which is the
+        // case that used to climb (a silent output is already frozen by the engine).
+        let quiet = sine(100.0, 4.0, 10f32.powf(-46.0 / 20.0));
+        let params = |auto: f32| {
+            let mut p = FxKind::Gate.defaults();
+            p[0] = -16.0; // threshold
+            p[1] = -30.0; // range
+            if let Some(i) = FxKind::Gate.auto_gain_param() {
+                p[i] = auto;
+            }
+            p
+        };
+        let mut gate = Fx::new(FxKind::Gate, params(1.0), false, SR);
+        let out = run(&mut gate, &quiet);
+        // The gate is shut at the end of the run; its gain reduction is the range.
+        assert!(
+            gate.reduction_db() > 20.0,
+            "the test's gate is not shut ({:.1} dB of reduction)",
+            gate.reduction_db()
+        );
+        let makeup = gate.auto_gain_db();
+        assert!(
+            makeup.abs() < 1.0,
+            "a shut gate wound the auto gain to {makeup:.2} dB"
+        );
+        // And it did not lift the closed floor either: the output stays the range down.
+        let level = |x: &[f32]| 20.0 * rms(&x[x.len() - 48_000..]).log10();
+        let in_db = level(&quiet);
+        let out_db = level(&out);
+        assert!(
+            (in_db - out_db - 30.0).abs() < 2.0,
+            "closed gate: {in_db:.2} dB in, {out_db:.2} dB out"
         );
     }
 
