@@ -1102,3 +1102,4 @@ Voices = ボイス
 Xfade = クロスフェード
 detected {} {} = 検出 {} {}
 no clear pitch = 明確なピッチなし
+click to audition = クリックで試聴

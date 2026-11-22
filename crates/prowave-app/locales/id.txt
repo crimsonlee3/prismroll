@@ -1102,3 +1102,4 @@ Voices = Suara
 Xfade = Crossfade
 detected {} {} = terdeteksi {} {}
 no clear pitch = tidak ada pitch yang jelas
+click to audition = klik untuk mendengarkan

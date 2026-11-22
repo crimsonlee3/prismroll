@@ -1102,3 +1102,4 @@ Voices = Głosy
 Xfade = Przenikanie
 detected {} {} = wykryto {} {}
 no clear pitch = brak wyraźnej wysokości
+click to audition = kliknij, aby odsłuchać

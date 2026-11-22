@@ -692,6 +692,8 @@ struct Captured {
     file: String,
     /// The amplitude envelope of the take, for the plan grid's sparkline.
     peaks: [f32; SPARK_POINTS],
+    /// The take had no clean loop, so it plays one-shot (marked with a dot in the grid).
+    one_shot: bool,
     /// The number of WAV bytes on disk, for the result view.
     bytes: u64,
 }
@@ -852,6 +854,17 @@ impl Job {
             .map(|c| c.peaks)
     }
 
+    /// Whether the take at `note`/`velocity` had no clean loop (drawn with a dot), or `None`
+    /// when it has not been captured.
+    pub fn is_one_shot(&self, note: u8, velocity: u8) -> Option<bool> {
+        self.captured
+            .iter()
+            .find(|c| {
+                c.spec.root == note && c.spec.vel_low <= velocity && velocity <= c.spec.vel_high
+            })
+            .map(|c| c.one_shot)
+    }
+
     /// Stops the run after the take that is being rendered: everything captured so far still
     /// becomes an instrument (Logic's "Stop and keep N").
     pub fn stop_after_current(&mut self) {
@@ -984,6 +997,7 @@ impl Job {
             spec,
             file,
             peaks: sparkline(&mono_frames),
+            one_shot: loop_.is_none(),
             bytes: (frames.len() * 8) as u64,
         });
         Ok(())
@@ -1656,6 +1670,26 @@ impl Window {
             .or(self.demo_recording)
     }
 
+    /// Whether the cell's take played one-shot (the result marks these with a dot).
+    fn cell_one_shot(&self, note: u8, velocity: u8) -> bool {
+        if let Some(job) = self.job.as_ref() {
+            return job.is_one_shot(note, velocity).unwrap_or(false);
+        }
+        if self.cell_captured(note, velocity) {
+            // The layout picture marks five of the 84 takes, as the board does.
+            let roots = self.plan.key_ranges();
+            let col = roots.iter().position(|r| r.0 == note).unwrap_or(0);
+            let layer = self
+                .plan
+                .velocities
+                .iter()
+                .position(|v| *v == velocity)
+                .unwrap_or(0);
+            return (col * self.plan.velocities.len().max(1) + layer) % 17 == 0;
+        }
+        false
+    }
+
     /// The sparkline of a captured cell, real or (in a layout picture) drawn from its note.
     fn spark(&self, note: u8, velocity: u8) -> Option<[f32; SPARK_POINTS]> {
         if let Some(job) = self.job.as_ref() {
@@ -1958,6 +1992,14 @@ fn plan_grid(ui: &mut egui::Ui, _p: &Project, win: &mut Window, g: G, _actions: 
                 );
                 if let Some(peaks) = spark {
                     draw_spark(&painter, g, rect, &peaks);
+                }
+                if win.cell_one_shot(note, velocity) {
+                    // A one-shot take has no clean loop: the result marks it with a dot.
+                    painter.circle_filled(
+                        pos2(rect.left() + g.d(7.0), rect.bottom() - g.d(7.0)),
+                        g.d(1.8),
+                        Color32::from_rgb(0xcf, 0xe0, 0xff),
+                    );
                 }
             } else {
                 dashed_rect(
@@ -3055,7 +3097,7 @@ fn bottom_bar(ui: &mut egui::Ui, p: &Project, win: &mut Window, g: G, _actions: 
     let source = p
         .tracks
         .get(win.track)
-        .map_or_else(String::new, |t| t.instrument.unwrap_or(&t.name).to_string());
+        .map_or_else(String::new, |t| t.name.clone());
     mono(
         &painter,
         g,
@@ -3860,6 +3902,12 @@ mod tests {
         let built = done.demo_built.as_ref().expect("the result view has data");
         assert_eq!(built.zones, 84);
         assert_eq!(built.one_shot, 5);
+        let dots: usize = roots
+            .iter()
+            .flat_map(|root| done.plan.velocities.iter().map(move |v| (*root, *v)))
+            .filter(|&(root, vel)| done.cell_one_shot(root, vel))
+            .count();
+        assert_eq!(dots, 5, "five one-shot takes are marked with a dot");
     }
 
     #[test]

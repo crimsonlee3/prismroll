@@ -634,18 +634,21 @@ fn file_strip(
         };
         ui.ctx().request_repaint();
     }
-    if !state.status.is_empty() {
-        text(
-            painter,
-            g,
-            660.0,
-            60.0,
-            &state.status,
-            10.0,
-            dim(),
-            Align2::RIGHT_CENTER,
-        );
-    }
+    // The strip's hint, or the result of the last Optimise.
+    text(
+        painter,
+        g,
+        656.0,
+        60.0,
+        if state.status.is_empty() {
+            tr("click to audition")
+        } else {
+            &state.status
+        },
+        10.0,
+        faint(),
+        Align2::RIGHT_CENTER,
+    );
 }
 
 /// Finds the sample's loop and turns looping on (Logic's Optimise). A file with no clean loop

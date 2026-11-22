@@ -1102,3 +1102,4 @@ Voices = Röster
 Xfade = Korsfade
 detected {} {} = hittad {} {}
 no clear pitch = ingen tydlig tonhöjd
+click to audition = klicka för att lyssna

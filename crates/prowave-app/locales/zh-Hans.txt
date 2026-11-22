@@ -1102,3 +1102,4 @@ Voices = 声部
 Xfade = 交叉淡化
 detected {} {} = 检测到 {} {}
 no clear pitch = 没有明确的音高
+click to audition = 单击试听

@@ -1102,3 +1102,4 @@ Voices = Vozes
 Xfade = Crossfade
 detected {} {} = detectado {} {}
 no clear pitch = sem tom claro
+click to audition = clique para ouvir

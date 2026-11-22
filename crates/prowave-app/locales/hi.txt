@@ -1102,3 +1102,4 @@ Voices = वॉइस
 Xfade = क्रॉसफ़ेड
 detected {} {} = पहचाना {} {}
 no clear pitch = कोई स्पष्ट पिच नहीं
+click to audition = सुनने के लिए क्लिक करें

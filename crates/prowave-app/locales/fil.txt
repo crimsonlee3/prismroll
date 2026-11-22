@@ -1102,3 +1102,4 @@ Voices = Mga boses
 Xfade = Xfade
 detected {} {} = natukoy {} {}
 no clear pitch = walang malinaw na pitch
+click to audition = i-click para pakinggan

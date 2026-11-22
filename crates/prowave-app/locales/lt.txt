@@ -1102,3 +1102,4 @@ Voices = Balsai
 Xfade = Perėjimas
 detected {} {} = aptikta {} {}
 no clear pitch = aiškaus tono nėra
+click to audition = spustelėkite, kad išgirstumėte

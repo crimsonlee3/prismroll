@@ -1102,3 +1102,4 @@ Voices = Äänet
 Xfade = Ristihäivytys
 detected {} {} = tunnistettu {} {}
 no clear pitch = ei selvää sävelkorkeutta
+click to audition = napsauta kuunnellaksesi

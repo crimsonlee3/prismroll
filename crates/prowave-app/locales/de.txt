@@ -1102,3 +1102,4 @@ Voices = Stimmen
 Xfade = Xfade
 detected {} {} = erkannt {} {}
 no clear pitch = keine klare Tonhöhe
+click to audition = zum Anhören klicken
