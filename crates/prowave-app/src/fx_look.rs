@@ -296,6 +296,15 @@ pub mod tokens {
     pub fn glass_edge() -> Color32 {
         theme::palette().glass_edge
     }
+    /// A translucent wash over a surface: white on the dark theme (the mockups' way) and ink
+    /// on the light one, where a white wash over the pale bars and glass would vanish.
+    pub fn wash(alpha: u8) -> Color32 {
+        if theme::light() {
+            Color32::from_rgba_unmultiplied(25, 38, 58, alpha)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, alpha)
+        }
+    }
     pub fn hairline() -> Color32 {
         theme::palette().hairline
     }
@@ -1075,10 +1084,7 @@ pub fn glass(painter: &Painter, rect: Rect, radius: u8) {
             pos2(rect.left() + f32::from(radius), rect.top() + 1.0),
             pos2(rect.right() - f32::from(radius), rect.top() + 1.0),
         ],
-        Stroke::new(
-            1.0,
-            Color32::from_rgba_unmultiplied_const(255, 255, 255, 18),
-        ),
+        Stroke::new(1.0, tokens::wash(18)),
     );
 }
 
@@ -1213,11 +1219,7 @@ pub fn icon_button(ui: &mut Ui, rect: Rect, id: egui::Id) -> Response {
         .ctx()
         .animate_bool_with_time(id.with("hover"), response.hovered(), 0.09);
     let painter = ui.painter();
-    let fill = mix(
-        Color32::from_rgba_unmultiplied_const(255, 255, 255, 9),
-        Color32::from_rgba_unmultiplied_const(255, 255, 255, 22),
-        hover,
-    );
+    let fill = mix(tokens::wash(9), tokens::wash(22), hover);
     painter.rect_filled(rect, CornerRadius::same(RADIUS_BUTTON), fill);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1243,11 +1245,7 @@ pub fn button_sized(ui: &mut Ui, text: &str, size: f32, height: f32) -> Response
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.09);
     let painter = ui.painter();
-    let fill = mix(
-        Color32::from_rgba_unmultiplied_const(255, 255, 255, 9),
-        Color32::from_rgba_unmultiplied_const(255, 255, 255, 24),
-        hover,
-    );
+    let fill = mix(tokens::wash(9), tokens::wash(24), hover);
     painter.rect_filled(rect, CornerRadius::same(RADIUS_BUTTON), fill);
     let ink = mix(tokens::label(), tokens::text(), hover);
     painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
@@ -1894,13 +1892,9 @@ pub fn toggle(ui: &mut Ui, on: bool, label: &str) -> Response {
         switch,
         track,
         if t > 0.0 {
-            mix(
-                Color32::from_rgba_unmultiplied_const(255, 255, 255, 26),
-                tokens::accent_deep(),
-                t,
-            )
+            mix(tokens::wash(26), tokens::accent_deep(), t)
         } else {
-            Color32::from_rgba_unmultiplied_const(255, 255, 255, 26)
+            tokens::wash(26)
         },
     );
     if t > 0.0 {
@@ -2060,7 +2054,7 @@ pub fn segmented_item(
             ),
         );
     } else if hovered {
-        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_white_alpha(10));
+        painter.rect_filled(rect, CornerRadius::same(6), tokens::wash(10));
     }
     painter.text(
         rect.center(),
@@ -2124,10 +2118,7 @@ pub fn finish_window(ui: &Ui, body: Rect) {
     ui.painter().rect_stroke(
         body,
         CornerRadius::same(RADIUS_WINDOW),
-        Stroke::new(
-            1.0,
-            Color32::from_rgba_unmultiplied_const(255, 255, 255, 15),
-        ),
+        Stroke::new(1.0, tokens::wash(15)),
         StrokeKind::Inside,
     );
 }
