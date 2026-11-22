@@ -888,6 +888,56 @@ fn settings_menu(
         ui.checkbox(&mut view.analyzer_pre, tr("Analyzer: input spectrum"));
         ui.checkbox(&mut view.analyzer_post, tr("Analyzer: output spectrum"));
         ui.separator();
+        // The analyzer's settings, as FabFilter's Pro-Q 4 manual lists them: Range, Tilt,
+        // Speed (a release only) and Freeze. Every value is persisted with the theme and the
+        // speed, so the display comes back the way it was left.
+        ui.label(
+            RichText::new(format!("{} (dB)", tr("Analyzer range")))
+                .size(11.0)
+                .color(fx_look::tokens::label()),
+        );
+        ui.horizontal(|ui| {
+            for range in fx_look::analysis::Range::ALL {
+                if ui
+                    .add(
+                        egui::Button::new(format!("{:.0}", range.db()))
+                            .selected(fx_look::analysis::range() == range),
+                    )
+                    .on_hover_text(tr(
+                        "The height of the analyzer's window, 0 dBFS at the top: 60, 90 (the default, which puts a voice in the middle of the display) or 120 dB.",
+                    ))
+                    .clicked()
+                {
+                    fx_look::analysis::set_range(range);
+                }
+            }
+        });
+        ui.label(
+            RichText::new(format!("{} (dB/oct)", tr("Analyzer tilt")))
+                .size(11.0)
+                .color(fx_look::tokens::label()),
+        );
+        ui.horizontal(|ui| {
+            for tilt in fx_look::analysis::Tilt::ALL {
+                let label = if tilt == fx_look::analysis::Tilt::Off {
+                    tr("Off").to_string()
+                } else {
+                    format!("{:.1}", tilt.db_per_oct())
+                };
+                if ui
+                    .add(
+                        egui::Button::new(label)
+                            .selected(fx_look::analysis::tilt() == tilt),
+                    )
+                    .on_hover_text(tr(
+                        "Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high end and pulls the lows down so a voice reads evenly.",
+                    ))
+                    .clicked()
+                {
+                    fx_look::analysis::set_tilt(tilt);
+                }
+            }
+        });
         ui.label(
             RichText::new(tr("Analyzer speed"))
                 .size(11.0)
@@ -905,13 +955,27 @@ fn settings_menu(
                         egui::Button::new(label)
                             .selected(fx_look::analysis::speed() == speed),
                     )
+                    .on_hover_text(tr(
+                        "The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly.",
+                    ))
                     .clicked()
                 {
                     fx_look::analysis::set_speed(speed);
                 }
             }
         });
-        ui.checkbox(&mut view.analyzer_freeze, tr("Freeze"));
+        ui.label(
+            RichText::new(trf(
+                "Release: falls at {} dB per second.",
+                &[&fx_look::analysis::speed().release_db_per_s()],
+            ))
+            .size(9.5)
+            .color(faint()),
+        );
+        ui.checkbox(&mut view.analyzer_freeze, tr("Freeze"))
+            .on_hover_text(tr(
+                "Freeze stops the sinking and builds up a maximum over time.",
+            ));
         if fx_look::analysis::snapshot().pre.is_none() {
             ui.label(
                 RichText::new(tr(
@@ -2354,13 +2418,39 @@ fn curve_moved(
     prowave_engine::response_db(kind, moved, freqs, CURVE_RATE)
 }
 
-/// The analyzer's vertical scale for the EQ displays: 0 dBFS at the top, -60 dBFS at the
-/// bottom, tilted by the design's 4.5 dB/octave around 1 kHz. The gain axis of the EQ itself
-/// (±3/6/12/30 dB) is a different scale and does not move the spectrum.
+/// The analyzer's vertical scale for the EQ displays: the selected Range (60 / 90 / 120 dB, 90
+/// by default) from 0 dBFS at the top to -range at the bottom, with the selected Tilt (4.5
+/// dB/octave by default) about 1 kHz. The gain axis of the EQ itself (±3/6/12/30 dB) is a
+/// different scale and does not move the spectrum.
 pub(crate) fn analyzer_y(db: f32, hz: f32, plot: Rect) -> f32 {
-    let tilt = 4.5 * (hz.max(1.0) / 1_000.0).log2();
-    let level = (db + tilt + 60.0) / 60.0;
-    plot.bottom() - level.clamp(0.0, 1.0) * plot.height()
+    plot.bottom() - fx_look::analysis::selected_analyzer_level(db, hz) * plot.height()
+}
+
+/// The analyzer's own vertical scale marks: the selected Range split into thirds, drawn at the
+/// display's left edge and referenced at 1 kHz where the tilt is zero. Four marks (0 dBFS at the
+/// top, then a third and two thirds down, then -range at the bottom) so the curve's absolute
+/// level can be read off without confusing it with the EQ's gain axis on the right.
+fn analyzer_scale_marks(plot: Rect) -> [(f32, f32); 4] {
+    let range = fx_look::analysis::range().db();
+    let dbs = [0.0f32, -range / 3.0, -range * 2.0 / 3.0, -range];
+    dbs.map(|db| (db, analyzer_y(db, 1_000.0, plot)))
+}
+
+/// Draws [`analyzer_scale_marks`] quietly at the display's left edge.
+fn analyzer_scale(painter: &egui::Painter, plot: Rect) {
+    let x = plot.left() + 6.0;
+    for (db, y) in analyzer_scale_marks(plot) {
+        // Keep the top mark clear of the Sketch/Grab pills and the bottom mark clear of the
+        // frequency labels: the scale is a quiet reference, not a chrome element.
+        let y = y.clamp(plot.top() + 10.0, plot.bottom() - 18.0);
+        painter.text(
+            pos2(x, y),
+            Align2::LEFT_CENTER,
+            format!("{db:.0}"),
+            FontId::monospace(8.5),
+            fx_look::tokens::faint(),
+        );
+    }
 }
 
 /// The maximum number of bands an EQ window draws. The engine's EQ layout is one 12-band
@@ -2937,6 +3027,9 @@ fn eq_display(
         [pos2(plot.left(), zero_y), pos2(plot.right(), zero_y)],
         Stroke::new(1.0, fx_look::tokens::grid_strong()),
     );
+    // The analyzer's own vertical scale (0 to -range dBFS at 1 kHz, with the tilt), drawn quiet
+    // at the left edge: the EQ's gain axis on the right is a different scale.
+    analyzer_scale(painter, plot);
 
     // -------------------------------------------------------------------------------------
     // Analyzer: the tap's input spectrum as a filled level shape, the output as a 2 px line.
@@ -8860,23 +8953,23 @@ impl FxView {
         }
     }
 
-    /// The analyzer's bins, smoothed at the selected speed (and held when frozen). Called once a
-    /// frame with the newest tap snapshot and the frame time; the smoothing lives on the GUI copy
-    /// so the audio thread never sees it.
+    /// The analyzer's bins, drawn with the selected Speed's release (and building up a maximum
+    /// while frozen). Called once a frame with the newest tap snapshot and the frame time; the
+    /// ballistics live on the GUI copy so the audio thread never sees them.
     fn smoothed_analyzer(
         &mut self,
         live: &fx_look::analysis::Live,
         dt: f32,
     ) -> fx_look::analysis::Live {
-        let tau = fx_look::analysis::speed().tau();
+        let release = fx_look::analysis::speed().release_db_per_s();
         let mut out = live.clone();
         out.pre = live.pre.as_ref().map(|raw| {
             self.spectrum_pre
-                .update(raw, dt, tau, self.analyzer_freeze)
+                .update(raw, dt, release, self.analyzer_freeze)
         });
         out.post = live.post.as_ref().map(|raw| {
             self.spectrum_post
-                .update(raw, dt, tau, self.analyzer_freeze)
+                .update(raw, dt, release, self.analyzer_freeze)
         });
         out
     }
@@ -9315,13 +9408,175 @@ mod tests {
         let a = s.at(400.0);
         let b = s.at(410.0);
         assert!((a - b).abs() < 6.0, "a {a} b {b}");
-        // The EQ display's scale: 0 dBFS at the top, -60 at the bottom, and monotonic.
+        // The EQ display's scale: the default 90 dB window, 0 dBFS at the top and -90 at the
+        // bottom, monotonic in between.
         let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0));
         assert!((analyzer_y(0.0, 1_000.0, plot) - plot.top()).abs() < 0.01);
-        assert!((analyzer_y(-60.0, 1_000.0, plot) - plot.bottom()).abs() < 0.01);
+        assert!((analyzer_y(-90.0, 1_000.0, plot) - plot.bottom()).abs() < 0.01);
         assert!(analyzer_y(-30.0, 1_000.0, plot) > analyzer_y(-10.0, 1_000.0, plot));
         // Tilt lifts the highs: the same level sits higher at 10 kHz than at 100 Hz.
         assert!(analyzer_y(-30.0, 10_000.0, plot) < analyzer_y(-30.0, 100.0, plot));
+        // The axis labels are the range's thirds, at 1 kHz where the tilt is zero, and they are
+        // the mapping the curve is drawn through.
+        let marks = analyzer_scale_marks(plot);
+        assert_eq!(marks.map(|(db, _)| db), [0.0, -30.0, -60.0, -90.0]);
+        let height = plot.height();
+        for (i, (db, y)) in marks.into_iter().enumerate() {
+            assert!(
+                (y - (plot.top() + i as f32 / 3.0 * height)).abs() < 0.01,
+                "mark {db} dB sits at {y}, not {}",
+                plot.top() + i as f32 / 3.0 * height
+            );
+        }
+    }
+
+    /// A sung vowel, synthesized here and pushed through the engine's own analyzer tap, so the
+    /// mapping tests measure what the EQ window actually receives: a harmonic series on a 110 Hz
+    /// voice, shaped by the formants of an "ah" (700 / 1220 / 2600 Hz) and a -12 dB/octave
+    /// glottal slope, with vibrato. `peak` is the waveform's peak, full scale.
+    fn sung_vowel_spectrum(peak: f32) -> fx_look::analysis::Spectrum {
+        use prowave_engine::analyzer::AnalyzerTap;
+        let rate = 48_000.0f32;
+        let (mut tap, mut analyzer) = AnalyzerTap::new(rate);
+        let f0 = 110.0f32;
+        // The harmonic series and its amplitudes, then a coherent phase-modulated render: every
+        // harmonic gets the same 5 Hz vibrato, so the voice is one waveform and not a smear.
+        let mut harmonics: Vec<(f32, f32)> = Vec::new();
+        for k in 1..=90u32 {
+            let f = f0 * k as f32;
+            if f > 9_000.0 {
+                break;
+            }
+            // Glottal source: -12 dB/octave.
+            let mut a = 1.0 / k as f32;
+            // Formants: a resonance of 10-15 dB with a 90-140 Hz bandwidth.
+            for (fc, gain, bw) in [
+                (700.0f32, 1.0f32, 90.0f32),
+                (1_220.0, 0.8, 110.0),
+                (2_600.0, 0.5, 140.0),
+            ] {
+                let width = (f / fc - 1.0) * fc / bw;
+                let octaves = (f / fc).ln() * 2.5;
+                let bump = gain / (1.0 + 2.0 * width * width + octaves * octaves);
+                a *= 1.0 + bump;
+            }
+            a *= (-f / 6_000.0).exp();
+            harmonics.push((f, a));
+        }
+        // A steady part of the note only: the analyzer publishes the newest FFT window, so the
+        // samples must end in the sustained part, not on the note's release.
+        let n = (rate * 1.5) as usize;
+        let mut samples = Vec::with_capacity(n);
+        let mut phases = vec![0.0f32; harmonics.len()];
+        for i in 0..n {
+            let t = i as f32 / rate;
+            let vibrato = 1.0 + 0.012 * (std::f32::consts::TAU * 5.0 * t).sin();
+            let mut s = 0.0f32;
+            for ((f, a), phase) in harmonics.iter().zip(phases.iter_mut()) {
+                *phase += std::f32::consts::TAU * f * vibrato / rate;
+                s += a * phase.sin();
+            }
+            samples.push(s);
+        }
+        let max = samples.iter().fold(0.0f32, |m, x| m.max(x.abs())).max(1e-9);
+        for s in &samples {
+            let x = s / max * peak;
+            tap.push((x, x), (x, x), 0.0);
+        }
+        analyzer.update();
+        fx_look::analysis::Spectrum::log_spaced(
+            analyzer.spectrum.bins().to_vec(),
+            analyzer.spectrum.sample_rate(),
+        )
+    }
+
+    /// The heights the display draws for `spectrum` across `lo`–`hi` Hz, sampled the way
+    /// [`spectrum_fill_mapped`] samples it (280 even log steps across the axis).
+    fn drawn_heights(
+        spectrum: &fx_look::analysis::Spectrum,
+        plot: Rect,
+        lo: f32,
+        hi: f32,
+    ) -> Vec<f32> {
+        let steps = 280;
+        (0..=steps)
+            .map(|i| {
+                let t = i as f32 / steps as f32;
+                let hz = lo * (hi / lo).powf(t);
+                analyzer_y(spectrum.at(hz), hz, plot)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_mid_level_vocal_sits_in_the_middle_third_of_the_display() {
+        // -18 dBFS peak is a healthy vocal take in a mix. Drawing the synthetic vowel's measured
+        // bins through the analyzer_y mapping, the curve reads in the middle third of the
+        // display: the whole voice is visible, centred, not at the floor. (Individual harmonic
+        // nulls sit lower; the curve's typical height is what "sits centred" means.)
+        let spectrum = sung_vowel_spectrum(10f32.powf(-18.0 / 20.0));
+        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let mut heights = drawn_heights(&spectrum, plot, 100.0, 8_000.0);
+        heights.sort_by(|a, b| a.total_cmp(b));
+        let median = heights[heights.len() / 2];
+        let loudest = heights[0];
+        let third = plot.height() / 3.0;
+        assert!(
+            (plot.top() + third..plot.top() + 2.0 * third).contains(&median),
+            "the vocal's curve draws at a median y={median:.1}, outside the middle third [{:.1}, {:.1}]",
+            plot.top() + third,
+            plot.top() + 2.0 * third
+        );
+        assert!(
+            loudest < plot.center().y,
+            "the vocal's loudest content is at y={loudest:.1}, not in the upper half"
+        );
+        // It uses a real share of the height rather than sitting as a flat line at one level.
+        assert!(
+            heights[heights.len() * 9 / 10] - loudest > plot.height() * 0.10,
+            "the voice only spans {:.1} px",
+            heights[heights.len() * 9 / 10] - loudest
+        );
+    }
+
+    #[test]
+    fn a_voice_fills_the_display_at_loud_and_quiet_levels() {
+        // The window must suit normal programme material, not just one level: a loud take (-6
+        // dBFS peak) still fits under the top, a quiet one (-30 dBFS peak) stays well above the
+        // floor. FabFilter's 90 dB default is chosen for exactly this range.
+        let plot = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0));
+        for peak_db in [-6.0f32, -18.0, -30.0] {
+            let spectrum = sung_vowel_spectrum(10f32.powf(peak_db / 20.0));
+            let mut heights = drawn_heights(&spectrum, plot, 100.0, 8_000.0);
+            heights.sort_by(|a, b| a.total_cmp(b));
+            let loudest = heights[0];
+            let median = heights[heights.len() / 2];
+            assert!(
+                loudest > plot.top(),
+                "a {peak_db} dBFS voice is clipped at the top"
+            );
+            assert!(
+                heights[heights.len() * 9 / 10] < plot.bottom() - plot.height() * 0.15,
+                "a {peak_db} dBFS voice is already in the bottom 15 % of the display"
+            );
+            // A normal take reads in the middle third; a -30 dBFS-peak one is 12 dB quieter and
+            // reads lower-middle rather than at the floor (the Range setting is there to zoom).
+            let limit = if peak_db >= -18.0 {
+                plot.top() + plot.height() * 2.0 / 3.0
+            } else {
+                plot.top() + plot.height() * 3.0 / 4.0
+            };
+            assert!(
+                median < limit,
+                "a {peak_db} dBFS voice draws at a median y={median:.1}, below {limit:.1}"
+            );
+            if peak_db >= -18.0 {
+                assert!(
+                    loudest < plot.center().y,
+                    "a normal {peak_db} dBFS voice's loudest content is at y={loudest:.1}, not in the upper half"
+                );
+            }
+        }
     }
 
     /// The peak x of a published spectrum, read the way the display draws it: sample the log
