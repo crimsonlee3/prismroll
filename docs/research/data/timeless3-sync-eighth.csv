@@ -1,0 +1,14 @@
+# FabFilter / Timeless 3 (61756d66:46335473:46616246), impulse into the delay, 3 s captured, peaks above -70 dB at least 1 ms apart, time after the impulse with latency removed, 48000 Hz, block 1024, latency 0 samples
+# set Mix = 100% (raw 1; read back raw 1.000000)
+# set Wet Level = 0.00 dB (raw 1; read back raw 1.000000)
+# set Feedback = 0.00% (raw 0; read back raw 0.000000)
+# set Delay Sync = 1/8 Note (raw 3; read back raw 3.000000)
+input,channel,t_ms,level_db,sign
+L,L,376.083,-17.39,1
+L,L,378.625,-53.72,1
+R,R,379.896,-17.33,1
+R,R,382.438,-53.72,1
+LR,L,374.000,-17.53,1
+LR,L,376.542,-53.75,1
+LR,R,377.729,-17.45,1
+LR,R,380.271,-53.75,1
