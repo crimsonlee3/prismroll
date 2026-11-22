@@ -24,6 +24,17 @@ curves, meter behaviour. We take no artwork, code, fonts, names or logos.
 
 ---
 
+## Start here (DeepSeek)
+
+1. Build order: §1–§8 (approved screens), then §8a/§8c, then §9 bundle, then §10 analog set.
+2. Engine tickets: §8b (E0 analyzer range and E1 spectral mode first).
+3. Analog importer: `claude/ANALOG-LOGIC-CONVERSION.md`. Compressor ranges are verified in Logic.
+   The Vintage EQ rows are still provisional (marked ?), because Logic's Vintage EQs were not
+   photographed yet.
+4. Boards: `claude/plugin-design/round2/` (also at `~/Downloads/handoff/design-round-2/`).
+   Look-only references: `~/Downloads/handoff/reference-fabfilter/` and `reference-analog/`.
+   Never copy them into the repo or the build.
+
 ## 0. Traven's notes from tonight
 
 These came in while the work was running. Read them first.
