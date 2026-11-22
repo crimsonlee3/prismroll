@@ -1048,6 +1048,7 @@ How fine the spectral FFT is: higher resolution finds narrower resonances and ad
 Spectral {} resolution, {} samples of latency. = 频谱 {} 分辨率，{} 个采样的延迟。
 Appearance = 外观
 Black = 黑色
+Pro Wave Classic = Pro Wave 经典
 Colour Mixer Strips by Track = 按轨道颜色为混音器通道条着色
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = 通道条主体使用轨道颜色 13%，名称牌 25%。黑色主题默认开启。
 Key = 调

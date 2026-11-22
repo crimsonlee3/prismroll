@@ -1,8 +1,13 @@
-//! The main window's three palettes — Dark, Light and Black (night mode) — and the coloured
-//! mixer setting (design handoff 2, §2 and §8b E9).
+//! The main window's four palettes — Dark, Light, Black (night mode) and **Pro Wave Classic**
+//! (the app's own look before the design pass) — and the coloured mixer setting (design handoff
+//! 2, §2 and §8b E9).
 //!
-//! The numbers are the design's, token for token (`claude/plugin-design/round2/generators/
-//! gen4_main.py`, `PAL`): the generator wins where the handoff's table and the boards differ.
+//! The three design palettes' numbers are the design's, token for token (`claude/plugin-design/
+//! round2/generators/gen4_main.py`, `PAL`): the generator wins where the handoff's table and the
+//! boards differ. [`CLASSIC`] is not from the design: it is the old app's own palette recovered
+//! from git (`git show 2d236fd^:crates/prowave-app/src/theme.rs` and the area modules at that
+//! commit), placed on the new token set — the old **colours** on the new **structure**; the
+//! layout is not rewound.
 //! The palette is a user setting, remembered in `<config>/prowave/appearance.txt`, and the
 //! chrome reads it every frame, so switching changes the window at once.
 //!
@@ -16,16 +21,24 @@ use egui::Color32;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Once;
 
-/// Which of the three palettes the app draws in. "Night mode" is [`PaletteId::Black`].
+/// Which of the four palettes the app draws in. "Night mode" is [`PaletteId::Black`];
+/// [`PaletteId::Classic`] is the app's own look from before the design pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaletteId {
     Dark,
     Light,
     Black,
+    /// The original Pro Wave look (the app before the design rounds), recovered from git.
+    Classic,
 }
 
 impl PaletteId {
-    pub const ALL: [PaletteId; 3] = [PaletteId::Dark, PaletteId::Light, PaletteId::Black];
+    pub const ALL: [PaletteId; 4] = [
+        PaletteId::Dark,
+        PaletteId::Light,
+        PaletteId::Black,
+        PaletteId::Classic,
+    ];
 
     /// The name the Settings window shows (translated by the caller where it is drawn).
     pub fn name(self) -> &'static str {
@@ -33,6 +46,7 @@ impl PaletteId {
             Self::Dark => "Dark",
             Self::Light => "Light",
             Self::Black => "Black",
+            Self::Classic => "Pro Wave Classic",
         }
     }
 
@@ -42,6 +56,7 @@ impl PaletteId {
             Self::Dark => "dark",
             Self::Light => "light",
             Self::Black => "black",
+            Self::Classic => "classic",
         }
     }
 
@@ -51,6 +66,8 @@ impl PaletteId {
             "light" => Some(Self::Light),
             // "night" is the name Traven uses for the Black palette.
             "black" | "night" => Some(Self::Black),
+            // "og" is how Traven asks for the original look; the picture scripts may pass it.
+            "classic" | "og" | "pro wave classic" => Some(Self::Classic),
             _ => None,
         }
     }
@@ -62,6 +79,22 @@ impl PaletteId {
     /// `true` for the Black (night) palette, where the coloured mixer is the default.
     pub fn is_black(self) -> bool {
         self == Self::Black
+    }
+
+    /// `true` for the original Pro Wave look: the flat grey chrome before the design pass.
+    #[allow(dead_code)]
+    pub fn is_classic(self) -> bool {
+        self == Self::Classic
+    }
+
+    /// The plug-in windows' theme for this palette: the plug-in family has a dark and a light
+    /// theme, and the original Pro Wave look was dark, so everything but Light maps to Dark.
+    pub fn plugin_theme(self) -> crate::fx_look::theme::Theme {
+        if self.is_light() {
+            crate::fx_look::theme::Theme::Light
+        } else {
+            crate::fx_look::theme::Theme::Dark
+        }
     }
 }
 
@@ -214,12 +247,100 @@ pub const BLACK: Palette = Palette {
     shadow: rgba(255, 255, 255, 8),
 };
 
+/// **Pro Wave Classic**: the app's own look from before the design pass, recovered from git at
+/// the commit just before the palette work (`2d236fd`, whose parent is `e7c9338`). It puts the
+/// old **colours** on the new token set — the new structure (metrics, radii, gradients, the
+/// coloured-strip machinery) stays exactly as the design built it. The layout is not rewound.
+///
+/// The old app had more greys than the design's tokens: it painted its header rows, panels,
+/// toolbars and strips each with their own constant. Where two old constants collapse into one
+/// new token, the value is the old constant that dominates that token, noted on the field. The
+/// fixed colours (Mute/Solo/Arm/Play/Cycle, Aux/Out/Master/VCA and the meters) are shared by
+/// every palette and stay the design system's, as the handoff requires.
+pub const CLASSIC: Palette = Palette {
+    // Old `mixer.rs` `MIXER_BG 0x333333`: the mixer's backdrop is the token's one user.
+    app: rgb(0x33, 0x33, 0x33),
+    // Old control bar `transport.rs` `BAR_BG 0x474747` (the old menu row was `from_gray(0x47)`
+    // too); the tracks and mixer toolbars were the darker `TOOLBAR_BG 0x3c3c3c`.
+    bar: rgb(0x47, 0x47, 0x47),
+    // Old `theme.rs` `BG 0x3a3a3c`, the egui panel fill. The new `panel` token also paints the
+    // track headers (old `HEADER_BG 0x414141`), the ruler (old `RULER_BG 0x383838`), the
+    // inspector (old `0x3a3a3a`) and the library (old `0x383838`); one token cannot be four
+    // greys, so the old panel fill is the value and the headers stay the new structure's.
+    panel: rgb(0x3a, 0x3a, 0x3c),
+    // Old mixer `STRIP_BG 0x3e3e3e` (the mixer shot's largest raised surface); the old egui
+    // window fill was the lighter `theme.rs` `PANEL 0x4a4a4c`.
+    raise_: rgb(0x3e, 0x3e, 0x3e),
+    // Old `theme.rs` inactive/weak widget fill `0x5a5a5c` (`widgets.rs` `BTN_BG 0x585858`).
+    ctrl: rgb(0x5a, 0x5a, 0x5c),
+    // Old `theme.rs` hovered weak fill `0x6a6a6c`.
+    ctrl_hi: rgb(0x6a, 0x6a, 0x6c),
+    // Old `theme.rs` `GRID_BG 0x2b2b2b` (text fields, wells, fader grooves).
+    well: rgb(0x2b, 0x2b, 0x2b),
+    // Old `theme.rs` widget stroke `0x222222`.
+    hair: rgb(0x22, 0x22, 0x22),
+    // Old `transport.rs` `SEG_BORDER 0x3a3a3a`: the old border grey (the old theme left egui's
+    // window/border stroke at its default).
+    hair2: rgb(0x3a, 0x3a, 0x3a),
+    // Old `theme.rs` `TEXT 0xdcdcdc` (`widgets.rs` `TEXT`, the same number).
+    text: rgb(0xdc, 0xdc, 0xdc),
+    // Old `widgets.rs` `TEXT_DIM 0x969696`.
+    label: rgb(0x96, 0x96, 0x96),
+    // Old `transport.rs` `ICON_DIM 0x7a7a7a`.
+    dim: rgb(0x7a, 0x7a, 0x7a),
+    // Old `theme.rs` `ACCENT_BLUE 0x2f6fd8` (`widgets.rs` `BLUE`, the same).
+    accent: rgb(0x2f, 0x6f, 0xd8),
+    // Old pressed buttons drew `TEXT 0xdcdcdc` over the accent, like every egui widget.
+    accent_text: rgb(0xdc, 0xdc, 0xdc),
+    // The old selection was two solid greys: a header row `HEADER_SEL 0x585858` and a lane
+    // `LANE_SEL 0x303030`. The new structure paints both from one `sel` colour over their own
+    // background, so no value is both; a 20/255 white wash lands at 0x49 on the header (old
+    // 0x58) and 0x3b on the lane (old 0x30) — the middle of the two, as close as one token gets.
+    sel: rgba(255, 255, 255, 20),
+    // Old `library.rs` hover `Color32::from_white_alpha(10)`.
+    hover: rgba(255, 255, 255, 10),
+    // Old `tracks_area.rs` `LANE_BG 0x2a2a2a`.
+    lane: rgb(0x2a, 0x2a, 0x2a),
+    // The old lanes did not alternate; with the one old lane colour the alternating rows draw
+    // flat, exactly as the old tracks area did.
+    lane_alt: rgb(0x2a, 0x2a, 0x2a),
+    // Old `transport.rs` `LCD_BG 0x1c1c1e`: one flat colour, kept at both ends of the new
+    // gradient so the read-out draws flat as it used to.
+    lcd_top: rgb(0x1c, 0x1c, 0x1e),
+    lcd_bottom: rgb(0x1c, 0x1c, 0x1e),
+    // The old region body was `tracks_area.rs` `region_fill`: the Logic track colours mapped to
+    // their measured darker values (green goes 0x4e·b0·4a → 43·150·53), any other colour
+    // darkened 72 % and saturated. The new body is the track colour at this share over the old
+    // lane `0x2a2a2a`; 0.855 is the least-squares share across those four measured pairs.
+    region_a: 0.855,
+    // The old name bar was not a separate strip: it was the body. The same share keeps the new
+    // header the body's own colour, flat as it used to be.
+    region_h: 0.855,
+    // Old region names were `body.lerp_to_gamma(WHITE, 0.85)` — pale, per region. The new
+    // structure names every region from one token, so it takes the mean of the old four names:
+    // (223,239,225), (226,232,243), (246,240,221), (231,226,243) → 232,234,233.
+    region_txt: rgb(0xe8, 0xea, 0xe9),
+    // Old mixer `PLUGIN_BLUE 0x366fd2`.
+    slot: rgb(0x36, 0x6f, 0xd2),
+    // Old mixer `SLOT_GRAY 0x555555` (the empty slot's ring and label).
+    slot_bd: rgb(0x55, 0x55, 0x55),
+    // Old mixer `SLOT_EMPTY 0x2c2c2c`.
+    slot_e: rgb(0x2c, 0x2c, 0x2c),
+    // Old mixer `READ_GREEN 0x6cd05a` (automation Read, its text and its curves).
+    read_text: rgb(0x6c, 0xd0, 0x5a),
+    // Old `tracks_area.rs` `MON_ON 0xe88a2c` (input monitoring, the old warning orange).
+    monitor_text: rgb(0xe8, 0x8a, 0x2c),
+    // The old chrome was flat: no lit top edge under raised controls.
+    shadow: rgba(255, 255, 255, 0),
+};
+
 /// The colour set of `id` (also how tests reach a palette without touching the global).
 pub fn palette_for(id: PaletteId) -> &'static Palette {
     match id {
         PaletteId::Dark => &DARK,
         PaletteId::Light => &LIGHT,
         PaletteId::Black => &BLACK,
+        PaletteId::Classic => &CLASSIC,
     }
 }
 
@@ -268,6 +389,7 @@ pub fn current() -> PaletteId {
     match PALETTE.load(Ordering::Relaxed) {
         1 => PaletteId::Light,
         2 => PaletteId::Black,
+        3 => PaletteId::Classic,
         _ => PaletteId::Dark,
     }
 }
@@ -294,12 +416,10 @@ pub fn set(id: PaletteId) {
     if current() != id {
         PALETTE.store(id as u8, Ordering::Relaxed);
         GENERATION.fetch_add(1, Ordering::Relaxed);
-        // The plug-in windows follow the application theme: Black is a dark theme too.
-        crate::fx_look::theme::set(if id.is_light() {
-            crate::fx_look::theme::Theme::Light
-        } else {
-            crate::fx_look::theme::Theme::Dark
-        });
+        // The plug-in windows follow the application theme. The plug-in family has a dark and
+        // a light theme; Dark, Black and Classic are all dark, so they map to the dark one
+        // (the original Pro Wave look was a dark app).
+        crate::fx_look::theme::set(id.plugin_theme());
         save();
     }
 }
@@ -397,7 +517,7 @@ pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
 // ---------------------------------------------------------------- the saved choice
 
 const APPEARANCE_FILE: &str = "appearance.txt";
-/// Which palette: 0 = Dark, 1 = Light, 2 = Black (the `PaletteId` discriminant).
+/// Which palette: 0 = Dark, 1 = Light, 2 = Black, 3 = Classic (the discriminant).
 static PALETTE: AtomicU8 = AtomicU8::new(0);
 /// "Colour strips by track": 0 = let the palette decide, 1 = on, 2 = off.
 static COLOUR_STRIPS: AtomicU8 = AtomicU8::new(0);
@@ -496,6 +616,8 @@ fn save() {
 mod tests {
     use super::*;
 
+    /// The persisted palette round-trips: each of the four ids writes its key and reads back,
+    /// with every colour-strips state, and the old names keep parsing.
     #[test]
     fn the_saved_appearance_reads_back() {
         for palette in PaletteId::ALL {
@@ -509,6 +631,33 @@ mod tests {
         assert_eq!(PaletteId::from_key("Light"), Some(PaletteId::Light));
         assert_eq!(PaletteId::from_key("black"), Some(PaletteId::Black));
         assert_eq!(PaletteId::from_key("  night "), Some(PaletteId::Black));
+        // The original look, by every name a user or the layout pictures may pass.
+        assert_eq!(PaletteId::from_key("classic"), Some(PaletteId::Classic));
+        assert_eq!(PaletteId::from_key("OG"), Some(PaletteId::Classic));
+        assert_eq!(
+            PaletteId::from_key(" Pro Wave Classic "),
+            Some(PaletteId::Classic)
+        );
+        assert_eq!(PaletteId::Classic.key(), "classic");
+        assert_eq!(
+            to_text(PaletteId::Classic, None),
+            "palette = classic\ncolour_strips = auto\n"
+        );
+    }
+
+    #[test]
+    fn every_palette_has_a_saved_key_and_a_name() {
+        // Four palettes in Settings, each with its own saved key; nothing collides.
+        assert_eq!(PaletteId::ALL.len(), 4);
+        for (i, a) in PaletteId::ALL.iter().enumerate() {
+            assert_eq!(PaletteId::from_key(a.key()), Some(*a), "{a:?}");
+            assert!(!a.name().is_empty());
+            for b in &PaletteId::ALL[i + 1..] {
+                assert_ne!(a.key(), b.key(), "{a:?} and {b:?}");
+                assert_ne!(a.name(), b.name(), "{a:?} and {b:?}");
+            }
+        }
+        assert_eq!(PaletteId::Classic.name(), "Pro Wave Classic");
     }
 
     #[test]
@@ -516,7 +665,23 @@ mod tests {
         // The globals are the Dark default under test; check the rule itself.
         assert!(!PaletteId::Dark.is_black() && !PaletteId::Light.is_black());
         assert!(PaletteId::Black.is_black());
+        assert!(!PaletteId::Classic.is_black(), "Classic is not night mode");
         assert!(!colour_strips(), "tests begin in the Dark palette");
+    }
+
+    #[test]
+    fn the_plugin_windows_follow_the_classic_palette() {
+        // The plug-in family is dark or light; the original look was dark, so Classic selects
+        // the dark plug-in theme and Light selects the light one.
+        use crate::fx_look::theme::Theme;
+        for id in PaletteId::ALL {
+            let expected = if id == PaletteId::Light {
+                Theme::Light
+            } else {
+                Theme::Dark
+            };
+            assert_eq!(id.plugin_theme(), expected, "{id:?}");
+        }
     }
 
     #[test]
@@ -557,11 +722,89 @@ mod tests {
         );
     }
 
+    /// The Classic palette is the pre-design app's own numbers, recovered from git (the parent
+    /// of the palette commit, `2d236fd^` = `e7c9338`). Each number is an old constant's hex, so
+    /// this test is the colour table's guard: if the old values are ever changed, it says which
+    /// token moved. Sources: old `theme.rs` (BG/PANEL/GRID_BG/TEXT/ACCENT_BLUE/widget fills),
+    /// `tracks_area.rs` (LANE_BG/MON_ON), `mixer.rs` (MIXER_BG/STRIP_BG/SLOT_*/PLUGIN_BLUE/
+    /// READ_GREEN/SLOT_GRAY), `transport.rs` (BAR_BG/SEG_BORDER/LCD_BG/ICON_DIM),
+    /// `inspector.rs`, `library.rs`, `widgets.rs` (TEXT/TEXT_DIM/BLUE).
+    #[test]
+    fn the_classic_palette_is_the_old_apps_colours() {
+        assert_eq!(
+            (CLASSIC.app, CLASSIC.bar, CLASSIC.panel, CLASSIC.raise_),
+            (
+                rgb(0x33, 0x33, 0x33),
+                rgb(0x47, 0x47, 0x47),
+                rgb(0x3a, 0x3a, 0x3c),
+                rgb(0x3e, 0x3e, 0x3e),
+            )
+        );
+        assert_eq!(
+            (CLASSIC.ctrl, CLASSIC.ctrl_hi, CLASSIC.well),
+            (
+                rgb(0x5a, 0x5a, 0x5c),
+                rgb(0x6a, 0x6a, 0x6c),
+                rgb(0x2b, 0x2b, 0x2b),
+            )
+        );
+        assert_eq!(
+            (CLASSIC.hair, CLASSIC.hair2),
+            (rgb(0x22, 0x22, 0x22), rgb(0x3a, 0x3a, 0x3a))
+        );
+        assert_eq!(
+            (CLASSIC.text, CLASSIC.label, CLASSIC.dim),
+            (
+                rgb(0xdc, 0xdc, 0xdc),
+                rgb(0x96, 0x96, 0x96),
+                rgb(0x7a, 0x7a, 0x7a),
+            )
+        );
+        assert_eq!(
+            (CLASSIC.accent, CLASSIC.accent_text),
+            (rgb(0x2f, 0x6f, 0xd8), rgb(0xdc, 0xdc, 0xdc))
+        );
+        assert_eq!(
+            (CLASSIC.lane, CLASSIC.lane_alt),
+            (rgb(42, 42, 42), rgb(42, 42, 42))
+        );
+        // The old LCD was one flat 0x1c1c1e; the gradient's ends are that same colour.
+        assert_eq!(
+            (CLASSIC.lcd_top, CLASSIC.lcd_bottom),
+            (rgb(0x1c, 0x1c, 0x1e), rgb(0x1c, 0x1c, 0x1e))
+        );
+        assert_eq!(
+            (
+                CLASSIC.slot,
+                CLASSIC.slot_bd,
+                CLASSIC.slot_e,
+                CLASSIC.read_text,
+                CLASSIC.monitor_text,
+            ),
+            (
+                rgb(0x36, 0x6f, 0xd2),
+                rgb(0x55, 0x55, 0x55),
+                rgb(0x2c, 0x2c, 0x2c),
+                rgb(0x6c, 0xd0, 0x5a),
+                rgb(0xe8, 0x8a, 0x2c),
+            )
+        );
+        // The flat old region: both shares are the body's, and the name is the mean of the old
+        // `body.lerp_to_gamma(WHITE, 0.85)` names of the four Logic track colours.
+        assert_eq!((CLASSIC.region_a, CLASSIC.region_h), (0.855, 0.855));
+        assert_eq!(CLASSIC.region_txt, rgb(0xe8, 0xea, 0xe9));
+        assert_eq!(CLASSIC.shadow.a(), 0, "the old chrome was flat");
+        assert!(!CLASSIC.sel.is_opaque() && !CLASSIC.hover.is_opaque());
+    }
+
     /// Handoff §2, the coloured mixer's measured claims: body text ≥ 7:1 on every tinted body
-    /// and name plate, secondary label ≥ 4.5:1. Run with `--nocapture` for the table.
+    /// and name plate, secondary label ≥ 4.5:1, on the three design palettes. Run with
+    /// `--nocapture` for the table. Classic is not one of them: its coloured mixer is the
+    /// design's feature drawn with the old palette, and it is not the old app's look (the old
+    /// app had no coloured strips); its own strips are checked below.
     #[test]
     fn coloured_strips_keep_their_text_readable() {
-        for palette in PaletteId::ALL {
+        for palette in [PaletteId::Dark, PaletteId::Light, PaletteId::Black] {
             let p = palette_for(palette);
             for track in TRACK_COLOURS.iter().copied().chain([AUX, OUT, MASTER, VCA]) {
                 let body = mix_over(track, 0.13, p.app);
@@ -589,6 +832,33 @@ mod tests {
                     palette
                 );
             }
+        }
+    }
+
+    /// The Classic palette's plain strips are the old flat ones: the old `0xdcdcdc` text on the
+    /// old `0x3e3e3e` strip clears 7:1, and the old `0x969696` label sits at the 3.6:1 it had in
+    /// the old app — the old look is restored as it was, not re-graded. If a user turns the
+    /// design's coloured mixer on in Classic, the body text still clears 4.5:1.
+    #[test]
+    fn classics_strips_stay_readable() {
+        let p = &CLASSIC;
+        assert!(
+            contrast_ratio(p.text, p.raise_) >= 7.0,
+            "old text on an old strip: {:.1}:1",
+            contrast_ratio(p.text, p.raise_)
+        );
+        let old_label = contrast_ratio(p.label, p.raise_);
+        assert!(
+            (3.5..4.5).contains(&old_label),
+            "the old label's 3.6:1 is kept as it was (got {old_label:.1}:1)"
+        );
+        for track in TRACK_COLOURS.iter().copied().chain([AUX, OUT, MASTER, VCA]) {
+            let body = mix_over(track, 0.13, p.app);
+            assert!(
+                contrast_ratio(p.text, body) >= 4.5,
+                "Classic's coloured body text: {:.1}:1",
+                contrast_ratio(p.text, body)
+            );
         }
     }
 

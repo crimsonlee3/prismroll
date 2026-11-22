@@ -1048,6 +1048,7 @@ How fine the spectral FFT is: higher resolution finds narrower resonances and ad
 Spectral {} resolution, {} samples of latency. = Rozdzielczość spektralna {}, {} próbek opóźnienia.
 Appearance = Wygląd
 Black = Czarny
+Pro Wave Classic = Pro Wave Classic
 Colour Mixer Strips by Track = Koloruj paski miksera według koloru ścieżki
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Korpus paska przyjmuje kolor ścieżki w 13 %, tabliczka nazwy w 25 %. Domyślnie włączone w Czarnym.
 Key = Tonacja
