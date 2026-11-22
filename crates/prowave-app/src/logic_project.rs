@@ -11,8 +11,11 @@
 //! "where is the media" question the GarageBand import answers. Until then the import reports
 //! them as missing rather than silently dropping them.
 
+use crate::drum_kit::{DrumsUse, PadUse};
 use crate::hosted_plugins::{self, Format};
-use crate::model::{Note, Project, Region, RegionParams, Track, TrackKind};
+use crate::model::{Note, Project, Region, RegionParams, SamplerUse, Track, TrackKind};
+use crate::sampler_load::SamplerSource;
+use prowave_engine::drum_machine::{PadKind, PADS};
 use prowave_logicx_import::song::{
     self, PluginInsert, PluginKind, Song, Strip, NATIVE_INSTRUMENT_NAMES,
 };
@@ -220,6 +223,120 @@ fn match_insert(insert: &PluginInsert, catalog: &[hosted_plugins::PluginInfo]) -
     }
 }
 
+/// Puts the track's instrument slot on the track: an Audio Unit that is installed runs as our
+/// instrument plug-in; a named kit becomes our Drum Machine (its samples on the pads) and a
+/// single-sample instrument our Quick Sampler. What was substituted, and what could not be, is
+/// reported in `out` — an instrument track must never silently fall back to the default synth.
+fn apply_instrument(
+    p: &mut Project,
+    ti: usize,
+    bundle: &Path,
+    track_kind: song::TrackKind,
+    insert: &PluginInsert,
+    catalog: &[hosted_plugins::PluginInfo],
+    out: &mut Imported,
+) {
+    let track_name = p.tracks[ti].name.clone();
+    if track_kind != song::TrackKind::Instrument {
+        out.instruments.push(format!(
+            "{track_name}: instrument \"{}\" on an audio strip ignored",
+            insert.name
+        ));
+        return;
+    }
+    // A third-party Audio Unit instrument: play it through the plug-in host.
+    if let PluginKind::AudioUnit { type_code, .. } = &insert.plugin {
+        if type_code == "aumu" {
+            let installed = insert.plugin.audio_unit_id().and_then(|id| {
+                catalog
+                    .iter()
+                    .find(|info| info.format == Format::AudioUnit && info.id == id)
+            });
+            match installed {
+                Some(info) => {
+                    let hosted = hosted_plugins::add(info, None);
+                    p.tracks[ti].plugin_instrument = Some(hosted);
+                    out.instruments
+                        .push(format!("{track_name} → hosted Audio Unit \"{}\"", insert.name));
+                }
+                None => out.instruments.push(format!(
+                    "{track_name}: Audio Unit instrument \"{}\" not installed, kept the default synth",
+                    insert.name
+                )),
+            }
+            return;
+        }
+    }
+    // The samples the instrument's state names; those the bundle does not hold are reported.
+    let mut samples = Vec::new();
+    for reference in &insert.samples {
+        match resolve_sample(bundle, reference) {
+            Some(path) => samples.push(path),
+            None => out
+                .samples_missing
+                .push(format!("{track_name}: {reference}")),
+        }
+    }
+    let label = if insert.preset.trim().is_empty() {
+        insert.name.clone()
+    } else {
+        insert.preset.trim().to_string()
+    };
+    let lower = format!("{} {}", insert.name, insert.preset).to_ascii_lowercase();
+    let is_kit = lower.contains("drum") || lower.contains("kit");
+    let is_quick = lower.contains("quick sampl");
+    if is_kit {
+        // A named kit: our Drum Machine, with the kit's samples on its pads in key order.
+        let mut drums = DrumsUse::new();
+        for (pad, path) in samples.iter().take(PADS).enumerate() {
+            drums.pads[pad] = PadUse {
+                settings: PadKind::Sample.settings(),
+                sample: Some(path.clone()),
+            };
+        }
+        let pads = samples.len().min(PADS);
+        p.tracks[ti].instrument = Some("Drum Machine");
+        p.tracks[ti].drums = Some(drums);
+        let missing = insert.samples.len().saturating_sub(pads);
+        out.instruments.push(if missing > 0 {
+            format!(
+                "{track_name} → Drum Machine \"{label}\" ({pads} pads; {missing} samples missing, default drums on the rest)"
+            )
+        } else {
+            format!("{track_name} → Drum Machine \"{label}\" ({pads} pads)")
+        });
+    } else if is_quick || samples.len() == 1 {
+        // A single sample: the Quick Sampler, playing it at its own pitch on every key.
+        match samples.first() {
+            Some(path) => {
+                p.tracks[ti].instrument = Some("Quick Sampler");
+                p.tracks[ti].sampler = Some(SamplerUse::new(SamplerSource::Audio {
+                    path: path.clone(),
+                    root: 60,
+                    looped: false,
+                }));
+                out.instruments.push(format!(
+                    "{track_name} → Quick Sampler ({})",
+                    path.file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                ));
+            }
+            None => out.instruments.push(format!(
+                "{track_name}: Quick Sampler \"{label}\" has no sample in the bundle, kept the default synth"
+            )),
+        }
+    } else if samples.is_empty() {
+        out.instruments.push(format!(
+            "{track_name}: Logic instrument \"{label}\" not mapped and no samples in the bundle, kept the default synth"
+        ));
+    } else {
+        out.instruments.push(format!(
+            "{track_name}: Logic instrument \"{label}\" not mapped ({} samples), kept the default synth",
+            samples.len()
+        ));
+    }
+}
+
 /// Reads a Logic project into `p`, adding its tracks, with the plug-ins installed here.
 pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Imported, Error> {
     import_with_catalog(p, path, ctx, &hosted_plugins::catalog())
@@ -344,8 +461,19 @@ pub fn import_with_catalog(
         }
         // The strip named by this track's channel — not the next strip in the file. Its
         // effects go on the track with the identity they were saved with; anything that
-        // cannot be put there is reported by name rather than dropped or shifted.
+        // cannot be put there is reported by name rather than dropped or shifted. The
+        // instrument slot is set apart: a Logic instrument has to become one of ours, and a
+        // track that keeps the default synth says so.
+        let mut instrument_seen = false;
         if let Some(strip) = strip_of(&song, track) {
+            if let Some(insert) = strip
+                .inserts
+                .iter()
+                .find(|insert| is_instrument_insert(insert))
+            {
+                instrument_seen = true;
+                apply_instrument(p, ti, &bundle, track.kind, insert, catalog, &mut out);
+            }
             for insert in &strip.inserts {
                 match match_insert(insert, catalog) {
                     Matched::Builtin(kind) => {
@@ -367,6 +495,12 @@ pub fn import_with_catalog(
                     )),
                 }
             }
+        }
+        if track.kind == song::TrackKind::Instrument && !instrument_seen {
+            out.instruments.push(format!(
+                "{}: no instrument identity readable, kept the default synth",
+                track.name
+            ));
         }
     }
     if p.tracks.iter().all(|t: &Track| t.regions.is_empty()) {
