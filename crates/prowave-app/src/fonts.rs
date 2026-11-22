@@ -48,6 +48,32 @@ pub fn mono_medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(MONO_MEDIUM.into()))
 }
 
+/// The largest size at or below `size` (and at least `min`) at which `text` fits `max_w` in
+/// `family`. Inter is wider than egui's old default face, so read-outs that used to fit can
+/// clip; callers shrink the text a little rather than cutting a number short.
+pub fn fit_size(
+    painter: &egui::Painter,
+    text: &str,
+    family: FontFamily,
+    size: f32,
+    min: f32,
+    max_w: f32,
+) -> f32 {
+    let mut size = size.max(min);
+    while size > min {
+        let font = FontId::new(size, family.clone());
+        let w = painter
+            .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE)
+            .size()
+            .x;
+        if w <= max_w {
+            break;
+        }
+        size = (size - 0.5).max(min);
+    }
+    size
+}
+
 /// Puts the bundled fonts in front of egui's (call once, at start-up and in tests that measure
 /// text).
 pub fn install(ctx: &egui::Context) {

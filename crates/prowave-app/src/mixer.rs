@@ -296,9 +296,40 @@ fn slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
         g.rect_stroke(r, 3.0, Stroke::new(1.0, ring), StrokeKind::Inside);
     }
     if !text.is_empty() {
-        let font = FontId::proportional(10.5);
+        let size = crate::fonts::fit_size(
+            g,
+            text,
+            egui::FontFamily::Proportional,
+            10.5,
+            8.5,
+            r.width() - 6.0,
+        );
+        let font = FontId::proportional(size);
         let shown = elide(g, text, &font, r.width() - 6.0);
         g.text(r.center(), Align2::CENTER_CENTER, shown, font, color);
+    }
+}
+
+/// A read-out that changes (the fader's dB, the peak hold): JetBrains Mono digits, so a
+/// changing number does not wobble, shrunk until it fits so a value is never cut short.
+fn value_slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
+    g.rect_filled(r, 3.0, fill);
+    if !text.is_empty() {
+        let size = crate::fonts::fit_size(
+            g,
+            text,
+            egui::FontFamily::Monospace,
+            10.5,
+            8.0,
+            r.width() - 4.0,
+        );
+        g.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::monospace(size),
+            color,
+        );
     }
 }
 
@@ -564,11 +595,12 @@ fn fader_and_meter(
     let y_of = |f: f32| bottom - f * h;
     let w = area.width();
     let scale_col = strip_tint().unwrap_or(Color32::from_gray(0x8e));
-    let tiny = FontId::proportional(6.5);
+    // Scale numbers: two columns, drawn after the meter well so it cannot cover them.
+    let mut left_marks: Vec<(f32, f32)> = Vec::new();
+    let mut meter_marks: Vec<(f32, f32)> = Vec::new();
 
     // Columns, proportional to the strip width (Logic: fader left of centre, meter right).
     let fader_x = area.left() + (w * 0.30).max(22.0);
-    let num_x = area.left() + w * 0.56;
     let bar_w = 4.0;
     let meter_left = (area.left() + w * 0.66).min(area.right() - 2.0 * bar_w - 6.0);
 
@@ -581,23 +613,11 @@ fn fader_and_meter(
             [pos2(tx - tick_len, y), pos2(tx, y)],
             Stroke::new(1.0, scale_col),
         );
-        if w >= 70.0 {
-            g.text(
-                pos2(tx - tick_len - 2.0, y),
-                Align2::RIGHT_CENTER,
-                format!("{}", mark.abs() as i32),
-                tiny.clone(),
-                scale_col,
-            );
+        if w >= 74.0 {
+            // Room for the left scale: draw it once the meter well is down (below).
+            left_marks.push((y, mark));
         }
-        // Meter scale numbers between the fader and the meter.
-        g.text(
-            pos2(num_x, y),
-            Align2::CENTER_CENTER,
-            format!("{}", mark.abs() as i32),
-            tiny.clone(),
-            scale_col,
-        );
+        meter_marks.push((y, mark));
     }
 
     // Fader slot.
@@ -701,6 +721,37 @@ fn fader_and_meter(
     }
     if levels.0 > -60.0 || levels.1 > -60.0 || hold.0 > -60.0 || hold.1 > -60.0 {
         ui.ctx().request_repaint();
+    }
+
+    // Scale numbers, once the meter well and bars are down: between the fader and the meter
+    // (and, in a wide enough strip, left of the fader). JetBrains Mono at one size for every
+    // mark, so the scale reads as a column and the digits never wobble.
+    let gap_l = fader_x + 3.0;
+    let gap_w = (meter_left - 8.0 - gap_l).max(0.0);
+    for (y, mark) in meter_marks {
+        let text = format!("{}", mark.abs() as i32);
+        let size = crate::fonts::fit_size(g, &text, egui::FontFamily::Monospace, 9.0, 7.0, gap_w);
+        g.text(
+            pos2(gap_l + gap_w / 2.0, y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::monospace(size),
+            scale_col,
+        );
+    }
+    for (y, mark) in left_marks {
+        let text = format!("{}", mark.abs() as i32);
+        let tick_len = if mark == 0.0 { 6.0 } else { 4.0 };
+        let right = fader_x - 13.0 - tick_len - 2.0;
+        let room = (right - (area.left() + 1.0)).max(0.0);
+        let size = crate::fonts::fit_size(g, &text, egui::FontFamily::Monospace, 9.0, 6.5, room);
+        g.text(
+            pos2(right, y),
+            Align2::RIGHT_CENTER,
+            text,
+            FontId::monospace(size),
+            scale_col,
+        );
     }
 
     // Fader cap: light grey block with a dark centre groove and fine ridges.
@@ -2038,7 +2089,7 @@ pub fn channel_strip(
     } else {
         palette::palette().well
     };
-    slot(
+    value_slot(
         g,
         vol_r,
         &format!("{vol_db:.1}"),
@@ -2056,7 +2107,7 @@ pub fn channel_strip(
     } else {
         read_green()
     };
-    slot(g, pk_r, &pk_text, well, pk_col);
+    value_slot(g, pk_r, &pk_text, well, pk_col);
     if ui
         .interact(pk_r, id(ns, (key, "peak")), Sense::click())
         .clicked()
@@ -2145,7 +2196,15 @@ pub fn channel_strip(
 
     // Name.
     let name_r = Rect::from_min_max(pos2(strip.left(), strip.bottom() - name_h), strip.max);
-    let font = FontId::proportional(10.5);
+    let size = crate::fonts::fit_size(
+        g,
+        &name,
+        egui::FontFamily::Proportional,
+        10.5,
+        9.0,
+        name_r.width() - 6.0,
+    );
+    let font = FontId::proportional(size);
     let shown = elide(g, &name, &font, name_r.width() - 6.0);
     match name_style {
         NameStyle::Coloured if coloured => {
@@ -2160,7 +2219,7 @@ pub fn channel_strip(
             g.text(
                 name_r.center(),
                 Align2::CENTER_CENTER,
-                shown,
+                &shown,
                 font,
                 palette::palette().text,
             );
@@ -2172,17 +2231,23 @@ pub fn channel_strip(
             } else {
                 Color32::WHITE
             };
-            g.text(name_r.center(), Align2::CENTER_CENTER, shown, font, ink);
+            g.text(name_r.center(), Align2::CENTER_CENTER, &shown, font, ink);
         }
         NameStyle::Plain => {
             g.text(
                 name_r.center(),
                 Align2::CENTER_CENTER,
-                shown,
+                &shown,
                 font,
                 palette::palette().text,
             );
         }
+    }
+    if shown != name {
+        // The strip is too narrow for the whole name: the picture keeps the ellipsis and the
+        // pointer says the rest.
+        ui.interact(name_r, id(ns, (key, "name_tip")), Sense::hover())
+            .on_hover_text(name.clone());
     }
     if key == StripKey::StereoOut && name_style == NameStyle::Coloured && !coloured {
         g.rect_stroke(

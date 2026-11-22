@@ -81,7 +81,7 @@ pub fn show(
         pos2(header.right() - 10.0, header.center().y),
         Align2::RIGHT_CENTER,
         format!("{num}/{den}"),
-        FontId::proportional(11.0),
+        FontId::monospace(crate::fonts::LABEL),
         Color32::from_gray(0xa8),
     );
 
@@ -167,7 +167,7 @@ pub fn show(
         );
         let label = g.layout_no_wrap(
             format!("{}/{}", b.num, b.den),
-            FontId::proportional(12.0),
+            FontId::monospace(crate::fonts::CONTROL),
             Color32::WHITE,
         );
         let text_x = x0.max(lane.left()) + 5.0;

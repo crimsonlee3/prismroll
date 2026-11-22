@@ -399,11 +399,11 @@ fn section_header(
         pos2(r.left() + 24.0, r.center().y),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(12.5),
+        FontId::proportional(crate::fonts::LABEL),
         palette::palette().label,
     );
     let name_left = t.right() + 5.0;
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(crate::fonts::VALUE);
     let shown = crate::mixer::elide(g, name, &font, r.right() - 8.0 - name_left);
     g.text(
         pos2(name_left, r.center().y),
@@ -425,7 +425,7 @@ fn label(g: &Painter, panel_left: f32, y: f32, text: &str, enabled: bool) {
         pos2(panel_left + LABEL_RIGHT, y + ROW_H / 2.0),
         Align2::RIGHT_CENTER,
         text,
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         col,
     );
 }
@@ -496,7 +496,7 @@ fn popup(
         pos2(r.left() + 6.0, r.center().y),
         Align2::LEFT_CENTER,
         text,
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::CONTROL),
         col,
     );
     let c = pos2(r.right() - 8.0, r.center().y);
@@ -538,7 +538,7 @@ fn drag_value(
         pos2(r.left() + 6.0, r.center().y),
         Align2::LEFT_CENTER,
         text,
-        FontId::proportional(11.5),
+        FontId::monospace(crate::fonts::CONTROL),
         col,
     );
     if !enabled {

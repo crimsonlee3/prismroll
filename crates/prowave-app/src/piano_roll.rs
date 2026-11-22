@@ -821,7 +821,7 @@ fn menu_button(
 fn popup(ui: &Ui, g: &Painter, rect: Rect, id: egui::Id, text: &str, lk: &Look) -> egui::Response {
     let resp = ui.interact(rect, id, Sense::click());
     g.rect_filled(rect, 4.0, if resp.hovered() { lk.btn_hot } else { lk.btn });
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(crate::fonts::CONTROL);
     let shown = crate::mixer::elide(g, text, &font, rect.width() - 26.0);
     g.text(
         pos2(rect.left() + 8.0, rect.center().y),
@@ -929,7 +929,7 @@ fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool, lk: &Look)
         tr("Drummer Editor"),
         tr("Smart Tempo"),
     ];
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(crate::fonts::CONTROL);
     let widths: Vec<f32> = tabs
         .iter()
         .map(|t| {
@@ -1160,7 +1160,7 @@ fn toolbar(
                 pos2(snap_r.left() - 6.0, cy),
                 Align2::RIGHT_CENTER,
                 tr("Snap:"),
-                FontId::proportional(12.5),
+                FontId::proportional(crate::fonts::CONTROL),
                 lk.dim,
             );
         }
@@ -2370,7 +2370,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         font,
         lk.text,
     );
-    let font = FontId::proportional(10.0);
+    let font = FontId::proportional(crate::fonts::LABEL);
     let sub = crate::mixer::elide(&gi, &trf("on Track {}", &[&track_name]), &font, iw - 70.0);
     gi.text(
         pos2(insp.center().x, y + 16.0),
@@ -2393,7 +2393,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(ix, y),
         Align2::LEFT_TOP,
         tr("Time Quantize (classic)"),
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         lk.dim,
     );
     y += 18.0;
@@ -2426,14 +2426,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(ix, y),
             Align2::LEFT_TOP,
             label,
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             lk.dim,
         );
         gi.text(
             pos2(ix + iw, y),
             Align2::RIGHT_TOP,
             format!("{}", (*value * 100.0).round() as i32),
-            FontId::proportional(11.5),
+            FontId::monospace(crate::fonts::CONTROL),
             lk.text,
         );
         y += 18.0;
@@ -2456,7 +2456,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(ix, y),
         Align2::LEFT_TOP,
         tr("Scale Quantize"),
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         lk.dim,
     );
     y += 18.0;
@@ -2527,14 +2527,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(ix, y),
         Align2::LEFT_TOP,
         tr("Velocity"),
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         lk.dim,
     );
     gi.text(
         pos2(ix + iw, y),
         Align2::RIGHT_TOP,
         format!("{}", vel.round() as i32),
-        FontId::proportional(11.5),
+        FontId::monospace(crate::fonts::CONTROL),
         lk.text,
     );
     y += 18.0;
@@ -2566,7 +2566,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(ix, ay),
             Align2::LEFT_TOP,
             tr("Automation/MIDI"),
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             lk.dim,
         );
         let power = Rect::from_min_size(pos2(ix, ay + 18.0), vec2(26.0, 20.0));
@@ -2579,7 +2579,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             region_btn.center(),
             Align2::CENTER_CENTER,
             tr("Region"),
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             lk.accent_ink,
         );
         let curve = Rect::from_min_size(pos2(ix + iw - 30.0, ay + 18.0), vec2(30.0, 20.0));
@@ -2590,7 +2590,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(box_r.center().x, box_r.top() + 10.0),
             Align2::CENTER_CENTER,
             tr("Note Velocity"),
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             note_color(110, lk.light),
         );
     }
@@ -3675,10 +3675,10 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
             lf,
             lk.dim,
         );
-        let vf = if label == "TEMPO" {
-            FontId::monospace(11.5)
+        let vf = if label == "TEMPO" || label == "METER" {
+            FontId::monospace(crate::fonts::CONTROL)
         } else {
-            FontId::proportional(11.5)
+            FontId::proportional(crate::fonts::CONTROL)
         };
         let shown = crate::mixer::elide(&g, &value, &vf, card.width() - 12.0);
         g.text(
@@ -3865,7 +3865,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
                         pt + vec2(12.0, -8.0),
                         Align2::LEFT_TOP,
                         &part.name,
-                        FontId::proportional(11.5),
+                        FontId::proportional(crate::fonts::LABEL),
                         lk.accent,
                     );
                 }

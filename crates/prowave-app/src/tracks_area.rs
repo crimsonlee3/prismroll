@@ -782,7 +782,7 @@ fn header_button(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(10.5),
+        FontId::proportional(crate::fonts::LABEL),
         txt,
     );
     resp.clicked()
@@ -1140,7 +1140,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     let label_w = |t: &str| {
         g.layout_no_wrap(
             t.to_owned(),
-            FontId::proportional(12.5),
+            FontId::proportional(crate::fonts::CONTROL),
             palette::palette().text,
         )
         .size()
@@ -3237,7 +3237,7 @@ fn header(
             num.center(),
             Align2::CENTER_CENTER,
             (i + 1).to_string(),
-            FontId::proportional(12.0),
+            FontId::monospace(crate::fonts::CONTROL),
             palette::palette().label,
         );
     }
@@ -4875,7 +4875,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 pos2(x + 3.0, ruler.top() + 4.0),
                 Align2::LEFT_TOP,
                 (b + 1).to_string(),
-                FontId::proportional(11.5),
+                FontId::monospace(crate::fonts::LABEL),
                 col,
             );
         } else {
