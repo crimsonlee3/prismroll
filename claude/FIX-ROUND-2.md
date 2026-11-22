@@ -6,6 +6,10 @@ Ticket ids continue: **H** (this round), with sub-items H1…H12.
 
 ## P0 — recording from the microphone is not picking up input again
 
+**CORRECTION (Traven, 2026-11-22): the compressor's meter read −8.5 dB (not −88.5 dB) with no
+audio. It must read exactly 0.00 dB at rest — and 0 dB with audio playing while no compression is
+happening. "Obviously a compressor should be at zero dB unless you're doing compression."**
+
 **H1.** This is a regression: recording worked after the timestamp-lag fix, and now the mic is not
 being captured. Reproduce first, then fix; do not change anything else in the same commit.
 **Known so far:** Traven was using a **mono input** ("for the mic i was using mono input"). Reproduce
