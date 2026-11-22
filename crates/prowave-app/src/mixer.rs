@@ -61,6 +61,16 @@ fn slot_gray() -> Color32 {
 fn plugin_blue() -> Color32 {
     palette::palette().slot
 }
+
+/// Ink on a plug-in/send slot: Logic's white on the dark palettes, the palette's text on the
+/// light one, where the slot is a pale blue.
+fn slot_ink() -> Color32 {
+    if crate::palette::light() {
+        palette::palette().text
+    } else {
+        Color32::WHITE
+    }
+}
 /// A plug-in in a project that is not installed here: its slot keeps its name and passes the
 /// sound through, and the orange says so.
 pub const PLUGIN_NOT_FOUND: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x1c);
@@ -296,9 +306,49 @@ fn slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
         g.rect_stroke(r, 3.0, Stroke::new(1.0, ring), StrokeKind::Inside);
     }
     if !text.is_empty() {
-        let font = FontId::proportional(10.5);
+        let size = crate::fonts::fit_size(
+            g,
+            text,
+            egui::FontFamily::Proportional,
+            10.5,
+            8.5,
+            r.width() - 6.0,
+        );
+        let font = FontId::proportional(size);
         let shown = elide(g, text, &font, r.width() - 6.0);
         g.text(r.center(), Align2::CENTER_CENTER, shown, font, color);
+    }
+}
+
+/// A read-out that changes (the fader's dB, the peak hold): JetBrains Mono digits, so a
+/// changing number does not wobble, shrunk until it fits so a value is never cut short.
+fn value_slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
+    g.rect_filled(r, 3.0, fill);
+    if !text.is_empty() {
+        let size = crate::fonts::fit_size(
+            g,
+            text,
+            egui::FontFamily::Monospace,
+            10.5,
+            7.5,
+            r.width() - 3.0,
+        );
+        g.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::monospace(size),
+            color,
+        );
+    }
+}
+
+/// Quiet until touched: an interactive slot gets the palette's hover wash and the pointing
+/// hand under the pointer, so a slot that opens something says so before it is clicked.
+fn hover_wash(ui: &Ui, r: Rect, resp: &egui::Response) {
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 3.0, palette::palette().hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 }
 
@@ -345,11 +395,25 @@ fn small_button(
     if let Some(text) = crate::tooltips::button_tip(label) {
         resp.clone().on_hover_text(tr(text));
     }
-    g.rect_filled(r, 3.0, if on { on_col } else { slot_gray() });
+    let base = if on { on_col } else { slot_gray() };
+    g.rect_filled(
+        r,
+        3.0,
+        if resp.hovered() {
+            base.gamma_multiply(1.25)
+        } else {
+            base
+        },
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     let txt = if on && on_col == solo_on() {
         Color32::BLACK
+    } else if on {
+        Color32::WHITE
     } else {
-        Color32::from_gray(0xe8)
+        palette::palette().text
     };
     g.text(
         r.center(),
@@ -475,7 +539,7 @@ fn eq_thumb(
             .collect();
         g.add(Shape::line(
             pts,
-            Stroke::new(1.2, Color32::from_rgb(0x8a, 0xb8, 0xf0)),
+            Stroke::new(1.2, palette::palette().accent),
         ));
     } else {
         g.text(
@@ -510,8 +574,13 @@ fn pan_knob(
 ) -> Moved {
     let r = Rect::from_center_size(c, vec2(26.0, 26.0));
     let mut out = Moved::default();
+    let mut hovered = false;
     if editable {
         let resp = ui.interact(r, id, Sense::click_and_drag());
+        hovered = resp.hovered();
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
         let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
         if resp.dragged() {
             let speed = if shift { 0.002 } else { 0.01 };
@@ -527,6 +596,9 @@ fn pan_knob(
         out.stopped |= resp.drag_stopped();
     }
     crate::widgets::draw_knob(g, c, 12.0, value);
+    if hovered {
+        g.circle_stroke(c, 13.5, Stroke::new(1.0, palette::palette().hair2));
+    }
     out
 }
 
@@ -564,11 +636,12 @@ fn fader_and_meter(
     let y_of = |f: f32| bottom - f * h;
     let w = area.width();
     let scale_col = strip_tint().unwrap_or(Color32::from_gray(0x8e));
-    let tiny = FontId::proportional(6.5);
+    // Scale numbers: two columns, drawn after the meter well so it cannot cover them.
+    let mut left_marks: Vec<(f32, f32)> = Vec::new();
+    let mut meter_marks: Vec<(f32, f32)> = Vec::new();
 
     // Columns, proportional to the strip width (Logic: fader left of centre, meter right).
     let fader_x = area.left() + (w * 0.30).max(22.0);
-    let num_x = area.left() + w * 0.56;
     let bar_w = 4.0;
     let meter_left = (area.left() + w * 0.66).min(area.right() - 2.0 * bar_w - 6.0);
 
@@ -581,23 +654,11 @@ fn fader_and_meter(
             [pos2(tx - tick_len, y), pos2(tx, y)],
             Stroke::new(1.0, scale_col),
         );
-        if w >= 70.0 {
-            g.text(
-                pos2(tx - tick_len - 2.0, y),
-                Align2::RIGHT_CENTER,
-                format!("{}", mark.abs() as i32),
-                tiny.clone(),
-                scale_col,
-            );
+        if w >= 74.0 {
+            // Room for the left scale: draw it once the meter well is down (below).
+            left_marks.push((y, mark));
         }
-        // Meter scale numbers between the fader and the meter.
-        g.text(
-            pos2(num_x, y),
-            Align2::CENTER_CENTER,
-            format!("{}", mark.abs() as i32),
-            tiny.clone(),
-            scale_col,
-        );
+        meter_marks.push((y, mark));
     }
 
     // Fader slot.
@@ -703,6 +764,37 @@ fn fader_and_meter(
         ui.ctx().request_repaint();
     }
 
+    // Scale numbers, once the meter well and bars are down: between the fader and the meter
+    // (and, in a wide enough strip, left of the fader). JetBrains Mono at one size for every
+    // mark, so the scale reads as a column and the digits never wobble.
+    let gap_l = fader_x + 3.0;
+    let gap_w = (meter_left - 8.0 - gap_l).max(0.0);
+    for (y, mark) in meter_marks {
+        let text = format!("{}", mark.abs() as i32);
+        let size = crate::fonts::fit_size(g, &text, egui::FontFamily::Monospace, 9.0, 7.0, gap_w);
+        g.text(
+            pos2(gap_l + gap_w / 2.0, y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::monospace(size),
+            scale_col,
+        );
+    }
+    for (y, mark) in left_marks {
+        let text = format!("{}", mark.abs() as i32);
+        let tick_len = if mark == 0.0 { 6.0 } else { 4.0 };
+        let right = fader_x - 13.0 - tick_len - 2.0;
+        let room = (right - (area.left() + 1.0)).max(0.0);
+        let size = crate::fonts::fit_size(g, &text, egui::FontFamily::Monospace, 9.0, 6.5, room);
+        g.text(
+            pos2(right, y),
+            Align2::RIGHT_CENTER,
+            text,
+            FontId::monospace(size),
+            scale_col,
+        );
+    }
+
     // Fader cap: light grey block with a dark centre groove and fine ridges.
     let cap_y = y_of(db_to_frac(db));
     // Handoff §1: a 19 × 16 cap, radius 4, near white with a 15 × 2 accent line (the track
@@ -715,6 +807,9 @@ fn fader_and_meter(
             pos2(fader_x + 14.0, bottom + 17.0),
         );
         let resp = ui.interact(hit, id, Sense::click_and_drag());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
         let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
         if resp.dragged() {
             // Logic: Shift-drag moves the fader in finer steps.
@@ -899,6 +994,7 @@ fn send_slots(
         } else if k == sends.len() && sends.len() < MAX_SENDS {
             let resp = ui.interact(r, uid.with(("empty", k)), Sense::click());
             slot(g, r, "", slot_empty(), palette::palette().text);
+            hover_wash(ui, r, &resp);
             let mut picked = None;
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(110.0);
@@ -950,15 +1046,16 @@ fn send_slot(
         if inactive {
             palette::palette().label
         } else {
-            Color32::WHITE
+            slot_ink()
         },
     );
     if send.pre {
         // The eye icon Logic shows on pre-fader sends.
         let c = pos2(slot_r.left() + 9.0, slot_r.center().y);
-        g.circle_stroke(c, 4.5, Stroke::new(1.0, Color32::WHITE));
-        g.circle_filled(c, 1.6, Color32::WHITE);
+        g.circle_stroke(c, 4.5, Stroke::new(1.0, slot_ink()));
+        g.circle_filled(c, 1.6, slot_ink());
     }
+    hover_wash(ui, slot_r, &resp);
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(130.0);
         for b in 1..=8u16 {
@@ -1099,7 +1196,7 @@ fn insert_slot(
     let ink = if off {
         palette::palette().label
     } else {
-        Color32::WHITE
+        slot_ink()
     };
     // Logic draws the empty slot after the last plug-in at half height.
     let shown = if have.is_none() {
@@ -1543,6 +1640,7 @@ fn automation_slot(
         );
     }
     let resp = ui.interact(r, uid, Sense::click());
+    hover_wash(ui, r, &resp);
     let mut picked = None;
     let mut open_editor = false;
     egui::Popup::menu(&resp).show(|ui| {
@@ -1753,6 +1851,7 @@ pub fn channel_strip(
         if let StripKey::Track(i) = key {
             // The slot was painted but never interactive, so clicking it did nothing.
             let resp = ui.interact(eq_r, id(ns, (key, "eq")), Sense::click());
+            hover_wash(ui, eq_r, &resp);
             if resp.clicked() {
                 open_or_insert(p, v, i, FxKind::ChannelEq);
             }
@@ -1768,6 +1867,7 @@ pub fn channel_strip(
                 None => slot(g, comp_r, "", slot_empty(), palette::palette().text),
             }
             let comp_resp = ui.interact(comp_r, id(ns, (key, "comp")), Sense::click());
+            hover_wash(ui, comp_r, &comp_resp);
             if comp_resp.clicked() {
                 open_or_insert(p, v, i, FxKind::Compressor);
             }
@@ -2045,7 +2145,7 @@ pub fn channel_strip(
     };
     let hold = v.peak_hold.entry(key).or_insert(0.0);
     *hold = hold.max(peaks.0.max(peaks.1));
-    let half = (inner_w - 4.0) / 2.0;
+    let half = (inner_w - 2.0) / 2.0;
     let vol_r = Rect::from_min_size(pos2(sx, r.db), vec2(half, 14.0));
     let pk_r = Rect::from_min_size(pos2(sx + half + 4.0, r.db), vec2(half, 14.0));
     let well = if coloured {
@@ -2053,7 +2153,7 @@ pub fn channel_strip(
     } else {
         palette::palette().well
     };
-    slot(
+    value_slot(
         g,
         vol_r,
         &format!("{vol_db:.1}"),
@@ -2071,7 +2171,7 @@ pub fn channel_strip(
     } else {
         read_green()
     };
-    slot(g, pk_r, &pk_text, well, pk_col);
+    value_slot(g, pk_r, &pk_text, well, pk_col);
     if ui
         .interact(pk_r, id(ns, (key, "peak")), Sense::click())
         .clicked()
@@ -2160,7 +2260,15 @@ pub fn channel_strip(
 
     // Name.
     let name_r = Rect::from_min_max(pos2(strip.left(), strip.bottom() - name_h), strip.max);
-    let font = FontId::proportional(10.5);
+    let size = crate::fonts::fit_size(
+        g,
+        &name,
+        egui::FontFamily::Proportional,
+        10.5,
+        9.0,
+        name_r.width() - 6.0,
+    );
+    let font = FontId::proportional(size);
     let shown = elide(g, &name, &font, name_r.width() - 6.0);
     match name_style {
         NameStyle::Coloured if coloured => {
@@ -2175,7 +2283,7 @@ pub fn channel_strip(
             g.text(
                 name_r.center(),
                 Align2::CENTER_CENTER,
-                shown,
+                &shown,
                 font,
                 palette::palette().text,
             );
@@ -2187,17 +2295,23 @@ pub fn channel_strip(
             } else {
                 Color32::WHITE
             };
-            g.text(name_r.center(), Align2::CENTER_CENTER, shown, font, ink);
+            g.text(name_r.center(), Align2::CENTER_CENTER, &shown, font, ink);
         }
         NameStyle::Plain => {
             g.text(
                 name_r.center(),
                 Align2::CENTER_CENTER,
-                shown,
+                &shown,
                 font,
                 palette::palette().text,
             );
         }
+    }
+    if shown != name {
+        // The strip is too narrow for the whole name: the picture keeps the ellipsis and the
+        // pointer says the rest.
+        ui.interact(name_r, id(ns, (key, "name_tip")), Sense::hover())
+            .on_hover_text(name.clone());
     }
     if key == StripKey::StereoOut && name_style == NameStyle::Coloured && !coloured {
         g.rect_stroke(
@@ -2253,6 +2367,7 @@ fn set_send_level(sends: &mut Vec<SendSlot>, bus: u16, db: f32) {
 /// A strip's Setting slot: copy, paste or clear what is on the strip.
 fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, id: egui::Id) {
     let resp = ui.interact(r, id, Sense::click());
+    hover_wash(ui, r, &resp);
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(170.0);
         let t = &mut p.tracks[i];
@@ -2308,6 +2423,7 @@ fn output_slot(
         return;
     }
     let resp = ui.interact(r, id, Sense::click());
+    hover_wash(ui, r, &resp);
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(120.0);
         if ui
@@ -2357,6 +2473,7 @@ fn instrument_slot(
     let fitted = elide(g, &label, &FontId::proportional(10.5), r.width() - 8.0);
     slot(g, r, &fitted, fill, text);
     let resp = ui.interact(r, id, Sense::click());
+    hover_wash(ui, r, &resp);
     if resp.double_clicked() {
         // A hosted instrument opens its own window; a Quick Sampler opens its editor, which had
         // no window at all before (Traven: "there's not even a window that shows it").
@@ -2549,6 +2666,7 @@ fn input_slot(
     }
     ring_resp.on_hover_text("Click to switch between mono and stereo");
     let resp = ui.interact(menu_r, id, Sense::click());
+    hover_wash(ui, menu_r, &resp);
     if resp.clicked() {
         inputs.refresh();
     }
@@ -2624,6 +2742,7 @@ fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui
         .map(|(j, t)| (j, t.name.clone()))
         .collect();
     let resp = ui.interact(r, id, Sense::click());
+    hover_wash(ui, r, &resp);
     let current = p.tracks[i].vca;
     let mut picked = None;
     let mut group_pick: Option<Option<usize>> = None;
