@@ -416,6 +416,21 @@ pub struct QuickSamplerDoc {
     pub decay: f32,
     pub sustain: f32,
     pub release: f32,
+    // ---- appended for the Quick Sampler's E6 controls (`#[serde(default)]` above keeps every
+    // older project at the neutral values, so it sounds exactly as it did).
+    pub filter_on: bool,
+    /// `low-pass`, `high-pass` or `band-pass`; empty means low-pass.
+    pub filter_mode: String,
+    pub cutoff_hz: f32,
+    pub resonance: f32,
+    pub filter_env: f32,
+    pub reverse: bool,
+    pub xfade_ms: f32,
+    pub fade_in_ms: f32,
+    pub fade_out_ms: f32,
+    pub snap_zero: bool,
+    pub normalise: bool,
+    pub vel_sensitivity: f32,
 }
 
 impl Default for QuickSamplerDoc {
@@ -433,6 +448,18 @@ impl Default for QuickSamplerDoc {
             decay: 0.2,
             sustain: 1.0,
             release: 0.02,
+            filter_on: false,
+            filter_mode: String::new(),
+            cutoff_hz: 20_000.0,
+            resonance: 0.0,
+            filter_env: 0.0,
+            reverse: false,
+            xfade_ms: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+            snap_zero: false,
+            normalise: false,
+            vel_sensitivity: 1.0,
         }
     }
 }
@@ -1259,5 +1286,29 @@ mod tests {
         ));
         assert!(!out.exists(), "partial extraction removed");
         assert!(load_with_limits(&file, &out, 1000, 1200).is_ok());
+    }
+
+    /// A project saved before the Quick Sampler's E6 controls existed has none of their fields:
+    /// it must load with the neutral values, so its instrument sounds exactly as before.
+    #[test]
+    fn an_older_quick_sampler_document_takes_the_neutral_e6_defaults() {
+        let old = r#"{"start":0.2,"end":0.8,"loop_start":0.3,"loop_end":0.6,"mode":"loop",
+            "tune_cents":12.0,"pitch_track":false,"gain_db":-1.5,"attack":0.01,"decay":0.2,
+            "sustain":0.5,"release":0.3}"#;
+        let doc: QuickSamplerDoc = serde_json::from_str(old).expect("an older project loads");
+        assert!((doc.start - 0.2).abs() < 1e-6);
+        assert_eq!(doc.mode, "loop");
+        assert!(!doc.filter_on, "no filter");
+        assert!((doc.cutoff_hz - 20_000.0).abs() < 1e-3);
+        assert_eq!(doc.filter_mode, "");
+        assert!(!doc.reverse);
+        assert!((doc.xfade_ms - 0.0).abs() < 1e-6);
+        assert!((doc.fade_in_ms - 0.0).abs() < 1e-6);
+        assert!((doc.fade_out_ms - 0.0).abs() < 1e-6);
+        assert!(!doc.snap_zero && !doc.normalise);
+        assert!(
+            (doc.vel_sensitivity - 1.0).abs() < 1e-6,
+            "the old velocity curve"
+        );
     }
 }

@@ -169,6 +169,12 @@ impl SfPlayer {
         }
     }
 
+    /// Where the Sampler's newest sounding voice is in its sample (0..1), for the Quick
+    /// Sampler's playhead. `None` for any other player or while nothing sounds.
+    pub fn sampler_playhead(&self) -> Option<f32> {
+        self.sampler.as_ref().and_then(|s| s.playhead())
+    }
+
     /// Moves the Sampler's dials while it plays (nothing for a SoundFont player). Allocation
     /// free.
     pub fn set_sampler_params(&mut self, params: [f32; crate::sampler::PARAMS]) {

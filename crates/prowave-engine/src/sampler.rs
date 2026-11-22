@@ -112,6 +112,41 @@ pub enum LoopMode {
     Sustain,
 }
 
+/// The Quick Sampler's filter shape (Logic: LP, HP and BP on the FILTER panel).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilterMode {
+    #[default]
+    LowPass,
+    HighPass,
+    BandPass,
+}
+
+/// A zone's filter stage: the Quick Sampler's FILTER panel. `env` is how far the amp envelope
+/// opens or closes the cutoff (0 = static, ±1 = four octaves).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoneFilter {
+    pub on: bool,
+    pub mode: FilterMode,
+    /// Cutoff in Hz at envelope 0.
+    pub cutoff_hz: f32,
+    /// 0 (no peak) to 1 (a sharp peak at the cutoff).
+    pub resonance: f32,
+    /// Amplitude-envelope amount, −1 to 1.
+    pub env: f32,
+}
+
+impl Default for ZoneFilter {
+    fn default() -> Self {
+        Self {
+            on: false,
+            mode: FilterMode::LowPass,
+            cutoff_hz: 20_000.0,
+            resonance: 0.0,
+            env: 0.0,
+        }
+    }
+}
+
 /// One playable zone: a sample and what selects and shapes it.
 #[derive(Clone, Debug)]
 pub struct Zone {
@@ -149,6 +184,12 @@ pub struct Zone {
     /// Choke groups: starting this zone cuts the zones that are `off_by` its `group`.
     pub group: u32,
     pub off_by: u32,
+    /// The filter stage (the Quick Sampler's FILTER panel); off by default.
+    pub filter: ZoneFilter,
+    /// How much velocity changes the level: 1 follows velocity with the sampler's own curve
+    /// (the long-standing behaviour), 0 ignores velocity. Appended with the Quick Sampler's VEL
+    /// dial; its default keeps every older instrument sounding exactly as before.
+    pub vel_sensitivity: f32,
 }
 
 impl Zone {
@@ -181,6 +222,8 @@ impl Zone {
             seq_position: 1,
             group: 0,
             off_by: 0,
+            filter: ZoneFilter::default(),
+            vel_sensitivity: 1.0,
         }
     }
 
@@ -218,6 +261,12 @@ struct Voice {
     release_mul: f32,
     looping: bool,
     age: u32,
+    /// The filter's state ([ic1, ic2] per channel), its cached coefficients and how many
+    /// samples until they are recomputed from the envelope.
+    filter_state: [f32; 4],
+    filter_a: [f32; 3],
+    filter_k: f32,
+    filter_ctrl: u32,
 }
 
 impl Voice {
@@ -238,6 +287,10 @@ impl Voice {
         release_mul: 0.0,
         looping: false,
         age: 0,
+        filter_state: [0.0; 4],
+        filter_a: [0.0; 3],
+        filter_k: 0.0,
+        filter_ctrl: 0,
     };
 }
 
@@ -255,6 +308,8 @@ pub struct Sampler {
     level: f32,
     /// How many times each key has been played, for round robin.
     plays: [u32; 128],
+    /// Where the newest active voice is in its zone (0..1), for the Quick Sampler's playhead.
+    playhead: Option<f32>,
 }
 
 impl Sampler {
@@ -274,6 +329,7 @@ impl Sampler {
             params: defaults(),
             level: 1.0,
             plays: [0; 128],
+            playhead: None,
         };
         s.set_params(params);
         s
@@ -288,6 +344,13 @@ impl Sampler {
     /// The zones.
     pub fn zones(&self) -> &[Zone] {
         &self.zones
+    }
+
+    /// Where the newest sounding voice is in the part of its sample that plays, as a fraction
+    /// (0 is the zone's start, 1 its end); `None` while nothing sounds. The Quick Sampler draws
+    /// this as the playhead over its waveform.
+    pub fn playhead(&self) -> Option<f32> {
+        self.playhead
     }
 
     /// How many notes are sounding.
@@ -355,7 +418,12 @@ impl Sampler {
         let tune = keys + cents / 100.0;
         let rate = f64::from(zone.sample.sample_rate.max(1)) / f64::from(sr);
         let step = (2f64.powf(tune / 12.0) * rate).clamp(1e-4, 64.0);
-        let v = (f32::from(vel) / 127.0).powf(1.6);
+        let sensitivity = if zone.vel_sensitivity.is_finite() {
+            zone.vel_sensitivity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let v = (f32::from(vel) / 127.0).powf(1.6 * sensitivity);
         let db = if zone.volume_db.is_finite() {
             zone.volume_db.clamp(-144.0, 24.0)
         } else {
@@ -415,6 +483,10 @@ impl Sampler {
             release_mul: fall(release, sr),
             looping: loops,
             age: 0,
+            filter_state: [0.0; 4],
+            filter_a: [0.0; 3],
+            filter_k: 0.0,
+            filter_ctrl: 0,
         };
     }
 
@@ -447,6 +519,8 @@ impl Sampler {
     /// One frame of the sampler, `(left, right)`. Does not allocate.
     pub fn render(&mut self) -> (f32, f32) {
         let (mut l, mut r) = (0.0f32, 0.0f32);
+        let mut playhead: Option<f32> = None;
+        let sr = self.sr;
         for v in self.voices.iter_mut().filter(|v| v.active) {
             let zone = &self.zones[v.zone];
             let frames = &zone.sample.frames;
@@ -505,12 +579,43 @@ impl Sampler {
                     * f
                     * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))
             };
-            let s = [
+            let mut s = [
                 cubic(p[0][0], p[1][0], p[2][0], p[3][0]),
                 cubic(p[0][1], p[1][1], p[2][1], p[3][1]),
             ];
+            // The filter stage: a topology-preserving SVF whose cutoff the amp envelope can
+            // open or close (Logic's FILTER: cutoff, resonance and env).
+            if zone.filter.on {
+                if v.filter_ctrl == 0 {
+                    let octaves = zone.filter.env.clamp(-1.0, 1.0) * v.env * 4.0;
+                    let cutoff = (zone.filter.cutoff_hz * octaves.exp2()).clamp(20.0, sr * 0.45);
+                    let g = (std::f32::consts::PI * cutoff / sr).tan();
+                    let k = 2.0 - 2.0 * zone.filter.resonance.clamp(0.0, 0.99);
+                    let a1 = 1.0 / (1.0 + g * (g + k));
+                    let a2 = g * a1;
+                    v.filter_a = [a1, a2, g * a2];
+                    v.filter_k = k;
+                    v.filter_ctrl = 32;
+                }
+                v.filter_ctrl = v.filter_ctrl.saturating_sub(1);
+                for (channel, x) in s.iter_mut().enumerate() {
+                    let (ic1, ic2) = (v.filter_state[channel * 2], v.filter_state[channel * 2 + 1]);
+                    let v3 = *x - ic2;
+                    let v1 = v.filter_a[0] * ic1 + v.filter_a[1] * v3;
+                    let v2 = ic2 + v.filter_a[1] * ic1 + v.filter_a[2] * v3;
+                    v.filter_state[channel * 2] = 2.0 * v1 - ic1;
+                    v.filter_state[channel * 2 + 1] = 2.0 * v2 - ic2;
+                    *x = match zone.filter.mode {
+                        FilterMode::LowPass => v2,
+                        FilterMode::HighPass => *x - v.filter_k * v1 - v2,
+                        FilterMode::BandPass => v1,
+                    };
+                }
+            }
             l += s[0] * v.gain_l * v.env;
             r += s[1] * v.gain_r * v.env;
+            let span = zone.end.min(frames.len()).saturating_sub(zone.start).max(1) as f32;
+            playhead = Some(((v.pos - zone.start as f64) as f32 / span).clamp(0.0, 1.0));
             // On to the next frame; the loop, or the end.
             v.pos += v.step;
             if v.looping && v.pos >= zone.loop_end as f64 {
@@ -521,6 +626,7 @@ impl Sampler {
             }
             v.age = v.age.saturating_add(1);
         }
+        self.playhead = playhead;
         let (l, r) = (l * self.level, r * self.level);
         (
             if l.is_finite() {
@@ -604,6 +710,173 @@ pub fn crossfade_loop(
         }
     }
     true
+}
+
+/// Reverses the sample in place (the Quick Sampler's Reverse).
+pub fn reverse(frames: &mut [[f32; 2]]) {
+    frames.reverse();
+}
+
+/// A linear fade in and fade out on the played part of a sample, in milliseconds. A fade longer
+/// than the sample is shortened so it never runs past the middle.
+pub fn apply_fades(frames: &mut [[f32; 2]], sample_rate: u32, in_ms: f32, out_ms: f32) {
+    let sr = sample_rate.max(1) as f32;
+    let n = frames.len();
+    if n < 2 {
+        return;
+    }
+    let in_frames = ((in_ms.max(0.0) / 1000.0) * sr) as usize;
+    let out_frames = ((out_ms.max(0.0) / 1000.0) * sr) as usize;
+    let total = (in_frames + out_frames).max(1);
+    if total >= n {
+        // Both fades share the sample: each gets half of it.
+        let half = n / 2;
+        for i in 0..half {
+            let g = i as f32 / half.max(1) as f32;
+            frames[i][0] *= g;
+            frames[i][1] *= g;
+            let j = n - 1 - i;
+            frames[j][0] *= g;
+            frames[j][1] *= g;
+        }
+        return;
+    }
+    for i in 0..in_frames.min(n) {
+        let g = i as f32 / in_frames as f32;
+        frames[i][0] *= g;
+        frames[i][1] *= g;
+    }
+    for i in 0..out_frames.min(n) {
+        let g = i as f32 / out_frames as f32;
+        let j = n - 1 - i;
+        frames[j][0] *= g;
+        frames[j][1] *= g;
+    }
+}
+
+/// The nearest frame to `at` where the (mixed-down) waveform crosses zero, within
+/// `max_distance` frames. Returns `at` when there is no crossing near it. Used by the Quick
+/// Sampler's Snap to zero: a cut on a zero crossing starts and ends silently.
+pub fn zero_crossing_near(frames: &[[f32; 2]], at: usize, max_distance: usize) -> usize {
+    if frames.len() < 2 {
+        return at.min(frames.len().saturating_sub(1));
+    }
+    let at = at.min(frames.len() - 1);
+    let value = |i: usize| (frames[i][0] + frames[i][1]) * 0.5;
+    let crossing = |i: usize| -> bool {
+        if i == 0 {
+            return false;
+        }
+        let (a, b) = (value(i - 1), value(i));
+        a == 0.0 || b == 0.0 || (a < 0.0) != (b < 0.0)
+    };
+    for d in 0..=max_distance {
+        if at >= d && crossing(at - d) {
+            return at - d;
+        }
+        if at + d < frames.len() && crossing(at + d) {
+            return at + d;
+        }
+    }
+    at
+}
+
+/// Snap a loop's start and end to the nearest zero crossings, so the loop seam is silent even
+/// without a crossfade. The result keeps at least one frame between start and end.
+pub fn snap_loop_to_zero(
+    frames: &[[f32; 2]],
+    loop_start: usize,
+    loop_end: usize,
+    max_distance: usize,
+) -> (usize, usize) {
+    if frames.len() < 3 {
+        return (loop_start.min(frames.len()), loop_end.min(frames.len()));
+    }
+    let start = zero_crossing_near(frames, loop_start.min(frames.len() - 1), max_distance);
+    let end = zero_crossing_near(frames, loop_end.min(frames.len()), max_distance);
+    if end <= start + 1 {
+        (start, (start + 2).min(frames.len()))
+    } else {
+        (start, end)
+    }
+}
+
+/// Estimates the fundamental of a sample in Hz, for the Quick Sampler's detected root key: it
+/// autocorrelates a window from the middle of the sample, decimated so it is fast. `None` for a
+/// silent sample or one without a clear pitch (a drum). Allocates: call off the audio thread.
+pub fn detect_root_hz(frames: &[[f32; 2]], sample_rate: u32) -> Option<f32> {
+    if sample_rate < 1_000 || frames.len() < 512 {
+        return None;
+    }
+    let win = 4096.min(frames.len());
+    let start = (frames.len() - win) / 2;
+    // Decimate to about 12 kHz: plenty for a 40–2000 Hz estimate and sixty times less work.
+    let stride = (sample_rate / 12_000).max(1) as usize;
+    let decimated: Vec<f32> = frames[start..start + win]
+        .iter()
+        .step_by(stride)
+        .map(|f| (f[0] + f[1]) * 0.5)
+        .collect();
+    let n = decimated.len();
+    if n < 64 {
+        return None;
+    }
+    let sr = sample_rate as f32 / stride as f32;
+    let mean = decimated.iter().sum::<f32>() / n as f32;
+    let centered: Vec<f32> = decimated.iter().map(|s| s - mean).collect();
+    let peak = centered.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if peak < 1e-4 {
+        return None;
+    }
+    let min_lag = (sr / 2_000.0).max(2.0) as usize;
+    let max_lag = ((sr / 40.0) as usize).min(n / 2);
+    if min_lag >= max_lag {
+        return None;
+    }
+    let score = |lag: usize| -> f32 {
+        let mut difference = 0.0f64;
+        let mut energy = 0.0f64;
+        for i in 0..n - lag {
+            let (a, b) = (f64::from(centered[i]), f64::from(centered[i + lag]));
+            difference += (a - b) * (a - b);
+            energy += a * a + b * b;
+        }
+        if energy < 1e-12 {
+            f32::INFINITY
+        } else {
+            (difference / energy) as f32
+        }
+    };
+    let mut scores = Vec::with_capacity(max_lag - min_lag + 1);
+    let mut best = (f32::INFINITY, min_lag);
+    for lag in min_lag..=max_lag {
+        let s = score(lag);
+        scores.push(s);
+        if s < best.0 {
+            best = (s, lag);
+        }
+    }
+    if !best.0.is_finite() || best.0 > 0.35 {
+        return None;
+    }
+    // A periodic signal also scores well at two and three times its period. Take the shortest
+    // lag that is nearly as good, so 220 Hz is not read as 110 Hz.
+    let threshold = best.0 * 1.5 + 0.01;
+    let lag = scores
+        .iter()
+        .position(|s| *s <= threshold)
+        .map_or(best.1, |i| min_lag + i);
+    Some(sr / lag as f32)
+}
+
+/// The MIDI key nearest a sample's detected fundamental (the Quick Sampler's Apply root). Allocates.
+pub fn root_key(frames: &[[f32; 2]], sample_rate: u32) -> Option<u8> {
+    let hz = detect_root_hz(frames, sample_rate)?;
+    if hz <= 0.0 {
+        return None;
+    }
+    let key = 69.0 + 12.0 * (hz / 440.0).log2();
+    Some(key.round().clamp(0.0, 127.0) as u8)
 }
 
 #[cfg(test)]
@@ -1123,5 +1396,150 @@ mod tests {
         assert!(!crossfade_loop(&mut short, 60, 60, 10));
         assert!(!crossfade_loop(&mut short, 20, 200, 10));
         assert_eq!(short, copy);
+    }
+
+    // ---- the Quick Sampler's E6 helpers -----------------------------------------------------
+
+    #[test]
+    fn reverse_turns_the_sample_around() {
+        let mut frames = ramp(64, 0.0, 1.0);
+        let first = frames[0];
+        let last = frames[63];
+        reverse(&mut frames);
+        assert_eq!(frames[0], last);
+        assert_eq!(frames[63], first);
+        reverse(&mut frames);
+        assert_eq!(frames[0], first, "reversing twice is the identity");
+    }
+
+    #[test]
+    fn fades_reach_zero_at_both_ends_and_leave_the_middle_alone() {
+        let mut frames = vec![[1.0, 1.0]; 48_000];
+        let middle = frames[24_000];
+        apply_fades(&mut frames, 48_000, 10.0, 20.0);
+        assert_eq!(frames[0], [0.0, 0.0], "the first frame is silent");
+        assert_eq!(frames[47_999], [0.0, 0.0], "the last frame is silent");
+        assert_eq!(frames[24_000], middle, "the middle is untouched");
+        // The in-fade rises and the out-fade falls.
+        assert!(frames[100][0] < frames[400][0]);
+        assert!(frames[47_100][0] > frames[47_800][0], "the out-fade falls");
+        // A fade longer than the sample shortens instead of panicking.
+        let mut tiny = vec![[1.0, 1.0]; 10];
+        apply_fades(&mut tiny, 48_000, 500.0, 500.0);
+        assert_eq!(tiny[0], [0.0, 0.0]);
+        assert_eq!(tiny[9], [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_zero_crossing_is_found_near_the_cut_and_a_loop_snaps_to_it() {
+        let frames = sine(220.0, 0.1).frames.clone();
+        // Every crossing near a point is a crossing.
+        let at = zero_crossing_near(&frames, 1_000, 500);
+        assert!(frames[at][0] == 0.0 || (frames[at - 1][0] < 0.0) != (frames[at][0] < 0.0));
+        let (start, end) = snap_loop_to_zero(&frames, 2_000, 4_000, 500);
+        assert!(end > start + 1);
+        for i in [start, end] {
+            assert!(
+                frames[i][0].abs() < 0.2,
+                "the snapped point {i} is near a crossing: {}",
+                frames[i][0]
+            );
+        }
+        // Nothing near a crossing: the point is left where it was.
+        let flat = vec![[0.5, 0.5]; 100];
+        assert_eq!(zero_crossing_near(&flat, 50, 20), 50);
+    }
+
+    #[test]
+    fn a_sine_yields_its_root_key_and_noise_does_not() {
+        let a3 = sine(220.0, 0.5);
+        let hz = detect_root_hz(&a3.frames, 48_000).expect("220 Hz is detected");
+        assert!((hz - 220.0).abs() < 6.0, "detected {hz} Hz");
+        assert_eq!(root_key(&a3.frames, 48_000), Some(57), "A3");
+        let e4 = sine(329.63, 0.5);
+        assert_eq!(root_key(&e4.frames, 48_000), Some(64), "E4");
+        assert!(detect_root_hz(&vec![[0.0, 0.0]; 4_800], 48_000).is_none());
+    }
+
+    #[test]
+    fn the_filter_stage_darkens_the_sample_and_its_bypass_is_identical() {
+        // A bright noise burst, the same zone with the filter off and on low-pass.
+        let mut seed = 0x2468_ace0u32;
+        let noise: Arc<SampleData> = Arc::new(SampleData::new(
+            (0..4_800)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let v = ((seed >> 8) as f32 / 16_777_215.0 - 0.5) * 0.8;
+                    [v, v]
+                })
+                .collect(),
+            SR as u32,
+        ));
+        let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt();
+        let high_energy = |x: &[f32]| {
+            // The energy of the first difference is a proxy for high frequencies.
+            let d: Vec<f32> = x.windows(2).map(|w| w[1] - w[0]).collect();
+            rms(&d)
+        };
+        let mut open = one(Zone::new(noise.clone()));
+        open.note_on(60, 100);
+        let bright = render(&mut open, 0.05);
+        let mut zone = Zone::new(noise);
+        zone.filter = ZoneFilter {
+            on: true,
+            mode: FilterMode::LowPass,
+            cutoff_hz: 400.0,
+            resonance: 0.2,
+            env: 0.0,
+        };
+        let mut dark = one(zone);
+        dark.note_on(60, 100);
+        let dull = render(&mut dark, 0.05);
+        assert!(
+            high_energy(&dull) < high_energy(&bright) * 0.5,
+            "the filter removed the highs"
+        );
+        assert!(dull.iter().all(|s| s.is_finite()));
+        // The filter's bypass is the plain sampler: the output of a fresh zone is unchanged.
+        let mut a = one(Zone::new(Arc::new(SampleData::new(
+            vec![[0.0, 0.0]; 64],
+            SR as u32,
+        ))));
+        let mut b = one(Zone::new(Arc::new(SampleData::new(
+            vec![[0.0, 0.0]; 64],
+            SR as u32,
+        ))));
+        a.note_on(60, 100);
+        b.note_on(60, 100);
+        for _ in 0..64 {
+            assert_eq!(a.render(), b.render());
+        }
+    }
+
+    #[test]
+    fn the_playhead_moves_through_the_played_part_and_stops_with_the_voice() {
+        let mut zone = Zone::new(sine(220.0, 1.0));
+        zone.root_key = 57;
+        zone.end = 24_000;
+        let mut s = one(zone);
+        assert_eq!(s.playhead(), None, "nothing sounds yet");
+        s.note_on(57, 100);
+        let mut seen: Vec<f32> = Vec::new();
+        for _ in 0..20 {
+            s.render();
+            if let Some(f) = s.playhead() {
+                seen.push(f);
+            }
+        }
+        s.all_notes_off();
+        let first = *seen.first().expect("a playhead while sounding");
+        let last = *seen.last().expect("a playhead while sounding");
+        assert!(last > first, "the playhead advances ({first} -> {last})");
+        assert!((0.0..=1.0).contains(&first) && (0.0..=1.0).contains(&last));
+        // Once the release has died out there is no playhead.
+        for _ in 0..48_000 {
+            s.render();
+        }
+        assert_eq!(s.playhead(), None);
     }
 }

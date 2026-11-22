@@ -379,8 +379,11 @@ impl UiState {
     fn reset_views(&mut self) {
         self.status = None;
         // The Tool menus are a preference, not a project setting: they survive a new project.
-        let (tool, cmd_tool, save_tools) =
-            (self.tracks.tool, self.tracks.cmd_tool, self.tracks.save_tools);
+        let (tool, cmd_tool, save_tools) = (
+            self.tracks.tool,
+            self.tracks.cmd_tool,
+            self.tracks.save_tools,
+        );
         self.tracks = tracks_area::TracksView::default();
         self.tracks.tool = tool;
         self.tracks.cmd_tool = cmd_tool;
@@ -1504,7 +1507,19 @@ impl eframe::App for App {
                 ));
             }
         }
-        crate::quick_sampler_ui::show(&ctx, &mut self.project, &mut self.ui.mixer.quick_sampler);
+        let quick_playhead = self
+            .ui
+            .mixer
+            .quick_sampler
+            .as_ref()
+            .and_then(|w| self.sync.as_mut().and_then(|s| s.sampler_playhead(w.track)));
+        crate::quick_sampler_ui::show(
+            &ctx,
+            &mut self.project,
+            &mut self.ui.mixer.quick_sampler,
+            quick_playhead,
+            &mut self.ui.audition,
+        );
         crate::auto_sampler::window(
             &ctx,
             &mut self.project,
@@ -2491,20 +2506,67 @@ fn main() -> eframe::Result {
                         app.ui.inspector.track_open = true;
                     }
                 }
-                // `quicksampler`: the Quick Sampler window on a sample (see quick_sampler_ui).
+                // `quicksampler`: the Quick Sampler window on a rendered pad (see
+                // quick_sampler_ui). The file is made here, in the temp folder, so the picture
+                // never depends on one of the user's own samples.
                 if scene.ends_with("quicksampler") {
-                    let ti = app.project.add_track(crate::model::TrackKind::Instrument);
-                    app.project.selected_track = ti;
-                    app.project.tracks[ti].name = "Drum Hit".to_string();
-                    app.project.tracks[ti].sampler = Some(crate::model::SamplerUse::new(
-                        crate::sampler_load::SamplerSource::Audio {
-                            path: std::path::PathBuf::from("/tmp/qs-demo.wav"),
-                            root: 60,
-                            looped: false,
-                        },
-                    ));
-                    app.ui.mixer.quick_sampler =
-                        crate::quick_sampler_ui::open_for(&app.project, ti);
+                    let dir = std::env::temp_dir().join("prowave-shots");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let wav = dir.join("Juno Pad C3.wav");
+                    let rate = 44_100u32;
+                    let secs = 2.84f64;
+                    let frames = (secs * f64::from(rate)) as usize;
+                    let mut v = Vec::with_capacity(frames * 2);
+                    let mut seed = 0x1234_5678u32;
+                    for i in 0..frames {
+                        let t = i as f32 / rate as f32;
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        let noise = ((seed >> 8) as f32 / 16_777_215.0 - 0.5) * 0.02;
+                        let env = (t * 8.0).min(1.0) * (-t * 0.9).exp() * 0.6;
+                        let body = (std::f32::consts::TAU * 261.63 * t).sin()
+                            + 0.45 * (std::f32::consts::TAU * 523.25 * t).sin()
+                            + 0.22 * (std::f32::consts::TAU * 784.88 * t).sin();
+                        let l = env * body + noise;
+                        let r = env * body * 0.94 + noise;
+                        v.push(l);
+                        v.push(r);
+                    }
+                    if prowave_engine::write_wav(&wav, &v, rate).is_ok() {
+                        let ti = app.project.add_track(crate::model::TrackKind::Instrument);
+                        app.project.selected_track = ti;
+                        app.project.tracks[ti].name = "Juno Pad".to_string();
+                        let mut sampler = crate::model::SamplerUse::new(
+                            crate::sampler_load::SamplerSource::Audio {
+                                path: wav,
+                                root: 60,
+                                looped: false,
+                            },
+                        );
+                        sampler.quick = crate::model::QuickSampler {
+                            start: 0.06,
+                            end: 0.86,
+                            mode: crate::model::QuickMode::Loop,
+                            loop_start: 0.34,
+                            loop_end: 0.78,
+                            filter_on: true,
+                            cutoff_hz: 4_200.0,
+                            resonance: 0.18,
+                            filter_env: 0.32,
+                            gain_db: -1.5,
+                            vel_sensitivity: 0.6,
+                            attack: 0.012,
+                            decay: 0.38,
+                            sustain: 0.5,
+                            release: 1.2,
+                            xfade_ms: 40.0,
+                            fade_out_ms: 20.0,
+                            snap_zero: true,
+                            ..crate::model::QuickSampler::default()
+                        };
+                        app.project.tracks[ti].sampler = Some(sampler);
+                        app.ui.mixer.quick_sampler =
+                            crate::quick_sampler_ui::open_for(&app.project, ti);
+                    }
                 }
                 // `autosampler` / `autosampler-result`: the Auto Sampler window on the design
                 // system, with a plan grid and a run or a result filled in (see auto_sampler).

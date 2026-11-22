@@ -10,7 +10,10 @@
 //! which refuse sample paths that leave the instrument's folder.
 
 use prowave_engine::sample_file::{read_sample, SampleData};
-use prowave_engine::sampler::{LoopMode, Zone};
+use prowave_engine::sampler::{
+    apply_fades, crossfade_loop, normalise, reverse, snap_loop_to_zero, zero_crossing_near,
+    FilterMode, LoopMode, Zone, ZoneFilter,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -163,6 +166,88 @@ fn zone_from_audio(
         zone.decay = q.decay.max(0.0001);
         zone.sustain = q.sustain.clamp(0.0, 1.0);
         zone.release = q.release.max(0.001);
+        zone.vel_sensitivity = q.vel_sensitivity.clamp(0.0, 1.0);
+        zone.filter = ZoneFilter {
+            on: q.filter_on,
+            mode: match q.filter_mode {
+                crate::model::QuickFilter::LowPass => FilterMode::LowPass,
+                crate::model::QuickFilter::HighPass => FilterMode::HighPass,
+                crate::model::QuickFilter::BandPass => FilterMode::BandPass,
+            },
+            cutoff_hz: if q.cutoff_hz.is_finite() {
+                q.cutoff_hz.clamp(20.0, 20_000.0)
+            } else {
+                20_000.0
+            },
+            resonance: if q.resonance.is_finite() {
+                q.resonance.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            env: if q.filter_env.is_finite() {
+                q.filter_env.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            },
+        };
+        // The E6 controls shape the audio itself: reverse, zero-crossing cuts, fades, the loop
+        // crossfade and normalise are baked into a private copy of the sample. Only when one of
+        // them is asked for is the sample copied, so an untouched Quick Sampler and every
+        // instrument saved before these controls existed play the same bytes as before.
+        let looped = matches!(
+            q.mode,
+            crate::model::QuickMode::Loop | crate::model::QuickMode::Sustain
+        );
+        let shaped = q.reverse
+            || q.normalise
+            || q.snap_zero
+            || q.fade_in_ms > 0.0
+            || q.fade_out_ms > 0.0
+            || (looped && q.xfade_ms > 0.0);
+        if shaped {
+            let mut data = zone.sample.frames.clone();
+            let n = data.len();
+            if q.reverse {
+                reverse(&mut data);
+            }
+            let mut start = zone.start.min(n);
+            let mut end = zone.end.min(n);
+            if q.snap_zero && n > 2 {
+                // About half a millisecond either way is enough for any audio-rate crossing.
+                let reach = ((zone.sample.sample_rate as usize) / 2_000).max(4);
+                start = zero_crossing_near(&data, start.min(n - 1), reach);
+                end = zero_crossing_near(&data, end.min(n - 1), reach).max(start + 1);
+                let (ls, le) = snap_loop_to_zero(
+                    &data,
+                    zone.loop_start.min(n - 1),
+                    zone.loop_end.min(n),
+                    reach,
+                );
+                zone.loop_start = ls;
+                zone.loop_end = le;
+            }
+            if end > start {
+                if q.normalise {
+                    normalise(&mut data[start..end], 0.891);
+                }
+                if q.fade_in_ms > 0.0 || q.fade_out_ms > 0.0 {
+                    apply_fades(
+                        &mut data[start..end],
+                        zone.sample.sample_rate,
+                        q.fade_in_ms,
+                        q.fade_out_ms,
+                    );
+                }
+            }
+            if looped && q.xfade_ms > 0.0 && zone.loop_end > zone.loop_start {
+                let xfade = ((q.xfade_ms.clamp(0.0, 1000.0) * zone.sample.sample_rate as f32)
+                    / 1000.0) as usize;
+                crossfade_loop(&mut data, zone.loop_start, zone.loop_end, xfade);
+            }
+            zone.start = start;
+            zone.end = end;
+            zone.sample = Arc::new(SampleData::new(data, zone.sample.sample_rate));
+        }
     }
     Ok(vec![zone])
 }
@@ -389,6 +474,7 @@ mod tests {
             decay: 0.1,
             sustain: 0.5,
             release: 0.3,
+            ..crate::model::QuickSampler::default()
         };
         let zones = build_zones_with(
             &SamplerSource::Audio {
@@ -408,6 +494,65 @@ mod tests {
         assert!((zone.volume_db + 3.0).abs() < 1e-6);
         assert!((zone.sustain - 0.5).abs() < 1e-6);
         assert!((zone.release - 0.3).abs() < 1e-6);
+    }
+
+    /// The E6 controls reach the engine: the filter stage and velocity sensitivity as zone
+    /// fields, and normalise baked into the sample.
+    #[test]
+    fn quick_sampler_e6_settings_shape_the_zone() {
+        use crate::model::QuickFilter;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("tone.wav");
+        // A constant 0.5 makes the normalise gain easy to see (to 0.891, −1 dBFS).
+        std::fs::write(&file, wav(4_800, 0.5)).expect("write");
+        let quick = crate::model::QuickSampler {
+            start: 0.0,
+            end: 1.0,
+            filter_on: true,
+            filter_mode: QuickFilter::HighPass,
+            cutoff_hz: 900.0,
+            resonance: 0.4,
+            filter_env: -0.5,
+            normalise: true,
+            vel_sensitivity: 0.25,
+            snap_zero: true,
+            ..crate::model::QuickSampler::default()
+        };
+        let zones = build_zones_with(
+            &SamplerSource::Audio {
+                path: file,
+                root: 60,
+                looped: false,
+            },
+            Some(quick),
+        )
+        .expect("loads");
+        let zone = &zones[0];
+        assert!(zone.filter.on, "the filter stage reaches the voice");
+        assert_eq!(
+            zone.filter.mode,
+            prowave_engine::sampler::FilterMode::HighPass
+        );
+        assert!((zone.filter.cutoff_hz - 900.0).abs() < 1e-3);
+        assert!((zone.filter.resonance - 0.4).abs() < 1e-6);
+        assert!((zone.filter.env + 0.5).abs() < 1e-6);
+        assert!((zone.vel_sensitivity - 0.25).abs() < 1e-6);
+        let peak = prowave_engine::sampler::peak(&zone.sample.frames);
+        assert!((peak - 0.891).abs() < 0.01, "normalised peak was {peak}");
+        // With every shaping control off, the frames are the file's own bytes, so an older
+        // project plays exactly what it played before.
+        let plain = build_zones_with(
+            &SamplerSource::Audio {
+                path: dir.path().join("tone.wav"),
+                root: 60,
+                looped: false,
+            },
+            Some(crate::model::QuickSampler::default()),
+        )
+        .expect("loads");
+        assert!((prowave_engine::sampler::peak(&plain[0].sample.frames) - 0.5).abs() < 1e-6);
+        assert!(!plain[0].filter.on, "the filter starts off");
+        assert!((plain[0].vel_sensitivity - 1.0).abs() < 1e-6);
     }
 
     #[test]
