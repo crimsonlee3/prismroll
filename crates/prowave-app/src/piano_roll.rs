@@ -859,8 +859,16 @@ fn slider(
 ) -> Option<f32> {
     let cy = rect.center().y;
     let v = value.clamp(0.0, 1.0);
+    let resp = enabled.then(|| {
+        let r = ui.interact(rect.expand2(vec2(2.0, 5.0)), id, Sense::click_and_drag());
+        if r.hovered() || r.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        r
+    });
+    let hot = resp.as_ref().is_some_and(|r| r.hovered() || r.dragged());
     let groove = Rect::from_min_max(pos2(rect.left(), cy - 2.0), pos2(rect.right(), cy + 2.0));
-    g.rect_filled(groove, 2.0, lk.well);
+    g.rect_filled(groove, 2.0, if hot { lk.btn } else { lk.well });
     let knob = pos2(rect.left() + 6.0 + (rect.width() - 12.0) * v, cy);
     if v > 0.0 {
         let filled = Rect::from_min_max(groove.min, pos2(knob.x, groove.max.y));
@@ -872,11 +880,16 @@ fn slider(
         (lk.dim, lk.well)
     };
     g.circle_filled(knob, 6.0, fill);
-    g.circle_stroke(knob, 6.0, Stroke::new(1.0, edge));
-    if !enabled {
-        return None;
+    g.circle_stroke(
+        knob,
+        6.0,
+        Stroke::new(1.0, if hot { lk.accent } else { edge }),
+    );
+    if hot {
+        // Quiet until touched: a faint accent halo while the pointer is on the slider.
+        g.circle_stroke(knob, 8.5, Stroke::new(1.0, lk.accent.gamma_multiply(0.55)));
     }
-    let resp = ui.interact(rect.expand2(vec2(2.0, 5.0)), id, Sense::click_and_drag());
+    let resp = resp?;
     resp.interact_pointer_pos()
         .map(|p| ((p.x - rect.left() - 6.0) / (rect.width() - 12.0).max(1.0)).clamp(0.0, 1.0))
 }
@@ -2361,15 +2374,23 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     // Region header: icon, name and track, like Logic's MIDI region inspector.
     let icon = Rect::from_min_size(pos2(ix, y - 2.0), vec2(26.0, 22.0));
     crate::track_icons::draw_icon(&gi, icon, crate::track_icons::IconKind::Note);
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(crate::fonts::VALUE);
     let name = crate::mixer::elide(&gi, &region_name, &font, iw - 70.0);
     gi.text(
         pos2(insp.center().x, y + 2.0),
         Align2::CENTER_CENTER,
-        name,
+        &name,
         font,
         lk.text,
     );
+    if name != region_name {
+        ui.interact(
+            Rect::from_min_size(pos2(ix, y - 2.0), vec2(iw, 20.0)),
+            id("region_tip"),
+            Sense::hover(),
+        )
+        .on_hover_text(region_name.clone());
+    }
     let font = FontId::proportional(crate::fonts::LABEL);
     let sub = crate::mixer::elide(&gi, &trf("on Track {}", &[&track_name]), &font, iw - 70.0);
     gi.text(
@@ -2596,15 +2617,23 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
 
     let hint = tr("Click: add · Drag: select · Del/Right-click: delete");
-    let hint_font = FontId::proportional(10.5);
+    let hint_font = FontId::proportional(crate::fonts::LABEL);
     let hint_text = crate::mixer::elide(&gi, hint, &hint_font, iw);
     gi.text(
         pos2(ix, insp.bottom() - 18.0),
         Align2::LEFT_TOP,
-        hint_text,
+        &hint_text,
         hint_font,
         lk.hint,
     );
+    if hint_text != hint {
+        ui.interact(
+            Rect::from_min_size(pos2(ix, insp.bottom() - 18.0), vec2(iw, 15.0)),
+            id("hint"),
+            Sense::hover(),
+        )
+        .on_hover_text(hint);
+    }
 
     // ---- Our DAW: FL Tools (window preview, one-click edits)
     if let Some(tool) = act.fl_open {
@@ -3343,7 +3372,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
     let g = ui.painter_at(lay.content);
 
     // Header: name, close, health chip.
-    let title_font = FontId::proportional(13.5);
+    let title_font = crate::fonts::semibold(crate::fonts::TITLE);
     bg.text(
         pos2(dock.left() + 10.0, lay.close.center().y),
         Align2::LEFT_CENTER,
