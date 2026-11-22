@@ -379,8 +379,11 @@ impl UiState {
     fn reset_views(&mut self) {
         self.status = None;
         // The Tool menus are a preference, not a project setting: they survive a new project.
-        let (tool, cmd_tool, save_tools) =
-            (self.tracks.tool, self.tracks.cmd_tool, self.tracks.save_tools);
+        let (tool, cmd_tool, save_tools) = (
+            self.tracks.tool,
+            self.tracks.cmd_tool,
+            self.tracks.save_tools,
+        );
         self.tracks = tracks_area::TracksView::default();
         self.tracks.tool = tool;
         self.tracks.cmd_tool = cmd_tool;
@@ -1488,20 +1491,29 @@ impl eframe::App for App {
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
         self.cores_window(&ctx);
         // Feed the open effect window's analyzer from the engine tap: the spectrum, level
-        // history and gain reduction the design system draws. Cheap when no window is open.
-        if let (Some(sync), Some((ti, slot))) = (self.sync.as_mut(), self.ui.mixer.fx_window) {
-            let track = if ti == crate::mixer::MASTER_STRIP {
-                u16::MAX
-            } else {
-                ti as u16
-            };
-            if let Some(a) = sync.engine.analyzer(track) {
-                a.set_enabled(true);
-                a.watch_slot(slot);
-                crate::fx_look::analysis::publish(crate::fx_look::analysis::Live::from_engine(
-                    a.spectrum(),
-                    a.history(),
-                ));
+        // history and gain reduction the design system draws. Cheap when no window is open. A
+        // layout picture (`PROWAVE_FX_SHOT_ANALYZER=1`) keeps its deterministic fixture instead
+        // of the live tap, so the shot shows a spectrum and spectral curve even when the machine
+        // taking the picture has no audio device.
+        static LIVE_FIXTURE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let live_fixture =
+            *LIVE_FIXTURE.get_or_init(|| std::env::var("PROWAVE_FX_SHOT_ANALYZER").is_ok());
+        if !live_fixture {
+            if let (Some(sync), Some((ti, slot))) = (self.sync.as_mut(), self.ui.mixer.fx_window) {
+                let track = if ti == crate::mixer::MASTER_STRIP {
+                    u16::MAX
+                } else {
+                    ti as u16
+                };
+                if let Some(a) = sync.engine.analyzer(track) {
+                    a.set_enabled(true);
+                    a.watch_slot(slot);
+                    crate::fx_look::analysis::publish(crate::fx_look::analysis::Live::from_engine(
+                        a.spectrum(),
+                        a.history(),
+                        &a.spectral,
+                    ));
+                }
             }
         }
         crate::quick_sampler_ui::show(&ctx, &mut self.project, &mut self.ui.mixer.quick_sampler);
@@ -2149,6 +2161,22 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.project.tracks[bass].inserts = vec![one];
             app.ui.mixer.fx_window = Some((bass, 0));
             crate::fx_ui::shot_select(ctx, bass, 0, Some(0), 12.0);
+        }
+        // Spectral dynamics (Pro-Q 4's spectral mode, engine ticket E1): a 1 kHz bell with a
+        // -12 dB range, its dynamics panel open so the spectral toggle and the processing
+        // resolution show, and the analyzer's published per-bin curve shaded on the display
+        // (run with PROWAVE_FX_SHOT_ANALYZER=1; the fixture's resonance falls inside the band).
+        "eqspectral" => {
+            let mut one = Insert::new(FxKind::ChannelEq);
+            set_band(&mut one, 0, eq_engine::BandKind::Bell, 1_000.0, 5.0, 2.0);
+            one.params[eq_engine::index(0, eq_engine::field::DYN_RANGE)] = -12.0;
+            one.params[eq_engine::index(0, eq_engine::field::DYN_THRESHOLD)] = -30.0;
+            one.params[eq_engine::SPECTRAL_MODE] = 1.0;
+            one.params[eq_engine::SPECTRAL_RESOLUTION] = 1.0;
+            app.project.tracks[bass].inserts = vec![one];
+            app.ui.mixer.fx_window = Some((bass, 0));
+            crate::fx_ui::shot_select(ctx, bass, 0, Some(0), 12.0);
+            crate::fx_ui::shot_open_dynamics(ctx, bass, 0);
         }
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),

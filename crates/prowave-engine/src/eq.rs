@@ -26,21 +26,45 @@
 //!   (format version 2 and older) used the opposite sign and an upward-below-threshold mode;
 //!   [`legacy::migrate_dynamics`] rewrites them.
 //!
+//! - **Spectral mode** (Pro-Q 4's spectral dynamics): a band can instead work per FFT bin. The
+//!   EQ runs one shared STFT (see [`crate::spectral`]) before its filter cascade; inside each
+//!   spectral band's range every bin compares its own level with the band's threshold and the
+//!   band's [[`dynamic_change`]] curve moves that bin's gain alone, so a resonance can be ducked
+//!   while the rest of the band passes. The band's static curve still applies (its filters stay
+//!   in the cascade) and the spectral part is the move on top. The FFT resolution is one global
+//!   appended parameter (Low 1024, Medium 2048, High 4096), the per-band mode flag is another;
+//!   both are appended after [`BAND_PARAMS`] so saved projects keep their indices. While a
+//!   spectral band is active the EQ reports the STFT's latency (size - 1 samples) so the
+//!   mixer's delay compensation makes up for it; with no spectral band it reports 0.
+//!
 //! Everything is allocated when the effect is made; [`EqState::process`] allocates nothing.
 //!
 //! Parameter layout: [`index(band, field)`](index) with [`field`] offsets; [`info`] gives the
 //! [`ParamInfo`] of every one of the [`PARAMS`] entries. The layout was extended from the old
 //! 3-band (Channel EQ) and 6-band (Multi-Band EQ) layouts; [`legacy`] maps saved projects and
 //! automation lanes from those layouts onto this one.
+use crate::analyzer::{MAX_HZ, MIN_HZ};
 use crate::fx::{Biquad, FxKind, ParamInfo, Shape, Shape1, MAX_FX_PARAMS};
+use crate::spectral::{BinGain, Frame, SpectralProcessor, DISPLAY_BINS, MAX_BINS};
 use std::f32::consts::{PI, TAU};
 
 /// Bands in the engine's EQ (both Channel EQ and Multi-Band EQ expose all of them).
 pub const BANDS: usize = 12;
 /// Parameters a band has.
 pub const FIELDS: usize = 10;
-/// Parameters the EQ has in all.
-pub const PARAMS: usize = BANDS * FIELDS;
+/// The twelve bands' parameters, flat-indexed with [`index`]: the layout every project and
+/// preset written before spectral dynamics uses.
+pub const BAND_PARAMS: usize = BANDS * FIELDS;
+/// The appended global **Spectral Resolution** parameter (0 Low, 1 Medium, 2 High); it only
+/// matters while a band is a spectral band.
+pub const SPECTRAL_RESOLUTION: usize = BAND_PARAMS;
+/// The appended per-band **Spectral** mode parameters start here: band `b`'s is
+/// `SPECTRAL_MODE + b` (0 = a normal band, 1 = spectral dynamics).
+pub const SPECTRAL_MODE: usize = SPECTRAL_RESOLUTION + 1;
+/// Parameters the EQ has in all: the twelve bands' fields, then the appended spectral ones.
+/// Appending them after [`BAND_PARAMS`] keeps every saved parameter index and automation lane
+/// on the same control, and old projects (which stop at 120) load with spectral off.
+pub const PARAMS: usize = SPECTRAL_MODE + BANDS;
 
 /// Where each band setting sits inside its band's [`FIELDS`] parameters.
 pub mod field {
@@ -341,6 +365,20 @@ const BAND_RELEASE: [&str; BANDS] = [
     "Band 11 Dyn Release (ms)",
     "Band 12 Dyn Release (ms)",
 ];
+const BAND_SPECTRAL: [&str; BANDS] = [
+    "Band 1 Spectral",
+    "Band 2 Spectral",
+    "Band 3 Spectral",
+    "Band 4 Spectral",
+    "Band 5 Spectral",
+    "Band 6 Spectral",
+    "Band 7 Spectral",
+    "Band 8 Spectral",
+    "Band 9 Spectral",
+    "Band 10 Spectral",
+    "Band 11 Spectral",
+    "Band 12 Spectral",
+];
 
 /// The names, ranges and defaults of all [`PARAMS`] parameters.
 const INFO: [ParamInfo; PARAMS] = make_info();
@@ -404,6 +442,14 @@ const fn make_info() -> [ParamInfo; PARAMS] {
         a[base + field::DYN_RELEASE] = pl(BAND_RELEASE[b], 5.0, 5_000.0, 150.0, "ms");
         b += 1;
     }
+    // The appended spectral-dynamics parameters: the shared FFT resolution, then each band's
+    // mode flag. Appended after the twelve bands so no saved index moves.
+    a[SPECTRAL_RESOLUTION] = p("Spectral Resolution", 0.0, 2.0, 1.0, "");
+    let mut b = 0;
+    while b < BANDS {
+        a[SPECTRAL_MODE + b] = p(BAND_SPECTRAL[b], 0.0, 1.0, 0.0, "");
+        b += 1;
+    }
     a
 }
 
@@ -427,6 +473,41 @@ fn uses_gain(kind: BandKind) -> bool {
         kind,
         BandKind::Bell | BandKind::LowShelf | BandKind::HighShelf | BandKind::Tilt
     )
+}
+
+/// Whether band `band` is a spectral band (Pro-Q 4's spectral dynamics mode).
+pub fn is_spectral(params: &[f32; MAX_FX_PARAMS], band: usize) -> bool {
+    band < BANDS && params[SPECTRAL_MODE + band] >= 0.5
+}
+
+/// The FFT resolution the spectral bands run at.
+pub fn spectral_resolution(params: &[f32; MAX_FX_PARAMS]) -> crate::spectral::Resolution {
+    crate::spectral::Resolution::from_value(params[SPECTRAL_RESOLUTION])
+}
+
+/// Whether `band` is a spectral band that is on and has a dynamic range: such a band makes the
+/// EQ run the STFT. Only the shapes that use a gain can be dynamic (a cut has none).
+pub fn spectral_band_active(params: &[f32; MAX_FX_PARAMS], band: usize) -> bool {
+    band < BANDS
+        && params[index(band, field::ON)] >= 0.5
+        && is_spectral(params, band)
+        && params[index(band, field::DYN_RANGE)].abs() > 0.01
+        && uses_gain(kind_of(params[index(band, field::TYPE)]))
+}
+
+/// Whether any band is an active spectral band (the EQ then runs the STFT).
+pub fn spectral_active(params: &[f32; MAX_FX_PARAMS]) -> bool {
+    (0..BANDS).any(|band| spectral_band_active(params, band))
+}
+
+/// The delay the spectral dynamics adds, in samples: the STFT frame minus one sample while a
+/// spectral band is active, nothing otherwise. The mixer's delay compensation makes it up.
+pub fn spectral_latency(params: &[f32; MAX_FX_PARAMS]) -> usize {
+    if spectral_active(params) {
+        spectral_resolution(params).latency()
+    } else {
+        0
+    }
 }
 
 /// The Qs of a Butterworth cascade of the given order, one per second-order section (a 6 or 18
@@ -939,7 +1020,9 @@ impl BandDsp {
         let freq = pr[base + field::FREQ];
         let q = pr[base + field::Q];
         self.proto = design(kind, freq, q, pr[base + field::SLOPE], sr);
-        self.dyn_active = self.dyn_range.abs() > 0.01 && uses_gain(kind);
+        // A spectral band's dynamic range is applied per FFT bin by the STFT, not broadband
+        // here, so it must not also move the band's filter gain (that would double it).
+        self.dyn_active = self.dyn_range.abs() > 0.01 && uses_gain(kind) && !is_spectral(pr, band);
         // The detector listens to the band's own part of the input. Shelves have no useful Q
         // for a band-pass, so they use a gentle one.
         let det_q = match kind {
@@ -1021,11 +1104,345 @@ fn rate(ms: f32, sr: f32) -> f32 {
     1.0 - (-1.0 / (ms * 0.001 * sr).max(1e-9)).exp()
 }
 
-/// The state of one EQ: twelve bands of filters and dynamics.
+/// The gain a band's static curve is drawn with when its shape is measured for the spectral
+/// band's per-bin range. Any positive reference works: the measured response is divided by it,
+/// so the band's own static gain does not matter (a 0 dB band still has a range to work in).
+const SHAPE_REFERENCE_GAIN_DB: f32 = 12.0;
+
+/// A per-bin range narrower than this (in dB against the reference curve) is out of the band:
+/// the tail of a bell at -40 dB of its centre is not usefully "inside" it.
+const SPECTRAL_RANGE_FLOOR: f32 = 0.015;
+
+/// The cosine and sine of one FFT bin's angle, and of its double, so the band's magnitude
+/// response can be evaluated at that bin without trigonometry on the audio thread.
+#[derive(Clone, Copy, Debug, Default)]
+struct BinPhase {
+    cos: f32,
+    sin: f32,
+    cos2: f32,
+    sin2: f32,
+}
+
+/// One spectral band's settings for the per-bin gain loop.
+#[derive(Clone, Copy, Debug)]
+struct SpecBand {
+    /// The band's bins in the current resolution: `lo..hi` (empty when `hi <= lo`).
+    lo: usize,
+    hi: usize,
+    /// The threshold follows the band's own running level (Auto).
+    auto: bool,
+    /// The fixed threshold in dBFS (used when `auto` is false).
+    threshold: f32,
+    /// The attack and release one-pole coefficients, applied once per frame.
+    attack_k: f32,
+    release_k: f32,
+    /// The running band level the Auto threshold sits above, in dBFS.
+    avg_db: f32,
+    /// The coefficients of the Auto threshold's own rise and fall, once per frame.
+    auto_rise_k: f32,
+    auto_fall_k: f32,
+}
+
+impl SpecBand {
+    fn new() -> Self {
+        Self {
+            lo: 0,
+            hi: 0,
+            auto: false,
+            threshold: AUTO_THRESHOLD,
+            attack_k: 0.5,
+            release_k: 0.1,
+            avg_db: AUTO_THRESHOLD_FLOOR_DB,
+            auto_rise_k: 0.0,
+            auto_fall_k: 0.0,
+        }
+    }
+}
+
+/// A watched EQ's per-bin spectral dynamic gain, for the display. The bins are the moving part
+/// of the curve (dB), logarithmically spaced from [`MIN_HZ`] to [`MAX_HZ`]; the static curve is
+/// the effect's own `response_db`. `revision` changes once per STFT frame, so a display can
+/// skip re-reading unchanged data, and `active` is false while no spectral band is running.
+pub struct SpectralTrace<'a> {
+    /// Bumped once per analysed frame.
+    pub revision: u64,
+    /// Whether a spectral band is currently running (the shown curve is live).
+    pub active: bool,
+    /// The dynamic gain at each display bin, in dB.
+    pub bins: &'a [f32; DISPLAY_BINS],
+}
+
+impl SpectralTrace<'_> {
+    /// Whether anything has been published yet.
+    pub fn is_live(&self) -> bool {
+        self.active && self.revision > 0
+    }
+}
+
+/// The EQ's spectral dynamics: per-bin settings built from the parameters, the per-bin gain
+/// state (smoothed with each band's attack and release), and the published display curve.
+///
+/// The STFT itself lives in [`EqState`] next to this (it is a separate field so the per-bin
+/// gain policy can borrow this state mutably while the processor runs).
+#[derive(Clone, Debug)]
+struct SpecState {
+    /// Whether the STFT is in the signal path.
+    pub(crate) active: bool,
+    /// The parameters the per-bin settings were built for, so a knob that does not touch the
+    /// spectral settings costs nothing.
+    built: [f32; PARAMS],
+    /// The current FFT size and its bin count.
+    size: usize,
+    bins: usize,
+    /// Per-bin dynamic range in dB, already shaped by the band's static curve (signed for a
+    /// tilt, so a tilt's dynamic range flattens or steepens it).
+    range: [f32; MAX_BINS],
+    /// The band each bin belongs to plus one (0: no spectral band there).
+    slot: [u8; MAX_BINS],
+    /// The smoothed dynamic gain applied to each bin, dB.
+    gain: [f32; MAX_BINS],
+    /// The level of each bin in the newest frame, dBFS.
+    level: [f32; MAX_BINS],
+    /// Each bin's angle trigonometry, for the weight computation.
+    phase: [BinPhase; MAX_BINS],
+    /// Per-band bin range and threshold settings.
+    bands: [SpecBand; BANDS],
+    /// The newest per-bin gain on the display's log axis, dB.
+    display: [f32; DISPLAY_BINS],
+    /// Bumped once per frame.
+    revision: u64,
+}
+
+impl SpecState {
+    fn new() -> Self {
+        Self {
+            active: false,
+            built: [f32::NAN; PARAMS],
+            size: 0,
+            bins: 0,
+            range: [0.0; MAX_BINS],
+            slot: [0; MAX_BINS],
+            gain: [0.0; MAX_BINS],
+            level: [-120.0; MAX_BINS],
+            phase: [BinPhase::default(); MAX_BINS],
+            bands: [SpecBand::new(); BANDS],
+            display: [0.0; DISPLAY_BINS],
+            revision: 0,
+        }
+    }
+
+    /// Rebuilds the per-bin settings from the parameters, if any of them changed.
+    fn set_params(
+        &mut self,
+        pr: &[f32; MAX_FX_PARAMS],
+        bands: &[BandDsp; BANDS],
+        sr: f32,
+        size: usize,
+        hop: usize,
+    ) {
+        self.active = spectral_active(pr);
+        let mut built = [0.0f32; PARAMS];
+        built.copy_from_slice(&pr[..PARAMS]);
+        if self.built == built && self.size == size {
+            return;
+        }
+        self.built = built;
+        self.size = size;
+        self.bins = size / 2 + 1;
+        self.rebuild(pr, bands, sr, hop);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Recomputes each bin's band, range, threshold and smoothing from the parameters.
+    fn rebuild(
+        &mut self,
+        pr: &[f32; MAX_FX_PARAMS],
+        bands: &[BandDsp; BANDS],
+        sr: f32,
+        hop: usize,
+    ) {
+        let bins = self.bins.min(MAX_BINS);
+        for k in 0..bins {
+            self.range[k] = 0.0;
+            self.slot[k] = 0;
+            self.gain[k] = 0.0;
+            self.level[k] = -120.0;
+            let w = TAU * k as f32 / self.size as f32;
+            let (sin, cos) = w.sin_cos();
+            self.phase[k] = BinPhase {
+                cos,
+                sin,
+                cos2: (2.0 * w).cos(),
+                sin2: (2.0 * w).sin(),
+            };
+        }
+        self.bands = [SpecBand::new(); BANDS];
+        self.display = [0.0; DISPLAY_BINS];
+        if !self.active {
+            return;
+        }
+        // The spectral settings move once per frame (one hop), so the one-pole coefficients use
+        // the frame rate instead of the sample rate.
+        let frame_rate = sr / hop.max(1) as f32;
+        for band in 0..BANDS {
+            if !spectral_band_active(pr, band) {
+                continue;
+            }
+            let proto = bands[band].proto;
+            let signed = bands[band].kind == BandKind::Tilt;
+            let dyn_range = pr[index(band, field::DYN_RANGE)].clamp(-30.0, 30.0);
+            // The band's static shape at a fixed reference gain: how much of the band's range
+            // reaches each bin. For a tilt the sign matters (lows move one way, highs the
+            // other); for the symmetric shapes only the magnitude does, so a 0 dB band still
+            // works as a dynamic band.
+            let mut coeffs = [Biquad::unity(); MAX_SECTIONS];
+            for (section, sec) in proto.secs.iter().take(proto.sections).enumerate() {
+                coeffs[section] = sec.biquad_cached(&proto, SHAPE_REFERENCE_GAIN_DB);
+            }
+            let (mut lo, mut hi) = (usize::MAX, 0usize);
+            for k in 1..bins {
+                let phase = self.phase[k];
+                let mut db = 0.0;
+                for c in coeffs.iter().take(proto.sections) {
+                    db += c.response_db_with(phase.cos, phase.sin, phase.cos2, phase.sin2);
+                }
+                let mut weight = db / SHAPE_REFERENCE_GAIN_DB;
+                if !signed {
+                    weight = weight.abs();
+                }
+                let weight = weight.clamp(-1.0, 1.0);
+                if weight.abs() < SPECTRAL_RANGE_FLOOR {
+                    continue;
+                }
+                self.range[k] = dyn_range * weight;
+                self.slot[k] = (band + 1) as u8;
+                lo = lo.min(k);
+                hi = k + 1;
+            }
+            let threshold = pr[index(band, field::DYN_THRESHOLD)];
+            let spec = &mut self.bands[band];
+            spec.lo = if lo == usize::MAX { 0 } else { lo };
+            spec.hi = hi;
+            spec.auto = is_auto_threshold(threshold);
+            spec.threshold = threshold.clamp(-60.0, AUTO_THRESHOLD);
+            spec.attack_k = rate(
+                pr[index(band, field::DYN_ATTACK)].clamp(0.1, 500.0),
+                frame_rate,
+            );
+            spec.release_k = rate(
+                pr[index(band, field::DYN_RELEASE)].clamp(5.0, 5_000.0),
+                frame_rate,
+            );
+            spec.auto_rise_k = rate(AUTO_RISE_MS, frame_rate);
+            spec.auto_fall_k = rate(AUTO_FALL_MS, frame_rate);
+        }
+    }
+
+    /// Forgets the signal memory (the processor was reset).
+    fn reset(&mut self) {
+        self.gain = [0.0; MAX_BINS];
+        self.level = [-120.0; MAX_BINS];
+        for band in &mut self.bands {
+            band.avg_db = AUTO_THRESHOLD_FLOOR_DB;
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// The published display curve.
+    fn trace(&self) -> SpectralTrace<'_> {
+        SpectralTrace {
+            revision: self.revision,
+            active: self.active,
+            bins: &self.display,
+        }
+    }
+}
+
+impl BinGain for SpecState {
+    fn gains_db(&mut self, frame: &Frame, out: &mut [f32]) {
+        let bins = frame.bins.min(MAX_BINS);
+        if bins == 0 {
+            return;
+        }
+        // 1. Each bin's own level, from the analysis of the EQ's input.
+        for (k, level) in self.level[..bins].iter_mut().enumerate() {
+            *level = frame.bin_db(k);
+        }
+        // 2. The Auto thresholds follow their bands' own running level.
+        for band in 0..BANDS {
+            let (lo, hi, auto) = {
+                let spec = &self.bands[band];
+                (spec.lo, spec.hi, spec.auto)
+            };
+            if hi <= lo {
+                continue;
+            }
+            let mut power = 0.0;
+            for level in &self.level[lo..hi] {
+                power += 10f32.powf(level * 0.1);
+            }
+            let level = 10.0 * (power / (hi - lo) as f32).max(1e-12).log10();
+            let spec = &mut self.bands[band];
+            if auto {
+                let k = if level > spec.avg_db {
+                    spec.auto_rise_k
+                } else {
+                    spec.auto_fall_k
+                };
+                spec.avg_db += (level.max(AUTO_THRESHOLD_FLOOR_DB) - spec.avg_db) * k;
+            }
+        }
+        // 3. Each bin's gain: the band's curve against its own level, smoothed per frame.
+        for k in 0..bins {
+            let slot = self.slot[k];
+            if slot == 0 {
+                self.gain[k] = 0.0;
+                out[k] = 0.0;
+                continue;
+            }
+            let (threshold, attack, release) = {
+                let spec = &self.bands[(slot - 1) as usize];
+                let threshold = if spec.auto {
+                    spec.avg_db + AUTO_THRESHOLD_OFFSET_DB
+                } else {
+                    spec.threshold
+                };
+                (threshold, spec.attack_k, spec.release_k)
+            };
+            let target = dynamic_change(self.level[k], threshold, self.range[k]);
+            let gain = &mut self.gain[k];
+            let k_frame = if target < *gain { attack } else { release };
+            *gain += (target - *gain) * k_frame;
+            out[k] = *gain;
+        }
+        // 4. The display curve: resample onto its log axis. A display bin covers a range of
+        //    FFT bins (more of them at the top, fewer at the bottom); it shows the strongest
+        //    move in that range, so a narrow duck cannot fall between two display points.
+        let sr = frame.sample_rate;
+        let top = MAX_HZ.min(sr * 0.5).max(MIN_HZ);
+        let scale = self.size as f32 / sr;
+        let hz_of = |d: usize| MIN_HZ * (top / MIN_HZ).powf(d as f32 / DISPLAY_BINS as f32);
+        for bin in 0..DISPLAY_BINS {
+            let lo = (hz_of(bin) * scale).floor().max(0.0) as usize;
+            let hi = ((hz_of(bin + 1) * scale).ceil() as usize).min(bins);
+            let end = hi.max(lo + 1).min(bins);
+            self.display[bin] = self.gain[lo..end].iter().copied().fold(0.0f32, f32::min);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+/// The state of one EQ: twelve bands of filters and dynamics, plus the shared STFT the
+/// spectral bands run in.
 #[derive(Clone, Debug)]
 pub(crate) struct EqState {
     sr: f32,
     bands: [BandDsp; BANDS],
+    /// The STFT. It sits before the filter cascade and is in the signal path only while
+    /// [`SpecState::active`] is set (any spectral band with a dynamic range).
+    spectral: SpectralProcessor,
+    /// The spectral bands' per-bin settings and the published display curve.
+    spec: SpecState,
 }
 
 impl EqState {
@@ -1033,22 +1450,48 @@ impl EqState {
         Self {
             sr,
             bands: std::array::from_fn(|_| BandDsp::new(sr)),
+            spectral: SpectralProcessor::new(sr),
+            spec: SpecState::new(),
         }
     }
 
     /// Rebuilds every band from `pr`, keeping each filter's memory so a moving knob does not
     /// click.
     pub(crate) fn set_params(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
+        let sr = self.sr;
         for (band, dsp) in self.bands.iter_mut().enumerate() {
-            dsp.set_params(pr, band, self.sr);
+            dsp.set_params(pr, band, sr);
         }
+        // A resolution change restarts the STFT (silence, not a click), and so does turning
+        // the first spectral band on: the buffers may hold another arrangement's history.
+        let resolution = spectral_resolution(pr);
+        if self.spectral.resolution() != resolution {
+            self.spectral.set_resolution(resolution);
+        }
+        let active = spectral_active(pr);
+        if active && !self.spec.active {
+            self.spectral.reset();
+        }
+        self.spec.set_params(
+            pr,
+            &self.bands,
+            sr,
+            self.spectral.size(),
+            self.spectral.hop(),
+        );
     }
 
     /// One stereo sample through all the bands, in series.
     #[inline]
     pub(crate) fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let mono = 0.5 * (l + r);
         let mut out = (l, r);
+        if self.spec.active {
+            // The spectral gain is applied to the EQ's input, per FFT bin; the bands' filters
+            // then shape the result, so the static curve and the moving spectral part add up.
+            let Self { spectral, spec, .. } = self;
+            out = spectral.process(out.0, out.1, spec);
+        }
+        let mono = 0.5 * (out.0 + out.1);
         for band in &mut self.bands {
             out = band.tick(mono, out.0, out.1);
         }
@@ -1065,6 +1508,24 @@ impl EqState {
             band.avg_db = AUTO_THRESHOLD_FLOOR_DB;
             band.gain_db = band.static_gain;
         }
+        self.spectral.reset();
+        self.spec.reset();
+    }
+
+    /// The delay this EQ adds now, in samples: the shared STFT's frame minus one sample while
+    /// a spectral band is active, nothing otherwise.
+    pub(crate) fn latency_samples(&self) -> usize {
+        if self.spec.active {
+            self.spectral.latency()
+        } else {
+            0
+        }
+    }
+
+    /// The per-bin spectral gain for the display (all zeros, inactive, while no spectral band
+    /// runs).
+    pub(crate) fn spectral_trace(&self) -> SpectralTrace<'_> {
+        self.spec.trace()
     }
 
     /// The band's gain reduction (dB, 0 or more) reported for the Dynamic Range meter: the
@@ -1239,7 +1700,10 @@ pub mod legacy {
     /// Whether `saved_len` parameter values were written by the old layout (the new layout
     /// always saves all [`PARAMS`]).
     pub fn is_legacy(_layout: Layout, saved_len: usize) -> bool {
-        saved_len > 0 && saved_len < PARAMS
+        // The old 3-band and 6-band layouts, not the twelve-band one and not its appended
+        // spectral parameters: a project from before spectral dynamics has `BAND_PARAMS` values
+        // and is read literally (the appended parameters keep their defaults).
+        saved_len > 0 && saved_len < BAND_PARAMS
     }
 
     /// The new flat parameter index and old [`ParamInfo`] an old parameter maps onto.
@@ -1486,9 +1950,19 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_is_twelve_bands_of_ten_fields() {
-        assert_eq!(PARAMS, 120);
+    fn the_layout_is_twelve_bands_of_ten_fields_then_the_spectral_parameters() {
+        // The twelve bands keep their indices (120 parameters); spectral dynamics appends the
+        // resolution and one mode flag per band after them, so no saved index moves.
+        assert_eq!(BAND_PARAMS, 120);
+        assert_eq!(PARAMS, 133);
+        assert_eq!(SPECTRAL_RESOLUTION, 120);
+        assert_eq!(SPECTRAL_MODE, 121);
         assert_eq!(info().len(), PARAMS);
+        assert_eq!(
+            info()[SPECTRAL_RESOLUTION].default,
+            1.0,
+            "Medium by default"
+        );
         for band in 0..BANDS {
             for f in 0..FIELDS {
                 let i = index(band, f);
@@ -1497,6 +1971,8 @@ mod tests {
                 assert!(info.min <= info.default && info.default <= info.max);
                 assert!(!info.name.is_empty());
             }
+            assert_eq!(info()[SPECTRAL_MODE + band].default, 0.0);
+            assert!(!info()[SPECTRAL_MODE + band].name.is_empty());
         }
         // A new EQ is flat and every band is on.
         let p = defaults();
@@ -2123,5 +2599,409 @@ mod tests {
         let p = defaults_with(&[(index(3, field::GAIN), 4.5)]);
         let migrated = legacy::migrate(legacy::Layout::Channel, &p[..PARAMS]);
         assert_eq!(migrated, p);
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Spectral dynamics (Pro-Q 4's spectral mode)
+    // -------------------------------------------------------------------------------------
+
+    /// One bell band (band 0, static gain `gain`) in spectral mode with a dynamic range.
+    fn spectral_band(
+        freq: f32,
+        q: f32,
+        gain: f32,
+        dyn_range: f32,
+        threshold: f32,
+        resolution: f32,
+    ) -> [f32; MAX_FX_PARAMS] {
+        let mut p = one_band(BandKind::Bell, freq, gain, q, 12.0);
+        p[index(0, field::DYN_RANGE)] = dyn_range;
+        p[index(0, field::DYN_THRESHOLD)] = threshold;
+        p[index(0, field::DYN_ATTACK)] = 1.0;
+        p[index(0, field::DYN_RELEASE)] = 30.0;
+        p[SPECTRAL_RESOLUTION] = resolution;
+        p[SPECTRAL_MODE] = 1.0;
+        p
+    }
+
+    /// Runs `n` samples of a sine at `hz` and `amp` through a fresh EQ and returns the output.
+    fn run_tone(params: &[f32; MAX_FX_PARAMS], hz: f32, amp: f32, n: usize) -> Vec<f32> {
+        let mut fx = Fx::new(FxKind::ChannelEq, *params, false, SR);
+        (0..n)
+            .map(|i| fx.process(amp * (TAU * hz * i as f32 / SR).sin(), 0.0).0)
+            .collect()
+    }
+
+    /// RMS of `samples`, in dBFS.
+    fn rms_db(samples: &[f32]) -> f32 {
+        let power = samples
+            .iter()
+            .map(|x| f64::from(*x) * f64::from(*x))
+            .sum::<f64>()
+            / samples.len().max(1) as f64;
+        (10.0 * power.max(1e-24).log10()) as f32
+    }
+
+    #[test]
+    fn an_old_project_without_the_spectral_parameters_loads_with_spectral_off() {
+        // A project or preset written before spectral dynamics has 120 EQ values (the twelve
+        // bands). The appended parameters must default (spectral off, Medium resolution) and
+        // the EQ must sound exactly as it did: same parameters, sample-exact output.
+        let mut old = defaults();
+        old[index(0, field::FREQ)] = 80.0;
+        old[index(0, field::GAIN)] = 3.0;
+        old[index(2, field::FREQ)] = 640.0;
+        old[index(2, field::GAIN)] = -2.5;
+        old[index(2, field::Q)] = 2.0;
+        let migrated = FxKind::ChannelEq.migrate_params(&old[..BAND_PARAMS]);
+        for band in 0..BANDS {
+            assert_eq!(
+                migrated[SPECTRAL_MODE + band],
+                0.0,
+                "spectral must default off"
+            );
+        }
+        assert_eq!(migrated[SPECTRAL_RESOLUTION], 1.0, "Medium by default");
+        assert_eq!(migrated, old, "the band parameters are read literally");
+        assert!(!spectral_active(&migrated));
+        assert_eq!(spectral_latency(&migrated), 0);
+        let mut before = Fx::new(FxKind::ChannelEq, old, false, SR);
+        let mut after = Fx::new(FxKind::ChannelEq, migrated, false, SR);
+        for i in 0..20_000 {
+            let x = 0.4 * (TAU * 220.0 * i as f32 / SR).sin()
+                + 0.1 * (TAU * 3_000.0 * i as f32 / SR).sin();
+            assert_eq!(before.process(x, x), after.process(x, x), "sample {i}");
+        }
+    }
+
+    #[test]
+    fn a_spectral_band_ducks_a_tone_inside_it_by_its_range() {
+        let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -30.0, 1.0);
+        // The tone reads -6 dBFS at the detector, 24 dB over the threshold: the full 12 dB
+        // range, and the bell's centre weight is 1.
+        let out = run_tone(&p, 1_000.0, 0.5, SR as usize);
+        let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+        let start = latency + 4_096;
+        let before = rms_db(
+            &(0..(SR as usize - start))
+                .map(|i| 0.5 * (TAU * 1_000.0 * (i + start - latency) as f32 / SR).sin())
+                .collect::<Vec<_>>(),
+        );
+        let after = rms_db(&out[start..]);
+        let reduction = after - before;
+        assert!(
+            (reduction + 12.0).abs() < 0.7,
+            "expected about -12 dB, got {reduction:.2} dB"
+        );
+    }
+
+    #[test]
+    fn the_static_curve_still_applies_on_top_of_the_spectral_move() {
+        // A +6 dB bell with a -12 dB spectral range: the tone comes out 6 dB down, not 12.
+        let p = spectral_band(1_000.0, 1.5, 6.0, -12.0, -30.0, 1.0);
+        let out = run_tone(&p, 1_000.0, 0.5, SR as usize);
+        let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+        let start = latency + 4_096;
+        let after = rms_db(&out[start..]);
+        let before = rms_db(
+            &(0..(SR as usize - start))
+                .map(|i| 0.5 * (TAU * 1_000.0 * (i + start - latency) as f32 / SR).sin())
+                .collect::<Vec<_>>(),
+        );
+        assert!(
+            ((after - before) + 6.0).abs() < 0.8,
+            "+6 dB static with -12 dB spectral should be about -6 dB, got {:.2} dB",
+            after - before
+        );
+    }
+
+    #[test]
+    fn a_spectral_band_leaves_frequencies_outside_its_range_untouched() {
+        let p = spectral_band(6_000.0, 2.0, 0.0, -18.0, -30.0, 1.0);
+        assert!(spectral_active(&p));
+        let plain = defaults_with(&[
+            (index(0, field::ON), 1.0),
+            (index(0, field::TYPE), 0.0),
+            (index(0, field::FREQ), 6_000.0),
+            (index(0, field::Q), 2.0),
+        ]);
+        let n = SR as usize;
+        let out = run_tone(&p, 1_000.0, 0.5, n);
+        let reference = run_tone(&plain, 1_000.0, 0.5, n);
+        let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+        assert!(latency > 0);
+        let mut worst = 0.0f32;
+        for i in (latency + 4_096)..n {
+            worst = worst.max((out[i] - reference[i - latency]).abs());
+        }
+        let null_db = 20.0 * (worst / 0.5).max(1e-12).log10();
+        assert!(
+            null_db < -100.0,
+            "1 kHz is outside the 6 kHz band: null is {null_db:.1} dB, want below -100 dB"
+        );
+    }
+
+    #[test]
+    fn a_spectral_band_below_its_threshold_nulls_against_the_static_eq() {
+        // The tone is -20 dBFS and the fixed threshold is 0 dB below it: no bin is triggered,
+        // so the STFT must be a clean delay and the EQ must sound exactly static.
+        let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -6.0, 1.0);
+        let plain = {
+            let mut q = p;
+            q[SPECTRAL_MODE] = 0.0;
+            q
+        };
+        let n = SR as usize / 2;
+        let out = run_tone(&p, 1_000.0, 0.1, n);
+        let reference = run_tone(&plain, 1_000.0, 0.1, n);
+        let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+        assert_eq!(latency, crate::spectral::Resolution::Medium.latency());
+        let mut worst = 0.0f32;
+        for i in (latency + 4_096)..n {
+            worst = worst.max((out[i] - reference[i - latency]).abs());
+        }
+        let null_db = 20.0 * (worst / 0.1).max(1e-12).log10();
+        assert!(
+            null_db < -100.0,
+            "below-threshold spectral band null is {null_db:.1} dB, want below -100 dB"
+        );
+    }
+
+    #[test]
+    fn a_spectral_band_with_no_dynamics_is_bit_identical_to_a_static_band() {
+        // Range 0 means the STFT is not in the signal path at all: the latency is 0 and the
+        // output is sample-exact against the same EQ with spectral mode off.
+        let p = spectral_band(1_000.0, 1.5, 3.0, 0.0, -30.0, 1.0);
+        assert!(!spectral_active(&p));
+        assert_eq!(spectral_latency(&p), 0);
+        assert_eq!(FxKind::ChannelEq.latency_samples_with(&p, SR), 0);
+        let mut plain = p;
+        plain[SPECTRAL_MODE] = 0.0;
+        let n = 20_000;
+        let spectral = run_tone(&p, 1_000.0, 0.5, n);
+        let static_eq = run_tone(&plain, 1_000.0, 0.5, n);
+        assert_eq!(
+            spectral, static_eq,
+            "a zero-range spectral band changed the sound"
+        );
+    }
+
+    #[test]
+    fn every_resolution_ducks_the_tone_and_reports_its_latency() {
+        for resolution in crate::spectral::Resolution::ALL {
+            let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -30.0, resolution.value());
+            assert_eq!(spectral_latency(&p), resolution.latency());
+            assert_eq!(
+                FxKind::ChannelEq.latency_samples_with(&p, SR),
+                resolution.size() - 1
+            );
+            let fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+            assert_eq!(fx.latency_samples(), resolution.size() - 1);
+            let out = run_tone(&p, 1_000.0, 0.5, SR as usize);
+            let start = resolution.latency() + 4_096;
+            let after = rms_db(&out[start..]);
+            let before = rms_db(
+                &(0..(SR as usize - start))
+                    .map(|i| {
+                        0.5 * (TAU * 1_000.0 * (i + start - resolution.latency()) as f32 / SR).sin()
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            assert!(
+                ((after - before) + 12.0).abs() < 0.9,
+                "{:?}: reduction {:.2} dB, want -12 dB",
+                resolution,
+                after - before
+            );
+        }
+    }
+
+    #[test]
+    fn the_spectral_latency_is_the_delay_it_adds_and_is_compensable() {
+        for resolution in crate::spectral::Resolution::ALL {
+            let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -30.0, resolution.value());
+            let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+            let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+            assert_eq!(fx.latency_samples(), latency);
+            let mut output = Vec::with_capacity(8_000);
+            for i in 0..8_000 {
+                let x = if i == 500 { 1.0 } else { 0.0 };
+                output.push(fx.process(x, x).0);
+            }
+            let peak = output
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            assert_eq!(
+                peak,
+                500 + latency,
+                "{:?}: the impulse came out at {peak}, latency says {latency}",
+                resolution
+            );
+        }
+        // Bypassed, and with no spectral band, it adds nothing.
+        let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -30.0, 2.0);
+        assert_eq!(Fx::new(FxKind::ChannelEq, p, true, SR).latency_samples(), 0);
+        let mut plain = p;
+        plain[SPECTRAL_MODE] = 0.0;
+        assert_eq!(
+            Fx::new(FxKind::ChannelEq, plain, false, SR).latency_samples(),
+            0
+        );
+        assert_eq!(FxKind::ChannelEq.latency_samples_with(&plain, SR), 0);
+    }
+
+    /// The numbers for the report: reduction accuracy of every band, the null it leaves when it
+    /// is not triggered, the latency and the CPU cost per resolution. Printed, not asserted on
+    /// tightly (there are proper assertions in the tests above).
+    #[test]
+    #[ignore = "prints the measured numbers for the report; run with --ignored --nocapture"]
+    fn the_spectral_numbers_for_the_report() {
+        let n = SR as usize;
+        let rms_db_of = |samples: &[f32]| -> f32 {
+            let power = samples
+                .iter()
+                .map(|x| f64::from(*x) * f64::from(*x))
+                .sum::<f64>()
+                / samples.len().max(1) as f64;
+            (10.0 * power.max(1e-24).log10()) as f32
+        };
+        for resolution in crate::spectral::Resolution::ALL {
+            println!(
+                "\n== {:?} ({} samples latency, hop {})",
+                resolution,
+                resolution.latency(),
+                resolution.size() / 4
+            );
+            let mut worst_band = 0.0f32;
+            let mut worst_at = 0.0f32;
+            for band in 0..BANDS {
+                let mut p = defaults();
+                for b in 0..BANDS {
+                    p[index(b, field::ON)] = if b == band { 1.0 } else { 0.0 };
+                }
+                p[index(band, field::TYPE)] = 0.0; // bell
+                p[index(band, field::FREQ)] = default_freq(band);
+                p[index(band, field::Q)] = 1.5;
+                p[index(band, field::DYN_RANGE)] = -12.0;
+                p[index(band, field::DYN_THRESHOLD)] = -30.0;
+                p[SPECTRAL_MODE + band] = 1.0;
+                p[SPECTRAL_RESOLUTION] = resolution.value();
+                let hz = default_freq(band);
+                let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+                let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+                let mut out = Vec::with_capacity(n);
+                let mut input = Vec::with_capacity(n);
+                for i in 0..n {
+                    let x = 0.5 * (TAU * hz * i as f32 / SR).sin();
+                    input.push(x);
+                    out.push(fx.process(x, x).0);
+                }
+                let start = (latency + 4_096).min(n - 1);
+                let reduction = rms_db_of(&out[start..]) - rms_db_of(&input[start - latency..]);
+                let error = (reduction + 12.0).abs();
+                if error > worst_band {
+                    worst_band = error;
+                    worst_at = hz;
+                }
+                println!(
+                    "   band {band:2} {:7.0} Hz: {reduction:7.2} dB (want -12.00)",
+                    hz
+                );
+            }
+            println!("   worst band error {worst_band:.2} dB at {worst_at:.0} Hz");
+
+            // Below-threshold null against the same EQ with spectral mode off, delayed by the
+            // reported latency.
+            let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -6.0, resolution.value());
+            let mut quiet = p;
+            quiet[SPECTRAL_MODE] = 0.0;
+            let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+            let n_half = n / 2;
+            let mut spectra = Fx::new(FxKind::ChannelEq, p, false, SR);
+            let mut plain = Fx::new(FxKind::ChannelEq, quiet, false, SR);
+            let mut worst = 0.0f32;
+            let mut plain_out = Vec::with_capacity(n_half);
+            for i in 0..n_half {
+                let x = 0.1 * (TAU * 1_000.0 * i as f32 / SR).sin();
+                plain_out.push(plain.process(x, x).0);
+                let y = spectra.process(x, x).0;
+                if i >= latency + 4_096 {
+                    worst = worst.max((y - plain_out[i - latency]).abs());
+                }
+            }
+            println!(
+                "   below-threshold null {:.1} dB, latency {latency} samples",
+                20.0 * (worst / 0.1).max(1e-12).log10()
+            );
+
+            // CPU: one second of audio through one spectral band.
+            let mut fx = Fx::new(
+                FxKind::ChannelEq,
+                spectral_band(1_000.0, 1.5, 0.0, -12.0, -30.0, resolution.value()),
+                false,
+                SR,
+            );
+            let started = std::time::Instant::now();
+            for i in 0..n {
+                let x = 0.5 * (TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+            let us = started.elapsed().as_secs_f64() * 1e6;
+            println!(
+                "   CPU: {us:.1} us for 1 s of audio ({:.2}% of one core), {:.2} us per 64-frame block",
+                us / 1e6 * 100.0,
+                us / (n as f64 / 64.0)
+            );
+        }
+    }
+
+    #[test]
+    fn a_spectral_band_follows_a_swept_tone() {
+        // A slow sweep from 200 Hz to 5 kHz: the 1 kHz band ducks the tone while it is inside
+        // the bell and leaves it alone while it is outside.
+        let p = spectral_band(1_000.0, 2.0, 0.0, -18.0, -30.0, 1.0);
+        let n = 2 * SR as usize;
+        let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+        let mut input = Vec::with_capacity(n);
+        let mut output = Vec::with_capacity(n);
+        let mut phase = 0.0f64;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            let hz = 200.0 * (5_000.0f32 / 200.0).powf(t);
+            phase += f64::from(hz) * f64::from(TAU) / f64::from(SR);
+            let x = 0.5 * (phase as f32).sin();
+            input.push(x);
+            output.push(fx.process(x, x).0);
+        }
+        let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+        // Compare short windows: the swept frequency is known from the sample index.
+        let window = 2_048;
+        let reduction_at = |hz: f32| -> f32 {
+            // The window whose tone is at `hz`: t = log(hz/200) / log(25).
+            let t = (hz / 200.0).ln() / 25.0f32.ln();
+            let at = (t * n as f32) as usize;
+            let start = (at + latency).min(n - window - 1);
+            let in_db = rms_db(&input[(start - latency)..(start - latency + window)]);
+            let out_db = rms_db(&output[start..(start + window)]);
+            out_db - in_db
+        };
+        let inside = reduction_at(1_000.0);
+        let below = reduction_at(260.0);
+        let above = reduction_at(4_000.0);
+        assert!(
+            (inside + 18.0).abs() < 1.5,
+            "inside the band the sweep should be ducked about 18 dB, got {inside:.2} dB"
+        );
+        assert!(
+            below.abs() < 1.0,
+            "below the band the sweep must pass, got {below:.2} dB"
+        );
+        assert!(
+            above.abs() < 1.0,
+            "above the band the sweep must pass, got {above:.2} dB"
+        );
     }
 }

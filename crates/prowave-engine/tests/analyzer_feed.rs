@@ -132,3 +132,86 @@ fn watching_a_slot_taps_that_insert_not_the_whole_chain() {
         "slot 0 peak {boosted_peak} vs slot 1 peak {cut_peak}"
     );
 }
+
+#[test]
+fn a_spectral_eq_publishes_its_per_bin_gain_through_the_tap() {
+    use prowave_engine::eq::{self, field, SPECTRAL_MODE, SPECTRAL_RESOLUTION};
+    const RATE: u32 = 48_000;
+    let (mut tx, rx) = rtrb::RingBuffer::new(16);
+    let (gtx, _grx) = rtrb::RingBuffer::new(8);
+    let mut core = EngineCore::new(RATE, rx, gtx, Arc::new(Shared::new()));
+    let mut analyzer = core
+        .take_analyzer(MASTER_TRACK)
+        .expect("one analyzer for the master strip");
+    analyzer.set_enabled(true);
+    analyzer.watch_slot(0);
+
+    // One 1 kHz bell in spectral mode, ducking by up to 12 dB above -30 dBFS.
+    let mut params = FxKind::ChannelEq.defaults();
+    for band in 0..eq::BANDS {
+        params[eq::index(band, field::ON)] = 0.0;
+    }
+    params[eq::index(0, field::ON)] = 1.0;
+    params[eq::index(0, field::TYPE)] = 0.0;
+    params[eq::index(0, field::FREQ)] = 1_000.0;
+    params[eq::index(0, field::Q)] = 1.5;
+    params[eq::index(0, field::DYN_RANGE)] = -12.0;
+    params[eq::index(0, field::DYN_THRESHOLD)] = -30.0;
+    params[SPECTRAL_MODE] = 1.0;
+    params[SPECTRAL_RESOLUTION] = 1.0; // Medium
+    assert!(tx
+        .push(Command::SetMasterInserts(Box::new(Chain::new(vec![
+            Fx::new(FxKind::ChannelEq, params, false, RATE as f32),
+        ]))))
+        .is_ok());
+    assert!(tx
+        .push(Command::SetTestTone {
+            hz: 1_000.0,
+            gain: 0.5,
+        })
+        .is_ok());
+
+    let mut out = vec![0.0f32; 256];
+    core.process(&mut out); // drains the commands
+    for _ in 0..120 {
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut out));
+    }
+    analyzer.update();
+    assert!(
+        analyzer.spectral.active(),
+        "the spectral EQ should publish an active curve; revision {}",
+        analyzer.spectral.revision()
+    );
+    assert_eq!(
+        analyzer.spectral.bins().len(),
+        prowave_engine::spectral::DISPLAY_BINS
+    );
+    // The tone sits at 1 kHz, -6 dBFS, over the -30 dBFS threshold: the bins there duck by the
+    // full 12 dB range (the curve is jagged from bin to bin, as the design asks, so look at the
+    // strongest move in the band), and frequencies well outside the bell are untouched.
+    let bins = analyzer.spectral.bins();
+    let sample_hz = |d: usize| 20.0 * (20_000.0f32 / 20.0).powf(d as f32 / (bins.len() - 1) as f32);
+    let mut deepest = 0.0f32;
+    for (d, db) in bins.iter().enumerate() {
+        if (700.0..=1_400.0).contains(&sample_hz(d)) {
+            deepest = deepest.min(*db);
+        }
+    }
+    assert!(
+        (deepest + 12.0).abs() < 1.0,
+        "the 1 kHz band should duck about 12 dB, deepest display bin {deepest:.2}"
+    );
+    let mut outside = 0.0f32;
+    for (d, db) in bins.iter().enumerate() {
+        if sample_hz(d) < 500.0 || sample_hz(d) > 2_000.0 {
+            outside = outside.min(*db);
+        }
+    }
+    assert!(
+        outside > -0.5,
+        "frequencies outside the bell should be untouched, got {outside:.2} dB"
+    );
+    assert!(analyzer.spectral.at_hz(1_000.0) < -2.0);
+    // The static response the display draws on top is still the flat 0 dB curve.
+    assert!(eq::response_db(&params, &[1_000.0], RATE as f32)[0].abs() < 1e-3);
+}

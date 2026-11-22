@@ -1680,6 +1680,45 @@ mod tests {
     }
 
     #[test]
+    fn a_spectral_eq_band_is_delayed_for_and_makes_the_others_wait() {
+        use crate::model::Insert;
+        use prowave_engine::eq::{self, field, SPECTRAL_MODE, SPECTRAL_RESOLUTION};
+        use prowave_engine::spectral::Resolution;
+        use prowave_engine::FxKind;
+        let sr = 48_000.0;
+        let mut p = Project::empty();
+        let a = p.add_track(TrackKind::Audio);
+        let b = p.add_track(TrackKind::Audio);
+        let mut eq = Insert::new(FxKind::ChannelEq);
+        eq.params[eq::index(0, field::ON)] = 1.0;
+        eq.params[eq::index(0, field::TYPE)] = 0.0; // bell
+        eq.params[eq::index(0, field::FREQ)] = 1_000.0;
+        eq.params[eq::index(0, field::DYN_RANGE)] = -12.0;
+        eq.params[eq::index(0, field::DYN_THRESHOLD)] = -30.0;
+        eq.params[SPECTRAL_MODE] = 1.0;
+        eq.params[SPECTRAL_RESOLUTION] = Resolution::Medium.value();
+        p.tracks[a].inserts = vec![eq];
+        // The STFT's delay is reported as the strip's latency, so the other strips wait for it.
+        let latency = Resolution::Medium.latency();
+        assert_eq!(latency_of(&p.tracks[a], sr), latency);
+        let plan = pdc_plan(&p, sr);
+        assert_eq!(plan[a], (0, 0), "the spectral strip is the latest");
+        assert_eq!(plan[b], (latency, 0));
+        // A resolution change re-plans the compensation: High is a 4096-point frame.
+        p.tracks[a].inserts[0].params[SPECTRAL_RESOLUTION] = Resolution::High.value();
+        let high = Resolution::High.latency();
+        assert_eq!(latency_of(&p.tracks[a], sr), high);
+        assert_eq!(pdc_plan(&p, sr)[b], (high, 0));
+        // A spectral band with no dynamic range, or a static band, adds no delay.
+        p.tracks[a].inserts[0].params[eq::index(0, field::DYN_RANGE)] = 0.0;
+        assert_eq!(latency_of(&p.tracks[a], sr), 0);
+        assert!(pdc_plan(&p, sr).iter().all(|d| *d == (0, 0)));
+        p.tracks[a].inserts[0].params[eq::index(0, field::DYN_RANGE)] = -12.0;
+        p.tracks[a].inserts[0].params[SPECTRAL_MODE] = 0.0;
+        assert_eq!(latency_of(&p.tracks[a], sr), 0);
+    }
+
+    #[test]
     fn oversampling_a_drive_grows_the_strip_latency_by_its_filter_delay() {
         use crate::model::Insert;
         use prowave_engine::FxKind;
