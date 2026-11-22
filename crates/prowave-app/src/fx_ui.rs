@@ -989,6 +989,53 @@ fn bottom_bar(
     );
     x += 52.0;
 
+    // Spectral mode: while a band of this EQ is spectral, the bottom bar names the processing
+    // resolution ("Spectral Medium" in the mockup), with the latency it adds on hover.
+    if matches!(edited.kind, FxKind::ChannelEq | FxKind::MultiEq) && win.width() >= 880.0 {
+        let params = edited.kind.clamp_params(edited.params);
+        if any_spectral(&params) {
+            divider(painter, pos2(x, cy), bar.height());
+            x += 12.0;
+            let ink = fx_look::tokens::accent();
+            for (i, h) in [4.0f32, 8.0, 5.5].into_iter().enumerate() {
+                let bx = x + i as f32 * 4.0;
+                painter.line_segment(
+                    [pos2(bx, cy + h / 2.0), pos2(bx, cy - h / 2.0)],
+                    Stroke::new(1.8, ink),
+                );
+            }
+            x += 16.0;
+            fx_look::label_text(
+                painter,
+                pos2(x, cy),
+                tr("Spectral"),
+                ink,
+                fx_look::TrackAlign::Left,
+            );
+            x += 54.0;
+            let resolution = prowave_engine::eq::spectral_resolution(&params);
+            fx_look::mono_text(
+                painter,
+                pos2(x, cy),
+                resolution_name(resolution),
+                11.0,
+                fx_look::tokens::text(),
+                fx_look::TrackAlign::Left,
+            );
+            let hover = Rect::from_min_size(pos2(x - 122.0, cy - 11.0), egui::vec2(122.0, 22.0));
+            ui.interact(
+                hover,
+                ui.make_persistent_id(("fx_spectral_mode", ti, slot)),
+                Sense::hover(),
+            )
+            .on_hover_text(trf(
+                "Spectral {} resolution, {} samples of latency.",
+                &[&resolution_name(resolution), &resolution.latency()],
+            ));
+            x += 60.0;
+        }
+    }
+
     if edited.kind == FxKind::Compressor && win.width() >= 880.0 {
         divider(painter, pos2(x, cy), bar.height());
         x += 12.0;
@@ -2029,11 +2076,36 @@ fn make_dynamic(spec: &BandSpec) -> [(usize, f32); 2] {
     ]
 }
 
-/// Whether a band is dynamic: on, a shape with a gain, and a range.
+/// Whether a band is dynamic: on, a shape with a gain, and a range. A spectral band is not
+/// drawn as a broadband dynamic band: its move is per frequency (see [`band_spectral`]).
 fn band_dynamic(spec: &BandSpec, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> bool {
     spec.on(params)
         && shape_uses_gain(spec.kind(params))
         && params[spec.idx(prowave_engine::eq::field::DYN_RANGE)].abs() >= 0.01
+        && !prowave_engine::eq::is_spectral(params, spec.number)
+}
+
+/// Whether a band is a spectral band (Pro-Q 4's spectral dynamics).
+fn band_spectral(spec: &BandSpec, params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> bool {
+    prowave_engine::eq::is_spectral(params, spec.number)
+}
+
+/// Whether any band of this EQ is a spectral band that is on, so the window shows the
+/// processing resolution and the shaded spectral curve.
+fn any_spectral(params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> bool {
+    (0..prowave_engine::eq::BANDS).any(|band| {
+        params[prowave_engine::eq::index(band, prowave_engine::eq::field::ON)] >= 0.5
+            && prowave_engine::eq::is_spectral(params, band)
+    })
+}
+
+/// The name of a resolution in the user's language.
+fn resolution_name(resolution: prowave_engine::spectral::Resolution) -> &'static str {
+    match resolution {
+        prowave_engine::spectral::Resolution::Low => tr("Low"),
+        prowave_engine::spectral::Resolution::Medium => tr("Medium"),
+        prowave_engine::spectral::Resolution::High => tr("High"),
+    }
 }
 
 /// The summed EQ curve with each band's gain moved by `deltas` (dB), for the dynamic range's
@@ -2691,17 +2763,31 @@ fn eq_display(
             )
         })
         .collect();
+    let spectral_bands_on = specs
+        .iter()
+        .any(|spec| spec.on(&params) && band_spectral(spec, &params));
     fill_to(painter, &points, zero_y, accent.gamma_multiply(0.12));
-    for (width, alpha) in [(10.0f32, 0.10f32), (5.0, 0.18)] {
+    if spectral_bands_on {
+        // The static setting stays on screen as a dashed guide; the solid curve is the per-bin
+        // one the engine is applying (drawn in the spectral block below).
+        painter.add(Shape::dashed_line(
+            &points,
+            Stroke::new(1.4, fx_look::tokens::faint()),
+            6.0,
+            5.0,
+        ));
+    } else {
+        for (width, alpha) in [(10.0f32, 0.10f32), (5.0, 0.18)] {
+            painter.add(Shape::line(
+                points.clone(),
+                Stroke::new(width, accent.gamma_multiply(alpha)),
+            ));
+        }
         painter.add(Shape::line(
             points.clone(),
-            Stroke::new(width, accent.gamma_multiply(alpha)),
+            Stroke::new(2.4, fx_look::tokens::curve()),
         ));
     }
-    painter.add(Shape::line(
-        points.clone(),
-        Stroke::new(2.4, fx_look::tokens::curve()),
-    ));
 
     // -------------------------------------------------------------------------------------
     // Dynamic bands: the range each one can move through, shaded in its colour between the
@@ -2762,6 +2848,58 @@ fn eq_display(
             ));
         }
         // The move follows the audio: keep drawing while a dynamic band is on screen.
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Spectral bands: the per-bin dynamic gain the engine publishes, shaded between the static
+    // curve and the curve the sound is being moved to. The moving curve is jagged on purpose —
+    // one value per display bin, so a resonance is ducked individually, as the design's
+    // spectral mode reads.
+    // -------------------------------------------------------------------------------------
+    if spectral_bands_on {
+        if let Some(curve_live) = live.spectral.as_ref().filter(|curve| curve.active()) {
+            let moved: Vec<f32> = curve
+                .iter()
+                .zip(&freqs)
+                .map(|(db, hz)| db + curve_live.at_hz(*hz))
+                .collect();
+            let moved_points = to_points(&moved);
+            // The area the per-bin dynamics are taking away (or adding) against the static
+            // setting, in the dynamic-move colour; then the per-bin curve as the solid one.
+            let fill = fx_look::tokens::warn().gamma_multiply(0.20);
+            for i in 0..points.len().saturating_sub(1) {
+                let quad = vec![
+                    points[i],
+                    points[i + 1],
+                    moved_points[i + 1],
+                    moved_points[i],
+                ];
+                if (points[i].y - moved_points[i].y).abs()
+                    + (points[i + 1].y - moved_points[i + 1].y).abs()
+                    > 0.3
+                {
+                    painter.add(Shape::convex_polygon(quad, fill, Stroke::NONE));
+                }
+            }
+            for (width, alpha) in [(9.0f32, 0.12f32), (4.5, 0.22)] {
+                painter.add(Shape::line(
+                    moved_points.clone(),
+                    Stroke::new(width, accent.gamma_multiply(alpha)),
+                ));
+            }
+            painter.add(Shape::line(
+                moved_points,
+                Stroke::new(2.4, fx_look::tokens::curve()),
+            ));
+        } else {
+            // No live curve yet: the static setting is the best the display has.
+            painter.add(Shape::line(
+                points.clone(),
+                Stroke::new(2.4, fx_look::tokens::curve()),
+            ));
+        }
+        // Keep the shaded curve live while a spectral band is on screen.
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 
@@ -4057,6 +4195,74 @@ fn band_panel(
     ));
     x += 82.0;
 
+    // SPECTRAL: turns this band's dynamic range into Pro-Q 4's spectral mode — per-frequency
+    // dynamics inside the band instead of the whole band moving. It needs a gain shape, so a
+    // cut's button is disabled and says why; turning it on a static band also gives the band a
+    // gentle range, so the button does something straight away.
+    let spec_rect = Rect::from_min_size(left.min + egui::vec2(0.0, 98.0), egui::vec2(140.0, 26.0));
+    let spectral = band_spectral(&spec, params);
+    let can_spectral = shape_uses_gain(shape);
+    let spec_resp = pui.interact(
+        spec_rect,
+        pui.make_persistent_id(("fx_band_spectral", slot)),
+        if can_spectral {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    painter.rect_filled(
+        spec_rect,
+        CornerRadius::same(7),
+        if spectral {
+            Color32::from_rgba_unmultiplied(91, 155, 255, 62)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+        },
+    );
+    // Three bars of different heights: the spectral-mode mark, then the control's name.
+    for (i, h) in [5.0f32, 10.0, 7.0].into_iter().enumerate() {
+        let bx = spec_rect.left() + 12.0 + i as f32 * 6.0;
+        painter.line_segment(
+            [
+                pos2(bx, spec_rect.center().y + h / 2.0),
+                pos2(bx, spec_rect.center().y - h / 2.0),
+            ],
+            Stroke::new(2.0, if spectral { accent } else { dim() }),
+        );
+    }
+    painter.text(
+        pos2(spec_rect.left() + 36.0, spec_rect.center().y),
+        Align2::LEFT_CENTER,
+        "SPECTRAL",
+        FontId::proportional(9.0),
+        if spectral { txt() } else { dim() },
+    );
+    let spec_resp = spec_resp.on_hover_text(if !can_spectral {
+        tr("Spectral dynamics works on a bell or shelf band: this shape has no gain to move.")
+    } else if spectral {
+        tr("Spectral dynamics on: the band's dynamic range works per frequency inside the band. Click to turn it off.")
+    } else {
+        tr("Spectral dynamics: make the band's dynamic range work per frequency inside the band (Pro-Q 4's spectral mode). Click to turn it on.")
+    });
+    if spec_resp.clicked() && can_spectral {
+        record_change(view, insert.params, now);
+        let on = if spectral { 0.0 } else { 1.0 };
+        edits.push(Edit {
+            param: prowave_engine::eq::SPECTRAL_MODE + spec.number,
+            value: on,
+            ended: true,
+        });
+        if on > 0.5 && params[spec.idx(field::DYN_RANGE)].abs() < 0.01 {
+            edits.push(Edit {
+                param: spec.idx(field::DYN_RANGE),
+                value: MAKE_DYNAMIC_DB,
+                ended: true,
+            });
+        }
+        view.used_band(spec.number);
+    }
+
     // Prev / number / next, and the stereo placement read-out.
     let nav = Rect::from_min_size(pos2(x, cy + 34.0), egui::vec2(84.0, 26.0));
     for (rect, glyph) in [
@@ -4161,7 +4367,7 @@ fn band_panel(
     if view.band_dyn_open {
         let dyn_panel = Rect::from_min_max(
             pos2(panel.left(), panel.top() - 8.0 - 116.0),
-            pos2(panel.left() + 330.0, panel.top() - 44.0),
+            pos2(panel.left() + 470.0, panel.top() - 44.0),
         );
         if dyn_panel.top() > win.top() + fx_look::TOP_BAR_H + 40.0 {
             fx_look::glass(&painter, dyn_panel, fx_look::RADIUS_PANEL);
@@ -4270,6 +4476,48 @@ fn band_panel(
                     view.used_band(spec.number);
                 }
                 dx += knob_size + 8.0;
+            }
+
+            // In spectral mode the band's dynamics are per frequency, and the shared FFT
+            // resolution is the control that shapes them (Pro-Q shows it as the processing
+            // resolution). It is the same global parameter in every spectral band's panel.
+            if band_spectral(&spec, params) {
+                let rx = dyn_panel.right() - 12.0 - 168.0;
+                fx_look::tracked_text(
+                    &painter,
+                    pos2(rx, dyn_panel.top() + 20.0),
+                    &tr("RESOLUTION").to_uppercase(),
+                    FontId::proportional(9.0),
+                    fx_look::tokens::label(),
+                    fx_look::SECTION_TRACKING,
+                    fx_look::TrackAlign::Left,
+                );
+                let items = [tr("Low"), tr("Medium"), tr("High")];
+                let lit = prowave_engine::eq::spectral_resolution(params).index();
+                let mut rui = pui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(
+                            pos2(rx, dyn_panel.top() + 36.0),
+                            egui::vec2(168.0, 30.0),
+                        ))
+                        .layout(Layout::left_to_right(Align::Center))
+                        .id_salt(("fx_band_spec_res", slot)),
+                );
+                let res_id = rui.make_persistent_id(("fx_band_spec_res_seg", slot));
+                if let Some(picked) = fx_look::segmented_help(
+                    &mut rui,
+                    res_id,
+                    &items,
+                    lit,
+                    &tr("How fine the spectral FFT is: higher resolution finds narrower resonances and adds latency."),
+                ) {
+                    record_change(view, insert.params, now);
+                    edits.push(Edit {
+                        param: prowave_engine::eq::SPECTRAL_RESOLUTION,
+                        value: picked as f32,
+                        ended: true,
+                    });
+                }
             }
         }
     }
@@ -6846,6 +7094,14 @@ pub fn shot_select(ctx: &egui::Context, ti: usize, slot: usize, band: Option<usi
     view.store(ctx, ti, slot);
 }
 
+/// Opens the selected band's dynamics panel for the layout pictures (the `eqspectral` scene),
+/// so the spectral toggle's lit state and the processing-resolution control are in the shot.
+pub fn shot_open_dynamics(ctx: &egui::Context, ti: usize, slot: usize) {
+    let mut view = FxView::load(ctx, ti, slot);
+    view.band_dyn_open = true;
+    view.store(ctx, ti, slot);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7408,6 +7664,7 @@ mod tests {
             pre: Some(fx_look::analysis::Spectrum::fixture()),
             post: Some(fx_look::analysis::Spectrum::fixture()),
             history: Some(fx_look::analysis::History::fixture()),
+            spectral: Some(fx_look::analysis::SpectralCurve::fixture()),
             revision: 1,
         });
         for slot in 0..2 {
@@ -7560,6 +7817,123 @@ mod tests {
         assert!(fit.rms_db.is_finite());
         // One gesture is one undo step in the plug-in's own history.
         assert_eq!(view.undo.len(), 1, "the whole fit is one undo step");
+    }
+
+    #[test]
+    fn spectral_bands_are_not_drawn_as_broadband_dynamic_bands() {
+        use prowave_engine::eq::{self, field};
+        let kind = FxKind::ChannelEq;
+        let specs = band_specs(kind);
+        let mut p = kind.defaults();
+        // Band 0 is a low shelf with a -12 dB range: a normal dynamic band.
+        p[eq::index(0, field::DYN_RANGE)] = -12.0;
+        assert!(band_dynamic(&specs[0], &p));
+        assert!(!band_spectral(&specs[0], &p));
+        assert!(!any_spectral(&p));
+        // In spectral mode it moves per frequency instead: no broadband shade, and the window
+        // shows the processing resolution.
+        p[eq::SPECTRAL_MODE] = 1.0;
+        assert!(!band_dynamic(&specs[0], &p));
+        assert!(band_spectral(&specs[0], &p));
+        assert!(any_spectral(&p));
+        for resolution in prowave_engine::spectral::Resolution::ALL {
+            p[eq::SPECTRAL_RESOLUTION] = resolution.value();
+            assert_eq!(eq::spectral_resolution(&p), resolution);
+            assert!(!resolution_name(resolution).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_spectral_toggle_and_resolution_are_real_controls() {
+        use prowave_engine::eq::{self, field};
+        let kind = FxKind::ChannelEq;
+        let mut p = Project::empty();
+        let mut insert = Insert::new(kind);
+        // One bell at 1 kHz, static, selected so the band panel is on screen.
+        insert.params[eq::index(0, field::ON)] = 1.0;
+        insert.params[eq::index(0, field::TYPE)] = 0.0;
+        insert.params[eq::index(0, field::FREQ)] = 1_000.0;
+        insert.params[eq::index(0, field::GAIN)] = 0.0;
+        insert.params[eq::index(0, field::Q)] = 2.0;
+        p.tracks[0].inserts = vec![insert];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        shot_select(&egui::Context::default(), 0, 0, Some(0), 12.0);
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1200.0, 900.0);
+        for _ in 0..4 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+            .expect("the window is on screen");
+        // The band panel: its left edge is 168 px in from the window, the bottom 12 px above
+        // the bottom bar and 148 px tall. The bars button sits to the right of the DYN RANGE
+        // chip in the layout's single control row.
+        let panel = Rect::from_min_max(
+            pos2(
+                win.left() + 168.0,
+                win.bottom() - fx_look::BOTTOM_BAR_H - 148.0,
+            ),
+            pos2(
+                win.right() - 168.0,
+                win.bottom() - fx_look::BOTTOM_BAR_H - 12.0,
+            ),
+        );
+        let cy = panel.top() + 8.0 + 34.0 + 13.0;
+        let dyn_chip = pos2(panel.left() + 414.0 + 39.0, cy);
+        // The bars button is the band panel's fourth left-column row.
+        let spectral_btn = pos2(panel.left() + 14.0 + 70.0, panel.top() + 8.0 + 98.0 + 13.0);
+        h.click(spectral_btn, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        let on = p.tracks[0].inserts[0].params;
+        assert_eq!(
+            on[eq::SPECTRAL_MODE],
+            1.0,
+            "the bars button turns spectral on"
+        );
+        assert!(
+            (on[eq::index(0, field::DYN_RANGE)] + 6.0).abs() < 1e-4,
+            "a static band gets a gentle range when it is made spectral, got {}",
+            on[eq::index(0, field::DYN_RANGE)]
+        );
+        // Clicking it again turns the mode off and leaves the range alone.
+        h.click(spectral_btn, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        let off = p.tracks[0].inserts[0].params;
+        assert_eq!(off[eq::SPECTRAL_MODE], 0.0);
+        assert!((off[eq::index(0, field::DYN_RANGE)] + 6.0).abs() < 1e-4);
+
+        // With spectral on and the dynamics panel open, the resolution control sets the shared
+        // FFT resolution parameter.
+        p.tracks[0].inserts[0].params[eq::SPECTRAL_MODE] = 1.0;
+        p.tracks[0].inserts[0].params[eq::SPECTRAL_RESOLUTION] = 1.0;
+        h.click(dyn_chip, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        let view = h
+            .ctx
+            .data(|d| d.get_temp::<FxView>(FxView::key(0, 0)))
+            .expect("view state");
+        assert!(view.band_dyn_open, "the DYN RANGE chip opens the dynamics");
+        // The dynamics panel is 470 wide above the band panel; the resolution control is its
+        // right-hand column (Low / Medium / High).
+        let dyn_top = panel.top() - 8.0 - 116.0;
+        let rx = panel.left() + 470.0 - 12.0 - 168.0;
+        h.click(pos2(rx + 140.0, dyn_top + 36.0 + 13.0), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        assert_eq!(
+            p.tracks[0].inserts[0].params[eq::SPECTRAL_RESOLUTION],
+            2.0,
+            "clicking High sets the processing resolution parameter"
+        );
     }
 
     #[test]

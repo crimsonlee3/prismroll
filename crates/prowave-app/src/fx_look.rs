@@ -630,12 +630,72 @@ pub mod analysis {
         }
     }
 
+    /// The watched EQ's per-bin spectral dynamic gain, as the tap publishes it: the moving part
+    /// of a spectral band's curve on the display's 20 Hz–20 kHz log axis.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct SpectralCurve {
+        bins: Vec<f32>,
+        active: bool,
+    }
+
+    impl SpectralCurve {
+        /// A curve of `bins` dB values from the engine's tap.
+        pub fn new(bins: Vec<f32>, active: bool) -> Self {
+            Self { bins, active }
+        }
+
+        /// Whether a spectral band is running in the watched EQ.
+        pub fn active(&self) -> bool {
+            self.active
+        }
+
+        /// The dynamic gain at `hz`, in dB, interpolated over the log axis; 0 outside the range
+        /// or while no spectral band runs.
+        pub fn at_hz(&self, hz: f32) -> f32 {
+            if !self.active || self.bins.len() < 2 || !hz.is_finite() || hz <= 0.0 {
+                return 0.0;
+            }
+            let top = self.top_hz();
+            if hz < MIN_HZ || hz > top {
+                return 0.0;
+            }
+            let pos =
+                (hz.ln() - MIN_HZ.ln()) / (top.ln() - MIN_HZ.ln()) * (self.bins.len() - 1) as f32;
+            let i = pos.floor().clamp(0.0, (self.bins.len() - 1) as f32) as usize;
+            let j = (i + 1).min(self.bins.len() - 1);
+            let t = (pos - i as f32).clamp(0.0, 1.0);
+            self.bins[i] + (self.bins[j] - self.bins[i]) * t
+        }
+
+        /// The top of the published axis: the engine publishes 20 Hz–20 kHz (or Nyquist).
+        fn top_hz(&self) -> f32 {
+            MAX_HZ
+        }
+
+        /// A deterministic curve for the layout pictures (see [`Spectrum::fixture`]): a tight
+        /// resonance dip at 1.1 kHz and a broad one at 4.5 kHz, as a spectral band would show.
+        pub fn fixture() -> Self {
+            let bins = (0..BINS)
+                .map(|i| {
+                    let t = i as f32 / (BINS - 1) as f32;
+                    let hz = MIN_HZ * (MAX_HZ / MIN_HZ).powf(t);
+                    let tight = -11.0 * (-((hz / 1_100.0).ln().powi(2)) / 0.012).exp();
+                    let broad = -5.5 * (-((hz / 4_500.0).ln().powi(2)) / 0.09).exp();
+                    (tight + broad).max(-14.0)
+                })
+                .collect();
+            Self::new(bins, true)
+        }
+    }
+
     /// One snapshot of everything the analyzer tap gives the GUI.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Live {
         pub pre: Option<Spectrum>,
         pub post: Option<Spectrum>,
         pub history: Option<History>,
+        /// The watched EQ's per-bin spectral dynamic gain (Pro-Q spectral-mode display).
+        pub spectral: Option<SpectralCurve>,
         /// Bumped by the publisher; the drawing code uses it to skip re-copying unchanged data.
         pub revision: u64,
     }
@@ -659,6 +719,7 @@ pub mod analysis {
         pub fn from_engine(
             spectrum: &prowave_engine::Spectrum,
             history: &prowave_engine::History,
+            spectral: &prowave_engine::analyzer::SpectralGain,
         ) -> Self {
             let bins = spectrum.bins().to_vec();
             let one = Spectrum::log_spaced(bins, spectrum.sample_rate());
@@ -666,6 +727,10 @@ pub mod analysis {
                 pre: Some(one.clone()),
                 post: Some(one),
                 history: Some(History::from_engine(history)),
+                spectral: Some(SpectralCurve::new(
+                    spectral.bins().to_vec(),
+                    spectral.active(),
+                )),
                 revision: 1,
             }
         }
@@ -696,12 +761,14 @@ pub mod analysis {
                 pre: Some(Spectrum::fixture()),
                 post: None,
                 history: Some(History::fixture()),
+                spectral: Some(SpectralCurve::fixture()),
                 revision: 0,
             },
             Some("post") => Live {
                 pre: Some(Spectrum::fixture()),
                 post: Some(post_of(&Spectrum::fixture())),
                 history: Some(History::fixture()),
+                spectral: Some(SpectralCurve::fixture()),
                 revision: 0,
             },
             _ => Live::default(),

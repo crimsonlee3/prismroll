@@ -13,8 +13,10 @@ use crate::plugin::{BlockEffect, PluginSlot, PLUGIN_BLOCK};
 use crate::pult_eq::PultState;
 use std::f32::consts::{PI, TAU};
 
-/// Most parameters one effect has.
-pub const MAX_FX_PARAMS: usize = 128;
+/// Most parameters one effect has. The twelve-band EQ appends its spectral-dynamics parameters
+/// after its 120 band parameters (see [`crate::eq`]), so the cap has room for 133 of them; the
+/// spare slots leave room for the next appended feature without a format change.
+pub const MAX_FX_PARAMS: usize = 160;
 /// Most effects in one channel strip.
 pub const MAX_INSERTS: usize = 15;
 
@@ -570,6 +572,9 @@ impl FxKind {
     pub fn latency_samples_with(self, params: &[f32; MAX_FX_PARAMS], sample_rate: f32) -> usize {
         let p = self.clamp_params(*params);
         match self {
+            // Spectral EQ bands run an STFT: while one has a dynamic range, the effect delays
+            // the sound by the FFT frame minus one sample (see `crate::eq::spectral_latency`).
+            FxKind::ChannelEq | FxKind::MultiEq => crate::eq::spectral_latency(&p),
             FxKind::Overdrive => oversampling_latency(p[4], sample_rate),
             FxKind::Compressor => oversampling_latency(p[5], sample_rate),
             _ => self.latency_samples(sample_rate),
@@ -903,6 +908,20 @@ impl Biquad {
     }
 
     /// Gain in dB at `freq`.
+    /// [`Biquad::response_db`] with the bin's trigonometry handed in: the same magnitude
+    /// response, for evaluating one filter over every bin of an FFT grid without recomputing
+    /// sines (the EQ's spectral bands weigh their per-bin range this way).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn response_db_with(&self, cos1: f32, sin1: f32, cos2: f32, sin2: f32) -> f32 {
+        let nr = self.b0 + self.b1 * cos1 + self.b2 * cos2;
+        let ni = -(self.b1 * sin1 + self.b2 * sin2);
+        let dr = 1.0 + self.a1 * cos1 + self.a2 * cos2;
+        let di = -(self.a1 * sin1 + self.a2 * sin2);
+        let num = nr * nr + ni * ni;
+        let den = (dr * dr + di * di).max(1e-20);
+        10.0 * (num / den).max(1e-20).log10()
+    }
+
     pub(crate) fn response_db(&self, freq: f32, sr: f32) -> f32 {
         let w = TAU * freq.clamp(1.0, sr * 0.5) / sr;
         let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
@@ -1546,6 +1565,7 @@ impl Fx {
                 State::Plugin(s) => PLUGIN_BLOCK + s.reported_latency(),
                 State::Drive(s) => s.os.latency_samples(),
                 State::Comp(c) => c.os.latency_samples(),
+                State::Eq(s) => s.latency_samples(),
                 _ => self.kind.latency_samples(self.sr),
             }
         }
@@ -1695,6 +1715,15 @@ impl Fx {
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
             _ => 0.0,
+        }
+    }
+
+    /// A watched EQ's per-bin spectral dynamic gain (the moving part of a spectral band's
+    /// curve), for the display's shaded spectral area; `None` for every other effect.
+    pub fn spectral_gain(&self) -> Option<crate::eq::SpectralTrace<'_>> {
+        match &self.state {
+            State::Eq(s) => Some(s.spectral_trace()),
+            _ => None,
         }
     }
 
