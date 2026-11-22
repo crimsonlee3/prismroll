@@ -154,18 +154,20 @@ Logic's Tube EQ has two sections, in the EQP-1A and MEQ-5 layouts. The importer 
 
 | Logic | ✓/? | Pro Wave | Conversion |
 |---|---|---|---|
-| Low freq 20/30/60/100 Hz | ? | LOW FREQUENCY | step → step |
-| Low boost 0 … 10 | ? | LOW BOOST | value → value |
-| Low atten 0 … 10 | ? | LOW ATTEN | value → value |
-| High boost freq 3/4/5/8/10/12/16 kHz | ? | HIGH FREQUENCY | step → step |
-| High boost 0 … 10 | ? | HIGH BOOST | value → value |
-| Bandwidth sharp … broad | ? | BANDWIDTH | value → value |
-| High atten freq 5/10/20 kHz | ? | ATTEN SEL | step → step |
-| High atten 0 … 10 | ? | HIGH ATTEN | value → value |
-| MEQ section (low peak, mid dip, high peak) | ? | Tube MEQ (second unit) | see the line above |
-| Drive / Output | ? | Advanced › Drive, Output | dB → dB |
+| Low freq 20/30/60/100 Hz | ✓ | LOW FREQUENCY | step → step |
+| Low boost 0 … 10 | ✓ | LOW BOOST | value → value |
+| Low atten 0 … 10 | ✓ | LOW ATTEN | value → value |
+| High boost freq: dial 1 … 16 kHz (marks 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16) | ✓ | HIGH FREQUENCY | step → step |
+| High boost 0 … 10 | ✓ | HIGH BOOST | value → value |
+| High bandwidth 0 … 10 | ✓ | BANDWIDTH | value → value |
+| High atten sel 5/10/20 kHz | ✓ | ATTEN SEL | step → step |
+| High atten 0 … 10 | ✓ | HIGH ATTEN | value → value |
+| MEQ section: IN; low freq 0.2/0.3/0.5/0.7/1.0 kHz + low peak 0–10; dip freq 0.2 … 7 kHz + dip 0–10; high freq 1.5/2/3/4/5 kHz + high peak 0–10 | ✓ | Tube MEQ (second unit) | see the line above |
+| Output: Drive 0 … 11, Output Model Silky / Punchy, Phase Natural / Linear, Volume dB; EQP section IN toggle | ✓ | Advanced › Drive, Model, Phase, Volume | value → value |
 
 ## 3. Check list (fills the ? marks)
+
+Done 2026-11-22: Compressor (all types + side chain) and Vintage Tube EQ (`reference-analog/10…16`). Still to do: **Vintage Console EQ** and **Vintage Graphic EQ** (their windows were stacked behind the Tube EQ; their Output section shows Drive 0–11, Output Model, Phase, Volume like the Tube EQ).
 
 Do these in a **new, unsaved** Logic project (never `soulrise`). For each, take one screenshot of
 the plug-in and read the ranges by dragging each control to its ends.
