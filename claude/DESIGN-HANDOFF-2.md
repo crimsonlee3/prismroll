@@ -529,8 +529,8 @@ folder. Mapping:
 | Volcano 3 | Filter — 🟡 `Filter-2`: response curve over the spectrum, cutoff node, LFO sweep range as a violet bar; filters 1–4 + Serial/Parallel routing; panel: type, style, FREQUENCY (big, with mod ring), PEAK, slope 12/24/48, DRIVE, PAN, LEVEL, + Modulation, Envelope follower |
 | Simplon | Simple Filter — 🟡 `SimpleFilter-2`: two filters (HP + LP by default), Serial/Parallel, Gentle, slope 12/24, FREQ/PEAK per filter |
 | Micro | Micro Filter — 🟡 `MicroFilter-2`: one resonant filter: LEVEL, FREQUENCY, PEAK, SPEED/RESPONSE of its envelope follower |
-| Twin 3 | Poly Synth (working name, needs NAMES approval) — 🟡 `PolySynth-2`: OSC 1–3 cards (waveform, shape, OCT, DETUNE, LEVEL), FILTER card with response graph + type/CUTOFF/RESO/ENV/KEY, XY pad (cutoff × resonance), AMP and FILTER envelopes with draggable points, LFO, EFFECTS (drive, chorus, phaser, delay, reverb, comp), VOICE (Poly/Mono/Legato, glide, unison), ARP, keyboard |
-| One | Simple Synth (working name) — 🟡 `SimpleSynth-2`: OSCILLATOR (shape, OCT, SUB, NOISE), FILTER (CUTOFF big, RESO, ENV), AMP ADSR, LFO (rate, → pitch, → cutoff), OUTPUT (Poly/Mono, glide, volume), keyboard |
+| Twin 3 | Poly Synth (name approved by Traven 2026-11-22) — 🟡 `PolySynth-2`: OSC 1–3 cards (waveform, shape, OCT, DETUNE, LEVEL), FILTER card with response graph + type/CUTOFF/RESO/ENV/KEY, XY pad (cutoff × resonance), AMP and FILTER envelopes with draggable points, LFO, EFFECTS (drive, chorus, phaser, delay, reverb, comp), VOICE (Poly/Mono/Legato, glide, unison), ARP, keyboard |
+| One | Simple Synth (name approved by Traven 2026-11-22) — 🟡 `SimpleSynth-2`: OSCILLATOR (shape, OCT, SUB, NOISE), FILTER (CUTOFF big, RESO, ENV), AMP ADSR, LFO (rate, → pitch, → cutoff), OUTPUT (Poly/Mono, glide, volume), keyboard |
 
 **Status:** all effects 🟡 designed (Limiter, Multipressor, Noise Gate, DeEsser, Reverb, Saturation, Filter, Simple Filter, Micro Filter); both synths 🟡 designed. The whole bundle is now drawn. (boards above). The rest 🔴 not designed yet; the v3 boards from round 1 stand until then.
 

@@ -32,6 +32,19 @@ the repo.
 
 ## 1. Logic Compressor → circuit types
 
+**Finding from Logic itself (2026-11-22, screenshots `reference-analog/10…15`).** In Logic, the
+vintage circuit types are the *same* Compressor with a different sound and skin. Vintage FET and
+Vintage Opto still have a continuous Threshold, Ratio 1–30, Attack in ms, Release in ms and Knee.
+Classic VCA hides Knee, Attack and Release.
+
+So our analog units must hold Logic's full parameter set, or an import loses settings. Rule:
+every analog unit carries the **Logic-compatible values in its Advanced panel**. These are
+threshold, continuous ratio, attack and release in ms, knee, mix and the limiter. The hardware
+faceplate shows the classic controls (INPUT/OUTPUT, the 1–7 dials, PEAK REDUCTION, …), and those
+drive the same values. An imported project therefore sounds exactly as set in Logic, and the
+faceplate shows the nearest classic position. The "Lost" rows below apply only when a user later
+moves a faceplate control.
+
 Logic's Compressor has seven circuit types. Four of them load an analog unit; the other three stay
 on our stock Compressor with the matching "Style".
 
@@ -45,25 +58,25 @@ on our stock Compressor with the matching "Style".
 | Vintage FET | **FET 76** (1176 layout) | — |
 | Vintage Opto | **Opto 2A** (LA-2A layout) | — |
 
-### 1a. Parameters common to every circuit type
+### 1a. Parameters common to every circuit type (read from Logic: ✓)
 
 | Logic parameter | Logic range | ✓/? | Pro Wave target | Notes |
 |---|---|---|---|---|
-| Threshold | −50 … 0 dB | ? | Threshold (dB) | FET 76 and Opto 2A have no threshold. See their tables. |
-| Ratio | 1.0 : 1 … 30 : 1 | ? | Ratio | Stepped on Bus VCA (2/4/10) and FET 76 (4/8/12/20/All). |
-| Knee | 0 … 1.0 | ? | Knee (dB) = 0 … 12 dB, linear | Classic VCA: OverEasy on if knee > 0.5. |
-| Attack | 0 … 200 ms | ? | Attack (ms) | Stepped on Bus VCA (.1/.3/1/3/10/30). |
-| Release | 5 … 5000 ms | ? | Release (ms) | Bus VCA: .1/.3/.6/1.2 s or Auto. |
-| Auto Release | on/off | ? | Auto release / Bus VCA "A" | |
-| Make Up | −30 … +30 dB | ? | Output / Make-up | |
-| Auto Gain | Off / 0 dB / −12 dB | ? | Auto gain (Off / 0 / −12) | Add −12 dB mode to our stock Compressor. |
-| Input Gain (vintage types) | −30 … +30 dB | ? | Input | FET 76 uses this as INPUT. |
-| Limiter on, Limiter Threshold | on/off, −20 … 0 dB | ? | Stock Compressor › Advanced › Limiter | Analog units have no limiter. Insert a Limiter after the unit and report it. |
-| Distortion | Off / Soft / Hard / Clip | ? | Output stage clip mode | |
-| Mix | 0 … 100 % (1:1 … dry) | ? | Mix / Dry | Opto 2A and FET 76 get the hidden MIX in Advanced. |
-| Output Gain | −30 … +30 dB | ? | Output | |
-| Side chain: Detection | Max / Sum | ? | Stereo link: Max → linked by loudest, Sum → linked by sum | |
-| Side chain filter | LP, HP, BP, ParEQ, HS, LS; 20 Hz … 20 kHz; Q 0.1 … 100; ±24 dB | ? | Side-chain EQ (one band) | Bus VCA: only the HPF maps. Other filter types are lost and reported. |
+| Threshold | −50 … 0 dB | ✓ | Threshold (dB) | FET 76 and Opto 2A have no threshold. See their tables. |
+| Ratio | 1.0 : 1 … 30 : 1 | ✓ | Ratio | Stepped on Bus VCA (2/4/10) and FET 76 (4/8/12/20/All). |
+| Knee | 0 … 1.0 (not on Classic VCA) | ✓ | Knee (dB) = 0 … 12 dB, linear | Classic VCA: OverEasy on if knee > 0.5. |
+| Attack | 0 … 200 ms (not on Classic VCA) | ✓ | Attack (ms) | Stepped on Bus VCA (.1/.3/1/3/10/30). |
+| Release | 5 ms … 5 s (not on Classic VCA) | ✓ | Release (ms) | Bus VCA: .1/.3/.6/1.2 s or Auto. |
+| Auto Release | on/off (AUTO button) | ✓ | Auto release / Bus VCA "A" | |
+| Make Up | **−20 … +50 dB** | ✓ | Output / Make-up | |
+| Auto Gain | Off / 0 dB / −12 dB (default −12 dB) | ✓ | Auto gain (Off / 0 / −12) | Add −12 dB mode to our stock Compressor. |
+| Input Gain (every type) | −30 … +30 dB | ✓ | Input | FET 76 uses this as INPUT. |
+| Limiter on, Limiter Threshold | on/off, **−10 … 0 dB** | ✓ | Stock Compressor › Advanced › Limiter | Analog units have no limiter. Insert a Limiter after the unit and report it. |
+| Distortion | Off / Soft / Hard / Clip | ✓ | Output stage clip mode | |
+| Mix | Input (dry) … 1:1 … Output (wet) | ✓ | Mix / Dry | Opto 2A and FET 76 get the hidden MIX in Advanced. |
+| Output Gain | −30 … +30 dB | ✓ | Output | |
+| Side chain: Detection | Max / Sum | ✓ | Stereo link: Max → linked by loudest, Sum → linked by sum | |
+| Side chain filter | Off / Listen / On; modes LP, BP, HP, ParEQ, HS; frequency (dial marked 32 Hz … 8 kHz); Q 0.5 … 5; gain ±24 dB (ParEQ/HS) | ✓ | Side-chain EQ (one band) | Bus VCA: only the HPF maps. Other filter types are lost and reported. |
 | External side chain | input bus | ? | Side-chain source | |
 
 ### 1b. Vintage FET → FET 76
