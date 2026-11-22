@@ -46,6 +46,16 @@ pub const LAYOUT_SIZES: [(f32, f32); 4] = [
 /// Frames to let the layout settle at each size before taking its picture.
 const SHOT_FRAMES: u32 = 20;
 
+/// Frames per size for this run: `PROWAVE_SHOT_FRAMES=140` waits longer, which photographs a
+/// moving display (the Tape Delay's now line, a chorus trail) at a chosen moment.
+fn shot_frames() -> u32 {
+    std::env::var("PROWAVE_SHOT_FRAMES")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|frames| *frames >= 2)
+        .unwrap_or(SHOT_FRAMES)
+}
+
 /// Frames to wait after the first one before measuring idle memory (fonts, GPU buffers and the
 /// audio device are all set up by then).
 const SETTLE_FRAMES: u32 = 60;
@@ -350,7 +360,7 @@ impl LayoutShots {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         }
         self.frames += 1;
-        if self.frames == SHOT_FRAMES && !self.requested {
+        if self.frames == shot_frames() && !self.requested {
             self.requested = true;
             let file = self.dir.join(format!("layout-{w}x{h}.png"));
             let saved = self.saved.clone();

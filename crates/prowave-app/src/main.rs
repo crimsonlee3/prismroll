@@ -437,6 +437,10 @@ struct App {
     chase: mtc_in::Chase,
     /// Looks for a newer release and installs it (Windows).
     updater: updater::Updater,
+    /// The (strip, slot) whose analyzer tap was enabled last frame, so it can be switched off
+    /// when the plug-in window closes or moves: a closed window then costs no audio time and
+    /// publishes no motion for its display.
+    watched_analyzer: Option<(usize, usize)>,
 }
 
 /// A sample dropped on a software-instrument track becomes its Quick Sampler, played from one
@@ -1509,6 +1513,24 @@ impl eframe::App for App {
         let live_fixture =
             *LIVE_FIXTURE.get_or_init(|| std::env::var("PROWAVE_FX_SHOT_ANALYZER").is_ok());
         if !live_fixture {
+            // Disable the tap the previous frame enabled when the window closed or moved on:
+            // then a closed plug-in window costs nothing on the audio thread (and publishes no
+            // motion for a display nobody is drawing).
+            if self.watched_analyzer != self.ui.mixer.fx_window {
+                if let Some((prev, _)) = self.watched_analyzer {
+                    if let Some(sync) = self.sync.as_mut() {
+                        let track = if prev == crate::mixer::MASTER_STRIP {
+                            u16::MAX
+                        } else {
+                            prev as u16
+                        };
+                        if let Some(a) = sync.engine.analyzer(track) {
+                            a.set_enabled(false);
+                        }
+                    }
+                }
+                self.watched_analyzer = self.ui.mixer.fx_window;
+            }
             if let (Some(sync), Some((ti, slot))) = (self.sync.as_mut(), self.ui.mixer.fx_window) {
                 let track = if ti == crate::mixer::MASTER_STRIP {
                     u16::MAX
@@ -1522,6 +1544,7 @@ impl eframe::App for App {
                         a.spectrum(),
                         a.history(),
                         &a.spectral,
+                        &a.motion,
                     ));
                 }
             }
@@ -2325,9 +2348,49 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                 if kind == FxKind::ChannelEq {
                     fx.params[..5].copy_from_slice(&[4.0, -3.5, 600.0, 1.4, 5.0]);
                 }
+                // The Tape Delay picture is of the moving echo field: a ping-pong echo with
+                // enough feedback that several nodes and their ripples are in the shot.
+                if kind == FxKind::Delay {
+                    fx.params[1] = 0.52; // Feedback
+                    fx.params[3] = 1.0; // Ping-Pong: echoes alternate L / R
+                    fx.params[4] = 0.4; // Mix
+                }
                 app.project.tracks[bass].inserts = vec![fx];
                 app.ui.mixer.fx_window = Some((bass, 0));
             }
+        }
+        // `motion-delay` / `motion-chorus` / `motion-phaser`: one note on the bass through
+        // that effect at a fixed position, so the motion pictures show the display animating
+        // with real audio at two different moments (the demo song's rhythmic bass restarts the
+        // Tape Delay's now line too often to photograph the sweep).
+        "motion-delay" | "motion-chorus" | "motion-phaser" => {
+            let kind = match kind {
+                "motion-delay" => FxKind::Delay,
+                "motion-chorus" => FxKind::Chorus,
+                _ => FxKind::Phaser,
+            };
+            let mut fx = Insert::new(kind);
+            if kind == FxKind::Delay {
+                fx.params[1] = 0.6; // Feedback
+                fx.params[3] = 1.0; // Ping-Pong: echoes alternate L / R
+                fx.params[4] = 0.45; // Mix
+            }
+            app.project.tracks[bass].inserts = vec![fx];
+            if let Some(region) = app.project.tracks[bass].regions.first_mut() {
+                // One note a moment after the transport starts, so the plug-in window's tap is
+                // already enabled when its attack arrives (the echo field's now line starts
+                // there), held for a minute so the picture can be taken at any frame.
+                region.notes = vec![model::Note {
+                    start: 16.0,
+                    len: 128.0,
+                    pitch: 40,
+                    vel: 110,
+                    muted: false,
+                }];
+            }
+            app.project.position_beats = 15.5;
+            app.project.playing = true;
+            app.ui.mixer.fx_window = Some((bass, 0));
         }
         "auto" => {
             app.ui.mixer.auto_editor.track = Some(piano_t);
@@ -2566,6 +2629,7 @@ fn main() -> eframe::Result {
                 clock_follow: clock_follow::ClockFollower::default(),
                 chase: mtc_in::Chase::default(),
                 updater: updater::Updater::new(),
+                watched_analyzer: None,
             };
             if !measuring {
                 app.ui.update_auto = updater::auto_enabled();

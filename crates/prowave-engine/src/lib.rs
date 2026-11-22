@@ -51,7 +51,7 @@ mod triple;
 mod wasapi;
 
 pub use crate::analysis::{tempo_curve, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE};
-pub use crate::analyzer::{AnalyzerTap, History, Spectrum};
+pub use crate::analyzer::{AnalyzerTap, History, Motion, MotionData, Spectrum};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::capture::{
     input_devices, Capture, CaptureError, InputInfo, InputSource, Recorded, MAX_INPUT_CHANNELS,
@@ -76,8 +76,9 @@ pub use crate::flex::{
 };
 pub use crate::fx::{
     delay_division_ms, delay_time_ms, eq_response_db, oversampling_factor, oversampling_latencies,
-    oversampling_latency, response_db, Chain, Fx, FxKind, ParamInfo, Pdc, AMP_CABS, AMP_MODELS,
-    DELAY_DIVISION_NAMES, MAX_FX_PARAMS, MAX_INSERTS, OVERSAMPLING_NAMES,
+    oversampling_latency, response_db, Chain, Fx, FxKind, FxMotion, MotionSource, ParamInfo, Pdc,
+    AMP_CABS, AMP_MODELS, DELAY_DIVISION_NAMES, MAX_FX_PARAMS, MAX_INSERTS, MAX_MOTION_VOICES,
+    OVERSAMPLING_NAMES,
 };
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{

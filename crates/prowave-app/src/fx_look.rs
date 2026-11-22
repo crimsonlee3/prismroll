@@ -355,6 +355,23 @@ pub mod tokens {
     pub fn bands(index: usize) -> Color32 {
         theme::palette().bands[index.min(5)]
     }
+    /// The stereo field's left side, cyan as the motion mockups draw the left echoes.
+    /// Darkened in the light palette so it still reads on white.
+    pub fn stereo_left() -> Color32 {
+        if crate::palette::light() {
+            Color32::from_rgb(0x0b, 0x76, 0xa8)
+        } else {
+            Color32::from_rgb(0x45, 0xc9, 0xff)
+        }
+    }
+    /// The stereo field's right side, orange as the motion mockups draw the right echoes.
+    pub fn stereo_right() -> Color32 {
+        if crate::palette::light() {
+            Color32::from_rgb(0xb3, 0x62, 0x12)
+        } else {
+            Color32::from_rgb(0xff, 0xa1, 0x4a)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -729,6 +746,162 @@ pub mod analysis {
         }
     }
 
+    /// Which time-based effect a [`Motion`] snapshot describes.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum MotionKind {
+        /// The watched insert is not a Tape Delay, Chorus or Phaser.
+        #[default]
+        None,
+        Delay,
+        Chorus,
+        Phaser,
+    }
+
+    /// What a time-based effect publishes to its display: the Tape Delay's smoothed time,
+    /// feedback and ping-pong, or the Chorus/Phaser LFO phase and voice offsets, plus the
+    /// per-side output level and the input onset counter the echo field's now line follows.
+    ///
+    /// The engine's tap publishes this about 120 times a second from the audio thread; the
+    /// display only ever reads this copy.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Motion {
+        pub kind: MotionKind,
+        /// The effect is processing (not bypassed): a bypassed display holds still, at 40 %.
+        pub active: bool,
+        /// Tape Delay: the smoothed delay time the engine is playing, in ms, per side.
+        pub delay_ms: [f32; 2],
+        pub feedback: f32,
+        pub ping_pong: f32,
+        pub mix: f32,
+        /// Chorus and Phaser: the LFO phase in turns (0..1) and its rate in Hz.
+        pub phase: f32,
+        pub rate_hz: f32,
+        /// Chorus: depth in ms. Phaser: sweep amount (0..1).
+        pub depth: f32,
+        /// Chorus: the voices sounding, and each voice's delay in ms and pan (-1..1).
+        pub voices: u8,
+        pub voice_delay_ms: [f32; 4],
+        pub voice_pan: [f32; 4],
+        /// Phaser: allpass stages, the notch centre now in Hz, the allpass coefficient the
+        /// audio thread is filtering with, and the feedback.
+        pub stages: u8,
+        pub center_hz: f32,
+        pub allpass_a: f32,
+        /// The insert's output peak per side and its input peak, in dBFS (envelope-followed).
+        pub level_db: [f32; 2],
+        pub input_db: f32,
+        /// Rising edges of the input past -30 dBFS since the window opened.
+        pub onset_count: u32,
+        /// The sample rate the motion was measured at (the phaser's response curve needs it).
+        pub sample_rate: f32,
+    }
+
+    impl Motion {
+        /// The engine's published motion, mapped into the display's copy.
+        pub fn from_engine(data: &prowave_engine::MotionData) -> Self {
+            use prowave_engine::MotionSource;
+            let kind = match data.motion.source {
+                MotionSource::Delay => MotionKind::Delay,
+                MotionSource::Chorus => MotionKind::Chorus,
+                MotionSource::Phaser => MotionKind::Phaser,
+                MotionSource::None => MotionKind::None,
+            };
+            Self {
+                kind,
+                active: data.motion.active,
+                delay_ms: data.motion.delay_ms,
+                feedback: data.motion.feedback,
+                ping_pong: data.motion.ping_pong,
+                mix: data.motion.mix,
+                phase: data.motion.phase,
+                rate_hz: data.motion.rate_hz,
+                depth: data.motion.depth,
+                voices: data.motion.voices,
+                voice_delay_ms: data.motion.voice_delay_ms,
+                voice_pan: data.motion.voice_pan,
+                stages: data.motion.stages,
+                center_hz: data.motion.center_hz,
+                allpass_a: data.motion.allpass_a,
+                level_db: data.level_db,
+                input_db: data.input_db,
+                onset_count: data.onset_count,
+                sample_rate: if data.sample_rate > 0.0 {
+                    data.sample_rate
+                } else {
+                    48_000.0
+                },
+            }
+        }
+
+        /// Whether there is signal to animate: an input or output level above -60 dBFS. This
+        /// is the gate the windows use to ask for repaints — at rest the animation holds still
+        /// and the window stops asking.
+        pub fn has_signal(&self) -> bool {
+            self.kind != MotionKind::None
+                && self.active
+                && (self.input_db > -60.0 || self.level_db[0] > -60.0 || self.level_db[1] > -60.0)
+        }
+
+        /// A Tape Delay fixture for tests and the layout pictures: a 375 ms ping-pong echo at
+        /// 35 % feedback, output on both sides.
+        #[allow(dead_code)]
+        pub fn delay_fixture() -> Self {
+            Self {
+                kind: MotionKind::Delay,
+                active: true,
+                delay_ms: [375.0, 375.0],
+                feedback: 0.35,
+                ping_pong: 1.0,
+                mix: 0.35,
+                level_db: [-9.0, -12.0],
+                input_db: -18.0,
+                sample_rate: 48_000.0,
+                ..Self::default()
+            }
+        }
+
+        /// A Chorus fixture for tests: two voices, 0.6 Hz, 3 ms depth, mid-phase.
+        #[allow(dead_code)]
+        pub fn chorus_fixture() -> Self {
+            Self {
+                kind: MotionKind::Chorus,
+                active: true,
+                phase: 0.42,
+                rate_hz: 0.6,
+                depth: 3.0,
+                mix: 0.5,
+                voices: 2,
+                voice_delay_ms: [13.9, 10.4, 0.0, 0.0],
+                voice_pan: [-1.0, 1.0, 0.0, 0.0],
+                level_db: [-10.0, -10.0],
+                input_db: -16.0,
+                sample_rate: 48_000.0,
+                ..Self::default()
+            }
+        }
+
+        /// A Phaser fixture for tests: four allpass stages around a 900 Hz centre.
+        #[allow(dead_code)]
+        pub fn phaser_fixture() -> Self {
+            Self {
+                kind: MotionKind::Phaser,
+                active: true,
+                phase: 0.3,
+                rate_hz: 0.4,
+                depth: 0.7,
+                mix: 0.5,
+                stages: 4,
+                center_hz: 900.0,
+                allpass_a: 0.64,
+                feedback: 0.4,
+                level_db: [-10.0, -10.0],
+                input_db: -16.0,
+                sample_rate: 48_000.0,
+                ..Self::default()
+            }
+        }
+    }
+
     /// One snapshot of everything the analyzer tap gives the GUI.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Live {
@@ -737,6 +910,9 @@ pub mod analysis {
         pub history: Option<History>,
         /// The watched EQ's per-bin spectral dynamic gain (Pro-Q spectral-mode display).
         pub spectral: Option<SpectralCurve>,
+        /// The watched time-based effect's motion (the Tape Delay echo field, the chorus and
+        /// phaser displays), when one of those windows is open.
+        pub motion: Option<Motion>,
         /// Bumped by the publisher; the drawing code uses it to skip re-copying unchanged data.
         pub revision: u64,
     }
@@ -761,6 +937,7 @@ pub mod analysis {
             spectrum: &prowave_engine::Spectrum,
             history: &prowave_engine::History,
             spectral: &prowave_engine::analyzer::SpectralGain,
+            motion: &prowave_engine::Motion,
         ) -> Self {
             let bins = spectrum.bins().to_vec();
             let one = Spectrum::log_spaced(bins, spectrum.sample_rate());
@@ -772,6 +949,7 @@ pub mod analysis {
                     spectral.bins().to_vec(),
                     spectral.active(),
                 )),
+                motion: Some(Motion::from_engine(&motion.data())),
                 revision: 1,
             }
         }
@@ -803,6 +981,7 @@ pub mod analysis {
                 post: None,
                 history: Some(History::fixture()),
                 spectral: Some(SpectralCurve::fixture()),
+                motion: None,
                 revision: 0,
             },
             Some("post") => Live {
@@ -810,6 +989,7 @@ pub mod analysis {
                 post: Some(post_of(&Spectrum::fixture())),
                 history: Some(History::fixture()),
                 spectral: Some(SpectralCurve::fixture()),
+                motion: None,
                 revision: 0,
             },
             _ => Live::default(),
