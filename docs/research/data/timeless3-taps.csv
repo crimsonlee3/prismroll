@@ -1,0 +1,35 @@
+# FabFilter / Timeless 3 (61756d66:46335473:46616246), impulse into the delay, 4 s captured, peaks above -70 dB at least 1 ms apart, time after the impulse with latency removed, 48000 Hz, block 1024, latency 0 samples
+# set Mix = 100% (raw 1; read back raw 1.000000)
+# set Wet Level = 0.00 dB (raw 1; read back raw 1.000000)
+# set Feedback = 0.00% (raw 0; read back raw 0.000000)
+# set Delay Time = 200.0 ms (raw 0.215747; read back raw 0.215747)
+# set Delay Tap Main Enabled = Disabled (raw 0; read back raw 0.000000)
+# set Delay Tap 1 Used = Used (raw 1; read back raw 1.000000)
+# set Delay Tap 1 Level = 0.00 dB (raw 1; read back raw 1.000000)
+# set Delay Tap 1 Time Factor = 25.0% (raw 0.25; read back raw 0.250000)
+# set Delay Tap 1 Pan = -1.00 (raw -1; read back raw -1.000000)
+# set Delay Tap 2 Used = Used (raw 1; read back raw 1.000000)
+# set Delay Tap 2 Level = 0.00 dB (raw 1; read back raw 1.000000)
+# set Delay Tap 2 Time Factor = 50.0% (raw 0.5; read back raw 0.500000)
+# set Delay Tap 2 Pan = 0.00 (raw 0; read back raw 0.000000)
+# set Delay Tap 3 Used = Used (raw 1; read back raw 1.000000)
+# set Delay Tap 3 Level = 0.00 dB (raw 1; read back raw 1.000000)
+# set Delay Tap 3 Time Factor = 75.0% (raw 0.75; read back raw 0.750000)
+# set Delay Tap 3 Pan = 1.00 (raw 1; read back raw 1.000000)
+input,channel,t_ms,level_db,sign
+L,L,50.479,-17.21,1
+L,L,53.042,-53.74,1
+L,L,100.875,-17.51,1
+L,L,103.417,-53.74,1
+R,R,100.333,-17.33,1
+R,R,102.896,-53.73,1
+R,R,150.500,-17.49,1
+R,R,153.042,-53.73,1
+LR,L,50.188,-17.41,1
+LR,L,52.729,-53.74,1
+LR,L,100.250,-17.48,1
+LR,L,102.792,-53.74,1
+LR,R,101.250,-17.44,1
+LR,R,103.792,-53.74,1
+LR,R,151.771,-17.48,1
+LR,R,154.312,-53.75,1
