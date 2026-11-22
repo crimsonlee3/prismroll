@@ -578,8 +578,7 @@ and creates the matching unit above with converted values. A conversion table pe
 parameter → our parameter, with value curves) is the first ticket for `dynamics` and `eq`; null
 tests against Logic bounces at −60 dB as AGENTS.md asks.
 
-Size and look: faceplate 1180 px wide (S/M/L/XL scale it), rack ears 46 px with two oval screws,
-brushed panel = base colour + 3 px hairline pattern + top-light/bottom-dark gradient, knobs with
+Size and look (photoreal pass, 22 Nov): faceplate 1180 px wide (S/M/L/XL scale it); finish per unit: brushed black (FET 76), brushed silver (Opto 2A, Classic VCA), grained paint (Bus VCA, Graphic 560), hammertone (Console 73, Tube EQP, Tube MEQ) — render the texture once per size into a cached texture; folded rack ears 46 px with phillips screws in oval slots; 1 px top highlight, 2 px bottom shadow, edge vignette; silkscreen text with a 0.8 px offset shadow; VU with metal bezel, warm backlight and glass reflection; chrome toggles on hex nuts; knobs with skirt knurl, metal centre cap and a specular highlight, knobs with
 skirts (40 knurls) or pointer-shaped selector knobs, VU = cream face, red zone from +0, needle with
 glass highlight. All drawable in egui; cache the panel as a texture.
 

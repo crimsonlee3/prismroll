@@ -26,27 +26,78 @@ def defs():
             '<radialGradient id="vu" cx="50%" cy="100%" r="110%"><stop offset="0" stop-color="#fff6dc"/><stop offset="1" stop-color="#e6d6a6"/></radialGradient>'
             '<filter id="ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#000" flood-opacity="0.55"/></filter>'
             '<filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="2.5"/></filter>'
+            # brushed metal: long horizontal noise streaks
+            '<filter id="fbrush" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.0025 0.75" numOctaves="3" seed="3"/>'
+            '<feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.55 -0.12"/></filter>'
+            '<filter id="fbrushd" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.003 0.9" numOctaves="2" seed="9"/>'
+            '<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.6 -0.15"/></filter>'
+            # hammertone: lit bumpy texture
+            '<filter id="fhammer" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="3" seed="5" result="n"/>'
+            '<feDiffuseLighting in="n" surfaceScale="2.2" lighting-color="#fff" result="l"><feDistantLight azimuth="235" elevation="55"/></feDiffuseLighting>'
+            '<feColorMatrix in="l" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  -0.9 0 0 0 0.62"/></filter>'
+            # fine paint grain
+            '<filter id="fgrain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="2"/>'
+            '<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0.35 0"/></filter>'
+            '<radialGradient id="vig" cx="50%" cy="45%" r="75%"><stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.38"/></radialGradient>'
+            '<linearGradient id="bevel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.28"/><stop offset="0.04" stop-color="#fff" stop-opacity="0"/><stop offset="0.95" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.45"/></linearGradient>'
+            '<radialGradient id="spec" cx="38%" cy="28%" r="45%"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>'
+            '<radialGradient id="cap" cx="40%" cy="32%" r="75%"><stop offset="0" stop-color="#f4f6f9"/><stop offset="0.5" stop-color="#b9c0ca"/><stop offset="1" stop-color="#5d646e"/></radialGradient>'
+            '<radialGradient id="screw" cx="38%" cy="30%" r="80%"><stop offset="0" stop-color="#eef1f5"/><stop offset="0.55" stop-color="#9aa1ab"/><stop offset="1" stop-color="#3c4148"/></radialGradient>'
+            '<linearGradient id="chrome" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d737c"/><stop offset="0.35" stop-color="#f5f7fa"/><stop offset="0.6" stop-color="#aeb4bd"/><stop offset="1" stop-color="#4a4f57"/></linearGradient>'
+            '<linearGradient id="bezelg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a5f68"/><stop offset="0.5" stop-color="#1b1d21"/><stop offset="1" stop-color="#0a0b0d"/></linearGradient>'
+            '<radialGradient id="backlight" cx="50%" cy="85%" r="80%"><stop offset="0" stop-color="#ffd58a" stop-opacity="0.55"/><stop offset="1" stop-color="#ffd58a" stop-opacity="0"/></radialGradient>'
+            '<linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.42"/><stop offset="0.38" stop-color="#fff" stop-opacity="0.06"/><stop offset="0.39" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
             '</defs>')
 
 
+TEX = {"FET 76": "brushd", "OPTO 2A": "brush", "BUS VCA": "grain", "CLASSIC VCA": "brush", "CONSOLE 73": "hammer",
+       "GRAPHIC 560": "grain", "TUBE EQP": "hammer", "TUBE MEQ": "hammer"}
+
+
+def screw(x, y, r=7):
+    return (f'<circle cx="{x}" cy="{y + 1.2:.1f}" r="{r + 1}" fill="#000" fill-opacity="0.5"/>'
+            f'<circle cx="{x}" cy="{y:.1f}" r="{r}" fill="url(#screw)"/>'
+            f'<path d="M{x - r * 0.55:.1f} {y:.1f}h{r * 1.1:.1f}M{x:.1f} {y - r * 0.55:.1f}v{r * 1.1:.1f}" stroke="#2a2e34" stroke-width="1.6" stroke-linecap="round"/>'
+            f'<path d="M{x - r * 0.55:.1f} {y + 0.8:.1f}h{r * 1.1:.1f}" stroke="#fff" stroke-opacity="0.35" stroke-width="0.6"/>')
+
+
+def etxt(x, y, t, size, w, col, ls=1.0, anchor="start", op=1.0):
+    """Engraved/printed text: a 0.8 px light or dark offset under the ink, like silkscreen on metal."""
+    light = col.lower() in ("#e9edf3", "#eef1f5", "#ffffff") or col.lower().startswith("#e") or col.lower().startswith("#f")
+    sh = "#000" if light else "#fff"
+    return (f'<text x="{x}" y="{y + 0.8:.1f}" text-anchor="{anchor}" font-family="Inter" font-size="{size}" font-weight="{w}" letter-spacing="{ls}" fill="{sh}" fill-opacity="{0.45 if light else 0.35}">{t}</text>'
+            f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-family="Inter" font-size="{size}" font-weight="{w}" letter-spacing="{ls}" fill="{col}" fill-opacity="{op}">{t}</text>')
+
+
 def panel(h, col, label, model, sub, txt=INK, dark=True):
-    s = [f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="{col}"/>',
-         f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="url(#hair)"/>',
+    tex = TEX.get(model, "grain")
+    filt = {"brush": "fbrush", "brushd": "fbrushd", "hammer": "fhammer", "grain": "fgrain"}[tex]
+    s = [f'<rect x="0" y="3" width="{PW}" height="{h}" rx="6" fill="#000" fill-opacity="0.6"/>',
+         f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="{col}"/>',
+         f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="#000" filter="url(#{filt})"/>',
          f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="url(#brush)"/>',
-         f'<rect x="0.5" y="0.5" width="{PW - 1}" height="{h - 1}" rx="5.5" fill="none" stroke="#fff" stroke-opacity="0.12"/>']
+         f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="url(#vig)"/>',
+         # rack ears: separate folded strips, slightly darker, with a crease
+         f'<rect x="0" y="0" width="{EAR}" height="{h}" rx="6" fill="#000" fill-opacity="0.16"/><rect x="{PW - EAR}" y="0" width="{EAR}" height="{h}" rx="6" fill="#000" fill-opacity="0.16"/>',
+         f'<line x1="{EAR}" y1="2" x2="{EAR}" y2="{h - 2}" stroke="#000" stroke-opacity="0.45"/><line x1="{EAR + 1}" y1="2" x2="{EAR + 1}" y2="{h - 2}" stroke="#fff" stroke-opacity="0.12"/>',
+         f'<line x1="{PW - EAR}" y1="2" x2="{PW - EAR}" y2="{h - 2}" stroke="#000" stroke-opacity="0.45"/><line x1="{PW - EAR + 1}" y1="2" x2="{PW - EAR + 1}" y2="{h - 2}" stroke="#fff" stroke-opacity="0.12"/>',
+         f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="url(#bevel)"/>',
+         f'<rect x="0.5" y="0.5" width="{PW - 1}" height="{h - 1}" rx="5.5" fill="none" stroke="#fff" stroke-opacity="0.18"/>']
     for x in (EAR / 2, PW - EAR / 2):
         for y in (h * 0.2, h * 0.8) if h > 120 else (h / 2,):
-            s.append(f'<ellipse cx="{x}" cy="{y:.1f}" rx="9" ry="5.5" fill="#000" fill-opacity="0.55"/>'
-                     f'<ellipse cx="{x}" cy="{y - 0.8:.1f}" rx="7.5" ry="4.2" fill="#c9ced6"/><line x1="{x - 5}" y1="{y - 0.8:.1f}" x2="{x + 5}" y2="{y - 0.8:.1f}" stroke="#6b717b" stroke-width="1.2"/>')
-    s.append(f'<line x1="{EAR}" y1="6" x2="{EAR}" y2="{h - 6}" stroke="#000" stroke-opacity="0.25"/><line x1="{PW - EAR}" y1="6" x2="{PW - EAR}" y2="{h - 6}" stroke="#000" stroke-opacity="0.25"/>')
-    # our brand + model
-    s.append(f'<text x="{EAR + 18}" y="28" font-family="Inter" font-size="11" font-weight="700" letter-spacing="2.5" fill="{txt}" fill-opacity="0.85">PRO WAVE</text>')
-    s.append(f'<text x="{EAR + 18}" y="50" font-family="Inter" font-size="20" font-weight="700" letter-spacing="1" fill="{txt}">{model}</text>')
-    s.append(f'<text x="{EAR + 18}" y="66" font-family="Inter" font-size="9.5" font-weight="500" letter-spacing="1.5" fill="{txt}" fill-opacity="0.65">{sub}</text>')
+            s.append(f'<rect x="{x - 10}" y="{y - 6:.1f}" width="20" height="12" rx="6" fill="#000" fill-opacity="0.65"/>')
+            s.append(screw(x, y, 6.5))
+    s.append(etxt(EAR + 18, 28, "PRO WAVE", 11, 700, txt, 2.5, op=0.9))
+    s.append(etxt(EAR + 18, 50, model, 20, 800, txt, 1))
+    s.append(etxt(EAR + 18, 66, sub, 9.5, 500, txt, 1.5, op=0.7))
     return "".join(s)
 
 
 def lab(x, y, t, size=9, col=INK, anchor="middle", w=600, op=0.9):
+    return etxt(x, y, t, size, w, col, 1.2, anchor, op)
+
+
+def _lab_flat(x, y, t, size=9, col=INK, anchor="middle", w=600, op=0.9):
     return f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" font-family="Inter" font-size="{size}" font-weight="{w}" letter-spacing="1.2" fill="{col}" fill-opacity="{op}">{t}</text>'
 
 
@@ -79,23 +130,31 @@ def knob(cx, cy, r, frac, kind="kb", scale=None, title=None, col=INK, pointer="#
         s.append(f'<circle cx="{cx}" cy="{cy}" r="{r * 0.9:.1f}" fill="#000" fill-opacity="0.35" filter="url(#ds)"/>')
         s.append(f'<path d="{d}" fill="url(#{kind})" stroke="#000" stroke-opacity="0.5" filter="url(#ds)"/>')
         s.append(f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{tip[0]:.1f}" y2="{tip[1]:.1f}" stroke="{pointer}" stroke-width="2" stroke-linecap="round"/>')
+        s.append(f'<circle cx="{cx - r * 0.15:.1f}" cy="{cy - r * 0.2:.1f}" r="{r * 0.5:.1f}" fill="url(#spec)"/>')
         return "".join(s)
     # skirted round knob
-    s.append(f'<circle cx="{cx}" cy="{cy + 2}" r="{r + 2}" fill="#000" fill-opacity="0.45" filter="url(#ds)"/>')
+    s.append(f'<circle cx="{cx + 1.5}" cy="{cy + 4}" r="{r + 3}" fill="#000" fill-opacity="0.55" filter="url(#ds)"/>')
     s.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="url(#{kind})"/>')
     for k in range(40):
         a = math.radians(k * 9)
         s.append(f'<line x1="{cx + math.sin(a) * (r - 1):.1f}" y1="{cy - math.cos(a) * (r - 1):.1f}" x2="{cx + math.sin(a) * (r - r * 0.16):.1f}" y2="{cy - math.cos(a) * (r - r * 0.16):.1f}" stroke="#000" stroke-opacity="0.3"/>')
     s.append(f'<circle cx="{cx}" cy="{cy}" r="{r * 0.78:.1f}" fill="url(#{kind})" stroke="#fff" stroke-opacity="0.15"/>')
+    if kind == "kb" and r >= 18:
+        s.append(f'<circle cx="{cx}" cy="{cy}" r="{r * 0.42:.1f}" fill="url(#cap)" stroke="#000" stroke-opacity="0.35"/>')
+    s.append(f'<line x1="{cx + math.sin(ar) * r * 0.25:.1f}" y1="{cy - math.cos(ar) * r * 0.25:.1f}" x2="{cx + math.sin(ar) * (r - 3):.1f}" y2="{cy - math.cos(ar) * (r - 3):.1f}" stroke="#000" stroke-opacity="0.5" stroke-width="{max(2, r * 0.09) + 1.2:.1f}" stroke-linecap="round"/>')
     s.append(f'<line x1="{cx + math.sin(ar) * r * 0.25:.1f}" y1="{cy - math.cos(ar) * r * 0.25:.1f}" x2="{cx + math.sin(ar) * (r - 3):.1f}" y2="{cy - math.cos(ar) * (r - 3):.1f}" stroke="{pointer}" stroke-width="{max(2, r * 0.09):.1f}" stroke-linecap="round"/>')
+    s.append(f'<ellipse cx="{cx - r * 0.18:.1f}" cy="{cy - r * 0.3:.1f}" rx="{r * 0.62:.1f}" ry="{r * 0.42:.1f}" fill="url(#spec)"/>')
     return "".join(s)
 
 
 def vu(x, y, w, h, needle=0.55, label="VU", red_from=0.72):
     cx, cy = x + w / 2, y + h * 1.05
     R = h * 0.92
-    s = [f'<rect x="{x - 6}" y="{y - 6}" width="{w + 12}" height="{h + 12}" rx="7" fill="#0c0d10"/>',
-         f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4" fill="url(#vu)"/>']
+    s = [f'<rect x="{x - 9}" y="{y - 6}" width="{w + 18}" height="{h + 18}" rx="9" fill="#000" fill-opacity="0.55" filter="url(#ds)"/>',
+         f'<rect x="{x - 9}" y="{y - 9}" width="{w + 18}" height="{h + 18}" rx="9" fill="url(#bezelg)"/>',
+         f'<rect x="{x - 2}" y="{y - 2}" width="{w + 4}" height="{h + 4}" rx="5" fill="#000"/>',
+         f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4" fill="url(#vu)"/>',
+         f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4" fill="url(#backlight)"/>']
     marks = [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3]
     for i, m in enumerate(marks):
         f = i / (len(marks) - 1)
@@ -112,16 +171,19 @@ def vu(x, y, w, h, needle=0.55, label="VU", red_from=0.72):
     an = math.radians(-50 + 100 * needle)
     s.append(f'<clipPath id="vc{int(x)}{int(y)}"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4"/></clipPath>')
     s.append(f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{cx + math.sin(an) * R * 0.95:.1f}" y2="{cy - math.cos(an) * R * 0.95:.1f}" stroke="#111" stroke-width="1.4" clip-path="url(#vc{int(x)}{int(y)})"/>')
-    s.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h * 0.35:.1f}" rx="4" fill="#fff" fill-opacity="0.18"/>')
+    s.append(f'<circle cx="{cx:.1f}" cy="{y + h - 4:.1f}" r="6" fill="#1b1d21"/>')
+    s.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4" fill="url(#glass)"/>')
+    s.append(f'<rect x="{x + 0.5}" y="{y + 0.5}" width="{w - 1}" height="{h - 1}" rx="4" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="3"/>')
     return "".join(s)
 
 
 def toggle(x, y, up=True, top="", bot="", col=INK):
-    s = [f'<circle cx="{x}" cy="{y}" r="9" fill="#2a2d33" stroke="#000" stroke-opacity="0.5"/><circle cx="{x}" cy="{y}" r="6" fill="#9aa1ab"/>']
+    hexp = " ".join(f"{x + 10 * math.cos(math.radians(a)):.1f},{y + 10 * math.sin(math.radians(a)):.1f}" for a in range(0, 360, 60))
+    s = [f'<circle cx="{x + 1}" cy="{y + 2}" r="11" fill="#000" fill-opacity="0.5"/>', f'<polygon points="{hexp}" fill="url(#screw)" stroke="#000" stroke-opacity="0.4"/>', f'<circle cx="{x}" cy="{y}" r="5.5" fill="url(#cap)"/>']
     ty = y - 16 if up else y + 16
     y0, hh = (ty, 16) if up else (y, 16)
-    s.append(f'<rect x="{x - 2.5}" y="{y0 - 2}" width="5" height="{hh + 4}" rx="2.5" fill="#d9dde3" stroke="#000" stroke-opacity="0.4"/>'
-             f'<circle cx="{x}" cy="{ty}" r="3.6" fill="#eef1f5" stroke="#000" stroke-opacity="0.4"/>')
+    s.append(f'<rect x="{x - 2.8}" y="{y0 - 2}" width="5.6" height="{hh + 4}" rx="2.8" fill="url(#chrome)" stroke="#000" stroke-opacity="0.45"/>'
+             f'<circle cx="{x}" cy="{ty}" r="4.2" fill="url(#cap)" stroke="#000" stroke-opacity="0.45"/>')
     if top:
         s.append(lab(x, y - 24, top, 8, col))
     if bot:
