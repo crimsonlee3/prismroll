@@ -86,28 +86,3 @@ pub fn apply_if_needed(ctx: &egui::Context) {
         apply(ctx);
     }
 }
-
-/// The background behind the window (the tracks-area lanes sit on it).
-pub fn bg() -> Color32 {
-    crate::palette::palette().app
-}
-
-/// The panel background.
-pub fn panel() -> Color32 {
-    crate::palette::palette().panel
-}
-
-/// The colour of a text cell's background.
-pub fn grid_bg() -> Color32 {
-    crate::palette::palette().lane
-}
-
-/// The primary text colour.
-pub fn text() -> Color32 {
-    crate::palette::palette().text
-}
-
-/// The accent ("blue") of the palette.
-pub fn accent_blue() -> Color32 {
-    crate::palette::palette().accent
-}

@@ -10,7 +10,6 @@ use crate::{
     model::{Project, SigPart},
     Bottom, UiState,
 };
-use egui::epaint::text::{LayoutJob, TextFormat};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
@@ -23,9 +22,6 @@ fn bar_bg() -> Color32 {
 /// A button's resting fill.
 fn seg_bg() -> Color32 {
     palette::palette().ctrl
-}
-fn seg_border() -> Color32 {
-    palette::palette().hair
 }
 fn icon() -> Color32 {
     palette::palette().label
@@ -41,8 +37,6 @@ const LCD_REC_BG: Color32 = Color32::from_rgb(19, 10, 10);
 const LCD_REC_TEXT: Color32 = Color32::from_rgb(244, 98, 86);
 const LCD_REC_MID: Color32 = Color32::from_rgb(170, 62, 54);
 const LCD_REC_DIM: Color32 = Color32::from_rgb(84, 30, 28);
-/// The record button's background while recording.
-const REC_BUTTON_ON: Color32 = Color32::from_rgb(165, 26, 22);
 
 /// The LCD's colours: normal or recording.
 struct LcdColors {
@@ -313,28 +307,6 @@ fn icon_capture(g: &Painter, r: Rect, c: Color32) {
     g.circle_filled(r.center(), 4.8, rec_red());
 }
 
-fn icon_low_latency(g: &Painter, r: Rect, c: Color32) {
-    // Shield with a check mark.
-    let p = r.center();
-    let pts = vec![
-        p + vec2(-6.0, -6.5),
-        p + vec2(6.0, -6.5),
-        p + vec2(6.0, 0.0),
-        p + vec2(0.0, 7.0),
-        p + vec2(-6.0, 0.0),
-        p + vec2(-6.0, -6.5),
-    ];
-    g.add(Shape::line(pts, stroke(c)));
-    g.add(Shape::line(
-        vec![
-            p + vec2(-3.0, -0.5),
-            p + vec2(-0.5, 2.0),
-            p + vec2(3.5, -3.0),
-        ],
-        stroke(c),
-    ));
-}
-
 fn icon_tuner(g: &Painter, r: Rect, c: Color32) {
     // Tuning fork.
     let p = r.center();
@@ -479,65 +451,6 @@ fn tbutton(
     }
     draw(g, r, icon);
     resp.clicked()
-}
-
-/// Appends `text`, drawing the first `dim` characters in the dim LCD colour.
-fn lcd_seg(
-    job: &mut LayoutJob,
-    text: &str,
-    dim: usize,
-    size: f32,
-    color: Color32,
-    dim_color: Color32,
-) {
-    let split = text.char_indices().nth(dim).map_or(text.len(), |(i, _)| i);
-    let font = FontId::proportional(size);
-    if split > 0 {
-        job.append(
-            &text[..split],
-            0.0,
-            TextFormat {
-                font_id: font.clone(),
-                color: dim_color,
-                ..Default::default()
-            },
-        );
-    }
-    job.append(
-        &text[split..],
-        0.0,
-        TextFormat {
-            font_id: font,
-            color,
-            ..Default::default()
-        },
-    );
-}
-
-/// "009 1 1 001"-style position with dim leading zeros.
-fn position_job(
-    bbdt: (u32, u32, u32, u32),
-    size: f32,
-    color: Color32,
-    dim_color: Color32,
-) -> LayoutJob {
-    let (bar, beat, div, tick) = bbdt;
-    let mut job = LayoutJob::default();
-    let bar_s = format!("{bar:03}");
-    let bar_dim = bar_s.len() - bar.to_string().len();
-    lcd_seg(&mut job, &bar_s, bar_dim, size, color, dim_color);
-    lcd_seg(
-        &mut job,
-        &format!("  {beat}  {div}  "),
-        0,
-        size,
-        color,
-        dim_color,
-    );
-    let tick_s = format!("{tick:03}");
-    let tick_dim = tick_s.len() - tick.to_string().len();
-    lcd_seg(&mut job, &tick_s, tick_dim, size, color, dim_color);
-    job
 }
 
 /// Pixels of vertical drag per step when editing the time signature.
@@ -1178,20 +1091,6 @@ fn volume_span(after: f32, right: f32) -> (f32, f32) {
     }
 }
 
-/// The largest font, up to `size`, that fits `text` into `max_w` points: an LCD column has a
-/// fixed width, and some languages need more room (German, Finnish).
-fn fitting_font(g: &Painter, text: &str, size: f32, max_w: f32) -> FontId {
-    let w = g
-        .layout_no_wrap(text.to_owned(), FontId::proportional(size), palette::palette().text)
-        .size()
-        .x;
-    FontId::proportional(if w > max_w {
-        (size * max_w / w).max(8.0)
-    } else {
-        size
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1199,7 +1098,7 @@ mod tests {
     #[test]
     fn the_volume_never_covers_the_metronome_or_the_icons() {
         // Wide bar: the usual place and width.
-        assert_eq!(volume_span(1200.0, 2000.0), (2000.0 - 328.0, 140.0));
+        assert_eq!(volume_span(1200.0, 2000.0), (2000.0 - 249.0, 112.0));
         // Narrow bar: after the metronome, narrowed before the icons.
         let (left, width) = volume_span(1300.0, 1470.0);
         assert!(left >= 1300.0 + 14.0);

@@ -3486,6 +3486,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         let row = Rect::from_min_size(pos2(lanes.left(), y), vec2(lanes.width(), row_h));
         if v.track_selected(p, i) {
             g.rect_filled(row, 0.0, lane_sel());
+        } else {
+            // Handoff §1: lanes alternate `lane` / `lane_alt`.
+            g.rect_filled(
+                row,
+                0.0,
+                if i % 2 == 0 { lane_bg() } else { lane_alt_bg() },
+            );
         }
         if p.tracks[i].kind == TrackKind::Folder {
             g.rect_filled(row, 0.0, Color32::from_white_alpha(10));
@@ -5257,9 +5264,9 @@ mod flex_marker_tests {
         for _ in 0..2 {
             h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
         }
-        // The lanes start at x 340 (the track headers); at the default zoom a bar is 62
-        // points wide, so the two-bar region runs to x 464 and the marker is halfway, at 402.
-        let marker = pos2(402.0, 84.0);
+        // The lanes start at HEADER_W (the track headers); at the default zoom a bar is 62
+        // points wide, so the two-bar region runs to HEADER_W + 124 and the marker is halfway.
+        let marker = pos2(HEADER_W + 62.0, 84.0);
         h.drag(
             &[marker, marker + vec2(15.0, 0.0), marker + vec2(30.0, 0.0)],
             PointerButton::Primary,
@@ -5283,8 +5290,8 @@ mod flex_marker_tests {
         for _ in 0..2 {
             h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
         }
-        // The region runs from x 340 to 464 (two bars at the default zoom).
-        let (left, width) = (340.0, 124.0);
+        // The region runs from HEADER_W to HEADER_W + 124 (two bars at the default zoom).
+        let (left, width) = (HEADER_W, 124.0);
         let marker = pos2(left + width / 2.0, 84.0);
         h.drag(
             &[marker, marker + vec2(10.0, 0.0)],
@@ -5358,7 +5365,7 @@ mod flex_marker_tests {
             h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
         }
         // A quarter into the region (half a second), away from the marker at one second.
-        let empty = pos2(371.0, 84.0);
+        let empty = pos2(HEADER_W + 31.0, 84.0);
         for _ in 0..2 {
             h.click(empty, |ui| show(ui, &mut p, &mut s, &meters));
         }
