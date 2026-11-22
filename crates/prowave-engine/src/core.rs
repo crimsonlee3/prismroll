@@ -2694,6 +2694,81 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_gain_of_minus_six_db_halves_the_level_before_the_fades() {
+        let (mut core, mut tx, _) = rig();
+        let (mut producer, consumer) = rtrb::RingBuffer::new(8);
+        // -6.0206 dB is exactly half the amplitude; a linear fade in over one beat is half
+        // way through at beat 0.5, so the two together are a quarter of the sample.
+        let clip = AudioClip::new(
+            0,
+            0.0,
+            48_000,
+            ClipEdit {
+                gain_db: -6.0206,
+                fade_in_beats: 1.0,
+                fade_curve: FadeCurve::Linear,
+                ..ClipEdit::default()
+            },
+            consumer,
+            Arc::new(ClipShared::default()),
+        );
+        let song = Song::new(vec![], vec![TrackMix::default()]).with_clips(vec![clip]);
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        // The Stereo Out fader starts at 0.8; put it at unity so the clip is what is measured.
+        assert!(tx.push(Command::SetMasterGain { linear: 1.0 }).is_ok());
+        assert!(tx.push(Command::SetPosition { beat: 0.5 }).is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut []));
+        let clip = &core.song.clips[0];
+        assert!(producer
+            .push(Block {
+                gen: clip.gen,
+                start: clip.pos as u64,
+                frames: 1024,
+                data: [1.0; 2048],
+            })
+            .is_ok());
+        let mut out = [0.0; 2];
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut out));
+        for s in out {
+            assert!(
+                (s - 0.25).abs() < 2e-3,
+                "sample {s}, not a quarter of full scale"
+            );
+        }
+        // The same clip at 0 dB is half way through its fade: 0.5.
+        let (mut producer, consumer) = rtrb::RingBuffer::new(8);
+        let clip = AudioClip::new(
+            0,
+            0.0,
+            48_000,
+            ClipEdit {
+                fade_in_beats: 1.0,
+                fade_curve: FadeCurve::Linear,
+                ..ClipEdit::default()
+            },
+            consumer,
+            Arc::new(ClipShared::default()),
+        );
+        let song = Song::new(vec![], vec![TrackMix::default()]).with_clips(vec![clip]);
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut []));
+        let clip = &core.song.clips[0];
+        assert!(producer
+            .push(Block {
+                gen: clip.gen,
+                start: clip.pos as u64,
+                frames: 1024,
+                data: [1.0; 2048],
+            })
+            .is_ok());
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut out));
+        for s in out {
+            assert!((s - 0.5).abs() < 2e-3, "sample {s} at unity gain");
+        }
+    }
+
+    #[test]
     fn fade_curves_preserve_reference_gain_inside_outside_and_overlapping_fades() {
         let (_producer, consumer) = rtrb::RingBuffer::new(8);
         let mut clip = AudioClip::new(
