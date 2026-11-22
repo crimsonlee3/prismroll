@@ -61,6 +61,16 @@ fn slot_gray() -> Color32 {
 fn plugin_blue() -> Color32 {
     palette::palette().slot
 }
+
+/// Ink on a plug-in/send slot: Logic's white on the dark palettes, the palette's text on the
+/// light one, where the slot is a pale blue.
+fn slot_ink() -> Color32 {
+    if crate::palette::light() {
+        palette::palette().text
+    } else {
+        Color32::WHITE
+    }
+}
 /// A plug-in in a project that is not installed here: its slot keeps its name and passes the
 /// sound through, and the orange says so.
 pub const PLUGIN_NOT_FOUND: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x1c);
@@ -400,8 +410,10 @@ fn small_button(
     }
     let txt = if on && on_col == solo_on() {
         Color32::BLACK
+    } else if on {
+        Color32::WHITE
     } else {
-        Color32::from_gray(0xe8)
+        palette::palette().text
     };
     g.text(
         r.center(),
@@ -527,7 +539,7 @@ fn eq_thumb(
             .collect();
         g.add(Shape::line(
             pts,
-            Stroke::new(1.2, Color32::from_rgb(0x8a, 0xb8, 0xf0)),
+            Stroke::new(1.2, palette::palette().accent),
         ));
     } else {
         g.text(
@@ -1034,14 +1046,14 @@ fn send_slot(
         if inactive {
             palette::palette().label
         } else {
-            Color32::WHITE
+            slot_ink()
         },
     );
     if send.pre {
         // The eye icon Logic shows on pre-fader sends.
         let c = pos2(slot_r.left() + 9.0, slot_r.center().y);
-        g.circle_stroke(c, 4.5, Stroke::new(1.0, Color32::WHITE));
-        g.circle_filled(c, 1.6, Color32::WHITE);
+        g.circle_stroke(c, 4.5, Stroke::new(1.0, slot_ink()));
+        g.circle_filled(c, 1.6, slot_ink());
     }
     hover_wash(ui, slot_r, &resp);
     egui::Popup::menu(&resp).show(|ui| {
@@ -1184,7 +1196,7 @@ fn insert_slot(
     let ink = if off {
         palette::palette().label
     } else {
-        Color32::WHITE
+        slot_ink()
     };
     // Logic draws the empty slot after the last plug-in at half height.
     let shown = if have.is_none() {
