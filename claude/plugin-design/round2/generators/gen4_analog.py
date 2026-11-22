@@ -47,10 +47,15 @@ def defs():
             '<linearGradient id="bezelg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a5f68"/><stop offset="0.5" stop-color="#1b1d21"/><stop offset="1" stop-color="#0a0b0d"/></linearGradient>'
             '<radialGradient id="backlight" cx="50%" cy="85%" r="80%"><stop offset="0" stop-color="#ffd58a" stop-opacity="0.55"/><stop offset="1" stop-color="#ffd58a" stop-opacity="0"/></radialGradient>'
             '<linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.42"/><stop offset="0.38" stop-color="#fff" stop-opacity="0.06"/><stop offset="0.39" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+            '<radialGradient id="chromeR" cx="40%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="0.35" stop-color="#cfd4db"/><stop offset="0.7" stop-color="#7d838c"/><stop offset="1" stop-color="#3a3e44"/></radialGradient>'
+            '<radialGradient id="turned" cx="45%" cy="35%" r="70%"><stop offset="0" stop-color="#f6f7f9"/><stop offset="0.6" stop-color="#b3b9c2"/><stop offset="1" stop-color="#80868f"/></radialGradient>'
+            '<linearGradient id="btnW" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfaf5"/><stop offset="1" stop-color="#cfcbbf"/></linearGradient>'
+            '<linearGradient id="btnD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d4148"/><stop offset="1" stop-color="#1c1e22"/></linearGradient>'
+            '<radialGradient id="kblk" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a4d53"/><stop offset="0.45" stop-color="#17181b"/><stop offset="1" stop-color="#050506"/></radialGradient>'
             '</defs>')
 
 
-TEX = {"FET 76": "brushd", "OPTO 2A": "brush", "BUS VCA": "grain", "CLASSIC VCA": "brush", "CONSOLE 73": "hammer",
+TEX = {"FET 76": "brushd", "": "brush", "BUS VCA": "grain", "CLASSIC VCA": "brush", "CONSOLE 73": "grain",
        "GRAPHIC 560": "grain", "TUBE EQP": "hammer", "TUBE MEQ": "hammer"}
 
 
@@ -69,8 +74,8 @@ def etxt(x, y, t, size, w, col, ls=1.0, anchor="start", op=1.0):
             f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-family="Inter" font-size="{size}" font-weight="{w}" letter-spacing="{ls}" fill="{col}" fill-opacity="{op}">{t}</text>')
 
 
-def panel(h, col, label, model, sub, txt=INK, dark=True):
-    tex = TEX.get(model, "grain")
+def panel(h, col, label, model, sub, txt=INK, dark=True, tex=None):
+    tex = tex or TEX.get(model, "grain")
     filt = {"brush": "fbrush", "brushd": "fbrushd", "hammer": "fhammer", "grain": "fgrain"}[tex]
     s = [f'<rect x="0" y="3" width="{PW}" height="{h}" rx="6" fill="#000" fill-opacity="0.6"/>',
          f'<rect x="0" y="0" width="{PW}" height="{h}" rx="6" fill="{col}"/>',
@@ -87,9 +92,10 @@ def panel(h, col, label, model, sub, txt=INK, dark=True):
         for y in (h * 0.2, h * 0.8) if h > 120 else (h / 2,):
             s.append(f'<rect x="{x - 10}" y="{y - 6:.1f}" width="20" height="12" rx="6" fill="#000" fill-opacity="0.65"/>')
             s.append(screw(x, y, 6.5))
-    s.append(etxt(EAR + 18, 28, "PRO WAVE", 11, 700, txt, 2.5, op=0.9))
-    s.append(etxt(EAR + 18, 50, model, 20, 800, txt, 1))
-    s.append(etxt(EAR + 18, 66, sub, 9.5, 500, txt, 1.5, op=0.7))
+    if model:
+        s.append(etxt(EAR + 18, 28, "PRO WAVE", 11, 700, txt, 2.5, op=0.9))
+        s.append(etxt(EAR + 18, 50, model, 20, 800, txt, 1))
+        s.append(etxt(EAR + 18, 66, sub, 9.5, 500, txt, 1.5, op=0.7))
     return "".join(s)
 
 
@@ -145,6 +151,63 @@ def knob(cx, cy, r, frac, kind="kb", scale=None, title=None, col=INK, pointer="#
     s.append(f'<line x1="{cx + math.sin(ar) * r * 0.25:.1f}" y1="{cy - math.cos(ar) * r * 0.25:.1f}" x2="{cx + math.sin(ar) * (r - 3):.1f}" y2="{cy - math.cos(ar) * (r - 3):.1f}" stroke="{pointer}" stroke-width="{max(2, r * 0.09):.1f}" stroke-linecap="round"/>')
     s.append(f'<ellipse cx="{cx - r * 0.18:.1f}" cy="{cy - r * 0.3:.1f}" rx="{r * 0.62:.1f}" ry="{r * 0.42:.1f}" fill="url(#spec)"/>')
     return "".join(s)
+
+
+def ckob(cx, cy, r, frac, sweep=270, dots=11, scale=None, title=None, col=INK, face="#121317"):
+    """Chrome knob on a black dial plate (1176-style): dial plate with printed ticks, knurled chrome skirt,
+    polished cap with a turned (concentric) finish, engraved pointer line, soft contact shadow."""
+    a0 = -sweep / 2
+    av = a0 + sweep * frac
+    s = []
+    plate = r * 1.55
+    s.append(f'<circle cx="{cx}" cy="{cy}" r="{plate:.1f}" fill="{face}" stroke="#000" stroke-opacity="0.6"/>')
+    s.append(f'<circle cx="{cx}" cy="{cy}" r="{plate - 1:.1f}" fill="none" stroke="#fff" stroke-opacity="0.08"/>')
+    for i in range(dots):
+        a = math.radians(a0 + sweep * i / (dots - 1))
+        x0, y0 = cx + math.sin(a) * (r + 4), cy - math.cos(a) * (r + 4)
+        x1, y1 = cx + math.sin(a) * (r + (10 if i % 2 == 0 else 7)), cy - math.cos(a) * (r + (10 if i % 2 == 0 else 7))
+        s.append(f'<line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x1:.1f}" y2="{y1:.1f}" stroke="{col}" stroke-width="1.3" stroke-opacity="0.9"/>')
+    if scale:
+        n = len(scale)
+        for i, t in enumerate(scale):
+            a = math.radians(a0 + sweep * i / (n - 1))
+            s.append(etxt(cx + math.sin(a) * (plate + 9), cy - math.cos(a) * (plate + 9) + 3, t, 8.5, 600, col, 0.3, "middle"))
+    if title:
+        s.append(lab(cx, cy + plate + 24, title, 9.5, col))
+    s.append(f'<circle cx="{cx + 1.5}" cy="{cy + 4}" r="{r + 2}" fill="#000" fill-opacity="0.6" filter="url(#ds)"/>')
+    # knurled chrome skirt
+    s.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="url(#chromeR)"/>')
+    for k in range(60):
+        a = math.radians(k * 6)
+        s.append(f'<line x1="{cx + math.sin(a) * (r - 0.5):.1f}" y1="{cy - math.cos(a) * (r - 0.5):.1f}" x2="{cx + math.sin(a) * (r * 0.8):.1f}" y2="{cy - math.cos(a) * (r * 0.8):.1f}" stroke="#000" stroke-opacity="{0.28 if k % 2 else 0.12}" stroke-width="1"/>')
+    # turned cap
+    s.append(f'<circle cx="{cx}" cy="{cy}" r="{r * 0.74:.1f}" fill="url(#turned)" stroke="#000" stroke-opacity="0.35"/>')
+    for k in range(1, 5):
+        s.append(f'<circle cx="{cx}" cy="{cy}" r="{r * 0.74 * k / 5:.1f}" fill="none" stroke="#fff" stroke-opacity="0.12"/>')
+    ar = math.radians(av)
+    s.append(f'<line x1="{cx + math.sin(ar) * r * 0.15:.1f}" y1="{cy - math.cos(ar) * r * 0.15:.1f}" x2="{cx + math.sin(ar) * r * 0.95:.1f}" y2="{cy - math.cos(ar) * r * 0.95:.1f}" stroke="#111" stroke-width="{max(2, r * 0.08):.1f}" stroke-linecap="round"/>')
+    s.append(f'<ellipse cx="{cx - r * 0.2:.1f}" cy="{cy - r * 0.35:.1f}" rx="{r * 0.55:.1f}" ry="{r * 0.3:.1f}" fill="url(#spec)"/>')
+    return "".join(s)
+
+
+def lamp(x, y, col="#ff2a1a", r=8):
+    """Jewel pilot lamp: chrome bezel ring, faceted lens with glow and a highlight."""
+    return (f'<circle cx="{x}" cy="{y}" r="{r + 14}" fill="{col}" fill-opacity="0.18" filter="url(#glow)"/>'
+            f'<circle cx="{x + 1}" cy="{y + 2}" r="{r + 4}" fill="#000" fill-opacity="0.55"/>'
+            f'<circle cx="{x}" cy="{y}" r="{r + 3.5}" fill="url(#chromeR)"/>'
+            f'<circle cx="{x}" cy="{y}" r="{r}" fill="{col}"/>'
+            + "".join(f'<path d="M{x} {y} L{x + r * math.cos(math.radians(a)):.1f} {y + r * math.sin(math.radians(a)):.1f}" stroke="#fff" stroke-opacity="0.15"/>' for a in range(0, 360, 45))
+            + f'<circle cx="{x}" cy="{y}" r="{r * 0.55:.1f}" fill="#ffd2b0" fill-opacity="0.65" filter="url(#glow)"/>'
+            f'<ellipse cx="{x - r * 0.3:.1f}" cy="{y - r * 0.4:.1f}" rx="{r * 0.4:.1f}" ry="{r * 0.25:.1f}" fill="#fff" fill-opacity="0.8"/>')
+
+
+def vbtn(x, y, t, on=False, w=40, h=28):
+    """1176-style square push button: white plastic when in, dark grey when out; lit sliver when engaged."""
+    body = "url(#btnW)" if on else "url(#btnD)"
+    return (f'<rect x="{x - 1}" y="{y + 2}" width="{w + 2}" height="{h + 1}" rx="3" fill="#000" fill-opacity="0.6"/>'
+            f'<rect x="{x}" y="{y + (1.5 if on else 0)}" width="{w}" height="{h}" rx="3" fill="{body}" stroke="#000" stroke-opacity="0.6"/>'
+            f'<rect x="{x + 2}" y="{y + (3 if on else 1.5)}" width="{w - 4}" height="3" rx="1.5" fill="#fff" fill-opacity="{0.55 if on else 0.12}"/>'
+            f'<text x="{x + w / 2}" y="{y + h / 2 + 4.5 + (1.5 if on else 0)}" text-anchor="middle" font-family="Inter" font-size="11" font-weight="700" fill="{"#1a1a1a" if on else "#c9ced6"}">{t}</text>')
 
 
 def vu(x, y, w, h, needle=0.55, label="VU", red_from=0.72):
@@ -203,48 +266,63 @@ def led(x, y, col="#ff3b2f", on=True):
 
 # ---------------------------------------------------------------- the seven units
 def fet76():
-    h = 180
-    s = [panel(h, "#1a1c21", "", "FET 76", "FET LIMITING AMPLIFIER · 1176 LAYOUT")]
-    s.append(knob(330, 100, 34, 0.55, "kb", ["", "", "", "", "", "", ""], "INPUT"))
-    s.append(knob(450, 100, 34, 0.45, "kb", ["", "", "", "", "", "", ""], "OUTPUT"))
-    s.append(knob(560, 92, 20, 0.6, "kb", ["7", "", "", "", "", "", "1"], "ATTACK", sweep=270))
-    s.append(knob(640, 92, 20, 0.35, "kb", ["7", "", "", "", "", "", "1"], "RELEASE", sweep=270))
-    for i, r in enumerate(("4", "8", "12", "20")):
-        s.append(pbtn(706 + i * 40, 56, r, i == 0))
-    s.append(lab(784, 46, "RATIO", 9))
+    h = 230
+    s = [panel(h, "#141518", "", "FET 76", "1176 LAYOUT")]
+    s.append(ckob(320, 132, 34, 0.55, scale=["∞", "48", "36", "30", "24", "18", "12", "6", "0"], title="INPUT"))
+    s.append(ckob(470, 132, 34, 0.45, scale=["∞", "48", "36", "30", "24", "18", "12", "6", "0"], title="OUTPUT"))
+    s.append(ckob(590, 80, 17, 0.62, dots=7, scale=["1", "", "", "", "", "", "7"], title=None))
+    s.append(lab(590, 122, "ATTACK", 8.5))
+    s.append(ckob(590, 168, 17, 0.35, dots=7, scale=["1", "", "", "", "", "", "7"], title=None))
+    s.append(lab(590, 210, "RELEASE", 8.5))
+    # ratio buttons: vertical column, 20 at the top (as on the hardware)
+    s.append(lab(690, 34, "RATIO", 9))
+    for i, r in enumerate(("20", "12", "8", "4")):
+        s.append(vbtn(670, 44 + i * 40, r, r == "4"))
+    s.append(vu(760, 48, 240, 128, 0.42, "GAIN REDUCTION"))
+    s.append(lab(1050, 34, "METER", 9))
     for i, r in enumerate(("GR", "+8", "+4", "OFF")):
-        s.append(pbtn(706 + i * 40, 112, r, i == 0))
-    s.append(lab(784, 154, "METER", 9))
-    s.append(vu(888, 40, 190, 110, 0.42, "GAIN REDUCTION"))
-    s.append(toggle(EAR + 90, 125, True, "ON", "OFF"))
-    s.append(led(EAR + 118, 110))
+        s.append(vbtn(1030, 44 + i * 40, r, r == "GR"))
+    s.append(toggle(EAR + 80, 160, True, "ON", "OFF"))
+    s.append(lamp(EAR + 80, 105, "#ff3a20", 7))
+    # silver name plate under the meter
+    s.append(f'<rect x="800" y="192" width="160" height="22" rx="3" fill="url(#chrome)" stroke="#000" stroke-opacity="0.5"/>'
+             f'<text x="880" y="207.5" text-anchor="middle" font-family="Inter" font-size="10" font-weight="800" letter-spacing="2" fill="#1b1d21">PEAK LIMITER</text>')
     return h, s
 
 
 def opto2a():
-    h = 230
-    s = [panel(h, "#b9bec4", "", "OPTO 2A", "TUBE OPTICAL LEVELING AMPLIFIER · LA-2A LAYOUT", "#22262c")]
-    D = "#22262c"
-    s.append(knob(330, 130, 44, 0.45, "kb", [str(v) for v in range(0, 101, 10)], "GAIN", D))
-    s.append(vu(470, 52, 240, 140, 0.6, "VU"))
-    s.append(knob(860, 130, 44, 0.55, "kb", [str(v) for v in range(0, 101, 10)], "PEAK REDUCTION", D))
-    s.append(toggle(EAR + 80, 125, True, "COMPRESS", "LIMIT", D))
-    s.append(knob(1010, 92, 18, 0.25, "kb", ["GAIN RED.", "+10", "+4"], "METER", D, style="chicken", sweep=120))
-    s.append(toggle(1010, 175, True, "", "POWER", D))
-    s.append(led(1050, 175, "#ff4a2a"))
-    s.append(knob(EAR + 150, 190, 10, 0.5, "kgy", None, None, D))
-    s.append(lab(EAR + 150, 216, "R37", 7, D))
+    h = 250
+    D = "#2a1f1f"
+    MAR = "#8a1c1c"
+    s = [panel(h, "#c3c6ca", "", "", "", D)]
+    # maroon script name with two swoosh rules (LA-2A-style screen print, our own lettering)
+    s.append(f'<text x="{EAR + 30}" y="66" font-family="DejaVu Serif, Georgia, serif" font-style="italic" font-size="34" font-weight="700" fill="{MAR}">Opto 2A</text>')
+    s.append(f'<path d="M{EAR + 28} 78 H{EAR + 190} l26 -34 H{EAR + 420}" fill="none" stroke="{MAR}" stroke-width="2.2"/>'
+             f'<path d="M{EAR + 28} 84 H{EAR + 196} l26 -34 H{EAR + 420}" fill="none" stroke="{MAR}" stroke-width="2.2"/>')
+    s.append(etxt(EAR + 232, 40, "LEVELING  AMPLIFIER", 12, 700, MAR, 2.2))
+    s.append(etxt(EAR + 440, 48, "PRO WAVE · MODEL PW-2A", 9, 600, D, 1.6, op=0.8))
+    s.append(knob(330, 160, 40, 0.45, "kblk", [str(v) for v in range(0, 101, 10)], "GAIN", D))
+    s.append(vu(470, 96, 250, 130, 0.6, "VU"))
+    s.append(knob(870, 160, 40, 0.55, "kblk", [str(v) for v in range(0, 101, 10)], "PEAK REDUCTION", D))
+    s.append(toggle(EAR + 70, 165, True, "LIMIT", "COMP", D))
+    s.append(knob(1010, 80, 16, 0.25, "kblk", ["GAIN RED", "+10", "+4"], None, D, style="chicken", sweep=120))
+    s.append(lab(1010, 120, "METER", 8.5, D))
+    s.append(lamp(1010, 160, "#ff2a1a", 8))
+    s.append(toggle(1010, 205, True, "", "", D))
+    s.append(lab(1048, 209, "POWER", 8.5, D, "start"))
+    s.append(f'<circle cx="{EAR + 160}" cy="212" r="7" fill="#000" fill-opacity="0.75"/><circle cx="{EAR + 160}" cy="212" r="4" fill="url(#screw)"/>')
+    s.append(lab(EAR + 160, 236, "R37", 7.5, D))
     return h, s
 
 
 def busvca():
     h = 180
-    s = [panel(h, "#3a3f46", "", "BUS VCA", "STEREO BUS COMPRESSOR · SSL BUS LAYOUT")]
-    s.append(knob(310, 95, 26, 0.6, "kgy", ["−20", "", "", "", "", "", "+20"], "THRESHOLD", sweep=270))
+    s = [panel(h, "#3a3f46", "", "BUS VCA", "SSL BUS LAYOUT")]
+    s.append(ckob(310, 92, 22, 0.6, sweep=270, dots=9, scale=["−20", "+20"][:0] or None, title="THRESHOLD"))
     s.append(knob(410, 95, 20, 0.33, "kr", ["2", "4", "10"], "RATIO", sweep=120, style="chicken"))
     s.append(knob(500, 95, 20, 0.4, "kbl", [".1", ".3", "1", "3", "10", "30"], "ATTACK", sweep=200, style="chicken"))
     s.append(knob(590, 95, 20, 0.8, "kbl", [".1", ".3", ".6", "1.2", "A"], "RELEASE", sweep=200, style="chicken"))
-    s.append(knob(690, 95, 26, 0.3, "kgy", ["0", "", "", "", "", "", "+15"], "MAKE-UP", sweep=270))
+    s.append(ckob(690, 92, 22, 0.3, sweep=270, dots=9, title="MAKE-UP"))
     s.append(vu(790, 36, 200, 112, 0.25, "COMP"))
     s.append(pbtn(1040, 60, "IN", True, 44, 30, lit="#ffcc33"))
     s.append(pbtn(1040, 110, "SC HPF", False, 44, 30))
@@ -255,9 +333,9 @@ def classicvca():
     h = 150
     s = [panel(h, "#d6d9dd", "", "CLASSIC VCA", "VCA COMPRESSOR · DBX 160 LAYOUT", "#1d2126")]
     D = "#1d2126"
-    s.append(knob(330, 78, 24, 0.55, "kb", ["", "", "", "", "", "", ""], "THRESHOLD", D))
-    s.append(knob(440, 78, 24, 0.4, "kb", ["1", "", "", "", "", "", "∞"], "COMPRESSION", D))
-    s.append(knob(550, 78, 24, 0.5, "kb", ["−20", "", "", "0", "", "", "+20"], "OUTPUT GAIN", D))
+    s.append(knob(330, 78, 24, 0.55, "kblk", ["", "", "", "", "", "", ""], "THRESHOLD", D))
+    s.append(knob(440, 78, 24, 0.4, "kblk", ["1", "", "", "", "", "", "∞"], "COMPRESSION", D))
+    s.append(knob(550, 78, 24, 0.5, "kblk", ["−20", "", "", "0", "", "", "+20"], "OUTPUT GAIN", D))
     # LED ladder + mode buttons
     for i in range(12):
         on = i < 5
@@ -275,7 +353,7 @@ def classicvca():
 
 def console73():
     h = 300
-    col = "#5c7f9b"
+    col = "#6f8ea6"
     s = [panel(h, col, "", "CONSOLE 73", "MIC PRE + 3-BAND EQ · 1073 LAYOUT")]
     s.append(knob(330, 150, 40, 0.55, "kr", ["−80", "", "", "", "", "", "", "−20", "+10", "", "", "+80"], "MIC / LINE", sweep=300))
     s.append(knob(330, 245, 14, 0.5, "kgy", None, "OUTPUT", sweep=270))
@@ -317,33 +395,60 @@ def graphic560():
     return h, s
 
 
+def pultec_panel(h, title, sub):
+    W_ = "#f3efe6"
+    s = [panel(h, "#5d7686", "", "", "", W_, tex="hammer")]
+    # chrome name plate centred at the top, screen-printed serif caps
+    s.append(f'<rect x="{PW / 2 - 170}" y="14" width="340" height="40" rx="4" fill="url(#chrome)" stroke="#000" stroke-opacity="0.5"/>'
+             f'<rect x="{PW / 2 - 166}" y="18" width="332" height="32" rx="3" fill="none" stroke="#000" stroke-opacity="0.25"/>'
+             f'<text x="{PW / 2}" y="34" text-anchor="middle" font-family="DejaVu Serif, Georgia, serif" font-size="15" font-weight="700" letter-spacing="3" fill="#1b1d21">{title}</text>'
+             f'<text x="{PW / 2}" y="46" text-anchor="middle" font-family="DejaVu Serif, Georgia, serif" font-size="8.5" letter-spacing="2" fill="#2a2d33">PRO WAVE · {sub}</text>')
+    return s
+
+
+def pk(cx, cy, r, frac, scale, title, sweep=300):
+    """Pultec-style black skirted knob with a white pointer line and serif white legends."""
+    W_ = "#f3efe6"
+    out = knob(cx, cy, r, frac, "kblk", scale, None, W_, "#f3efe6", sweep=sweep)
+    out += etxt(cx, cy + r + 36, title, 9.5, 700, W_, 1.6, "middle")
+    return out
+
+
 def tubeeqp():
-    h = 240
-    s = [panel(h, "#566d80", "", "TUBE EQP", "PROGRAM EQUALIZER · EQP-1A LAYOUT")]
-    s.append(knob(300, 125, 24, 0.5, "kb", ["20", "30", "60", "100"], "LOW FREQ CPS", sweep=150, style="chicken"))
-    s.append(knob(410, 125, 26, 0.55, "kb", [str(v) for v in range(0, 11)], "BOOST"))
-    s.append(knob(520, 125, 26, 0.3, "kb", [str(v) for v in range(0, 11)], "ATTEN"))
-    s.append(knob(650, 125, 24, 0.5, "kb", ["3", "4", "5", "8", "10", "12", "16"], "HIGH FREQ KCS", sweep=240, style="chicken"))
-    s.append(knob(760, 125, 26, 0.45, "kb", [str(v) for v in range(0, 11)], "BOOST"))
-    s.append(knob(870, 125, 26, 0.5, "kb", ["SHARP", "", "", "", "", "BROAD"], "BANDWIDTH"))
-    s.append(knob(980, 125, 26, 0.2, "kb", [str(v) for v in range(0, 11)], "ATTEN"))
-    s.append(knob(1070, 120, 18, 0.5, "kb", ["5", "10", "20"], "ATTEN SEL KCS", sweep=120, style="chicken"))
-    s.append(toggle(EAR + 80, 175, True, "IN", "OUT"))
-    s.append(led(EAR + 110, 160, "#ff7a2a"))
+    h = 300
+    s = pultec_panel(h, "PROGRAM EQUALIZER", "MODEL PW-EQP")
+    s.append(pk(300, 128, 28, 0.5, [str(v) for v in range(0, 11)], "BOOST"))
+    s.append(pk(410, 128, 28, 0.3, [str(v) for v in range(0, 11)], "ATTEN"))
+    s.append(pk(355, 238, 18, 0.5, ["20", "30", "60", "100"], "LOW FREQUENCY  CPS", sweep=150))
+    s.append(pk(560, 128, 28, 0.45, [str(v) for v in range(0, 11)], "BOOST"))
+    s.append(pk(670, 128, 28, 0.5, ["SHARP", "", "", "", "", "", "", "", "", "", "BROAD"], "BANDWIDTH"))
+    s.append(pk(615, 238, 18, 0.5, ["3", "4", "5", "8", "10", "12", "16"], "HIGH FREQUENCY  KCS", sweep=240))
+    s.append(pk(840, 128, 28, 0.2, [str(v) for v in range(0, 11)], "ATTEN"))
+    s.append(pk(840, 238, 18, 0.5, ["5", "10", "20"], "ATTEN SEL  KCS", sweep=120))
+    s.append(f'<line x1="480" y1="84" x2="480" y2="286" stroke="#000" stroke-opacity="0.25"/><line x1="481" y1="84" x2="481" y2="286" stroke="#fff" stroke-opacity="0.12"/>'
+             f'<line x1="760" y1="84" x2="760" y2="286" stroke="#000" stroke-opacity="0.25"/><line x1="761" y1="84" x2="761" y2="286" stroke="#fff" stroke-opacity="0.12"/>')
+    s.append(etxt(355, 76, "LOW FREQUENCY", 10, 700, "#f3efe6", 2, "middle"))
+    s.append(etxt(615, 76, "HIGH FREQUENCY", 10, 700, "#f3efe6", 2, "middle"))
+    s.append(etxt(840, 76, "ATTENUATION", 10, 700, "#f3efe6", 2, "middle"))
+    s.append(lamp(1010, 120, "#ff2a1a", 9))
+    s.append(toggle(1010, 200, True, "IN", "OUT", "#f3efe6"))
     return h, s
 
 
 def tubemeq():
-    h = 220
-    s = [panel(h, "#566d80", "", "TUBE MEQ", "MID-RANGE PROGRAM EQUALIZER · MEQ-5 LAYOUT")]
-    s.append(knob(320, 115, 24, 0.5, "kb", ["0.2", "0.3", "0.5", "0.7", "1.0"], "LOW PEAK KC", sweep=200, style="chicken"))
-    s.append(knob(440, 115, 26, 0.4, "kb", [str(v) for v in range(0, 11)], "PEAK"))
-    s.append(knob(590, 115, 24, 0.45, "kb", ["0.2", "0.3", "0.5", "0.7", "1", "1.5", "2", "3", "4", "5", "7"], "DIP KC", sweep=280, style="chicken"))
-    s.append(knob(710, 115, 26, 0.3, "kb", [str(v) for v in range(0, 11)], "DIP"))
-    s.append(knob(860, 115, 24, 0.5, "kb", ["1.5", "2", "3", "4", "5"], "HIGH PEAK KC", sweep=200, style="chicken"))
-    s.append(knob(980, 115, 26, 0.35, "kb", [str(v) for v in range(0, 11)], "PEAK"))
-    s.append(toggle(EAR + 80, 160, True, "IN", "OUT"))
-    s.append(led(EAR + 110, 145, "#ff7a2a"))
+    h = 240
+    s = pultec_panel(h, "MID-RANGE EQUALIZER", "MODEL PW-MEQ")
+    s.append(pk(300, 130, 18, 0.5, ["0.2", "0.3", "0.5", "0.7", "1.0"], "PEAK  KC", sweep=200))
+    s.append(pk(410, 130, 28, 0.4, [str(v) for v in range(0, 11)], "PEAK"))
+    s.append(pk(560, 130, 18, 0.45, ["0.2", "0.3", "0.5", "0.7", "1", "1.5", "2", "3", "4", "5", "7"], "DIP  KC", sweep=280))
+    s.append(pk(670, 130, 28, 0.3, [str(v) for v in range(0, 11)], "DIP"))
+    s.append(pk(800, 130, 18, 0.5, ["1.5", "2", "3", "4", "5"], "PEAK  KC", sweep=200))
+    s.append(pk(910, 130, 28, 0.35, [str(v) for v in range(0, 11)], "PEAK"))
+    s.append(etxt(355, 82, "LOW PEAK", 10, 700, "#f3efe6", 2, "middle"))
+    s.append(etxt(615, 82, "MID DIP", 10, 700, "#f3efe6", 2, "middle"))
+    s.append(etxt(855, 82, "HIGH PEAK", 10, 700, "#f3efe6", 2, "middle"))
+    s.append(lamp(1040, 110, "#ff2a1a", 9))
+    s.append(toggle(1040, 175, True, "IN", "OUT", "#f3efe6"))
     return h, s
 
 
