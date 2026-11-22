@@ -691,14 +691,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         }
         y += ROW_H;
 
-        // Audio regions: gain, fades and reverse (applied by the engine, file unchanged).
+        // Region gain (audio: applied with the fades by the engine; MIDI/pattern: the notes'
+        // velocity), then the audio-only fades and reverse (file unchanged).
         let audio = has && is_audio;
         let (start_beat, len_beats) = sel.map_or((0.0, 0.0), |(t, r)| {
             let reg = &p.tracks[t].regions[r];
             (p.region_start_beats(reg), p.region_len_beats(reg))
         });
         let bpm = p.tempo_at(start_beat);
-        label(&g, left, y, tr("Gain:"), audio);
+        label(&g, left, y, tr("Gain:"), has);
         let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
         if let Some(v) = drag_value(
             ui,
@@ -712,7 +713,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             ),
             0,
             gain_text(params.gain_db),
-            audio,
+            has,
         ) {
             params.gain_db = v as f32 / 2.0;
         }

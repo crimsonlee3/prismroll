@@ -1,7 +1,10 @@
 //! Bridges the UI project model to `prowave-engine` using only `Command`s (never direct mutation).
 use crate::drum_kit::DrumsUse;
 use crate::model::TrackKind;
-use crate::model::{Insert, Project, Region, SamplerUse, SoundFontUse, TempoPoint, Track};
+use crate::model::{
+    Insert, Project, Region, SamplerUse, SoundFontUse, TempoPoint, Track, MAX_REGION_GAIN,
+    MIN_REGION_GAIN,
+};
 use crate::patches::synth_patch;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
@@ -381,10 +384,19 @@ fn mixes(p: &Project) -> Vec<Mix> {
 }
 
 /// Notes of one MIDI region as the engine should play them, with the Region Inspector
-/// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and
+/// (quantize, transpose, velocity, gain) and Track Inspector (transpose, velocity, key and
 /// velocity limits) applied non-destructively, as Logic does on playback.
+///
+/// A MIDI region has no audio to gain stage on its own, so its region gain (the Smart Tool's
+/// gain band, the Inspector's Gain) scales the velocity of its notes; a note scaled to
+/// nothing is left out, as a silent one.
 pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Vec<NoteEvent> {
     let (rp, tp) = (r.params, t.params);
+    let gain = if rp.gain_db.is_finite() {
+        10f32.powf(rp.gain_db.clamp(MIN_REGION_GAIN, MAX_REGION_GAIN) / 20.0)
+    } else {
+        1.0
+    };
     r.notes
         .iter()
         // A muted note stays in the region (the Mute tool marks it) but never sounds.
@@ -398,11 +410,15 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
             let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
             let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
             let in_vels = (tp.vel_limit.0 as i32..=tp.vel_limit.1 as i32).contains(&vel);
-            (in_keys && in_vels && (0..=127).contains(&pitch)).then_some(NoteEvent {
+            if !(in_keys && in_vels && (0..=127).contains(&pitch)) {
+                return None;
+            }
+            let vel = (vel as f32 * gain).round();
+            (vel >= 0.5).then_some(NoteEvent {
                 start_beat: origin + start as f64,
                 end_beat: origin + (start + n.len) as f64,
                 pitch: pitch as u8,
-                vel: vel as u8,
+                vel: vel.clamp(1.0, 127.0) as u8,
                 track,
             })
         })
@@ -1812,6 +1828,25 @@ mod tests {
         let out = region_notes(&t, &t.regions[0], 0.0, 0);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].pitch, out[0].vel), (72, 127));
+    }
+
+    #[test]
+    fn a_minus_six_db_region_gain_halves_a_midi_region_s_velocity() {
+        let mut t = track(vec![note(0.0, 60, 100)]);
+        // -6.0206 dB is exactly half.
+        t.regions[0].params.gain_db = -6.0206;
+        let out = region_notes(&t, &t.regions[0], 0.0, 0);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].vel, 50, "half of velocity 100");
+        // The same region at 0 dB is untouched, and a gain that scales the note to nothing
+        // leaves it out (a silent region, not a note at velocity 1).
+        t.regions[0].params.gain_db = 0.0;
+        assert_eq!(region_notes(&t, &t.regions[0], 0.0, 0)[0].vel, 100);
+        t.regions[0].params.gain_db = MIN_REGION_GAIN;
+        assert!(region_notes(&t, &t.regions[0], 0.0, 0).is_empty());
+        // A boosted region's velocity stops at 127.
+        t.regions[0].params.gain_db = MAX_REGION_GAIN;
+        assert_eq!(region_notes(&t, &t.regions[0], 0.0, 0)[0].vel, 127);
     }
 
     #[test]

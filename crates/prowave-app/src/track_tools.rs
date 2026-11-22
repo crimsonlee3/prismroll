@@ -955,6 +955,40 @@ pub fn draw_hover(
     }
 }
 
+/// How many dB a region gain drag moves per point: slow enough to land on a half dB, quick
+/// enough to cross the whole range in a screen.
+pub const GAIN_DB_PER_POINT: f32 = 0.25;
+
+/// The region gain a vertical drag from `db0` at `y0` to `y` sets, in 0.1 dB steps inside the
+/// region gain range (Studio One: drag up to raise, down to lower).
+pub fn gain_after_drag(db0: f32, y0: f32, y: f32) -> f32 {
+    let db = db0 + (y0 - y) * GAIN_DB_PER_POINT;
+    (db.clamp(crate::model::MIN_REGION_GAIN, crate::model::MAX_REGION_GAIN) * 10.0).round() / 10.0
+}
+
+/// A small bubble with `text`, its bottom centre over `at`, kept inside `bounds` (the gain
+/// bubble while a region gain is dragged, and the position bubble while an edge is trimmed).
+pub fn draw_bubble(g: &Painter, bounds: Rect, at: Pos2, text: &str) {
+    let galley = g.layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(11.0),
+        Color32::WHITE,
+    );
+    let size = galley.size() + vec2(12.0, 6.0);
+    let x =
+        (at.x - size.x / 2.0).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
+    let y = (at.y - size.y - 6.0).clamp(bounds.top(), (bounds.bottom() - size.y).max(bounds.top()));
+    let rect = Rect::from_min_size(pos2(x, y), size);
+    g.rect_filled(rect, 4.0, Color32::from_black_alpha(210));
+    g.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0, Color32::from_white_alpha(70)),
+        egui::StrokeKind::Inside,
+    );
+    g.galley(rect.center() - galley.size() * 0.5, galley, Color32::WHITE);
+}
+
 /// A gain in dB as the region's bubble shows it: "0 dB", "+3.0 dB", "-6.0 dB".
 pub fn gain_text(db: f32) -> String {
     if db.abs() < 0.05 {
@@ -1486,6 +1520,34 @@ mod tests {
             smart_zone(r, pos2(r.left() + 2.0, r.bottom() - 4.0), true, true),
             SmartZone::TrimStart
         );
+    }
+
+    #[test]
+    fn a_gain_drag_moves_in_quarter_db_steps_and_stays_in_range() {
+        assert_eq!(gain_after_drag(0.0, 100.0, 100.0), 0.0);
+        assert_eq!(
+            gain_after_drag(0.0, 100.0, 80.0),
+            5.0,
+            "up 20 points: +5 dB"
+        );
+        assert_eq!(gain_after_drag(0.0, 100.0, 120.0), -5.0, "down 20: -5 dB");
+        assert_eq!(
+            gain_after_drag(-3.0, 100.0, 100.0),
+            -3.0,
+            "it adds to the region's own gain"
+        );
+        assert_eq!(gain_after_drag(0.0, 100.0, 80.1), 5.0, "0.1 dB steps");
+        assert_eq!(
+            gain_after_drag(0.0, 0.0, 10_000.0),
+            crate::model::MIN_REGION_GAIN
+        );
+        assert_eq!(
+            gain_after_drag(0.0, 10_000.0, 0.0),
+            crate::model::MAX_REGION_GAIN
+        );
+        assert_eq!(gain_text(0.0), "0 dB");
+        assert_eq!(gain_text(-6.0), "-6.0 dB");
+        assert_eq!(gain_text(3.5), "+3.5 dB");
     }
 
     #[test]

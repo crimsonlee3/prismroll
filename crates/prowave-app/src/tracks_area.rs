@@ -162,8 +162,9 @@ enum ToolClick {
 
 /// The region the Pointer hovers, and what to draw over it: its click zones, its fade handles
 /// and a light over the part a drag would move (Logic's Smart Tool, made visible). `slice_x`
-/// is where the snapped slice line in the slice band is.
-#[derive(Clone, Copy)]
+/// is where the snapped slice line in the slice band is, and `bubble` the value bubble shown
+/// while a gain or trim drag runs.
+#[derive(Clone)]
 struct HoverPaint {
     full: Rect,
     clip: Rect,
@@ -174,6 +175,7 @@ struct HoverPaint {
     pointer: Pos2,
     slice_x: Option<f32>,
     gain_db: f32,
+    bubble: Option<(Pos2, String)>,
 }
 
 pub struct TracksView {
@@ -256,6 +258,9 @@ pub struct TracksView {
     /// A drag of the whole selection began in the body; the other click zones do their own
     /// thing instead of moving the region.
     move_drag: bool,
+    /// A region gain drag in progress: where the pointer went down and the gain then, so the
+    /// drag adds to the region's own gain.
+    gain_drag: Option<(f32, f32)>,
     /// The Smart Tool zone the mouse went down in, and on which region: it is captured at the
     /// press and holds for the whole gesture. Recomputing the zone once the pointer had moved
     /// is what turned "grab the edge and trim" into "move the whole region".
@@ -507,6 +512,7 @@ impl Default for TracksView {
             trim_drag: None,
             move_drag: false,
             press_zone: None,
+            gain_drag: None,
             cycle_anchor: None,
             swipe: None,
             normalize_jobs: Vec::new(),
@@ -3881,6 +3887,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     let beat = beat_of(pt.x);
                     x_of(if mods.alt { beat } else { snap_pos(beat) })
                 });
+                // The gain bubble a gain drag shows.
+                let bubble = if let Some((y0, db0)) = v.gain_drag {
+                    let db = crate::track_tools::gain_after_drag(db0, y0, pt.y);
+                    Some((pt, crate::track_tools::gain_text(db)))
+                } else {
+                    None
+                };
                 if flex_hover.is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 } else if tool == TrackTool::Pointer {
@@ -3896,6 +3909,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         pointer: pt,
                         slice_x,
                         gain_db: p.tracks[ti].regions[ri].params.gain_db,
+                        bubble,
                     });
                     let (lines, hot) = if zone.is_handle() {
                         zone.drawn_cursor()
@@ -3961,7 +3975,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 v.marquee = None;
             }
             if resp.double_clicked() && tool == TrackTool::Pointer {
-                if !audio {
+                if press_zone == Some(SmartZone::Gain) {
+                    // Studio One: a double-click on the gain resets the region to 0 dB.
+                    p.tracks[ti].regions[ri].params.gain_db = 0.0;
+                    moved = true;
+                } else if !audio {
                     s.bottom = Bottom::PianoRoll;
                 } else if let Some(pt) = resp.interact_pointer_pos() {
                     if let Some(message) = flex_double_click(p, ti, ri, full, pt.x) {
@@ -4133,8 +4151,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         Some(SmartZone::TrimEnd) => {
                             v.trim_drag = Some((ti, ri, span.0, span.1, false))
                         }
-                        // The gain and slice bands get their own gestures.
-                        Some(SmartZone::Gain) | Some(SmartZone::Slice) => {}
+                        Some(SmartZone::Gain) => {
+                            // Vertical: up raises the region's gain, down lowers it.
+                            v.gain_drag = Some((
+                                press.map_or(0.0, |p| p.y),
+                                p.tracks[ti].regions[ri].params.gain_db,
+                            ));
+                        }
+                        // The slice band is a click, not a drag.
+                        Some(SmartZone::Slice) => {}
                         _ => v.move_drag = true,
                     }
                     // Every selected region moves with the one being dragged: each remembers
@@ -4169,6 +4194,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         let level = (inner.bottom() - pt.y) / inner.height().max(1.0);
                         p.tracks[ti].regions[ri].params.fade_curve =
                             crate::track_tools::curve_for_level(level);
+                        moved = true;
+                    } else if let Some((y0, db0)) = v.gain_drag {
+                        p.tracks[ti].regions[ri].params.gain_db =
+                            crate::track_tools::gain_after_drag(db0, y0, pt.y);
                         moved = true;
                     } else if let Some((tt, tr, start0, end0, at_start)) = v.trim_drag {
                         if (tt, tr) == (ti, ri) {
@@ -4210,17 +4239,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     }
                 }
                 if resp.drag_stopped() {
-                    let trimmed_or_faded =
-                        v.trim_drag.is_some() || v.fade_drag.is_some() || v.curve_drag.is_some();
+                    let edited = v.trim_drag.is_some()
+                        || v.fade_drag.is_some()
+                        || v.curve_drag.is_some()
+                        || v.gain_drag.is_some();
                     v.trim_drag = None;
                     v.fade_drag = None;
                     v.curve_drag = None;
+                    v.gain_drag = None;
                     v.move_drag = false;
                     v.group_drag.clear();
                     moved = true;
                     // Dropped on another audio region: X-Fade crossfades them, the other
                     // modes leave them overlapping.
-                    if !trimmed_or_faded && audio && overlaps_another(p, ti, ri) {
+                    if !edited && audio && overlaps_another(p, ti, ri) {
                         p.tracks[ti].regions[ri].params.crossfade = v.drag_mode == DragMode::XFade;
                     }
                 }
@@ -4429,6 +4461,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             &g, h.full, h.clip, h.zone, h.audio, h.fades, h.handles, h.pointer, h.slice_x,
             h.gain_db,
         );
+        if let Some((at, text)) = h.bubble {
+            crate::track_tools::draw_bubble(&g, lanes, at, &text);
+        }
     }
     // The marquee selection: a band over the tracks it covers; Delete removes what is inside.
     if let Some(m) = v.marquee {
@@ -5835,6 +5870,104 @@ mod smart_tool_tests {
             (3.0, 4.0),
             "not moved or trimmed"
         );
+    }
+
+    // ---------------------------------------------------------------- the gain band
+
+    #[test]
+    fn a_gain_drag_changes_the_region_gain_and_not_its_position() {
+        let (mut p, mut s) = audio_rig();
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        // The top band, between the two fade corners: the gain zone.
+        h.press(
+            pos2(BAR3_X + 100.0, LANE_TOP + 5.0),
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        assert_eq!(
+            s.tracks.press_zone,
+            Some((0, 0, SmartZone::Gain)),
+            "the press latches the gain band"
+        );
+        // Up 40 points is +10 dB (a quarter dB a point).
+        h.frame(
+            vec![egui::Event::PointerMoved(pos2(
+                BAR3_X + 100.0,
+                LANE_TOP + 5.0 - 40.0,
+            ))],
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        h.release(
+            pos2(BAR3_X + 100.0, LANE_TOP + 5.0 - 40.0),
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        let r = &p.tracks[0].regions[0];
+        assert!(
+            (r.params.gain_db - 10.0).abs() < 0.2,
+            "gain {} not +10 dB",
+            r.params.gain_db
+        );
+        assert_eq!(
+            (r.start_bar, r.len_bars),
+            (3.0, 4.0),
+            "not moved or trimmed"
+        );
+    }
+
+    #[test]
+    fn a_double_click_on_the_gain_band_puts_the_region_back_to_unity() {
+        let (mut p, mut s) = audio_rig();
+        p.tracks[0].regions[0].params.gain_db = -8.0;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let at = pos2(BAR3_X + 100.0, LANE_TOP + 5.0);
+        for _ in 0..2 {
+            h.click(at, |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        assert_eq!(p.tracks[0].regions[0].params.gain_db, 0.0, "0 dB again");
+    }
+
+    #[test]
+    fn a_midi_region_has_the_gain_band_too() {
+        let (mut p, mut s) = midi_rig();
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        h.press(
+            pos2(BAR3_X + 100.0, LANE_TOP + 5.0),
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        assert_eq!(s.tracks.press_zone, Some((0, 0, SmartZone::Gain)));
+        h.frame(
+            vec![egui::Event::PointerMoved(pos2(
+                BAR3_X + 100.0,
+                LANE_TOP + 5.0 - 20.0,
+            ))],
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        h.release(
+            pos2(BAR3_X + 100.0, LANE_TOP + 5.0 - 20.0),
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        let r = &p.tracks[0].regions[0];
+        assert!(
+            (r.params.gain_db - 5.0).abs() < 0.2,
+            "MIDI gain {} not +5 dB",
+            r.params.gain_db
+        );
+        assert_eq!((r.start_bar, r.len_bars), (3.0, 4.0), "not moved");
     }
 
     // ---------------------------------------------------------------- the slice band
