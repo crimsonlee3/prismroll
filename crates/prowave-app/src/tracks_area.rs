@@ -8,37 +8,51 @@
 use crate::i18n::{tr, trf};
 use crate::model::HeaderPart;
 use crate::model::{Project, Region, Track, TrackKind, STACK_COLOR};
+use crate::palette;
 use crate::track_icons::{draw_icon, track_icon};
-use crate::widgets::{
-    context_click, context_menu, menu_title, popup_button, stroke, todo_item, BLUE, BTN_BG, TEXT,
-    TEXT_DIM,
-};
+use crate::widgets::{context_click, context_menu, menu_title, popup_button, stroke, todo_item};
 use crate::{Bottom, UiState};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Painter, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, Ui,
 };
 
-const TOOLBAR_H: f32 = 30.0;
+const TOOLBAR_H: f32 = 34.0;
 const RULER_H: f32 = 26.0;
-const HEADER_W: f32 = 340.0;
-const NUM_W: f32 = 24.0;
+const HEADER_W: f32 = 264.0;
+const NUM_W: f32 = 18.0;
 /// How far each folder nesting level moves a track header's contents to the right.
 const INDENT_W: f32 = 14.0;
 
-const TOOLBAR_BG: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
-const HEADER_BG: Color32 = Color32::from_rgb(0x41, 0x41, 0x41);
-const HEADER_SEL: Color32 = Color32::from_rgb(0x58, 0x58, 0x58);
-const LANE_BG: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
-const LANE_SEL: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
-/// The band over a track stack's tracks in its parent's lane: purple-grey.
-const STACK_BAND: Color32 = Color32::from_rgb(0x5d, 0x52, 0x6e);
-const RULER_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
-const CYCLE: Color32 = Color32::from_rgb(0xd4, 0x9e, 0x2a);
-const MUTE_ON: Color32 = Color32::from_rgb(0x3b, 0x8c, 0xe6);
-const SOLO_ON: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x2e);
-const REC_ON: Color32 = Color32::from_rgb(0xe0, 0x3a, 0x30);
-const MON_ON: Color32 = Color32::from_rgb(0xe8, 0x8a, 0x2c);
+/// The tracks bar's fill (the palette's `bar`).
+fn toolbar_bg() -> Color32 {
+    palette::palette().bar
+}
+/// A track header's fill and its selected state (`sel` over `panel`).
+fn header_bg() -> Color32 {
+    palette::palette().panel
+}
+fn header_sel() -> Color32 {
+    palette::palette().sel
+}
+/// A lane and the selected lane tint (design handoff §2: `lane` / `lane_alt`).
+fn lane_bg() -> Color32 {
+    palette::palette().lane
+}
+fn lane_alt_bg() -> Color32 {
+    palette::palette().lane_alt
+}
+fn lane_sel() -> Color32 {
+    palette::palette().sel
+}
+/// The band over a track stack's tracks in its parent's lane: violet-grey.
+fn stack_band_colour() -> Color32 {
+    palette::mix_over(palette::VCA, 0.28, palette::palette().lane)
+}
+/// The ruler's fill (the `panel` colour).
+fn ruler_bg() -> Color32 {
+    palette::palette().panel
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Snap {
@@ -447,7 +461,7 @@ impl Default for TracksView {
     fn default() -> Self {
         Self {
             bar_w: 62.0,
-            row_h: 56.0,
+            row_h: 46.0,
             show_auto: false,
             auto_drag: None,
             scroll_x: 0.0,
@@ -685,11 +699,19 @@ fn icon_button(
 ) -> egui::Response {
     let resp = ui.interact(rect, id(("icon", key)), Sense::click());
     if on {
-        g.rect_filled(rect, 4.0, BLUE);
+        g.rect_filled(rect, 4.0, palette::palette().accent);
     } else if resp.hovered() {
         g.rect_filled(rect, 4.0, Color32::from_white_alpha(14));
     }
-    draw(g, rect, if on { Color32::WHITE } else { TEXT });
+    draw(
+        g,
+        rect,
+        if on {
+            Color32::WHITE
+        } else {
+            palette::palette().text
+        },
+    );
     resp
 }
 
@@ -719,9 +741,9 @@ fn mini_slider(ui: &Ui, g: &Painter, rect: Rect, key: &str, value: f32) -> f32 {
 
 fn header_button_bg(selected_row: bool) -> Color32 {
     if selected_row {
-        Color32::from_gray(0x72)
+        palette::palette().ctrl_hi
     } else {
-        Color32::from_gray(0x5a)
+        palette::palette().ctrl
     }
 }
 
@@ -749,10 +771,12 @@ fn header_button(
             header_button_bg(selected_row)
         },
     );
-    let txt = if on && on_col == SOLO_ON {
-        Color32::BLACK
+    let txt = if on && on_col == palette::SOLO {
+        palette::SOLO_TEXT
+    } else if on {
+        Color32::WHITE
     } else {
-        Color32::from_gray(0xe8)
+        palette::palette().label
     };
     g.text(
         rect.center(),
@@ -891,7 +915,7 @@ fn shortcut(ui: &Ui, mods: Modifiers, key: Key) -> String {
 
 fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     let g = ui.painter_at(bar);
-    g.rect_filled(bar, 0.0, TOOLBAR_BG);
+    g.rect_filled(bar, 0.0, toolbar_bg());
     g.line_segment(
         [bar.left_bottom(), bar.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x24)),
@@ -907,7 +931,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     let c = pos2(bar.left() + 16.0, cy);
     g.add(Shape::line(
         vec![c + vec2(3.0, -5.0), c + vec2(-2.0, 0.0), c + vec2(3.0, 5.0)],
-        stroke(TEXT_DIM),
+        stroke(palette::palette().label),
     ));
 
     let mut x = bar.left() + 32.0;
@@ -1090,7 +1114,12 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     if t2 != t {
         v.bar_w = (lo + t2 * (hi - lo)).exp();
     }
-    draw_zoom_icon(&g, pos2(hz.left() - 13.0, cy), TEXT, false);
+    draw_zoom_icon(
+        &g,
+        pos2(hz.left() - 13.0, cy),
+        palette::palette().text,
+        false,
+    );
     // Vertical zoom (track height 36..140).
     let vz = Rect::from_min_size(pos2(hz.left() - 26.0 - 54.0, cy - 6.0), vec2(54.0, 12.0));
     let t = ((v.row_h - 36.0) / (140.0 - 36.0)).clamp(0.0, 1.0);
@@ -1098,15 +1127,24 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     if t2 != t {
         v.row_h = 36.0 + t2 * (140.0 - 36.0);
     }
-    draw_zoom_icon(&g, pos2(vz.left() - 13.0, cy), TEXT, true);
+    draw_zoom_icon(
+        &g,
+        pos2(vz.left() - 13.0, cy),
+        palette::palette().text,
+        true,
+    );
     // What fits between the two sides; the rest is left out rather than drawn on top.
     let mut rx = vz.left() - 30.0;
     // SNAP_W and DRAG_W allow for the English "Snap:" and "Drag:"; longer translations take
     // the difference from the room left.
     let label_w = |t: &str| {
-        g.layout_no_wrap(t.to_owned(), FontId::proportional(12.5), TEXT_DIM)
-            .size()
-            .x
+        g.layout_no_wrap(
+            t.to_owned(),
+            FontId::proportional(12.5),
+            palette::palette().text,
+        )
+        .size()
+        .x
     };
     let longer = (label_w(tr("Snap:")) - label_w("Snap:")).max(0.0)
         + (label_w(tr("Drag:")) - label_w("Drag:")).max(0.0);
@@ -1119,13 +1157,22 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
         let c = pos2(rx - 10.0 - i as f32 * 26.0, cy);
         g.line_segment(
             [c + vec2(-5.0, -6.0), c + vec2(-5.0, 6.0)],
-            stroke(TEXT_DIM),
+            stroke(palette::palette().label),
         );
-        g.line_segment([c + vec2(5.0, -6.0), c + vec2(5.0, 6.0)], stroke(TEXT_DIM));
+        g.line_segment(
+            [c + vec2(5.0, -6.0), c + vec2(5.0, 6.0)],
+            stroke(palette::palette().label),
+        );
         if i == 0 {
-            g.line_segment([c + vec2(-3.0, 0.0), c + vec2(3.0, 0.0)], stroke(TEXT_DIM));
+            g.line_segment(
+                [c + vec2(-3.0, 0.0), c + vec2(3.0, 0.0)],
+                stroke(palette::palette().label),
+            );
         } else {
-            g.line_segment([c + vec2(0.0, -4.0), c + vec2(0.0, 4.0)], stroke(TEXT_DIM));
+            g.line_segment(
+                [c + vec2(0.0, -4.0), c + vec2(0.0, 4.0)],
+                stroke(palette::palette().label),
+            );
         }
     }
     if show.wave {
@@ -1200,7 +1247,7 @@ fn drag_menu(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) -> f32 
         Align2::RIGHT_CENTER,
         tr("Drag:"),
         FontId::proportional(12.5),
-        TEXT_DIM,
+        palette::palette().label,
     );
     label.left() - 8.0
 }
@@ -1222,7 +1269,7 @@ fn snap_menu(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) -> f32 
         Align2::RIGHT_CENTER,
         tr("Snap:"),
         FontId::proportional(12.5),
-        TEXT_DIM,
+        palette::palette().label,
     );
     label.left() - 12.0
 }
@@ -1236,9 +1283,13 @@ fn tool_row(ui: &mut Ui, tool: TrackTool, current: bool) -> bool {
     let g = ui.painter();
     let hot = resp.hovered();
     if hot {
-        g.rect_filled(rect, 4.0, BLUE);
+        g.rect_filled(rect, 4.0, palette::palette().accent);
     }
-    let ink = if hot { Color32::WHITE } else { TEXT };
+    let ink = if hot {
+        Color32::WHITE
+    } else {
+        palette::palette().text
+    };
     if current {
         let c = pos2(rect.left() + 10.0, rect.center().y);
         g.add(Shape::line(
@@ -1269,7 +1320,11 @@ fn tool_row(ui: &mut Ui, tool: TrackTool, current: bool) -> bool {
         Align2::RIGHT_CENTER,
         tool.key().name(),
         FontId::proportional(12.0),
-        if hot { Color32::WHITE } else { TEXT_DIM },
+        if hot {
+            Color32::WHITE
+        } else {
+            palette::palette().label
+        },
     );
     resp.clicked()
 }
@@ -1295,7 +1350,13 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32, keys: 
             g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
         }
         let current = v.active_tool(command);
-        crate::track_tools::draw_icon(g, current, pos2(r.left() + 13.0, cy), 15.0, TEXT);
+        crate::track_tools::draw_icon(
+            g,
+            current,
+            pos2(r.left() + 13.0, cy),
+            15.0,
+            palette::palette().text,
+        );
         let c = pos2(r.right() - 9.0, cy + 1.0);
         g.add(Shape::line(
             vec![
@@ -1303,7 +1364,7 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32, keys: 
                 c + vec2(0.0, 1.5),
                 c + vec2(3.0, -1.5),
             ],
-            stroke(TEXT_DIM),
+            stroke(palette::palette().label),
         ));
         let popup_id = egui::Popup::default_response_id(&resp);
         let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
@@ -1326,7 +1387,7 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32, keys: 
                     tr("Left-click Tool")
                 })
                 .size(11.5)
-                .color(TEXT_DIM),
+                .color(palette::palette().label),
             );
             for tool in TrackTool::ALL {
                 let typed =
@@ -2273,6 +2334,11 @@ fn draw_region(
     } else {
         track.color
     };
+    // The design's region body: the track colour at `region_a`, its header strip at `region_h`
+    // (handoff §1 and §2), drawn with alpha so the lane shows through.
+    let pal = palette::palette();
+    let alpha =
+        |a: f32| Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), (a * 255.0) as u8);
     let body = if recording {
         // The region being recorded is red until the recording stops.
         RECORDING_FILL
@@ -2280,29 +2346,27 @@ fn draw_region(
         // Another track is soloed: dark grey body, grey content, name in the track colour.
         Color32::from_rgb(0x2e, 0x2e, 0x30)
             .lerp_to_gamma(Color32::WHITE, if selected { 0.06 } else { 0.0 })
-    } else if selected {
-        selected_fill(region_fill(base))
     } else {
-        region_fill(base)
+        alpha(pal.region_a)
     };
-    g.rect_filled(rr, 3.0, body);
-    let head_h = 14.0f32.min(rr.height() * 0.4);
+    g.rect_filled(rr, 5.0, body);
+    let head_h = 13.0f32.min(rr.height() * 0.4);
     let head = Rect::from_min_size(rr.min, vec2(rr.width(), head_h));
     g.rect_filled(
         head,
         egui::CornerRadius {
-            nw: 3,
-            ne: 3,
+            nw: 5,
+            ne: 5,
             sw: 0,
             se: 0,
         },
-        body.lerp_to_gamma(Color32::WHITE, if silenced { 0.03 } else { 0.0 }),
+        if silenced {
+            body.lerp_to_gamma(Color32::WHITE, 0.03)
+        } else {
+            alpha(pal.region_h)
+        },
     );
-    let name_color = if silenced {
-        base.lerp_to_gamma(Color32::WHITE, 0.15)
-    } else {
-        body.lerp_to_gamma(Color32::WHITE, if selected { 0.7 } else { 0.85 })
-    };
+    let name_color = if silenced { pal.text } else { pal.region_txt };
     if let Some(generated) = &region.generated {
         if head.width() > 44.0 {
             draw_generated_mark(
@@ -2317,7 +2381,7 @@ fn draw_region(
         head.left_center() + vec2(5.0, 0.0),
         Align2::LEFT_CENTER,
         &region.name,
-        FontId::proportional(10.5),
+        FontId::proportional(9.5),
         name_color,
     );
     let inner = Rect::from_min_max(
@@ -2356,9 +2420,12 @@ fn draw_region(
         Color32::from_rgb(236, 152, 155)
     } else if silenced {
         Color32::from_gray(0x8c)
+    } else if palette::light() {
+        // Light palette: the content is ink-dark over the pale tint.
+        palette::mix_over(base, 0.9, Color32::BLACK)
     } else {
-        // Logic draws the content in a pale tint of the region colour, not pure white.
-        body.lerp_to_gamma(Color32::WHITE, if selected { 0.75 } else { 0.6 })
+        // Dark palettes: the content is pale (handoff: the waveform at 62 %).
+        palette::palette().text.gamma_multiply(0.72)
     };
     let edit = region.audio.is_some() || track.kind == TrackKind::Audio;
     if let Some((a, peaks)) = region
@@ -2416,22 +2483,18 @@ fn draw_region(
     let border = if recording {
         Color32::from_rgb(120, 22, 22)
     } else if selected {
-        SELECTED_EDGE
+        base
     } else if silenced {
         Color32::from_gray(0x44)
     } else {
-        Color32::from_black_alpha(110)
+        alpha(0.55)
     };
-    if selected && !recording {
-        // Logic outlines a selected region in yellow-green with a dark line around it.
-        g.rect_stroke(
-            rr,
-            3.0,
-            Stroke::new(1.0, Color32::from_black_alpha(220)),
-            StrokeKind::Outside,
-        );
-    }
-    g.rect_stroke(rr, 3.0, Stroke::new(1.0, border), StrokeKind::Inside);
+    g.rect_stroke(
+        rr,
+        5.0,
+        Stroke::new(if selected && !recording { 1.6 } else { 1.0 }, border),
+        StrokeKind::Inside,
+    );
 }
 
 /// A small mark at the right of a region's header that tells a Drummer region (a drum with
@@ -2621,7 +2684,7 @@ fn folder_buttons(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f3
         (i, "m"),
         "M",
         mute,
-        MUTE_ON,
+        palette::MUTE,
         selected,
     ) {
         p.set_folder_flags(i, Some(!mute), None);
@@ -2633,7 +2696,7 @@ fn folder_buttons(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f3
         (i, "s"),
         "S",
         solo,
-        SOLO_ON,
+        palette::SOLO,
         selected,
     ) {
         p.set_folder_flags(i, None, Some(!solo));
@@ -2699,7 +2762,7 @@ fn volume_slider(
     if resp.double_clicked() {
         t.volume_db = 0.0;
     }
-    g.rect_filled(sl, SLIDER_H / 2.0, Color32::from_rgb(55, 54, 54));
+    g.rect_filled(sl, SLIDER_H / 2.0, palette::palette().well);
     // Level meter inside the pill, as in Logic: two thin bars (L over R) that follow the
     // slider's own scale, green, yellow from -6 dB and red above 0 dB.
     let silent = t.mute || silenced;
@@ -2896,7 +2959,7 @@ fn sub_lane_headers(ui: &Ui, g: &Painter, p: &mut Project, i: usize, hdr: Rect, 
             }
         }
     }
-    disclosure_triangle(g, tri.center(), open, TEXT_DIM);
+    disclosure_triangle(g, tri.center(), open, palette::palette().label);
     if open {
         let plus =
             Rect::from_center_size(pos2(tri.right() + 10.0, tri.center().y), vec2(14.0, 14.0));
@@ -2906,7 +2969,11 @@ fn sub_lane_headers(ui: &Ui, g: &Painter, p: &mut Project, i: usize, hdr: Rect, 
             Align2::CENTER_CENTER,
             "+",
             FontId::proportional(13.0),
-            if resp.hovered() { TEXT } else { TEXT_DIM },
+            if resp.hovered() {
+                palette::palette().text
+            } else {
+                palette::palette().label
+            },
         );
         if resp.clicked() {
             if let Some(c) = crate::automation::next_sub_lane(&p.tracks[i]) {
@@ -2933,7 +3000,15 @@ fn sub_lane_headers(ui: &Ui, g: &Painter, p: &mut Project, i: usize, hdr: Rect, 
             pos2(row.left() + NUM_W + 30.0, row.center().y - 8.0),
             vec2((row.width() - NUM_W - 150.0).max(80.0), 16.0),
         );
-        let resp = header_chip(ui, g, chip, (i, &format!("sub{k}")), &label, TEXT, None);
+        let resp = header_chip(
+            ui,
+            g,
+            chip,
+            (i, &format!("sub{k}")),
+            &label,
+            palette::palette().text,
+            None,
+        );
         egui::Popup::menu(&resp).show(|ui| {
             if let Some(c) = param_menu(ui, &p.tracks[i], target) {
                 change = Some((k, c));
@@ -2948,7 +3023,11 @@ fn sub_lane_headers(ui: &Ui, g: &Painter, p: &mut Project, i: usize, hdr: Rect, 
             Align2::CENTER_CENTER,
             "×",
             FontId::proportional(13.0),
-            if xr.hovered() { TEXT } else { TEXT_DIM },
+            if xr.hovered() {
+                palette::palette().text
+            } else {
+                palette::palette().label
+            },
         );
         if xr.on_hover_text(tr("Hide")).clicked() {
             remove = Some(k);
@@ -3086,7 +3165,15 @@ fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, 
         pos2(right.max(mr.right() + 40.0), y + 16.0),
     );
     let label = automation::lane_label(&p.tracks[i], target);
-    let resp = header_chip(ui, g, pr, (i, "param"), &label, TEXT, None);
+    let resp = header_chip(
+        ui,
+        g,
+        pr,
+        (i, "param"),
+        &label,
+        palette::palette().text,
+        None,
+    );
     egui::Popup::menu(&resp).show(|ui| {
         let picked = param_menu(ui, &p.tracks[i], target);
         if let Some(c) = picked {
@@ -3121,10 +3208,28 @@ fn header(
         !p.header_hidden.contains(&HeaderPart::Volume),
         !p.header_hidden.contains(&HeaderPart::Pan),
     );
-    g.rect_filled(hdr, 0.0, if selected { HEADER_SEL } else { HEADER_BG });
+    g.rect_filled(hdr, 0.0, if selected { header_sel() } else { header_bg() });
+    if !selected {
+        // Hover fill (handoff §1: "Hover = `hover` fill"), for the header under the pointer.
+        let hovered = ui
+            .ctx()
+            .pointer_hover_pos()
+            .is_some_and(|pt| hdr.contains(pt));
+        if hovered {
+            g.rect_filled(hdr, 0.0, palette::palette().hover);
+        }
+    }
+    // The selected track's 3 px track-colour bar on the left edge (handoff §1).
+    if selected {
+        g.rect_filled(
+            Rect::from_min_size(hdr.min, vec2(3.0, hdr.height())),
+            0.0,
+            p.tracks[i].color,
+        );
+    }
     g.line_segment(
         [hdr.left_bottom(), hdr.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x2a)),
+        Stroke::new(1.0, palette::palette().hair),
     );
     let num = Rect::from_min_size(hdr.min, vec2(NUM_W, hdr.height()));
     if show_number {
@@ -3133,14 +3238,14 @@ fn header(
             Align2::CENTER_CENTER,
             (i + 1).to_string(),
             FontId::proportional(12.0),
-            TEXT_DIM,
+            palette::palette().label,
         );
     }
     // The click that selects the track is handled by the caller, which knows the modifier keys.
     let resp = ui.interact(hdr, id(("hdr", i)), Sense::click());
 
     let h = hdr.height();
-    let icon_size = (h - 14.0).clamp(22.0, 40.0);
+    let icon_size = 30.0f32.min(h - 8.0);
     let indent = f32::from(p.tracks[i].indent) * INDENT_W;
     // A track stack's parent: the arrow folds its tracks, and its level and mute reach them.
     let folder = p.tracks[i].is_stack_parent();
@@ -3154,7 +3259,12 @@ fn header(
         {
             p.tracks[i].folded = !p.tracks[i].folded;
         }
-        disclosure_triangle(g, arrow.center(), !p.tracks[i].folded, TEXT_DIM);
+        disclosure_triangle(
+            g,
+            arrow.center(),
+            !p.tracks[i].folded,
+            palette::palette().label,
+        );
     }
     if p.tracks[i].indent > 0 {
         // The tracks inside a stack are marked with a thin bar at the left of their block.
@@ -3172,6 +3282,23 @@ fn header(
         vec2(icon_size, icon_size),
     );
     if show_icon {
+        // 30 × 30 tile, radius 8, the track colour at 22 % with a 45 % ring (handoff §1).
+        let col = p.tracks[i].color;
+        let tile = Rect::from_center_size(icon.center(), vec2(icon_size, icon_size));
+        g.rect_filled(
+            tile,
+            8.0,
+            Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 56),
+        );
+        g.rect_stroke(
+            tile,
+            8.0,
+            Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 115),
+            ),
+            StrokeKind::Inside,
+        );
         draw_icon(g, icon, track_icon(&p.tracks[i]));
     }
 
@@ -3182,8 +3309,10 @@ fn header(
     } else {
         hdr.center().y - 9.0
     };
-    let name_w = hdr.right() - 122.0 - name_x;
-    let name_galley = g.layout_no_wrap(p.tracks[i].name.clone(), FontId::proportional(13.0), TEXT);
+    let name_w = hdr.right() - 106.0 - name_x;
+    let name_font = FontId::proportional(if selected { 12.5 } else { 12.0 });
+    let name_galley =
+        g.layout_no_wrap(p.tracks[i].name.clone(), name_font, palette::palette().text);
     let clip = g.with_clip_rect(
         Rect::from_min_size(pos2(name_x, hdr.top()), vec2(name_w.max(20.0), h))
             .intersect(g.clip_rect()),
@@ -3192,7 +3321,7 @@ fn header(
         clip.galley(
             pos2(name_x, name_y - name_galley.size().y / 2.0),
             name_galley,
-            TEXT,
+            palette::palette().text,
         );
     }
 
@@ -3229,7 +3358,7 @@ fn header(
     if !compact && show_buttons && !auto {
         let by = hdr.center().y + 3.0;
         let mut bx = name_x;
-        let size = vec2(18.0, 15.0);
+        let size = vec2(20.0, 16.0);
         if header_button(
             ui,
             g,
@@ -3237,12 +3366,12 @@ fn header(
             (i, "m"),
             "M",
             t.mute,
-            MUTE_ON,
+            palette::MUTE,
             selected,
         ) {
             t.mute = !t.mute;
         }
-        bx += 21.0;
+        bx += 22.0;
         if header_button(
             ui,
             g,
@@ -3250,12 +3379,12 @@ fn header(
             (i, "s"),
             "S",
             t.solo,
-            SOLO_ON,
+            palette::SOLO,
             selected,
         ) {
             t.solo = !t.solo;
         }
-        bx += 21.0;
+        bx += 22.0;
         // Aux and Folder tracks hold no regions, so there is nothing to record into.
         if t.kind.has_regions()
             && header_button(
@@ -3265,14 +3394,14 @@ fn header(
                 (i, "r"),
                 "R",
                 t.rec,
-                REC_ON,
+                palette::ARM,
                 selected,
             )
         {
             t.rec = !t.rec;
         }
         if audio {
-            bx += 21.0;
+            bx += 22.0;
             if header_button(
                 ui,
                 g,
@@ -3280,7 +3409,7 @@ fn header(
                 (i, "i"),
                 "I",
                 t.monitor,
-                MON_ON,
+                palette::MONITOR,
                 selected,
             ) {
                 t.monitor = !t.monitor;
@@ -3305,7 +3434,7 @@ const MASTER_STRIP_H: f32 = 36.0;
 /// The Master strip: its name and the master fader, the same control as the transport's.
 fn master_strip(ui: &mut Ui, p: &mut Project, rect: Rect, meters: &crate::mixer::Meters) {
     let g = ui.painter_at(rect);
-    g.rect_filled(rect, 0.0, HEADER_BG);
+    g.rect_filled(rect, 0.0, header_bg());
     g.line_segment(
         [rect.left_top(), rect.right_top()],
         Stroke::new(1.0, Color32::from_gray(0x2a)),
@@ -3315,7 +3444,7 @@ fn master_strip(ui: &mut Ui, p: &mut Project, rect: Rect, meters: &crate::mixer:
         Align2::LEFT_CENTER,
         tr("Master"),
         FontId::proportional(13.0),
-        TEXT,
+        palette::palette().text,
     );
     let slider = Rect::from_min_max(
         pos2(rect.left() + 96.0, rect.center().y - 11.0),
@@ -3430,7 +3559,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
 
     // ---- lanes background + grid
     let g = ui.painter_at(lanes);
-    g.rect_filled(lanes, 0.0, LANE_BG);
+    g.rect_filled(lanes, 0.0, lane_bg());
     let bars = p.bars_in(beat_of(lanes.left()), beat_of(lanes.right()));
     for (i, &(top, row_h)) in rows.iter().enumerate() {
         if row_h <= 0.0 {
@@ -3439,7 +3568,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         let y = lanes.top() + top - scroll_y;
         let row = Rect::from_min_size(pos2(lanes.left(), y), vec2(lanes.width(), row_h));
         if v.track_selected(p, i) {
-            g.rect_filled(row, 0.0, LANE_SEL);
+            g.rect_filled(row, 0.0, lane_sel());
+        } else {
+            // Handoff §1: lanes alternate `lane` / `lane_alt`.
+            g.rect_filled(row, 0.0, if i % 2 == 0 { lane_bg() } else { lane_alt_bg() });
         }
         if p.tracks[i].kind == TrackKind::Folder {
             g.rect_filled(row, 0.0, Color32::from_white_alpha(10));
@@ -3453,7 +3585,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 )
                 .intersect(lanes);
                 if band.width() > 0.0 && band.height() > 0.0 {
-                    g.rect_filled(band, 3.0, STACK_BAND);
+                    g.rect_filled(band, 3.0, stack_band_colour());
                     let name = p.tracks[i].name.as_str();
                     g.text(
                         pos2(band.left() + 5.0, band.center().y),
@@ -3474,21 +3606,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         }
         g.line_segment(
             [row.left_bottom(), row.right_bottom()],
-            Stroke::new(1.0, Color32::from_gray(0x22)),
+            Stroke::new(1.0, palette::palette().hair),
         );
     }
     for bar in &bars {
         let x = x_of(bar.start);
         g.line_segment(
             [pos2(x, lanes.top()), pos2(x, lanes.bottom())],
-            Stroke::new(1.0, Color32::from_gray(0x38)),
+            Stroke::new(1.0, palette::palette().hair),
         );
         if beat_px * bar.unit as f32 >= 14.0 {
             for k in 1..bar.num {
                 let xb = x_of(bar.start + k as f64 * bar.unit);
                 g.line_segment(
                     [pos2(xb, lanes.top()), pos2(xb, lanes.bottom())],
-                    Stroke::new(1.0, Color32::from_gray(0x30)),
+                    Stroke::new(1.0, palette::palette().hair),
                 );
             }
         }
@@ -4576,7 +4708,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     }
     gh.line_segment(
         [headers.right_top(), headers.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x22)),
+        Stroke::new(1.0, palette::palette().hair),
     );
 
     // ---- corner above the headers: "+" (new track), duplicate track, global tracks
@@ -4597,7 +4729,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         if pr.hovered() {
             Color32::from_gray(0x66)
         } else {
-            BTN_BG
+            palette::palette().ctrl
         },
     );
     gc.line_segment(
@@ -4605,14 +4737,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             plus.center() + vec2(-5.0, 0.0),
             plus.center() + vec2(5.0, 0.0),
         ],
-        stroke(TEXT),
+        stroke(palette::palette().text),
     );
     gc.line_segment(
         [
             plus.center() + vec2(0.0, -5.0),
             plus.center() + vec2(0.0, 5.0),
         ],
-        stroke(TEXT),
+        stroke(palette::palette().text),
     );
     if pr.clicked() {
         s.new_track.open();
@@ -4625,13 +4757,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let dup_bg = if dr.hovered() {
         Color32::from_gray(0x66)
     } else {
-        BTN_BG
+        palette::palette().ctrl
     };
     gc.rect_filled(dup, 4.0, dup_bg);
     gc.rect_stroke(
         Rect::from_center_size(dup.center() + vec2(1.5, -1.5), vec2(8.0, 7.0)),
         1.0,
-        stroke(TEXT),
+        stroke(palette::palette().text),
         StrokeKind::Middle,
     );
     gc.rect_filled(
@@ -4642,7 +4774,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     gc.rect_stroke(
         Rect::from_center_size(dup.center() + vec2(-1.5, 1.5), vec2(8.0, 7.0)),
         1.0,
-        stroke(TEXT),
+        stroke(palette::palette().text),
         StrokeKind::Middle,
     );
     if dr.clicked() {
@@ -4664,7 +4796,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     gc.rect_stroke(
         Rect::from_center_size(gt.center(), vec2(14.0, 10.0)),
         1.5,
-        stroke(TEXT_DIM),
+        stroke(palette::palette().label),
         StrokeKind::Middle,
     );
     gc.line_segment(
@@ -4672,12 +4804,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             gt.center() + vec2(-7.0, -1.5),
             gt.center() + vec2(7.0, -1.5),
         ],
-        stroke(TEXT_DIM),
+        stroke(palette::palette().label),
     );
 
     // ---- ruler
     let gr = ui.painter_at(ruler);
-    gr.rect_filled(ruler, 0.0, RULER_BG);
+    gr.rect_filled(ruler, 0.0, ruler_bg());
     gr.line_segment(
         [ruler.left_bottom(), ruler.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x24)),
@@ -4701,11 +4833,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         }
     }
     if p.cycle {
+        // Handoff §1: the cycle is a 9 px bar at 85 %, radius 3, at the ruler's top.
         let band = Rect::from_min_max(
             pos2(x_of(p.cycle_start), ruler.top() + 2.0),
-            pos2(x_of(p.cycle_end), ruler.bottom() - 1.0),
+            pos2(x_of(p.cycle_end), ruler.top() + 11.0),
         );
-        gr.rect_filled(band, 2.0, CYCLE);
+        gr.rect_filled(
+            band,
+            3.0,
+            Color32::from_rgba_unmultiplied(
+                palette::CYCLE.r(),
+                palette::CYCLE.g(),
+                palette::CYCLE.b(),
+                217,
+            ),
+        );
     }
     let label_every = [1i64, 2, 4, 8, 16, 32]
         .into_iter()
@@ -4722,7 +4864,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         } else if in_selection {
             Color32::WHITE
         } else {
-            TEXT
+            palette::palette().text
         };
         if b % label_every == 0 {
             gr.line_segment(
@@ -5217,9 +5359,9 @@ mod flex_marker_tests {
         for _ in 0..2 {
             h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
         }
-        // The lanes start at x 340 (the track headers); at the default zoom a bar is 62
-        // points wide, so the two-bar region runs to x 464 and the marker is halfway, at 402.
-        let marker = pos2(402.0, 84.0);
+        // The lanes start at HEADER_W (the track headers); at the default zoom a bar is 62
+        // points wide, so the two-bar region runs to HEADER_W + 124 and the marker is halfway.
+        let marker = pos2(HEADER_W + 62.0, 84.0);
         h.drag(
             &[marker, marker + vec2(15.0, 0.0), marker + vec2(30.0, 0.0)],
             PointerButton::Primary,
@@ -5243,8 +5385,8 @@ mod flex_marker_tests {
         for _ in 0..2 {
             h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
         }
-        // The region runs from x 340 to 464 (two bars at the default zoom).
-        let (left, width) = (340.0, 124.0);
+        // The region runs from HEADER_W to HEADER_W + 124 (two bars at the default zoom).
+        let (left, width) = (HEADER_W, 124.0);
         let marker = pos2(left + width / 2.0, 84.0);
         h.drag(
             &[marker, marker + vec2(10.0, 0.0)],
@@ -5318,7 +5460,7 @@ mod flex_marker_tests {
             h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
         }
         // A quarter into the region (half a second), away from the marker at one second.
-        let empty = pos2(371.0, 84.0);
+        let empty = pos2(HEADER_W + 31.0, 84.0);
         for _ in 0..2 {
             h.click(empty, |ui| show(ui, &mut p, &mut s, &meters));
         }

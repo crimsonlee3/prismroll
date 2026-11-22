@@ -14,9 +14,8 @@ use crate::i18n::{tr, trf};
 use crate::model::{
     AutoMode, AutoTarget, Automation, Insert, Project, SendSlot, TrackKind, MAX_SENDS,
 };
-use crate::widgets::{
-    back_chevron, menu_title, popup_button, stroke, todo_item, BLUE, TEXT, TEXT_DIM,
-};
+use crate::palette;
+use crate::widgets::{back_chevron, menu_title, popup_button, stroke, todo_item};
 use crate::UiState;
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
@@ -24,11 +23,12 @@ use egui::{
 use prowave_engine::FxKind;
 use std::collections::HashMap;
 
-const TOOLBAR_H: f32 = 30.0;
+const TOOLBAR_H: f32 = 32.0;
 /// The buses the Output menu lists (Logic's 256 are in the project; the menu shows the first).
 const MENU_BUSES: u16 = 32;
-const LABEL_W: f32 = 88.0;
-const GAP: f32 = 2.0;
+/// The row-label column and the strip gap (handoff §1: labels 64 px, strips 72 + 4 gap).
+const LABEL_W: f32 = 64.0;
+const GAP: f32 = 4.0;
 /// The strip's bottom block: the 2-point inset, the M/S buttons (26 points above the bottom)
 /// and the name label (22 points).
 const STRIP_FOOTER_H: f32 = 50.0;
@@ -36,13 +36,26 @@ const STRIP_FOOTER_H: f32 = 50.0;
 /// what a too-short Mixer panel left on screen (see [`min_panel_height`]).
 const MIN_FADER_H: f32 = 72.0;
 
-const TOOLBAR_BG: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
-const MIXER_BG: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
-const STRIP_BG: Color32 = Color32::from_rgb(0x3e, 0x3e, 0x3e);
-const STRIP_SEL: Color32 = Color32::from_rgb(0x4d, 0x4d, 0x4d);
-const SLOT_EMPTY: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
-const SLOT_GRAY: Color32 = Color32::from_rgb(0x55, 0x55, 0x55);
-const PLUGIN_BLUE: Color32 = Color32::from_rgb(0x36, 0x6f, 0xd2);
+fn toolbar_bg() -> Color32 {
+    palette::palette().bar
+}
+/// The mixer's backdrop (the palette's `app`).
+fn mixer_bg() -> Color32 {
+    palette::palette().app
+}
+/// A strip's body when the coloured mixer is off.
+fn strip_bg() -> Color32 {
+    palette::palette().raise_
+}
+fn slot_empty() -> Color32 {
+    palette::palette().slot_e
+}
+fn slot_gray() -> Color32 {
+    palette::palette().ctrl
+}
+fn plugin_blue() -> Color32 {
+    palette::palette().slot
+}
 /// A plug-in in a project that is not installed here: its slot keeps its name and passes the
 /// sound through, and the orange says so.
 pub const PLUGIN_NOT_FOUND: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x1c);
@@ -50,16 +63,24 @@ pub const PLUGIN_NOT_FOUND: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x1c);
 /// and sends turn grey, and so do the meters.
 const PLUGIN_OFF: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
 const METER_OFF: Color32 = Color32::from_rgb(0x70, 0x70, 0x70);
-const READ_GREEN: Color32 = Color32::from_rgb(0x6c, 0xd0, 0x5a);
-const MUTE_ON: Color32 = Color32::from_rgb(0x3b, 0x8c, 0xe6);
-const SOLO_ON: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x2e);
-const OUT_PURPLE: Color32 = Color32::from_rgb(0x8a, 0x3f, 0xc8);
-const MASTER_PINK: Color32 = Color32::from_rgb(0xb0, 0x3c, 0x9a);
+fn read_green() -> Color32 {
+    palette::palette().read_text
+}
+fn mute_on() -> Color32 {
+    palette::MUTE
+}
+fn solo_on() -> Color32 {
+    palette::SOLO
+}
+fn out_purple() -> Color32 {
+    palette::OUT
+}
+fn master_pink() -> Color32 {
+    palette::MASTER
+}
 
-/// Fader/meter scale marks in dB, top to bottom (Logic's channel strip scale).
-const SCALE: [f32; 11] = [
-    6.0, 3.0, 0.0, -3.0, -6.0, -10.0, -15.0, -20.0, -30.0, -40.0, -60.0,
-];
+/// Fader scale marks in dB, top to bottom (handoff §1: 6, 0, −6, −12, −24, −40, −60).
+const SCALE: [f32; 7] = [6.0, 0.0, -6.0, -12.0, -24.0, -40.0, -60.0];
 pub(crate) const FILTERS: [&str; 8] = [
     "Audio",
     "Inst",
@@ -187,27 +208,37 @@ fn id(ns: &'static str, key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id
     egui::Id::unique((ns, key))
 }
 
-/// 0 (bottom, -60 dB and below) .. 1 (top, +6 dB).
+thread_local! {
+    /// The track colour a coloured strip's parts are tinted with (handoff §2: slots at 30 %
+    /// fill with a 55 % ring, the fader cap line and the read-outs at full strength). Set by
+    /// [`channel_strip`] around its own drawing; `None` in the plain mixer.
+    static STRIP_TINT: std::cell::Cell<Option<Color32>> = const { std::cell::Cell::new(None) };
+}
+
+fn strip_tint() -> Option<Color32> {
+    STRIP_TINT.with(|c| c.get())
+}
+
+/// `colour` at `pct` % opacity.
+fn alpha(colour: Color32, pct: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(
+        colour.r(),
+        colour.g(),
+        colour.b(),
+        (u16::from(pct) * 255 / 100) as u8,
+    )
+}
+
+/// 0 (bottom, -60 dB and below) .. 1 (top, +6 dB), on the design's power taper
+/// `y = top + h·((6 − dB)/66)^0.62` (handoff §1).
 pub(crate) fn db_to_frac(db: f32) -> f32 {
-    if db >= SCALE[0] {
-        return 1.0;
-    }
-    let n = SCALE.len() - 1;
-    for i in 0..n {
-        let (hi, lo) = (SCALE[i], SCALE[i + 1]);
-        if db <= hi && db >= lo {
-            let idx = i as f32 + (hi - db) / (hi - lo);
-            return 1.0 - idx / n as f32;
-        }
-    }
-    0.0
+    let t = ((6.0 - db.clamp(-60.0, 6.0)) / 66.0).clamp(0.0, 1.0);
+    1.0 - t.powf(0.62)
 }
 
 pub(crate) fn frac_to_db(f: f32) -> f32 {
-    let n = SCALE.len() - 1;
-    let idx = ((1.0 - f.clamp(0.0, 1.0)) * n as f32).min(n as f32 - 1e-4);
-    let i = idx.floor() as usize;
-    SCALE[i] + (SCALE[i + 1] - SCALE[i]) * (idx - i as f32)
+    let t = (1.0 - f.clamp(0.0, 1.0)).powf(1.0 / 0.62);
+    6.0 - 66.0 * t
 }
 
 pub(crate) fn lin_to_db(x: f32) -> f32 {
@@ -240,7 +271,22 @@ pub fn elide(g: &Painter, text: &str, font: &FontId, max_w: f32) -> String {
 }
 
 fn slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
+    // In the coloured mixer a slot with a plug-in is the track colour at 30 % with a 55 % ring
+    // and the palette's text (handoff §2: "Slots in coloured mode").
+    let tinted = strip_tint().filter(|_| !text.is_empty());
+    let (fill, color) = match tinted {
+        Some(t) => (alpha(t, 30), palette::palette().text),
+        None => (fill, color),
+    };
     g.rect_filled(r, 3.0, fill);
+    let ring = match tinted {
+        Some(t) => Some(alpha(t, 55)),
+        None if !text.is_empty() => Some(palette::palette().slot_bd),
+        None => None,
+    };
+    if let Some(ring) = ring {
+        g.rect_stroke(r, 3.0, Stroke::new(1.0, ring), StrokeKind::Inside);
+    }
     if !text.is_empty() {
         let font = FontId::proportional(10.5);
         let shown = elide(g, text, &font, r.width() - 6.0);
@@ -256,17 +302,26 @@ fn caption(g: &Painter, r: Rect, text: &str) {
     let max = (r.width() - 6.0).max(8.0);
     let mut size = 10.0;
     let fits = |size: f32| {
-        g.layout_no_wrap(text.to_string(), FontId::proportional(size), TEXT_DIM)
-            .size()
-            .x
-            <= max
+        g.layout_no_wrap(
+            text.to_string(),
+            FontId::proportional(size),
+            palette::palette().text,
+        )
+        .size()
+        .x <= max
     };
     while size > 6.0 && !fits(size) {
         size -= 0.5;
     }
     let font = FontId::proportional(size);
     let shown = elide(g, text, &font, max);
-    g.text(r.center(), Align2::CENTER_CENTER, shown, font, TEXT_DIM);
+    g.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        shown,
+        font,
+        palette::palette().label,
+    );
 }
 
 fn small_button(
@@ -282,8 +337,8 @@ fn small_button(
     if let Some(text) = crate::tooltips::button_tip(label) {
         resp.clone().on_hover_text(tr(text));
     }
-    g.rect_filled(r, 3.0, if on { on_col } else { SLOT_GRAY });
-    let txt = if on && on_col == SOLO_ON {
+    g.rect_filled(r, 3.0, if on { on_col } else { slot_gray() });
+    let txt = if on && on_col == solo_on() {
         Color32::BLACK
     } else {
         Color32::from_gray(0xe8)
@@ -387,11 +442,11 @@ fn eq_thumb(
     r: Rect,
     eq: Option<(prowave_engine::FxKind, [f32; prowave_engine::MAX_FX_PARAMS])>,
 ) {
-    g.rect_filled(r, 3.0, Color32::from_gray(0x24));
+    g.rect_filled(r, 3.0, palette::palette().well);
     g.rect_stroke(
         r,
         3.0,
-        Stroke::new(1.0, Color32::from_gray(0x1a)),
+        Stroke::new(1.0, palette::palette().hair),
         StrokeKind::Inside,
     );
     if let Some((kind, params)) = eq {
@@ -420,7 +475,7 @@ fn eq_thumb(
             Align2::CENTER_CENTER,
             "EQ",
             FontId::proportional(10.0),
-            TEXT_DIM,
+            palette::palette().label,
         );
     }
 }
@@ -469,12 +524,14 @@ fn pan_knob(
 
 /// Logic-style meter colour for a level in dB: green, yellow from -6 dB, red above 0 dB.
 pub(crate) fn meter_colour(db: f32) -> Color32 {
-    if db > 0.0 {
-        Color32::from_rgb(0xe8, 0x3a, 0x2c)
+    // Handoff §1: green to 72 % of the meter, #ffb547 at 86 %, red at the top. On Logic's
+    // meter scale (frac from -60 dB) 72 % is about -6 dB and 86 % about -3 dB.
+    if db > -3.0 {
+        palette::ARM
     } else if db > -6.0 {
-        Color32::from_rgb(0xe6, 0xc8, 0x2a)
+        palette::MONITOR
     } else {
-        Color32::from_rgb(0x34, 0xc2, 0x3e)
+        palette::METER_OK
     }
 }
 
@@ -498,13 +555,13 @@ fn fader_and_meter(
     let h = (bottom - top).max(1.0);
     let y_of = |f: f32| bottom - f * h;
     let w = area.width();
-    let scale_col = Color32::from_gray(0x8e);
+    let scale_col = strip_tint().unwrap_or(Color32::from_gray(0x8e));
     let tiny = FontId::proportional(6.5);
 
     // Columns, proportional to the strip width (Logic: fader left of centre, meter right).
     let fader_x = area.left() + (w * 0.30).max(22.0);
     let num_x = area.left() + w * 0.56;
-    let bar_w = 5.0;
+    let bar_w = 4.0;
     let meter_left = (area.left() + w * 0.66).min(area.right() - 2.0 * bar_w - 6.0);
 
     // Fader scale: tick marks with small numbers, left of the slot.
@@ -536,8 +593,9 @@ fn fader_and_meter(
     }
 
     // Fader slot.
-    let slot_r = Rect::from_min_max(pos2(fader_x - 2.0, top), pos2(fader_x + 2.0, bottom));
-    g.rect_filled(slot_r, 2.0, Color32::from_gray(0x14));
+    // Handoff §1: the groove is 5 px wide, in the palette's well.
+    let slot_r = Rect::from_min_max(pos2(fader_x - 2.5, top), pos2(fader_x + 2.5, bottom));
+    g.rect_filled(slot_r, 2.5, palette::palette().well);
     g.line_segment(
         [slot_r.right_top(), slot_r.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x50)),
@@ -558,17 +616,17 @@ fn fader_and_meter(
         pos2(meter_left - 7.0, top - 1.0),
         pos2(meter_left + 2.0 * bar_w + 3.0, bottom + 1.0),
     );
-    g.rect_filled(housing, 2.5, Color32::from_gray(0x10));
+    g.rect_filled(housing, 2.5, palette::palette().well);
     g.rect_stroke(
         housing,
         2.5,
-        Stroke::new(1.0, Color32::from_gray(0x2e)),
+        Stroke::new(1.0, palette::palette().hair),
         StrokeKind::Inside,
     );
     // Gain reduction is part of the meter well, left of L/R: inside the strip (to its right it
     // overflowed into the next strip) and clear of the dB scale.
     let gr = Rect::from_min_max(pos2(meter_left - 6.0, top), pos2(meter_left - 2.0, bottom));
-    g.rect_filled(gr, 0.5, Color32::from_gray(0x08));
+    g.rect_filled(gr, 0.5, palette::palette().well);
     if reduction > 0.05 && !inactive {
         let f = (reduction / 24.0).clamp(0.0, 1.0);
         let h = (bottom - top) * f;
@@ -584,7 +642,7 @@ fn fader_and_meter(
     {
         let x0 = meter_left + i as f32 * (bar_w + 1.0);
         let bar = Rect::from_min_max(pos2(x0, top), pos2(x0 + bar_w, bottom));
-        g.rect_filled(bar, 0.5, Color32::from_gray(0x08));
+        g.rect_filled(bar, 0.5, palette::palette().well);
         let f = db_to_frac(lvl);
         if f > 0.0 {
             let bands = [(-120.0f32, -6.0f32), (-6.0, 0.0), (0.0, 12.0)];
@@ -594,7 +652,7 @@ fn fader_and_meter(
                     let seg =
                         Rect::from_min_max(pos2(bar.left(), y_of(fb)), pos2(bar.right(), y_of(fa)));
                     let col = if inactive {
-                        METER_OFF
+                        alpha(meter_colour((lo + hi) * 0.5), 45)
                     } else {
                         meter_colour((lo + hi) * 0.5)
                     };
@@ -639,7 +697,9 @@ fn fader_and_meter(
 
     // Fader cap: light grey block with a dark centre groove and fine ridges.
     let cap_y = y_of(db_to_frac(db));
-    let cap = Rect::from_center_size(pos2(fader_x, cap_y), vec2(16.0, 27.0));
+    // Handoff §1: a 19 × 16 cap, radius 4, near white with a 15 × 2 accent line (the track
+    // colour in the coloured mixer).
+    let cap = Rect::from_center_size(pos2(fader_x, cap_y), vec2(19.0, 16.0));
     let mut out = Moved::default();
     if editable {
         let hit = Rect::from_min_max(
@@ -663,76 +723,26 @@ fn fader_and_meter(
         out.started |= resp.drag_started();
         out.stopped |= resp.drag_stopped();
     }
-    // Logic's cap: a narrow metal block. Soft shadow, silver body that is a little darker at the
-    // edges, a dark groove across the middle with a bright line under it, and engraved ridges
-    // (a dark line with a light line under it) above and below.
+    // The design's cap: near white, radius 4, a soft drop shadow and the 15 × 2 line that is
+    // the accent in Dark/Light and the track colour in the coloured mixer.
+    let tint = strip_tint();
     g.rect_filled(
         cap.translate(vec2(0.5, 1.5)),
-        2.0,
+        4.0,
         Color32::from_black_alpha(110),
     );
-    g.rect_filled(cap, 2.0, Color32::from_gray(0x9c));
-    g.rect_filled(
-        Rect::from_min_max(
-            pos2(cap.left() + 1.5, cap.top() + 1.0),
-            pos2(cap.right() - 1.5, cap.center().y),
-        ),
-        egui::CornerRadius {
-            nw: 1,
-            ne: 1,
-            sw: 0,
-            se: 0,
-        },
-        Color32::from_gray(0xd4),
-    );
-    g.rect_filled(
-        Rect::from_min_max(
-            pos2(cap.left() + 1.5, cap.center().y),
-            pos2(cap.right() - 1.5, cap.bottom() - 1.0),
-        ),
-        egui::CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: 1,
-            se: 1,
-        },
-        Color32::from_gray(0xb2),
-    );
+    g.rect_filled(cap, 4.0, Color32::from_rgb(0xe9, 0xed, 0xf4));
     g.rect_stroke(
         cap,
-        2.0,
-        Stroke::new(1.0, Color32::from_gray(0x44)),
+        4.0,
+        Stroke::new(1.0, Color32::from_rgb(0x6a, 0x6a, 0x70)),
         StrokeKind::Inside,
     );
-    for dy in [-9.0f32, -6.0, -3.0, 4.5, 7.5, 10.5] {
-        g.line_segment(
-            [
-                pos2(cap.left() + 2.5, cap_y + dy),
-                pos2(cap.right() - 2.5, cap_y + dy),
-            ],
-            Stroke::new(0.8, Color32::from_gray(0x80)),
-        );
-        g.line_segment(
-            [
-                pos2(cap.left() + 2.5, cap_y + dy + 1.0),
-                pos2(cap.right() - 2.5, cap_y + dy + 1.0),
-            ],
-            Stroke::new(0.6, Color32::from_gray(0xe4)),
-        );
-    }
-    g.line_segment(
-        [
-            pos2(cap.left() + 1.0, cap_y),
-            pos2(cap.right() - 1.0, cap_y),
-        ],
-        Stroke::new(1.8, Color32::from_gray(0x24)),
-    );
-    g.line_segment(
-        [
-            pos2(cap.left() + 1.0, cap_y + 1.4),
-            pos2(cap.right() - 1.0, cap_y + 1.4),
-        ],
-        Stroke::new(0.8, Color32::from_gray(0xee)),
+    let line = tint.unwrap_or(palette::palette().accent);
+    g.rect_filled(
+        Rect::from_center_size(pos2(fader_x, cap_y), vec2(15.0, 2.0)),
+        1.0,
+        line,
     );
     out
 }
@@ -880,7 +890,7 @@ fn send_slots(
             }
         } else if k == sends.len() && sends.len() < MAX_SENDS {
             let resp = ui.interact(r, uid.with(("empty", k)), Sense::click());
-            slot(g, r, "", SLOT_EMPTY, TEXT);
+            slot(g, r, "", slot_empty(), palette::palette().text);
             let mut picked = None;
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(110.0);
@@ -928,8 +938,12 @@ fn send_slot(
         g,
         slot_r,
         &trf("Bus {}", &[&bus]),
-        if inactive { PLUGIN_OFF } else { PLUGIN_BLUE },
-        if inactive { TEXT_DIM } else { Color32::WHITE },
+        if inactive { PLUGIN_OFF } else { plugin_blue() },
+        if inactive {
+            palette::palette().label
+        } else {
+            Color32::WHITE
+        },
     );
     if send.pre {
         // The eye icon Logic shows on pre-fader sends.
@@ -981,7 +995,7 @@ fn send_slot(
                 knob_c + vec2(a.cos(), a.sin()) * 7.6
             })
             .collect();
-        g.add(egui::Shape::line(pts, Stroke::new(2.0, READ_GREEN)));
+        g.add(egui::Shape::line(pts, Stroke::new(2.0, read_green())));
     }
     g.circle_filled(knob_c, 6.5, Color32::from_gray(0x5e));
     g.circle_stroke(knob_c, 6.5, Stroke::new(1.0, Color32::from_gray(0x26)));
@@ -1029,7 +1043,7 @@ fn insert_fill(off: bool, missing: bool) -> Color32 {
     } else if missing {
         PLUGIN_NOT_FOUND
     } else {
-        PLUGIN_BLUE
+        plugin_blue()
     }
 }
 
@@ -1074,7 +1088,11 @@ fn insert_slot(
     let off = have.is_some_and(|fx| inactive || fx.bypass);
     let missing =
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
-    let ink = if off { TEXT_DIM } else { Color32::WHITE };
+    let ink = if off {
+        palette::palette().label
+    } else {
+        Color32::WHITE
+    };
     // Logic draws the empty slot after the last plug-in at half height.
     let shown = if have.is_none() {
         Rect::from_min_size(r.min, vec2(r.width(), (r.height() / 2.0).max(7.0)))
@@ -1099,7 +1117,11 @@ fn insert_slot(
             if hover || fx.bypass {
                 // The Bypass (power) button.
                 let c = power.center();
-                let col = if fx.bypass { TEXT_DIM } else { Color32::WHITE };
+                let col = if fx.bypass {
+                    palette::palette().label
+                } else {
+                    Color32::WHITE
+                };
                 g.rect_filled(power, 3.0, Color32::from_black_alpha(60));
                 g.circle_stroke(c + vec2(0.0, 0.5), 3.6, Stroke::new(1.2, col));
                 g.line_segment(
@@ -1124,7 +1146,7 @@ fn insert_slot(
                 }
             }
         }
-        None => slot(g, shown, "", SLOT_EMPTY, TEXT),
+        None => slot(g, shown, "", slot_empty(), palette::palette().text),
     }
     if let (true, Some(fx)) = (missing, have) {
         resp.clone().on_hover_text(missing_note(fx.hosted));
@@ -1184,7 +1206,7 @@ fn insert_slot(
                 egui::Order::Tooltip,
                 egui::Id::unique("fx_drag_ghost"),
             ));
-            layer.rect_filled(ghost, 3.0, PLUGIN_BLUE.gamma_multiply(0.85));
+            layer.rect_filled(ghost, 3.0, plugin_blue().gamma_multiply(0.85));
             let font = FontId::proportional(10.5);
             let label = if alt {
                 format!("+ {}", fx.name())
@@ -1469,8 +1491,8 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
 /// The colour of an automation mode's label in the strip.
 fn mode_colour(mode: AutoMode, held: bool) -> Color32 {
     match mode {
-        AutoMode::Off => TEXT_DIM,
-        AutoMode::Read => READ_GREEN,
+        AutoMode::Off => palette::palette().label,
+        AutoMode::Read => read_green(),
         // Logic: Touch mustard, Latch orange, Write purple (brighter while a control is held).
         AutoMode::Touch | AutoMode::Latch if held => {
             crate::tracks_area::auto_mode_color(mode).gamma_multiply(1.3)
@@ -1494,7 +1516,7 @@ fn automation_slot(
 ) {
     let (mode, held) = (p.tracks[i].auto.mode, p.tracks[i].auto.held.is_some());
     let label = crate::automation::mode_label(&p.tracks[i].auto);
-    slot(g, r, &label, SLOT_EMPTY, mode_colour(mode, held));
+    slot(g, r, &label, slot_empty(), mode_colour(mode, held));
     let has_lane = !p.tracks[i].auto.volume.is_empty() || !p.tracks[i].auto.pan.is_empty();
     if has_lane {
         // A small dot: this strip has automation.
@@ -1568,9 +1590,9 @@ pub fn channel_strip(
     let inactive = matches!(key, StripKey::Track(i)
         if p.is_muted(i) || crate::tracks_area::silenced_by_solo(p, i));
     let (plug, plug_text) = if inactive {
-        (PLUGIN_OFF, TEXT_DIM)
+        (PLUGIN_OFF, palette::palette().label)
     } else {
-        (PLUGIN_BLUE, Color32::WHITE)
+        (plugin_blue(), palette::palette().text)
     };
     // Whole-strip click selects (registered first so the controls on top win).
     if let StripKey::Track(i) = key {
@@ -1581,12 +1603,6 @@ pub fn channel_strip(
             p.selected_track = i;
         }
     }
-    let bg = if selected && name_style == NameStyle::Coloured {
-        STRIP_SEL
-    } else {
-        STRIP_BG
-    };
-    g.rect_filled(strip, 2.0, bg);
     let inner_w = strip.width() - 8.0;
     let sx = strip.left() + 4.0;
     let row = |y: f32, h: f32| Rect::from_min_size(pos2(sx, y), vec2(inner_w, h));
@@ -1607,7 +1623,7 @@ pub fn channel_strip(
         }
         StripKey::StereoOut => (
             tr("Stereo Out").to_string(),
-            OUT_PURPLE,
+            out_purple(),
             p.master_inserts
                 .iter()
                 .map(|x| (x.name(), x.bypass))
@@ -1615,8 +1631,26 @@ pub fn channel_strip(
             None,
             None,
         ),
-        StripKey::Master => (tr("Master").to_string(), MASTER_PINK, vec![], None, None),
+        StripKey::Master => (tr("Master").to_string(), master_pink(), vec![], None, None),
     };
+    // The strip's body: the track colour at 13 % over `app` in the coloured mixer (handoff §2),
+    // else the palette's raised surface. Radius 8, as the design's strips.
+    let coloured = palette::colour_strips() && name_style == NameStyle::Coloured;
+    STRIP_TINT.with(|c| c.set(if coloured { Some(color) } else { None }));
+    let bg = if coloured {
+        palette::strip_body(color)
+    } else {
+        strip_bg()
+    };
+    g.rect_filled(strip, 8.0, bg);
+    if !coloured {
+        g.rect_stroke(
+            strip,
+            8.0,
+            Stroke::new(1.0, palette::palette().hair),
+            StrokeKind::Inside,
+        );
+    }
     let beat = p.position_beats;
     let eq_params = match key {
         StripKey::Track(i) => p.tracks[i]
@@ -1652,35 +1686,35 @@ pub fn channel_strip(
             Align2::CENTER_CENTER,
             tr("VCA"),
             FontId::proportional(12.0),
-            TEXT_DIM,
+            palette::palette().label,
         );
     }
     if !vca_strip {
-        slot(g, row(r.setting, 16.0), tr("Setting"), SLOT_GRAY, TEXT);
+        slot(
+            g,
+            row(r.setting, 16.0),
+            tr("Setting"),
+            slot_gray(),
+            palette::palette().text,
+        );
         if let StripKey::Track(i) = key {
             setting_menu(ui, row(r.setting, 16.0), p, v, i, id(ns, (key, "setting")));
         }
-        let gr_bar = row(r.gain_red + 1.0, 6.0);
-        g.rect_filled(gr_bar, 1.0, SLOT_EMPTY);
+        // The GR mini bar (handoff §1: 4 px, right under Setting, E8's per-strip value). It
+        // grows from the right in the monitor orange; a silent strip shows it at 45 %.
+        let gr_bar = row(r.gain_red + 1.0, 4.0);
+        g.rect_filled(gr_bar, 2.0, slot_empty());
         if reduction > 0.05 {
-            // The amount, so the bar can be read as a number and not only as a length.
-            g.text(
-                pos2(gr_bar.left() - 3.0, gr_bar.center().y),
-                Align2::RIGHT_CENTER,
-                format!("-{reduction:.1}"),
-                FontId::proportional(7.5),
-                Color32::from_rgb(0xe6, 0xa0, 0x2a),
-            );
-            // Gain reduction grows from the right, in orange.
             let w = gr_bar.width() * (reduction / 24.0).min(1.0);
+            let colour = if inactive {
+                alpha(palette::MONITOR, 45)
+            } else {
+                palette::MONITOR
+            };
             g.rect_filled(
                 Rect::from_min_max(pos2(gr_bar.right() - w, gr_bar.top()), gr_bar.max),
-                1.0,
-                if inactive {
-                    METER_OFF
-                } else {
-                    Color32::from_rgb(0xe6, 0xa0, 0x2a)
-                },
+                2.0,
+                colour,
             );
         }
         let eq_r = row(r.eq, 24.0);
@@ -1699,8 +1733,8 @@ pub fn channel_strip(
                 .and_then(|t| t.inserts.iter().find(|fx| fx.kind == FxKind::Compressor))
                 .map(|fx| fx.name().to_string());
             match &comp_name {
-                Some(name) => slot(g, comp_r, name, SLOT_GRAY, TEXT),
-                None => slot(g, comp_r, "", SLOT_EMPTY, TEXT),
+                Some(name) => slot(g, comp_r, name, slot_gray(), palette::palette().text),
+                None => slot(g, comp_r, "", slot_empty(), palette::palette().text),
             }
             let comp_resp = ui.interact(comp_r, id(ns, (key, "comp")), Sense::click());
             if comp_resp.clicked() {
@@ -1765,7 +1799,7 @@ pub fn channel_strip(
                     input_slot(ui, g, input_r, p, &mut v.inputs, i, slot_id);
                 }
             }
-            _ => slot(g, input_r, "", SLOT_EMPTY, TEXT),
+            _ => slot(g, input_r, "", slot_empty(), palette::palette().text),
         }
         for k in 0..r.fx_rows {
             let rr = row(r.fx + k as f32 * 17.0, 15.0);
@@ -1786,7 +1820,9 @@ pub fn channel_strip(
                 ),
                 _ => match inserts.get(k) {
                     Some((fx, _)) => slot(g, rr, fx, plug, plug_text),
-                    None if k == inserts.len() => slot(g, rr, "", SLOT_EMPTY, TEXT),
+                    None if k == inserts.len() => {
+                        slot(g, rr, "", slot_empty(), palette::palette().text)
+                    }
                     None => {}
                 },
             }
@@ -1814,7 +1850,13 @@ pub fn channel_strip(
                     inactive,
                 );
             }
-            StripKey::StereoOut => slot(g, row(r.sends, 16.0), "", SLOT_EMPTY, TEXT),
+            StripKey::StereoOut => slot(
+                g,
+                row(r.sends, 16.0),
+                "",
+                slot_empty(),
+                palette::palette().text,
+            ),
             _ => {}
         }
         if captions {
@@ -1828,7 +1870,13 @@ pub fn channel_strip(
                 // Logic's output strip has a Group slot too; it stays empty here (the Stereo
                 // Out strip belongs to no group).
                 StripKey::StereoOut => {
-                    slot(g, row(r.group, 16.0), "", SLOT_EMPTY, TEXT);
+                    slot(
+                        g,
+                        row(r.group, 16.0),
+                        "",
+                        slot_empty(),
+                        palette::palette().text,
+                    );
                     caption(g, row(r.group, 16.0), tr("Group"));
                 }
                 _ => {}
@@ -1864,7 +1912,7 @@ pub fn channel_strip(
                 g,
                 rr,
                 tr("Read"),
-                SLOT_EMPTY,
+                slot_empty(),
                 Color32::from_rgb(0xa8, 0x9c, 0xf2),
             );
             g.rect_stroke(
@@ -1969,12 +2017,17 @@ pub fn channel_strip(
     let half = (inner_w - 4.0) / 2.0;
     let vol_r = Rect::from_min_size(pos2(sx, r.db), vec2(half, 14.0));
     let pk_r = Rect::from_min_size(pos2(sx + half + 4.0, r.db), vec2(half, 14.0));
+    let well = if coloured {
+        palette::strip_well()
+    } else {
+        palette::palette().well
+    };
     slot(
         g,
         vol_r,
         &format!("{vol_db:.1}"),
-        Color32::from_gray(0x24),
-        TEXT,
+        well,
+        palette::palette().text,
     );
     let hold_db = lin_to_db(*hold);
     let pk_text = if *hold <= 1e-5 {
@@ -1985,9 +2038,9 @@ pub fn channel_strip(
     let pk_col = if hold_db > 0.0 {
         Color32::from_rgb(0xff, 0x5a, 0x4a)
     } else {
-        READ_GREEN
+        read_green()
     };
-    slot(g, pk_r, &pk_text, Color32::from_gray(0x24), pk_col);
+    slot(g, pk_r, &pk_text, well, pk_col);
     if ui
         .interact(pk_r, id(ns, (key, "peak")), Sense::click())
         .clicked()
@@ -2059,17 +2112,17 @@ pub fn channel_strip(
     match key {
         StripKey::Track(i) => {
             let t = &mut p.tracks[i];
-            if small_button(ui, g, m_r, id(ns, (key, "m")), "M", t.mute, MUTE_ON) {
+            if small_button(ui, g, m_r, id(ns, (key, "m")), "M", t.mute, mute_on()) {
                 t.mute = !t.mute;
             }
-            if small_button(ui, g, s_r, id(ns, (key, "s")), "S", t.solo, SOLO_ON) {
+            if small_button(ui, g, s_r, id(ns, (key, "s")), "S", t.solo, solo_on()) {
                 t.solo = !t.solo;
             }
         }
         _ => {
-            slot(g, m_r, "M", SLOT_GRAY, TEXT_DIM);
+            slot(g, m_r, "M", slot_gray(), palette::palette().label);
             if key == StripKey::StereoOut {
-                slot(g, s_r, tr("Bnc"), SLOT_GRAY, TEXT_DIM);
+                slot(g, s_r, tr("Bnc"), slot_gray(), palette::palette().label);
             }
         }
     }
@@ -2079,36 +2132,69 @@ pub fn channel_strip(
     let font = FontId::proportional(10.5);
     let shown = elide(g, &name, &font, name_r.width() - 6.0);
     match name_style {
-        NameStyle::Coloured => {
-            g.rect_filled(name_r, 2.0, color);
+        NameStyle::Coloured if coloured => {
+            // Handoff §2: the name plate is the track colour at 25 % with a 2 px top edge at
+            // full strength, and the text stays the palette's (≥ 7:1 on every plate).
+            g.rect_filled(name_r, 0.0, palette::strip_plate(color));
+            g.rect_filled(
+                Rect::from_min_size(name_r.min, vec2(name_r.width(), 2.0)),
+                0.0,
+                color,
+            );
             g.text(
                 name_r.center(),
                 Align2::CENTER_CENTER,
                 shown,
                 font,
-                Color32::WHITE,
+                palette::palette().text,
             );
         }
+        NameStyle::Coloured => {
+            g.rect_filled(name_r, 2.0, color);
+            let ink = if palette::relative_luminance(color) > 0.25 {
+                Color32::from_rgb(0x06, 0x09, 0x0d)
+            } else {
+                Color32::WHITE
+            };
+            g.text(name_r.center(), Align2::CENTER_CENTER, shown, font, ink);
+        }
         NameStyle::Plain => {
-            g.text(name_r.center(), Align2::CENTER_CENTER, shown, font, TEXT);
+            g.text(
+                name_r.center(),
+                Align2::CENTER_CENTER,
+                shown,
+                font,
+                palette::palette().text,
+            );
         }
     }
-    if key == StripKey::StereoOut && name_style == NameStyle::Coloured {
+    if key == StripKey::StereoOut && name_style == NameStyle::Coloured && !coloured {
         g.rect_stroke(
             strip,
-            2.0,
-            Stroke::new(1.5, Color32::from_rgb(0xb8, 0x3c, 0xc8)),
+            8.0,
+            Stroke::new(1.5, palette::OUT),
             StrokeKind::Inside,
         );
     }
     if selected && name_style == NameStyle::Coloured {
+        // Handoff §2: the selected strip gets a 1.5 px accent inner ring.
         g.rect_stroke(
             strip,
-            2.0,
-            Stroke::new(1.0, Color32::from_gray(0x8a)),
+            8.0,
+            Stroke::new(1.5, palette::palette().accent),
             StrokeKind::Inside,
         );
     }
+    // A muted strip is the whole strip at 62 % opacity (handoff §2).
+    if inactive && coloured {
+        let app = palette::palette().app;
+        g.rect_filled(
+            strip,
+            8.0,
+            Color32::from_rgba_unmultiplied(app.r(), app.g(), app.b(), 97),
+        );
+    }
+    STRIP_TINT.with(|c| c.set(None));
 }
 
 /// Sets the send to `bus` from a fader position in dB (a new send is made when needed, and
@@ -2186,7 +2272,7 @@ fn output_slot(
     } else {
         trf("Bus {}", &[&current])
     };
-    slot(g, r, &text, SLOT_GRAY, TEXT);
+    slot(g, r, &text, slot_gray(), palette::palette().text);
     if p.tracks[i].kind == TrackKind::Aux {
         return;
     }
@@ -2402,12 +2488,18 @@ fn input_slot(
     use crate::audio_rec::input_label;
     use prowave_engine::InputSource;
     let source = p.tracks[i].input;
-    slot(g, r, &input_label(source), SLOT_GRAY, TEXT);
+    slot(
+        g,
+        r,
+        &input_label(source),
+        slot_gray(),
+        palette::palette().text,
+    );
     // One ring for a mono input, two for a stereo pair.
     let ring = pos2(r.left() + 8.0, r.center().y);
-    g.circle_stroke(ring, 3.5, stroke(TEXT));
+    g.circle_stroke(ring, 3.5, stroke(palette::palette().text));
     if matches!(source, InputSource::Stereo(_)) {
-        g.circle_stroke(ring + vec2(3.0, 0.0), 3.5, stroke(TEXT));
+        g.circle_stroke(ring + vec2(3.0, 0.0), 3.5, stroke(palette::palette().text));
     }
     // Logic's format ring: one click switches between mono and stereo on the same channel,
     // instead of digging through the menu for it.
@@ -2475,16 +2567,16 @@ fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui
         None => p.vca_of(i).map(|v| v.name.clone()).unwrap_or_default(),
     };
     let fill = if name.is_empty() {
-        SLOT_EMPTY
+        slot_empty()
     } else {
-        SLOT_GRAY
+        slot_gray()
     };
     slot(
         g,
         r,
         &elide(g, &name, &FontId::proportional(10.5), r.width() - 8.0),
         fill,
-        TEXT,
+        palette::palette().text,
     );
     let vcas: Vec<(usize, String)> = p
         .tracks
@@ -2569,7 +2661,7 @@ fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui
 fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
     const NS: &str = "mixer_toolbar";
     let g = ui.painter_at(bar);
-    g.rect_filled(bar, 0.0, TOOLBAR_BG);
+    g.rect_filled(bar, 0.0, toolbar_bg());
     g.line_segment(
         [bar.left_bottom(), bar.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x24)),
@@ -2669,10 +2761,13 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
         g.rect_stroke(
             Rect::from_center_size(c, vec2(iw, 11.0)),
             1.5,
-            stroke(TEXT),
+            stroke(palette::palette().text),
             StrokeKind::Middle,
         );
-        g.line_segment([c + vec2(0.0, -5.5), c + vec2(0.0, 5.5)], stroke(TEXT));
+        g.line_segment(
+            [c + vec2(0.0, -5.5), c + vec2(0.0, 5.5)],
+            stroke(palette::palette().text),
+        );
         if resp.clicked() {
             v.wide = wide;
         }
@@ -2682,10 +2777,13 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
     let filter_widths: Vec<f32> = FILTERS
         .iter()
         .map(|label| {
-            g.layout_no_wrap(tr(label).into(), FontId::proportional(12.5), TEXT)
-                .size()
-                .x
-                + 16.0
+            g.layout_no_wrap(
+                tr(label).into(),
+                FontId::proportional(12.5),
+                palette::palette().text,
+            )
+            .size()
+            .x + 16.0
         })
         .collect();
     let filters_w = filter_widths.iter().map(|w| w + 3.0).sum::<f32>();
@@ -2697,13 +2795,25 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
             let r = Rect::from_min_size(pos2(rx - w, cy - 10.0), vec2(w, 20.0));
             let resp = ui.interact(r, id(NS, ("filter", i)), Sense::click());
             let on = v.filters[i];
-            g.rect_filled(r, 4.0, if on { BLUE } else { Color32::from_gray(0x50) });
+            g.rect_filled(
+                r,
+                4.0,
+                if on {
+                    palette::palette().accent
+                } else {
+                    Color32::from_gray(0x50)
+                },
+            );
             g.text(
                 r.center(),
                 Align2::CENTER_CENTER,
                 tr(label),
                 FontId::proportional(12.5),
-                if on { Color32::WHITE } else { TEXT_DIM },
+                if on {
+                    Color32::WHITE
+                } else {
+                    palette::palette().label
+                },
             );
             if resp.clicked() {
                 v.filters[i] = !v.filters[i];
@@ -2747,7 +2857,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
         let resp = ui.interact(r, id(NS, ("mode", *label)), Sense::click());
         let on = v.mode == *m;
         if on {
-            g.rect_filled(r, 4.0, BLUE);
+            g.rect_filled(r, 4.0, palette::palette().accent);
         } else if resp.hovered() {
             g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
         }
@@ -2756,7 +2866,11 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
             Align2::CENTER_CENTER,
             *label,
             FontId::proportional(12.5),
-            if on { Color32::WHITE } else { TEXT },
+            if on {
+                Color32::WHITE
+            } else {
+                palette::palette().text
+            },
         );
         if resp.clicked() {
             v.mode = *m;
@@ -2811,17 +2925,17 @@ fn draw_sends_on_faders(ui: &Ui, g: &egui::Painter, x: f32, cy: f32, bus: &mut O
         Align2::LEFT_CENTER,
         tr("Sends on Faders:"),
         FontId::proportional(12.5),
-        TEXT_DIM,
+        palette::palette().label,
     );
     let pw = pos2(x + 112.0, cy + 1.0);
-    g.circle_stroke(pw, 5.5, stroke(TEXT_DIM));
+    g.circle_stroke(pw, 5.5, stroke(palette::palette().label));
     g.line_segment(
         [pw + vec2(0.0, -7.5), pw + vec2(0.0, -1.5)],
-        Stroke::new(3.0, TOOLBAR_BG),
+        Stroke::new(3.0, toolbar_bg()),
     );
     g.line_segment(
         [pw + vec2(0.0, -7.0), pw + vec2(0.0, -2.0)],
-        stroke(TEXT_DIM),
+        stroke(palette::palette().label),
     );
     let sof = Rect::from_min_size(pos2(x + 126.0, cy - 10.0), vec2(110.0, 20.0));
     let label = match bus {
@@ -2873,12 +2987,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let labels = Rect::from_min_max(body.min, pos2(body.left() + LABEL_W, body.bottom()));
     let strips_area = Rect::from_min_max(pos2(labels.right(), body.top()), body.max);
     let g = ui.painter_at(body);
-    g.rect_filled(body, 0.0, MIXER_BG);
+    g.rect_filled(body, 0.0, mixer_bg());
 
     // Which strips, in order.
     let keys = strip_keys(p, v);
 
-    let strip_w = if v.wide { 96.0 } else { 80.0 };
+    // Handoff §1: strips are 72 px wide, 4 px apart; the wide view keeps the old 96.
+    let strip_w = if v.wide { 96.0 } else { 72.0 };
     let total_w = keys.len() as f32 * (strip_w + GAP);
     if ui
         .input(|i| i.pointer.hover_pos())
@@ -2895,13 +3010,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     // Row labels.
     let gl = ui.painter_at(labels);
     let lx = labels.right() - 6.0;
+    // The label column is 64 px (handoff §1), so a long label is elided to fit it.
     let label_at = |y: f32, h: f32, t: &str| {
+        let font = FontId::proportional(10.0);
+        let shown = elide(&gl, t, &font, labels.width() - 6.0);
         gl.text(
             pos2(lx, y + h / 2.0),
             Align2::RIGHT_CENTER,
-            t,
-            FontId::proportional(10.5),
-            TEXT_DIM,
+            shown,
+            font,
+            palette::palette().label,
         );
     };
     label_at(r.setting, 16.0, tr("Setting"));
@@ -3449,7 +3567,7 @@ mod tests {
 
     #[test]
     fn a_plug_in_that_is_not_installed_is_orange_unless_it_is_silent() {
-        assert_eq!(insert_fill(false, false), PLUGIN_BLUE);
+        assert_eq!(insert_fill(false, false), plugin_blue());
         assert_eq!(insert_fill(false, true), PLUGIN_NOT_FOUND);
         assert_eq!(
             (

@@ -53,6 +53,7 @@ mod musical_typing;
 mod native_menu;
 mod new_track_dialog;
 mod note_edit;
+mod palette;
 mod patches;
 mod pattern;
 mod piano_roll;
@@ -1428,6 +1429,15 @@ impl eframe::App for App {
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
         ui_scale::apply(&ctx, self.ui.ui_scale);
+        // The palette can change while running (Settings › Theme): rebuild the widget style
+        // the frame it does.
+        theme::apply_if_needed(&ctx);
+        // `PROWAVE_SHOW_SETTINGS=1` (debug builds only): keep the Settings window open, so the
+        // layout pictures can show it. Measuring runs only.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("PROWAVE_SHOW_SETTINGS").is_some() {
+            self.ui.settings_tab = Some(crate::project_settings::SettingsTab::General);
+        }
         if let Some(cmd) = self.ui.window_cmd.take() {
             ctx.send_viewport_cmd(match cmd {
                 menus::WindowCmd::Minimize => egui::ViewportCommand::Minimized(true),
@@ -1594,13 +1604,15 @@ impl eframe::App for App {
         let s = &mut self.ui;
 
         top_bar(ui, p, s);
+        // Handoff §1: the control bar is 54 px tall, in the palette's `bar` colour.
         egui::Panel::top("control")
-            .exact_size(58.0)
-            .frame(egui::Frame::new().fill(egui::Color32::from_gray(0x47)))
+            .exact_size(54.0)
+            .frame(egui::Frame::new().fill(crate::palette::palette().bar))
             .show(ui, |ui| transport::control_bar(ui, p, s, master_peaks));
         if s.show_library {
+            // Handoff §1: the Library is 232 px wide.
             egui::Panel::left("library")
-                .exact_size(290.0)
+                .exact_size(232.0)
                 .frame(egui::Frame::new())
                 .show(ui, |ui| library::show(ui, p, s));
         }
@@ -1811,7 +1823,9 @@ fn top_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
     // `AudioRecorder::input_status_line`. The normal status is left exactly as it was otherwise.
     let input = input_status_line(p, s);
     if menus::IN_WINDOW {
+        // Handoff §1: the menu bar is 26 px tall.
         let bar = egui::Panel::top("menu")
+            .exact_size(26.0)
             .frame(frame)
             .show(ui, |ui| menus::menu_bar(ui, p, s));
         if window_chrome::CUSTOM {
@@ -2499,6 +2513,10 @@ fn main() -> eframe::Result {
                 // `PROWAVE_SHOT_SCENE=pattern` or `drummer` opens that editor on a new region
                 // of the Drummer track.
                 let scene = std::env::var("PROWAVE_SHOT_SCENE").unwrap_or_default();
+                // `settings`: the Settings window's General page, for its picture.
+                if scene == "settings" {
+                    app.ui.settings_tab = Some(crate::project_settings::SettingsTab::General);
+                }
                 // `midi-out`: the External MIDI track selected, with a program and a bank set.
                 if scene == "midi-out" {
                     if let Some(ti) = app

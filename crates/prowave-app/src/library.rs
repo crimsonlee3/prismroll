@@ -8,14 +8,19 @@
 //! patch does not change the sound yet. Patch names are ProWave's own.
 use crate::i18n::tr;
 use crate::model::{Project, TrackKind};
+use crate::palette;
 use crate::track_icons::{draw_icon, track_icon};
-use crate::widgets::{stroke, BTN_BG, TEXT, TEXT_DIM};
+use crate::widgets::stroke;
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Shape, Stroke, Ui};
 
-const PANEL_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
+fn panel_bg() -> Color32 {
+    palette::palette().panel
+}
 const ROW_H: f32 = 19.0;
-const SEL_BG: Color32 = Color32::from_rgb(0x5a, 0x5a, 0x5a);
+fn sel_bg() -> Color32 {
+    palette::palette().sel
+}
 
 pub struct Category {
     pub name: &'static str,
@@ -350,7 +355,7 @@ fn list_row(
 ) -> egui::Response {
     let resp = ui.interact(r, id(key), Sense::click());
     if selected {
-        g.rect_filled(r, 3.0, SEL_BG);
+        g.rect_filled(r, 3.0, sel_bg());
     } else if resp.hovered() {
         g.rect_filled(r, 3.0, Color32::from_white_alpha(10));
     }
@@ -362,7 +367,7 @@ fn list_row(
         Align2::LEFT_CENTER,
         shown,
         font,
-        TEXT,
+        palette::palette().text,
     );
     if chevron {
         let c = pos2(r.right() - 9.0, r.center().y);
@@ -372,7 +377,7 @@ fn list_row(
                 c + vec2(2.0, 0.0),
                 c + vec2(-2.0, 4.0),
             ],
-            stroke(TEXT_DIM),
+            stroke(palette::palette().label),
         ));
     }
     resp
@@ -433,7 +438,7 @@ fn footer_button(ui: &Ui, g: &Painter, r: Rect, key: &str, label: &str, enabled:
         if hovered {
             Color32::from_gray(0x62)
         } else {
-            BTN_BG
+            palette::palette().ctrl
         },
     );
     g.text(
@@ -442,7 +447,7 @@ fn footer_button(ui: &Ui, g: &Painter, r: Rect, key: &str, label: &str, enabled:
         label,
         FontId::proportional(12.5),
         if enabled {
-            TEXT
+            palette::palette().text
         } else {
             Color32::from_gray(0x78)
         },
@@ -454,7 +459,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let panel = ui.available_rect_before_wrap();
     ui.allocate_rect(panel, Sense::hover());
     let g = ui.painter_at(panel);
-    g.rect_filled(panel, 0.0, PANEL_BG);
+    g.rect_filled(panel, 0.0, panel_bg());
     g.line_segment(
         [panel.right_top(), panel.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x22)),
@@ -470,14 +475,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Align2::RIGHT_CENTER,
         tr("Library"),
         FontId::proportional(13.0),
-        TEXT,
+        palette::palette().text,
     );
     let all = g.text(
         pos2(panel.center().x + 2.0, hy),
         Align2::LEFT_CENTER,
         tr("All Sounds"),
         FontId::proportional(12.5),
-        TEXT_DIM,
+        palette::palette().label,
     );
     let c = pos2(all.right() + 8.0, hy);
     g.add(Shape::line(
@@ -486,11 +491,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             c + vec2(0.0, -4.0),
             c + vec2(2.5, -1.5),
         ],
-        stroke(TEXT_DIM),
+        stroke(palette::palette().label),
     ));
     g.add(Shape::line(
         vec![c + vec2(-2.5, 1.5), c + vec2(0.0, 4.0), c + vec2(2.5, 1.5)],
-        stroke(TEXT_DIM),
+        stroke(palette::palette().label),
     ));
     let _ = lib;
 
@@ -505,7 +510,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             Align2::CENTER_CENTER,
             name,
             font,
-            TEXT,
+            palette::palette().text,
         );
     }
 
@@ -514,8 +519,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Rect::from_min_size(pos2(left + 8.0, icon.bottom() + 32.0), vec2(w - 16.0, 22.0));
     g.rect_filled(search_r, 5.0, Color32::from_gray(0x2a));
     let mc = pos2(search_r.left() + 12.0, search_r.center().y);
-    g.circle_stroke(mc + vec2(-1.0, -1.0), 4.0, stroke(TEXT_DIM));
-    g.line_segment([mc + vec2(2.0, 2.0), mc + vec2(5.0, 5.0)], stroke(TEXT_DIM));
+    g.circle_stroke(mc + vec2(-1.0, -1.0), 4.0, stroke(palette::palette().label));
+    g.line_segment(
+        [mc + vec2(2.0, 2.0), mc + vec2(5.0, 5.0)],
+        stroke(palette::palette().label),
+    );
     let edit_r = Rect::from_min_max(
         pos2(search_r.left() + 22.0, search_r.top() + 2.0),
         pos2(search_r.right() - 6.0, search_r.bottom() - 2.0),
@@ -525,7 +533,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         egui::TextEdit::singleline(&mut v.search)
             .hint_text(tr("Search Sounds"))
             .frame(egui::Frame::NONE)
-            .text_color(TEXT)
+            .text_color(palette::palette().text)
             .font(FontId::proportional(12.5)),
     );
 
@@ -564,7 +572,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                 Align2::CENTER_CENTER,
                 tr("No results"),
                 FontId::proportional(12.0),
-                TEXT_DIM,
+                palette::palette().label,
             );
         }
     } else {
