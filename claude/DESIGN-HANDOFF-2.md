@@ -28,8 +28,7 @@ curves, meter behaviour. We take no artwork, code, fonts, names or logos.
 
 1. Build order: §1–§8 (approved screens), then §8a/§8c, then §9 bundle, then §10 analog set.
 2. Engine tickets: §8b (E0 analyzer range and E1 spectral mode first).
-3. Analog importer: `claude/ANALOG-LOGIC-CONVERSION.md`. Compressor and all three Vintage EQs are verified in
-   Logic (only the Console EQ gain ranges remain marked ?).
+3. Analog importer: `claude/ANALOG-LOGIC-CONVERSION.md`. Compressor and all three Vintage EQs are verified (Logic screenshots + Apple manual); no open ? rows.
 4. Boards: `claude/plugin-design/round2/` (also at `~/Downloads/handoff/design-round-2/`).
    Look-only references: `~/Downloads/handoff/reference-fabfilter/` and `reference-analog/`.
    Never copy them into the repo or the build.
@@ -546,7 +545,7 @@ folder. Mapping:
 
 ## 10. Analog set and Logic import mapping (faceplates 🟡 designed; importer 🔴)
 
-Board: `Analog-Faceplates` (seven units, our drawings in the hardware's control layout; PRO WAVE wordmark, generic rack ears/VU/switches).
+Board: `Analog-Faceplates` (eight units — 🟡 sent to Traven for approval 2026-11-22, our drawings in the hardware's control layout; PRO WAVE wordmark, generic rack ears/VU/switches).
 
 Logic projects must load into Pro Wave with matching plug-ins:
 
@@ -559,7 +558,7 @@ Logic projects must load into Pro Wave with matching plug-ins:
 | Compressor · Studio VCA / Studio FET / Platinum Digital | the stock Compressor's circuit menu | — |
 | Vintage Console EQ | Console 73 | Neve 1073 |
 | Vintage Graphic EQ | Graphic 560 | API 560 |
-| Vintage Tube EQ | Tube EQP | Pultec EQP-1A |
+| Vintage Tube EQ | Tube EQP (+ Tube MEQ for the lower section) | Pultec EQP-1A + MEQ-5 |
 
 **Controls per unit** (all wired; ranges follow the hardware and Logic's matching circuit):
 
@@ -571,6 +570,7 @@ Logic projects must load into Pro Wave with matching plug-ins:
 | Classic VCA | Threshold, Compression 1:1…∞:1, Output gain ±20 dB, below/above-threshold LED ladder, meter In/Out/GR, OverEasy (soft knee), Stereo link. |
 | Console 73 | Mic/Line gain (−80…+80 in 5 dB steps, red), Output trim, High 12 kHz shelf ±16 dB, Mid freq .36/.7/1.6/3.2/4.8/7.2 kHz with gain (inner), Low 35/60/110/220 Hz with gain (inner), High pass Off/50/80/160/300 Hz, EQ in, Phase, 48 V (inactive in software, hover says so). |
 | Graphic 560 | Ten sliders 31 Hz … 16 kHz, ±12 dB, proportional-Q, In. |
+| Tube MEQ | IN; LOW PEAK 0.2/0.3/0.5/0.7/1.0 kHz + PEAK 0–10; DIP 0.2 … 7 kHz + DIP 0–10; HIGH PEAK 1.5/2/3/4/5 kHz + PEAK 0–10 (Logic Vintage Tube EQ lower section). |
 | Tube EQP | Low freq 20/30/60/100 Hz with Boost and Atten 0–10 (both at once = the famous shelf trick), High boost freq 3/4/5/8/10/12/16 kHz, Boost 0–10, Bandwidth sharp…broad, High atten 0–10 at 5/10/20 kHz. |
 
 The importer (`prowave-logicx-import`) reads the Logic plug-in's model/circuit and its parameters

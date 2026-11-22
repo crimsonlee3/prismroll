@@ -271,10 +271,25 @@ def tubeeqp():
     return h, s
 
 
+def tubemeq():
+    h = 220
+    s = [panel(h, "#566d80", "", "TUBE MEQ", "MID-RANGE PROGRAM EQUALIZER · MEQ-5 LAYOUT")]
+    s.append(knob(320, 115, 24, 0.5, "kb", ["0.2", "0.3", "0.5", "0.7", "1.0"], "LOW PEAK KC", sweep=200, style="chicken"))
+    s.append(knob(440, 115, 26, 0.4, "kb", [str(v) for v in range(0, 11)], "PEAK"))
+    s.append(knob(590, 115, 24, 0.45, "kb", ["0.2", "0.3", "0.5", "0.7", "1", "1.5", "2", "3", "4", "5", "7"], "DIP KC", sweep=280, style="chicken"))
+    s.append(knob(710, 115, 26, 0.3, "kb", [str(v) for v in range(0, 11)], "DIP"))
+    s.append(knob(860, 115, 24, 0.5, "kb", ["1.5", "2", "3", "4", "5"], "HIGH PEAK KC", sweep=200, style="chicken"))
+    s.append(knob(980, 115, 26, 0.35, "kb", [str(v) for v in range(0, 11)], "PEAK"))
+    s.append(toggle(EAR + 80, 160, True, "IN", "OUT"))
+    s.append(led(EAR + 110, 145, "#ff7a2a"))
+    return h, s
+
+
 UNITS = [("FET 76", "Logic Compressor · Vintage FET", fet76), ("Opto 2A", "Logic Compressor · Vintage Opto", opto2a),
          ("Bus VCA", "Logic Compressor · Vintage VCA", busvca), ("Classic VCA", "Logic Compressor · Classic VCA", classicvca),
          ("Console 73", "Logic Vintage Console EQ", console73), ("Graphic 560", "Logic Vintage Graphic EQ", graphic560),
-         ("Tube EQP", "Logic Vintage Tube EQ", tubeeqp)]
+         ("Tube EQP", "Logic Vintage Tube EQ · upper section", tubeeqp),
+         ("Tube MEQ", "Logic Vintage Tube EQ · lower (mid-range) section", tubemeq)]
 
 
 def board():

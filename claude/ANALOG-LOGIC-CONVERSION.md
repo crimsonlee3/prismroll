@@ -77,7 +77,7 @@ on our stock Compressor with the matching "Style".
 | Output Gain | −30 … +30 dB | ✓ | Output | |
 | Side chain: Detection | Max / Sum | ✓ | Stereo link: Max → linked by loudest, Sum → linked by sum | |
 | Side chain filter | Off / Listen / On; modes LP, BP, HP, ParEQ, HS; frequency (dial marked 32 Hz … 8 kHz); Q 0.5 … 5; gain ±24 dB (ParEQ/HS) | ✓ | Side-chain EQ (one band) | Bus VCA: only the HPF maps. Other filter types are lost and reported. |
-| External side chain | input bus | ? | Side-chain source | |
+| External side chain | Side Chain menu: Internal or an input/bus | ✓ | Side-chain source | |
 
 ### 1b. Vintage FET → FET 76
 
@@ -97,7 +97,7 @@ on our stock Compressor with the matching "Style".
 |---|---|---|
 | Threshold | PEAK REDUCTION | Peak Reduction = 100 × (0 − threshold) / 50, clamped to 0–100 |
 | Ratio | Compress/Limit | ≤ 4 → Compress; > 4 → Limit |
-| Make Up | GAIN | dB → GAIN 0–100, mapped as gain (dB) = (GAIN − 50) × 0.8 (?) |
+| Make Up | GAIN | Our definition: GAIN 0–100 = 0 … +40 dB, linear in dB (GAIN = make-up dB × 2.5). Make Up below 0 or above +40 is clamped and reported. |
 | Attack / Release | — | Lost: the opto cell sets its own timing (10 ms attack; 60 ms then 1–15 s two-stage release). Reported. |
 | Side chain HS filter | R37 (HF emphasis) | High-shelf gain → R37 amount |
 | Mix | MIX (Advanced) | % → % |
@@ -132,10 +132,10 @@ on our stock Compressor with the matching "Style".
 | Output › Drive (0 … 11 dial) | ✓ | MIC/LINE gain | drive → gain, nearest 5 dB step (curve to be measured) |
 | Low Cut 50/80/160/300 Hz (on/off button above) | ✓ | HIGH PASS | step → step |
 | Low freq 35/60/110/220 Hz; shape button shelf/peak | ✓ | LOW FREQ | step → step |
-| Low gain ± (dial has no numbers; read the range from the value field) | ? | LOW gain (inner) | dB → dB |
+| Low gain ±16 dB (shelf; Apple manual) | ✓ | LOW gain (inner) | dB → dB |
 | Mid freq 0.36/0.7/1.6/3.2/4.8/7.2 kHz | ✓ | MID FREQ | step → step |
-| Mid gain ± (as above) | ? | MID gain (inner) | dB → dB |
-| High gain ± (shelf; shape button shelf/peak; fixed frequency) | ✓ / range ? | HIGH 12 kHz | dB → dB |
+| Mid gain ±18 dB (Apple manual) | ✓ | MID gain (inner) | dB → dB |
+| High gain ±16 dB, shelf fixed at 12 kHz (Apple manual) | ✓ | HIGH 12 kHz | dB → dB |
 | Phase: Natural / Linear (not polarity) | ✓ | Advanced › Phase | Console 73 PHASE button stays polarity |
 | Output Model (Smooth / Punchy / Silky), Volume dB, IN | ✓ | Advanced › Model; OUTPUT trim; EQ in | value → value |
 
@@ -150,7 +150,7 @@ on our stock Compressor with the matching "Style".
 
 Logic's Tube EQ has two sections, in the EQP-1A and MEQ-5 layouts. The importer creates the
 **Tube EQP** for the EQP section. When any MEQ-5 band is active, it also creates a second unit,
-**Tube MEQ** (design 🔴, to do).
+**Tube MEQ** (faceplate on the `Analog-Faceplates` board: IN, LOW PEAK 0.2/0.3/0.5/0.7/1.0 kHz + PEAK 0–10, DIP 0.2 … 7 kHz + DIP 0–10, HIGH PEAK 1.5/2/3/4/5 kHz + PEAK 0–10; the MEQ rows above map one-to-one).
 
 | Logic | ✓/? | Pro Wave | Conversion |
 |---|---|---|---|
@@ -167,7 +167,7 @@ Logic's Tube EQ has two sections, in the EQP-1A and MEQ-5 layouts. The importer 
 
 ## 3. Check list (fills the ? marks)
 
-Done 2026-11-22: Compressor (all types + side chain) and Vintage Tube EQ (`reference-analog/10…16`). Vintage Console EQ and Vintage Graphic EQ done too (`17`, `18`). Remaining **?**: the Console EQ gain ranges (the dials have no numbers; read them from the value field).
+Done 2026-11-22: Compressor (all types + side chain) and Vintage Tube EQ (`reference-analog/10…16`). Vintage Console EQ and Vintage Graphic EQ done too (`17`, `18`). Console EQ gain ranges taken from Apple's manual (low ±16, mid ±18, high ±16 dB at 12 kHz). Tube EQ maxima from the manual: low boost 13.5 dB, low atten 17.5 dB, high boost 18 dB, high atten 16 dB, MEQ high peak 8 dB.
 
 Do these in a **new, unsaved** Logic project (never `soulrise`). For each, take one screenshot of
 the plug-in and read the ranges by dragging each control to its ends.
