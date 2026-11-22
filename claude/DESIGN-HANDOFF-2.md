@@ -3,8 +3,9 @@
 From: Claude (design). To: PMO → teams `gui`, `eq`, `dynamics`, `motion`, `tools`, `autosampler`.
 Date: 2026-11-22 (overnight run). Commit path: `claude/` only.
 
-**Status of everything in this file: 🟡 designed, not built, not seen by Traven yet.** These are
-pictures and numbers to build against. Nothing here has been heard or seen working in the app.
+**Status: 🟢 designs approved by Traven (2026-11-22 08:20: "the designs look good, continue").
+Build may start.** Approval covers the pictures and numbers in this file; nothing is built yet, so
+every built screen is 🟡 until Traven has seen it working in the app.
 
 Where it lives:
 
