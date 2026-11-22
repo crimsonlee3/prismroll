@@ -531,6 +531,20 @@ pub fn catalog() -> Vec<PluginInfo> {
     rack().catalog.clone()
 }
 
+/// The catalog for a project import that has to match the plug-ins a project names *now*. The
+/// background scan may not have published the system's Audio Units yet (a project can be
+/// opened in the first second after start, and in tests there is no app scan at all); listing
+/// the system's AUs runs no plug-in code, so it is done here rather than leaving the import
+/// without a single AU to match against. A catalog that already has Audio Units is used as is.
+pub fn catalog_for_import() -> Vec<PluginInfo> {
+    let mut catalog = catalog();
+    if !catalog.iter().any(|info| info.format == Format::AudioUnit) {
+        catalog.extend(host::scan_audio_units());
+        sort(&mut catalog);
+    }
+    catalog
+}
+
 /// Fills the catalog as if the menu tests' computer had these plug-ins installed, and holds a
 /// lock until the returned guard drops so two menu tests cannot overwrite each other's catalog.
 /// Only the tests that drive the plug-in menus with a real third-party list call this; no other

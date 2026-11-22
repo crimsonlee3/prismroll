@@ -143,6 +143,30 @@ fn insert(
     identity: Identity,
     samples: &[&str],
 ) -> Vec<u8> {
+    insert_with_state(
+        header_template,
+        strip,
+        slot,
+        preset,
+        name,
+        identity,
+        samples,
+        None,
+    )
+}
+
+/// An insert with the Audio Unit's saved state (an `.aupreset` XML property list carrying the
+/// `marker`), the way a real Logic 11 save stores an AU's settings after the fixed fields.
+fn insert_with_state(
+    header_template: &[u8],
+    strip: u32,
+    slot: u16,
+    preset: &str,
+    name: &str,
+    identity: Identity,
+    samples: &[&str],
+    marker: Option<&str>,
+) -> Vec<u8> {
     let mut pay = vec![0u8; 0x90];
     put_u32(&mut pay, 0x00, 0x90);
     put_u16(&mut pay, 0x04, 2); // KIND 2: native plugin-setting blob
@@ -164,8 +188,8 @@ fn insert(
             pay[0x8c..0x90].copy_from_slice(&reversed(subtype));
         }
     }
-    if !samples.is_empty() {
-        pay.extend_from_slice(aupreset(samples).as_bytes());
+    if !samples.is_empty() || marker.is_some() {
+        pay.extend_from_slice(aupreset(samples, marker).as_bytes());
     }
     let mut raw = header_template.to_vec();
     put_u32(&mut raw, 0x1c, pay.len() as u32);
@@ -195,17 +219,21 @@ enum Identity {
 }
 
 /// The embedded `.aupreset`: an XML property list naming the instrument's samples, the way an
-/// AudioUnit's saved state carries them (the reader scans the strings of an XML plist).
-fn aupreset(samples: &[&str]) -> String {
+/// AudioUnit's saved state carries them (the reader scans the strings of an XML plist). An AU
+/// `marker` is written as a state key too, so a test can tell the saved state was kept.
+fn aupreset(samples: &[&str], marker: Option<&str>) -> String {
     let mut items = String::new();
     for s in samples {
         items.push_str(&format!("<string>{s}</string>"));
     }
+    let state = marker
+        .map(|marker| format!("<key>pro-wave-test-state</key><string>{marker}</string>"))
+        .unwrap_or_default();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
          \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\"><dict><key>samples</key><array>{items}</array></dict></plist>"
+         <plist version=\"1.0\"><dict><key>samples</key><array>{items}</array>{state}</dict></plist>"
     )
 }
 
@@ -380,7 +408,7 @@ fn main() {
             "tom.wav", // not in the bundle: reported as missing
         ],
     ));
-    strips_records.push(insert(
+    strips_records.push(insert_with_state(
         &insert_header,
         37,
         1,
@@ -392,6 +420,7 @@ fn main() {
             manufacturer: "FabF",
         },
         &[],
+        Some("ProQ4 saved settings"),
     ));
     strips_records.push(insert(
         &insert_header,
