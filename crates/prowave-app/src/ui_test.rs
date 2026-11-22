@@ -32,6 +32,27 @@ impl Harness {
         out.textures_delta.clear();
     }
 
+    /// Runs one frame and returns the shapes it painted, so a test can check a display's
+    /// geometry (where a curve was drawn) without a window.
+    pub fn frame_shapes(
+        &mut self,
+        events: Vec<Event>,
+        mut ui: impl FnMut(&mut Ui),
+    ) -> Vec<egui::Shape> {
+        self.time += 1.0 / 60.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            events,
+            ..RawInput::default()
+        };
+        let out = self.ctx.run_ui(input, |u| ui(u));
+        out.shapes
+            .into_iter()
+            .map(|clipped| clipped.shape)
+            .collect()
+    }
+
     /// A frame without input (widgets register where they are).
     pub fn settle(&mut self, mut ui: impl FnMut(&mut Ui)) {
         for _ in 0..2 {

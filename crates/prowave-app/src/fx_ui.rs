@@ -6947,13 +6947,25 @@ fn multi_display(
     // Background: the analyzer's input spectrum, then the frequency and threshold grids.
     // -----------------------------------------------------------------------------------
     painter.rect_filled(plot, CornerRadius::same(6), Color32::from_black_alpha(70));
+    // Pro-MB's display is the spectrum first: the bands are tinted regions sitting over a live
+    // analyzer, not over an empty grid. The same mapping, tilt, range and release speed as the
+    // EQ feed it (one `smoothed_analyzer` pass serves every effect window), so what is drawn
+    // here is the identical curve the Channel EQ shows.
     if view.analyzer_pre {
         if let Some(pre) = live.pre.as_ref() {
             spectrum_fill_mapped(
                 painter,
                 region,
                 pre,
-                fx_look::tokens::level().gamma_multiply(0.16),
+                fx_look::tokens::level().gamma_multiply(0.20),
+                &|db, hz| analyzer_y(db, hz, region),
+            );
+            spectrum_line_mapped(
+                painter,
+                region,
+                pre,
+                1.6,
+                fx_look::tokens::level(),
                 &|db, hz| analyzer_y(db, hz, region),
             );
         }
@@ -9043,6 +9055,85 @@ mod tests {
             );
             assert_eq!(s.mixer.fx_window, Some((0, slot)));
         }
+    }
+
+    #[test]
+    fn the_multiband_window_draws_the_live_curve_through_the_shared_mapping() {
+        // Traven: the multi-band compressor must show the frequency analyzer too, like Pro-MB,
+        // with the bands as tinted regions over a live spectrum. The window reads the same
+        // published snapshot the EQ does; this checks that the analyzer fill really is drawn
+        // (a 562-vertex mesh, the display's 281 sampled points twice) and that its heights are
+        // the shared mapping at the selected 90 dB range, in the band region.
+        use crate::model::Insert;
+        let _guard = live_guard();
+        let vocal = sung_vowel_spectrum(10f32.powf(-12.0 / 20.0));
+        let mut live = fx_look::analysis::Live {
+            pre: Some(vocal.clone()),
+            post: Some(vocal.clone()),
+            ..Default::default()
+        };
+        live.revision = 1;
+        fx_look::analysis::publish(live);
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::MultiComp)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 860.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        let shapes = h.frame_shapes(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        fx_look::analysis::clear();
+        let mesh = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Mesh(mesh) if mesh.vertices.len() == 562 => Some(mesh),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no 562-vertex analyzer fill among {} shapes", shapes.len()));
+        // The even vertices are the curve, the odd ones the bottom of the fill.
+        let (mut x0, mut x1) = (f32::INFINITY, f32::NEG_INFINITY);
+        let mut bottom = f32::NEG_INFINITY;
+        for (i, v) in mesh.vertices.iter().enumerate() {
+            x0 = x0.min(v.pos.x);
+            x1 = x1.max(v.pos.x);
+            if i % 2 == 1 {
+                bottom = bottom.max(v.pos.y);
+            }
+        }
+        assert!(x1 - x0 > 300.0, "the fill spans {:.0} px", x1 - x0);
+        // Fit the drawn curve's y against the mapping's (db + tilt): slope = -height / range.
+        let (mut n, mut sx, mut sy, mut sxx, mut sxy) = (0.0f32, 0.0, 0.0, 0.0, 0.0);
+        for v in mesh.vertices.iter().step_by(2) {
+            let t = (v.pos.x - x0) / (x1 - x0);
+            let hz = DISPLAY_LOW_HZ * 1000f32.powf(t);
+            // Only the drawn part of the curve inside the bands: below the window's floor the
+            // fill is clamped to the bottom and says nothing about the mapping.
+            if !(60.0..=8_000.0).contains(&hz) || (v.pos.y - bottom).abs() < 1.0 {
+                continue;
+            }
+            let tilt = fx_look::analysis::tilt().db_per_oct() * (hz.max(1.0) / 1_000.0).log2();
+            let level_db = vocal.at(hz) + tilt;
+            n += 1.0;
+            sx += level_db;
+            sy += v.pos.y;
+            sxx += level_db * level_db;
+            sxy += level_db * v.pos.y;
+        }
+        assert!(n > 100.0, "only {n} drawn points to fit");
+        let slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+        let win = Rect::from_min_size(Pos2::ZERO, window_size(FxKind::MultiComp));
+        let (_, region) = multicomp_geometry(win);
+        let want = -region.height() / fx_look::analysis::range().db();
+        assert!(
+            (slope - want).abs() < want.abs() * 0.02,
+            "the multiband curve's slope is {slope:.4} px/dB, the shared 90 dB mapping is {want:.4}"
+        );
+        // The fill is drawn inside the band region whose geometry the bands use, not over the
+        // whole window: the regions sit on top of it.
+        assert!(bottom < win.bottom(), "the fill runs past the window");
+        let _ = bottom;
     }
 
     #[test]
