@@ -821,7 +821,7 @@ fn menu_button(
 fn popup(ui: &Ui, g: &Painter, rect: Rect, id: egui::Id, text: &str, lk: &Look) -> egui::Response {
     let resp = ui.interact(rect, id, Sense::click());
     g.rect_filled(rect, 4.0, if resp.hovered() { lk.btn_hot } else { lk.btn });
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(crate::fonts::CONTROL);
     let shown = crate::mixer::elide(g, text, &font, rect.width() - 26.0);
     g.text(
         pos2(rect.left() + 8.0, rect.center().y),
@@ -859,8 +859,16 @@ fn slider(
 ) -> Option<f32> {
     let cy = rect.center().y;
     let v = value.clamp(0.0, 1.0);
+    let resp = enabled.then(|| {
+        let r = ui.interact(rect.expand2(vec2(2.0, 5.0)), id, Sense::click_and_drag());
+        if r.hovered() || r.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        r
+    });
+    let hot = resp.as_ref().is_some_and(|r| r.hovered() || r.dragged());
     let groove = Rect::from_min_max(pos2(rect.left(), cy - 2.0), pos2(rect.right(), cy + 2.0));
-    g.rect_filled(groove, 2.0, lk.well);
+    g.rect_filled(groove, 2.0, if hot { lk.btn } else { lk.well });
     let knob = pos2(rect.left() + 6.0 + (rect.width() - 12.0) * v, cy);
     if v > 0.0 {
         let filled = Rect::from_min_max(groove.min, pos2(knob.x, groove.max.y));
@@ -872,11 +880,16 @@ fn slider(
         (lk.dim, lk.well)
     };
     g.circle_filled(knob, 6.0, fill);
-    g.circle_stroke(knob, 6.0, Stroke::new(1.0, edge));
-    if !enabled {
-        return None;
+    g.circle_stroke(
+        knob,
+        6.0,
+        Stroke::new(1.0, if hot { lk.accent } else { edge }),
+    );
+    if hot {
+        // Quiet until touched: a faint accent halo while the pointer is on the slider.
+        g.circle_stroke(knob, 8.5, Stroke::new(1.0, lk.accent.gamma_multiply(0.55)));
     }
-    let resp = ui.interact(rect.expand2(vec2(2.0, 5.0)), id, Sense::click_and_drag());
+    let resp = resp?;
     resp.interact_pointer_pos()
         .map(|p| ((p.x - rect.left() - 6.0) / (rect.width() - 12.0).max(1.0)).clamp(0.0, 1.0))
 }
@@ -929,7 +942,7 @@ fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool, lk: &Look)
         tr("Drummer Editor"),
         tr("Smart Tempo"),
     ];
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(crate::fonts::CONTROL);
     let widths: Vec<f32> = tabs
         .iter()
         .map(|t| {
@@ -1160,7 +1173,7 @@ fn toolbar(
                 pos2(snap_r.left() - 6.0, cy),
                 Align2::RIGHT_CENTER,
                 tr("Snap:"),
-                FontId::proportional(12.5),
+                FontId::proportional(crate::fonts::CONTROL),
                 lk.dim,
             );
         }
@@ -2361,16 +2374,24 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     // Region header: icon, name and track, like Logic's MIDI region inspector.
     let icon = Rect::from_min_size(pos2(ix, y - 2.0), vec2(26.0, 22.0));
     crate::track_icons::draw_icon(&gi, icon, crate::track_icons::IconKind::Note);
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(crate::fonts::VALUE);
     let name = crate::mixer::elide(&gi, &region_name, &font, iw - 70.0);
     gi.text(
         pos2(insp.center().x, y + 2.0),
         Align2::CENTER_CENTER,
-        name,
+        &name,
         font,
         lk.text,
     );
-    let font = FontId::proportional(10.0);
+    if name != region_name {
+        ui.interact(
+            Rect::from_min_size(pos2(ix, y - 2.0), vec2(iw, 20.0)),
+            id("region_tip"),
+            Sense::hover(),
+        )
+        .on_hover_text(region_name.clone());
+    }
+    let font = FontId::proportional(crate::fonts::LABEL);
     let sub = crate::mixer::elide(&gi, &trf("on Track {}", &[&track_name]), &font, iw - 70.0);
     gi.text(
         pos2(insp.center().x, y + 16.0),
@@ -2393,7 +2414,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(ix, y),
         Align2::LEFT_TOP,
         tr("Time Quantize (classic)"),
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         lk.dim,
     );
     y += 18.0;
@@ -2426,14 +2447,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(ix, y),
             Align2::LEFT_TOP,
             label,
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             lk.dim,
         );
         gi.text(
             pos2(ix + iw, y),
             Align2::RIGHT_TOP,
             format!("{}", (*value * 100.0).round() as i32),
-            FontId::proportional(11.5),
+            FontId::monospace(crate::fonts::CONTROL),
             lk.text,
         );
         y += 18.0;
@@ -2456,7 +2477,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(ix, y),
         Align2::LEFT_TOP,
         tr("Scale Quantize"),
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         lk.dim,
     );
     y += 18.0;
@@ -2527,14 +2548,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(ix, y),
         Align2::LEFT_TOP,
         tr("Velocity"),
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         lk.dim,
     );
     gi.text(
         pos2(ix + iw, y),
         Align2::RIGHT_TOP,
         format!("{}", vel.round() as i32),
-        FontId::proportional(11.5),
+        FontId::monospace(crate::fonts::CONTROL),
         lk.text,
     );
     y += 18.0;
@@ -2566,7 +2587,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(ix, ay),
             Align2::LEFT_TOP,
             tr("Automation/MIDI"),
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             lk.dim,
         );
         let power = Rect::from_min_size(pos2(ix, ay + 18.0), vec2(26.0, 20.0));
@@ -2579,7 +2600,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             region_btn.center(),
             Align2::CENTER_CENTER,
             tr("Region"),
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             lk.accent_ink,
         );
         let curve = Rect::from_min_size(pos2(ix + iw - 30.0, ay + 18.0), vec2(30.0, 20.0));
@@ -2590,21 +2611,29 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(box_r.center().x, box_r.top() + 10.0),
             Align2::CENTER_CENTER,
             tr("Note Velocity"),
-            FontId::proportional(11.5),
+            FontId::proportional(crate::fonts::LABEL),
             note_color(110, lk.light),
         );
     }
 
     let hint = tr("Click: add · Drag: select · Del/Right-click: delete");
-    let hint_font = FontId::proportional(10.5);
+    let hint_font = FontId::proportional(crate::fonts::LABEL);
     let hint_text = crate::mixer::elide(&gi, hint, &hint_font, iw);
     gi.text(
         pos2(ix, insp.bottom() - 18.0),
         Align2::LEFT_TOP,
-        hint_text,
+        &hint_text,
         hint_font,
         lk.hint,
     );
+    if hint_text != hint {
+        ui.interact(
+            Rect::from_min_size(pos2(ix, insp.bottom() - 18.0), vec2(iw, 15.0)),
+            id("hint"),
+            Sense::hover(),
+        )
+        .on_hover_text(hint);
+    }
 
     // ---- Our DAW: FL Tools (window preview, one-click edits)
     if let Some(tool) = act.fl_open {
@@ -3343,7 +3372,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
     let g = ui.painter_at(lay.content);
 
     // Header: name, close, health chip.
-    let title_font = FontId::proportional(13.5);
+    let title_font = crate::fonts::semibold(crate::fonts::TITLE);
     bg.text(
         pos2(dock.left() + 10.0, lay.close.center().y),
         Align2::LEFT_CENTER,
@@ -3675,10 +3704,10 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
             lf,
             lk.dim,
         );
-        let vf = if label == "TEMPO" {
-            FontId::monospace(11.5)
+        let vf = if label == "TEMPO" || label == "METER" {
+            FontId::monospace(crate::fonts::CONTROL)
         } else {
-            FontId::proportional(11.5)
+            FontId::proportional(crate::fonts::CONTROL)
         };
         let shown = crate::mixer::elide(&g, &value, &vf, card.width() - 12.0);
         g.text(
@@ -3865,7 +3894,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
                         pt + vec2(12.0, -8.0),
                         Align2::LEFT_TOP,
                         &part.name,
-                        FontId::proportional(11.5),
+                        FontId::proportional(crate::fonts::LABEL),
                         lk.accent,
                     );
                 }

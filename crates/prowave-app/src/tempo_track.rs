@@ -91,14 +91,14 @@ pub fn show(
         pos2(header.left() + 12.0, header.center().y + 9.0),
         Align2::LEFT_CENTER,
         format!("{:.1} bpm", p.tempo_at(p.position_beats)),
-        FontId::proportional(11.0),
+        FontId::monospace(crate::fonts::LABEL),
         LINE,
     );
     gh.text(
         pos2(header.right() - 10.0, header.center().y),
         Align2::RIGHT_CENTER,
         format!("{:.0}–{:.0}", r.0, r.1),
-        FontId::proportional(10.0),
+        FontId::monospace(crate::fonts::LABEL),
         Color32::from_gray(0x8a),
     );
 
@@ -217,7 +217,7 @@ pub fn show(
                 at + vec2(6.0, -4.0),
                 Align2::LEFT_BOTTOM,
                 format!("{bpm:.0}"),
-                FontId::proportional(11.0),
+                FontId::monospace(crate::fonts::LABEL),
                 Color32::WHITE,
             );
         }

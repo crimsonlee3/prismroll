@@ -371,10 +371,19 @@ fn section_header(
     name: &str,
 ) -> bool {
     let resp = ui.interact(r, id(("section", key)), Sense::click());
-    g.rect_filled(r, 0.0, header_bg());
+    let pal = palette::palette();
+    g.rect_filled(
+        r,
+        0.0,
+        if resp.hovered() {
+            pal.ctrl_hi
+        } else {
+            header_bg()
+        },
+    );
     g.line_segment(
         [r.left_bottom(), r.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x2a)),
+        Stroke::new(1.0, pal.hair),
     );
     let c = pos2(r.left() + 12.0, r.center().y);
     let tri = if open {
@@ -399,11 +408,11 @@ fn section_header(
         pos2(r.left() + 24.0, r.center().y),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(12.5),
+        FontId::proportional(crate::fonts::LABEL),
         palette::palette().label,
     );
     let name_left = t.right() + 5.0;
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(crate::fonts::VALUE);
     let shown = crate::mixer::elide(g, name, &font, r.right() - 8.0 - name_left);
     g.text(
         pos2(name_left, r.center().y),
@@ -417,15 +426,15 @@ fn section_header(
 
 fn label(g: &Painter, panel_left: f32, y: f32, text: &str, enabled: bool) {
     let col = if enabled {
-        Color32::from_gray(0xb0)
+        palette::palette().label
     } else {
-        Color32::from_gray(0x6c)
+        palette::palette().dim
     };
     g.text(
         pos2(panel_left + LABEL_RIGHT, y + ROW_H / 2.0),
         Align2::RIGHT_CENTER,
         text,
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::LABEL),
         col,
     );
 }
@@ -437,20 +446,9 @@ fn checkbox(ui: &Ui, g: &Painter, at: Pos2, key: &str, value: bool, enabled: boo
         && ui
             .interact(r.expand(3.0), id(("check", key)), Sense::click())
             .clicked();
-    let border = if enabled {
-        Color32::from_gray(0x8a)
-    } else {
-        Color32::from_gray(0x55)
-    };
-    g.rect_filled(
-        r,
-        2.5,
-        if value {
-            crate::palette::palette().accent
-        } else {
-            Color32::from_gray(0x2c)
-        },
-    );
+    let pal = crate::palette::palette();
+    let border = if enabled { pal.hair2 } else { pal.hair };
+    g.rect_filled(r, 2.5, if value { pal.accent } else { pal.well });
     g.rect_stroke(r, 2.5, Stroke::new(1.0, border), StrokeKind::Inside);
     if value {
         g.add(Shape::line(
@@ -474,29 +472,27 @@ fn popup(
     text: &str,
     enabled: bool,
 ) -> Option<egui::Response> {
-    let col = if enabled {
-        palette::palette().text
-    } else {
-        Color32::from_gray(0x70)
-    };
+    let pal = palette::palette();
+    let col = if enabled { pal.text } else { pal.dim };
     let resp = enabled.then(|| ui.interact(r, id(("popup", key)), Sense::click()));
     let hovered = resp.as_ref().is_some_and(|r| r.hovered());
     g.rect_filled(
         r,
         3.0,
         if hovered {
-            Color32::from_gray(0x5c)
+            pal.ctrl_hi
         } else if enabled {
-            palette::palette().ctrl
+            pal.ctrl
         } else {
-            Color32::from_gray(0x44)
+            pal.well
         },
     );
+    g.rect_stroke(r, 3.0, Stroke::new(1.0, pal.hair2), StrokeKind::Inside);
     g.text(
         pos2(r.left() + 6.0, r.center().y),
         Align2::LEFT_CENTER,
         text,
-        FontId::proportional(11.5),
+        FontId::proportional(crate::fonts::CONTROL),
         col,
     );
     let c = pos2(r.right() - 8.0, r.center().y);
@@ -528,23 +524,31 @@ fn drag_value(
     text: String,
     enabled: bool,
 ) -> Option<i32> {
-    let col = if enabled {
-        palette::palette().text
-    } else {
-        Color32::from_gray(0x70)
-    };
-    g.rect_filled(r, 3.0, Color32::from_gray(0x30));
+    let pal = palette::palette();
+    let col = if enabled { pal.text } else { pal.dim };
+    let resp = enabled.then(|| {
+        ui.interact(r, id(("drag", key)), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+    });
+    let hovered = resp.as_ref().is_some_and(|r| r.hovered());
+    g.rect_filled(r, 3.0, if hovered { pal.ctrl } else { pal.well });
+    g.rect_stroke(
+        r,
+        3.0,
+        Stroke::new(1.0, if hovered { pal.hair2 } else { pal.hair }),
+        StrokeKind::Inside,
+    );
     g.text(
         pos2(r.left() + 6.0, r.center().y),
         Align2::LEFT_CENTER,
         text,
-        FontId::proportional(11.5),
+        FontId::monospace(crate::fonts::CONTROL),
         col,
     );
-    if !enabled {
-        return None;
+    let resp = resp?;
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
-    let resp = ui.interact(r, id(("drag", key)), Sense::click_and_drag());
     if resp.double_clicked() {
         return Some(reset);
     }

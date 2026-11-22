@@ -592,7 +592,7 @@ pub fn lane(
                 pos2(x + 3.0, rect.top() + 2.0),
                 Align2::LEFT_TOP,
                 format!("{}", bar.bar0 + 1),
-                FontId::proportional(10.0),
+                FontId::monospace(crate::fonts::LABEL),
                 Color32::from_gray(0x80),
             );
         }
