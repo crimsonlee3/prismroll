@@ -3,6 +3,13 @@
 Traven: "add the OG theme back as an option". This is the evidence for the fourth palette,
 **Pro Wave Classic**, next to Dark / Light / Black in the same persisted appearance setting.
 
+The palette is a setting like the other three: Settings > General adds a fourth **Theme** button
+(see `classic-settings-1280x800.png`), the choice is saved in `<config>/prowave/appearance.txt`
+(`palette = classic`), and picking it calls `palette::set`, which bumps the generation the chrome
+reads each frame — so the window redraws in it at once. The plug-in windows follow it the same
+way `palette::set` already drove them: Classic is a dark look, so they take the plug-in family's
+Dark theme (`PaletteId::plugin_theme`, tested).
+
 The palette puts the old app's **colours** on the design system's **structure**: the old flat
 greys, the old deep green/blue regions, the old blue plug-in slots are back, but the layout,
 metrics, radii, gradients and the coloured-strip machinery are the design round's. The layout is
@@ -64,6 +71,7 @@ background. A 20/255 white wash lands at `#49` on the header (old `#58`) and `#3
 |---|---|---|
 | `before-main-1280x800.png`, `before-mixer-1280x800.png` | `e7c9338` (`2d236fd^`, the pre-design look) | `prowave --layout-shots <dir>` and `PROWAVE_SHOT_SCENE=mix prowave --layout-shots <dir>`; the 1280 × 800 picture |
 | `classic-main-1280x800.png`, `classic-mixer-1280x800.png` | this branch (`delivery/main` + Classic) | `PROWAVE_PALETTE=classic PROWAVE_SHOT_SIZE=1280x800 [PROWAVE_SHOT_SCENE=mix] prowave --layout-shots <dir>` |
+| `classic-settings-1280x800.png` | this branch | the same, with `PROWAVE_SHOT_SCENE=settings-general`: Settings > General shows the fourth Theme button, **Pro Wave Classic**, selected |
 
 Both windows are 1280 × 800 points (the pre-design build at 1.9 px/pt, the new build at 2.0
 px/pt, so the PNGs differ in pixels; every measurement below is a mean over an element, not a
