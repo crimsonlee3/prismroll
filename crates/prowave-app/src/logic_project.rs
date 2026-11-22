@@ -144,6 +144,10 @@ fn resolve_sample(bundle: &Path, reference: &str) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = vec![bundle.join(path)];
     candidates.push(bundle.join("Media").join("Audio Files").join(name));
     candidates.push(bundle.join("Audio Files").join(name));
+    // Logic 11 keeps Quick Sampler/Sampler media under `Media/Samples/…`, not `Media/Audio
+    // Files`; the saved state spells a bare file name, a bundle path, or a `gfile://` URL.
+    candidates.push(bundle.join("Media").join("Samples").join("Quick Sampler").join(name));
+    candidates.push(bundle.join("Media").join("Samples").join(name));
     candidates.push(bundle.join(name));
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -284,7 +288,9 @@ fn apply_instrument(
     };
     let lower = format!("{} {}", insert.name, insert.preset).to_ascii_lowercase();
     let is_kit = lower.contains("drum") || lower.contains("kit");
-    let is_quick = lower.contains("quick sampl");
+    // Logic 11 names its Quick Sampler insert `Q-Sampler` (the saved state spells the long
+    // name); the reader keeps the insert name, so match both spellings.
+    let is_quick = lower.contains("quick sampl") || lower.contains("q-sampler");
     if is_kit {
         // A named kit: our Drum Machine, with the kit's samples on its pads in key order.
         let mut drums = DrumsUse::new();

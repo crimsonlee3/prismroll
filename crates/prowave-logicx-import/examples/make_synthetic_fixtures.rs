@@ -152,6 +152,8 @@ fn insert(
     pay[0x78..0x78 + name.len()].copy_from_slice(name.as_bytes());
     match identity {
         Identity::Native => pay[0x84..0x88].copy_from_slice(b"GAME"),
+        // Logic 11's Quick Sampler carries its own 4CC (`MELC`), not `GAME`.
+        Identity::QuickSampler => pay[0x84..0x88].copy_from_slice(b"MELC"),
         Identity::AudioUnit {
             kind,
             subtype,
@@ -184,6 +186,7 @@ fn reversed(code: &str) -> [u8; 4] {
 #[derive(Clone, Copy)]
 enum Identity {
     Native,
+    QuickSampler,
     AudioUnit {
         kind: &'static str,
         subtype: &'static str,
@@ -519,4 +522,37 @@ fn main() {
     tf.metadata(&donor);
     tf.project_data(&header, &threefour);
     tf.done();
+
+    // ---- SYNTHETIC_logic11: the real Logic 11 shape — channel-number link, no ivnE UUID ----
+    let mut logic11 = records.clone();
+    // Real Logic 11 stores no channel-strip UUID in the environment objects: the strip is
+    // found by the 1-based channel number the `ivnE` carries right after its name (the donor's
+    // `Inst 1` already has 38 = strip 37 + 1). Drop the fixture's UUIDs so the reader links by
+    // the channel number.
+    for r in logic11
+        .iter_mut()
+        .filter(|r| tag(r) == b"ivnE" && u16_at(r, 0x06) == 0x14)
+    {
+        let len = u16_at(r, 0xc2) as usize;
+        let at = 0xc4 + len + (len & 1) + 0x11f;
+        if at + 16 <= r.len() {
+            r[at..at + 16].fill(0);
+        }
+    }
+    // A Quick Sampler on the first strip, named the way Logic 11 names its insert (`Q-Sampler`,
+    // identified by its own `MELC` 4CC rather than `GAME`).
+    logic11.push(insert(
+        &insert_header,
+        37,
+        0,
+        "default.pst",
+        "Q-Sampler",
+        Identity::QuickSampler,
+        &["100 clip kick.wav"],
+    ));
+    let l11 = Bundle::new(&root, "SYNTHETIC_logic11.logicx");
+    l11.metadata(&donor);
+    l11.project_data(&header, &logic11);
+    l11.sample("100 clip kick.wav", 60.0);
+    l11.done();
 }

@@ -255,6 +255,23 @@ fn reads_the_samples_an_instrument_names() {
     assert_eq!(quick.preset, "vox.aupreset");
 }
 
+/// The real Logic 11 shape: the environment object links to its strip by the 1-based channel
+/// number stored right after its name (no `ivnE` UUID), and a Quick Sampler is named `Q-Sampler`
+/// and identified by its own `MELC` 4CC rather than `GAME`.
+#[test]
+fn reads_the_channel_number_link_and_a_logic_11_quick_sampler() {
+    let song = synthetic_song("SYNTHETIC_logic11.logicx");
+    let strip = track_strip(&song, "Inst 1");
+    // The donor's `Inst 1` carries channel number 38 (= strip 37 + 1); its UUID was removed,
+    // so the link must come from the channel number, not the UUID.
+    assert_eq!(strip.ordinal, 37);
+    assert_eq!(strip.name, "Inst 1");
+    let insert = &strip.inserts[0];
+    assert_eq!(insert.name, "Q-Sampler");
+    assert_eq!(insert.plugin, PluginKind::Native);
+    assert_eq!(insert.samples, ["100 clip kick.wav"]);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The synthetic 3/4 project: the reader reports ticks, and the importer turns them into bars.
 

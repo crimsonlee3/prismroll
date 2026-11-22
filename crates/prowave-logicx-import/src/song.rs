@@ -428,17 +428,19 @@ const AU_TYPES: [&str; 12] = [
 
 /// The instruments Logic's own plug-ins are, so a strip's instrument slot can be told from its
 /// effects by name alone (a `GAME` insert carries no type code).
-pub const NATIVE_INSTRUMENT_NAMES: [&str; 14] = [
+pub const NATIVE_INSTRUMENT_NAMES: [&str; 16] = [
     "drum kit",
     "drum machine",
     "drummer",
     "sampler",
     "quick sampl",
     "alchemy",
+    "es1",
     "es2",
     "retro synth",
     "ultrabeat",
     "sculpture",
+    "piano",
     "vintage b3",
     "vintage electric piano",
     "studio strings",
@@ -516,33 +518,34 @@ fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<
         if !matches!(u16_at(payload, 0x04), Some(1 | 2)) {
             continue;
         }
-        let native = payload.get(0x84..0x88) == Some(&b"GAME"[..]);
-        let plugin = if native {
-            PluginKind::Native
-        } else {
-            let Some(type_code) = reversed_code(payload.get(0x88..0x8c).unwrap_or(&[])) else {
-                continue;
-            };
-            if !AU_TYPES.contains(&type_code.as_str()) {
-                continue;
-            }
-            let Some(subtype) = reversed_code(payload.get(0x8c..0x90).unwrap_or(&[])) else {
-                continue;
-            };
-            let Some(manufacturer) = reversed_code(payload.get(0x84..0x88).unwrap_or(&[])) else {
-                continue;
-            };
-            PluginKind::AudioUnit {
-                type_code,
-                subtype,
-                manufacturer,
-            }
-        };
         let strip = u32_at(r.raw, 0x0c).unwrap_or(0) >> 16;
         let name = cstr_at(payload, 0x78, 12);
         if name.is_empty() {
             continue;
         }
+        // A native Logic plug-in carries a `GAME` tag (effects, ES1, Klopfgeist) or its own
+        // 4CC — Logic 11's Quick Sampler is `MELC`, not `GAME`. An Audio Unit carries its
+        // type/subtype/manufacturer triple with the type at +0x88; anything else is read as a
+        // native plug-in named at +0x78, so an instrument is never dropped for want of a code.
+        let plugin = if payload.get(0x84..0x88) == Some(&b"GAME"[..]) {
+            PluginKind::Native
+        } else if let (Some(type_code), Some(subtype), Some(manufacturer)) = (
+            reversed_code(payload.get(0x88..0x8c).unwrap_or(&[])),
+            reversed_code(payload.get(0x8c..0x90).unwrap_or(&[])),
+            reversed_code(payload.get(0x84..0x88).unwrap_or(&[])),
+        ) {
+            if AU_TYPES.contains(&type_code.as_str()) {
+                PluginKind::AudioUnit {
+                    type_code,
+                    subtype,
+                    manufacturer,
+                }
+            } else {
+                PluginKind::Native
+            }
+        } else {
+            PluginKind::Native
+        };
         out.entry(strip).or_default().push(PluginInsert {
             slot: u16_at(r.raw, 0x12).unwrap_or(0),
             name,
@@ -557,16 +560,21 @@ fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<
     out
 }
 
-/// A channel strip's Environment link: the slot it belongs to and the UUID shared with its
-/// `ivnE` object.
+/// A channel strip's Environment link: the slot it belongs to, the channel number Logic gives
+/// the strip, and the UUID shared with its `ivnE` object.
 struct EnvironmentLink {
     slot: u32,
     name: String,
+    /// Logic's 1-based mixer channel number, stored right after the `ivnE` name. The strip's
+    /// `OCuA` ordinal is this minus one.
+    channel: u32,
     uuid: [u8; 16],
 }
 
 /// The UUID of an `ivnE` channel-strip object: at its name field's end + 0x11f (the offset
-/// that holds whatever the name's length is; a fixed offset only works for `Inst N`).
+/// that holds whatever the name's length is; a fixed offset only works for `Inst N`). This is
+/// the LogicProFormatWriter fixture's link; real Logic 11 files store no UUID here and link by
+/// [`environment_channel`] instead.
 fn environment_uuid(raw: &[u8]) -> Option<[u8; 16]> {
     let len = u16_at(raw, 0xc2)? as usize;
     if len >= 256 {
@@ -580,8 +588,21 @@ fn environment_uuid(raw: &[u8]) -> Option<[u8; 16]> {
     Some(out)
 }
 
+/// The 1-based mixer channel number of an `ivnE` channel-strip object: a `u16` right after the
+/// name field (the name is a length-prefixed string padded to even). This is how Logic 11 ties
+/// an Environment channel object to the mixer strip whose `OCuA` ordinal is one less.
+fn environment_channel(raw: &[u8]) -> u32 {
+    let len = u16_at(raw, 0xc2).unwrap_or(0) as usize;
+    if len == 0 || len >= 256 {
+        return 0;
+    }
+    let at = 0xc4 + len + (len & 1);
+    u32::from(u16_at(raw, at).unwrap_or(0))
+}
+
 /// The mixer's channel strips, with their Environment slot and insert rack filled in from
-/// the `ivnE` objects (identity link: the channel UUID) and the `UCuA` inserts.
+/// the `ivnE` objects (identity link: the channel UUID for the fixture, or the channel number
+/// for real Logic 11) and the `UCuA` inserts.
 fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
     let links: Vec<EnvironmentLink> = records
         .iter()
@@ -601,11 +622,17 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
             };
             Some(EnvironmentLink {
                 slot,
+                channel: environment_channel(r.raw),
                 name,
-                uuid: environment_uuid(r.raw)?,
+                uuid: environment_uuid(r.raw).unwrap_or([0u8; 16]),
             })
         })
         .collect();
+    // A LogicProFormatWriter fixture links an `ivnE` object to its strip by UUID; a real
+    // Logic 11 file stores no `ivnE` UUID and links by the 1-based channel number instead. The
+    // two are mutually exclusive: the fixture's records still carry their donor channel
+    // numbers (stale), so mixing the two links would attach the wrong strip.
+    let by_uuid = links.iter().any(|link| link.uuid != [0u8; 16]);
     let inserts = plugin_inserts(records);
     let mut strips: Vec<Strip> = records
         .iter()
@@ -622,9 +649,18 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
             if let Some(bytes) = r.raw.get(0xbd..0xbd + 16) {
                 uuid.copy_from_slice(bytes);
             }
-            let linked = links
-                .iter()
-                .find(|link| link.uuid != [0u8; 16] && link.uuid == uuid);
+            // Match the strip to its Environment object by UUID (the fixture) or by channel
+            // number (real Logic 11), whichever the file actually uses.
+            let linked = if by_uuid {
+                links.iter().find(|link| link.uuid != [0u8; 16] && link.uuid == uuid)
+            } else {
+                links.iter().find(|link| {
+                    link.channel != 0
+                        && ordinal
+                            .checked_add(1)
+                            .is_some_and(|channel| channel == link.channel)
+                })
+            };
             Some(Strip {
                 ordinal,
                 channel: linked.map(|link| link.slot),
