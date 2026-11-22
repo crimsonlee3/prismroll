@@ -322,6 +322,10 @@ pub struct LayoutShots {
     /// Set by the screenshot callback once the picture of the current size is saved.
     saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
     requested: bool,
+    /// `PROWAVE_SHOT_AT_BEAT`: take the picture when the transport reaches this beat instead of
+    /// after a fixed number of frames. A display that reacts to real audio (the analyzer, the
+    /// motion fields) then gets photographed at a chosen moment whatever the frame rate.
+    at_beat: Option<f64>,
 }
 
 impl LayoutShots {
@@ -332,6 +336,9 @@ impl LayoutShots {
             frames: 0,
             saved: Default::default(),
             requested: false,
+            at_beat: std::env::var("PROWAVE_SHOT_AT_BEAT")
+                .ok()
+                .and_then(|v| v.trim().parse().ok()),
         }
     }
 
@@ -347,8 +354,9 @@ impl LayoutShots {
             .map_or_else(|| LAYOUT_SIZES.to_vec(), |one| vec![one])
     }
 
-    /// Call once per frame. Returns true when every picture is saved and the app should close.
-    pub fn frame(&mut self, ctx: &egui::Context) -> bool {
+    /// Call once per frame, with the transport's position in beats. Returns true when every
+    /// picture is saved and the app should close.
+    pub fn frame(&mut self, ctx: &egui::Context, position_beats: f64) -> bool {
         use std::sync::atomic::Ordering;
         ctx.request_repaint();
         let sizes = Self::sizes();
@@ -360,7 +368,17 @@ impl LayoutShots {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         }
         self.frames += 1;
-        if self.frames == shot_frames() && !self.requested {
+        // A chosen transport position: wait for it (the app keeps repainting), but give up after
+        // a long while if the transport never gets there.
+        let at_beat = self
+            .at_beat
+            .is_some_and(|beat| position_beats + 1e-9 >= beat);
+        let patience = if self.at_beat.is_some() {
+            u32::MAX
+        } else {
+            shot_frames()
+        };
+        if !self.requested && (at_beat || self.frames >= patience) {
             self.requested = true;
             let file = self.dir.join(format!("layout-{w}x{h}.png"));
             let saved = self.saved.clone();
