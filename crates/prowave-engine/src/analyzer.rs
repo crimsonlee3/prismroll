@@ -102,6 +102,10 @@ struct MeterSample {
     reduction_db: f32,
     /// An EQ's per-band dynamic gain change (dB, the largest move of each band in the record).
     band_dyn: [f32; crate::eq::BANDS],
+    /// The watched insert's Auto Gain make-up in dB (0 while off or for an effect without it).
+    auto_gain_db: f32,
+    /// The watched Multi-Band Compressor's gain reduction per band in dB (0 elsewhere).
+    multicomp: [f32; 3],
 }
 
 /// A published history snapshot: the ring in chronological order (oldest first), the number of
@@ -395,6 +399,18 @@ impl History {
         self.frame.latest.band_dyn
     }
 
+    /// The watched insert's Auto Gain make-up in dB (0 while off or for an effect without it),
+    /// for the read-out next to the switch.
+    pub fn auto_gain_db(&self) -> f32 {
+        self.frame.latest.auto_gain_db
+    }
+
+    /// The watched Multi-Band Compressor's gain reduction per band (low, mid, high) in dB, for
+    /// its per-band GR bars; all zero for every other effect.
+    pub fn multicomp_reduction(&self) -> [f32; 3] {
+        self.frame.latest.multicomp
+    }
+
     /// Newest output peak (linear), after the insert.
     pub fn output_peak(&self) -> f32 {
         self.frame.latest.output_peak
@@ -533,6 +549,10 @@ pub struct AnalyzerTap {
     re: [f32; FFT_SIZE],
     im: [f32; FFT_SIZE],
     revision: u64,
+    /// The watched insert's latest Auto Gain make-up (dB) and Multi-Band Compressor band
+    /// reductions, carried into the next history record.
+    auto_gain: f32,
+    multicomp: [f32; 3],
     /// Meter accumulators since the previous 60 Hz record.
     input_peak: f32,
     input_sum: f32,
@@ -583,6 +603,8 @@ impl AnalyzerTap {
             output_sum: 0.0,
             reduction: 0.0,
             band_dyn: [0.0; crate::eq::BANDS],
+            auto_gain: 0.0,
+            multicomp: [0.0; 3],
             frames: 0,
             history_hop,
             history: [MeterSample::default(); HISTORY_LEN],
@@ -634,6 +656,8 @@ impl AnalyzerTap {
         self.output_sum = 0.0;
         self.reduction = 0.0;
         self.band_dyn = [0.0; crate::eq::BANDS];
+        self.auto_gain = 0.0;
+        self.multicomp = [0.0; 3];
         self.frames = 0;
         self.history = [MeterSample::default(); HISTORY_LEN];
         self.history_head = 0;
@@ -694,6 +718,34 @@ impl AnalyzerTap {
             if now.is_finite() && now.abs() > held.abs() {
                 *held = *now;
             }
+        }
+    }
+
+    /// The watched insert's Auto Gain make-up in dB for the frame just pushed (call right after
+    /// [`AnalyzerTap::push`]): the latest value, since it moves over seconds.
+    #[inline]
+    pub fn push_auto_gain(&mut self, db: f32) {
+        self.auto_gain = if db.is_finite() {
+            db.clamp(
+                -crate::fx::AUTO_GAIN_LIMIT_DB,
+                crate::fx::AUTO_GAIN_LIMIT_DB,
+            )
+        } else {
+            0.0
+        };
+    }
+
+    /// The watched Multi-Band Compressor's gain reduction per band in dB for the frame just
+    /// pushed (call right after [`AnalyzerTap::push`]): the latest values, for the display's
+    /// per-band GR bars.
+    #[inline]
+    pub fn push_multicomp(&mut self, bands: &[f32; 3]) {
+        for (held, now) in self.multicomp.iter_mut().zip(bands) {
+            *held = if now.is_finite() {
+                (*now).clamp(0.0, 60.0)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -786,6 +838,8 @@ impl AnalyzerTap {
             output_rms: (self.output_sum / (2.0 * frames)).sqrt(),
             reduction_db: self.reduction,
             band_dyn: self.band_dyn,
+            auto_gain_db: self.auto_gain,
+            multicomp: self.multicomp,
         };
         self.history[self.history_head] = sample;
         self.history_head += 1;
@@ -799,6 +853,8 @@ impl AnalyzerTap {
         self.output_sum = 0.0;
         self.reduction = 0.0;
         self.band_dyn = [0.0; crate::eq::BANDS];
+        self.auto_gain = 0.0;
+        self.multicomp = [0.0; 3];
         self.frames = 0;
         self.publish_history();
     }
