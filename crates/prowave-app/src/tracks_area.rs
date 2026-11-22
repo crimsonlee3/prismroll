@@ -3887,10 +3887,26 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     let beat = beat_of(pt.x);
                     x_of(if mods.alt { beat } else { snap_pos(beat) })
                 });
-                // The gain bubble a gain drag shows.
+                // The value bubble a drag shows: the gain, or the edge's new bar/beat/tick.
                 let bubble = if let Some((y0, db0)) = v.gain_drag {
                     let db = crate::track_tools::gain_after_drag(db0, y0, pt.y);
                     Some((pt, crate::track_tools::gain_text(db)))
+                } else if let Some((tt, tr, start0, end0, at_start)) = v.trim_drag {
+                    if (tt, tr) != (ti, ri) {
+                        None
+                    } else {
+                        let bar = p.beats_to_bar(snap_pos(beat_of(pt.x).max(0.0))) as f32;
+                        let min = p.beats_to_bar(step) as f32;
+                        let edge = if at_start {
+                            bar.min(end0 - min).max(0.0)
+                        } else {
+                            bar.max(start0 + min)
+                        };
+                        Some((
+                            pt,
+                            crate::track_tools::position_text(p, p.bar_to_beats(f64::from(edge))),
+                        ))
+                    }
                 } else {
                     None
                 };
@@ -3911,15 +3927,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         gain_db: p.tracks[ti].regions[ri].params.gain_db,
                         bubble,
                     });
-                    let (lines, hot) = if zone.is_handle() {
-                        zone.drawn_cursor()
-                    } else {
-                        TrackTool::Pointer.icon()
-                    };
                     tool_cursor(
                         ui.ctx(),
                         zone.os_cursor(),
-                        (lines, hot),
+                        zone.drawn_cursor(),
                         pt,
                         shot_pt.is_some(),
                     );

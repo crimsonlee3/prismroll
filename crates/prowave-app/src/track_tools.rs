@@ -452,6 +452,37 @@ pub const FADE_IN_CURSOR: &[&[(f32, f32)]] =
     &[&[(2.0, 13.0), (13.0, 2.0), (2.0, 2.0), (2.0, 13.0)]];
 pub const FADE_OUT_CURSOR: &[&[(f32, f32)]] =
     &[&[(13.0, 13.0), (2.0, 2.0), (13.0, 2.0), (13.0, 13.0)]];
+/// The Pointer over the body: a hand (the Smart Tool moves the region from there).
+pub const MOVE_CURSOR: &[&[(f32, f32)]] = &[&[
+    (4.5, 15.0),
+    (3.0, 11.5),
+    (3.0, 8.0),
+    (4.3, 8.0),
+    (4.3, 3.5),
+    (5.6, 3.5),
+    (5.6, 8.0),
+    (6.6, 8.0),
+    (6.6, 3.0),
+    (7.9, 3.0),
+    (7.9, 8.0),
+    (8.9, 8.0),
+    (8.9, 4.0),
+    (10.2, 4.0),
+    (10.2, 8.0),
+    (11.4, 8.0),
+    (11.4, 6.0),
+    (12.7, 6.0),
+    (12.7, 10.5),
+    (11.5, 14.0),
+    (9.0, 15.5),
+    (4.5, 15.0),
+]];
+/// The Pointer in the gain band: up/down arrows, the drag that raises or lowers the region.
+pub const GAIN_CURSOR: &[&[(f32, f32)]] = &[
+    &[(8.0, 2.0), (8.0, 14.0)],
+    &[(5.5, 4.5), (8.0, 2.0), (10.5, 4.5)],
+    &[(5.5, 11.5), (8.0, 14.0), (10.5, 11.5)],
+];
 
 // ------------------------------------------------------------------ the two menus, persisted
 
@@ -571,24 +602,13 @@ impl SmartZone {
                 let (lines, hot) = TrackTool::Scissors.icon();
                 (lines, hot)
             }
+            SmartZone::Gain => (GAIN_CURSOR, (8.0, 8.0)),
+            SmartZone::Move | SmartZone::Marquee => (MOVE_CURSOR, (8.0, 8.0)),
             _ => {
                 let (lines, _) = TrackTool::Fade.icon();
                 (lines, (8.0, 8.0))
             }
         }
-    }
-
-    /// Whether this zone is a handle drawn on the region (so the system pointer is hidden and
-    /// the drawn one shown instead).
-    pub fn is_handle(self) -> bool {
-        matches!(
-            self,
-            SmartZone::FadeIn
-                | SmartZone::FadeOut
-                | SmartZone::TrimStart
-                | SmartZone::TrimEnd
-                | SmartZone::Slice
-        )
     }
 }
 
@@ -964,6 +984,22 @@ pub const GAIN_DB_PER_POINT: f32 = 0.25;
 pub fn gain_after_drag(db0: f32, y0: f32, y: f32) -> f32 {
     let db = db0 + (y0 - y) * GAIN_DB_PER_POINT;
     (db.clamp(crate::model::MIN_REGION_GAIN, crate::model::MAX_REGION_GAIN) * 10.0).round() / 10.0
+}
+
+/// A position in the project's bars, beats and ticks as the trim bubble shows it: bar 5,
+/// beat 3, tick 0 is "5 3 0" (Logic's ruler position). A free (Option) trim shows its ticks.
+pub fn position_text(p: &Project, beats: f64) -> String {
+    let beats = if beats.is_finite() {
+        beats.max(0.0)
+    } else {
+        0.0
+    };
+    let bar = p.beats_to_bar(beats).floor().max(0.0);
+    let unit = p.beat_unit_at(beats).max(1e-6);
+    let in_bar = ((beats - p.bar_to_beats(bar)) / unit).max(0.0);
+    let beat = in_bar.floor() as i64 + 1;
+    let tick = ((in_bar.fract() * 960.0).round() as i64).clamp(0, 959);
+    format!("{} {} {}", bar as i64 + 1, beat, tick)
 }
 
 /// A small bubble with `text`, its bottom centre over `at`, kept inside `bounds` (the gain
@@ -1520,6 +1556,65 @@ mod tests {
             smart_zone(r, pos2(r.left() + 2.0, r.bottom() - 4.0), true, true),
             SmartZone::TrimStart
         );
+    }
+
+    #[test]
+    fn every_zone_has_its_own_pointer() {
+        // The drawn handles hide the system pointer and draw their own; the rest use one.
+        for zone in [
+            SmartZone::FadeIn,
+            SmartZone::FadeOut,
+            SmartZone::TrimStart,
+            SmartZone::TrimEnd,
+            SmartZone::Slice,
+        ] {
+            assert!(zone.os_cursor().is_none(), "{zone:?} draws its pointer");
+        }
+        assert_eq!(
+            SmartZone::Gain.os_cursor(),
+            Some(egui::CursorIcon::ResizeVertical),
+            "the gain's up/down pointer"
+        );
+        assert_eq!(
+            SmartZone::Move.os_cursor(),
+            Some(egui::CursorIcon::Grab),
+            "the hand"
+        );
+        assert_eq!(
+            SmartZone::Marquee.os_cursor(),
+            Some(egui::CursorIcon::Crosshair)
+        );
+        assert_eq!(
+            SmartZone::FadeCurveIn.os_cursor(),
+            Some(egui::CursorIcon::ResizeHorizontal),
+            "bending the curve is a left/right drag"
+        );
+        // The drawn pointers are distinct: trimming in is not trimming out, nor a fade...
+        let mut seen: Vec<*const [&[(f32, f32)]]> = Vec::new();
+        for zone in [
+            SmartZone::FadeIn,
+            SmartZone::FadeOut,
+            SmartZone::TrimStart,
+            SmartZone::TrimEnd,
+            SmartZone::Slice,
+        ] {
+            let lines = zone.drawn_cursor().0;
+            assert!(
+                !seen.iter().any(|p| std::ptr::eq(*p, lines)),
+                "{zone:?} shares its pointer"
+            );
+            seen.push(lines);
+        }
+    }
+
+    #[test]
+    fn a_position_reads_as_bar_beat_and_tick() {
+        let p = Project::demo();
+        assert_eq!(position_text(&p, 0.0), "1 1 0");
+        assert_eq!(position_text(&p, 16.0), "5 1 0");
+        assert_eq!(position_text(&p, 14.5), "4 3 480");
+        assert_eq!(position_text(&p, -3.0), "1 1 0", "never before the song");
+        assert_eq!(position_text(&p, f64::NAN), "1 1 0");
     }
 
     #[test]
