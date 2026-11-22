@@ -569,7 +569,7 @@ of the Logic plug-in the unit loads from, in the same hardware style:
   Classic VCA greys Knee/Attack/Release exactly as Logic hides them.
 - EQ units: every band on/off and shape button, Graphic Tune, EQP/MEQ In, and the shared Output
   stage Drive, Output Model Silky/Punchy/Smooth, Phase Natural/Linear, Volume.
-The faceplate controls and the drawer drive the same parameters, so an imported Logic setting
+Traven 22 Nov: the drawer is approved **for now**; a simpler built-in presentation comes in a later design pass, so keep it a separate, swappable view. The faceplate controls and the drawer drive the same parameters, so an imported Logic setting
 shows on both and round-trips exactly. Parameter IDs follow `ANALOG-LOGIC-CONVERSION.md`.
 
 **Controls per unit** (all wired; ranges follow the hardware and Logic's matching circuit):
