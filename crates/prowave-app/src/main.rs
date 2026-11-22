@@ -1724,6 +1724,15 @@ impl eframe::App for App {
             .frame(egui::Frame::new())
             .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
         fx_ui::show(&ctx, p, s, &meters);
+        // The effect windows have just written their knob moves into the project, after this
+        // frame's engine sync: push them now, so a sweep is heard in the frame it is made
+        // instead of a frame later (see `EngineSync::sync_effects`).
+        if let Some(sync) = self.sync.as_mut() {
+            sync.sync_effects(p);
+            if sync.needs_retry() {
+                ctx.request_repaint();
+            }
+        }
         plugin_manager::show(&ctx, p, s);
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
