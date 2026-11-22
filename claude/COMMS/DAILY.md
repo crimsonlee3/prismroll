@@ -60,3 +60,24 @@ WAITING: dynamics (−88.5 dB bug first), motion, gui (fonts/polish after the ne
 LEFT BEHIND BY THE CUT-OFF AGENTS (kept, to be finished by the running teams): pw-eq 9 modified files,
 pw-tools 4, pw-gui 5 (fonts started), pw-research 1 (measurement harness started).
 Disk: 25 GB free after clearing the 16 GB cache. Builds share `pw-delivery/target`.
+
+## 2026-11-22 08:00 Manila (00:00 UTC) — PMO & Special Projects Office — daily update
+
+PROGRESS
+- **Build 39 installed** (`d54e404`, hash `1f347746`), 102 commits in the window, **806 app + 332 engine tests green**.
+- **EQ (team eq, `25d0aec`→`ac49627`)**: dynamic bands are one drag with **Auto threshold** by default, shaded moving range; **gain range ±30 dB** (Pro-Q 4's, confirmed in their manual) with gain-lane automation rescaled and old projects null-tested; **Multi-Band EQ retired** into the one EQ; a fresh EQ is genuinely empty (no nodes, no panel); format v4 with migrations.
+- **Tools (team tools, `aa58d39`)**: **all 14 Logic tools selectable and working** in two real menus (Left-click + Command-click, icons, keys, persisted); the greyed placeholders are gone; **Smart Tool is drawn on hover** (fade handles + curve diamonds, trim brackets, move highlight, drawn pointer, zones scale with height). 21 new tests. Flex was not dead — it works.
+- **Design (Claude, `ffd8101`, `f354e8e`, `9435668`)**: eight screens with measurements, tactile knobs/faders/buttons, pan stereo-field popover, Settings one-to-one with Logic, analog faceplates. Handoff: `claude/DESIGN-HANDOFF-2.md`.
+- Earlier in the window: mic feed fix + "no frames from the device" diagnostic, BPM field select-all, oversampling selector Off/2/4/8/16× (alias −37.7 dB at 16× vs Off), Tape Delay sync (1/4 @120 BPM = 500.0 ms exactly) — all in build 38.
+
+ISSUES
+- **Analyzer shows only ~30–60 Hz** with audio playing (Traven, confirmed in Claude's notes). Tier-1 bug: the FFT bin → x mapping. Ticket E0 in the design handoff, unfixed.
+- **Microphone still not recording on Traven's machine**; the fix and diagnostic shipped in build 38 are **unverified** by him.
+- **Design rounds 2/2b and the faceplates are built into the app but I have not reviewed or tested them yet** — treat as unverified until they get a test pass.
+- Teams were **cut off twice on the Opus route** (no closing message, mid-task); now on the Flash route, **two teams at a time**.
+- **Shared build cache serves stale artifacts across worktrees** (both teams hit it: wrong rlib, stale test binary). Workaround in use: `touch` the crate sources before building. Needs a real fix (per-team target dirs).
+- **No region looping in the model**, so the Smart Tool's loop handle is deliberately absent.
+- Still queued with no team yet: dynamics (−88.5 dB bug first), motion, gui polish, research (FabFilter measurement), autosampler.
+
+DECISIONS NEEDED
+1. None that block. The PMO has decided: **the analyzer bug (E0) goes to the front of the queue** — a spectrum that shows only the bass makes every other display look broken — then the design round 2/2b review, then dynamics. Traven can overrule at any time.
