@@ -1468,7 +1468,7 @@ impl eframe::App for App {
             }
         }
         if let Some(shots) = self.shots.as_mut() {
-            if shots.frame(&ctx) {
+            if shots.frame(&ctx, self.project.position_beats) {
                 self.shots = None;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -2460,6 +2460,42 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.mixer.auto_editor.track = Some(piano_t);
             app.ui.mixer.auto_editor.span = 72.0;
         }
+        // The analyzers over a voice, for the `spectrum-fill` pictures: a synthesized sung vowel
+        // on the Lead Vocal strip (written to the temp folder; no user file is ever opened)
+        // through a flat Channel EQ (`vocal`) or a Multi-Band Compressor (`vocalmulti`), the
+        // transport playing, so the spectrum in the picture is the engine's real tap.
+        // `PROWAVE_SHOT_FRAMES` chooses the moment: inside the 2.5 s note for the "loud"
+        // picture, seconds after it for the "after a gap" one.
+        "vocal" | "vocalmulti" => {
+            shot_vocal_track(p, ctx, vocal);
+            let multi = kind == "vocalmulti";
+            if multi {
+                // The engine's three bands: threshold / ratio / output, then the two
+                // crossovers, then the shared attack and release.
+                let mut mc = Insert::new(FxKind::MultiComp);
+                mc.params[0] = -30.0;
+                mc.params[1] = 3.0;
+                mc.params[2] = 1.5;
+                mc.params[4] = -24.0;
+                mc.params[5] = 4.0;
+                mc.params[6] = 2.0;
+                mc.params[8] = -18.0;
+                mc.params[9] = 2.0;
+                mc.params[10] = 1.0;
+                mc.params[3] = 300.0;
+                mc.params[7] = 3_500.0;
+                mc.params[11] = 15.0;
+                mc.params[12] = 180.0;
+                p.tracks[vocal].inserts = vec![mc];
+            } else {
+                // A flat EQ with no band selected, so the analyzer is the thing in the picture.
+                p.tracks[vocal].inserts = vec![Insert::new(FxKind::ChannelEq)];
+            }
+            p.position_beats = 0.0;
+            p.playing = true;
+            app.ui.mixer.fx_window = Some((vocal, 0));
+            crate::fx_ui::shot_select(ctx, vocal, 0, multi.then_some(1), 12.0);
+        }
         // `pickermenu`, `pickermenuend` and `pickersearch`: an insert slot's plug-in menu open
         // on the stand-in catalog, so the picture shows what the list does with more plug-ins
         // than fit. `pickermenuend` scrolls the list to its end (the tail a wheel or the arrow
@@ -2480,6 +2516,97 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         }
         _ => {}
     }
+}
+
+/// Puts the synthesized voice on `track` for the `spectrum-fill` pictures: an audio region
+/// streamed from the temp folder, so the analyzer pictures analyze real engine output.
+fn shot_vocal_track(p: &mut model::Project, ctx: &egui::Context, track: usize) {
+    let Some(path) = shot_vocal_audio() else {
+        return;
+    };
+    let Ok(file) = prowave_engine::AudioFile::open(&path) else {
+        return;
+    };
+    let secs = file.duration_secs() as f32;
+    // 120 bpm: a bar is 2 s, so the region lasts the file.
+    let bars = (secs * p.tempo / 240.0).max(0.25);
+    p.tracks[track].regions = vec![model::Region {
+        name: "Vocal Take".into(),
+        start_bar: 1.0,
+        len_bars: bars,
+        notes: Vec::new(),
+        controls: Vec::new(),
+        folder: None,
+        generated: None,
+        audio: Some(crate::import::audio_region(file, ctx)),
+        params: model::RegionParams::default(),
+    }];
+    p.tracks[track].kind = model::TrackKind::Audio;
+    p.song_rev += 1;
+}
+
+/// The voice the `spectrum-fill` pictures analyze: a synthesized sung vowel, so no recording of
+/// Traven's is ever opened. A 110 Hz voice on the formants of an "ah" (700 / 1220 / 2600 Hz)
+/// with 5 Hz vibrato, a 30 ms attack, 2.5 s long, then silence — the note a real take would hold
+/// and the gap after it. Written to the temp folder (a few hundred kB) and streamed by the
+/// engine like any audio region.
+fn shot_vocal_audio() -> Option<std::path::PathBuf> {
+    use std::f32::consts::TAU;
+    let dir = std::env::temp_dir().join("prowave-shots");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("Spectrum Fill Vocal.wav");
+    const RATE: f32 = 48_000.0;
+    const NOTE_S: f32 = 2.5;
+    const FILE_S: f32 = 8.0;
+    // One harmonic series: the glottal -12 dB/octave slope shaped by the formants. The
+    // amplitudes are fixed per harmonic (the vibrato is only 1.2 %), which keeps the synth cheap
+    // in a debug build.
+    let mut harmonics: Vec<(f32, f32)> = Vec::new();
+    for k in 1..=90u32 {
+        let f = 110.0 * k as f32;
+        if f > 9_000.0 {
+            break;
+        }
+        let mut a = 1.0 / k as f32;
+        for (fc, gain, bw) in [
+            (700.0f32, 1.0f32, 90.0f32),
+            (1_220.0, 0.8, 110.0),
+            (2_600.0, 0.5, 140.0),
+        ] {
+            let width = (f / fc - 1.0) * fc / bw;
+            let octaves = (f / fc).ln() * 2.5;
+            a *= 1.0 + gain / (1.0 + 2.0 * width * width + octaves * octaves);
+        }
+        a *= (-f / 6_000.0).exp();
+        harmonics.push((f, a));
+    }
+    let note_frames = (NOTE_S * RATE) as usize;
+    let mut mono = Vec::with_capacity(note_frames);
+    let mut phases = vec![0.0f32; harmonics.len()];
+    for i in 0..note_frames {
+        let t = i as f32 / RATE;
+        let vibrato = 1.0 + 0.012 * (TAU * 5.0 * t).sin();
+        let mut s = 0.0f32;
+        for ((f, a), phase) in harmonics.iter().zip(phases.iter_mut()) {
+            *phase += TAU * f * vibrato / RATE;
+            s += a * phase.sin();
+        }
+        // A natural attack and a short release at the end of the note.
+        let env = (t / 0.03).min(1.0) * ((NOTE_S - t) / 0.04).clamp(0.0, 1.0);
+        mono.push(s * env);
+    }
+    let peak = mono.iter().fold(0.0f32, |m, x| m.max(x.abs())).max(1e-9);
+    // A healthy take in a mix: -12 dBFS peak.
+    let gain = 10f32.powf(-12.0 / 20.0) / peak;
+    let file_frames = (FILE_S * RATE) as usize;
+    let mut stereo = Vec::with_capacity(file_frames * 2);
+    for i in 0..file_frames {
+        let s = mono.get(i).copied().unwrap_or(0.0) * gain;
+        stereo.push(s);
+        stereo.push(s);
+    }
+    prowave_engine::write_wav(&path, &stereo, RATE as u32).ok()?;
+    Some(path)
 }
 
 /// The window's class (Wayland: its app id). Wayland desktops find the icon and the menu entry

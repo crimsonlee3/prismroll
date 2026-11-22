@@ -418,6 +418,233 @@ pub mod analysis {
     /// Highest frequency a log-spaced spectrum covers.
     pub const MAX_HZ: f32 = 20_000.0;
 
+    /// The top of the analyzer's vertical window: 0 dBFS, so a full-scale signal touches the top
+    /// of the display.
+    pub const TOP_DB: f32 = 0.0;
+
+    /// The analyzer's vertical range, as FabFilter's Pro-Q 4 manual describes it: **60, 90
+    /// (default) or 120 dB**, measured down from [`TOP_DB`]. The range is the whole mapping —
+    /// there is no normalisation and no auto-gain, so a level always reads at the same height.
+    /// The old 60 dB window is why normal programme material sat near the floor: a vocal's bins
+    /// (about -20 to -60 dBFS) need the 90 dB window to land in the middle of the display.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum Range {
+        /// 60 dB: 0 to -60 dBFS, the closest view.
+        Db60,
+        /// 90 dB: 0 to -90 dBFS. The default, and what fills the display with a voice.
+        #[default]
+        Db90,
+        /// 120 dB: 0 to -120 dBFS, the quietest detail on screen.
+        Db120,
+    }
+
+    impl Range {
+        pub const ALL: [Range; 3] = [Range::Db60, Range::Db90, Range::Db120];
+
+        /// The window height in dB, measured down from 0 dBFS.
+        pub fn db(self) -> f32 {
+            match self {
+                Self::Db60 => 60.0,
+                Self::Db90 => 90.0,
+                Self::Db120 => 120.0,
+            }
+        }
+
+        /// The value saved to (and read from) the settings file; not user-facing.
+        pub fn code(self) -> &'static str {
+            match self {
+                Self::Db60 => "60",
+                Self::Db90 => "90",
+                Self::Db120 => "120",
+            }
+        }
+
+        fn from_code(code: &str) -> Option<Self> {
+            Self::ALL
+                .into_iter()
+                .find(|r| r.code().eq_ignore_ascii_case(code.trim()))
+        }
+    }
+
+    static RANGE: AtomicU8 = AtomicU8::new(Range::Db90 as u8);
+    static RANGE_INIT: Once = Once::new();
+
+    fn range_file() -> Option<std::path::PathBuf> {
+        Some(crate::recent_files::config_dir()?.join("fx-spectrum-range.txt"))
+    }
+
+    fn saved_range() -> Option<Range> {
+        let text = std::fs::read_to_string(range_file()?).ok()?;
+        Range::from_code(&text)
+    }
+
+    /// The analyzer range in use. Read once from `<config>/prowave/fx-spectrum-range.txt`; 90 dB
+    /// when none is saved, and always 90 dB in tests so a developer's choice cannot change a run.
+    pub fn range() -> Range {
+        RANGE_INIT.call_once(|| {
+            let start = if cfg!(test) {
+                Range::Db90
+            } else {
+                match std::env::var("PROWAVE_FX_SPECTRUM_RANGE").ok().as_deref() {
+                    Some(code) => Range::from_code(code).unwrap_or(Range::Db90),
+                    None => saved_range().unwrap_or(Range::Db90),
+                }
+            };
+            RANGE.store(start as u8, Ordering::Relaxed);
+        });
+        Range::ALL[(RANGE.load(Ordering::Relaxed) as usize) % Range::ALL.len()]
+    }
+
+    /// Picks a range and remembers it for the next launch (never under test).
+    pub fn set_range(range: Range) {
+        RANGE.store(range as u8, Ordering::Relaxed);
+        RANGE_INIT.call_once(|| {});
+        if cfg!(test) {
+            return;
+        }
+        let Some(f) = range_file() else { return };
+        let written = f
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&f, format!("{}\n", range.code())));
+        if let Err(e) = written {
+            tracing::warn!("cannot save the analyzer range to {}: {e}", f.display());
+        }
+    }
+
+    /// The analyzer's tilt about 1 kHz, as FabFilter's Pro-Q 4 manual lists it: **Off / 1.5 / 3 /
+    /// 4.5 (default) / 6 dB per octave**, "resembling how loudness is perceived". It is anchored
+    /// at 1 kHz, so the 1 kHz line of the display never moves; the lows are pulled down and the
+    /// highs lifted, which keeps a voice's top end on screen.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum Tilt {
+        /// 0 dB/octave: the measured spectrum exactly.
+        Off,
+        /// 1.5 dB/octave.
+        Slight,
+        /// 3 dB/octave.
+        Gentle,
+        /// 4.5 dB/octave, the default.
+        #[default]
+        Standard,
+        /// 6 dB/octave.
+        Strong,
+    }
+
+    impl Tilt {
+        pub const ALL: [Tilt; 5] = [
+            Tilt::Off,
+            Tilt::Slight,
+            Tilt::Gentle,
+            Tilt::Standard,
+            Tilt::Strong,
+        ];
+
+        /// The tilt in dB per octave about 1 kHz.
+        pub fn db_per_oct(self) -> f32 {
+            match self {
+                Self::Off => 0.0,
+                Self::Slight => 1.5,
+                Self::Gentle => 3.0,
+                Self::Standard => 4.5,
+                Self::Strong => 6.0,
+            }
+        }
+
+        /// The value saved to (and read from) the settings file; not user-facing.
+        pub fn code(self) -> &'static str {
+            match self {
+                Self::Off => "off",
+                Self::Slight => "1.5",
+                Self::Gentle => "3",
+                Self::Standard => "4.5",
+                Self::Strong => "6",
+            }
+        }
+
+        fn from_code(code: &str) -> Option<Self> {
+            Self::ALL
+                .into_iter()
+                .find(|t| t.code().eq_ignore_ascii_case(code.trim()))
+        }
+    }
+
+    static TILT: AtomicU8 = AtomicU8::new(Tilt::Standard as u8);
+    static TILT_INIT: Once = Once::new();
+
+    fn tilt_file() -> Option<std::path::PathBuf> {
+        Some(crate::recent_files::config_dir()?.join("fx-spectrum-tilt.txt"))
+    }
+
+    fn saved_tilt() -> Option<Tilt> {
+        let text = std::fs::read_to_string(tilt_file()?).ok()?;
+        Tilt::from_code(&text)
+    }
+
+    /// The analyzer tilt in use. Read once from `<config>/prowave/fx-spectrum-tilt.txt`; 4.5
+    /// dB/octave when none is saved, and always 4.5 in tests.
+    pub fn tilt() -> Tilt {
+        TILT_INIT.call_once(|| {
+            let start = if cfg!(test) {
+                Tilt::Standard
+            } else {
+                match std::env::var("PROWAVE_FX_SPECTRUM_TILT").ok().as_deref() {
+                    Some(code) => Tilt::from_code(code).unwrap_or(Tilt::Standard),
+                    None => saved_tilt().unwrap_or(Tilt::Standard),
+                }
+            };
+            TILT.store(start as u8, Ordering::Relaxed);
+        });
+        Tilt::ALL[(TILT.load(Ordering::Relaxed) as usize) % Tilt::ALL.len()]
+    }
+
+    /// Picks a tilt and remembers it for the next launch (never under test).
+    pub fn set_tilt(tilt: Tilt) {
+        TILT.store(tilt as u8, Ordering::Relaxed);
+        TILT_INIT.call_once(|| {});
+        if cfg!(test) {
+            return;
+        }
+        let Some(f) = tilt_file() else { return };
+        let written = f
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&f, format!("{}\n", tilt.code())));
+        if let Err(e) = written {
+            tracing::warn!("cannot save the analyzer tilt to {}: {e}", f.display());
+        }
+    }
+
+    /// Where a bin at `db` dBFS and `hz` Hz sits in an analyzer window, as a fraction from the
+    /// bottom (0) to the top (1): `range_db` tall, from 0 dBFS down, with `tilt_db_per_oct`
+    /// applied about 1 kHz. The engine's bins stay true dBFS; this is the display's mapping only,
+    /// and every analyzer display draws through it so the curve is one continuous scale.
+    ///
+    /// The tilt term is zero at 1 kHz, so a level always reads at its true height there, and it
+    /// is why the axis labels are marked at 1 kHz (see the EQ display's scale marks).
+    pub fn analyzer_level(db: f32, hz: f32, range_db: f32, tilt_db_per_oct: f32) -> f32 {
+        if !db.is_finite() {
+            return 0.0;
+        }
+        let range = if range_db.is_finite() && range_db > 1.0 {
+            range_db
+        } else {
+            Range::Db90.db()
+        };
+        let tilt_db = if tilt_db_per_oct.is_finite() {
+            tilt_db_per_oct
+        } else {
+            0.0
+        };
+        let tilt = tilt_db * (hz.max(1.0) / 1_000.0).log2();
+        ((db + tilt - (TOP_DB - range)) / range).clamp(0.0, 1.0)
+    }
+
+    /// [`analyzer_level`] with the settings in use, the way the drawing code calls it.
+    pub fn selected_analyzer_level(db: f32, hz: f32) -> f32 {
+        analyzer_level(db, hz, range().db(), tilt().db_per_oct())
+    }
+
     /// One short-window FFT spectrum: `bins.len()` levels in dBFS, low frequency first.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Spectrum {
@@ -538,34 +765,37 @@ pub mod analysis {
         }
     }
 
-    /// How fast the analyzer's curve settles: the one-pole time constant for each speed. The
-    /// engine's FFT repaints far faster than a human can read peaks, so the GUI smooths the bins
-    /// toward their newest level; `tau` is the time a step takes to reach 63 % of its new level,
-    /// which is what the "Speed" setting advertises.
+    /// How fast the analyzer's curve lets go: FabFilter's "Speed" setting is a **release**
+    /// speed only, so a bin jumps to a new, louder value immediately and sinks back at the
+    /// selected rate. Their manual: "a fast release shows dynamic changes more clearly, a slow
+    /// release gives you more time to examine the spectrum before it disappears". The engine's
+    /// FFT repaints far faster than a human can read peaks; a slow release is what keeps a voice
+    /// on screen and through the gaps between words.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub enum Speed {
-        /// A steady 1.5 s rolling average: read peaks, then decide.
-        Slow,
-        /// 500 ms: slow enough to read the peaks, fast enough to follow a transient. The default.
+        /// 3 dB/s: the default. A 6 dB drop takes 2 s to fall, so a phrase stays readable.
         #[default]
+        Slow,
+        /// 4.5 dB/s: a middle release, for watching a phrase change.
         Medium,
-        /// 150 ms: responsive, for watching a transient or a fast riff.
+        /// 6 dB/s: the fastest release; dynamic changes read most clearly.
         Fast,
     }
 
     impl Speed {
-        /// The one-pole time constant (seconds to 63 % of a step) for each speed.
-        pub const FAST_S: f32 = 0.15;
-        pub const MEDIUM_S: f32 = 0.5;
-        pub const SLOW_S: f32 = 1.5;
+        /// The release rate in dB per second for each speed.
+        pub const SLOW_DB_PER_S: f32 = 3.0;
+        pub const MEDIUM_DB_PER_S: f32 = 4.5;
+        pub const FAST_DB_PER_S: f32 = 6.0;
 
         pub const ALL: [Speed; 3] = [Speed::Slow, Speed::Medium, Speed::Fast];
 
-        pub fn tau(self) -> f32 {
+        /// The release rate in dB per second: 3, 4.5 or 6.
+        pub fn release_db_per_s(self) -> f32 {
             match self {
-                Self::Slow => Self::SLOW_S,
-                Self::Medium => Self::MEDIUM_S,
-                Self::Fast => Self::FAST_S,
+                Self::Slow => Self::SLOW_DB_PER_S,
+                Self::Medium => Self::MEDIUM_DB_PER_S,
+                Self::Fast => Self::FAST_DB_PER_S,
             }
         }
 
@@ -585,7 +815,7 @@ pub mod analysis {
         }
     }
 
-    static SPEED: AtomicU8 = AtomicU8::new(Speed::Medium as u8);
+    static SPEED: AtomicU8 = AtomicU8::new(Speed::Slow as u8);
     static SPEED_INIT: Once = Once::new();
 
     fn speed_file() -> Option<std::path::PathBuf> {
@@ -598,19 +828,16 @@ pub mod analysis {
     }
 
     /// The analyzer speed in use. Read once from `<config>/prowave/fx-spectrum-speed.txt`;
-    /// Medium when none is saved, and always Medium in tests so a developer's choice cannot
-    /// change a run.
+    /// Slow when none is saved, and always Slow in tests so a developer's choice cannot change a
+    /// run.
     pub fn speed() -> Speed {
         SPEED_INIT.call_once(|| {
             let start = if cfg!(test) {
-                Speed::Medium
+                Speed::Slow
             } else {
-                match std::env::var("PROWAVE_FX_SPECTRUM_SPEED")
-                    .ok()
-                    .as_deref()
-                {
-                    Some(code) => Speed::from_code(code).unwrap_or(Speed::Medium),
-                    None => saved_speed().unwrap_or(Speed::Medium),
+                match std::env::var("PROWAVE_FX_SPECTRUM_SPEED").ok().as_deref() {
+                    Some(code) => Speed::from_code(code).unwrap_or(Speed::Slow),
+                    None => saved_speed().unwrap_or(Speed::Slow),
                 }
             };
             SPEED.store(start as u8, Ordering::Relaxed);
@@ -635,10 +862,14 @@ pub mod analysis {
         }
     }
 
-    /// One-pole smoothing of the analyzer's bins, run on the GUI copy so the audio thread never
-    /// sees it. Each bin moves toward its newest level at the selected [`Speed`]'s time constant
-    /// (`smooth += (raw - smooth) * (1 - exp(-dt / tau))`), so the curve settles at the same
-    /// rate regardless of frame rate.
+    /// The analyzer's ballistics, run on the GUI copy so the audio thread never sees it. Each
+    /// bin has an **instant attack** (it jumps to a newer, louder value at once, so a transient
+    /// is never missed) and sinks at the selected [`Speed`]'s release rate, so the curve rises
+    /// fast and falls slowly: a voice stays on screen through the gaps between words and a short
+    /// silence cannot blank the display. With `frozen`, the bins instead **accumulate a maximum
+    /// over time** (FabFilter's Freeze), so the display builds up the loudest content of the
+    /// frozen passage while nothing sinks. All of it runs at the display's frame rate and is
+    /// measured in dB per second, so the movement is the same at 30 or 120 fps.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct SpectrumSmoother {
         /// The smoothed bins, dBFS, lowest frequency first. Empty until the first update.
@@ -650,25 +881,49 @@ pub mod analysis {
 
     impl SpectrumSmoother {
         /// One frame: `raw` is the engine's newest spectrum, `dt` the frame time in seconds,
-        /// `tau` the selected speed's time constant, and `frozen` holds the curve. Returns the
-        /// spectrum to draw. The first spectrum (or a changed bin count) is taken as-is so the
-        /// display does not fade in from silence.
-        pub fn update(&mut self, raw: &Spectrum, dt: f32, tau: f32, frozen: bool) -> Spectrum {
-            let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
+        /// `release_db_per_s` the selected speed's release rate and `frozen` holds (and builds
+        /// up) the maximum. Returns the spectrum to draw. The first spectrum (or a changed bin
+        /// count) is taken as-is so the display does not fade in from silence.
+        pub fn update(
+            &mut self,
+            raw: &Spectrum,
+            dt: f32,
+            release_db_per_s: f32,
+            frozen: bool,
+        ) -> Spectrum {
+            let dt = if dt.is_finite() {
+                dt.clamp(0.0, 0.25)
+            } else {
+                0.0
+            };
             if self.bins.len() != raw.bins().len() {
                 self.bins = raw.bins().to_vec();
                 self.sample_rate = raw.sample_rate();
                 self.spacing = raw.spacing();
-            } else if !frozen {
-                let tau = if tau.is_finite() && tau > 0.0 {
-                    tau
+            } else if frozen {
+                // Freeze builds up a maximum over time: a bin that gets louder still rises,
+                // nothing sinks, and the held curve is the loudest the passage has been.
+                for (held, &level) in self.bins.iter_mut().zip(raw.bins()) {
+                    if level.is_finite() && level > *held {
+                        *held = level;
+                    }
+                }
+            } else {
+                let release = if release_db_per_s.is_finite() && release_db_per_s > 0.0 {
+                    release_db_per_s
                 } else {
-                    Speed::MEDIUM_S
+                    Speed::SLOW_DB_PER_S
                 };
-                let k = 1.0 - (-dt / tau).exp();
+                let sink = release * dt;
                 for (smooth, &level) in self.bins.iter_mut().zip(raw.bins()) {
                     let level = if level.is_finite() { level } else { *smooth };
-                    *smooth += (level - *smooth) * k;
+                    // Instant attack, release-limited fall: the rise is immediate, the fall is
+                    // linear dB per second and never drops below the newest measured level.
+                    *smooth = if level >= *smooth {
+                        level
+                    } else {
+                        (*smooth - sink).max(level)
+                    };
                 }
             }
             self.spectrum()
@@ -1172,80 +1427,239 @@ pub mod analysis {
     mod spectrum_tests {
         use super::*;
 
-        /// Runs a 40 dB step (all bins -60 dB → -20 dB) through a fresh smoother for `total_s`
-        /// seconds, split into `steps` frames, and returns the first smoothed bin.
-        fn level_after_step(tau: f32, total_s: f32, steps: usize) -> f32 {
-            let before = Spectrum::new(vec![-60.0; 8], 48_000.0);
-            let after = Spectrum::new(vec![-20.0; 8], 48_000.0);
-            let mut s = SpectrumSmoother::default();
-            s.update(&before, 1.0 / 60.0, tau, false);
-            let dt = total_s / steps as f32;
-            let mut out = s.update(&after, dt, tau, false);
-            for _ in 1..steps {
-                out = s.update(&after, dt, tau, false);
-            }
-            out.bins()[0]
+        /// The display rate the numbers below are stated at (60 fps).
+        const DT: f32 = 1.0 / 60.0;
+
+        /// A spectrum with every bin at `db`.
+        fn flat(db: f32) -> Spectrum {
+            Spectrum::new(vec![db; 8], 48_000.0)
         }
 
-        /// The settled fraction of a 40 dB step (0..1): 1 when the bin is at the new level.
-        fn settled(before: f32, after: f32) -> f32 {
-            (after - before) / 40.0
+        /// One frame of the smoother, returning the first bin.
+        fn frame(s: &mut SpectrumSmoother, raw: &Spectrum, dt: f32, speed: Speed) -> f32 {
+            s.update(raw, dt, speed.release_db_per_s(), false).bins()[0]
+        }
+
+        /// Runs `frames` frames of `raw` and returns the first bin.
+        fn run(
+            s: &mut SpectrumSmoother,
+            raw: &Spectrum,
+            frames: usize,
+            dt: f32,
+            speed: Speed,
+        ) -> f32 {
+            (0..frames).fold(0.0, |_, _| frame(s, raw, dt, speed))
+        }
+
+        /// Settles a fresh smoother on `db` for one second and returns it.
+        fn settled(db: f32, speed: Speed) -> SpectrumSmoother {
+            let mut s = SpectrumSmoother::default();
+            s.update(&flat(db), DT, speed.release_db_per_s(), false);
+            frame(&mut s, &flat(db), 1.0, speed);
+            s
+        }
+
+        /// A -6 dB drop on a steady bin, the way a voice drops between two words: the raw level
+        /// moves -20 → -26 dB in one frame and stays there. Runs `secs` after the step and
+        /// returns how far the drawn curve fell.
+        fn fall_after_six_db_step(speed: Speed, secs: f32, fps: usize) -> f32 {
+            let dt = 1.0 / fps as f32;
+            let mut s = settled(-20.0, speed);
+            let before = frame(&mut s, &flat(-20.0), dt, speed);
+            assert!(
+                (before - (-20.0)).abs() < 1e-3,
+                "curve started at {before} dB"
+            );
+            let frames = (secs * fps as f32).round() as usize;
+            let after = run(&mut s, &flat(-26.0), frames, dt, speed);
+            before - after
         }
 
         #[test]
-        fn a_step_reaches_63_percent_in_the_advertised_time_at_every_speed() {
-            let want = 1.0 - (-1.0f32).exp(); // 63.2 % after one time constant
+        fn a_louder_bin_is_drawn_on_the_next_frame() {
+            // FabFilter's analyzer has an instant attack: the curve is at a new peak at once, so
+            // a transient is never missed.
+            let mut s = SpectrumSmoother::default();
+            s.update(&flat(-60.0), DT, Speed::Slow.release_db_per_s(), false);
+            let up = frame(&mut s, &flat(-20.0), DT, Speed::Slow);
+            assert_eq!(
+                up, -20.0,
+                "a +40 dB step should be drawn at once, got {up} dB"
+            );
+        }
+
+        #[test]
+        fn a_six_db_step_falls_at_the_stated_rate_over_one_second() {
             for speed in Speed::ALL {
-                let tau = speed.tau();
-                let after = level_after_step(tau, tau, 200);
-                let fraction = settled(-60.0, after);
+                let fall = fall_after_six_db_step(speed, 1.0, 60);
+                let want = speed.release_db_per_s();
                 assert!(
-                    (fraction - want).abs() < 1e-3,
-                    "{speed:?} reached {fraction:.3} of the step after {tau} s, want {want:.3}"
+                    (fall - want).abs() < 0.05,
+                    "{speed:?} fell {fall:.3} dB in 1 s, its release is {want:.2} dB/s"
+                );
+                // The rate is the same over any window: half a second is half the fall.
+                let half = fall_after_six_db_step(speed, 0.5, 60);
+                assert!(
+                    (half - want / 2.0).abs() < 0.05,
+                    "{speed:?} fell {half:.3} dB in 0.5 s"
+                );
+                // The slow and medium releases hold the curve: a 6 dB step is still on screen
+                // a second later. (The fast release is 6 dB/s, so it just reaches the new level
+                // in that second.)
+                assert!(
+                    fall <= 6.0 + 0.05,
+                    "{speed:?} fell {fall:.3} dB in 1 s, more than the 6 dB step"
+                );
+                assert!(
+                    speed != Speed::Slow || fall < 6.0,
+                    "the slow release should hold the step"
                 );
             }
         }
 
         #[test]
-        fn the_default_speed_sits_between_fast_and_slow() {
-            assert!(Speed::FAST_S < Speed::MEDIUM_S && Speed::MEDIUM_S < Speed::SLOW_S);
-            assert_eq!(Speed::default(), Speed::Medium);
-        }
-
-        #[test]
-        fn the_same_total_time_moves_the_curve_the_same_at_any_frame_rate() {
-            for tau in [Speed::FAST_S, Speed::MEDIUM_S, Speed::SLOW_S] {
-                let at_120 = level_after_step(tau, tau, 120);
-                let at_30 = level_after_step(tau, tau, 30);
+        fn the_release_is_the_same_at_any_frame_rate() {
+            for speed in Speed::ALL {
+                let at_120 = fall_after_six_db_step(speed, 1.0, 120);
+                let at_30 = fall_after_six_db_step(speed, 1.0, 30);
                 assert!(
-                    (at_120 - at_30).abs() < 1e-3,
-                    "{tau} s over 120 fps read {at_120}, over 30 fps {at_30}"
+                    (at_120 - at_30).abs() < 0.05,
+                    "{speed:?}: 120 fps fell {at_120:.3} dB, 30 fps {at_30:.3} dB"
                 );
             }
         }
 
         #[test]
-        fn freeze_holds_the_curve_until_cleared() {
-            let before = Spectrum::new(vec![-60.0; 8], 48_000.0);
-            let after = Spectrum::new(vec![-20.0; 8], 48_000.0);
+        fn the_slow_release_holds_a_300_ms_silence_gap_above_97_percent_of_its_peak() {
+            let peak_db = -24.0;
+            let speed = Speed::default();
+            let mut s = settled(peak_db, speed);
+            let peak = frame(&mut s, &flat(peak_db), DT, speed);
+            assert!((peak - peak_db).abs() < 1e-3, "peak was {peak} dB");
+            // A tone stops: the engine publishes its floor (-120 dB) for 300 ms.
+            let after_gap = run(&mut s, &flat(-120.0), 18, DT, speed);
+            // The drawn level (0 at the floor of the default 90 dB window, 1 at the top) keeps at
+            // least 97 % of its peak fraction: 3 dB/s over 0.3 s is 0.9 dB of a 90 dB window.
+            let level =
+                |db: f32| analyzer_level(db, 1_000.0, Range::Db90.db(), Tilt::Off.db_per_oct());
+            let kept = level(after_gap) / level(peak);
+            assert!(
+                kept > 0.97,
+                "after a 300 ms gap the bin fell to {after_gap:.2} dB ({kept:.3} of its peak)"
+            );
+            assert!(
+                peak - after_gap <= 1.0,
+                "the 300 ms gap cost {:.2} dB, want at most 1.0",
+                peak - after_gap
+            );
+            assert!(after_gap > -40.0, "the bin dropped to {after_gap} dB");
+        }
+
+        #[test]
+        fn freeze_accumulates_a_maximum_over_time() {
+            let speed = Speed::default();
             let mut s = SpectrumSmoother::default();
-            s.update(&before, 1.0 / 60.0, Speed::MEDIUM_S, false);
-            // Frozen: the new level is ignored and the old curve is held.
-            let held = s.update(&after, 1.0 / 60.0, Speed::MEDIUM_S, true);
-            assert_eq!(held.bins()[0], -60.0, "freeze must hold the old level");
-            // Cleared: one time constant of the medium speed moves the curve toward the step.
-            let moving = s.update(&after, Speed::MEDIUM_S, Speed::MEDIUM_S, false);
-            assert!(moving.bins()[0] > -60.0 && moving.bins()[0] < -20.0);
+            s.update(&flat(-60.0), DT, speed.release_db_per_s(), false);
+            // Frozen: a louder bin still rises into the held curve...
+            let louder = s
+                .update(&flat(-40.0), DT, speed.release_db_per_s(), true)
+                .bins()[0];
+            assert_eq!(
+                louder, -40.0,
+                "freeze should accumulate the louder -40 dB bin"
+            );
+            // ...a quieter one does not sink it...
+            let held = s
+                .update(&flat(-70.0), DT, speed.release_db_per_s(), true)
+                .bins()[0];
+            assert_eq!(held, -40.0, "freeze must hold the accumulated maximum");
+            // ...and the loudest content of the frozen passage is what stays.
+            let loudest = s
+                .update(&flat(-30.0), DT, speed.release_db_per_s(), true)
+                .bins()[0];
+            assert_eq!(loudest, -30.0, "freeze should keep the loudest bin seen");
+            // Cleared: the release resumes from the accumulated maximum at the stated rate.
+            let released = run(&mut s, &flat(-120.0), 60, DT, speed);
+            assert!(
+                (released - (-33.0)).abs() < 0.05,
+                "one second after clearing freeze the bin is at {released:.2} dB, want -33"
+            );
         }
 
         #[test]
         fn a_non_finite_bin_or_frame_time_is_a_safe_curve() {
-            let before = Spectrum::new(vec![-60.0; 8], 48_000.0);
-            let after = Spectrum::new(vec![f32::NAN; 8], 48_000.0);
+            let speed = Speed::default();
             let mut s = SpectrumSmoother::default();
-            s.update(&before, 1.0 / 60.0, Speed::MEDIUM_S, false);
-            let out = s.update(&after, f32::NAN, Speed::MEDIUM_S, false);
-            assert!(out.bins().iter().all(|b| b.is_finite()), "curve went non-finite");
+            s.update(&flat(-60.0), DT, speed.release_db_per_s(), false);
+            let out = s.update(&flat(f32::NAN), f32::NAN, speed.release_db_per_s(), false);
+            assert!(
+                out.bins().iter().all(|b| b.is_finite()),
+                "curve went non-finite"
+            );
+        }
+
+        #[test]
+        fn the_default_speed_is_the_slow_release() {
+            assert_eq!(Speed::default(), Speed::Slow);
+            assert!(
+                Speed::SLOW_DB_PER_S < Speed::MEDIUM_DB_PER_S
+                    && Speed::MEDIUM_DB_PER_S < Speed::FAST_DB_PER_S
+            );
+            // Tests always start at Slow, whatever a developer saved for the app.
+            assert_eq!(speed(), Speed::Slow);
+        }
+
+        #[test]
+        fn the_analyzer_range_and_tilt_default_to_the_design() {
+            assert_eq!(Range::default(), Range::Db90);
+            assert_eq!(Tilt::default(), Tilt::Standard);
+            assert_eq!(range().db(), 90.0);
+            assert_eq!(tilt().db_per_oct(), 4.5);
+        }
+
+        #[test]
+        fn the_window_runs_from_0_dbfs_to_minus_the_range() {
+            for window in Range::ALL {
+                let range = window.db();
+                assert!((analyzer_level(0.0, 1_000.0, range, 0.0) - 1.0).abs() < 1e-6);
+                assert!(analyzer_level(-range, 1_000.0, range, 0.0).abs() < 1e-6);
+                // The floor is exactly this range: anything quieter is drawn at the bottom.
+                assert_eq!(analyzer_level(-range - 1.0, 1_000.0, range, 0.0), 0.0);
+                // A level one third down the window sits one third down from the top.
+                let third = analyzer_level(-range / 3.0, 1_000.0, range, 0.0);
+                assert!((third - 2.0 / 3.0).abs() < 1e-5, "{window:?}: {third}");
+            }
+            // A level a fixed distance below 0 dBFS sits higher in a taller window: -30 dBFS is
+            // a third down a 90 dB window but half way down a 60 dB one. That is why the 90 dB
+            // default lifts a voice off the floor instead of hugging it.
+            assert!(
+                analyzer_level(-30.0, 1_000.0, Range::Db90.db(), 0.0)
+                    > analyzer_level(-30.0, 1_000.0, Range::Db60.db(), 0.0)
+            );
+            assert!((analyzer_level(-30.0, 1_000.0, 60.0, 0.0) - 0.5).abs() < 1e-6);
+            assert!((analyzer_level(-30.0, 1_000.0, 90.0, 0.0) - 2.0 / 3.0).abs() < 1e-6);
+        }
+
+        #[test]
+        fn the_tilt_is_anchored_at_1_khz() {
+            let at_1k = analyzer_level(-40.0, 1_000.0, 90.0, 4.5);
+            for tilt in Tilt::ALL {
+                assert!(
+                    (analyzer_level(-40.0, 1_000.0, 90.0, tilt.db_per_oct()) - at_1k).abs() < 1e-6,
+                    "{tilt:?} moved the 1 kHz line"
+                );
+            }
+            // Positive tilt lifts the highs and drops the lows (both still inside the window).
+            let low = analyzer_level(-40.0, 100.0, 90.0, 4.5);
+            let high = analyzer_level(-40.0, 10_000.0, 90.0, 4.5);
+            assert!(
+                high > at_1k && at_1k > low,
+                "high {high}, 1k {at_1k}, low {low}"
+            );
+            // Off: the same level sits at the same height at every frequency.
+            for hz in [100.0f32, 1_000.0, 10_000.0] {
+                assert!((analyzer_level(-40.0, hz, 90.0, 0.0) - at_1k).abs() < 1e-6);
+            }
         }
     }
 }
