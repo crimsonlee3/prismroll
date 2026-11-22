@@ -131,11 +131,7 @@ struct Kernels {
 
 impl Kernels {
     fn new() -> Self {
-        let ffts = [
-            Fft::new(SIZES[0]),
-            Fft::new(SIZES[1]),
-            Fft::new(SIZES[2]),
-        ];
+        let ffts = [Fft::new(SIZES[0]), Fft::new(SIZES[1]), Fft::new(SIZES[2])];
         let mut window = [[0.0f32; MAX_SIZE]; 3];
         let mut window_sum = [0.0f32; 3];
         for (i, size) in SIZES.iter().copied().enumerate() {
@@ -341,7 +337,7 @@ impl SpectralProcessor {
         let now = t + 1;
 
         // A frame ending at `now` starts at `now - size`, which is on the hop grid.
-        if now >= self.size && (now - self.size) % self.hop == 0 {
+        if now >= self.size && (now - self.size).is_multiple_of(self.hop) {
             let start = (now - self.size) as isize;
             if self.started {
                 self.analyze(start);
@@ -362,13 +358,10 @@ impl SpectralProcessor {
             }
         }
 
-        if now >= self.latency + 1 {
+        if now > self.latency {
             let n = now - 1 - self.latency;
             let index = n % self.size;
-            let out = (
-                self.output[0][index] * 0.5,
-                self.output[1][index] * 0.5,
-            );
+            let out = (self.output[0][index] * 0.5, self.output[1][index] * 0.5);
             self.output[0][index] = 0.0;
             self.output[1][index] = 0.0;
             self.t += 1;
@@ -669,7 +662,9 @@ mod tests {
                 processor.latency()
             );
             // Nothing comes out before the delay (the pre-roll only fills the first hop).
-            let early = out[..processor.latency()].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            let early = out[..processor.latency()]
+                .iter()
+                .fold(0.0f32, |m, x| m.max(x.abs()));
             assert!(early < 1e-6, "output before the latency: {early}");
         }
     }
@@ -736,7 +731,10 @@ mod tests {
             };
             let (_, out) = run(resolution, &[0.0f32; 20_000], &mut gain);
             assert!(out.iter().all(|x| x.is_finite()));
-            assert!(out.iter().all(|x| *x == 0.0), "{resolution:?}: silence made sound");
+            assert!(
+                out.iter().all(|x| *x == 0.0),
+                "{resolution:?}: silence made sound"
+            );
         }
     }
 
@@ -766,7 +764,10 @@ mod tests {
         }
         // Steady state after the last change is the delayed input again.
         let tail = &out[out.len() - 2_000..];
-        assert!(rms(tail) > 0.3, "the tone did not come back after a resolution change");
+        assert!(
+            rms(tail) > 0.3,
+            "the tone did not come back after a resolution change"
+        );
     }
 
     #[test]
@@ -815,11 +816,13 @@ mod tests {
         let n = SR as usize / 4;
         let mut processor = SpectralProcessor::new(SR);
         processor.set_resolution(Resolution::Medium);
-        let mut recorder = Record {
-            levels: Vec::new(),
-        };
+        let mut recorder = Record { levels: Vec::new() };
         for i in 0..n {
-            processor.process(0.5 * sine(1_000.0, i), 0.5 * sine(1_000.0, i), &mut recorder);
+            processor.process(
+                0.5 * sine(1_000.0, i),
+                0.5 * sine(1_000.0, i),
+                &mut recorder,
+            );
         }
         let bin = (1_000.0 * processor.size() as f32 / SR).round() as usize;
         let level = recorder.levels[bin];

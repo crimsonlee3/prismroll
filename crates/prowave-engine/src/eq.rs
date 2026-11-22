@@ -1365,8 +1365,8 @@ impl BinGain for SpecState {
             return;
         }
         // 1. Each bin's own level, from the analysis of the EQ's input.
-        for k in 0..bins {
-            self.level[k] = frame.bin_db(k);
+        for (k, level) in self.level[..bins].iter_mut().enumerate() {
+            *level = frame.bin_db(k);
         }
         // 2. The Auto thresholds follow their bands' own running level.
         for band in 0..BANDS {
@@ -1425,11 +1425,8 @@ impl BinGain for SpecState {
         for bin in 0..DISPLAY_BINS {
             let lo = (hz_of(bin) * scale).floor().max(0.0) as usize;
             let hi = ((hz_of(bin + 1) * scale).ceil() as usize).min(bins);
-            let mut gain = 0.0f32;
-            for k in lo..hi.max(lo + 1).min(bins) {
-                gain = gain.min(self.gain[k]);
-            }
-            self.display[bin] = gain;
+            let end = hi.max(lo + 1).min(bins);
+            self.display[bin] = self.gain[lo..end].iter().copied().fold(0.0f32, f32::min);
         }
         self.revision = self.revision.wrapping_add(1);
     }
@@ -2646,6 +2643,38 @@ mod tests {
     }
 
     #[test]
+    fn an_old_project_without_the_spectral_parameters_loads_with_spectral_off() {
+        // A project or preset written before spectral dynamics has 120 EQ values (the twelve
+        // bands). The appended parameters must default (spectral off, Medium resolution) and
+        // the EQ must sound exactly as it did: same parameters, sample-exact output.
+        let mut old = defaults();
+        old[index(0, field::FREQ)] = 80.0;
+        old[index(0, field::GAIN)] = 3.0;
+        old[index(2, field::FREQ)] = 640.0;
+        old[index(2, field::GAIN)] = -2.5;
+        old[index(2, field::Q)] = 2.0;
+        let migrated = FxKind::ChannelEq.migrate_params(&old[..BAND_PARAMS]);
+        for band in 0..BANDS {
+            assert_eq!(
+                migrated[SPECTRAL_MODE + band],
+                0.0,
+                "spectral must default off"
+            );
+        }
+        assert_eq!(migrated[SPECTRAL_RESOLUTION], 1.0, "Medium by default");
+        assert_eq!(migrated, old, "the band parameters are read literally");
+        assert!(!spectral_active(&migrated));
+        assert_eq!(spectral_latency(&migrated), 0);
+        let mut before = Fx::new(FxKind::ChannelEq, old, false, SR);
+        let mut after = Fx::new(FxKind::ChannelEq, migrated, false, SR);
+        for i in 0..20_000 {
+            let x = 0.4 * (TAU * 220.0 * i as f32 / SR).sin()
+                + 0.1 * (TAU * 3_000.0 * i as f32 / SR).sin();
+            assert_eq!(before.process(x, x), after.process(x, x), "sample {i}");
+        }
+    }
+
+    #[test]
     fn a_spectral_band_ducks_a_tone_inside_it_by_its_range() {
         let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -30.0, 1.0);
         // The tone reads -6 dBFS at the detector, 24 dB over the threshold: the full 12 dB
@@ -2822,6 +2851,111 @@ mod tests {
             0
         );
         assert_eq!(FxKind::ChannelEq.latency_samples_with(&plain, SR), 0);
+    }
+
+    /// The numbers for the report: reduction accuracy of every band, the null it leaves when it
+    /// is not triggered, the latency and the CPU cost per resolution. Printed, not asserted on
+    /// tightly (there are proper assertions in the tests above).
+    #[test]
+    #[ignore = "prints the measured numbers for the report; run with --ignored --nocapture"]
+    fn the_spectral_numbers_for_the_report() {
+        let n = SR as usize;
+        let rms_db_of = |samples: &[f32]| -> f32 {
+            let power = samples
+                .iter()
+                .map(|x| f64::from(*x) * f64::from(*x))
+                .sum::<f64>()
+                / samples.len().max(1) as f64;
+            (10.0 * power.max(1e-24).log10()) as f32
+        };
+        for resolution in crate::spectral::Resolution::ALL {
+            println!(
+                "\n== {:?} ({} samples latency, hop {})",
+                resolution,
+                resolution.latency(),
+                resolution.size() / 4
+            );
+            let mut worst_band = 0.0f32;
+            let mut worst_at = 0.0f32;
+            for band in 0..BANDS {
+                let mut p = defaults();
+                for b in 0..BANDS {
+                    p[index(b, field::ON)] = if b == band { 1.0 } else { 0.0 };
+                }
+                p[index(band, field::TYPE)] = 0.0; // bell
+                p[index(band, field::FREQ)] = default_freq(band);
+                p[index(band, field::Q)] = 1.5;
+                p[index(band, field::DYN_RANGE)] = -12.0;
+                p[index(band, field::DYN_THRESHOLD)] = -30.0;
+                p[SPECTRAL_MODE + band] = 1.0;
+                p[SPECTRAL_RESOLUTION] = resolution.value();
+                let hz = default_freq(band);
+                let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+                let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+                let mut out = Vec::with_capacity(n);
+                let mut input = Vec::with_capacity(n);
+                for i in 0..n {
+                    let x = 0.5 * (TAU * hz * i as f32 / SR).sin();
+                    input.push(x);
+                    out.push(fx.process(x, x).0);
+                }
+                let start = (latency + 4_096).min(n - 1);
+                let reduction = rms_db_of(&out[start..]) - rms_db_of(&input[start - latency..]);
+                let error = (reduction + 12.0).abs();
+                if error > worst_band {
+                    worst_band = error;
+                    worst_at = hz;
+                }
+                println!(
+                    "   band {band:2} {:7.0} Hz: {reduction:7.2} dB (want -12.00)",
+                    hz
+                );
+            }
+            println!("   worst band error {worst_band:.2} dB at {worst_at:.0} Hz");
+
+            // Below-threshold null against the same EQ with spectral mode off, delayed by the
+            // reported latency.
+            let p = spectral_band(1_000.0, 1.5, 0.0, -12.0, -6.0, resolution.value());
+            let mut quiet = p;
+            quiet[SPECTRAL_MODE] = 0.0;
+            let latency = FxKind::ChannelEq.latency_samples_with(&p, SR);
+            let n_half = n / 2;
+            let mut spectra = Fx::new(FxKind::ChannelEq, p, false, SR);
+            let mut plain = Fx::new(FxKind::ChannelEq, quiet, false, SR);
+            let mut worst = 0.0f32;
+            let mut plain_out = Vec::with_capacity(n_half);
+            for i in 0..n_half {
+                let x = 0.1 * (TAU * 1_000.0 * i as f32 / SR).sin();
+                plain_out.push(plain.process(x, x).0);
+                let y = spectra.process(x, x).0;
+                if i >= latency + 4_096 {
+                    worst = worst.max((y - plain_out[i - latency]).abs());
+                }
+            }
+            println!(
+                "   below-threshold null {:.1} dB, latency {latency} samples",
+                20.0 * (worst / 0.1).max(1e-12).log10()
+            );
+
+            // CPU: one second of audio through one spectral band.
+            let mut fx = Fx::new(
+                FxKind::ChannelEq,
+                spectral_band(1_000.0, 1.5, 0.0, -12.0, -30.0, resolution.value()),
+                false,
+                SR,
+            );
+            let started = std::time::Instant::now();
+            for i in 0..n {
+                let x = 0.5 * (TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+            let us = started.elapsed().as_secs_f64() * 1e6;
+            println!(
+                "   CPU: {us:.1} us for 1 s of audio ({:.2}% of one core), {:.2} us per 64-frame block",
+                us / 1e6 * 100.0,
+                us / (n as f64 / 64.0)
+            );
+        }
     }
 
     #[test]
