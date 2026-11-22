@@ -61,7 +61,9 @@ pushing branches continues; only the *install* waits. The queue, in order:
 2. `motion` — delay taps animated in the stereo field, chorus/phaser movement
 3. `classic` — the OG palette as a fourth option; the MIDI pattern overlap on import
 4. `gui` — bundle Inter + JetBrains Mono app-wide, then the per-window polish pass
-5. `analog` — §10 faceplates verified against `ANALOG-LOGIC-CONVERSION.md`
+5. ~~`analog` §10 faceplates~~ — **out of the queue (Traven, 2026-11-22): the design is done. The board
+   `claude/plugin-design/round2/Analog-Faceplates.dc.html` and `claude/ANALOG-LOGIC-CONVERSION.md` are in
+   the repo and are the spec when we pick it up; nobody designs it again.**
 6. `research` — FabFilter measurement specs for §9
 7. `autosampler` — the remaining refinements (IN meter, partial stop)
 8. `qc` — the pass over the merged app, then the single install
