@@ -177,35 +177,6 @@ pub fn todo_item(ui: &mut Ui, label: &str) {
     ui.add_enabled(false, egui::Button::new(tr(label)));
 }
 
-/// Horizontal slider (thin groove, round knob). Returns the new 0..1 value when dragged.
-pub fn slider_h(
-    ui: &Ui,
-    g: &Painter,
-    rect: Rect,
-    id: Id,
-    value: f32,
-    enabled: bool,
-) -> Option<f32> {
-    let cy = rect.center().y;
-    let v = value.clamp(0.0, 1.0);
-    let groove = Rect::from_min_max(pos2(rect.left(), cy - 2.0), pos2(rect.right(), cy + 2.0));
-    g.rect_filled(groove, 2.0, Color32::from_gray(0x24));
-    let knob = pos2(rect.left() + 6.0 + (rect.width() - 12.0) * v, cy);
-    let (fill, edge) = if enabled {
-        (Color32::from_gray(0xc4), Color32::from_gray(0x70))
-    } else {
-        (Color32::from_gray(0x6a), Color32::from_gray(0x50))
-    };
-    g.circle_filled(knob, 6.0, fill);
-    g.circle_stroke(knob, 6.0, Stroke::new(1.0, edge));
-    if !enabled {
-        return None;
-    }
-    let resp = ui.interact(rect.expand2(vec2(2.0, 5.0)), id, Sense::click_and_drag());
-    resp.interact_pointer_pos()
-        .map(|p| ((p.x - rect.left() - 6.0) / (rect.width() - 12.0)).clamp(0.0, 1.0))
-}
-
 /// Logic's rotary knob: dark bezel, light grey domed body, a white pointer, and two small tick
 /// marks flanking the bottom. `value` runs from -1 (full left) to 1 (full right), 0 = up.
 pub fn draw_knob(g: &Painter, c: Pos2, r: f32, value: f32) {
