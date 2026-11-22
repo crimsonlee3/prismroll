@@ -525,6 +525,26 @@ pub fn catalog() -> Vec<PluginInfo> {
     rack().catalog.clone()
 }
 
+/// Fills the catalog as if the menu tests' computer had these plug-ins installed, and holds a
+/// lock until the returned guard drops so two menu tests cannot overwrite each other's catalog.
+/// Only the tests that drive the plug-in menus with a real third-party list call this; no other
+/// test depends on the catalog being empty.
+#[cfg(test)]
+pub fn install_catalog_for_menu_tests(
+    catalog: Vec<PluginInfo>,
+) -> std::sync::MutexGuard<'static, ()> {
+    static MENU_TESTS: Mutex<()> = Mutex::new(());
+    let guard = MENU_TESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut rack = rack();
+    rack.catalog = catalog;
+    sort(&mut rack.catalog);
+    rack.scan = Scan::Done;
+    drop(rack);
+    guard
+}
+
 pub fn scan_status() -> Scan {
     rack().scan
 }

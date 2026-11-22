@@ -42,6 +42,22 @@ pub enum Pick {
 /// "Audio Units").
 const FORMATS: [Format; 3] = [Format::AudioUnit, Format::Clap, Format::Vst3];
 
+/// The id of the picker's search field. Fixed, not an auto id: the list under the field changes
+/// when the search narrows the menu, and an auto id would shift with it and take the keyboard's
+/// focus away after the first character.
+const SEARCH_ID: &str = "prowave.plugin_picker.search";
+
+/// The menu that holds a search field (`Popup::menu`, but clicks inside it do not close it).
+///
+/// `Popup::menu` uses [`egui::PopupCloseBehavior::CloseOnClick`], which closes the popup on any
+/// click once it is open — including the click that puts the cursor in the search field. That is
+/// "the whole window disappears when I try to use the search bar" (Traven). The menu must stay
+/// open while the field is used; a click outside still closes it, Escape always does, and a
+/// chosen item closes it through the caller's `ui.close()`.
+pub fn search_menu(response: &egui::Response) -> egui::Popup<'_> {
+    egui::Popup::menu(response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+}
+
 /// The category Logic files `kind` under.
 pub fn category(kind: FxKind) -> &'static str {
     match kind {
@@ -84,6 +100,8 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
     ui.set_min_width(200.0);
     ui.add(
         egui::TextEdit::singleline(search)
+            // A fixed id, so the field keeps the keyboard while the list under it changes.
+            .id(ui.make_persistent_id(SEARCH_ID))
             .hint_text(tr("Search"))
             .desired_width(f32::INFINITY),
     );
@@ -217,6 +235,8 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_test::Harness;
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
 
     #[test]
     fn the_multi_band_eq_is_not_offered_but_the_channel_eq_is() {
@@ -291,4 +311,144 @@ mod tests {
         assert!(!matches(FxKind::Delay, "reverb"));
         assert!(matches(FxKind::Delay, ""), "an empty search shows all");
     }
+    /// Where the menus in these tests open from: low in the window, as an insert slot in the
+    /// Mixer is, so a menu of a normal size has to be pulled up on screen.
+    fn slot() -> Rect {
+        Rect::from_center_size(Pos2::new(280.0, 560.0), egui::vec2(140.0, 16.0))
+    }
+
+    /// One frame of the real picker in its menu. `open` opens the popup on the first frame (a
+    /// test cannot click an insert slot it did not draw); the Mixer's menus open it from the
+    /// slot's click.
+    fn picker_frame(
+        h: &mut Harness,
+        events: Vec<Event>,
+        open: &mut bool,
+        search: &mut String,
+        picked: &mut Option<Pick>,
+    ) {
+        h.frame(events, |ui| {
+            let resp = ui.interact(
+                slot(),
+                ui.make_persistent_id("picker-test-slot"),
+                egui::Sense::click(),
+            );
+            if *open {
+                *open = false;
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+            }
+            search_menu(&resp).show(|ui| {
+                if let Some(found) = show(ui, search) {
+                    *picked = Some(found);
+                }
+            });
+        });
+    }
+
+    fn picker_click(
+        h: &mut Harness,
+        pos: Pos2,
+        open: &mut bool,
+        search: &mut String,
+        picked: &mut Option<Pick>,
+    ) {
+        picker_frame(h, vec![Event::PointerMoved(pos)], open, search, picked);
+        picker_frame(
+            h,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+            open,
+            search,
+            picked,
+        );
+        picker_frame(
+            h,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+            open,
+            search,
+            picked,
+        );
+        picker_frame(h, vec![], open, search, picked);
+    }
+
+    /// The picker's menu must survive the click that puts the cursor in the search field, keep
+    /// the focus there while the list narrows, and show the matching results. The default
+    /// `Popup::menu` closes on that click — Traven's "the whole window disappears when I try to
+    /// use the search bar".
+    #[test]
+    fn clicking_the_search_field_keeps_the_menu_open_and_typing_narrows_the_list() {
+        let mut h = Harness::new(1024.0, 700.0);
+        h.record_widgets();
+        let (mut search, mut picked, mut open) = (String::new(), None, true);
+        // Open the popup and let its sizing pass finish.
+        for _ in 0..4 {
+            picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
+        }
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the insert menu opened"
+        );
+        let field = h
+            .find_hint_rect("Search")
+            .expect("the search field is on screen");
+        assert_eq!(picked, None, "nothing is chosen yet");
+
+        picker_click(
+            &mut h,
+            field.1.center(),
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        assert_eq!(
+            h.ctx.memory(|m| m.focused()),
+            Some(field.0),
+            "the click put the keyboard in the search field"
+        );
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "clicking the search field closed the menu"
+        );
+
+        // Type one character per frame, as a keyboard does; the picker narrows as it goes.
+        for c in ["c", "h", "a", "n", "n", "e", "l"] {
+            picker_frame(
+                &mut h,
+                vec![Event::Text(c.to_string())],
+                &mut open,
+                &mut search,
+                &mut picked,
+            );
+        }
+        assert_eq!(search, "channel", "every keystroke reached the field");
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the typing narrowed the list without closing the menu"
+        );
+        let result = h
+            .find_label_rect("Channel EQ")
+            .expect("the narrowed list still shows its result");
+        picker_click(
+            &mut h,
+            result.1.center(),
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        assert_eq!(
+            picked,
+            Some(Pick::Effect(FxKind::ChannelEq)),
+            "the result was clickable while the menu held the search field"
+        );
+    }
+
 }
