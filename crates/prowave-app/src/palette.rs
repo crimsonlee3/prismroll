@@ -240,6 +240,7 @@ pub const PLAY: Color32 = rgb(0x5e, 0xe3, 0x9a);
 /// The cycle zone / Cycle button.
 pub const CYCLE: Color32 = rgb(0xf5, 0xc8, 0x4a);
 /// Aux strips.
+#[allow(dead_code)]
 pub const AUX: Color32 = rgb(0x2f, 0xc7, 0xb0);
 /// The Stereo Out strip.
 pub const OUT: Color32 = rgb(0x8f, 0x7b, 0xff);
@@ -251,6 +252,7 @@ pub const VCA: Color32 = rgb(0xb4, 0x8c, 0xff);
 pub const METER_OK: Color32 = PLAY;
 
 /// The track colours the design's coloured mixer was measured with (Logic-like, ours).
+#[allow(dead_code)]
 pub const TRACK_COLOURS: [Color32; 6] = [
     rgb(0x4f, 0xd1, 0x7f),
     rgb(0x3f, 0xc8, 0xe8),
@@ -281,6 +283,7 @@ pub fn light() -> bool {
 }
 
 /// `true` when the Black (night) palette is in use.
+#[allow(dead_code)]
 pub fn black() -> bool {
     current().is_black()
 }
@@ -291,6 +294,12 @@ pub fn set(id: PaletteId) {
     if current() != id {
         PALETTE.store(id as u8, Ordering::Relaxed);
         GENERATION.fetch_add(1, Ordering::Relaxed);
+        // The plug-in windows follow the application theme: Black is a dark theme too.
+        crate::fx_look::theme::set(if id.is_light() {
+            crate::fx_look::theme::Theme::Light
+        } else {
+            crate::fx_look::theme::Theme::Dark
+        });
         save();
     }
 }
@@ -376,6 +385,7 @@ pub fn relative_luminance(c: Color32) -> f32 {
 }
 
 /// The WCAG contrast ratio of two opaque colours, 1.0 to 21.0.
+#[allow(dead_code)]
 pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     let (la, lb) = {
         let (x, y) = (relative_luminance(a), relative_luminance(b));

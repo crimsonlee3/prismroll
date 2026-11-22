@@ -130,6 +130,43 @@ fn general(ui: &mut egui::Ui, p: &mut Project) {
     ui.separator();
     ui.label(egui::RichText::new(tr("Appearance")).strong());
     appearance(ui);
+    ui.separator();
+    ui.label(egui::RichText::new(tr("Display")).strong());
+    display(ui);
+}
+
+/// The Display half of Logic's Settings > General that this version really has. The analyzer
+/// row is the handoff §8c requirement: it states on screen that every display spans
+/// 20 Hz – 20 kHz.
+fn display(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        label_cell(ui, tr("Analyzer FFT Resolution"));
+        let resp = ui.label("20 Hz – 20 kHz");
+        resp.on_hover_text(tr(
+            "Every Pro Wave display spans 20 Hz – 20 kHz; the FFT resolution follows the sample rate.",
+        ));
+    });
+}
+
+/// A right-aligned label in the Settings' label column (Logic's rows are 210 px wide).
+fn label_cell(ui: &mut egui::Ui, text: &str) {
+    ui.add_sized(
+        [210.0, 18.0],
+        egui::Label::new(text).halign(egui::Align::RIGHT),
+    );
+}
+
+/// A Settings row whose control is not built yet: a disabled control with the reason on hover
+/// (design handoff §8c: every option is wired or disabled with a hover reason).
+fn disabled_row(ui: &mut egui::Ui, label: &str, reason: &str) {
+    ui.horizontal(|ui| {
+        label_cell(ui, label);
+        let resp = ui.add_enabled(
+            false,
+            egui::Button::new("—").min_size(egui::vec2(28.0, 18.0)),
+        );
+        resp.on_disabled_hover_text(reason);
+    });
 }
 
 /// The appearance half of Logic's Settings > General (design handoff §8c): the palette
@@ -208,6 +245,23 @@ fn recording(ui: &mut egui::Ui, p: &mut Project) {
     });
     // The count-in itself is the purple "1234" button of the control bar.
     ui.checkbox(&mut p.count_in, tr("Count-in").to_string());
+    ui.separator();
+    for (label, reason) in [
+        (
+            tr("Recording File Type"),
+            tr("Recordings are WAVE files in the project folder."),
+        ),
+        (
+            tr("Audio Recording Path"),
+            tr("Recordings go to the project folder's Audio Files folder."),
+        ),
+        (
+            tr("Take Colours"),
+            tr("Takes are coloured automatically."),
+        ),
+    ] {
+        disabled_row(ui, label, reason);
+    }
 }
 
 fn tuning(ui: &mut egui::Ui, p: &mut Project) {
@@ -286,6 +340,36 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
     ui.label(tr(
         "Inputs are chosen with the Input slot of each audio track.",
     ));
+    ui.separator();
+    ui.label(egui::RichText::new(tr("Processing")).strong());
+    for (label, reason) in [
+        (
+            tr("Recording Delay"),
+            tr("Recording delay is compensated from the device's reported latency."),
+        ),
+        (
+            tr("24-bit Recording"),
+            tr("Pro Wave records at the interface's own bit depth."),
+        ),
+        (
+            tr("Software Monitoring"),
+            tr("Monitoring is the I button on each audio track."),
+        ),
+        (
+            tr("Processing Threads"),
+            tr("The audio engine sizes its thread pool itself."),
+        ),
+        (
+            tr("Summing"),
+            tr("The mixer always sums in 64-bit floating point."),
+        ),
+        (
+            tr("Low Latency Mode"),
+            tr("Low latency mode is not available in Pro Wave yet."),
+        ),
+    ] {
+        disabled_row(ui, label, reason);
+    }
     if request.is_some() {
         s.audio_request = request;
     }

@@ -1429,6 +1429,12 @@ impl eframe::App for App {
         // The palette can change while running (Settings › Theme): rebuild the widget style
         // the frame it does.
         theme::apply_if_needed(&ctx);
+        // `PROWAVE_SHOW_SETTINGS=1` (debug builds only): keep the Settings window open, so the
+        // layout pictures can show it. Measuring runs only.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("PROWAVE_SHOW_SETTINGS").is_some() {
+            self.ui.settings_tab = Some(crate::project_settings::SettingsTab::General);
+        }
         if let Some(cmd) = self.ui.window_cmd.take() {
             ctx.send_viewport_cmd(match cmd {
                 menus::WindowCmd::Minimize => egui::ViewportCommand::Minimized(true),
@@ -2479,6 +2485,11 @@ fn main() -> eframe::Result {
                 // `PROWAVE_SHOT_SCENE=pattern` or `drummer` opens that editor on a new region
                 // of the Drummer track.
                 let scene = std::env::var("PROWAVE_SHOT_SCENE").unwrap_or_default();
+                // `settings`: the Settings window's General page, for its picture.
+                if scene == "settings" {
+                    app.ui.settings_tab =
+                        Some(crate::project_settings::SettingsTab::General);
+                }
                 // `midi-out`: the External MIDI track selected, with a program and a bank set.
                 if scene == "midi-out" {
                     if let Some(ti) = app
