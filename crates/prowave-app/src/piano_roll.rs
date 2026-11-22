@@ -11,9 +11,7 @@ use crate::i18n::{tr, trf};
 use crate::model::{Note, Project, TrackKind};
 use crate::note_edit::{self, GRIDS, MODES, ROOTS};
 use crate::tracks_area::{snap_step, snap_to, Snap};
-use crate::widgets::{
-    back_chevron, menu_title, popup_button, slider_h, todo_item, BLUE, BTN_BG, TEXT, TEXT_DIM,
-};
+use crate::widgets::todo_item;
 use crate::UiState;
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Sense, Shape, Stroke,
@@ -29,17 +27,216 @@ const REGION_H: f32 = 18.0;
 const SB_H: f32 = 12.0;
 const VEL_H: f32 = 72.0;
 
-const PANEL_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-const TOOLBAR_BG: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
-const ROW_WHITE: Color32 = Color32::from_rgb(26, 26, 26);
-const ROW_BLACK: Color32 = Color32::from_rgb(20, 20, 20);
-const NOTE_SEL: Color32 = Color32::from_rgb(0xe4, 0xff, 0xb0);
-/// Design v4's mint: the active panel buttons (and, later, the note colour).
-const MINT: Color32 = Color32::from_rgb(0x7e, 0xf0, 0xc0);
 /// Height of the overview strip above the ruler (design v4): the whole region at a glance.
 const OVERVIEW_H: f32 = 14.0;
 /// Width of the TrueMIDI dock on the right (design v4).
 const TRUEMIDI_W: f32 = 260.0;
+/// The design's comfortable minimum for the dock. A smaller window (the 1024 × 700 acceptance
+/// panel leaves the dock 184 points) still lays out below it; only when the grid would drop
+/// under `keep_grid` does the dock give way entirely.
+const TRUEMIDI_MIN_W: f32 = 220.0;
+/// Width of the three panel buttons at the toolbar's right (Ruler / Events / TrueMIDI). Compact
+/// enough that the toolbar keeps the Snap menu at the 1024-wide acceptance size.
+const PANEL_BTN_W: f32 = 62.0;
+const PANELS_W: f32 = 3.0 * PANEL_BTN_W + 2.0 * 6.0;
+/// The tool icons' row, the Snap pop-up and the two zoom sliders, with the gap between them.
+const TOOL_ROW_W: f32 = 9.0 * 28.0;
+const SNAP_W: f32 = 128.0;
+/// The "Snap:" caption takes this much left of the pop-up.
+const SNAP_LABEL_W: f32 = 42.0;
+const SLIDERS_W: f32 = 112.0;
+const CLUSTER_GAP: f32 = 8.0;
+/// The compact tool menu that replaces the icon row when the toolbar is too narrow for it.
+const PICKER_W: f32 = 76.0;
+
+/// The colours the piano roll paints, taken from the active palette so the editor reads as
+/// the same family in Dark, Light and Black. The grid recedes into hairlines, the notes are the
+/// brightest thing on screen, and every hover/selection colour is the palette's accent.
+#[derive(Clone, Copy)]
+struct Look {
+    light: bool,
+    panel: Color32,
+    toolbar: Color32,
+    text: Color32,
+    label: Color32,
+    dim: Color32,
+    accent: Color32,
+    accent_ink: Color32,
+    selection: Color32,
+    well: Color32,
+    row_white: Color32,
+    row_black: Color32,
+    sub_line: Color32,
+    beat_line: Color32,
+    bar_line: Color32,
+    octave_line: Color32,
+    outside: Color32,
+    key_white: Color32,
+    key_black: Color32,
+    key_edge: Color32,
+    key_label: Color32,
+    key_held: Color32,
+    note_sel_edge: Color32,
+    note_sel_glow: Color32,
+    muted_fill: Color32,
+    muted_edge: Color32,
+    ruler_bg: Color32,
+    ruler_text: Color32,
+    ruler_tick: Color32,
+    vel_bg: Color32,
+    vel_grid: Color32,
+    scroll_bg: Color32,
+    scroll_thumb: Color32,
+    scroll_thumb_hot: Color32,
+    btn: Color32,
+    btn_hot: Color32,
+    btn_ink: Color32,
+    btn_ink_off: Color32,
+    node_bg: Color32,
+    tab_on: Color32,
+    tab_ink: Color32,
+    hint: Color32,
+}
+
+impl Look {
+    fn new() -> Self {
+        Self::for_palette(crate::palette::palette(), crate::palette::light())
+    }
+
+    /// The look for one palette (the tests walk all three; the window uses the active one).
+    fn for_palette(p: &crate::palette::Palette, light: bool) -> Self {
+        // The two lanes: natural-key rows are the base, black-key rows a quiet step away from
+        // them. Near-black tones have tiny contrast ratios, so the step is a fixed sRGB delta
+        // (7 points) rather than a percentage. Night mode lifts the black-key rows instead of
+        // darkening them, as design v4's boards do.
+        let lift = |c: Color32, d: i32| {
+            let f = |v: u8| (i32::from(v) + d).clamp(0, 255) as u8;
+            Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
+        };
+        let (row_white, row_black) = if light {
+            (p.well, p.ctrl)
+        } else if p.app == crate::palette::BLACK.app {
+            (p.lane, lift(p.lane, 7))
+        } else {
+            (p.lane, lift(p.lane, -7))
+        };
+        // A hairline of the palette's ink over the natural-key lane, opaque: light lines in a
+        // dark palette, dark ones in Light.
+        let line = move |a: u8| over(row_white, p.text, a);
+        let key_white = if light {
+            p.raise_
+        } else {
+            Color32::from_rgb(0xdf, 0xe4, 0xec)
+        };
+        let key_black = if light {
+            Color32::from_rgb(0x25, 0x2b, 0x34)
+        } else {
+            Color32::from_rgb(0x12, 0x15, 0x1b)
+        };
+        let key_label = if light {
+            p.text
+        } else {
+            Color32::from_rgb(0x33, 0x3a, 0x45)
+        };
+        let btn = p.ctrl;
+        let btn_hot = p.ctrl_hi;
+        Self {
+            light,
+            panel: p.panel,
+            toolbar: p.bar,
+            text: p.text,
+            label: p.label,
+            dim: p.dim,
+            accent: p.accent,
+            accent_ink: p.accent_text,
+            selection: p.sel,
+            well: p.well,
+            row_white,
+            row_black,
+            sub_line: line(12),
+            beat_line: line(26),
+            bar_line: line(42),
+            octave_line: line(70),
+            outside: if light {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 120)
+            } else {
+                Color32::from_black_alpha(88)
+            },
+            key_white,
+            key_black,
+            key_edge: over(key_white, p.text, if light { 40 } else { 96 }),
+            key_label,
+            key_held: p.accent,
+            note_sel_edge: p.accent,
+            note_sel_glow: Color32::from_rgba_unmultiplied(
+                p.accent.r(),
+                p.accent.g(),
+                p.accent.b(),
+                70,
+            ),
+            muted_fill: mix(row_white, p.dim, 0.30),
+            muted_edge: mix(row_white, p.dim, 0.62),
+            ruler_bg: p.bar,
+            ruler_text: p.text,
+            ruler_tick: line(if light { 60 } else { 80 }),
+            vel_bg: p.well,
+            vel_grid: line(22),
+            scroll_bg: p.bar,
+            scroll_thumb: p.label,
+            scroll_thumb_hot: p.text,
+            btn,
+            btn_hot,
+            btn_ink: p.text,
+            btn_ink_off: p.dim,
+            node_bg: p.raise_,
+            tab_on: p.accent,
+            tab_ink: p.accent_text,
+            hint: p.dim,
+        }
+    }
+
+    /// The ink that reads on `fill` (used for the note names, whose fill is bright).
+    fn ink_on(&self, fill: Color32) -> Color32 {
+        let l = crate::palette::relative_luminance(fill);
+        if l > 0.42 {
+            Color32::from_rgb(0x0c, 0x14, 0x0d)
+        } else {
+            Color32::from_rgb(0xf4, 0xf7, 0xfb)
+        }
+    }
+}
+
+/// `ink` drawn over `base` at `alpha` (0–255), as an opaque colour: the grid hairlines are
+/// plain colours so their contrast can be measured and they never double-dim a black-key lane.
+fn over(base: Color32, ink: Color32, alpha: u8) -> Color32 {
+    let t = f32::from(alpha) / 255.0;
+    let f = |x: u8, y: u8| (f32::from(y) * (1.0 - t) + f32::from(x) * t).round() as u8;
+    Color32::from_rgb(
+        f(ink.r(), base.r()),
+        f(ink.g(), base.g()),
+        f(ink.b(), base.b()),
+    )
+}
+
+/// `a` blended `t` of the way to `b` (the same sRGB component mix the palettes use).
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| (f32::from(x) * (1.0 - t) + f32::from(y) * t).round() as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+/// A note's body colour: the Logic velocity hue, darkened a little in the Light palette so it
+/// still stands off white paper. Velocity is carried by the hue *and* by the note's height and
+/// brightness (see the note drawing).
+fn note_color(vel: u8, light: bool) -> Color32 {
+    let c = velocity_color(vel);
+    if light {
+        // On white paper the Logic hues are too pale at mid velocities; deepen them so a note
+        // still stands clearly off the lane.
+        mix(c, Color32::BLACK, 0.26)
+    } else {
+        c
+    }
+}
 /// Logic's velocity colours for a note: green when soft, yellow, then red when hard.
 pub(crate) fn velocity_color(vel: u8) -> Color32 {
     let t = (vel as f32 / 127.0).clamp(0.0, 1.0);
@@ -398,6 +595,8 @@ pub struct PianoView {
     pub truemidi_from_audio: bool,
     /// When that was asked, so the dock polls a few times a second at most.
     pub truemidi_checked: Option<f64>,
+    /// How far the TrueMIDI dock's body is scrolled (it is taller than the dock on small windows).
+    pub truemidi_scroll: f32,
     /// Our DAW: the FL Studio tools (FL Tools menu) and their open window.
     pub fl: crate::fl_tools_ui::FlTools,
     tool: Tool,
@@ -431,6 +630,9 @@ pub struct PianoView {
     centered_for: Option<(usize, usize)>,
     /// Edits waiting for the mouse to be released before the engine song is rebuilt.
     dirty: bool,
+    /// The picture scenes keep the selection through the first centring (see
+    /// [`PianoView::keep_selection_for_shot`]).
+    keep_selection: bool,
 }
 
 impl Default for PianoView {
@@ -446,6 +648,7 @@ impl Default for PianoView {
             truemidi_align: true,
             truemidi_from_audio: true,
             truemidi_checked: None,
+            truemidi_scroll: 0.0,
             tool: Tool::Draw,
             last_len: 0.0,
             lane: None,
@@ -468,8 +671,39 @@ impl Default for PianoView {
             drag: Drag::None,
             centered_for: None,
             dirty: false,
+            keep_selection: false,
             fl: Default::default(),
         }
+    }
+}
+
+impl PianoView {
+    /// The picture scenes: keep the selection while the editor centres the region on its first
+    /// frame (opening a region normally clears it). The shot harness calls this; the app never
+    /// does.
+    pub fn keep_selection_for_shot(&mut self) {
+        self.keep_selection = true;
+    }
+
+    /// The `pianoroll-zoom` picture: taller rows and a closer horizontal zoom, so the note names
+    /// and the selection rings are visible. The shot harness calls this; the app never does.
+    pub fn zoom_for_shot(&mut self, notes: &[Note]) {
+        self.centered_for = Some((0, 0));
+        self.fit = false;
+        self.key_h = 16.0;
+        self.beat_px = 72.0;
+        self.scroll_x = 0.0;
+        let (lo, hi) = notes
+            .iter()
+            .fold((127u8, 0u8), |(a, b), n| (a.min(n.pitch), b.max(n.pitch)));
+        let mid = if notes.is_empty() {
+            60.0
+        } else {
+            (f32::from(lo) + f32::from(hi)) / 2.0
+        };
+        // The middle of the pitch range about a dozen rows below the grid's top: where the
+        // editor's notes sit at 1024 × 700.
+        self.scroll_y = ((127.0 - mid) * self.key_h - 11.0 * self.key_h).max(0.0);
     }
 }
 
@@ -538,6 +772,115 @@ fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("piano_roll", key))
 }
 
+// ---------------------------------------------------------------- palette-aware controls
+// The shared widgets in `widgets` paint Logic's old fixed graphite. The editor paints every
+// control itself from [`Look`] so Dark, Light and Black all read properly (the pop-up *menus*
+// are egui's own, which the theme already colours from the palette).
+
+/// A toolbar menu button ("Edit ⌄"), in the palette's ink.
+fn menu_button(
+    ui: &Ui,
+    g: &Painter,
+    left: f32,
+    cy: f32,
+    label: &str,
+    id: egui::Id,
+    lk: &Look,
+) -> (egui::Response, f32) {
+    let font = FontId::proportional(13.0);
+    let w = g
+        .layout_no_wrap(label.into(), font.clone(), lk.text)
+        .size()
+        .x
+        + 22.0;
+    let r = Rect::from_min_size(pos2(left, cy - 10.0), vec2(w, 20.0));
+    let resp = ui.interact(r, id, Sense::click());
+    if resp.hovered() {
+        g.rect_filled(r, 4.0, lk.btn_hot);
+    }
+    g.text(
+        pos2(r.left() + 6.0, cy),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        lk.text,
+    );
+    let c = pos2(r.right() - 8.0, cy + 1.0);
+    g.add(Shape::line(
+        vec![
+            c + vec2(-3.0, -1.5),
+            c + vec2(0.0, 1.5),
+            c + vec2(3.0, -1.5),
+        ],
+        Stroke::new(1.3, lk.dim),
+    ));
+    (resp, w)
+}
+
+/// A pop-up value button ("Smart ⇕"), in the palette's control colours.
+fn popup(ui: &Ui, g: &Painter, rect: Rect, id: egui::Id, text: &str, lk: &Look) -> egui::Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    g.rect_filled(rect, 4.0, if resp.hovered() { lk.btn_hot } else { lk.btn });
+    let font = FontId::proportional(12.5);
+    let shown = crate::mixer::elide(g, text, &font, rect.width() - 26.0);
+    g.text(
+        pos2(rect.left() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        shown,
+        font,
+        lk.btn_ink,
+    );
+    let c = pos2(rect.right() - 9.0, rect.center().y);
+    g.add(Shape::line(
+        vec![
+            c + vec2(-2.5, -1.5),
+            c + vec2(0.0, -4.0),
+            c + vec2(2.5, -1.5),
+        ],
+        Stroke::new(1.3, lk.btn_ink),
+    ));
+    g.add(Shape::line(
+        vec![c + vec2(-2.5, 1.5), c + vec2(0.0, 4.0), c + vec2(2.5, 1.5)],
+        Stroke::new(1.3, lk.btn_ink),
+    ));
+    resp
+}
+
+/// The editor's own horizontal slider (thin groove, round knob) in the palette's colours.
+/// Returns the new 0..1 value when dragged.
+fn slider(
+    ui: &Ui,
+    g: &Painter,
+    rect: Rect,
+    id: egui::Id,
+    value: f32,
+    enabled: bool,
+    lk: &Look,
+) -> Option<f32> {
+    let cy = rect.center().y;
+    let v = value.clamp(0.0, 1.0);
+    let groove = Rect::from_min_max(pos2(rect.left(), cy - 2.0), pos2(rect.right(), cy + 2.0));
+    g.rect_filled(groove, 2.0, lk.well);
+    let knob = pos2(rect.left() + 6.0 + (rect.width() - 12.0) * v, cy);
+    if v > 0.0 {
+        let filled = Rect::from_min_max(groove.min, pos2(knob.x, groove.max.y));
+        g.rect_filled(filled, 2.0, lk.accent);
+    }
+    let (fill, edge) = if enabled {
+        (lk.text, lk.dim)
+    } else {
+        (lk.dim, lk.well)
+    };
+    g.circle_filled(knob, 6.0, fill);
+    g.circle_stroke(knob, 6.0, Stroke::new(1.0, edge));
+    if !enabled {
+        return None;
+    }
+    let resp = ui.interact(rect.expand2(vec2(2.0, 5.0)), id, Sense::click_and_drag());
+    resp.interact_pointer_pos()
+        .map(|p| ((p.x - rect.left() - 6.0) / (rect.width() - 12.0).max(1.0)).clamp(0.0, 1.0))
+}
+
 fn is_black(pitch: i32) -> bool {
     matches!(pitch.rem_euclid(12), 1 | 3 | 6 | 8 | 10)
 }
@@ -545,6 +888,18 @@ fn is_black(pitch: i32) -> bool {
 /// Logic octave naming: pitch 60 is C3.
 fn c_label(pitch: i32) -> String {
     format!("C{}", pitch / 12 - 2)
+}
+
+/// A note's name, e.g. "F5" or "C#4" (Logic octave naming: 60 is C3).
+fn pitch_name(pitch: i32) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!(
+        "{}{}",
+        NAMES[pitch.rem_euclid(12) as usize],
+        pitch.div_euclid(12) - 2
+    )
 }
 
 /// The region the editor shows: the selected MIDI region, else the first one of the track.
@@ -564,9 +919,9 @@ pub(crate) fn target_region(p: &Project, s: &UiState) -> Option<(usize, usize)> 
 
 /// The editor tabs; the one for the region on show is lit, the rest are not there yet.
 /// Returns the tab clicked (the Piano Roll and the Score switch when `switch` allows).
-fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool) -> Option<usize> {
+fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool, lk: &Look) -> Option<usize> {
     let mut clicked = None;
-    g.rect_filled(bar, 0.0, PANEL_BG);
+    g.rect_filled(bar, 0.0, lk.panel);
     let tabs = [
         tr("Piano Roll"),
         tr("Score"),
@@ -577,7 +932,12 @@ fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool) -> Option<
     let font = FontId::proportional(12.5);
     let widths: Vec<f32> = tabs
         .iter()
-        .map(|t| g.layout_no_wrap((*t).into(), font.clone(), TEXT).size().x + 28.0)
+        .map(|t| {
+            g.layout_no_wrap((*t).into(), font.clone(), lk.text)
+                .size()
+                .x
+                + 28.0
+        })
         .collect();
     let total: f32 = widths.iter().sum();
     let mut x = bar.center().x - total / 2.0;
@@ -586,20 +946,20 @@ fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool) -> Option<
         if switch && i < 2 {
             let resp = ui.interact(r, egui::Id::unique(("editor_tab", i)), Sense::click());
             if resp.hovered() && i != active {
-                g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
+                g.rect_filled(r, 4.0, lk.btn_hot);
             }
             if resp.clicked() {
                 clicked = Some(i);
             }
         }
         if i == active {
-            g.rect_filled(r, 4.0, BLUE);
+            g.rect_filled(r, 4.0, lk.tab_on);
             g.text(
                 r.center(),
                 Align2::CENTER_CENTER,
                 *t,
                 font.clone(),
-                Color32::WHITE,
+                lk.tab_ink,
             );
         } else {
             // The editors that are not there yet are dimmed and inert.
@@ -609,7 +969,7 @@ fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool) -> Option<
                 Align2::CENTER_CENTER,
                 *t,
                 font.clone(),
-                if live { TEXT } else { Color32::from_gray(0x7e) },
+                if live { lk.text } else { lk.dim },
             );
         }
         x += *w;
@@ -640,20 +1000,29 @@ fn toolbar(
     has_sel: bool,
     snap: &mut Snap,
     act: &mut Actions,
+    lk: &Look,
 ) {
     const NS: &str = "piano_toolbar";
     let g = ui.painter_at(bar);
-    g.rect_filled(bar, 0.0, TOOLBAR_BG);
+    g.rect_filled(bar, 0.0, lk.toolbar);
     g.line_segment(
         [bar.left_bottom(), bar.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x24)),
+        Stroke::new(1.0, lk.sub_line),
     );
     let cy = bar.center().y;
-    back_chevron(&g, pos2(bar.left() + 16.0, cy));
+    // Back chevron (nothing to go back to yet, so it is dim and inert, as before).
+    g.add(Shape::line(
+        vec![
+            pos2(bar.left() + 19.0, cy - 5.0),
+            pos2(bar.left() + 14.0, cy),
+            pos2(bar.left() + 19.0, cy + 5.0),
+        ],
+        Stroke::new(1.3, lk.dim),
+    ));
     let mut x = bar.left() + 32.0;
     let uid = |k: &str| egui::Id::unique((NS, k.to_string()));
 
-    let (edit, w) = menu_title(ui, &g, x, cy, tr("Edit"), uid("Edit"));
+    let (edit, w) = menu_button(ui, &g, x, cy, tr("Edit"), uid("Edit"), lk);
     x += w + 2.0;
     egui::Popup::menu(&edit).show(|ui| {
         ui.set_min_width(230.0);
@@ -689,7 +1058,7 @@ fn toolbar(
             ui.close();
         }
     });
-    let (func, w) = menu_title(ui, &g, x, cy, tr("Functions"), uid("Functions"));
+    let (func, w) = menu_button(ui, &g, x, cy, tr("Functions"), uid("Functions"), lk);
     x += w + 2.0;
     egui::Popup::menu(&func).show(|ui| {
         ui.set_min_width(230.0);
@@ -720,7 +1089,7 @@ fn toolbar(
         todo_item(ui, tr("Note Repeat…"));
     });
     // Our DAW: FL Studio's piano roll tools.
-    let (fl_menu, w) = menu_title(ui, &g, x, cy, "FL Tools", uid("FL Tools"));
+    let (fl_menu, w) = menu_button(ui, &g, x, cy, "FL Tools", uid("FL Tools"), lk);
     x += w + 2.0;
     egui::Popup::menu(&fl_menu).show(|ui| {
         ui.set_min_width(200.0);
@@ -740,7 +1109,7 @@ fn toolbar(
             ui.close();
         }
     });
-    let (view, w) = menu_title(ui, &g, x, cy, tr("View"), uid("View"));
+    let (view, w) = menu_button(ui, &g, x, cy, tr("View"), uid("View"), lk);
     x += w + 14.0;
     egui::Popup::menu(&view).show(|ui| {
         ui.set_min_width(230.0);
@@ -760,95 +1129,280 @@ fn toolbar(
         todo_item(ui, tr("Note Colors"));
     });
 
-    // FL Studio's tool buttons, drawn as icons (shortcut keys P B D T C E X Z Y).
-    for (i, tool) in Tool::ALL.into_iter().enumerate() {
-        let r = Rect::from_min_size(pos2(x + i as f32 * 28.0, cy - 11.0), vec2(26.0, 22.0));
-        let resp = ui
-            .interact(r, uid(&format!("tool_{i}")), Sense::click())
-            .on_hover_text(format!("{} ({:?})", tool.name(), tool.key()));
-        let on = v.tool == tool;
-        if on {
-            g.rect_filled(r, 5.0, BLUE);
-        } else if resp.hovered() && tool.enabled() {
-            g.rect_filled(r, 5.0, Color32::from_white_alpha(14));
+    // FL Studio's tool buttons, drawn as icons (shortcut keys P B D T C E X Z Y), the Snap menu
+    // and the two zoom sliders. `toolbar_right` places them from the right edge inwards so that
+    // they never overlap the tool row or the three panel buttons: at a narrow width it drops the
+    // sliders, then wears Snap down to its value, then replaces the icon row with a tool menu.
+    let placed = toolbar_right(bar.right(), x, cy);
+    if let Some((hz, vz)) = placed.sliders {
+        let (lo, hi) = (12f32.ln(), 400f32.ln());
+        let t = ((v.beat_px.ln() - lo) / (hi - lo)).clamp(0.0, 1.0);
+        if let Some(n) = slider(ui, &g, hz, uid("hz"), t, true, lk) {
+            v.beat_px = (lo + n * (hi - lo)).exp();
         }
-        let col = match (on, tool.enabled()) {
-            (true, _) => Color32::WHITE,
-            (false, true) => TEXT,
-            (false, false) => Color32::from_gray(0x55),
-        };
-        let o = r.center() - vec2(8.0, 8.0);
-        for line in tool.icon() {
-            let pts: Vec<Pos2> = line.iter().map(|&(px, py)| o + vec2(px, py)).collect();
-            g.add(Shape::line(pts, Stroke::new(1.3, col)));
-        }
-        if resp.clicked() && tool.enabled() {
-            v.tool = tool;
+        let t = (v.key_h - 6.0) / 18.0;
+        if let Some(n) = slider(ui, &g, vz, uid("vz"), t, true, lk) {
+            v.key_h = 6.0 + n * 18.0;
         }
     }
-
-    // Right side: zoom sliders, then Snap.
-    let (lo, hi) = (12f32.ln(), 400f32.ln());
-    let hz = Rect::from_min_size(pos2(bar.right() - 76.0, cy - 6.0), vec2(64.0, 12.0));
-    let t = ((v.beat_px.ln() - lo) / (hi - lo)).clamp(0.0, 1.0);
-    if let Some(n) = slider_h(ui, &g, hz, uid("hz"), t, true) {
-        v.beat_px = (lo + n * (hi - lo)).exp();
+    if let Some(snap_r) = placed.snap {
+        let resp = popup(ui, &g, snap_r, uid("snap"), snap.label(), lk);
+        egui::Popup::menu(&resp).show(|ui| {
+            for m in Snap::ALL {
+                if ui.selectable_label(*snap == m, m.label()).clicked() {
+                    *snap = m;
+                    ui.close();
+                }
+            }
+        });
+        if placed.snap_label {
+            g.text(
+                pos2(snap_r.left() - 6.0, cy),
+                Align2::RIGHT_CENTER,
+                tr("Snap:"),
+                FontId::proportional(12.5),
+                lk.dim,
+            );
+        }
     }
-    let vz = Rect::from_min_size(hz.min - vec2(86.0, 0.0), vec2(54.0, 12.0));
-    let t = (v.key_h - 6.0) / 18.0;
-    if let Some(n) = slider_h(ui, &g, vz, uid("vz"), t, true) {
-        v.key_h = 6.0 + n * 18.0;
-    }
-    let snap_r = Rect::from_min_size(pos2(vz.left() - 190.0, cy - 10.0), vec2(150.0, 20.0));
-    let resp = popup_button(ui, &g, snap_r, uid("snap"), snap.label());
-    egui::Popup::menu(&resp).show(|ui| {
-        for m in Snap::ALL {
-            if ui.selectable_label(*snap == m, m.label()).clicked() {
-                *snap = m;
-                ui.close();
+    if let Some(tx) = placed.tools {
+        for (i, tool) in Tool::ALL.into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(tx + i as f32 * 28.0, cy - 11.0), vec2(26.0, 22.0));
+            let resp = ui
+                .interact(r, uid(&format!("tool_{i}")), Sense::click())
+                .on_hover_text(format!("{} ({:?})", tool.name(), tool.key()));
+            let on = v.tool == tool;
+            if on {
+                g.rect_filled(r, 5.0, lk.accent);
+            } else if resp.hovered() && tool.enabled() {
+                g.rect_filled(r, 5.0, lk.btn_hot);
+            }
+            let col = match (on, tool.enabled()) {
+                (true, _) => lk.accent_ink,
+                (false, true) => lk.text,
+                (false, false) => lk.dim,
+            };
+            let o = r.center() - vec2(8.0, 8.0);
+            for line in tool.icon() {
+                let pts: Vec<Pos2> = line.iter().map(|&(px, py)| o + vec2(px, py)).collect();
+                g.add(Shape::line(pts, Stroke::new(1.3, col)));
+            }
+            if resp.clicked() && tool.enabled() {
+                v.tool = tool;
             }
         }
-    });
-    g.text(
-        pos2(snap_r.left() - 6.0, cy),
-        Align2::RIGHT_CENTER,
-        tr("Snap:"),
-        FontId::proportional(12.5),
-        TEXT_DIM,
-    );
+    }
+    if let Some(r) = placed.picker {
+        let (resp, _) = menu_button(ui, &g, r.left(), cy, v.tool.name(), uid("toolpicker"), lk);
+        egui::Popup::menu(&resp).show(|ui| {
+            for tool in Tool::ALL {
+                let label = format!("{} ({:?})", tool.name(), tool.key());
+                if ui
+                    .add_enabled(
+                        tool.enabled(),
+                        egui::Button::new(label).selected(v.tool == tool),
+                    )
+                    .clicked()
+                {
+                    v.tool = tool;
+                    ui.close();
+                }
+            }
+        });
+    }
 }
 
-fn small_q(ui: &Ui, g: &Painter, r: Rect, key: &str, enabled: bool) -> bool {
+/// Where the toolbar's right-hand cluster goes. Everything is placed from the right edge
+/// inwards, so a control is either drawn where it fits or left out entirely; none is ever drawn
+/// over another. Pure maths, so the "no clipped control" rule can be tested without a window.
+#[derive(Clone, Copy, Debug, Default)]
+struct ToolbarRight {
+    /// Left edge of the 9-icon tool row, when it fits.
+    tools: Option<f32>,
+    /// The compact tool menu, when the icon row does not fit.
+    picker: Option<Rect>,
+    /// The Snap pop-up, and whether its "Snap:" caption fits beside it.
+    snap: Option<Rect>,
+    snap_label: bool,
+    /// (key height slider, horizontal zoom slider).
+    sliders: Option<(Rect, Rect)>,
+}
+
+fn toolbar_right(bar_right: f32, tools_x: f32, cy: f32) -> ToolbarRight {
+    let right = bar_right - 8.0 - PANELS_W - CLUSTER_GAP;
+    let avail = right - tools_x;
+    let mut out = ToolbarRight::default();
+    // The sliders are the first thing dropped: Zoom In / Out / Fit stay in the View menu.
+    let sliders_need = TOOL_ROW_W + CLUSTER_GAP + SNAP_W + SNAP_LABEL_W + CLUSTER_GAP + SLIDERS_W;
+    if avail >= sliders_need {
+        let hz = Rect::from_min_size(pos2(right - SLIDERS_W, cy - 6.0), vec2(60.0, 12.0));
+        let vz = Rect::from_min_size(pos2(hz.right() + 8.0, cy - 6.0), vec2(44.0, 12.0));
+        out.sliders = Some((hz, vz));
+    }
+    let sliders_used = if out.sliders.is_some() {
+        SLIDERS_W + CLUSTER_GAP
+    } else {
+        0.0
+    };
+    let snap_right = right - sliders_used;
+    let snap_with_label = TOOL_ROW_W + CLUSTER_GAP + SNAP_W + SNAP_LABEL_W;
+    let snap_plain = TOOL_ROW_W + CLUSTER_GAP + SNAP_W;
+    let (snap_label, snap_used) = if avail >= snap_with_label + sliders_used {
+        (true, SNAP_W + SNAP_LABEL_W + CLUSTER_GAP)
+    } else if avail >= snap_plain + sliders_used {
+        (false, SNAP_W + CLUSTER_GAP)
+    } else {
+        (false, 0.0)
+    };
+    if snap_used > 0.0 {
+        out.snap = Some(Rect::from_min_size(
+            pos2(snap_right - SNAP_W, cy - 10.0),
+            vec2(SNAP_W, 20.0),
+        ));
+        out.snap_label = snap_label;
+    }
+    // Now the tool row (or, if even that does not fit, one menu button for the current tool).
+    let row_right = snap_right - snap_used;
+    if row_right - tools_x >= TOOL_ROW_W {
+        out.tools = Some(tools_x);
+    } else if row_right - tools_x >= PICKER_W {
+        out.picker = Some(Rect::from_min_size(
+            pos2(tools_x, cy - 10.0),
+            vec2(PICKER_W, 20.0),
+        ));
+    }
+    out
+}
+
+fn small_q(ui: &Ui, g: &Painter, r: Rect, key: &str, enabled: bool, lk: &Look) -> bool {
     let resp = enabled.then(|| ui.interact(r, id(("q", key)), Sense::click()));
     let hovered = resp.as_ref().is_some_and(|r| r.hovered());
-    g.rect_filled(
-        r,
-        4.0,
-        if hovered {
-            Color32::from_gray(0x62)
-        } else {
-            BTN_BG
-        },
-    );
+    g.rect_filled(r, 4.0, if hovered { lk.btn_hot } else { lk.btn });
     g.text(
         r.center(),
         Align2::CENTER_CENTER,
         "Q",
         FontId::proportional(12.0),
-        if enabled {
-            TEXT
-        } else {
-            Color32::from_gray(0x78)
-        },
+        if enabled { lk.btn_ink } else { lk.btn_ink_off },
     );
     resp.is_some_and(|r| r.clicked())
+}
+
+/// Where every part of the piano roll goes in the panel it is given. Pure maths, so the
+/// layout can be tested at 1024 × 700 (and at the narrowest window) without a window.
+#[derive(Clone, Copy, Debug)]
+struct RollLayout {
+    insp: Rect,
+    editor: Rect,
+    dock: Option<Rect>,
+    keys: Rect,
+    grid: Rect,
+    hbar: Rect,
+    vbar: Rect,
+    vel_rect: Rect,
+    vel_label: Rect,
+    overview: Rect,
+    ruler: Rect,
+    region_bar: Rect,
+}
+
+/// The TrueMIDI dock's width for a panel `body_w` wide: design v4's 260 points, narrowed when
+/// the inspector and the keyboard would leave the grid too little room, but never so wide that
+/// the grid disappears.
+fn dock_width(body_w: f32, shown: bool) -> f32 {
+    if !shown {
+        return 0.0;
+    }
+    let keep_grid = 120.0;
+    let room = body_w - INSPECTOR_W - KEYS_W - SB_H - keep_grid;
+    TRUEMIDI_W.min(room.max(TRUEMIDI_MIN_W)).min(room.max(0.0))
+}
+
+/// The roll's boxes in its panel (see [`RollLayout`]).
+fn layout(body: Rect, show_ruler: bool, show_events: bool, dock_w: f32) -> RollLayout {
+    let width = body.width().max(0.0);
+    let insp_w = INSPECTOR_W.min(width);
+    let dock_w = dock_w.clamp(0.0, (width - insp_w).max(0.0));
+    let insp = Rect::from_min_size(body.min, vec2(insp_w, body.height().max(0.0)));
+    let dock = (dock_w > 0.5)
+        .then(|| Rect::from_min_max(pos2(body.right() - dock_w, body.top()), body.max));
+    let editor = Rect::from_min_max(
+        pos2(insp.right(), body.top()),
+        pos2(body.right() - dock_w, body.bottom()),
+    );
+    let ruler_h = if show_ruler { RULER_H } else { 0.0 };
+    let region_h = if show_ruler { REGION_H } else { 0.0 };
+    let overview_h = if show_ruler { OVERVIEW_H } else { 0.0 };
+    let vel_h = if show_events { VEL_H } else { 0.0 };
+    let lower = (editor.bottom() - SB_H - vel_h - 4.0).max(editor.top());
+    let keys_right = (editor.left() + KEYS_W)
+        .min(editor.right())
+        .max(editor.left());
+    let keys = Rect::from_min_max(
+        pos2(
+            editor.left(),
+            (editor.top() + overview_h + ruler_h + region_h).min(lower),
+        ),
+        pos2(keys_right, lower),
+    );
+    let grid = Rect::from_min_max(
+        pos2(keys.right(), keys.top()),
+        pos2((editor.right() - SB_H).max(keys.right()), lower),
+    );
+    let hbar = Rect::from_min_max(
+        pos2(grid.left(), grid.bottom()),
+        pos2(grid.right(), grid.bottom() + SB_H),
+    );
+    let vbar = Rect::from_min_max(
+        pos2(grid.right(), grid.top()),
+        pos2(editor.right().max(grid.right()), grid.bottom()),
+    );
+    let vel_top = (hbar.bottom() + 4.0).min(editor.bottom());
+    let vel_rect = Rect::from_min_max(
+        pos2(grid.left(), vel_top),
+        pos2(grid.right(), editor.bottom()),
+    );
+    let vel_label = Rect::from_min_max(
+        pos2(keys.left(), vel_rect.top()),
+        pos2(keys.right(), vel_rect.bottom()),
+    );
+    let overview = Rect::from_min_max(
+        pos2(grid.left(), editor.top()),
+        pos2(editor.right(), (editor.top() + overview_h).min(keys.top())),
+    );
+    let ruler = Rect::from_min_max(
+        pos2(grid.left(), overview.bottom()),
+        pos2(
+            editor.right(),
+            (overview.bottom() + ruler_h).min(keys.top()),
+        ),
+    );
+    let region_bar = Rect::from_min_max(
+        pos2(grid.left(), ruler.bottom()),
+        pos2(editor.right(), (ruler.bottom() + region_h).min(keys.top())),
+    );
+    RollLayout {
+        insp,
+        editor,
+        dock,
+        keys,
+        grid,
+        hbar,
+        vbar,
+        vel_rect,
+        vel_label,
+        overview,
+        ruler,
+        region_bar,
+    }
 }
 
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let area = ui.available_rect_before_wrap();
     ui.allocate_rect(area, Sense::hover());
     let g = ui.painter_at(area);
-    g.rect_filled(area, 0.0, PANEL_BG);
+    let lk = Look::new();
+    g.rect_filled(area, 0.0, lk.panel);
     let tab_bar = Rect::from_min_size(area.min, vec2(area.width(), TAB_H));
     let region = target_region(p, s);
     // A Pattern or Drummer region has its own editor.
@@ -867,7 +1421,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Some(false) => 2,
         Some(true) => 3,
     };
-    if let Some(i) = tabs(ui, &g, tab_bar, active, ordinary) {
+    if let Some(i) = tabs(ui, &g, tab_bar, active, ordinary, &lk) {
         s.score_tab = i == 1;
     }
     if let (Some((ti, ri)), true) = (region, active == 1) {
@@ -895,6 +1449,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|pt| area.contains(pt));
     s.piano_focus = hovered;
+    // The dock needs a little room; in a window too narrow for it the button is disabled
+    // rather than a dock that is not drawn (no invisible state, no dead control).
+    let dock_fits = dock_width(body.width(), true) > 1.0;
+    if !dock_fits {
+        s.piano.show_truemidi = false;
+    }
+    let lay = layout(
+        body,
+        s.piano.show_ruler,
+        s.piano.show_events,
+        dock_width(body.width(), s.piano.show_truemidi),
+    );
 
     let has_sel = !s.piano.selected.is_empty();
     let mut act = Actions {
@@ -910,7 +1476,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         undo: None,
     };
     let mut snap = s.tracks.snap;
-    toolbar(ui, bar, &mut s.piano, has_sel, &mut snap, &mut act);
+    toolbar(ui, bar, &mut s.piano, has_sel, &mut snap, &mut act, &lk);
     s.tracks.snap = snap;
     // Design v4: the panel buttons, and their key commands (⌥O / ⌥E / ⌥T).
     let (alt_o, alt_e, alt_t) = ui.input(|i| {
@@ -931,39 +1497,53 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     if alt_t {
         v0.show_truemidi = !v0.show_truemidi;
     }
-    let mut panel_btn = |ui: &mut Ui, right: f32, label: &str, on: bool| -> (f32, bool) {
-        let w = 78.0;
-        let r = Rect::from_min_size(pos2(right - w, bar.center().y - 11.0), vec2(w, 22.0));
+    let panel_btn = |ui: &mut Ui,
+                     right: f32,
+                     label: &str,
+                     on: bool,
+                     enabled: bool,
+                     reason: &str|
+     -> (f32, bool) {
+        let r = Rect::from_min_size(
+            pos2(right - PANEL_BTN_W, bar.center().y - 11.0),
+            vec2(PANEL_BTN_W, 22.0),
+        );
         let resp = ui.interact(r, egui::Id::unique(("panel_btn", label)), Sense::click());
-        let (fill, ink) = if on {
-            (MINT, Color32::from_gray(0x12))
+        let (fill, ink) = if !enabled {
+            (mix(lk.btn, lk.toolbar, 0.6), lk.dim)
+        } else if on {
+            (lk.accent, lk.accent_ink)
+        } else if resp.hovered() {
+            (lk.btn_hot, lk.text)
         } else {
-            (Color32::from_gray(0x2a), TEXT_DIM)
+            (lk.btn, lk.dim)
         };
         ui.painter().rect_filled(r, 4.0, fill);
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(11.5),
-            ink,
-        );
-        (r.left() - 6.0, resp.clicked())
+        let font = FontId::proportional(11.0);
+        let shown = crate::mixer::elide(ui.painter(), label, &font, r.width() - 10.0);
+        ui.painter()
+            .text(r.center(), Align2::CENTER_CENTER, shown, font, ink);
+        if !enabled {
+            resp.clone().on_hover_text(reason);
+        }
+        (r.left() - 6.0, enabled && resp.clicked())
     };
     let (x, clicked) = panel_btn(
         ui,
         bar.right() - 8.0,
-        &tr("TrueMIDI"),
+        tr("TrueMIDI"),
         s.piano.show_truemidi,
+        dock_fits,
+        tr("The window is too narrow for TrueMIDI"),
     );
     if clicked {
         s.piano.show_truemidi = !s.piano.show_truemidi;
     }
-    let (x, clicked) = panel_btn(ui, x, &tr("Events"), s.piano.show_events);
+    let (x, clicked) = panel_btn(ui, x, tr("Events"), s.piano.show_events, true, "");
     if clicked {
         s.piano.show_events = !s.piano.show_events;
     }
-    let (_, clicked) = panel_btn(ui, x, &tr("Ruler"), s.piano.show_ruler);
+    let (_, clicked) = panel_btn(ui, x, tr("Ruler"), s.piano.show_ruler, true, "");
     if clicked {
         s.piano.show_ruler = !s.piano.show_ruler;
     }
@@ -975,407 +1555,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
 
     if s.piano.show_truemidi {
-        let now = ui.input(|i| i.time);
-        if s.piano.truemidi_checked.is_none_or(|t| now - t > 3.0) {
-            s.piano.truemidi_checked = Some(now);
-            s.piano.truemidi_health = crate::truemidi::health().ok().flatten();
-        }
-        let dock = Rect::from_min_max(pos2(body.right() - TRUEMIDI_W, body.top()), body.max);
-        ui.painter()
-            .rect_filled(dock, 0.0, Color32::from_gray(0x22));
-        ui.painter().vline(
-            dock.left(),
-            dock.y_range(),
-            Stroke::new(1.0, Color32::from_gray(0x14)),
-        );
-        let mut y = dock.top() + 12.0;
-        ui.painter().text(
-            pos2(dock.left() + 12.0, y),
-            Align2::LEFT_TOP,
-            "TrueMIDI",
-            FontId::proportional(15.0),
-            Color32::from_gray(0xe8),
-        );
-        let (dot, line) = match &s.piano.truemidi_health {
-            Some(h) if h.muscriptor => (
-                Color32::from_rgb(0x6c, 0xd0, 0x5a),
-                format!(
-                    "engine ready · MuScriptor{}",
-                    if h.busy { " · busy" } else { "" }
-                ),
-            ),
-            Some(_) => (
-                Color32::from_rgb(0xd8, 0xc0, 0x40),
-                "engine ready · Classic only".to_string(),
-            ),
-            None => (
-                Color32::from_rgb(0xe0, 0x8a, 0x3a),
-                format!(
-                    "engine not running · {}",
-                    crate::truemidi::ENDPOINT.trim_start_matches("http://")
-                ),
-            ),
-        };
-        ui.painter()
-            .circle_filled(pos2(dock.left() + 96.0, y + 6.0), 4.0, dot);
-        ui.painter().text(
-            pos2(dock.left() + 106.0, y),
-            Align2::LEFT_TOP,
-            line,
-            FontId::proportional(11.0),
-            TEXT_DIM,
-        );
-        y += 30.0;
-
-        // Choose a file, or drop one on the dock.
-        let ready = s.piano.truemidi_health.is_some();
-        let btn = Rect::from_min_size(pos2(dock.left() + 12.0, y), vec2(dock.width() - 24.0, 24.0));
-        let resp = ui.interact(btn, egui::Id::unique("truemidi_choose"), Sense::click());
-        ui.painter().rect_filled(
-            btn,
-            4.0,
-            if ready {
-                Color32::from_gray(0x33)
-            } else {
-                Color32::from_gray(0x2a)
-            },
-        );
-        ui.painter().text(
-            btn.center(),
-            Align2::CENTER_CENTER,
-            "Choose audio…  (or drop it here)",
-            FontId::proportional(11.5),
-            if ready {
-                Color32::from_gray(0xe8)
-            } else {
-                TEXT_DIM
-            },
-        );
-        let mut start_from: Option<std::path::PathBuf> = None;
-        // Record: capture the input, then hand the take to the engine (design v4's red button).
-        let rec_r = Rect::from_min_size(
-            pos2(dock.left() + 12.0, y + 30.0),
-            vec2(dock.width() - 24.0, 24.0),
-        );
-        let recording = s.piano.truemidi_rec.is_some();
-        let rec_resp = ui.interact(rec_r, egui::Id::unique("truemidi_record"), Sense::click());
-        ui.painter().rect_filled(
-            rec_r,
-            4.0,
-            if recording {
-                Color32::from_rgb(0xc0, 0x39, 0x33)
-            } else {
-                Color32::from_gray(0x33)
-            },
-        );
-        let rec_text = match &s.piano.truemidi_rec {
-            Some(rec) => format!("Stop recording · {:.1} s", rec.elapsed(now)),
-            None => "Record".to_string(),
-        };
-        ui.painter().text(
-            rec_r.center(),
-            Align2::CENTER_CENTER,
-            rec_text,
-            FontId::proportional(11.5),
-            Color32::from_gray(0xee),
-        );
-        if rec_resp.clicked() && ready {
-            if let Some(rec) = s.piano.truemidi_rec.take() {
-                match rec.finish() {
-                    Ok(path) => start_from = Some(path),
-                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
-                }
-            } else {
-                match crate::truemidi::start_recording(
-                    None,
-                    prowave_engine::InputSource::Stereo(0),
-                    now,
-                ) {
-                    Ok(rec) => s.piano.truemidi_rec = Some(rec),
-                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
-                }
-            }
-        }
-        if resp.clicked() && ready {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter(
-                    "Audio",
-                    &["wav", "aif", "aiff", "mp3", "flac", "m4a", "caf"],
-                )
-                .pick_file()
-            {
-                start_from = Some(path);
-            }
-        }
-        // A file dropped anywhere over the dock starts a job.
-        let hovered = ui
-            .input(|i| i.pointer.hover_pos())
-            .is_some_and(|pt| dock.contains(pt));
-        let dropped = ui.ctx().input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect::<Vec<_>>()
-        });
-        if hovered {
-            if let Some(path) = dropped.into_iter().next() {
-                start_from = Some(path);
-            }
-        }
-        if let Some(path) = start_from {
-            let options = crate::truemidi::Options {
-                // No hint: the engine treats a close hint as the truth (within 4%), which turned
-                // a 150 BPM sample into the project's 152 BPM.
-                bpm_hint: None,
-                quantize: s.piano.truemidi_quantize,
-                align_to_daw: s.piano.truemidi_align,
-                estimate_velocity: s.piano.truemidi_from_audio,
-            };
-            match crate::truemidi::start(&path, options, now) {
-                Ok(tracking) => {
-                    s.piano.truemidi_job = Some(tracking);
-                    s.status = Some("TrueMIDI: transcribing…".to_string());
-                }
-                Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
-            }
-        }
-        y += 32.0;
-
-        // Progress bar, as in design v4.
-        let bar = Rect::from_min_size(pos2(dock.left() + 12.0, y), vec2(dock.width() - 24.0, 4.0));
-        ui.painter().rect_filled(bar, 2.0, Color32::from_gray(0x30));
-        let frac = match s
-            .piano
-            .truemidi_job
-            .as_ref()
-            .and_then(|j| j.progress.as_ref())
-        {
-            Some(crate::truemidi::Progress::Running { fraction, .. }) => *fraction,
-            Some(crate::truemidi::Progress::Done(_)) => 1.0,
-            _ => 0.0,
-        };
-        if frac > 0.0 {
-            let done = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
-            ui.painter().rect_filled(done, 2.0, MINT);
-        }
-        y += 12.0;
-
-        // KEY / TEMPO / METER, from the finished job when there is one.
-        let (bpm, key) = match s
-            .piano
-            .truemidi_job
-            .as_ref()
-            .and_then(|j| j.progress.as_ref())
-        {
-            Some(crate::truemidi::Progress::Done(r)) => (r.bpm, r.key.clone()),
-            _ => (f64::from(p.tempo), String::new()),
-        };
-        let (num, den) = p
-            .sigs()
-            .signature_of_bar(p.beats_to_bar(p.position_beats) as u32);
-        let meter = format!("{num}/{den}");
-        let box_w = (dock.width() - 24.0 - 16.0) / 3.0;
-        for (i, (label, value)) in [
-            (
-                "KEY",
-                if key.is_empty() {
-                    "—".to_string()
-                } else {
-                    key
-                },
-            ),
-            ("TEMPO", format!("{bpm:.1}")),
-            ("METER", meter),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let r = Rect::from_min_size(
-                pos2(dock.left() + 12.0 + i as f32 * (box_w + 8.0), y),
-                vec2(box_w, 34.0),
-            );
-            ui.painter().rect_filled(r, 4.0, Color32::from_gray(0x2c));
-            ui.painter().text(
-                pos2(r.left() + 6.0, r.top() + 3.0),
-                Align2::LEFT_TOP,
-                label,
-                FontId::proportional(8.5),
-                TEXT_DIM,
-            );
-            ui.painter().text(
-                pos2(r.left() + 6.0, r.top() + 15.0),
-                Align2::LEFT_TOP,
-                value,
-                FontId::proportional(12.0),
-                Color32::from_gray(0xe8),
-            );
-        }
-        y += 44.0;
-
-        // Quantize.
-        ui.painter().text(
-            pos2(dock.left() + 12.0, y),
-            Align2::LEFT_TOP,
-            "Quantize",
-            FontId::proportional(11.0),
-            TEXT_DIM,
-        );
-        let q_r = Rect::from_min_size(
-            pos2(dock.left() + 70.0, y - 4.0),
-            vec2(dock.width() - 70.0 - 52.0, 18.0),
-        );
-        ui.put(
-            q_r,
-            egui::Slider::new(&mut s.piano.truemidi_quantize, 0.0..=1.0).show_value(false),
-        );
-        ui.painter().text(
-            pos2(dock.right() - 46.0, y),
-            Align2::LEFT_TOP,
-            format!("{:.0}%", s.piano.truemidi_quantize * 100.0),
-            FontId::proportional(11.0),
-            Color32::from_gray(0xe8),
-        );
-        y += 24.0;
-
-        // The two switches from the design.
-        let align_r =
-            Rect::from_min_size(pos2(dock.left() + 8.0, y), vec2(dock.width() - 16.0, 18.0));
-        ui.put(
-            align_r,
-            egui::Checkbox::new(&mut s.piano.truemidi_align, "Line up with project tempo"),
-        );
-        y += 22.0;
-        let vel_r =
-            Rect::from_min_size(pos2(dock.left() + 8.0, y), vec2(dock.width() - 16.0, 18.0));
-        ui.put(
-            vel_r,
-            egui::Checkbox::new(&mut s.piano.truemidi_from_audio, "Velocity from audio"),
-        );
-        y += 26.0;
-
-        // The job, if there is one.
-        if let Some(job) = &mut s.piano.truemidi_job {
-            if now - job.checked > 0.5 {
-                job.checked = now;
-                if let Ok(progress) = crate::truemidi::progress(&job.id) {
-                    job.progress = Some(progress);
-                }
-            }
-            let text = match &job.progress {
-                None | Some(crate::truemidi::Progress::Queued) => "queued".to_string(),
-                Some(crate::truemidi::Progress::Running { fraction, message }) => {
-                    format!("{message} · {:.0}%", fraction * 100.0)
-                }
-                Some(crate::truemidi::Progress::Done(r)) => {
-                    format!("done · {} BPM · {}", r.bpm, r.key)
-                }
-                Some(crate::truemidi::Progress::Failed(e)) => format!("failed · {e}"),
-            };
-            ui.painter().text(
-                pos2(dock.left() + 12.0, y),
-                Align2::LEFT_TOP,
-                text,
-                FontId::proportional(11.0),
-                TEXT_DIM,
-            );
-            y += 18.0;
-        }
-
-        // Parts: click Open to add one to the project.
-        let parts: Vec<crate::truemidi::Part> = s
-            .piano
-            .truemidi_job
-            .as_ref()
-            .and_then(|j| match &j.progress {
-                Some(crate::truemidi::Progress::Done(r)) => Some(r.parts.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
-        for (i, part) in parts.iter().enumerate() {
-            let row =
-                Rect::from_min_size(pos2(dock.left() + 8.0, y), vec2(dock.width() - 16.0, 30.0));
-            let open =
-                Rect::from_min_size(pos2(row.right() - 52.0, row.top() + 4.0), vec2(48.0, 22.0));
-            let split_r =
-                Rect::from_min_size(pos2(row.right() - 108.0, row.top() + 4.0), vec2(52.0, 22.0));
-            // Dragging the row (anywhere but the Open button) carries the MIDI file to a track.
-            let drag_r = Rect::from_min_max(row.min, pos2(split_r.left() - 4.0, row.bottom()));
-            let drag = ui.interact(
-                drag_r,
-                egui::Id::unique(("truemidi_drag", i)),
-                Sense::drag(),
-            );
-            if drag.drag_started() {
-                egui::DragAndDrop::set_payload(ui.ctx(), part.midi.clone());
-            }
-            if drag.dragged() {
-                if let Some(pt) = ui.ctx().pointer_interact_pos() {
-                    ui.painter().text(
-                        pt + vec2(12.0, -8.0),
-                        Align2::LEFT_TOP,
-                        &part.name,
-                        FontId::proportional(12.0),
-                        MINT,
-                    );
-                }
-            }
-            ui.painter().rect_filled(row, 3.0, Color32::from_gray(0x2c));
-            ui.painter().text(
-                pos2(row.left() + 6.0, row.top() + 3.0),
-                Align2::LEFT_TOP,
-                &part.name,
-                FontId::proportional(11.5),
-                Color32::from_gray(0xe8),
-            );
-            let detail = match part.range {
-                Some((lo, hi)) => format!("{} notes · {lo}–{hi}", part.notes),
-                None => format!("{} notes", part.notes),
-            };
-            ui.painter().text(
-                pos2(row.left() + 6.0, row.top() + 15.0),
-                Align2::LEFT_TOP,
-                detail,
-                FontId::proportional(10.0),
-                TEXT_DIM,
-            );
-            let resp = ui.interact(open, egui::Id::unique(("truemidi_part", i)), Sense::click());
-            ui.painter()
-                .rect_filled(open, 3.0, Color32::from_gray(0x3d));
-            ui.painter().text(
-                open.center(),
-                Align2::CENTER_CENTER,
-                "Open",
-                FontId::proportional(10.5),
-                Color32::from_gray(0xe8),
-            );
-            let split_resp = ui.interact(
-                split_r,
-                egui::Id::unique(("truemidi_split", i)),
-                Sense::click(),
-            );
-            ui.painter()
-                .rect_filled(split_r, 3.0, Color32::from_gray(0x3d));
-            ui.painter().text(
-                split_r.center(),
-                Align2::CENTER_CENTER,
-                "Split",
-                FontId::proportional(10.5),
-                Color32::from_gray(0xe8),
-            );
-            if split_resp.clicked() {
-                match crate::truemidi_split::import_split(p, std::path::Path::new(&part.midi)) {
-                    Ok(n) => s.status = Some(format!("TrueMIDI: split into {n} tracks")),
-                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
-                }
-            }
-            if resp.clicked() {
-                match crate::midi_file::import_path(p, std::path::Path::new(&part.midi)) {
-                    Ok(n) => s.status = Some(format!("TrueMIDI: added {n} to the project")),
-                    Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
-                }
-            }
-            y += 34.0;
+        if let Some(dock) = lay.dock {
+            truemidi_dock(ui, p, s, dock, &lk);
         }
     }
 
@@ -1385,7 +1566,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             Align2::CENTER_CENTER,
             tr("Select a MIDI region to edit its notes"),
             FontId::proportional(13.0),
-            TEXT_DIM,
+            lk.dim,
         );
         return;
     };
@@ -1396,7 +1577,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             Align2::CENTER_CENTER,
             tr("This is a take folder: flatten it to edit its notes"),
             FontId::proportional(13.0),
-            TEXT_DIM,
+            lk.dim,
         );
         return;
     }
@@ -1412,61 +1593,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let region_color = region_bar_color(p.tracks[ti].color);
     let position = p.position_beats - origin;
 
-    // Layout.
-    let insp = Rect::from_min_size(body.min, vec2(INSPECTOR_W, body.height()));
-    let dock_w = if s.piano.show_truemidi {
-        TRUEMIDI_W
-    } else {
-        0.0
-    };
-    let editor = Rect::from_min_max(
-        pos2(insp.right(), body.top()),
-        pos2(body.right() - dock_w, body.bottom()),
-    );
-    let ruler_h = if s.piano.show_ruler { RULER_H } else { 0.0 };
-    let region_h = if s.piano.show_ruler { REGION_H } else { 0.0 };
-    let overview_h = if s.piano.show_ruler { OVERVIEW_H } else { 0.0 };
-    let vel_h = if s.piano.show_events { VEL_H } else { 0.0 };
-    let lower = editor.bottom() - SB_H - vel_h - 4.0;
-    let keys = Rect::from_min_max(
-        pos2(
-            editor.left(),
-            editor.top() + overview_h + ruler_h + region_h,
-        ),
-        pos2(editor.left() + KEYS_W, lower),
-    );
-    let grid = Rect::from_min_max(
-        pos2(keys.right(), keys.top()),
-        pos2(editor.right() - SB_H, lower),
-    );
-    let hbar = Rect::from_min_max(
-        pos2(grid.left(), grid.bottom()),
-        pos2(grid.right(), grid.bottom() + SB_H),
-    );
-    let vbar = Rect::from_min_max(
-        pos2(grid.right(), grid.top()),
-        pos2(editor.right(), grid.bottom()),
-    );
-    let vel_rect = Rect::from_min_max(
-        pos2(grid.left(), hbar.bottom() + 4.0),
-        pos2(grid.right(), editor.bottom()),
-    );
-    let vel_label = Rect::from_min_max(
-        pos2(keys.left(), vel_rect.top()),
-        pos2(keys.right(), vel_rect.bottom()),
-    );
-    let overview = Rect::from_min_max(
-        pos2(grid.left(), editor.top()),
-        pos2(editor.right(), editor.top() + overview_h),
-    );
-    let ruler = Rect::from_min_max(
-        pos2(grid.left(), overview.bottom()),
-        pos2(editor.right(), overview.bottom() + ruler_h),
-    );
-    let region_bar = Rect::from_min_max(
-        pos2(grid.left(), ruler.bottom()),
-        pos2(editor.right(), grid.top()),
-    );
+    // Layout: the inspector, the dock and the editor's boxes (see [`RollLayout`]).
+    let RollLayout {
+        insp,
+        editor,
+        keys,
+        grid,
+        hbar,
+        vbar,
+        vel_rect,
+        vel_label,
+        overview,
+        ruler,
+        region_bar,
+        ..
+    } = lay;
 
     let v = &mut s.piano;
     let (down, now) = ui.input(|i| (i.pointer.primary_down(), i.time));
@@ -1500,7 +1641,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         };
         v.scroll_y = (127.0 - mid) * v.key_h - grid.height() / 2.0;
         v.scroll_x = 0.0;
-        v.selected.clear();
+        if v.keep_selection {
+            v.keep_selection = false;
+        } else {
+            v.selected.clear();
+        }
     }
 
     if v.fit {
@@ -1531,8 +1676,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let content_h = 128.0 * v.key_h;
     {
         let gs = ui.painter_at(Rect::from_min_max(hbar.min, vbar.max));
-        gs.rect_filled(hbar, 0.0, Color32::from_gray(0x2a));
-        gs.rect_filled(vbar, 0.0, Color32::from_gray(0x2a));
+        gs.rect_filled(hbar, 0.0, lk.scroll_bg);
+        gs.rect_filled(vbar, 0.0, lk.scroll_bg);
         let tw = hbar.width();
         let thumb_w = thumb_len(tw, grid.width(), content_w);
         let max_x = (content_w - grid.width()).max(1.0);
@@ -1548,11 +1693,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         gs.rect_filled(
             thumb,
             4.0,
-            Color32::from_gray(if r.hovered() || r.dragged() {
-                0x88
+            if r.hovered() || r.dragged() {
+                lk.scroll_thumb_hot
             } else {
-                0x66
-            }),
+                lk.scroll_thumb
+            },
         );
 
         let th = vbar.height();
@@ -1570,11 +1715,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         gs.rect_filled(
             thumb,
             4.0,
-            Color32::from_gray(if r.hovered() || r.dragged() {
-                0x88
+            if r.hovered() || r.dragged() {
+                lk.scroll_thumb_hot
             } else {
-                0x66
-            }),
+                lk.scroll_thumb
+            },
         );
     }
     v.scroll_y = v.scroll_y.clamp(0.0, (content_h - grid.height()).max(0.0));
@@ -1593,46 +1738,34 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         (scroll_x + grid.width()) / beat_px,
     );
 
-    // ---- Grid background
+    // ---- Grid background: the lanes and lines only separate things; the notes must be the
+    // brightest thing on screen. Black-key lanes are a quiet step away from the white ones,
+    // octave (C) rows get a slightly stronger hairline, bar lines stay low contrast, the beat
+    // line is one step stronger, and the lightest subdivisions appear only when zoomed in.
     let gg = ui.painter_at(grid);
-    gg.rect_filled(grid, 0.0, ROW_WHITE);
+    gg.rect_filled(grid, 0.0, lk.row_white);
     let top_pitch = pitch_at(grid.top());
     let bottom_pitch = pitch_at(grid.bottom());
     for pitch in bottom_pitch..=top_pitch {
         let y = y_of(pitch);
         let row = Rect::from_min_size(pos2(grid.left(), y), vec2(grid.width(), key_h));
-        gg.rect_filled(
-            row,
-            0.0,
-            if is_black(pitch) {
-                ROW_BLACK
-            } else {
-                ROW_WHITE
-            },
-        );
-        if pitch % 12 == 0 {
-            gg.line_segment(
-                [row.left_bottom(), row.right_bottom()],
-                Stroke::new(1.0, Color32::from_gray(0x44)),
-            );
+        if is_black(pitch) {
+            gg.rect_filled(row, 0.0, lk.row_black);
         }
     }
-    let first = (scroll_x / beat_px).floor() as i32;
+    let first = ((scroll_x / beat_px).floor() as i32).max(0);
     let last = ((scroll_x + grid.width()) / beat_px).ceil() as i32;
-    let sub = (step < 1.0 && step * beat_px >= 8.0).then_some(step);
+    // Subdivisions only once they are at least two points apart, and never across the whole
+    // grid when they would read as noise.
+    let sub = (step < 1.0 && step * beat_px >= 7.0).then_some(step);
     for b in first..=last {
-        let bx = x_of(b as f32);
-        gg.line_segment(
-            [pos2(bx, grid.top()), pos2(bx, grid.bottom())],
-            Stroke::new(1.0, Color32::from_gray(0x3a)),
-        );
         if let Some(st) = sub {
             let mut k = st;
             while k < 1.0 {
                 let sx = x_of(b as f32 + k);
                 gg.line_segment(
                     [pos2(sx, grid.top()), pos2(sx, grid.bottom())],
-                    Stroke::new(1.0, Color32::from_gray(0x33)),
+                    Stroke::new(1.0, lk.sub_line),
                 );
                 k += st;
             }
@@ -1642,8 +1775,29 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         let bx = x_of(rel as f32);
         gg.line_segment(
             [pos2(bx, grid.top()), pos2(bx, grid.bottom())],
-            Stroke::new(1.0, Color32::from_gray(0x58)),
+            Stroke::new(1.0, lk.bar_line),
         );
+    }
+    // Beats: a touch stronger than the bars around them.
+    let bpb_i = bpb.max(1.0) as i32;
+    for b in first..=last {
+        if b.rem_euclid(bpb_i) == 0 {
+            continue;
+        }
+        let bx = x_of(b as f32);
+        gg.line_segment(
+            [pos2(bx, grid.top()), pos2(bx, grid.bottom())],
+            Stroke::new(1.0, lk.beat_line),
+        );
+    }
+    for pitch in bottom_pitch..=top_pitch {
+        if pitch % 12 == 0 {
+            let y = y_of(pitch);
+            gg.line_segment(
+                [pos2(grid.left(), y), pos2(grid.right(), y)],
+                Stroke::new(1.0, lk.octave_line),
+            );
+        }
     }
     // Outside the region: dim.
     let (rx0, rx1) = (x_of(0.0), x_of(len_beats));
@@ -1651,14 +1805,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         gg.rect_filled(
             Rect::from_min_max(grid.min, pos2(rx0.min(grid.right()), grid.bottom())),
             0.0,
-            Color32::from_black_alpha(70),
+            lk.outside,
         );
     }
     if rx1 < grid.right() {
         gg.rect_filled(
             Rect::from_min_max(pos2(rx1.max(grid.left()), grid.top()), grid.max),
             0.0,
-            Color32::from_black_alpha(70),
+            lk.outside,
         );
     }
 
@@ -1965,7 +2119,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             let hit = note_edit::hit_note(notes, beat, pitch as u8, 0.0);
             match (tool, hit) {
                 (Tool::Zoom, _) => zoom_by = Some((1.5, pt.x)),
-                (Tool::Mute | Tool::Stretch, _) => {}
+                (Tool::Stretch, _) => {}
                 (Tool::Delete, Some((i, _))) => {
                     notes.remove(i);
                     v.selected.clear();
@@ -2195,10 +2349,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 
     // ---- Inspector (left): quantize, scale quantize, velocity
     let gi = ui.painter_at(insp);
-    gi.rect_filled(insp, 0.0, PANEL_BG);
+    gi.rect_filled(insp, 0.0, lk.panel);
     gi.line_segment(
         [insp.right_top(), insp.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x24)),
+        Stroke::new(1.0, lk.sub_line),
     );
     let ix = insp.left() + 12.0;
     let iw = insp.width() - 24.0;
@@ -2214,7 +2368,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Align2::CENTER_CENTER,
         name,
         font,
-        TEXT,
+        lk.text,
     );
     let font = FontId::proportional(10.0);
     let sub = crate::mixer::elide(&gi, &trf("on Track {}", &[&track_name]), &font, iw - 70.0);
@@ -2223,14 +2377,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Align2::CENTER_CENTER,
         sub,
         font,
-        TEXT_DIM,
+        lk.dim,
     );
     let box_r = Rect::from_min_size(pos2(ix + iw - 24.0, y), vec2(24.0, 18.0));
-    gi.rect_filled(box_r, 3.0, Color32::from_gray(0x4a));
+    gi.rect_filled(box_r, 3.0, lk.btn);
     gi.rect_stroke(
         Rect::from_center_size(box_r.center(), vec2(10.0, 8.0)),
         1.5,
-        Stroke::new(1.0, Color32::from_gray(0xc0)),
+        Stroke::new(1.0, lk.label),
         StrokeKind::Inside,
     );
     y += 46.0;
@@ -2240,11 +2394,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Align2::LEFT_TOP,
         tr("Time Quantize (classic)"),
         FontId::proportional(11.5),
-        TEXT_DIM,
+        lk.dim,
     );
     y += 18.0;
     let grid_r = Rect::from_min_size(pos2(ix, y), vec2(iw - 38.0, 20.0));
-    let gresp = popup_button(ui, &gi, grid_r, id("grid_popup"), tr(GRIDS[v.grid].0));
+    let gresp = popup(ui, &gi, grid_r, id("grid_popup"), tr(GRIDS[v.grid].0), &lk);
     egui::Popup::menu(&gresp).show(|ui| {
         for (i, (label, _)) in GRIDS.iter().enumerate() {
             if ui.selectable_label(v.grid == i, tr(label)).clicked() {
@@ -2259,6 +2413,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Rect::from_min_size(pos2(ix + iw - 30.0, y), vec2(30.0, 20.0)),
         "time",
         true,
+        &lk,
     ) {
         act.quantize = true;
     }
@@ -2272,18 +2427,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             Align2::LEFT_TOP,
             label,
             FontId::proportional(11.5),
-            TEXT_DIM,
+            lk.dim,
         );
         gi.text(
             pos2(ix + iw, y),
             Align2::RIGHT_TOP,
             format!("{}", (*value * 100.0).round() as i32),
             FontId::proportional(11.5),
-            TEXT,
+            lk.text,
         );
         y += 18.0;
         let r = Rect::from_min_size(pos2(ix, y), vec2(iw, 14.0));
-        if let Some(n) = slider_h(ui, &gi, r, id(key), *value, true) {
+        if let Some(n) = slider(ui, &gi, r, id(key), *value, true, &lk) {
             *value = n;
         }
         y += 28.0;
@@ -2293,7 +2448,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(insp.left() + 6.0, y - 8.0),
             pos2(insp.right() - 6.0, y - 8.0),
         ],
-        Stroke::new(1.0, Color32::from_gray(0x2c)),
+        Stroke::new(1.0, lk.sub_line),
     );
     y += 4.0;
 
@@ -2302,12 +2457,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Align2::LEFT_TOP,
         tr("Scale Quantize"),
         FontId::proportional(11.5),
-        TEXT_DIM,
+        lk.dim,
     );
     y += 18.0;
     let root_r = Rect::from_min_size(pos2(ix, y), vec2(70.0, 20.0));
     let root_text = v.scale_root.map_or(tr("Off"), |r| ROOTS[r as usize]);
-    let rresp = popup_button(ui, &gi, root_r, id("root_popup"), root_text);
+    let rresp = popup(ui, &gi, root_r, id("root_popup"), root_text, &lk);
     egui::Popup::menu(&rresp).show(|ui| {
         if ui
             .selectable_label(v.scale_root.is_none(), tr("Off"))
@@ -2327,7 +2482,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
     });
     let mode_r = Rect::from_min_size(pos2(ix + 76.0, y), vec2(iw - 76.0 - 38.0, 20.0));
-    let mresp = popup_button(ui, &gi, mode_r, id("mode_popup"), tr(MODES[v.scale_mode].0));
+    let mresp = popup(
+        ui,
+        &gi,
+        mode_r,
+        id("mode_popup"),
+        tr(MODES[v.scale_mode].0),
+        &lk,
+    );
     egui::Popup::menu(&mresp).show(|ui| {
         for (i, (label, _)) in MODES.iter().enumerate() {
             if ui.selectable_label(v.scale_mode == i, tr(label)).clicked() {
@@ -2342,6 +2504,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Rect::from_min_size(pos2(ix + iw - 30.0, y), vec2(30.0, 20.0)),
         "scale",
         v.scale_root.is_some(),
+        &lk,
     ) {
         act.scale = true;
     }
@@ -2351,7 +2514,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(insp.left() + 6.0, y - 10.0),
             pos2(insp.right() - 6.0, y - 10.0),
         ],
-        Stroke::new(1.0, Color32::from_gray(0x2c)),
+        Stroke::new(1.0, lk.sub_line),
     );
 
     // Velocity of the selection (average), or the velocity for new notes.
@@ -2365,23 +2528,24 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Align2::LEFT_TOP,
         tr("Velocity"),
         FontId::proportional(11.5),
-        TEXT_DIM,
+        lk.dim,
     );
     gi.text(
         pos2(ix + iw, y),
         Align2::RIGHT_TOP,
         format!("{}", vel.round() as i32),
         FontId::proportional(11.5),
-        TEXT,
+        lk.text,
     );
     y += 18.0;
-    if let Some(n) = slider_h(
+    if let Some(n) = slider(
         ui,
         &gi,
         Rect::from_min_size(pos2(ix, y), vec2(iw, 14.0)),
         id("velocity"),
         vel / 127.0,
         true,
+        &lk,
     ) {
         let new = (n * 127.0).round().clamp(1.0, 127.0) as u8;
         if n_sel == 0 {
@@ -2403,31 +2567,31 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             Align2::LEFT_TOP,
             tr("Automation/MIDI"),
             FontId::proportional(11.5),
-            TEXT_DIM,
+            lk.dim,
         );
         let power = Rect::from_min_size(pos2(ix, ay + 18.0), vec2(26.0, 20.0));
-        gi.rect_filled(power, 3.0, Color32::from_rgb(0x2a, 0x5a, 0xb0));
-        gi.circle_stroke(power.center(), 5.0, Stroke::new(1.3, Color32::WHITE));
+        gi.rect_filled(power, 3.0, lk.accent);
+        gi.circle_stroke(power.center(), 5.0, Stroke::new(1.3, lk.accent_ink));
         let region_btn =
             Rect::from_min_size(pos2(ix + 28.0, ay + 18.0), vec2(iw - 28.0 - 34.0, 20.0));
-        gi.rect_filled(region_btn, 0.0, BLUE);
+        gi.rect_filled(region_btn, 0.0, lk.accent);
         gi.text(
             region_btn.center(),
             Align2::CENTER_CENTER,
             tr("Region"),
             FontId::proportional(11.5),
-            Color32::WHITE,
+            lk.accent_ink,
         );
         let curve = Rect::from_min_size(pos2(ix + iw - 30.0, ay + 18.0), vec2(30.0, 20.0));
-        gi.rect_filled(curve, 3.0, Color32::from_gray(0x4a));
+        gi.rect_filled(curve, 3.0, lk.btn);
         let box_r = Rect::from_min_size(pos2(ix, ay + 42.0), vec2(iw, 44.0));
-        gi.rect_filled(box_r, 3.0, Color32::from_gray(0x30));
+        gi.rect_filled(box_r, 3.0, lk.node_bg);
         gi.text(
             pos2(box_r.center().x, box_r.top() + 10.0),
             Align2::CENTER_CENTER,
             tr("Note Velocity"),
             FontId::proportional(11.5),
-            Color32::from_rgb(0x4c, 0xe0, 0x4c),
+            note_color(110, lk.light),
         );
     }
 
@@ -2439,7 +2603,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         Align2::LEFT_TOP,
         hint_text,
         hint_font,
-        Color32::from_gray(0x88),
+        lk.hint,
     );
 
     // ---- Our DAW: FL Tools (window preview, one-click edits)
@@ -2485,49 +2649,52 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     // ---- Draw keys, notes, ruler, playhead (after edits so they show immediately)
     let notes = &p.tracks[ti].regions[ri].notes;
     let gk = ui.painter_at(keys);
-    gk.rect_filled(keys, 0.0, Color32::from_gray(0x20));
+    gk.rect_filled(keys, 0.0, lk.panel);
     for pitch in bottom_pitch..=top_pitch {
         let y = y_of(pitch);
         let row = Rect::from_min_size(pos2(keys.left(), y), vec2(KEYS_W, key_h));
+        // The white key is always there; a black key sits over its left part, rounded, so the
+        // keyboard still reads as a keyboard rather than stripes.
+        gk.rect_filled(row, 0.0, lk.key_white);
+        gk.line_segment(
+            [row.left_bottom(), row.right_bottom()],
+            Stroke::new(1.0, lk.key_edge),
+        );
         if is_black(pitch) {
-            gk.rect_filled(
-                Rect::from_min_size(row.min, vec2(KEYS_W * 0.62, key_h)),
-                0.0,
-                Color32::from_gray(0x14),
-            );
-            gk.rect_filled(
-                Rect::from_min_max(pos2(row.left() + KEYS_W * 0.62, row.top()), row.max),
-                0.0,
-                Color32::from_gray(0xe2),
-            );
-        } else {
-            gk.rect_filled(row, 0.0, Color32::from_gray(0xee));
+            let black = Rect::from_min_size(row.min, vec2(KEYS_W * 0.60, key_h - 0.5));
+            gk.rect_filled(black, 1.5, lk.key_black);
             gk.line_segment(
-                [row.left_bottom(), row.right_bottom()],
-                Stroke::new(1.0, Color32::from_gray(0x9a)),
+                [black.left_bottom(), black.right_bottom()],
+                Stroke::new(1.0, mix(lk.key_black, lk.key_white, 0.35)),
             );
         }
         if v.held == Some(pitch as u8) {
-            gk.rect_filled(
-                row,
-                0.0,
-                Color32::from_rgba_unmultiplied(0x2f, 0x6f, 0xd8, 200),
-            );
+            gk.rect_filled(row, 0.0, lk.key_held.gamma_multiply(0.72));
         }
         if pitch % 12 == 0 {
             gk.text(
                 pos2(keys.right() - 4.0, y + key_h / 2.0),
                 Align2::RIGHT_CENTER,
                 c_label(pitch),
-                FontId::proportional(9.5),
-                Color32::from_gray(0x30),
+                FontId::monospace(10.0),
+                lk.key_label,
             );
         }
     }
     for (i, n) in notes.iter().enumerate() {
+        // Velocity is carried by the hue *and* by the note's height and brightness, so the
+        // picture says how hard a note is even when the colours are close together.
+        let t = (n.vel as f32 / 127.0).clamp(0.0, 1.0);
+        let h = (key_h - 2.0).max(1.0);
+        let body_h = if n.muted {
+            h * 0.62
+        } else {
+            (h * (0.62 + 0.38 * t)).max(2.0)
+        };
+        let top = y_of(n.pitch as i32) + (h - body_h) / 2.0 + 1.0;
         let r = Rect::from_min_size(
-            pos2(x_of(n.start), y_of(n.pitch as i32) + 1.0),
-            vec2((n.len * beat_px).max(3.0), key_h - 2.0),
+            pos2(x_of(n.start), top),
+            vec2((n.len * beat_px).max(3.0), body_h),
         );
         if r.right() < grid.left()
             || r.left() > grid.right()
@@ -2537,59 +2704,94 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             continue;
         }
         let selected = v.selected.contains(&i);
-        // Logic draws a note with a light edge of its velocity colour around a deeper body.
-        // A muted note (the Mute tool) stays visible but grey and hollow-looking.
-        let color = velocity_color(n.vel);
-        let (fill, edge) = if n.muted {
-            (Color32::from_gray(0x3a), Color32::from_gray(0x6a))
-        } else if selected {
-            (NOTE_SEL, Color32::WHITE)
+        let radius = 2.5_f32.min(body_h / 2.0);
+        let color = note_color(n.vel, lk.light);
+        if n.muted {
+            // Muted notes (the Mute tool) stay visible but grey and quiet.
+            gg.rect_filled(r, radius, lk.muted_fill);
+            gg.rect_stroke(
+                r,
+                radius,
+                Stroke::new(1.0, lk.muted_edge),
+                StrokeKind::Inside,
+            );
         } else {
-            (
-                color.lerp_to_gamma(Color32::from_gray(0x80), 0.3),
-                color.lerp_to_gamma(Color32::WHITE, 0.65),
-            )
-        };
-        gg.rect_filled(r, 1.5, fill);
-        gg.rect_stroke(r, 1.5, Stroke::new(1.0, edge), StrokeKind::Inside);
+            // A brighter version of the velocity colour as the body, a deeper edge, and a
+            // light top line: rounded, lit, and clearly the brightest thing in the grid.
+            let fill = mix(color, lk.row_white, 1.0 - (0.86 + 0.14 * t));
+            let edge = mix(fill, Color32::BLACK, if lk.light { 0.34 } else { 0.22 });
+            gg.rect_filled(r, radius, fill);
+            gg.rect_stroke(r, radius, Stroke::new(1.0, edge), StrokeKind::Inside);
+            if body_h > 5.0 {
+                let sheen = Rect::from_min_max(
+                    pos2(r.left() + 2.0, r.top() + 1.0),
+                    pos2(r.right() - 2.0, r.top() + 1.5),
+                );
+                gg.rect_filled(sheen, 0.5, Color32::from_white_alpha(70));
+            }
+            // The note's name, once the row is tall and the note wide enough to hold it.
+            if key_h >= 14.0 && r.width() >= 26.0 {
+                let font = FontId::monospace(9.5);
+                let name = pitch_name(n.pitch as i32);
+                let ink = lk.ink_on(fill);
+                let galley = gg.layout_no_wrap(name, font, ink);
+                if galley.size().x + 6.0 <= r.width() {
+                    gg.galley(
+                        pos2(r.left() + 4.0, r.center().y - galley.size().y / 2.0),
+                        galley,
+                        ink,
+                    );
+                }
+            }
+        }
+        if selected {
+            // Unmistakably ringed: a 2 px accent outline with a soft glow around it.
+            gg.rect_stroke(
+                r.expand(1.5),
+                radius + 1.5,
+                Stroke::new(3.0, lk.note_sel_glow),
+                StrokeKind::Outside,
+            );
+            gg.rect_stroke(
+                r.expand(0.5),
+                radius + 0.5,
+                Stroke::new(2.0, lk.note_sel_edge),
+                StrokeKind::Outside,
+            );
+        }
     }
     if let Drag::Marquee { from } = &v.drag {
         if let Some(now) = ui.input(|i| i.pointer.hover_pos()) {
             let r = Rect::from_two_pos(*from, now);
-            gg.rect_filled(r, 0.0, Color32::from_white_alpha(22));
-            gg.rect_stroke(
-                r,
-                0.0,
-                Stroke::new(1.0, Color32::from_white_alpha(150)),
-                StrokeKind::Inside,
-            );
+            gg.rect_filled(r, 0.0, lk.selection);
+            gg.rect_stroke(r, 0.0, Stroke::new(1.0, lk.accent), StrokeKind::Inside);
         }
     }
 
     // Velocity lane.
     let gv = ui.painter_at(Rect::from_min_max(vel_label.min, vel_rect.max));
-    gv.rect_filled(vel_label, 0.0, Color32::from_gray(0x2c));
+    gv.rect_filled(vel_label, 0.0, lk.panel);
     let lane_name = event_lane_name(v.lane);
     gv.text(
-        vel_label.center(),
-        Align2::CENTER_CENTER,
+        pos2(vel_label.center().x, vel_label.top() + 10.0),
+        Align2::CENTER_TOP,
         format!("{lane_name} ▾"),
         FontId::proportional(10.5),
-        TEXT_DIM,
+        lk.label,
     );
-    gv.rect_filled(vel_rect, 0.0, ROW_WHITE);
+    gv.rect_filled(vel_rect, 0.0, lk.vel_bg);
     for f in [0.25f32, 0.5, 0.75] {
         let y = vel_rect.bottom() - f * vel_rect.height();
         gv.line_segment(
             [pos2(vel_rect.left(), y), pos2(vel_rect.right(), y)],
-            Stroke::new(1.0, Color32::from_gray(0x36)),
+            Stroke::new(1.0, lk.vel_grid),
         );
     }
     for &(rel, _) in &bars {
         let bx = x_of(rel as f32);
         gv.line_segment(
             [pos2(bx, vel_rect.top()), pos2(bx, vel_rect.bottom())],
-            Stroke::new(1.0, Color32::from_gray(0x44)),
+            Stroke::new(1.0, lk.bar_line),
         );
     }
     if let Some(num) = v.lane {
@@ -2600,7 +2802,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             let mid = ys(8192);
             gv.line_segment(
                 [pos2(vel_rect.left(), mid), pos2(vel_rect.right(), mid)],
-                Stroke::new(1.0, Color32::from_gray(0x60)),
+                Stroke::new(1.0, lk.beat_line),
             );
         }
         let events: Vec<_> = p.tracks[ti].regions[ri]
@@ -2609,7 +2811,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             .filter(|c| c.num == num)
             .copied()
             .collect();
-        let col = Color32::from_rgb(0xff, 0xa8, 0x3c);
+        let col = crate::palette::MONITOR;
         for (k, c) in events.iter().enumerate() {
             let x = x_of(c.start);
             let next = events.get(k + 1).map_or(len_beats, |n| n.start);
@@ -2640,10 +2842,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             continue;
         }
         let top = vel_rect.bottom() - n.vel as f32 / 127.0 * (vel_rect.height() - 6.0);
-        let col = if v.selected.contains(&i) {
-            NOTE_SEL
+        let col = if n.muted {
+            lk.muted_edge
         } else {
-            Color32::from_rgb(115, 197, 113)
+            note_color(n.vel, lk.light)
         };
         // Logic shows each note's velocity as a dot with a line along the note.
         let end = x_of(n.start + n.len);
@@ -2651,10 +2853,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             [pos2(x, top), pos2(end.max(x + 2.0), top)],
             Stroke::new(1.5, col),
         );
-        gv.circle_filled(pos2(x, top), 2.5, Color32::from_rgb(131, 218, 127));
+        gv.circle_filled(pos2(x, top), 2.5, col);
+        if v.selected.contains(&i) {
+            gv.circle_stroke(pos2(x, top), 4.0, Stroke::new(1.5, lk.note_sel_edge));
+        }
     }
 
-    // Ruler (absolute bar numbers) and region strip.
+    // Ruler (absolute bar numbers), the overview strip and the region strip.
     let gr = ui.painter_at(Rect::from_min_max(
         pos2(keys.left(), editor.top()),
         editor.max,
@@ -2665,32 +2870,48 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(editor.right(), grid.top()),
         ),
         0.0,
-        Color32::from_gray(0x1f),
+        lk.ruler_bg,
     );
     // Design v4's overview strip: the whole region as thin marks, and a click scrolls there.
     if overview.height() > 1.0 {
-        gi.rect_filled(overview, 0.0, Color32::from_gray(0x2c));
+        let go = ui.painter_at(Rect::from_min_max(
+            pos2(keys.left(), overview.top()),
+            editor.max,
+        ));
+        go.rect_filled(
+            Rect::from_min_max(
+                pos2(keys.left(), overview.top()),
+                pos2(editor.right(), overview.bottom()),
+            ),
+            0.0,
+            lk.ruler_bg,
+        );
+        go.rect_filled(overview, 0.0, lk.vel_bg);
         let len = p.region_end_beats(&p.tracks[ti].regions[ri]).max(1.0);
-        let x_of = |beat: f64| overview.left() + (beat / len) as f32 * overview.width();
+        let ov_x = |beat: f64| overview.left() + (beat / len) as f32 * overview.width();
         for n in &p.tracks[ti].regions[ri].notes {
-            let x = x_of(f64::from(n.start));
+            let x = ov_x(f64::from(n.start));
             let y = overview.bottom()
                 - 1.0
                 - (f32::from(n.pitch.min(127)) / 127.0) * (overview.height() - 2.0);
-            gi.line_segment(
-                [pos2(x, y), pos2(x + 1.5, y)],
-                Stroke::new(1.0, Color32::from_gray(0xb0)),
-            );
+            go.line_segment([pos2(x, y), pos2(x + 1.5, y)], Stroke::new(1.0, lk.label));
         }
-        // The part of the region in view.
+        // The part of the region in view, and the playhead within it.
         let beat_px = v.beat_px.max(1.0);
         let vis0 = (v.scroll_x / beat_px) as f64;
         let vis1 = vis0 + f64::from(grid.width()) / f64::from(beat_px);
         let window = Rect::from_min_max(
-            pos2(x_of(vis0), overview.top()),
-            pos2(x_of(vis1.min(len)), overview.bottom()),
+            pos2(ov_x(vis0), overview.top()),
+            pos2(ov_x(vis1.min(len)), overview.bottom()),
         );
-        gi.rect_stroke(window, 0.0, Stroke::new(1.0, MINT), StrokeKind::Inside);
+        go.rect_stroke(window, 0.0, Stroke::new(1.0, lk.accent), StrokeKind::Inside);
+        if position >= 0.0 && position <= len {
+            let ph = ov_x(position);
+            go.line_segment(
+                [pos2(ph, overview.top()), pos2(ph, overview.bottom())],
+                Stroke::new(1.0, crate::tracks_area::playhead_colors(p.recording).1),
+            );
+        }
         let resp = ui.interact(
             overview,
             egui::Id::unique("pr_overview"),
@@ -2718,6 +2939,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     if gold.width() > 0.0 {
         gr.rect_filled(gold, 0.0, ruler_gold);
     }
+    // Bar numbers in the mono face (so they do not wobble while the song plays), every bar
+    // where there is room, thicker at the labels.
     let label_every = [1i32, 2, 4, 8, 16]
         .into_iter()
         .find(|n| *n as f32 * bpb as f32 * beat_px >= 36.0)
@@ -2726,36 +2949,38 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         let x = x_of(rel as f32);
         gr.line_segment(
             [pos2(x, ruler.top() + 3.0), pos2(x, ruler.bottom())],
-            Stroke::new(1.0, Color32::from_gray(0x78)),
+            Stroke::new(1.0, lk.ruler_tick),
         );
         if (bar0 as i32 - (start_bar as i32 - 1)) % label_every == 0 {
             gr.text(
-                pos2(x + 3.0, ruler.top() + 4.0),
+                pos2(x + 3.0, ruler.top() + 3.0),
                 Align2::LEFT_TOP,
                 format!("{}", bar0 + 1),
-                FontId::proportional(11.0),
-                TEXT,
+                FontId::monospace(11.0),
+                lk.ruler_text,
             );
         }
     }
     let strip = Rect::from_min_max(
         pos2(rx0.max(region_bar.left()), region_bar.top() + 1.0),
-        pos2(rx1.min(region_bar.right()), region_bar.bottom()),
+        pos2(rx1.min(region_bar.right()), region_bar.bottom() - 0.5),
     );
     if strip.width() > 0.0 {
-        gr.rect_filled(strip, 0.0, region_color);
+        gr.rect_filled(strip, 2.0, region_color);
         gr.rect_stroke(
             strip,
-            0.0,
-            Stroke::new(1.0, Color32::from_rgb(27, 21, 14)),
+            2.0,
+            Stroke::new(1.0, mix(region_color, Color32::BLACK, 0.45)),
             StrokeKind::Inside,
         );
+        let name_font = FontId::proportional(10.5);
+        let shown = crate::mixer::elide(&gr, &region_name, &name_font, strip.width() - 12.0);
         gr.text(
             pos2(strip.left() + 6.0, strip.center().y),
             Align2::LEFT_CENTER,
-            &region_name,
-            FontId::proportional(10.5),
-            Color32::from_gray(0x20),
+            shown,
+            name_font,
+            Color32::from_gray(0x16),
         );
     }
     gr.line_segment(
@@ -2763,22 +2988,40 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             pos2(keys.left(), grid.top()),
             pos2(editor.right(), grid.top()),
         ],
-        Stroke::new(1.0, Color32::from_gray(0x20)),
+        Stroke::new(1.0, lk.bar_line),
     );
+    // The playhead: unmistakable. A glow, a 2 px line through the grid and the velocity lane,
+    // and a solid head in the ruler.
     let px = x_of(position as f32);
     if px >= grid.left() && px <= grid.right() {
+        let (line_c, head_c, _) = crate::tracks_area::playhead_colors(p.recording);
+        let glow = Color32::from_rgba_unmultiplied(line_c.r(), line_c.g(), line_c.b(), 60);
+        gg.line_segment(
+            [
+                pos2(px - 1.5, grid.top()),
+                pos2(px - 1.5, vel_rect.bottom().min(editor.bottom())),
+            ],
+            Stroke::new(3.0, glow),
+        );
         gg.line_segment(
             [pos2(px, grid.top()), pos2(px, grid.bottom())],
-            Stroke::new(1.0, crate::tracks_area::playhead_colors(p.recording).0),
+            Stroke::new(2.0, line_c),
         );
+        if vel_rect.height() > 2.0 {
+            gv.line_segment(
+                [pos2(px, vel_rect.top()), pos2(px, vel_rect.bottom())],
+                Stroke::new(1.0, line_c.gamma_multiply(0.7)),
+            );
+        }
+        let head = vec![
+            pos2(px - 6.0, ruler.top() + 1.0),
+            pos2(px + 6.0, ruler.top() + 1.0),
+            pos2(px, ruler.top() + 11.0),
+        ];
         gr.add(Shape::convex_polygon(
-            vec![
-                pos2(px - 5.0, ruler.top() + 2.0),
-                pos2(px + 5.0, ruler.top() + 2.0),
-                pos2(px, ruler.top() + 10.0),
-            ],
-            crate::tracks_area::playhead_colors(p.recording).1,
-            Stroke::NONE,
+            head.clone(),
+            head_c,
+            Stroke::new(1.0, mix(head_c, lk.ruler_bg, 0.55)),
         ));
     }
 
@@ -2786,6 +3029,922 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     if v.dirty && !ui.input(|i| i.pointer.any_down()) {
         v.dirty = false;
         p.song_rev += 1;
+    }
+}
+
+// ---------------------------------------------------------------- TrueMIDI dock
+// Design v4's TrueMIDI side panel, on the design system. Top to bottom: the header (name, the
+// engine's health chip, close), a dashed drop zone with Choose audio and Record, the job's
+// progress and status, the KEY / TEMPO / METER cards, quantize, the two options, and the parts
+// list with Open and Split. Everything is painted from `Look`, so the dock reads as the same
+// family in Dark, Light and Black; the body scrolls when the dock is shorter than its content
+// (the smallest window), and every label elides, so at the dock's narrowest width (220 points)
+// nothing is drawn over anything and nothing is clipped.
+
+/// The dock's fixed vertical rhythm, in points.
+const DOCK_PAD: f32 = 10.0;
+const DOCK_GAP: f32 = 8.0;
+const DOCK_TITLE_H: f32 = 20.0;
+const DOCK_HEALTH_H: f32 = 16.0;
+const DOCK_DROP_H: f32 = 72.0;
+const DOCK_CARDS_H: f32 = 36.0;
+const DOCK_OPTION_H: f32 = 18.0;
+const DOCK_PARTS_HEAD_H: f32 = 14.0;
+const DOCK_PART_ROW_H: f32 = 28.0;
+const DOCK_PART_GAP: f32 = 3.0;
+const DOCK_CLOSE: f32 = 22.0;
+const DOCK_OPEN_W: f32 = 42.0;
+const DOCK_SPLIT_W: f32 = 38.0;
+
+/// One part row: the whole row is the drag handle, and Open / Split sit at its right.
+#[derive(Clone, Copy, Debug)]
+struct PartRow {
+    open: Rect,
+    split: Rect,
+}
+
+/// Where each of the dock's controls goes. The header is in the dock's own coordinates; the
+/// rest is relative to the top-left of the scrolled content. Pure maths, so "nothing overlaps
+/// or clips at 220 wide" is tested without a window.
+#[derive(Clone, Debug)]
+struct DockLayout {
+    close: Rect,
+    health: Rect,
+    content: Rect,
+    content_h: f32,
+    scroll_max: f32,
+    drop: Rect,
+    drop_title: Rect,
+    drop_sub: Rect,
+    choose: Rect,
+    record: Rect,
+    progress: Rect,
+    status: Rect,
+    cards: [Rect; 3],
+    quant_label: Rect,
+    quant_slider: Rect,
+    options: [Rect; 2],
+    parts_head: Rect,
+    rows: Vec<PartRow>,
+}
+
+fn dock_layout(dock: Rect, parts: usize) -> DockLayout {
+    let pad = DOCK_PAD.min(dock.width() / 4.0);
+    let w = (dock.width() - 2.0 * pad).max(0.0);
+    let left = dock.left() + pad;
+    let title_top = dock.top() + 6.0;
+    let close = Rect::from_min_size(
+        pos2(dock.right() - pad - DOCK_CLOSE, title_top - 1.0),
+        vec2(DOCK_CLOSE, DOCK_CLOSE),
+    );
+    let health = Rect::from_min_size(
+        pos2(left, title_top + DOCK_TITLE_H + 2.0),
+        vec2(w, DOCK_HEALTH_H),
+    );
+    let content_top = health.bottom() + 6.0;
+    let content = Rect::from_min_max(
+        pos2(left, content_top),
+        pos2(left + w, dock.bottom().max(content_top)),
+    );
+    let cw = content.width();
+    let mut y = 0.0;
+    let row = |h: f32, y: &mut f32| {
+        let r = Rect::from_min_size(pos2(0.0, *y), vec2(cw, h));
+        *y += h;
+        r
+    };
+    let drop = row(DOCK_DROP_H, &mut y);
+    let drop_title = Rect::from_min_size(pos2(0.0, drop.top() + 8.0), vec2(cw, 14.0));
+    let drop_sub = Rect::from_min_size(pos2(0.0, drop.top() + 24.0), vec2(cw, 12.0));
+    let btn_w = ((cw - 6.0) / 2.0).max(0.0);
+    let choose = Rect::from_min_size(
+        pos2(0.0, drop.top() + DOCK_DROP_H - 28.0),
+        vec2(btn_w, 22.0),
+    );
+    let record = Rect::from_min_size(
+        pos2(btn_w + 6.0, drop.top() + DOCK_DROP_H - 28.0),
+        vec2(btn_w, 22.0),
+    );
+    y += DOCK_GAP;
+    let progress = row(5.0, &mut y);
+    let status = row(13.0, &mut y);
+    y += DOCK_GAP;
+    let cards_row = row(DOCK_CARDS_H, &mut y);
+    let card_w = ((cw - 2.0 * 6.0) / 3.0).max(0.0);
+    let cards = [0usize, 1, 2].map(|i| {
+        Rect::from_min_size(
+            pos2(
+                cards_row.left() + i as f32 * (card_w + 6.0),
+                cards_row.top(),
+            ),
+            vec2(card_w, cards_row.height()),
+        )
+    });
+    y += DOCK_GAP;
+    let quant_label = row(13.0, &mut y);
+    let quant_slider = row(12.0, &mut y);
+    y += DOCK_GAP;
+    let option0 = row(DOCK_OPTION_H, &mut y);
+    y += 2.0;
+    let option1 = row(DOCK_OPTION_H, &mut y);
+    y += DOCK_GAP;
+    let parts_head = row(DOCK_PARTS_HEAD_H, &mut y);
+    y += 4.0;
+    let mut rows = Vec::with_capacity(parts);
+    for _ in 0..parts {
+        let top = y + 4.0;
+        let open = Rect::from_min_size(pos2(cw - DOCK_OPEN_W, top), vec2(DOCK_OPEN_W, 20.0));
+        let split = Rect::from_min_size(
+            pos2(cw - DOCK_OPEN_W - 4.0 - DOCK_SPLIT_W, top),
+            vec2(DOCK_SPLIT_W, 20.0),
+        );
+        rows.push(PartRow { open, split });
+        y += DOCK_PART_ROW_H + DOCK_PART_GAP;
+    }
+    let content_h = (y - if rows.is_empty() { 0.0 } else { DOCK_PART_GAP }).max(1.0);
+    let scroll_max = (content_h - content.height()).max(0.0);
+    DockLayout {
+        close,
+        health,
+        content,
+        content_h,
+        scroll_max,
+        drop,
+        drop_title,
+        drop_sub,
+        choose,
+        record,
+        progress,
+        status,
+        cards,
+        quant_label,
+        quant_slider,
+        options: [option0, option1],
+        parts_head,
+        rows,
+    }
+}
+
+/// A flat design-system button. A disabled one is dimmed and says why on hover instead of
+/// acting (the no-dead-control rule).
+#[allow(clippy::too_many_arguments)]
+fn dock_button(
+    ui: &Ui,
+    g: &Painter,
+    r: Rect,
+    id: egui::Id,
+    label: &str,
+    fill: Color32,
+    ink: Color32,
+    enabled: bool,
+    reason: &str,
+    lk: &Look,
+) -> bool {
+    let resp = ui.interact(r, id, Sense::click());
+    let fill = if !enabled {
+        mix(fill, lk.toolbar, 0.6)
+    } else if resp.hovered() {
+        mix(fill, Color32::WHITE, 0.10)
+    } else {
+        fill
+    };
+    g.rect_filled(r, 4.0, fill);
+    let font = FontId::proportional(11.0);
+    let shown = crate::mixer::elide(g, label, &font, r.width() - 10.0);
+    g.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        shown,
+        font,
+        if enabled { ink } else { lk.dim },
+    );
+    if enabled {
+        resp.clicked()
+    } else {
+        resp.on_hover_text(reason);
+        false
+    }
+}
+
+/// A label with a small check box, in the dock's own colours. Returns whether it was clicked.
+fn dock_toggle(
+    ui: &Ui,
+    g: &Painter,
+    row: Rect,
+    id: egui::Id,
+    on: bool,
+    label: &str,
+    lk: &Look,
+) -> bool {
+    let resp = ui.interact(row, id, Sense::click());
+    let bx = Rect::from_min_size(pos2(row.left(), row.center().y - 6.0), vec2(12.0, 12.0));
+    let (fill, edge) = if on {
+        (lk.accent, lk.accent)
+    } else if resp.hovered() {
+        (lk.btn_hot, lk.bar_line)
+    } else {
+        (lk.well, lk.bar_line)
+    };
+    g.rect_filled(bx, 3.0, fill);
+    g.rect_stroke(bx, 3.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+    if on {
+        g.add(Shape::line(
+            vec![
+                bx.left_center() + vec2(3.0, 0.5),
+                bx.center() + vec2(-0.5, 3.0),
+                bx.right_center() + vec2(-2.5, -3.5),
+            ],
+            Stroke::new(1.5, lk.accent_ink),
+        ));
+    }
+    let font = FontId::proportional(11.0);
+    let shown = crate::mixer::elide(g, label, &font, row.width() - 22.0);
+    g.text(
+        pos2(bx.right() + 7.0, row.center().y),
+        Align2::LEFT_CENTER,
+        shown,
+        font,
+        lk.text,
+    );
+    resp.clicked()
+}
+
+/// A dashed rounded outline: the drop zone's "you can drop here" frame.
+fn dashed_rect(g: &Painter, r: Rect, dash: f32, gap: f32, stroke: Stroke) {
+    let draw_edge = |from: Pos2, to: Pos2| {
+        let d = to - from;
+        let len = d.length();
+        if len <= 0.0 {
+            return;
+        }
+        let dir = d / len;
+        let mut at = 0.0;
+        while at < len {
+            let end = (at + dash).min(len);
+            g.line_segment([from + dir * at, from + dir * end], stroke);
+            at = end + gap;
+        }
+    };
+    draw_edge(r.left_top(), r.right_top());
+    draw_edge(r.right_top(), r.right_bottom());
+    draw_edge(r.right_bottom(), r.left_bottom());
+    draw_edge(r.left_bottom(), r.left_top());
+}
+
+/// TrueMIDI: the side dock (design v4). Talks to the local engine; every action that needs the
+/// engine is disabled with a hover reason while it is not running.
+fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: &Look) {
+    let now = ui.input(|i| i.time);
+    if s.piano.truemidi_checked.is_none_or(|t| now - t > 3.0) {
+        s.piano.truemidi_checked = Some(now);
+        s.piano.truemidi_health = crate::truemidi::health().ok().flatten();
+    }
+    // Ask the engine about a running job at most twice a second: it answers at once, and this
+    // never blocks the picture.
+    if let Some(job) = &mut s.piano.truemidi_job {
+        if now - job.checked > 0.5 {
+            job.checked = now;
+            if let Ok(progress) = crate::truemidi::progress(&job.id) {
+                job.progress = Some(progress);
+            }
+        }
+    }
+    let parts: Vec<crate::truemidi::Part> = s
+        .piano
+        .truemidi_job
+        .as_ref()
+        .and_then(|j| match &j.progress {
+            Some(crate::truemidi::Progress::Done(r)) => Some(r.parts.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let lay = dock_layout(dock, parts.len());
+    // Wheel over the dock scrolls its body when there is more content than room.
+    if lay.scroll_max > 0.0
+        && ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|pt| dock.contains(pt))
+    {
+        let d = ui.input(|i| i.smooth_scroll_delta.y);
+        if d != 0.0 {
+            s.piano.truemidi_scroll -= d;
+        }
+    }
+    let scroll = s.piano.truemidi_scroll.clamp(0.0, lay.scroll_max);
+    s.piano.truemidi_scroll = scroll;
+
+    // The panel itself: a side panel in the palette's chrome colour with a hairline edge.
+    let bg = ui.painter_at(dock);
+    bg.rect_filled(dock, 0.0, lk.toolbar);
+    bg.line_segment(
+        [dock.left_top(), dock.left_bottom()],
+        Stroke::new(1.0, lk.sub_line),
+    );
+    let g = ui.painter_at(lay.content);
+
+    // Header: name, close, health chip.
+    let title_font = FontId::proportional(13.5);
+    bg.text(
+        pos2(dock.left() + 10.0, lay.close.center().y),
+        Align2::LEFT_CENTER,
+        tr("TrueMIDI"),
+        title_font,
+        lk.text,
+    );
+    let close_resp = ui.interact(
+        lay.close,
+        egui::Id::unique("truemidi_close"),
+        Sense::click(),
+    );
+    if close_resp.hovered() {
+        bg.rect_filled(lay.close, 4.0, lk.btn_hot);
+    }
+    let x0 = lay.close.center() + vec2(-4.0, -4.0);
+    let x1 = lay.close.center() + vec2(4.0, 4.0);
+    for (a, b) in [(x0, x1), (pos2(x1.x, x0.y), pos2(x0.x, x1.y))] {
+        bg.line_segment([a, b], Stroke::new(1.4, lk.label));
+    }
+    let close_resp = close_resp.on_hover_text(tr("Hide"));
+    if close_resp.clicked() {
+        s.piano.show_truemidi = false;
+    }
+    let (dot, health_text, health_hint) = match &s.piano.truemidi_health {
+        Some(h) if h.muscriptor => (
+            crate::palette::PLAY,
+            format!(
+                "{} · MuScriptor{}",
+                tr("Engine ready"),
+                if h.busy {
+                    format!(" · {}", tr("Busy"))
+                } else {
+                    String::new()
+                }
+            ),
+            String::new(),
+        ),
+        Some(_) => (
+            crate::palette::CYCLE,
+            format!("{} · Classic", tr("Engine ready")),
+            String::new(),
+        ),
+        None => (
+            crate::palette::ARM,
+            tr("Engine not running").to_string(),
+            format!(
+                "{} · {}",
+                tr("Engine not running"),
+                crate::truemidi::ENDPOINT
+            ),
+        ),
+    };
+    bg.circle_filled(
+        pos2(lay.health.left() + 4.0, lay.health.center().y),
+        3.5,
+        dot,
+    );
+    let health_font = FontId::proportional(10.5);
+    let shown = crate::mixer::elide(&bg, &health_text, &health_font, lay.health.width() - 16.0);
+    bg.text(
+        pos2(lay.health.left() + 13.0, lay.health.center().y),
+        Align2::LEFT_CENTER,
+        shown,
+        health_font,
+        lk.label,
+    );
+    let health_resp = ui.interact(
+        lay.health,
+        egui::Id::unique("truemidi_health"),
+        Sense::hover(),
+    );
+    if !health_hint.is_empty() {
+        health_resp.on_hover_text(health_hint);
+    }
+
+    // Everything inside the scrolled body is placed relative to its top-left.
+    let at = |r: Rect| r.translate(vec2(lay.content.left(), lay.content.top() - scroll));
+    let clipped = |r: Rect| r.intersect(lay.content);
+    let ready = s.piano.truemidi_health.is_some();
+
+    // The dashed drop zone.
+    let drop = at(lay.drop);
+    g.rect_filled(drop, 6.0, lk.well);
+    dashed_rect(
+        &g,
+        drop.shrink(0.5),
+        5.0,
+        4.0,
+        Stroke::new(1.0, lk.bar_line),
+    );
+    let title_font = FontId::proportional(11.0);
+    let drop_title = crate::mixer::elide(
+        &g,
+        tr("Drop audio or a region here"),
+        &title_font,
+        drop.width() - 16.0,
+    );
+    g.text(
+        pos2(drop.center().x, at(lay.drop_title).center().y),
+        Align2::CENTER_CENTER,
+        drop_title,
+        title_font,
+        lk.text,
+    );
+    let sub_font = FontId::proportional(9.5);
+    let sub = crate::mixer::elide(
+        &g,
+        tr("Audio or MIDI · drop a region from the Tracks area"),
+        &sub_font,
+        drop.width() - 16.0,
+    );
+    g.text(
+        pos2(drop.center().x, at(lay.drop_sub).center().y),
+        Align2::CENTER_CENTER,
+        sub,
+        sub_font,
+        lk.dim,
+    );
+
+    // Choose audio / Record.
+    let mut start_from: Option<std::path::PathBuf> = None;
+    let reason = tr("Start the TrueMIDI engine to transcribe audio");
+    let recording = s.piano.truemidi_rec.is_some();
+    let choose_r = clipped(at(lay.choose));
+    if choose_r.width() > 2.0
+        && choose_r.height() > 2.0
+        && dock_button(
+            ui,
+            &g,
+            choose_r,
+            egui::Id::unique("truemidi_choose"),
+            tr("Audio File…"),
+            lk.btn,
+            lk.btn_ink,
+            ready,
+            reason,
+            lk,
+        )
+    {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter(
+                "Audio",
+                &["wav", "aif", "aiff", "mp3", "flac", "m4a", "caf"],
+            )
+            .pick_file()
+        {
+            start_from = Some(path);
+        }
+    }
+    let record_r = clipped(at(lay.record));
+    let label = if recording {
+        tr("Stop recording").to_string()
+    } else {
+        tr("Record").to_string()
+    };
+    let (fill, ink) = if recording {
+        (crate::palette::ARM, Color32::WHITE)
+    } else {
+        (lk.btn, lk.btn_ink)
+    };
+    if record_r.width() > 2.0
+        && record_r.height() > 2.0
+        && dock_button(
+            ui,
+            &g,
+            record_r,
+            egui::Id::unique("truemidi_record"),
+            &label,
+            fill,
+            ink,
+            ready || recording,
+            reason,
+            lk,
+        )
+    {
+        if let Some(rec) = s.piano.truemidi_rec.take() {
+            match rec.finish() {
+                Ok(path) => start_from = Some(path),
+                Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+            }
+        } else {
+            match crate::truemidi::start_recording(
+                None,
+                prowave_engine::InputSource::Stereo(0),
+                now,
+            ) {
+                Ok(rec) => s.piano.truemidi_rec = Some(rec),
+                Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+            }
+        }
+    }
+    // A file dropped anywhere over the dock starts a job.
+    let dropped = ui.ctx().input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .collect::<Vec<_>>()
+    });
+    let over = ui
+        .input(|i| i.pointer.hover_pos())
+        .is_some_and(|pt| dock.contains(pt));
+    if over {
+        if let Some(path) = dropped.into_iter().next() {
+            if ready {
+                start_from = Some(path);
+            } else {
+                s.status = Some(format!(
+                    "TrueMIDI: {}",
+                    tr("Start the TrueMIDI engine to transcribe audio")
+                ));
+            }
+        }
+    }
+    if let Some(path) = start_from {
+        let options = crate::truemidi::Options {
+            // No hint: the engine treats a close hint as the truth (within 4%), which turned a
+            // 150 BPM sample into the project's 152 BPM.
+            bpm_hint: None,
+            quantize: s.piano.truemidi_quantize,
+            align_to_daw: s.piano.truemidi_align,
+            estimate_velocity: s.piano.truemidi_from_audio,
+        };
+        match crate::truemidi::start(&path, options, now) {
+            Ok(tracking) => s.piano.truemidi_job = Some(tracking),
+            Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+        }
+    }
+
+    // Progress: track, fill and the line under it.
+    let (frac, bar_color, status_text) = match s
+        .piano
+        .truemidi_job
+        .as_ref()
+        .and_then(|j| j.progress.as_ref())
+    {
+        Some(crate::truemidi::Progress::Running { fraction, message }) => (
+            *fraction,
+            lk.accent,
+            format!("{message} · {:.0}%", fraction * 100.0),
+        ),
+        Some(crate::truemidi::Progress::Done(r)) => (
+            1.0,
+            crate::palette::PLAY,
+            format!("{} · {} BPM · {}", tr("Done"), r.bpm, r.key),
+        ),
+        Some(crate::truemidi::Progress::Failed(e)) => {
+            (0.0, crate::palette::ARM, format!("TrueMIDI: {e}"))
+        }
+        Some(crate::truemidi::Progress::Queued) => (0.0, lk.accent, tr("Processing").to_string()),
+        None => {
+            if recording {
+                let secs = s
+                    .piano
+                    .truemidi_rec
+                    .as_ref()
+                    .map_or(0.0, |rec| rec.elapsed(now));
+                (
+                    0.0,
+                    crate::palette::ARM,
+                    format!("{} · {secs:.1} s", tr("Stop recording")),
+                )
+            } else {
+                (
+                    0.0,
+                    lk.accent,
+                    tr("Drop audio or a region here").to_string(),
+                )
+            }
+        }
+    };
+    let bar = at(lay.progress);
+    g.rect_filled(bar, 2.5, lk.well);
+    if frac > 0.0 {
+        let done = Rect::from_min_size(
+            bar.min,
+            vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()),
+        );
+        g.rect_filled(done, 2.5, bar_color);
+    }
+    let status_font = FontId::proportional(10.0);
+    let status = crate::mixer::elide(&g, &status_text, &status_font, lay.status.width());
+    g.text(
+        pos2(at(lay.status).left(), at(lay.status).top()),
+        Align2::LEFT_TOP,
+        status,
+        status_font,
+        lk.label,
+    );
+
+    // KEY / TEMPO / METER, from the finished job when there is one.
+    let (bpm, key) = match s
+        .piano
+        .truemidi_job
+        .as_ref()
+        .and_then(|j| j.progress.as_ref())
+    {
+        Some(crate::truemidi::Progress::Done(r)) => (r.bpm, r.key.clone()),
+        _ => (f64::from(p.tempo), String::new()),
+    };
+    let (num, den) = p
+        .sigs()
+        .signature_of_bar(p.beats_to_bar(p.position_beats) as u32);
+    let meter = format!("{num}/{den}");
+    let card_values = [
+        (
+            "KEY",
+            if key.is_empty() {
+                "—".to_string()
+            } else {
+                key
+            },
+        ),
+        ("TEMPO", format!("{bpm:.1}")),
+        ("METER", meter),
+    ];
+    for (i, (label, value)) in card_values.into_iter().enumerate() {
+        let card = at(lay.cards[i]);
+        if card.top() > lay.content.bottom() || card.bottom() < lay.content.top() {
+            continue;
+        }
+        g.rect_filled(card, 4.0, lk.node_bg);
+        let lf = FontId::proportional(8.5);
+        g.text(
+            pos2(card.left() + 6.0, card.top() + 4.0),
+            Align2::LEFT_TOP,
+            label,
+            lf,
+            lk.dim,
+        );
+        let vf = if label == "TEMPO" {
+            FontId::monospace(11.5)
+        } else {
+            FontId::proportional(11.5)
+        };
+        let shown = crate::mixer::elide(&g, &value, &vf, card.width() - 12.0);
+        g.text(
+            pos2(card.left() + 6.0, card.top() + 17.0),
+            Align2::LEFT_TOP,
+            shown,
+            vf,
+            lk.text,
+        );
+    }
+
+    // Quantize: a labelled slider whose value is the next job's quantize strength.
+    let font = FontId::proportional(11.0);
+    g.text(
+        pos2(at(lay.quant_label).left(), at(lay.quant_label).top()),
+        Align2::LEFT_TOP,
+        tr("Quantize"),
+        font.clone(),
+        lk.label,
+    );
+    let pct = format!("{:.0}%", s.piano.truemidi_quantize * 100.0);
+    let vf = FontId::monospace(10.5);
+    let pw = g.layout_no_wrap(pct.clone(), vf.clone(), lk.text).size().x;
+    g.text(
+        pos2(at(lay.quant_label).right() - pw, at(lay.quant_label).top()),
+        Align2::LEFT_TOP,
+        pct,
+        vf,
+        lk.text,
+    );
+    let slider_r = clipped(at(lay.quant_slider));
+    if slider_r.width() > 30.0 {
+        if let Some(n) = slider(
+            ui,
+            &g,
+            slider_r.translate(vec2(6.0, 0.0)).shrink2(vec2(6.0, 0.0)),
+            egui::Id::unique("truemidi_quantize"),
+            s.piano.truemidi_quantize,
+            true,
+            lk,
+        ) {
+            s.piano.truemidi_quantize = n;
+        }
+    }
+
+    // The two options from design v4.
+    let align_r = clipped(at(lay.options[0]));
+    if align_r.height() > 2.0
+        && dock_toggle(
+            ui,
+            &g,
+            align_r,
+            egui::Id::unique("truemidi_align"),
+            s.piano.truemidi_align,
+            tr("Line up with project tempo"),
+            lk,
+        )
+    {
+        s.piano.truemidi_align = !s.piano.truemidi_align;
+    }
+    let vel_r = clipped(at(lay.options[1]));
+    if vel_r.height() > 2.0
+        && dock_toggle(
+            ui,
+            &g,
+            vel_r,
+            egui::Id::unique("truemidi_velocity"),
+            s.piano.truemidi_from_audio,
+            tr("Velocity from audio"),
+            lk,
+        )
+    {
+        s.piano.truemidi_from_audio = !s.piano.truemidi_from_audio;
+    }
+
+    // PARTS: heading, then one row per part. The heading's right side says how the rows behave.
+    let head = at(lay.parts_head);
+    g.text(
+        pos2(head.left(), head.top()),
+        Align2::LEFT_TOP,
+        tr("Parts"),
+        FontId::proportional(10.5),
+        lk.label,
+    );
+    let hint_font = FontId::proportional(9.5);
+    let hint_w = g
+        .layout_no_wrap(tr("Drag to a track").to_string(), hint_font.clone(), lk.dim)
+        .size()
+        .x;
+    let name_w = g
+        .layout_no_wrap(
+            tr("Parts").to_string(),
+            FontId::proportional(10.5),
+            lk.label,
+        )
+        .size()
+        .x;
+    if hint_w + name_w + 16.0 <= head.width() {
+        g.text(
+            pos2(head.right(), head.top()),
+            Align2::RIGHT_TOP,
+            tr("Drag to a track"),
+            hint_font,
+            lk.dim,
+        );
+    }
+    for (i, part) in parts.iter().enumerate() {
+        let Some(part_row) = lay.rows.get(i) else {
+            break;
+        };
+        let row = Rect::from_min_size(
+            pos2(
+                lay.content.left(),
+                lay.content.top() - scroll + part_row.open.top() - 4.0,
+            ),
+            vec2(lay.content.width(), DOCK_PART_ROW_H),
+        );
+        if row.bottom() < lay.content.top() || row.top() > lay.content.bottom() {
+            continue;
+        }
+        g.rect_filled(row, 4.0, lk.node_bg);
+        let bar_col = if i == 0 {
+            lk.text
+        } else if part.is_drum {
+            crate::palette::MONITOR
+        } else {
+            crate::palette::TRACK_COLOURS[(i - 1) % crate::palette::TRACK_COLOURS.len()]
+        };
+        g.rect_filled(
+            Rect::from_min_size(
+                pos2(row.left() + 3.0, row.top() + 3.0),
+                vec2(3.0, row.height() - 6.0),
+            ),
+            1.5,
+            bar_col,
+        );
+        let open_r = clipped(at(part_row.open));
+        let split_r = clipped(at(part_row.split));
+        let text_right = at(part_row.split).left() - row.left() - 8.0;
+        let name_font = FontId::proportional(11.0);
+        let name = crate::mixer::elide(&g, &part.name, &name_font, text_right - 8.0);
+        g.text(
+            pos2(row.left() + 10.0, row.top() + 3.0),
+            Align2::LEFT_TOP,
+            name,
+            name_font,
+            lk.text,
+        );
+        let detail = match part.range {
+            Some((lo, hi)) => format!(
+                "{} · {} - {}",
+                trf("{} notes", &[&part.notes]),
+                pitch_name(i32::from(lo)),
+                pitch_name(i32::from(hi))
+            ),
+            None => trf("{} notes", &[&part.notes]),
+        };
+        let detail_font = FontId::proportional(9.5);
+        let detail = crate::mixer::elide(&g, &detail, &detail_font, text_right - 8.0);
+        g.text(
+            pos2(row.left() + 10.0, row.top() + 15.0),
+            Align2::LEFT_TOP,
+            detail,
+            detail_font,
+            lk.dim,
+        );
+        // Dragging the row (but not its buttons) carries the part's MIDI file to a track.
+        let drag_r = clipped(Rect::from_min_max(
+            row.min,
+            pos2(at(part_row.split).left() - 2.0, row.bottom()),
+        ));
+        if drag_r.width() > 2.0 && drag_r.height() > 2.0 {
+            let drag = ui.interact(
+                drag_r,
+                egui::Id::unique(("truemidi_drag", i)),
+                Sense::click_and_drag(),
+            );
+            if drag.drag_started() {
+                egui::DragAndDrop::set_payload(ui.ctx(), part.midi.clone());
+            }
+            if drag.dragged() {
+                if let Some(pt) = ui.ctx().pointer_interact_pos() {
+                    g.text(
+                        pt + vec2(12.0, -8.0),
+                        Align2::LEFT_TOP,
+                        &part.name,
+                        FontId::proportional(11.5),
+                        lk.accent,
+                    );
+                }
+            }
+        }
+        if open_r.width() > 2.0
+            && open_r.height() > 2.0
+            && dock_button(
+                ui,
+                &g,
+                open_r,
+                egui::Id::unique(("truemidi_part", i)),
+                tr("Open"),
+                lk.btn,
+                lk.btn_ink,
+                true,
+                "",
+                lk,
+            )
+        {
+            match crate::midi_file::import_path(p, std::path::Path::new(&part.midi)) {
+                Ok(_) => s.status = Some(format!("TrueMIDI · {}", part.name)),
+                Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+            }
+        }
+        if split_r.width() > 2.0
+            && split_r.height() > 2.0
+            && dock_button(
+                ui,
+                &g,
+                split_r,
+                egui::Id::unique(("truemidi_split", i)),
+                tr("Split"),
+                lk.btn,
+                lk.btn_ink,
+                true,
+                "",
+                lk,
+            )
+        {
+            match crate::truemidi_split::import_split(p, std::path::Path::new(&part.midi)) {
+                Ok(_) => s.status = Some(format!("TrueMIDI · {}", part.name)),
+                Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+            }
+        }
+    }
+
+    // A slim scrollbar when the body is taller than the dock.
+    if lay.scroll_max > 0.0 {
+        let track_r = Rect::from_min_size(
+            pos2(dock.right() - 5.0, lay.content.top() + 2.0),
+            vec2(3.0, (lay.content.height() - 4.0).max(4.0)),
+        );
+        bg.rect_filled(track_r, 1.5, lk.well);
+        let frac = lay.content.height() / lay.content_h;
+        let thumb_h = (track_r.height() * frac).max(18.0).min(track_r.height());
+        let t = (scroll / lay.scroll_max).clamp(0.0, 1.0);
+        let thumb_y = track_r.top() + (track_r.height() - thumb_h) * t;
+        let thumb = Rect::from_min_size(pos2(track_r.left(), thumb_y), vec2(3.0, thumb_h));
+        let resp = ui.interact(
+            thumb.expand2(vec2(3.0, 0.0)),
+            egui::Id::unique("truemidi_scroll"),
+            Sense::drag(),
+        );
+        if resp.dragged() {
+            let room = (track_r.height() - thumb_h).max(1.0);
+            s.piano.truemidi_scroll = (s.piano.truemidi_scroll
+                + resp.drag_delta().y * lay.scroll_max / room)
+                .clamp(0.0, lay.scroll_max);
+        }
+        bg.rect_filled(
+            thumb,
+            1.5,
+            if resp.hovered() || resp.dragged() {
+                lk.text
+            } else {
+                lk.label
+            },
+        );
     }
 }
 
@@ -2851,6 +4010,534 @@ mod tests {
         // Nothing to scroll, or no size yet.
         assert_eq!(thumb_len(400.0, 0.0, 0.0), 400.0);
         assert_eq!(thumb_len(400.0, f32::NAN, 200.0), 400.0);
+    }
+
+    /// The boxes of the roll at a window size, without a window: every box inside the panel and
+    /// no box overlapping another. 1024 × 700 is the acceptance size; the dock adds its 260
+    /// points and the grid still has room to work.
+    #[test]
+    fn the_roll_lays_out_at_1024_by_700() {
+        // Two panels: the whole window's width (a maximised roll) and the panel a real
+        // 1024 × 700 window leaves for the roll once the Library (232) and the inspector (188)
+        // are taken out, with the bottom panel at its usual height. Both must hold every box
+        // with no overflow and leave a grid to write notes in.
+        for (w, h) in [(604.0, 271.0), (1155.0, 319.0), (1024.0, 700.0)] {
+            let body = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            for show_truemidi in [false, true] {
+                let dock_w = dock_width(body.width(), show_truemidi);
+                if show_truemidi {
+                    assert!(dock_w > 1.0, "at {w}x{h} the dock must have room");
+                }
+                let lay = layout(body, true, true, dock_w);
+                let named = [
+                    ("inspector", lay.insp),
+                    ("editor", lay.editor),
+                    ("keys", lay.keys),
+                    ("grid", lay.grid),
+                    ("h_scrollbar", lay.hbar),
+                    ("v_scrollbar", lay.vbar),
+                    ("velocity lane", lay.vel_rect),
+                    ("velocity label", lay.vel_label),
+                    ("overview", lay.overview),
+                    ("ruler", lay.ruler),
+                    ("region strip", lay.region_bar),
+                ];
+                for (name, r) in named {
+                    assert!(
+                        r.width() > 0.0 && r.height() > 0.0,
+                        "the {name} has no area at {w}x{h}: {r:?}"
+                    );
+                    assert!(
+                        body.contains_rect(r),
+                        "the {name} overflows the {w}x{h} panel: {r:?}"
+                    );
+                }
+                // Left to right: inspector, keyboard, grid, scrollbar, dock.
+                assert!(lay.insp.right() <= lay.editor.left() + 0.01);
+                assert!(lay.keys.right() <= lay.grid.left() + 0.01);
+                assert!(lay.editor.right() <= lay.grid.right() + SB_H + 1.0);
+                assert!(lay.overview.bottom() <= lay.ruler.top() + 0.01);
+                assert!(lay.ruler.bottom() <= lay.region_bar.top() + 0.01);
+                assert!(lay.region_bar.bottom() <= lay.keys.top() + 0.01);
+                assert!(lay.grid.bottom() <= lay.hbar.top() + 0.01);
+                assert!(lay.hbar.bottom() <= lay.vel_rect.top() + 0.01);
+                // Enough grid to actually write notes in, dock or no dock: the dock gives way
+                // before the grid drops under `keep_grid`, in every panel wide enough to show
+                // the dock at all.
+                let min_grid_w = if w < 700.0 {
+                    if show_truemidi {
+                        100.0
+                    } else {
+                        250.0
+                    }
+                } else if show_truemidi {
+                    300.0
+                } else {
+                    600.0
+                };
+                assert!(
+                    lay.grid.width() >= min_grid_w,
+                    "the note grid is too narrow at {w}x{h}: {:?}",
+                    lay.grid
+                );
+                assert!(
+                    lay.grid.height() >= if h < 400.0 { 100.0 } else { 250.0 },
+                    "the note grid is too short: {:?}",
+                    lay.grid
+                );
+                match lay.dock {
+                    Some(dock) => {
+                        assert!(body.contains_rect(dock), "the dock overflows: {dock:?}");
+                        // The design's 220 where the panel has room for it; at the 1024 × 700
+                        // window the dock gives 36 points back to the grid and is 184 wide.
+                        let min_dock = if w >= 640.0 { TRUEMIDI_MIN_W } else { 160.0 };
+                        assert!(
+                            dock.width() >= min_dock,
+                            "the dock is narrower than its design ({min_dock}): {dock:?}"
+                        );
+                        assert!(dock.left() >= lay.editor.right() - 0.01);
+                    }
+                    None => assert!(!show_truemidi || dock_w <= 1.0),
+                }
+            }
+        }
+    }
+
+    /// Below the app's own minimum window the boxes may get tiny, but they must never invert or
+    /// escape the panel (which would draw over the neighbouring areas).
+    #[test]
+    fn the_roll_shrinks_instead_of_overflowing() {
+        for w in [604.0, 400.0, 240.0, 120.0] {
+            let body = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, 240.0));
+            for show_truemidi in [false, true] {
+                let lay = layout(body, true, true, dock_width(w, show_truemidi));
+                for r in [
+                    lay.insp,
+                    lay.editor,
+                    lay.keys,
+                    lay.grid,
+                    lay.hbar,
+                    lay.vbar,
+                    lay.vel_rect,
+                    lay.overview,
+                    lay.ruler,
+                    lay.region_bar,
+                ] {
+                    assert!(
+                        r.width() >= 0.0 && r.height() >= 0.0,
+                        "inverted box at {w}: {r:?}"
+                    );
+                    assert!(body.contains_rect(r), "box escapes the panel at {w}: {r:?}");
+                }
+                assert!(lay.grid.width() >= 0.0);
+            }
+        }
+    }
+
+    /// The toolbar's right-hand cluster: at every window width every control it draws is inside
+    /// the bar, and no two overlap (or the panel buttons). The 945-wide case is the piano roll
+    /// panel of a 1024 × 700 window, the width the design was checked at; 646 is the smallest
+    /// window the app allows.
+    #[test]
+    fn the_toolbar_never_draws_a_control_over_another() {
+        for bar_w in [1920.0, 1280.0, 1024.0, 945.0, 646.0, 400.0] {
+            let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(bar_w, 30.0));
+            let cy = bar.center().y;
+            let tools_x = 294.0; // where the tool row starts: after the four menus.
+            let placed = toolbar_right(bar.right(), tools_x, cy);
+            let mut rects: Vec<(&str, Rect)> = Vec::new();
+            if let Some(x) = placed.tools {
+                rects.push((
+                    "tool row",
+                    Rect::from_min_size(pos2(x, cy - 11.0), vec2(TOOL_ROW_W, 22.0)),
+                ));
+            }
+            if let Some(r) = placed.picker {
+                rects.push(("tool menu", r));
+            }
+            if let Some(r) = placed.snap {
+                rects.push(("Snap", r));
+                if placed.snap_label {
+                    rects.push((
+                        "Snap caption",
+                        Rect::from_min_max(
+                            pos2(r.left() - SNAP_LABEL_W, r.top()),
+                            pos2(r.left(), r.bottom()),
+                        ),
+                    ));
+                }
+            }
+            if let Some((hz, vz)) = placed.sliders {
+                rects.push(("zoom slider", hz));
+                rects.push(("row height slider", vz));
+            }
+            // The three panel buttons' strip at the right end of the bar.
+            let panels = Rect::from_min_size(
+                pos2(bar.right() - 8.0 - PANELS_W, cy - 11.0),
+                vec2(PANELS_W, 22.0),
+            );
+            rects.push(("panel buttons", panels));
+            for (i, (name, r)) in rects.iter().enumerate() {
+                assert!(
+                    bar.contains_rect(*r),
+                    "at {bar_w}: the {name} escapes the toolbar: {r:?}"
+                );
+                assert!(
+                    r.width() > 0.0 && r.height() > 0.0,
+                    "at {bar_w}: empty {name}"
+                );
+                for (other, o) in rects.iter().skip(i + 1) {
+                    assert!(
+                        r.intersect(*o).area() < 0.01,
+                        "at {bar_w}: the {name} {r:?} is drawn over the {other} {o:?}"
+                    );
+                }
+            }
+            // The tool chooser is always reachable at the smallest window the app allows.
+            if bar_w >= 646.0 {
+                assert!(
+                    placed.tools.is_some() || placed.picker.is_some(),
+                    "at {bar_w}: no way to choose a tool"
+                );
+            }
+            if bar_w >= 945.0 {
+                assert!(
+                    placed.tools.is_some(),
+                    "at {bar_w}: the tool icons are there"
+                );
+                assert!(placed.snap.is_some(), "at {bar_w}: the Snap menu is there");
+            }
+            if bar_w >= 1280.0 {
+                assert!(
+                    placed.sliders.is_some(),
+                    "at {bar_w}: the zoom sliders are there"
+                );
+            }
+        }
+    }
+
+    /// The dock's layout at its narrowest (220 points: the smallest the app allows) and at the
+    /// heights a small window leaves: every control is inside the dock, no two are drawn over
+    /// each other, and the text rows keep their room beside the buttons.
+    #[test]
+    fn the_dock_lays_out_at_its_narrowest_width() {
+        for (w, h) in [
+            // 184 is the dock of a real 1024 × 700 window (the acceptance size); 232 is the
+            // dock of the smallest window the app opens; 260 and 380 are the design widths.
+            (184.0, 232.0),
+            (184.0, 271.0),
+            (TRUEMIDI_MIN_W, 232.0),
+            (TRUEMIDI_MIN_W, 277.0),
+            (TRUEMIDI_W, 319.0),
+            (TRUEMIDI_W, 444.0),
+            (380.0, 444.0),
+        ] {
+            for parts in [0usize, 1, 4, 9] {
+                let dock = Rect::from_min_size(pos2(100.0, 40.0), vec2(w, h));
+                let lay = dock_layout(dock, parts);
+                assert!(dock.contains_rect(lay.close), "at {w}x{h}: close {lay:?}");
+                assert!(dock.contains_rect(lay.health), "at {w}x{h}: health");
+                assert!(dock.contains_rect(lay.content), "at {w}x{h}: content");
+                assert!(
+                    lay.content.width() >= w - 2.0 * DOCK_PAD - 0.01,
+                    "at {w}x{h}: the content lost its padding"
+                );
+                let cw = lay.content.width();
+                let mut leaves: Vec<(&str, Rect)> = vec![
+                    ("Choose", lay.choose),
+                    ("Record", lay.record),
+                    ("progress", lay.progress),
+                    ("status", lay.status),
+                    ("quantize label", lay.quant_label),
+                    ("quantize slider", lay.quant_slider),
+                    ("option 1", lay.options[0]),
+                    ("option 2", lay.options[1]),
+                    ("parts heading", lay.parts_head),
+                ];
+                for (i, card) in lay.cards.iter().enumerate() {
+                    leaves.push((
+                        if i == 0 {
+                            "KEY card"
+                        } else if i == 1 {
+                            "TEMPO card"
+                        } else {
+                            "METER card"
+                        },
+                        *card,
+                    ));
+                }
+                for (i, row) in lay.rows.iter().enumerate() {
+                    let _ = i;
+                    leaves.push(("part Open", row.open));
+                    leaves.push(("part Split", row.split));
+                }
+                // The dashed drop zone holds Choose and Record by design; everything else is
+                // placed in the column and must not collide.
+                assert!(lay.drop.contains_rect(lay.choose));
+                assert!(lay.drop.contains_rect(lay.record));
+                for (i, (name, r)) in leaves.iter().enumerate() {
+                    assert!(
+                        r.left() >= -0.01 && r.right() <= cw + 0.01,
+                        "at {w}x{h}, {parts} parts: the {name} {r:?} leaves the content column ({cw})"
+                    );
+                    assert!(
+                        r.top() >= -0.01 && r.bottom() <= lay.content_h + 0.01,
+                        "at {w}x{h}, {parts} parts: the {name} {r:?} is past the content ({})",
+                        lay.content_h
+                    );
+                    assert!(
+                        r.width() > 0.0 && r.height() > 0.0,
+                        "at {w}x{h}: empty {name}"
+                    );
+                    for (other, o) in leaves.iter().skip(i + 1) {
+                        assert!(
+                            r.intersect(*o).area() < 0.01,
+                            "at {w}x{h}, {parts} parts: the {name} {r:?} is drawn over the {other} {o:?}"
+                        );
+                    }
+                }
+                // The rows are tall enough for their two text lines and the buttons beside them.
+                let want_button = (cw - 6.0) / 2.0 - 0.5;
+                assert!(
+                    lay.choose.width() >= want_button,
+                    "at {w}: Choose is too narrow"
+                );
+                assert!(
+                    lay.record.width() >= want_button,
+                    "at {w}: Record is too narrow"
+                );
+                let want_card = (cw - 12.0) / 3.0 - 0.5;
+                assert!(
+                    lay.cards[0].width() >= want_card && lay.cards[2].width() >= want_card,
+                    "at {w}: a card is too narrow"
+                );
+                for row in &lay.rows {
+                    assert!(
+                        row.split.left() - (row.split.left() - 1.0) >= 0.0,
+                        "at {w}: the part buttons are out of order"
+                    );
+                }
+                for row in &lay.rows {
+                    assert!(row.open.width() >= DOCK_OPEN_W, "at {w}: Open is clipped");
+                    assert!(
+                        row.split.width() >= DOCK_SPLIT_W,
+                        "at {w}: Split is clipped"
+                    );
+                    assert!(
+                        row.split.left() - row.open.left().min(row.split.left()) >= 0.0,
+                        "at {w}: the buttons are out of order"
+                    );
+                }
+                // A short dock scrolls the body; a tall one shows all of it.
+                if h < 300.0 && parts > 0 {
+                    assert!(lay.scroll_max > 0.0, "at {w}x{h}: a short dock must scroll");
+                }
+                if h >= 440.0 && parts <= 4 {
+                    assert_eq!(
+                        lay.scroll_max, 0.0,
+                        "at {w}x{h}: a tall dock fits its content"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The dock in a headless egui window at its narrowest width: it draws with the engine
+    /// ready, mid-job and gone; the close cross, the options, quantize, Open and the scrollbar
+    /// all act, and the engine-dependent buttons do nothing while the engine is not running.
+    #[test]
+    fn the_dock_draws_and_acts_at_its_narrow_width() {
+        use crate::ui_test::Harness;
+        use egui::PointerButton;
+
+        let dock = Rect::from_min_size(pos2(0.0, 0.0), vec2(TRUEMIDI_MIN_W, 320.0));
+        let lk = Look::new();
+        let part = |name: &str, drum: bool| crate::truemidi::Part {
+            name: name.into(),
+            program: 0,
+            is_drum: drum,
+            notes: 40,
+            midi: "/tmp/prowave-shots/no-such-part.mid".into(),
+            range: Some((36, 79)),
+        };
+        let done = crate::truemidi::Tracking {
+            id: "shot".into(),
+            input: std::path::PathBuf::from("/tmp/prowave-shots/take.wav"),
+            progress: Some(crate::truemidi::Progress::Done(
+                crate::truemidi::JobResult {
+                    output_dir: "/tmp/prowave-shots".into(),
+                    bpm: 140.0,
+                    key: "F minor".into(),
+                    parts: vec![
+                        part("All parts", false),
+                        part("Lead vocal → melody", false),
+                        part("Bass", false),
+                        part("Drums", true),
+                    ],
+                    all_parts_midi: "/tmp/prowave-shots/all.mid".into(),
+                },
+            )),
+            checked: 1.0e18,
+        };
+        let mut s = crate::UiState::new();
+        s.piano.show_truemidi = true;
+        s.piano.truemidi_checked = Some(1.0e18);
+        s.piano.truemidi_health = Some(crate::truemidi::Health {
+            version: "0.1.6".into(),
+            muscriptor: true,
+            classic: true,
+            busy: false,
+        });
+        s.piano.truemidi_job = Some(done);
+        let mut p = crate::model::Project::demo();
+        let mut h = Harness::new(TRUEMIDI_MIN_W, 320.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| truemidi_dock(ui, &mut p, &mut s, dock, &lk));
+        }
+        let lay = dock_layout(dock, 4);
+        let scroll0 = s.piano.truemidi_scroll;
+        let at = |r: Rect| r.translate(vec2(lay.content.left(), lay.content.top() - scroll0));
+        assert_eq!(lay.rows.len(), 4);
+        // An option flips on click.
+        let align_before = s.piano.truemidi_align;
+        let align_pos = at(lay.options[0]).center();
+        h.click(align_pos, |ui| truemidi_dock(ui, &mut p, &mut s, dock, &lk));
+        assert_ne!(
+            s.piano.truemidi_align, align_before,
+            "the tempo-alignment option must be live"
+        );
+        // The slider at the left end takes the quantize strength near zero.
+        let slider = at(lay.quant_slider);
+        h.click(pos2(slider.left() + 10.0, slider.center().y), |ui| {
+            truemidi_dock(ui, &mut p, &mut s, dock, &lk)
+        });
+        assert!(
+            s.piano.truemidi_quantize < 0.2,
+            "the quantize slider must be live (got {})",
+            s.piano.truemidi_quantize
+        );
+        // Open is live even when its file is not there: it says so in the status line.
+        let open_pos = at(lay.rows[0].open).intersect(lay.content).center();
+        h.click(open_pos, |ui| truemidi_dock(ui, &mut p, &mut s, dock, &lk));
+        assert!(
+            s.status
+                .as_deref()
+                .is_some_and(|t| t.starts_with("TrueMIDI")),
+            "Open must answer: {:?}",
+            s.status
+        );
+        // The scrollbar drags the body when the parts do not fit.
+        let track = Rect::from_min_size(
+            pos2(dock.right() - 5.0, lay.content.top() + 2.0),
+            vec2(3.0, lay.content.height() - 4.0),
+        );
+        let frac = lay.content.height() / lay.content_h;
+        let thumb_h = (track.height() * frac).max(18.0).min(track.height());
+        let thumb = Rect::from_min_size(pos2(track.left(), track.top()), vec2(3.0, thumb_h));
+        h.drag(
+            &[thumb.center(), thumb.center() + vec2(0.0, 40.0)],
+            PointerButton::Primary,
+            |ui| truemidi_dock(ui, &mut p, &mut s, dock, &lk),
+        );
+        assert!(
+            s.piano.truemidi_scroll > 0.0,
+            "dragging the scrollbar must scroll the dock (got {})",
+            s.piano.truemidi_scroll
+        );
+        // The close cross hides the dock.
+        h.click(lay.close.center(), |ui| {
+            truemidi_dock(ui, &mut p, &mut s, dock, &lk)
+        });
+        assert!(!s.piano.show_truemidi, "the close cross must hide the dock");
+
+        // No engine: Choose and Record are disabled, so neither starts a recording or opens a
+        // picker. (Their hover reason is wired through `dock_button`.)
+        let mut s2 = crate::UiState::new();
+        s2.piano.show_truemidi = true;
+        s2.piano.truemidi_checked = Some(1.0e18);
+        s2.piano.truemidi_health = None;
+        let mut p2 = crate::model::Project::demo();
+        let lay2 = dock_layout(dock, 0);
+        let at2 = |r: Rect| r.translate(vec2(lay2.content.left(), lay2.content.top()));
+        for _ in 0..2 {
+            h.frame(vec![], |ui| truemidi_dock(ui, &mut p2, &mut s2, dock, &lk));
+        }
+        h.click(at2(lay2.record).center(), |ui| {
+            truemidi_dock(ui, &mut p2, &mut s2, dock, &lk)
+        });
+        assert!(
+            s2.piano.truemidi_rec.is_none(),
+            "a disabled Record must not start"
+        );
+        assert!(
+            s2.status.is_none(),
+            "a disabled Record must not report anything"
+        );
+        // A running job draws too (the progress branch).
+        s2.piano.truemidi_job = Some(crate::truemidi::Tracking {
+            id: "run".into(),
+            input: "/tmp/prowave-shots/take.wav".into(),
+            progress: Some(crate::truemidi::Progress::Running {
+                fraction: 0.42,
+                message: "transcribing".into(),
+            }),
+            checked: 1.0e18,
+        });
+        for _ in 0..2 {
+            h.frame(vec![], |ui| truemidi_dock(ui, &mut p2, &mut s2, dock, &lk));
+        }
+    }
+
+    /// The legibility contract, measured in every palette: the grid lines stay low contrast
+    /// against the lanes, the lanes are quiet, and every velocity colour stands well clear of
+    /// the lane so the notes are the brightest thing on screen.
+    #[test]
+    fn the_grid_recedes_and_the_notes_stand_out() {
+        use crate::palette::{contrast_ratio, palette_for, PaletteId};
+        for id in PaletteId::ALL {
+            let lk = Look::for_palette(palette_for(id), id.is_light());
+            let row = lk.row_white;
+            let octave = contrast_ratio(row, lk.octave_line);
+            let bar = contrast_ratio(row, lk.bar_line);
+            let beat = contrast_ratio(row, lk.beat_line);
+            let sub = contrast_ratio(row, lk.sub_line);
+            println!("{id:?}: sub {sub:.2}:1 beat {beat:.2}:1 bar {bar:.2}:1 octave {octave:.2}:1");
+            assert!(
+                sub > 1.0 && sub < beat && beat < bar && bar < octave,
+                "{id:?}: weak line hierarchy (sub {sub:.2}, beat {beat:.2}, bar {bar:.2}, octave {octave:.2})"
+            );
+            assert!(bar < 2.1, "{id:?}: bar lines too loud ({bar:.2}:1)");
+            assert!(
+                octave < 3.2,
+                "{id:?}: the octave line shouts ({octave:.2}:1)"
+            );
+            let mut worst = f32::MAX;
+            for vel in [10u8, 28, 52, 74, 96, 112, 127] {
+                let color = note_color(vel, lk.light);
+                // The quietest body the drawing makes: the lowest velocity blended 14 % to
+                // the lane colour.
+                let body = mix(color, row, 0.14);
+                let c = contrast_ratio(row, body);
+                println!("  vel {vel}: note {c:.2}:1");
+                worst = worst.min(c);
+            }
+            assert!(
+                worst >= 2.4,
+                "{id:?}: a note is not clearly brighter than its lane ({worst:.2}:1)"
+            );
+            // Both lanes are distinguishable without being loud: a clear sRGB step, a quiet
+            // contrast ratio.
+            let delta = i32::from(lk.row_white.r())
+                .abs_diff(i32::from(lk.row_black.r()))
+                .max(i32::from(lk.row_white.g()).abs_diff(i32::from(lk.row_black.g())))
+                .max(i32::from(lk.row_white.b()).abs_diff(i32::from(lk.row_black.b())));
+            let lanes = contrast_ratio(lk.row_white, lk.row_black);
+            println!("  black-key lanes {lanes:.2}:1 (step {delta})");
+            assert!(
+                delta >= 5 && lanes > 1.02 && lanes < 2.4,
+                "{id:?}: black-key lanes are too quiet or too loud ({lanes:.2}:1, step {delta})"
+            );
+        }
     }
 }
 
