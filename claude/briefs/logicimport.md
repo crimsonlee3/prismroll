@@ -3,6 +3,25 @@
 Traven: "then we'll get to making sure my logic projects open up and work, from that aspect." This is
 phase 2 of the programme; the queue (picker/gain/pianoroll/ogtheme + QC) finishes first.
 
+## Reported on a real project (2026-11-22, build 42) — fix these first
+
+Traven opened one of his projects and got three faults. Each is a bug to reproduce and fix before the
+fidelity work:
+1. **"the plugins didnt load on correct strips"** — plug-ins either absent or on the wrong channel. If the
+   reader returns strips per channel but we ignore that and use a positional index, every strip shifts;
+   check the strip's channel identity against the track it belongs to (channel strip index / track number
+   in ProjectData), not the order we happen to create tracks in.
+2. **"drums didnt load in quick sampler"** — a drum instrument track arrives with no instrument, so it plays
+   the default synth (the sine we saw before). Map instrument tracks that name a drum kit / Sampler / Quick
+   Sampler to our equivalent: Drum Machine for kits, Quick Sampler for a single sample instrument, and put
+   the mapped samples on the zone pads. When the sample files cannot be found, say so per track.
+3. **"some weird midi pattern overlap"** — regions overlapping or duplicated on import. Check the region start
+   conversion (ticks → beats → our region start in bars) for a double conversion or an off-by-one bar, and
+   check whether a region with a loop/repeat flag is being expanded twice.
+
+Add a diagnostic report to the status line (or a log): tracks created, regions per track, notes per region,
+plug-ins matched/unmatched, instruments substituted — so a real project says what it did.
+
 What exists today (verified earlier, build 22+): `crates/prowave-app/src/logic_project.rs` +
 `prowave-logicx-import` open a `.logicx`, read tempo and signature, tracks (instrument/audio), MIDI
 regions with notes at 960 PPQ, and audio regions with their files resolved from the bundle and given a
