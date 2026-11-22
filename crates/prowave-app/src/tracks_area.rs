@@ -247,9 +247,13 @@ pub struct TracksView {
     /// A drag of selected regions in progress: each one's (track, region, start in beats) when it
     /// began, so they all move by the same distance.
     group_drag: Vec<(usize, usize, f64)>,
-    /// Studio One's Smart Tool: a drag on a region edge trims it. (region, start bar, end bar,
-    /// true = the start edge is held).
+    /// Studio One's Smart Tool: a drag on a region edge trims it. (region, start bar, end bar
+    /// counted from the song's start, true = the start edge is held).
     trim_drag: Option<(usize, usize, f32, f32, bool)>,
+    /// The Smart Tool zone the mouse went down in, and on which region: it is captured at the
+    /// press and holds for the whole gesture. Recomputing the zone once the pointer had moved
+    /// is what turned "grab the edge and trim" into "move the whole region".
+    press_zone: Option<(usize, usize, SmartZone)>,
     cycle_anchor: Option<f64>,
     /// A swipe on a take row in progress: the comp as it was and where the swipe began.
     swipe: Option<(Vec<crate::model::CompSegment>, f32)>,
@@ -495,6 +499,7 @@ impl Default for TracksView {
             grab_beats: 0.0,
             group_drag: Vec::new(),
             trim_drag: None,
+            press_zone: None,
             cycle_anchor: None,
             swipe: None,
             normalize_jobs: Vec::new(),
@@ -3823,14 +3828,30 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 TrackTool::Pencil => crate::track_tools::smart_zone(full, pt, false, false),
                 _ => SmartZone::Move,
             };
-            // The pointer over the region (or where the layout pictures show it).
+            // The Smart Tool's zone is decided where the mouse goes down and kept for the whole
+            // gesture, so an edge press trims even after the pointer has travelled into the
+            // body (and a press in the body moves even if the pointer drifts over an edge).
+            let press_pos = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| resp.interact_pointer_pos());
+            if resp.is_pointer_button_down_on() && v.press_zone.is_none() {
+                if let Some(pt) = press_pos {
+                    v.press_zone = Some((ti, ri, zone_at(pt)));
+                }
+            }
+            let latched = v.press_zone.filter(|z| (z.0, z.1) == (ti, ri)).map(|z| z.2);
+            // The pointer over the region (or where the layout pictures show it). While a
+            // gesture holds this region its zone's handles keep being drawn under the pointer.
             let shot_pt = v.shot_hover.filter(|h| (h.0, h.1) == (ti, ri)).map(|h| {
                 pos2(
                     full.left() + h.2 * full.width(),
                     rr.top() + h.3 * rr.height(),
                 )
             });
-            let hover_pt = shot_pt.or_else(|| resp.hovered().then(|| resp.hover_pos()).flatten());
+            let gesture_pt = latched.and_then(|_| ui.ctx().pointer_latest_pos());
+            let hover_pt = shot_pt
+                .or(gesture_pt)
+                .or_else(|| resp.hovered().then(|| resp.hover_pos()).flatten());
             let busy = v.flex_drag.is_some() || v.rect_drag.is_some();
             let flex_hover = if matches!(tool, TrackTool::Pointer | TrackTool::Flex) {
                 hover_pt.and_then(|pt| flex_marker_under(p, ti, ri, full, pt.x))
@@ -3838,7 +3859,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 None
             };
             if let (Some(pt), false) = (hover_pt, busy) {
-                let zone = zone_at(pt);
+                let zone = latched.unwrap_or_else(|| zone_at(pt));
                 if flex_hover.is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 } else if tool == TrackTool::Pointer {
@@ -3885,10 +3906,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     );
                 }
             }
-            let press = ui
-                .input(|i| i.pointer.press_origin())
-                .or_else(|| resp.interact_pointer_pos());
-            let press_zone = press.map(zone_at);
+            let press = press_pos;
+            // The zone the gesture uses: the one latched at the press (the fallback only
+            // matters for a drag that began before this frame's region was interacted with).
+            let press_zone = latched.or_else(|| press.map(zone_at));
             // Shift-click adds to the selection (or takes the region out of it); Command-click
             // is the Command-click tool (Logic). A plain click or drag on a region that is
             // selected keeps the whole selection. The Glue, Zoom and Marquee tools, and the
@@ -4060,7 +4081,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     // an audio region sets a fade (and the handle on a fade bends it), the body
                     // moves. The fade reuses the Fade tool's own drag state.
                     let reg = &p.tracks[ti].regions[ri];
-                    let span = (reg.start_bar, reg.start_bar + reg.len_bars);
+                    // The drag works in bars counted from the song's start (bar 1 = 0), while
+                    // `start_bar` is 1-based: keep the region's end where it is when the start
+                    // is trimmed, and its start where it is when the end is.
+                    let span = (reg.start_bar - 1.0, reg.start_bar - 1.0 + reg.len_bars);
                     v.trim_drag = None;
                     match press_zone {
                         Some(SmartZone::FadeIn) => v.fade_drag = Some(true),
@@ -4281,6 +4305,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 ti as u32 * 77 + ri as u32 * 13 + 3,
             );
         }
+    }
+    // The latched Smart Tool zone lasts only as long as the press it was taken from.
+    if !ui.input(|i| i.pointer.any_down()) {
+        v.press_zone = None;
     }
     // ---- the tools' clicks, done once the regions are drawn (some of them change a track's
     // regions, which cannot happen while the regions are being walked)
@@ -5580,6 +5608,192 @@ mod smart_tool_tests {
         assert_eq!(
             smart_zone(region(), pos2(102.0, 53.0), false, false),
             SmartZone::TrimStart
+        );
+    }
+
+    // ---------------------------------------------------------------- the gesture in the harness
+
+    use super::*;
+    use crate::model::{AudioRegion, RegionParams};
+    use crate::ui_test::Harness;
+    use egui::PointerButton;
+    use prowave_engine::AudioFile;
+    use std::sync::{Arc, OnceLock};
+
+    /// Where bar 3 starts on screen: the default zoom is 62 points a bar, four beats a bar.
+    const BAR3_X: f32 = HEADER_W + 8.0 * 15.5;
+    /// The top of the first track's lane (toolbar 34 + ruler 26 + the region's 1 point inset).
+    const LANE_TOP: f32 = 61.0;
+
+    /// A four-bar MIDI region at bar 3 on the first track, selected.
+    fn midi_rig() -> (Project, UiState) {
+        let mut p = Project::empty();
+        p.add_empty_region(0, 3.0);
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        s.tracks.select_only(0, 0);
+        s.tracks.tool = TrackTool::Pointer;
+        s.tracks.cmd_tool = TrackTool::Marquee;
+        (p, s)
+    }
+
+    /// The same region on an audio track: a four-second recording in it, for the fade zones.
+    fn audio_rig() -> (Project, UiState) {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let mut track = Track::new("Audio 1", TrackKind::Audio);
+        let file = AudioFile {
+            path: "loop.wav".into(),
+            sample_rate: 44_100,
+            frames: 176_400,
+            channels: 2,
+        };
+        track.regions.push(Region {
+            name: "loop".into(),
+            start_bar: 3.0,
+            len_bars: 4.0,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            audio: Some(AudioRegion::whole(file, Arc::new(OnceLock::new()))),
+            params: RegionParams::default(),
+            generated: None,
+        });
+        p.tracks.push(track);
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        s.tracks.select_only(0, 0);
+        s.tracks.tool = TrackTool::Pointer;
+        s.tracks.cmd_tool = TrackTool::Marquee;
+        (p, s)
+    }
+
+    #[test]
+    fn a_press_on_the_edge_trims_and_the_zone_holds_as_the_pointer_moves_in() {
+        let (mut p, mut s) = midi_rig();
+        s.tracks.snap = Snap::Beat;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        // Press on the left edge of the region (two points in): the trim zone.
+        h.press(pos2(BAR3_X + 2.0, 84.0), PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        assert_eq!(
+            s.tracks.press_zone,
+            Some((0, 0, SmartZone::TrimStart)),
+            "the press latches the edge zone"
+        );
+        // Drag well into the body: the zone is still the edge's, so this trims.
+        for x in [BAR3_X + 20.0, BAR3_X + 60.0, BAR3_X + 120.0] {
+            h.frame(vec![egui::Event::PointerMoved(pos2(x, 84.0))], |ui| {
+                show(ui, &mut p, &mut s, &meters)
+            });
+            assert_eq!(
+                s.tracks.press_zone,
+                Some((0, 0, SmartZone::TrimStart)),
+                "the zone holds at x {x}"
+            );
+        }
+        h.release(pos2(BAR3_X + 120.0, 84.0), PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert_eq!(s.tracks.press_zone, None, "letting go forgets the zone");
+        let r = &p.tracks[0].regions[0];
+        // Bar 3 is 8 beats in; 120 points is 7.7 beats, snapped to beat 16 = bar 5.
+        assert!(
+            (r.start_bar - 5.0).abs() < 1e-3,
+            "trimmed from the left: start {}",
+            r.start_bar
+        );
+        assert!(
+            (r.start_bar + r.len_bars - 7.0).abs() < 1e-3,
+            "the end did not move: {} + {}",
+            r.start_bar,
+            r.len_bars
+        );
+    }
+
+    #[test]
+    fn a_press_in_the_body_moves_even_when_the_pointer_drifts_over_an_edge() {
+        let (mut p, mut s) = midi_rig();
+        s.tracks.snap = Snap::Beat;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        // Press in the middle of the body: the move zone.
+        h.press(pos2(BAR3_X + 124.0, 78.0), PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        assert_eq!(
+            s.tracks.press_zone,
+            Some((0, 0, SmartZone::Move)),
+            "the press latches the body zone"
+        );
+        // Drag left, far past the start edge: it moves, it does not trim.
+        h.frame(
+            vec![egui::Event::PointerMoved(pos2(BAR3_X + 10.0, 78.0))],
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        h.release(pos2(BAR3_X + 10.0, 78.0), PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        let r = &p.tracks[0].regions[0];
+        assert!(
+            (r.len_bars - 4.0).abs() < 1e-4,
+            "not trimmed: {} bars",
+            r.len_bars
+        );
+        assert!(r.start_bar < 3.0, "moved left: start {}", r.start_bar);
+    }
+
+    #[test]
+    fn a_press_on_a_fade_corner_sets_the_fade_and_leaves_the_region_alone() {
+        let (mut p, mut s) = audio_rig();
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        // The top-left corner of the region: the fade-in zone.
+        h.press(
+            pos2(BAR3_X + 3.0, LANE_TOP + 5.0),
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        assert_eq!(
+            s.tracks.press_zone,
+            Some((0, 0, SmartZone::FadeIn)),
+            "the press latches the fade corner"
+        );
+        h.frame(
+            vec![egui::Event::PointerMoved(pos2(
+                BAR3_X + 80.0,
+                LANE_TOP + 5.0,
+            ))],
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        h.release(
+            pos2(BAR3_X + 80.0, LANE_TOP + 5.0),
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        let r = &p.tracks[0].regions[0];
+        // 80 points is a little over 5 beats of fade; fades move in 1/16 notes.
+        assert!(
+            (r.params.fade_in - 5.25).abs() < 0.3,
+            "fade in {}",
+            r.params.fade_in
+        );
+        assert_eq!(
+            (r.start_bar, r.len_bars),
+            (3.0, 4.0),
+            "not moved or trimmed"
         );
     }
 }
