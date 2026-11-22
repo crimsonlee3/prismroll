@@ -4,7 +4,15 @@
 //! The categories are Logic's, in its order, so the menu reads the same as a Logic channel
 //! strip's. Categories with no effect yet are shown disabled rather than hidden, which keeps
 //! the list stable as effects are added. Installed third-party plug-ins (CLAP, VST3, Audio Units)
-//! follow in a submenu for each format, from the catalog in `crate::plugins`.
+//! follow in a submenu for each format, from the catalog in `crate::hosted_plugins`.
+//!
+//! Home of the two pieces every plug-in menu needs to be usable:
+//!
+//! - [`search_menu`]: the menu a search field lives in. A menu's default close behaviour closes
+//!   the popup on *any* click in it, including the click that focuses the search field, so a
+//!   menu with a field must not close on clicks inside it.
+//! - [`scrollable_list`]: a menu list that never grows past the window and scrolls its rows, so
+//!   the tail of a long plug-in list is reachable with the wheel and the arrow keys.
 use crate::hosted_plugins::{Format, PluginInfo, Scan};
 use crate::i18n::tr;
 use egui::Ui;
@@ -38,14 +46,25 @@ pub enum Pick {
     Hosted(crate::hosted_plugins::PluginInfo),
 }
 
-/// The formats of hosted plug-ins, in the order of the picker's submenus (Logic has one,
-/// "Audio Units").
-const FORMATS: [Format; 3] = [Format::AudioUnit, Format::Clap, Format::Vst3];
-
 /// The id of the picker's search field. Fixed, not an auto id: the list under the field changes
 /// when the search narrows the menu, and an auto id would shift with it and take the keyboard's
 /// focus away after the first character.
 const SEARCH_ID: &str = "prowave.plugin_picker.search";
+
+/// The formats of hosted plug-ins, in the order of the picker's submenus (Logic has one,
+/// "Audio Units").
+const FORMATS: [Format; 3] = [Format::AudioUnit, Format::Clap, Format::Vst3];
+
+/// What the menu chrome (frame, the rows above the list, the search field) may take; the rest of
+/// the window is left for the list itself.
+const MENU_CHROME: f32 = 170.0;
+
+/// The tallest a plug-in list inside a menu may be: a long list gets the window's height less
+/// the menu's own chrome, never more than a comfortable menu. Keeping the list this short is
+/// what keeps the whole menu on screen, where its tail can be scrolled to.
+pub fn list_max_height(ctx: &egui::Context) -> f32 {
+    (ctx.content_rect().height() - MENU_CHROME).clamp(120.0, 520.0)
+}
 
 /// The menu that holds a search field (`Popup::menu`, but clicks inside it do not close it).
 ///
@@ -56,6 +75,49 @@ const SEARCH_ID: &str = "prowave.plugin_picker.search";
 /// chosen item closes it through the caller's `ui.close()`.
 pub fn search_menu(response: &egui::Response) -> egui::Popup<'_> {
     egui::Popup::menu(response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+}
+
+/// A menu list that scrolls when it is long, with the wheel and by following the keyboard's
+/// focus. Never taller than [`list_max_height`], so the menu (and with it the list's end) is on
+/// screen at 1024×700 and in a tall window alike.
+pub fn scrollable_list<R>(
+    ui: &mut Ui,
+    id_salt: &str,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    egui::ScrollArea::vertical()
+        .id_salt(id_salt)
+        .max_height(list_max_height(ui.ctx()))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+}
+
+/// A row in a menu list: a button that the list scrolls to when the arrow keys put the focus on
+/// it. Without this the keyboard can reach rows below the fold but the list never moves, so the
+/// focused row cannot be seen or activated.
+pub fn row(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let response = ui.button(text);
+    if response.has_focus() {
+        response.scroll_to_me(None);
+    }
+    response
+}
+
+/// A submenu row in a scrolling menu list (a category, a vendor): the list follows the keyboard's
+/// focus here too.
+pub fn submenu_row<R>(
+    ui: &mut Ui,
+    text: impl Into<egui::WidgetText>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let response = ui.menu_button(text, add);
+    if response.response.has_focus() {
+        response.response.scroll_to_me(None);
+    }
+    response
 }
 
 /// The category Logic files `kind` under.
@@ -89,6 +151,9 @@ pub fn matches(kind: FxKind, query: &str) -> bool {
 
 /// Draws the picker into `ui` and returns the choice, if the user made one. `search` is kept
 /// by the caller so the field survives the frames the menu is open.
+///
+/// The search field sits at the top of the menu and does not scroll away; the categories and the
+/// plug-in lists below it are in [`scrollable_list`], so a long menu scrolls to its end.
 pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
     // The first time a picker opens, the installed plug-ins are listed in the background.
     crate::hosted_plugins::scan(false);
@@ -100,67 +165,70 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
     ui.set_min_width(200.0);
     ui.add(
         egui::TextEdit::singleline(search)
-            // A fixed id, so the field keeps the keyboard while the list under it changes.
             .id(ui.make_persistent_id(SEARCH_ID))
             .hint_text(tr("Search"))
             .desired_width(f32::INFINITY),
     );
     let mut picked = None;
-    if search.trim().is_empty() {
-        for name in CATEGORIES {
-            let kinds: Vec<FxKind> = FxKind::ALL
-                .iter()
-                .copied()
-                .filter(|kind| offered(*kind) && category(*kind) == name)
-                .collect();
-            ui.add_enabled_ui(!kinds.is_empty(), |ui| {
-                ui.menu_button(tr(name), |ui| {
-                    for kind in kinds {
-                        if ui.button(kind.name()).clicked() {
-                            picked = Some(Pick::Effect(kind));
+    scrollable_list(ui, "picker", |ui| {
+        if search.trim().is_empty() {
+            for name in CATEGORIES {
+                let kinds: Vec<FxKind> = FxKind::ALL
+                    .iter()
+                    .copied()
+                    .filter(|kind| offered(*kind) && category(*kind) == name)
+                    .collect();
+                ui.add_enabled_ui(!kinds.is_empty(), |ui| {
+                    submenu_row(ui, tr(name), |ui| {
+                        for kind in kinds {
+                            if row(ui, kind.name()).clicked() {
+                                picked = Some(Pick::Effect(kind));
+                            }
                         }
-                    }
+                    });
                 });
-            });
-        }
-        picked = picked.or(plugin_menu(ui));
-        hosted_menus(ui, &catalog, &mut picked);
-    } else {
-        let mut any = false;
-        let query = search.trim().to_lowercase();
-        for info in crate::plugins::catalog().effects() {
-            if info.name.to_lowercase().contains(&query) {
-                any = true;
-                if ui.button(&info.name).clicked() {
-                    picked = Some(Pick::Plugin(crate::plugins::intern(&info.plugin_ref())));
+            }
+            if picked.is_none() {
+                picked = plugin_menu(ui);
+            }
+            hosted_menus(ui, &catalog, &mut picked);
+        } else {
+            let mut any = false;
+            let query = search.trim().to_lowercase();
+            for info in crate::plugins::catalog().effects() {
+                if info.name.to_lowercase().contains(&query) {
+                    any = true;
+                    if row(ui, &info.name).clicked() {
+                        picked = Some(Pick::Plugin(crate::plugins::intern(&info.plugin_ref())));
+                    }
                 }
             }
-        }
-        for kind in FxKind::ALL {
-            if offered(kind) && matches(kind, search) {
-                any = true;
-                if ui.button(kind.name()).clicked() {
-                    picked = Some(Pick::Effect(kind));
+            for kind in FxKind::ALL {
+                if offered(kind) && matches(kind, search) {
+                    any = true;
+                    if row(ui, kind.name()).clicked() {
+                        picked = Some(Pick::Effect(kind));
+                    }
                 }
             }
-        }
-        let query = search.trim().to_lowercase();
-        // A long list in a menu is no use: the search is narrowed until it fits.
-        for info in catalog
-            .iter()
-            .filter(|info| info.name.to_lowercase().contains(&query))
-            .take(24)
-        {
-            any = true;
-            let label = format!("{} ({})", info.name, info.format.name());
-            if ui.button(label).clicked() {
-                picked = Some(Pick::Hosted(info.clone()));
+            let query = search.trim().to_lowercase();
+            // Every match is shown: the list scrolls, so the search does not have to be narrowed
+            // to fit (which used to hide the tail of a big third-party catalog).
+            for info in catalog
+                .iter()
+                .filter(|info| info.name.to_lowercase().contains(&query))
+            {
+                any = true;
+                let label = format!("{} ({})", info.name, info.format.name());
+                if row(ui, label).clicked() {
+                    picked = Some(Pick::Hosted(info.clone()));
+                }
+            }
+            if !any {
+                ui.weak(tr("No plug-ins match"));
             }
         }
-        if !any {
-            ui.weak(tr("No plug-ins match"));
-        }
-    }
+    });
     picked
 }
 
@@ -169,20 +237,18 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
 fn plugin_menu(ui: &mut Ui) -> Option<Pick> {
     crate::plugins::ensure_scanned();
     let mut picked = None;
-    ui.menu_button(tr("LADSPA Plug-ins"), |ui| {
+    submenu_row(ui, tr("LADSPA Plug-ins"), |ui| {
         let catalog = crate::plugins::catalog();
         let mut any = false;
-        egui::ScrollArea::vertical()
-            .max_height(360.0)
-            .show(ui, |ui| {
-                for info in catalog.effects() {
-                    any = true;
-                    if ui.button(&info.name).clicked() {
-                        picked = Some(Pick::Plugin(crate::plugins::intern(&info.plugin_ref())));
-                        ui.close();
-                    }
+        scrollable_list(ui, "ladspa", |ui| {
+            for info in catalog.effects() {
+                any = true;
+                if row(ui, &info.name).clicked() {
+                    picked = Some(Pick::Plugin(crate::plugins::intern(&info.plugin_ref())));
+                    ui.close();
                 }
-            });
+            }
+        });
         if !any {
             ui.add_enabled(
                 false,
@@ -198,7 +264,8 @@ fn plugin_menu(ui: &mut Ui) -> Option<Pick> {
 }
 
 /// The installed plug-ins below the categories: a submenu for each format, then one for each
-/// manufacturer, as Logic's "Audio Units" submenu has.
+/// manufacturer, as Logic's "Audio Units" submenu has. Both lists scroll, because a maker with a
+/// big catalogue (or a format with many makers) is longer than a menu can be.
 fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) {
     if matches!(crate::hosted_plugins::scan_status(), Scan::Running(..)) {
         ui.separator();
@@ -213,21 +280,26 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
         if of_format.is_empty() {
             continue;
         }
-        ui.menu_button(format.name(), |ui| {
+        submenu_row(ui, format.name(), |ui| {
             // The catalog is sorted by manufacturer, so each one's plug-ins are together.
-            for group in of_format.chunk_by(|a, b| a.vendor.eq_ignore_ascii_case(&b.vendor)) {
-                let vendor = match group[0].vendor.as_str() {
-                    "" => "—",
-                    vendor => vendor,
-                };
-                ui.menu_button(vendor, |ui| {
-                    for info in group {
-                        if ui.button(&info.name).clicked() {
-                            *picked = Some(Pick::Hosted((*info).clone()));
-                        }
-                    }
-                });
-            }
+            scrollable_list(ui, "hosted-vendors", |ui| {
+                for group in of_format.chunk_by(|a, b| a.vendor.eq_ignore_ascii_case(&b.vendor)) {
+                    let vendor = match group[0].vendor.as_str() {
+                        "" => "—",
+                        vendor => vendor,
+                    };
+                    submenu_row(ui, vendor, |ui| {
+                        scrollable_list(ui, "hosted-plugins", |ui| {
+                            for info in group {
+                                if row(ui, &info.name).clicked() {
+                                    *picked = Some(Pick::Hosted((*info).clone()));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                }
+            });
         });
     }
 }
@@ -272,38 +344,6 @@ mod tests {
     }
 
     #[test]
-    fn typing_a_search_lists_the_matching_effects() {
-        use crate::ui_test::Harness;
-        let mut h = Harness::new(400.0, 600.0);
-        let mut search = String::new();
-        let mut picked = None;
-        let keep = |ui: &mut Ui, search: &mut String, picked: &mut Option<Pick>| {
-            if let Some(found) = show(ui, search) {
-                *picked = Some(found);
-            }
-        };
-        h.frame(vec![], |ui| keep(ui, &mut search, &mut picked));
-        // The search field is the first widget, at the top left.
-        h.click(egui::pos2(80.0, 12.0), |ui| {
-            keep(ui, &mut search, &mut picked)
-        });
-        h.frame(vec![egui::Event::Text("channel".to_string())], |ui| {
-            keep(ui, &mut search, &mut picked)
-        });
-        assert_eq!(search, "channel", "the field keeps what was typed");
-        assert_eq!(picked, None, "nothing is chosen yet");
-        // The one result is the first row below the field; its exact band depends on the
-        // text style, so try the few rows it can occupy.
-        for y in [26.0, 30.0, 34.0, 38.0, 42.0, 46.0] {
-            h.click(egui::pos2(80.0, y), |ui| keep(ui, &mut search, &mut picked));
-            if picked.is_some() {
-                break;
-            }
-        }
-        assert_eq!(picked, Some(Pick::Effect(FxKind::ChannelEq)));
-    }
-
-    #[test]
     fn search_matches_a_name_ignoring_case_and_spaces() {
         assert!(matches(FxKind::ChannelEq, " channel "));
         assert!(matches(FxKind::ChannelEq, "EQ"));
@@ -311,6 +351,28 @@ mod tests {
         assert!(!matches(FxKind::Delay, "reverb"));
         assert!(matches(FxKind::Delay, ""), "an empty search shows all");
     }
+
+    /// The height a menu may use for a list: it follows the window, but the menu never takes all
+    /// of it, so the menu (and the list's tail) is always on screen.
+    #[test]
+    fn the_list_height_follows_the_window_and_never_takes_all_of_it() {
+        for (w, h) in [(1024.0, 700.0), (1024.0, 1400.0), (800.0, 480.0)] {
+            let mut harness = Harness::new(w, h);
+            // The window's size is known once a frame has run.
+            harness.frame(vec![], |_ui| {});
+            let max = list_max_height(&harness.ctx);
+            assert!(max > 100.0, "{max} is no list");
+            assert!(
+                max < h - 100.0,
+                "a {max}-point list leaves no room for the menu's own rows at {h}"
+            );
+        }
+        // A tall window gets the comfortable menu cap, not a list as tall as the screen.
+        let mut tall = Harness::new(1024.0, 1600.0);
+        tall.frame(vec![], |_ui| {});
+        assert_eq!(list_max_height(&tall.ctx), 520.0);
+    }
+
     /// Where the menus in these tests open from: low in the window, as an insert slot in the
     /// Mixer is, so a menu of a normal size has to be pulled up on screen.
     fn slot() -> Rect {
@@ -451,4 +513,411 @@ mod tests {
         );
     }
 
+    /// A long list in a menu is reachable to its last row with the wheel. Before the scrolling
+    /// list, a menu longer than the space under its slot ran off the window and its tail could
+    /// not be reached at all.
+    #[test]
+    fn a_long_menu_list_scrolls_to_its_last_row() {
+        const ROWS: usize = 40;
+        const LIST_HEIGHT_SALT: &str = "scroll-test";
+        struct State {
+            open: bool,
+            first: Option<Rect>,
+            last: Option<Rect>,
+            content: f32,
+            clicked: Option<usize>,
+        }
+        fn frame(h: &mut Harness, events: Vec<Event>, st: &mut State) {
+            h.frame(events, |ui| {
+                let resp = ui.interact(
+                    slot(),
+                    ui.make_persistent_id("scroll-test-slot"),
+                    egui::Sense::click(),
+                );
+                if st.open {
+                    st.open = false;
+                    egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+                }
+                search_menu(&resp).show(|ui| {
+                    let out = scrollable_list(ui, LIST_HEIGHT_SALT, |ui| {
+                        for n in 0..ROWS {
+                            let r = row(ui, format!("Plug-in {n:02}"));
+                            if n == 0 {
+                                st.first = Some(r.rect);
+                            }
+                            if n + 1 == ROWS {
+                                st.last = Some(r.rect);
+                            }
+                            if r.clicked() {
+                                st.clicked = Some(n);
+                            }
+                        }
+                    });
+                    st.content = out.content_size.y;
+                });
+            });
+        }
+        // The small window from the report and a tall one: the list's end must be reachable at
+        // both, with the wheel and with a click on the last row.
+        for (w, height) in [(1024.0, 700.0), (1920.0, 1080.0)] {
+            let mut h = Harness::new(w, height);
+            let mut st = State {
+                open: true,
+                first: None,
+                last: None,
+                content: 0.0,
+                clicked: None,
+            };
+            // Open the popup and let its sizing pass finish.
+            for _ in 0..4 {
+                frame(&mut h, vec![], &mut st);
+            }
+            let max = list_max_height(&h.ctx);
+            assert!(
+                st.content > max,
+                "the test list ({}) is longer than the menu ({max}) at {w}x{height}",
+                st.content
+            );
+            let last = st.last.expect("the last row was laid out");
+            assert!(
+                last.bottom() > h.size.y,
+                "before scrolling, the last row is off the bottom of the window (as in the bug)"
+            );
+            // Wheel down over the top of the list (which stays inside the viewport); the
+            // viewport must reach the last row.
+            let over = st.first.expect("the first row was laid out").center();
+            frame(&mut h, vec![Event::PointerMoved(over)], &mut st);
+            let mut before = f32::INFINITY;
+            for _ in 0..40 {
+                frame(
+                    &mut h,
+                    vec![Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -120.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: Modifiers::NONE,
+                    }],
+                    &mut st,
+                );
+                let top = st.last.expect("last row").top();
+                if (top - before).abs() < 0.5 {
+                    break;
+                }
+                before = top;
+            }
+            let last = st.last.expect("the last row was laid out");
+            assert!(
+                last.bottom() <= h.size.y + 1.0 && last.top() >= 0.0,
+                "the wheel reached the list's end at {w}x{height}: the last row is at {last:?}"
+            );
+            // Not just painted there: the row at the end of the list takes a click.
+            frame(&mut h, vec![Event::PointerMoved(last.center())], &mut st);
+            frame(
+                &mut h,
+                vec![Event::PointerButton {
+                    pos: last.center(),
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+                &mut st,
+            );
+            frame(
+                &mut h,
+                vec![Event::PointerButton {
+                    pos: last.center(),
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                &mut st,
+            );
+            assert_eq!(
+                st.clicked,
+                Some(ROWS - 1),
+                "the last row was clicked at {w}x{height}"
+            );
+        }
+    }
+
+    /// The arrow keys walk the list to its last row, with no wheel at all: egui's menu moves the
+    /// keyboard's focus down the focusable rows and each row scrolls its list to itself, so the
+    /// end of a long menu is reachable from the keyboard too.
+    #[test]
+    fn the_arrow_keys_walk_the_list_to_its_last_row() {
+        const ROWS: usize = 40;
+        struct State {
+            open: bool,
+            last: Option<(egui::Id, Rect)>,
+            focused: Option<egui::Id>,
+        }
+        fn frame(h: &mut Harness, events: Vec<Event>, st: &mut State) {
+            h.frame(events, |ui| {
+                let resp = ui.interact(
+                    slot(),
+                    ui.make_persistent_id("keyboard-scroll-slot"),
+                    egui::Sense::click(),
+                );
+                if st.open {
+                    st.open = false;
+                    egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+                }
+                search_menu(&resp).show(|ui| {
+                    scrollable_list(ui, "keyboard-scroll", |ui| {
+                        for n in 0..ROWS {
+                            let r = row(ui, format!("Plug-in {n:02}"));
+                            if n + 1 == ROWS {
+                                st.last = Some((r.id, r.rect));
+                            }
+                        }
+                    });
+                });
+                st.focused = ui.memory(|m| m.focused());
+            });
+        }
+        let down = || Event::Key {
+            key: egui::Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let mut h = Harness::new(1024.0, 700.0);
+        let mut st = State {
+            open: true,
+            last: None,
+            focused: None,
+        };
+        for _ in 0..4 {
+            frame(&mut h, vec![], &mut st);
+        }
+        let (last_id, last) = st.last.expect("the last row was laid out");
+        assert!(
+            last.bottom() > h.size.y,
+            "the last row starts below the window"
+        );
+        // One ArrowDown puts the focus on the first entry (the search field), one more per row:
+        // the last row is the (ROWS + 1)-th entry.
+        for _ in 0..=ROWS {
+            frame(&mut h, vec![down()], &mut st);
+        }
+        assert_eq!(
+            st.focused,
+            Some(last_id),
+            "the arrow keys reach the last row: the list has {ROWS} rows after the field"
+        );
+        let (_, last) = st.last.expect("the last row was laid out");
+        assert!(
+            last.bottom() <= h.size.y + 1.0 && last.top() >= 0.0,
+            "the list followed the keyboard to its last row at {last:?} in a {} high window",
+            h.size.y
+        );
+    }
+
+    /// The keyboard's focus moves down the list; the list must scroll to keep the focused row in
+    /// view, or the arrow keys would walk onto rows that cannot be seen or activated.
+    #[test]
+    fn the_list_scrolls_to_the_row_the_keyboard_focus_is_on() {
+        const ROWS: usize = 40;
+        struct State {
+            open: bool,
+            last: Option<Rect>,
+            last_id: Option<egui::Id>,
+        }
+        fn frame(h: &mut Harness, st: &mut State) {
+            h.frame(vec![], |ui| {
+                let resp = ui.interact(
+                    slot(),
+                    ui.make_persistent_id("focus-scroll-slot"),
+                    egui::Sense::click(),
+                );
+                if st.open {
+                    st.open = false;
+                    egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+                }
+                search_menu(&resp).show(|ui| {
+                    scrollable_list(ui, "focus-scroll", |ui| {
+                        for n in 0..ROWS {
+                            let r = row(ui, format!("Plug-in {n:02}"));
+                            if n + 1 == ROWS {
+                                st.last = Some(r.rect);
+                                st.last_id = Some(r.id);
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        let mut h = Harness::new(1024.0, 700.0);
+        let mut st = State {
+            open: true,
+            last: None,
+            last_id: None,
+        };
+        for _ in 0..4 {
+            frame(&mut h, &mut st);
+        }
+        let last = st.last.expect("the last row was laid out");
+        assert!(
+            last.bottom() > h.size.y,
+            "the last row starts below the window"
+        );
+        // Put the keyboard's focus there, as the arrow keys do (egui's menu moves the focus;
+        // the list has to follow it).
+        h.ctx
+            .memory_mut(|m| m.request_focus(st.last_id.expect("row id")));
+        for _ in 0..40 {
+            frame(&mut h, &mut st);
+            if st.last.expect("last row").bottom() <= h.size.y + 1.0 {
+                break;
+            }
+        }
+        let last = st.last.expect("the last row was laid out");
+        assert!(
+            last.bottom() <= h.size.y + 1.0 && last.top() >= 0.0,
+            "the list followed the focus to its last row at {last:?} in a {} high window",
+            h.size.y
+        );
+    }
+
+    /// The real picker against a big third-party catalog: the search narrows the menu and keeps
+    /// it open, the long result list rolls to its last entry, and that entry is clickable.
+    #[test]
+    fn a_long_third_party_catalog_reaches_its_last_result_through_the_search() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        let effects: Vec<PluginInfo> = (1..=30)
+            .map(|n| PluginInfo {
+                format: Format::Clap,
+                id: format!("org.test.zeta{n}"),
+                name: format!("Zeta {n:02}"),
+                vendor: "Zeta Audio".to_string(),
+                path: "/plug-ins/zeta.clap".into(),
+                instrument: false,
+            })
+            .collect();
+        let _guard = install_catalog_for_menu_tests(effects);
+
+        let mut h = Harness::new(1024.0, 700.0);
+        h.record_widgets();
+        let (mut search, mut picked, mut open) = (String::new(), None, true);
+        for _ in 0..4 {
+            picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
+        }
+        let field = h
+            .find_hint_rect("Search")
+            .expect("the search field is on screen");
+        picker_click(
+            &mut h,
+            field.1.center(),
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        assert_eq!(h.ctx.memory(|m| m.focused()), Some(field.0));
+        // The search narrows the catalog to its own plug-ins.
+        for c in ["z", "e", "t", "a"] {
+            picker_frame(
+                &mut h,
+                vec![Event::Text(c.to_string())],
+                &mut open,
+                &mut search,
+                &mut picked,
+            );
+        }
+        assert_eq!(search, "zeta");
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the menu held the search field while the catalog narrowed"
+        );
+        let first = h
+            .find_label_rect("Zeta 01 (CLAP)")
+            .expect("the results start at the first Zeta plug-in");
+        let last = h
+            .find_label_rect("Zeta 30 (CLAP)")
+            .expect("the last Zeta plug-in is laid out, below the fold");
+        assert!(
+            last.1.bottom() > h.size.y,
+            "30 results are longer than the menu, so the last one starts below the window"
+        );
+        // Wheel down over the results; the tail must come into view.
+        let over = Pos2::new(
+            first.1.center().x,
+            (first.1.center().y + 40.0).min(h.size.y - 30.0),
+        );
+        picker_frame(
+            &mut h,
+            vec![Event::PointerMoved(over)],
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        let mut before = f32::INFINITY;
+        for _ in 0..40 {
+            picker_frame(
+                &mut h,
+                vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -120.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Modifiers::NONE,
+                }],
+                &mut open,
+                &mut search,
+                &mut picked,
+            );
+            let last = h
+                .find_label_rect("Zeta 30 (CLAP)")
+                .expect("the last result stays laid out");
+            if (last.1.top() - before).abs() < 0.5 {
+                break;
+            }
+            before = last.1.top();
+        }
+        let last = h
+            .find_label_rect("Zeta 30 (CLAP)")
+            .expect("the last result stays laid out");
+        assert!(
+            last.1.bottom() <= h.size.y + 1.0 && last.1.top() >= 0.0,
+            "the wheel reached the last result, which is now at {:?}",
+            last.1
+        );
+        picker_click(&mut h, last.1.center(), &mut open, &mut search, &mut picked);
+        assert!(
+            matches!(&picked, Some(Pick::Hosted(info)) if info.name == "Zeta 30"),
+            "the last result of the long list was clickable, got {picked:?}"
+        );
+    }
+
+    #[test]
+    fn typing_a_search_lists_the_matching_effects() {
+        let mut h = Harness::new(400.0, 600.0);
+        let mut search = String::new();
+        let mut picked = None;
+        let keep = |ui: &mut Ui, search: &mut String, picked: &mut Option<Pick>| {
+            if let Some(found) = show(ui, search) {
+                *picked = Some(found);
+            }
+        };
+        h.frame(vec![], |ui| keep(ui, &mut search, &mut picked));
+        // The search field is the first widget, at the top left.
+        h.click(egui::pos2(80.0, 12.0), |ui| {
+            keep(ui, &mut search, &mut picked)
+        });
+        h.frame(vec![egui::Event::Text("channel".to_string())], |ui| {
+            keep(ui, &mut search, &mut picked)
+        });
+        assert_eq!(search, "channel", "the field keeps what was typed");
+        assert_eq!(picked, None, "nothing is chosen yet");
+        // The one result is the first row below the field; its exact band depends on the
+        // text style, so try the few rows it can occupy.
+        for y in [26.0, 30.0, 34.0, 38.0, 42.0, 46.0] {
+            h.click(egui::pos2(80.0, y), |ui| keep(ui, &mut search, &mut picked));
+            if picked.is_some() {
+                break;
+            }
+        }
+        assert_eq!(picked, Some(Pick::Effect(FxKind::ChannelEq)));
+    }
 }
