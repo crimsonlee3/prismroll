@@ -129,22 +129,22 @@ on our stock Compressor with the matching "Style".
 
 | Logic | ✓/? | Pro Wave Console 73 | Conversion |
 |---|---|---|---|
-| Drive (input gain) | ? | MIC/LINE gain | dB → nearest 5 dB step |
-| Low Cut 50/80/160/300 Hz | ? | HIGH PASS | step → step |
-| Low Shelf freq 35/60/110/220 Hz | ? | LOW FREQ | step → step |
-| Low Shelf gain ±16 dB | ? | LOW gain (inner) | dB → dB |
-| Mid freq .36/.7/1.6/3.2/4.8/7.2 kHz | ? | MID FREQ | step → step |
-| Mid gain ±18 dB | ? | MID gain (inner) | dB → dB |
-| High Shelf 12 kHz ±16 dB | ? | HIGH 12 kHz | dB → dB |
-| Phase invert | ? | PHASE | |
-| Output | ? | OUTPUT trim | dB → dB |
+| Output › Drive (0 … 11 dial) | ✓ | MIC/LINE gain | drive → gain, nearest 5 dB step (curve to be measured) |
+| Low Cut 50/80/160/300 Hz (on/off button above) | ✓ | HIGH PASS | step → step |
+| Low freq 35/60/110/220 Hz; shape button shelf/peak | ✓ | LOW FREQ | step → step |
+| Low gain ± (dial has no numbers; read the range from the value field) | ? | LOW gain (inner) | dB → dB |
+| Mid freq 0.36/0.7/1.6/3.2/4.8/7.2 kHz | ✓ | MID FREQ | step → step |
+| Mid gain ± (as above) | ? | MID gain (inner) | dB → dB |
+| High gain ± (shelf; shape button shelf/peak; fixed frequency) | ✓ / range ? | HIGH 12 kHz | dB → dB |
+| Phase: Natural / Linear (not polarity) | ✓ | Advanced › Phase | Console 73 PHASE button stays polarity |
+| Output Model (Smooth / Punchy / Silky), Volume dB, IN | ✓ | Advanced › Model; OUTPUT trim; EQ in | value → value |
 
 ### 2b. Vintage Graphic EQ → Graphic 560
 
 | Logic | ✓/? | Pro Wave Graphic 560 | Conversion |
 |---|---|---|---|
-| 10 bands, 31 Hz … 16 kHz, ±12 dB | ? | 10 sliders | dB → dB per band |
-| Drive / Output | ? | Input / Output trims (Advanced) | dB → dB |
+| 10 bands 31/63/125/250/500/1k/2k/4k/8k/16k Hz, ±12 dB; Tune (shifts all band frequencies, default 0); IN | ✓ | 10 sliders | dB → dB per band |
+| Output: Drive 0 … 11, Output Model, Phase, Volume dB | ✓ | Advanced › Drive, Model, Phase, Volume; add Tune to Advanced | value → value |
 
 ### 2c. Vintage Tube EQ → Tube EQP
 
@@ -167,7 +167,7 @@ Logic's Tube EQ has two sections, in the EQP-1A and MEQ-5 layouts. The importer 
 
 ## 3. Check list (fills the ? marks)
 
-Done 2026-11-22: Compressor (all types + side chain) and Vintage Tube EQ (`reference-analog/10…16`). Still to do: **Vintage Console EQ** and **Vintage Graphic EQ** (their windows were stacked behind the Tube EQ; their Output section shows Drive 0–11, Output Model, Phase, Volume like the Tube EQ).
+Done 2026-11-22: Compressor (all types + side chain) and Vintage Tube EQ (`reference-analog/10…16`). Vintage Console EQ and Vintage Graphic EQ done too (`17`, `18`). Remaining **?**: the Console EQ gain ranges (the dials have no numbers; read them from the value field).
 
 Do these in a **new, unsaved** Logic project (never `soulrise`). For each, take one screenshot of
 the plug-in and read the ranges by dragging each control to its ends.
