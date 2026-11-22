@@ -2,7 +2,8 @@
 
 **For:** `logicx` (importer), `dynamics`, `eq`.
 **From:** Claude (design). **Date:** 2026-11-22.
-**Status:** 🔵 in progress.
+**Status:** 🟡 draft. The Logic check (§3) is deferred by Traven (2026-11-22): build against these
+values, and treat every **?** range as provisional until the check is done.
 
 The rows marked **✓** were read off Logic's own plug-in windows. The rows marked **?** come from
 the manual or experience and must be checked in Logic before code depends on them; a check
