@@ -2910,7 +2910,8 @@ fn header_chip(
     fill: Option<Color32>,
 ) -> egui::Response {
     let resp = ui.interact(r, id(("auto_chip", key.0, key.1)), Sense::click());
-    let base = fill.unwrap_or(Color32::from_gray(0x26));
+    let pal = palette::palette();
+    let base = fill.unwrap_or(pal.ctrl);
     g.rect_filled(
         r,
         3.0,
@@ -2920,12 +2921,7 @@ fn header_chip(
             base
         },
     );
-    g.rect_stroke(
-        r,
-        3.0,
-        Stroke::new(1.0, Color32::from_gray(0x44)),
-        StrokeKind::Inside,
-    );
+    g.rect_stroke(r, 3.0, Stroke::new(1.0, pal.hair2), StrokeKind::Inside);
     let clip = g.with_clip_rect(r.shrink2(vec2(4.0, 0.0)).intersect(g.clip_rect()));
     clip.text(
         pos2(r.left() + 5.0, r.center().y),
@@ -3310,9 +3306,14 @@ fn header(
         hdr.center().y - 9.0
     };
     let name_w = hdr.right() - 106.0 - name_x;
-    let name_font = FontId::proportional(if selected { 12.5 } else { 12.0 });
-    let name_galley =
-        g.layout_no_wrap(p.tracks[i].name.clone(), name_font, palette::palette().text);
+    let name_font = FontId::proportional(if selected {
+        crate::fonts::VALUE
+    } else {
+        crate::fonts::CONTROL
+    });
+    let name = p.tracks[i].name.clone();
+    let shown = crate::mixer::elide(g, &name, &name_font, name_w.max(20.0));
+    let name_galley = g.layout_no_wrap(shown.clone(), name_font, palette::palette().text);
     let clip = g.with_clip_rect(
         Rect::from_min_size(pos2(name_x, hdr.top()), vec2(name_w.max(20.0), h))
             .intersect(g.clip_rect()),
@@ -3323,6 +3324,15 @@ fn header(
             name_galley,
             palette::palette().text,
         );
+        if shown != name {
+            // Narrow headers shorten the name; the pointer names the whole track.
+            ui.interact(
+                Rect::from_min_size(pos2(name_x, hdr.top()), vec2(name_w.max(20.0), h)),
+                id(("hdr_name", i)),
+                Sense::hover(),
+            )
+            .on_hover_text(name);
+        }
     }
 
     // A folder only has M and S, which act on everything inside it, and no volume or pan.
@@ -4812,7 +4822,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     gr.rect_filled(ruler, 0.0, ruler_bg());
     gr.line_segment(
         [ruler.left_bottom(), ruler.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x24)),
+        Stroke::new(1.0, palette::palette().hair2),
     );
     // The stretch of the ruler over the selected region turns gold, as in Logic.
     let selection = v
