@@ -1051,9 +1051,10 @@ fn bottom_bar(
     if edited.kind == FxKind::Compressor && win.width() >= 880.0 {
         divider(painter, pos2(x, cy), bar.height());
         x += 12.0;
-        let in_db = level_db(input_level);
-        let out_db = in_db - reduction.clamp(0.0, 24.0) + edited.params[4];
-        for (label, value) in [(tr("In"), in_db), (tr("Out"), out_db)] {
+        // The same numbers as the window's meters: the insert's own input and output, so a
+        // silent input cannot become a large negative reading (the -88.5 dB bug).
+        let meter = dyn_levels(edited.kind, &edited.params, reduction, input_level, live);
+        for (label, value) in [(tr("In"), meter.in_db), (tr("Out"), meter.out_db)] {
             fx_look::label_text(
                 painter,
                 pos2(x, cy),
@@ -4910,15 +4911,11 @@ fn dynamics_display(
     // bottom of the display, then the gain reduction traced in red from the top. Both come from
     // the engine tap when it is connected; before that the same ring is fed by the meters the
     // window already receives, so the display moves with real audio either way.
-    let peak_db = live
-        .history
-        .as_ref()
-        .map_or_else(|| level_db(input_level), |h| level_db(h.peak()));
-    let gr_now = live
-        .history
-        .as_ref()
-        .map_or(reduction, |h| h.reduction_db());
-    view.push_history(now, peak_db, gr_now);
+    //
+    // IN, GR and OUT are the insert's own numbers now (see [`dyn_levels`]): silence is 0 dB of
+    // gain reduction, not a floor minus a reduction.
+    let meter = dyn_levels(kind, params, reduction, input_level, live);
+    view.push_history(now, meter.in_db, meter.gr_db);
     // The engine's tap keeps its own 2 s level trace; use it when it is connected, and the
     // local ring (filled by the meters above) otherwise.
     let engine_levels: Option<Vec<(f64, f32)>> = live
@@ -5020,7 +5017,10 @@ fn dynamics_display(
                 })
                 .collect()
         };
-        if gr_curve.len() >= 2 {
+        // At 0 dB of reduction the curve is the display's top edge: nothing to show. Drawing it
+        // anyway put a red line across a silent display (Traven's "-88.5 dB GR with no audio").
+        let reducing = gr_curve.iter().any(|p| p.y > plot.top() + 0.5);
+        if gr_curve.len() >= 2 && reducing {
             let mut shape = gr_curve.clone();
             shape.push(pos2(plot.right(), plot.top()));
             shape.push(pos2(plot.left(), plot.top()));
@@ -5137,31 +5137,33 @@ fn dynamics_display(
         egui::vec2(116.0, 242.0),
     );
     fx_look::glass(&painter, meters_rect, fx_look::RADIUS_FLOAT);
-    let in_db = level_db(input_level);
-    let out_db = in_db - reduction.clamp(0.0, 24.0) + params.get(4).copied().unwrap_or(0.0);
-    let gr = reduction.clamp(0.0, 30.0);
     let meter_w = 12.0;
     let meter_h = 180.0;
     let top = meters_rect.top() + 30.0;
     for (i, (value, color, label, downward)) in [
-        (in_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "IN", false),
-        (gr, fx_look::tokens::reduction(), "GR", true),
-        (out_db, Color32::from_rgb(0x8f, 0xb6, 0xff), "OUT", false),
+        (
+            meter.in_db,
+            Color32::from_rgb(0x8f, 0xb6, 0xff),
+            "IN",
+            false,
+        ),
+        (meter.gr_db, fx_look::tokens::reduction(), "GR", true),
+        (
+            meter.out_db,
+            Color32::from_rgb(0x8f, 0xb6, 0xff),
+            "OUT",
+            false,
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         // Three 32 px columns inside the 116 px panel, centred.
         let cx = meters_rect.left() + 26.0 + i as f32 * 32.0;
-        let shown = if value.abs() >= 9.95 {
-            format!("{value:.0}")
-        } else {
-            format!("{value:.1}")
-        };
         fx_look::mono_text(
             painter,
             pos2(cx, meters_rect.top() + 14.0),
-            &shown,
+            &meter_text(value),
             9.5,
             if downward {
                 color
@@ -5180,7 +5182,8 @@ fn dynamics_display(
             egui::vec2(meter_w - 4.0, meter_h - 4.0),
         );
         if downward {
-            let h = (gr / 30.0).clamp(0.0, 1.0) * bar.height();
+            // The GR needle runs down from 0 dB, on the face's 30 dB scale.
+            let h = (value / GR_FACE_MAX_DB).clamp(0.0, 1.0) * bar.height();
             painter.rect_filled(
                 Rect::from_min_size(bar.min, egui::vec2(bar.width(), h)),
                 CornerRadius::same(2),
@@ -5354,12 +5357,86 @@ fn dashed_line(
     }
 }
 
+/// The display's meter floor in dB: a dB conversion of silence (a linear level of 0) reads
+/// this, not `-infinity`, so the meter scale has a bottom.
+const LEVEL_FLOOR_DB: f32 = -60.0;
+/// The largest gain reduction the face shows, in dB: the GR meters' 0..=30 dB scale.
+const GR_FACE_MAX_DB: f32 = 30.0;
+
 /// A value in dB from a linear meter level.
 fn level_db(level: f32) -> f32 {
     if level > 0.000_001 {
         20.0 * level.log10()
     } else {
-        -60.0
+        LEVEL_FLOOR_DB
+    }
+}
+
+/// A gain reduction as the face shows it: silence is 0 dB (a compressor cannot add gain by
+/// compressing), nothing reads past the 30 dB scale, and a bad number cannot reach the painter.
+fn gr_face_db(reduction: f32) -> f32 {
+    if reduction.is_finite() {
+        reduction.clamp(0.0, GR_FACE_MAX_DB)
+    } else {
+        0.0
+    }
+}
+
+/// A meter number in the design's own units: whole dB past 10 (the mockup's "−70" at the
+/// floor), one decimal below it ("−6.2", "0.0").
+fn meter_text(db: f32) -> String {
+    let db = if db.is_finite() { db } else { 0.0 };
+    if db.abs() >= 9.95 {
+        format!("{db:.0}")
+    } else {
+        format!("{db:.1}")
+    }
+}
+
+/// The three numbers over a dynamics window's meters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DynLevels {
+    in_db: f32,
+    gr_db: f32,
+    out_db: f32,
+}
+
+/// The IN, GR and OUT numbers of a dynamics window.
+///
+/// The analyzer tap has the watched insert's own peaks in and out, so those are the IN and OUT
+/// numbers while a window is open; silence sits at [`LEVEL_FLOOR_DB`]. The engine's per-track
+/// `fx_input` meter is *the Space Designer's* input — 0 for a compressor — and the old code used
+/// it for IN anyway, so IN was the -60 dB floor of silence and OUT, which was that floor *minus*
+/// the reduction, read **-88.5 dB** at 28.5 dB of reduction (a -34 dB threshold at 6:1 on a
+/// full-scale hit). OUT is the tap's output now, or an estimate kept on the floor — never one
+/// floor minus a gain reduction.
+fn dyn_levels(
+    kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    reduction: f32,
+    input_level: f32,
+    live: &fx_look::analysis::Live,
+) -> DynLevels {
+    let gr_db = gr_face_db(reduction);
+    if let Some(history) = live.history.as_ref() {
+        return DynLevels {
+            in_db: level_db(history.peak()),
+            gr_db,
+            out_db: level_db(history.output_peak()),
+        };
+    }
+    // No tap yet (the window's first frames, or no audio device): the meters the window
+    // receives are all there is. Only the compressor has an Output make-up knob (parameter 4).
+    let in_db = level_db(input_level);
+    let makeup = if kind == FxKind::Compressor {
+        params.get(4).copied().unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    DynLevels {
+        in_db,
+        gr_db,
+        out_db: (in_db - gr_db + makeup).max(LEVEL_FLOOR_DB),
     }
 }
 
@@ -8593,6 +8670,91 @@ mod tests {
             );
         }
         fx_look::analysis::clear();
+    }
+
+    #[test]
+    fn silence_reads_zero_gain_reduction_in_the_number_the_needle_and_the_trace() {
+        let params = Insert::new(FxKind::Compressor).params;
+        // The first frames of a window, before the tap has published anything.
+        let no_tap = fx_look::analysis::Live::default();
+        let levels = dyn_levels(FxKind::Compressor, &params, 0.0, 0.0, &no_tap);
+        assert_eq!(levels.gr_db, 0.0, "silence read {} dB of GR", levels.gr_db);
+        assert_eq!(meter_text(levels.gr_db), "0.0", "the GR number at silence");
+        // The needle: the bar's length on the face's 30 dB scale.
+        assert_eq!(levels.gr_db / GR_FACE_MAX_DB, 0.0);
+        // A live tap on silence: the engine publishes 0 peaks and 0 dB of reduction.
+        let history = fx_look::analysis::History::new(
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            (0..120).map(|i| (-(i as f32) / 60.0, 0.0)).collect(),
+        );
+        let live = fx_look::analysis::Live {
+            history: Some(history),
+            ..Default::default()
+        };
+        let levels = dyn_levels(FxKind::Compressor, &params, 0.0, 0.0, &live);
+        assert_eq!(
+            levels,
+            DynLevels {
+                in_db: LEVEL_FLOOR_DB,
+                gr_db: 0.0,
+                out_db: LEVEL_FLOOR_DB,
+            }
+        );
+        // The trace: every point is 0 dB, so the display has nothing above the top edge to draw.
+        let trace = live.history.as_ref().map(|h| h.trace()).unwrap_or_default();
+        assert!(!trace.is_empty());
+        assert!(trace.iter().all(|(_, gr)| *gr <= 0.0));
+    }
+
+    #[test]
+    fn a_floor_of_silence_is_never_subtracted_from_gain_reduction() {
+        // The -88.5 dB bug: IN came from the engine's `fx_input` meter, which only the Space
+        // Designer fills, so a compressor's IN was `level_db(0)` = -60 dB; OUT was that floor
+        // minus the reduction: -60 - 28.5 = -88.5 dB (a -34 dB threshold at 6:1 on a
+        // full-scale hit is 28.5 dB of reduction).
+        let mut params = Insert::new(FxKind::Compressor).params;
+        params[0] = -34.0;
+        params[1] = 6.0;
+        let no_tap = fx_look::analysis::Live::default();
+        let levels = dyn_levels(FxKind::Compressor, &params, 28.5, 0.0, &no_tap);
+        assert_eq!(levels.in_db, LEVEL_FLOOR_DB);
+        assert_eq!(levels.gr_db, 28.5);
+        assert!(
+            levels.out_db >= LEVEL_FLOOR_DB,
+            "OUT reads {} dB, below the meter's own floor",
+            levels.out_db
+        );
+        // With the tap live, IN and OUT are the insert's own peaks: -6 dB in and -20 dB out
+        // read as those numbers, whatever the reduction is.
+        let history = fx_look::analysis::History::new(
+            10f32.powf(-6.0 / 20.0),
+            10f32.powf(-6.0 / 20.0),
+            10f32.powf(-20.0 / 20.0),
+            14.0,
+            Vec::new(),
+        );
+        let live = fx_look::analysis::Live {
+            history: Some(history),
+            ..Default::default()
+        };
+        let levels = dyn_levels(FxKind::Compressor, &params, 14.0, 0.0, &live);
+        assert!((levels.in_db + 6.0).abs() < 0.01, "IN {}", levels.in_db);
+        assert!((levels.out_db + 20.0).abs() < 0.01, "OUT {}", levels.out_db);
+        assert!((levels.gr_db - 14.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_bad_reduction_number_reads_as_silence_not_a_number() {
+        let params = Insert::new(FxKind::Compressor).params;
+        let no_tap = fx_look::analysis::Live::default();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -12.0] {
+            let levels = dyn_levels(FxKind::Compressor, &params, bad, 0.0, &no_tap);
+            assert_eq!(levels.gr_db, 0.0, "{bad} became {}", levels.gr_db);
+            assert_eq!(meter_text(levels.gr_db), "0.0");
+        }
     }
 
     #[test]

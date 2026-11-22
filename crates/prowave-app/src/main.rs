@@ -2171,6 +2171,11 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     p.selected_track = grand_t;
     p.position_beats = 16.0;
     p.playing = true;
+    // The silence pictures (`PROWAVE_SHOT_SILENT=1`): the transport stopped, so the dynamics
+    // windows can be photographed reading 0 dB of gain reduction and a flat trace.
+    if std::env::var("PROWAVE_SHOT_SILENT").is_ok() {
+        p.playing = false;
+    }
     app.ui.show_mixer = true;
     app.ui.bottom = Bottom::Mixer;
     match kind {

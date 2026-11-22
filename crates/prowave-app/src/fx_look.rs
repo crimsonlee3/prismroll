@@ -516,6 +516,8 @@ pub mod analysis {
     pub struct History {
         peak: f32,
         rms: f32,
+        /// The signal after the watched insert (linear), for the OUT meter.
+        output_peak: f32,
         reduction_db: f32,
         /// (time in seconds, gain reduction in dB), oldest first. The newest point is at 0.0 and
         /// older ones are negative, so a display can draw age as `-time`.
@@ -531,10 +533,17 @@ pub mod analysis {
     }
 
     impl History {
-        pub fn new(peak: f32, rms: f32, reduction_db: f32, trace: Vec<(f32, f32)>) -> Self {
+        pub fn new(
+            peak: f32,
+            rms: f32,
+            output_peak: f32,
+            reduction_db: f32,
+            trace: Vec<(f32, f32)>,
+        ) -> Self {
             Self {
                 peak,
                 rms,
+                output_peak,
                 reduction_db,
                 trace,
                 levels: Vec::new(),
@@ -589,6 +598,7 @@ pub mod analysis {
             Self {
                 peak: history.peak(),
                 rms: history.rms(),
+                output_peak: history.output_peak(),
                 reduction_db: history.reduction_db(),
                 trace,
                 levels,
@@ -601,6 +611,11 @@ pub mod analysis {
         /// The newest peak (linear).
         pub fn peak(&self) -> f32 {
             self.peak
+        }
+
+        /// The newest peak after the watched insert (linear), for the OUT meter.
+        pub fn output_peak(&self) -> f32 {
+            self.output_peak
         }
 
         /// The newest RMS level (linear).
@@ -641,7 +656,9 @@ pub mod analysis {
                 trace.push((-age, gr));
             }
             let peak = 10f32.powf(last_db / 20.0);
-            let mut history = Self::new(peak, peak * 0.45, last_gr, trace);
+            // The compressor takes 28 dB of reduction off the top, so OUT follows IN down.
+            let mut history =
+                Self::new(peak, peak * 0.45, peak * 0.04, last_gr, trace);
             history.levels = levels;
             // A dynamic EQ band caught mid-move: 4.5 dB of compression (or expansion; the
             // display holds the move inside each band's own range).
