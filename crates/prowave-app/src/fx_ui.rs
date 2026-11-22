@@ -4984,55 +4984,49 @@ fn dynamics_display(
                 ));
             }
         }
-        // The GR trace: the tap's own history when it is there, else the ring just filled.
-        let trace: Vec<(f32, f32)> = live
-            .history
-            .as_ref()
-            .map(|h| h.trace().to_vec())
-            .unwrap_or_default();
-        let gr_curve: Vec<Pos2> = if trace.len() >= 2 {
-            let last = trace.last().map_or(0.0, |p| p.0);
-            trace
+        // The gain-reduction trace: ONE quiet band, not the bunch of red lines (Traven: "it's
+        // just the bunch of red lines when doing gain reduction — everything else looks fine").
+        // The engine publishes the raw reduction at 60 Hz; the display runs that history through
+        // the meters' own ballistics (fast attack, deliberately slow release) and fills under
+        // the envelope with a low-alpha red plus one 1 px top edge. A silent history has no
+        // band: its top edge is 0 dB.
+        let (ages, raw): (Vec<f64>, Vec<f32>) = match live.history.as_ref() {
+            Some(history) => {
+                let points: Vec<(f64, f32)> = history
+                    .trace()
+                    .iter()
+                    // The app-side history keeps time as seconds from now (0.0 = newest,
+                    // negative = older); the trace wants the age as a positive number.
+                    .map(|(t, gr)| ((-*t) as f64, *gr))
+                    .filter(|(age, _)| *age <= window)
+                    .collect();
+                points.into_iter().unzip()
+            }
+            None => view
+                .level_history
                 .iter()
-                .filter(|(t, _)| (last - t) as f64 <= window)
-                .map(|(t, gr)| {
-                    let x = plot.left()
-                        + (1.0 - ((last - t) as f64 / window) as f32).clamp(0.0, 1.0)
-                            * plot.width();
+                .map(|(t, _, gr)| ((now - t).max(0.0), *gr))
+                .filter(|(age, _)| *age <= window)
+                .unzip(),
+        };
+        let smoothed = fx_look::GrBallistics::trace(&raw);
+        if smoothed.len() >= 2 && gr_trace_visible(&smoothed) {
+            let points: Vec<Pos2> = smoothed
+                .iter()
+                .zip(ages.iter())
+                .map(|(gr, age)| {
+                    let t = (1.0 - age / window).clamp(0.0, 1.0) as f32;
+                    let x = plot.left() + t * plot.width();
                     pos2(
                         x,
-                        plot.top() + (*gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
+                        plot.top()
+                            + fx_look::GrBallistics::fraction(*gr) * plot.height() * 0.30,
                     )
                 })
-                .collect()
-        } else {
-            view.level_history
-                .iter()
-                .filter(|(t, _, _)| now - t <= window)
-                .map(|(t, _, gr)| {
-                    pos2(
-                        x_of_time(*t),
-                        plot.top() + (gr / 30.0).clamp(0.0, 1.0) * plot.height() * 0.30,
-                    )
-                })
-                .collect()
-        };
-        // At 0 dB of reduction the curve is the display's top edge: nothing to show. Drawing it
-        // anyway put a red line across a silent display (Traven's "-88.5 dB GR with no audio").
-        let reducing = gr_curve.iter().any(|p| p.y > plot.top() + 0.5);
-        if gr_curve.len() >= 2 && reducing {
-            let mut shape = gr_curve.clone();
-            shape.push(pos2(plot.right(), plot.top()));
-            shape.push(pos2(plot.left(), plot.top()));
-            painter.add(Shape::convex_polygon(
-                shape,
-                fx_look::tokens::reduction().gamma_multiply(0.16),
-                Stroke::NONE,
-            ));
-            painter.add(Shape::line(
-                gr_curve,
-                Stroke::new(1.6, fx_look::tokens::reduction()),
-            ));
+                .collect();
+            let color = fx_look::tokens::reduction();
+            fill_to(painter, &points, plot.top(), color.gamma_multiply(0.12));
+            painter.add(Shape::line(points, Stroke::new(1.0, color.gamma_multiply(0.55))));
         }
     }
     let step = if shown <= 18.0 {
@@ -5360,8 +5354,9 @@ fn dashed_line(
 /// The display's meter floor in dB: a dB conversion of silence (a linear level of 0) reads
 /// this, not `-infinity`, so the meter scale has a bottom.
 const LEVEL_FLOOR_DB: f32 = -60.0;
-/// The largest gain reduction the face shows, in dB: the GR meters' 0..=30 dB scale.
-const GR_FACE_MAX_DB: f32 = 30.0;
+/// The largest gain reduction the face shows, in dB: the GR meters' 0..=30 dB scale, shared
+/// with the meter ballistics so the number, the needle and the trace agree.
+const GR_FACE_MAX_DB: f32 = fx_look::GR_METER_MAX_DB;
 
 /// A value in dB from a linear meter level.
 fn level_db(level: f32) -> f32 {
@@ -5370,6 +5365,12 @@ fn level_db(level: f32) -> f32 {
     } else {
         LEVEL_FLOOR_DB
     }
+}
+
+/// Whether the GR trace has anything to draw: a silent history is the display's top edge, so
+/// the trace draws nothing at all rather than a line across a silent display.
+fn gr_trace_visible(values: &[f32]) -> bool {
+    values.iter().any(|gr| *gr > 0.05)
 }
 
 /// A gain reduction as the face shows it: silence is 0 dB (a compressor cannot add gain by
@@ -8707,6 +8708,38 @@ mod tests {
         let trace = live.history.as_ref().map(|h| h.trace()).unwrap_or_default();
         assert!(!trace.is_empty());
         assert!(trace.iter().all(|(_, gr)| *gr <= 0.0));
+    }
+
+    #[test]
+    fn the_gain_reduction_trace_is_one_quiet_band_not_a_line_per_sample() {
+        // A compressor reducing: 20 dB for half a second, then letting go.
+        let raw: Vec<f32> = (0..60)
+            .map(|_| 20.0)
+            .chain((0..60).map(|_| 0.0))
+            .collect();
+        let smoothed = fx_look::GrBallistics::trace(&raw);
+        assert_eq!(smoothed.len(), raw.len());
+        // It catches the reduction quickly (the band is where the compressor is)...
+        assert!(
+            smoothed[5] > 20.0 * 0.95,
+            "the trace only reached {:.1} dB after five samples",
+            smoothed[5]
+        );
+        // ...and no single frame drops it more than 2 dB, so the band is a quiet envelope
+        // instead of the near-vertical red lines the raw samples drew.
+        let max_drop = smoothed
+            .windows(2)
+            .map(|pair| (pair[0] - pair[1]).max(0.0))
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_drop <= 2.0,
+            "the trace falls {max_drop:.1} dB in one sample"
+        );
+        // It never overshoots the signal and never passes the 30 dB scale.
+        assert!(smoothed.iter().all(|gr| (0.0..=20.01).contains(gr)));
+        // A silent history has nothing to draw; a reducing one does.
+        assert!(!gr_trace_visible(&fx_look::GrBallistics::trace(&[0.0; 60])));
+        assert!(gr_trace_visible(&smoothed));
     }
 
     #[test]

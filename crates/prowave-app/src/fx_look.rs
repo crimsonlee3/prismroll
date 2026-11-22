@@ -836,6 +836,116 @@ pub mod analysis {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Gain-reduction meter ballistics
+// ---------------------------------------------------------------------------------------------
+
+/// The gain-reduction meters' full scale, in dB: the bar, the number and the trace read 0 at the
+/// top down to 30 dB at the bottom, and nothing on the face shows more.
+pub const GR_METER_MAX_DB: f32 = 30.0;
+
+/// What a GR meter shows for one frame: the needle ([`GrReading::level`]) and the peak tick
+/// ([`GrReading::peak`]), both in dB on the meter's 30 dB scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GrReading {
+    /// The needle: what the number, the bar and the trace show.
+    pub level: f32,
+    /// The peak-hold tick's position, always at or below the needle.
+    pub peak: f32,
+}
+
+/// The gain-reduction meters' ballistics: fast attack, deliberately slow release and a short
+/// peak hold. The engine's reduction is exact per sample, and drawn exactly it moves too fast to
+/// read (Traven: "the GR meters move too fast"), so the face filters it:
+///
+/// * **attack 8 ms** — a transient is caught but a single spiky sample cannot flash the meter;
+/// * **release 350 ms** — the needle falls to 37 % in 350 ms and to 6 % in a second, so a phrase
+///   reads instead of flickering;
+/// * **peak hold 200 ms**, then the tick falls at 20 dB/s — long enough to read, and the number
+///   and the needle agree again a quarter second later.
+///
+/// All of it is a one-pole in dB (so the movement is the same at 3 dB and at 20 dB), plus the
+/// peak tick. `update` runs at the display's frame rate; [`GrBallistics::trace`] runs the same
+/// filter over the engine's 60 Hz history for the display's GR trace.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GrBallistics {
+    /// The needle's value in dB.
+    level: f32,
+    /// The peak tick's value in dB.
+    peak: f32,
+    /// Seconds left of the peak hold.
+    hold: f32,
+}
+
+impl GrBallistics {
+    /// The attack time constant, in seconds.
+    pub const ATTACK_S: f32 = 0.008;
+    /// The release time constant, in seconds.
+    pub const RELEASE_S: f32 = 0.35;
+    /// How long the peak tick stays where it is, in seconds.
+    pub const HOLD_S: f32 = 0.2;
+    /// How fast the peak tick falls once the hold is over, in dB per second.
+    pub const PEAK_FALL_DB_PER_S: f32 = 20.0;
+    /// The step the engine publishes its meter history at (60 Hz), for [`Self::trace`].
+    pub const TRACE_STEP_S: f32 = 1.0 / 60.0;
+
+    /// One frame: `raw` is the engine's gain reduction now in dB, `dt` the frame time. A bad
+    /// number reads as no reduction, and nothing goes past the meter's 30 dB scale.
+    pub fn update(&mut self, raw: f32, dt: f32) -> GrReading {
+        let raw = if raw.is_finite() {
+            raw.clamp(0.0, GR_METER_MAX_DB)
+        } else {
+            0.0
+        };
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        // Fast attack, slow release: one pole in dB, so the times are the same at any depth.
+        let tau = if raw > self.level {
+            Self::ATTACK_S
+        } else {
+            Self::RELEASE_S
+        };
+        let k = 1.0 - (-dt / tau).exp();
+        self.level += (raw - self.level) * k;
+        // The peak tick: hold a new peak, then let it fall at a readable rate.
+        if raw >= self.peak {
+            self.peak = raw;
+            self.hold = Self::HOLD_S;
+        } else if self.hold > 0.0 {
+            self.hold = (self.hold - dt).max(0.0);
+        } else {
+            self.peak = (self.peak - Self::PEAK_FALL_DB_PER_S * dt).max(self.level);
+        }
+        self.peak = self.peak.max(self.level);
+        GrReading {
+            level: self.level,
+            peak: self.peak,
+        }
+    }
+
+    /// The display trace: the same filter run over a history of raw reductions (oldest first),
+    /// one 60 Hz step apart. One display value per sample, in dB.
+    pub fn trace(samples: &[f32]) -> Vec<f32> {
+        let mut meter = Self::default();
+        samples
+            .iter()
+            .map(|raw| meter.update(*raw, Self::TRACE_STEP_S).level)
+            .collect()
+    }
+
+    /// A needle position as 0..=1 of the meter's 30 dB scale.
+    pub fn fraction(level_db: f32) -> f32 {
+        if level_db.is_finite() {
+            (level_db / GR_METER_MAX_DB).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Help mode
 // ---------------------------------------------------------------------------------------------
 
