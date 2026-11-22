@@ -855,6 +855,52 @@ pub struct QuickSampler {
     pub decay: f32,
     pub sustain: f32,
     pub release: f32,
+    // ---- appended with engine ticket E6; old projects take the defaults, so they sound the
+    // same: no filter, no reverse, no fades, no crossfade and no normalise.
+    /// The FILTER panel: on/off, shape, cutoff (Hz), resonance (0..1) and envelope amount
+    /// (−1..1, four octaves of cutoff travel).
+    pub filter_on: bool,
+    pub filter_mode: QuickFilter,
+    pub cutoff_hz: f32,
+    pub resonance: f32,
+    pub filter_env: f32,
+    /// Reverse the sample (Logic's Reverse).
+    pub reverse: bool,
+    /// Loop crossfade in milliseconds, fades at the sample's edges in milliseconds.
+    pub xfade_ms: f32,
+    pub fade_in_ms: f32,
+    pub fade_out_ms: f32,
+    /// Snap the played part and the loop to zero crossings (Logic's Snap to zero).
+    pub snap_zero: bool,
+    /// Bring the played part to a fixed peak (Logic's Normalise on the Optimise menu).
+    pub normalise: bool,
+    /// Velocity sensitivity: 1 follows velocity fully (the sampler's default curve), 0 plays
+    /// every key at the same level.
+    pub vel_sensitivity: f32,
+}
+
+/// The Quick Sampler's filter shapes (Logic's FILTER panel: LP, HP, BP).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickFilter {
+    LowPass,
+    HighPass,
+    BandPass,
+}
+
+impl QuickFilter {
+    pub const ALL: [QuickFilter; 3] = [
+        QuickFilter::LowPass,
+        QuickFilter::HighPass,
+        QuickFilter::BandPass,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LowPass => "LP",
+            Self::HighPass => "HP",
+            Self::BandPass => "BP",
+        }
+    }
 }
 
 /// Logic's Quick Sampler play modes, mapped onto the engine's four loop modes.
@@ -903,6 +949,18 @@ impl Default for QuickSampler {
             decay: 0.2,
             sustain: 1.0,
             release: 0.02,
+            filter_on: false,
+            filter_mode: QuickFilter::LowPass,
+            cutoff_hz: 20_000.0,
+            resonance: 0.0,
+            filter_env: 0.0,
+            reverse: false,
+            xfade_ms: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+            snap_zero: false,
+            normalise: false,
+            vel_sensitivity: 1.0,
         }
     }
 }

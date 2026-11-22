@@ -1459,6 +1459,12 @@ impl EngineSync {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Where `track`'s Quick Sampler playhead is (0..1 of the played part of its sample), or
+    /// `None` while it is not sounding, for the Quick Sampler window's playhead.
+    pub fn sampler_playhead(&mut self, track: usize) -> Option<f32> {
+        self.engine.state().sampler_playhead(track)
+    }
+
     /// Post-fader stereo peaks for the first `n` tracks (linear), for the mixer meters.
     pub fn track_meters(&mut self, n: usize) -> Vec<(f32, f32)> {
         let state = self.engine.state();
