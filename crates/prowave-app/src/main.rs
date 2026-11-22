@@ -1505,7 +1505,13 @@ impl eframe::App for App {
             }
         }
         crate::quick_sampler_ui::show(&ctx, &mut self.project, &mut self.ui.mixer.quick_sampler);
-        crate::auto_sampler::window(&ctx, &mut self.project, &mut self.ui.mixer.auto_sampler);
+        crate::auto_sampler::window(
+            &ctx,
+            &mut self.project,
+            &mut self.ui.mixer.auto_sampler,
+            &mut self.ui.audition,
+            &mut self.ui.mixer.quick_sampler,
+        );
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2499,6 +2505,21 @@ fn main() -> eframe::Result {
                     ));
                     app.ui.mixer.quick_sampler =
                         crate::quick_sampler_ui::open_for(&app.project, ti);
+                }
+                // `autosampler` / `autosampler-result`: the Auto Sampler window on the design
+                // system, with a plan grid and a run or a result filled in (see auto_sampler).
+                if scene.starts_with("autosampler") {
+                    let ti = app.project.add_track(crate::model::TrackKind::Instrument);
+                    app.project.selected_track = ti;
+                    app.project.tracks[ti].name = "Juno Pad".to_string();
+                    app.project.tracks[ti].instrument = Some("Sampler");
+                    let kind = if scene.ends_with("result") {
+                        "result"
+                    } else {
+                        "run"
+                    };
+                    app.ui.mixer.auto_sampler =
+                        Some(crate::auto_sampler::Window::picture(kind, ti));
                 }
                 // `select-all`: every region selected (Edit > Select All).
                 if scene == "select-all" {

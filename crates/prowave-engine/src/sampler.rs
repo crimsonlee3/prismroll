@@ -537,6 +537,75 @@ impl Sampler {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Sample preparation shared by the samplers (Auto Sampler now; the Quick Sampler uses the rest
+// of the ticket's E6 helpers below in the same way)
+// ---------------------------------------------------------------------------------------------
+
+/// The loudest absolute value in `frames` (0 for an empty sample).
+pub fn peak(frames: &[[f32; 2]]) -> f32 {
+    frames
+        .iter()
+        .flat_map(|f| f.iter())
+        .fold(0.0f32, |m, s| m.max(s.abs()))
+}
+
+/// Scales `frames` so their loudest sample sits at `target_peak` (0 to 1). A silent sample is
+/// left alone. Returns the linear gain applied (1.0 when nothing changed), so a caller can
+/// report it.
+pub fn normalise(frames: &mut [[f32; 2]], target_peak: f32) -> f32 {
+    let loudest = peak(frames);
+    if !(loudest > 1e-6) || !target_peak.is_finite() {
+        return 1.0;
+    }
+    let gain = target_peak.clamp(0.0, 1.0) / loudest;
+    if (gain - 1.0).abs() < 1e-6 {
+        return 1.0;
+    }
+    for frame in frames.iter_mut() {
+        frame[0] *= gain;
+        frame[1] *= gain;
+    }
+    gain
+}
+
+/// Crossfades the end of a loop into the material just before its start, so the jump from
+/// `loop_end` back to `loop_start` continues the waveform instead of stepping (an equal-power
+/// blend over `fade_frames`). Used when a loop is found automatically: without it a loop that
+/// is a few samples off would click at every repeat.
+///
+/// Returns whether anything was crossfaded. Nothing is changed for an empty or out-of-range
+/// loop, or when there is not enough material before `loop_start` to fade from.
+pub fn crossfade_loop(
+    frames: &mut [[f32; 2]],
+    loop_start: usize,
+    loop_end: usize,
+    fade_frames: usize,
+) -> bool {
+    if loop_start >= loop_end || loop_end > frames.len() || loop_start == 0 {
+        return false;
+    }
+    // At most half the loop, and never more than the material before the loop start.
+    let n = fade_frames.min((loop_end - loop_start) / 2).min(loop_start);
+    if n < 2 {
+        return false;
+    }
+    let fade = n as f32;
+    for i in 0..n {
+        // Equal power: the end of the loop turns into the material before the loop start, so
+        // the last frame of the loop is the one that leads into `loop_start`.
+        let t = (i as f32 + 1.0) / (fade + 1.0);
+        // `to_earlier` grows to 1, `keep` falls to 0 (equal power over the quarter turn).
+        let (to_earlier, keep) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
+        let end = loop_end - n + i;
+        let from = loop_start - n + i;
+        for channel in 0..2 {
+            frames[end][channel] = frames[end][channel] * keep + frames[from][channel] * to_earlier;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -996,5 +1065,63 @@ mod tests {
         assert_eq!(clamp([f32::NAN; PARAMS]), defaults());
         assert_eq!(clamp([99.0, 99_999.0, -5.0]), [12.0, 2000.0, 0.0]);
         assert_eq!(DIALS[dial::RELEASE].name, "Release");
+    }
+
+    // ---- sample preparation (Auto Sampler / Quick Sampler) ----------------------------------
+
+    fn ramp(n: usize, from: f32, to: f32) -> Vec<[f32; 2]> {
+        (0..n)
+            .map(|i| {
+                let v = from + (to - from) * i as f32 / (n - 1).max(1) as f32;
+                [v, -v]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_peak_and_a_normalise_scale_both_channels_to_the_target() {
+        let mut frames = vec![[0.1, -0.4], [0.2, 0.05], [-0.25, 0.1]];
+        assert!((peak(&frames) - 0.4).abs() < 1e-6);
+        let gain = normalise(&mut frames, 0.5);
+        assert!((gain - 1.25).abs() < 1e-6);
+        assert!(
+            (peak(&frames) - 0.5).abs() < 1e-6,
+            "the loudest frame hit the target"
+        );
+        // Both channels got the same gain: the stereo image is kept.
+        assert!((frames[0][0] / frames[0][1] + 0.25).abs() < 1e-6);
+        // A silent sample is left alone rather than divided by zero.
+        let mut silent = vec![[0.0, 0.0]; 16];
+        assert_eq!(normalise(&mut silent, 0.9), 1.0);
+        assert!(silent.iter().all(|f| f[0] == 0.0));
+        // Not finite target: no change.
+        assert_eq!(normalise(&mut frames, f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn a_crossfaded_loop_seam_continues_the_waveform() {
+        // A steady sine whose loop is not a whole number of cycles: the loop seam steps in
+        // phase, which is exactly what the crossfade has to remove.
+        let mut frames = sine(220.0, 0.1).frames.clone();
+        let (start, end) = (2_400, 2_400 + 1_917);
+        let before = (frames[end - 1][0] - frames[start][0]).abs();
+        assert!(before > 0.1, "the seam steps to begin with ({before})");
+        let head = frames[0];
+        assert!(crossfade_loop(&mut frames, start, end, 240), "crossfaded");
+        let after = (frames[end - 1][0] - frames[start][0]).abs();
+        assert!(
+            after < before * 0.5,
+            "the seam step shrank: {before} -> {after}"
+        );
+        assert!(after < 0.1, "and it is no longer audible ({after})");
+        // Material outside the fade is untouched.
+        assert_eq!(frames[0], head);
+        // Nothing to fade from or a bad loop: unchanged, and said so.
+        let mut short = ramp(100, 0.0, 1.0);
+        let copy = short.clone();
+        assert!(!crossfade_loop(&mut short, 0, 60, 10));
+        assert!(!crossfade_loop(&mut short, 60, 60, 10));
+        assert!(!crossfade_loop(&mut short, 20, 200, 10));
+        assert_eq!(short, copy);
     }
 }
