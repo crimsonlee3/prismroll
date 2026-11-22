@@ -586,6 +586,9 @@ pub struct PianoView {
     /// The TrueMIDI engine's lifecycle: is it down, starting or up, and why the last start
     /// failed. The dock's header starts and stops it from here.
     pub truemidi_engine: crate::truemidi_engine::Lifecycle,
+    /// A file chosen, dropped or recorded while the engine was down. The dock starts the job with
+    /// it as soon as the engine answers (or the user presses Start engine).
+    pub truemidi_pending: Option<std::path::PathBuf>,
     /// The transcription job the dock is watching, if any.
     pub truemidi_job: Option<crate::truemidi::Tracking>,
     /// The dock's Record button: the input being recorded right now.
@@ -641,6 +644,7 @@ impl Default for PianoView {
             show_events: true,
             show_truemidi: false,
             truemidi_engine: crate::truemidi_engine::Lifecycle::new(),
+            truemidi_pending: None,
             truemidi_job: None,
             truemidi_rec: None,
             truemidi_quantize: 0.5,
@@ -3395,6 +3399,94 @@ fn spinner(g: &egui::Painter, center: Pos2, now: f64, lk: &Look) {
     g.add(Shape::line(points, Stroke::new(1.5, lk.accent)));
 }
 
+/// The file name, never the whole path, for a one-line status.
+fn short_name(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// What the status line says about a file that is waiting for the engine.
+fn queued_message(path: &std::path::Path, engine: &crate::truemidi_engine::Lifecycle) -> String {
+    let name = short_name(path);
+    match engine.state() {
+        crate::truemidi_engine::State::Starting { .. } => trf("{} queued — transcribed when ready", &[&name]),
+        _ => trf("{} queued — Start engine or Record", &[&name]),
+    }
+}
+
+/// Hands `path` to the engine, or keeps it queued while the engine is down. Choose audio, a
+/// drop and the end of a recording all take this path, so none of them is ever a dead end.
+fn submit_or_queue(s: &mut UiState, path: &std::path::Path, now: f64) {
+    if !s.piano.truemidi_engine.is_up() {
+        s.piano.truemidi_pending = Some(path.to_path_buf());
+        s.status = Some(format!(
+            "TrueMIDI: {}",
+            queued_message(path, &s.piano.truemidi_engine)
+        ));
+        return;
+    }
+    let options = crate::truemidi::Options {
+        // No hint: the engine treats a close hint as the truth (within 4%), which turned a
+        // 150 BPM sample into the project's 152 BPM.
+        bpm_hint: None,
+        quantize: s.piano.truemidi_quantize,
+        align_to_daw: s.piano.truemidi_align,
+        estimate_velocity: s.piano.truemidi_from_audio,
+    };
+    match crate::truemidi::start(path, options, now) {
+        Ok(tracking) => {
+            s.piano.truemidi_pending = None;
+            s.piano.truemidi_job = Some(tracking);
+            s.status = Some(trf("Transcribing {}", &[&short_name(path)]));
+        }
+        Err(e) => {
+            // The engine went away between the health check and the job: keep the file, say the
+            // real reason, and let the next health check decide when it comes back.
+            s.piano.truemidi_pending = Some(path.to_path_buf());
+            s.status = Some(format!("TrueMIDI: {e}"));
+            if matches!(e, crate::truemidi::Error::Unreachable(_)) {
+                s.piano.truemidi_engine.mark_unreachable(e.to_string());
+            }
+        }
+    }
+}
+
+/// Runs every frame from the app: advances the engine's lifecycle (a start finishes, a failure is
+/// noticed, the spinner turns) and starts the job of a file that was queued while it was down.
+/// This also runs while the dock is hidden, so a start is never abandoned half-way.
+pub(crate) fn service_truemidi(s: &mut UiState, ctx: &egui::Context, now: f64) {
+    s.piano.truemidi_engine.poll(now);
+    if s.piano.truemidi_engine.starting_for(now).is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+    }
+    // Ask the engine about the running job at most twice a second: it answers at once, and this
+    // never blocks the picture.
+    let mut waiting = false;
+    if let Some(job) = &mut s.piano.truemidi_job {
+        waiting = !matches!(
+            job.progress,
+            Some(crate::truemidi::Progress::Done(_)) | Some(crate::truemidi::Progress::Failed(_))
+        );
+        if now - job.checked > 0.5 {
+            job.checked = now;
+            if let Ok(progress) = crate::truemidi::progress(&job.id) {
+                job.progress = Some(progress);
+            }
+        }
+    }
+    if waiting {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    // The engine just came up and a file is waiting: transcribe it without another click.
+    if s.piano.truemidi_engine.is_up() {
+        if let Some(path) = s.piano.truemidi_pending.take() {
+            submit_or_queue(s, &path, now);
+        }
+    }
+}
+
 /// A compact flat button for the dock's header (Start engine / Stop), one size below the
 /// body's buttons so it fits beside the health chip at the dock's narrowest width.
 #[allow(clippy::too_many_arguments)]
@@ -3440,17 +3532,9 @@ fn dock_header_button(
 /// drop and Record always do something, queueing the file while the engine is down.
 fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: &Look) {
     let now = ui.input(|i| i.time);
-    // The engine and the running job are asked about themselves a few times a second at most:
-    // both answer at once, and this never blocks the picture.
-    s.piano.truemidi_engine.poll(now);
-    if let Some(job) = &mut s.piano.truemidi_job {
-        if now - job.checked > 0.5 {
-            job.checked = now;
-            if let Ok(progress) = crate::truemidi::progress(&job.id) {
-                job.progress = Some(progress);
-            }
-        }
-    }
+    // The engine and the running job are polled once a frame by [`service_truemidi`], so a start
+    // that is still loading keeps going even when the dock is hidden. Drawing only reads the
+    // state; nothing here talks to the engine on the drawing path.
     let parts: Vec<crate::truemidi::Part> = s
         .piano
         .truemidi_job
@@ -3643,10 +3727,9 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
         lk.dim,
     );
 
-    // Choose audio / Record: both hand their file to the engine to transcribe it, so while the
-    // engine is down they are dimmed and the hover says what to do (Start engine, in the header).
-    let mut start_from: Option<std::path::PathBuf> = None;
-    let reason = tr("Click Start engine to transcribe audio.");
+    // Choose audio / Record. Neither is ever disabled because the engine is asleep: a file picked
+    // while it is down is queued, and Record starts the engine first (the take is transcribed
+    // once it is ready).
     let recording = s.piano.truemidi_rec.is_some();
     let choose_r = clipped(at(lay.choose));
     if choose_r.width() > 2.0
@@ -3659,8 +3742,8 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
             tr("Audio File…"),
             lk.btn,
             lk.btn_ink,
-            ready,
-            reason,
+            true,
+            "",
             lk,
         )
     {
@@ -3671,7 +3754,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
             )
             .pick_file()
         {
-            start_from = Some(path);
+            submit_or_queue(s, &path, now);
         }
     }
     let record_r = clipped(at(lay.record));
@@ -3695,29 +3778,60 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
             &label,
             fill,
             ink,
-            ready || recording,
-            reason,
+            true,
+            "",
             lk,
         )
     {
         if let Some(rec) = s.piano.truemidi_rec.take() {
             match rec.finish() {
-                Ok(path) => start_from = Some(path),
+                Ok(path) => submit_or_queue(s, &path, now),
                 Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
             }
-        } else {
+        } else if ready {
             match crate::truemidi::start_recording(
                 None,
                 prowave_engine::InputSource::Stereo(0),
                 now,
             ) {
-                Ok(rec) => s.piano.truemidi_rec = Some(rec),
+                Ok(rec) => {
+                    s.piano.truemidi_rec = Some(rec);
+                    s.status = Some(
+                        tr("Recording… press Stop recording when the take is done").to_string(),
+                    );
+                }
                 Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+            }
+        } else {
+            // The take could not be transcribed yet, so Record offers the engine instead of
+            // being greyed out and silent.
+            match s.piano.truemidi_engine.start(now) {
+                crate::truemidi_engine::StartOutcome::Started => {
+                    s.status = Some(
+                        tr("Starting the TrueMIDI engine — press Record again once it is ready")
+                            .to_string(),
+                    );
+                }
+                crate::truemidi_engine::StartOutcome::AlreadyRunning => {
+                    s.status = Some(
+                        tr("The TrueMIDI engine is already running — press Record again")
+                            .to_string(),
+                    );
+                }
+                crate::truemidi_engine::StartOutcome::AlreadyStarting => {
+                    s.status = Some(
+                        tr("The TrueMIDI engine is starting — press Record again once it is ready")
+                            .to_string(),
+                    );
+                }
+                crate::truemidi_engine::StartOutcome::Failed(failure) => {
+                    s.status = Some(format!("TrueMIDI: {}", failure.sentence()));
+                }
             }
         }
     }
-    // A file dropped anywhere over the dock starts a job; while the engine is down the dock says
-    // what to do instead of swallowing the drop.
+    // A file dropped anywhere over the dock is accepted: transcribed now, or queued while the
+    // engine is down.
     let dropped = ui.ctx().input(|i| {
         i.raw
             .dropped_files
@@ -3730,28 +3844,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
         .is_some_and(|pt| dock.contains(pt));
     if over {
         if let Some(path) = dropped.into_iter().next() {
-            if ready {
-                start_from = Some(path);
-            } else {
-                s.status = Some(format!(
-                    "TrueMIDI: {}",
-                    tr("Click Start engine to transcribe audio.")
-                ));
-            }
-        }
-    }
-    if let Some(path) = start_from {
-        let options = crate::truemidi::Options {
-            // No hint: the engine treats a close hint as the truth (within 4%), which turned a
-            // 150 BPM sample into the project's 152 BPM.
-            bpm_hint: None,
-            quantize: s.piano.truemidi_quantize,
-            align_to_daw: s.piano.truemidi_align,
-            estimate_velocity: s.piano.truemidi_from_audio,
-        };
-        match crate::truemidi::start(&path, options, now) {
-            Ok(tracking) => s.piano.truemidi_job = Some(tracking),
-            Err(e) => s.status = Some(format!("TrueMIDI: {e}")),
+            submit_or_queue(s, &path, now);
         }
     }
 
@@ -3795,6 +3888,13 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
                     0.0,
                     crate::palette::ARM,
                     format!("{} · {secs:.1} s", tr("Stop recording")),
+                    lk.label,
+                )
+            } else if let Some(path) = &s.piano.truemidi_pending {
+                (
+                    0.0,
+                    lk.accent,
+                    queued_message(path, &s.piano.truemidi_engine),
                     lk.label,
                 )
             } else {
@@ -4680,13 +4780,14 @@ mod tests {
         });
         assert!(!s.piano.show_truemidi, "the close cross must hide the dock");
 
-        // No engine: Record is dimmed (its hover says why) and does not start a recording or
-        // report anything, while the header's Start engine is the one live way out.
+        // No engine: Record still answers — it offers the engine instead of being greyed out
+        // (nothing is recorded until the engine is up, and no audio device is opened here).
         let mut s2 = crate::UiState::new();
         s2.piano.show_truemidi = true;
-        s2.piano.truemidi_engine = crate::truemidi_engine::Lifecycle::frozen(
-            crate::truemidi_engine::State::Down { why: None },
-        );
+        s2.piano.truemidi_engine =
+            crate::truemidi_engine::Lifecycle::frozen(crate::truemidi_engine::State::Down {
+                why: None,
+            });
         let mut p2 = crate::model::Project::demo();
         let lay2 = dock_layout(dock, 0);
         let at2 = |r: Rect| r.translate(vec2(lay2.content.left(), lay2.content.top()));
@@ -4698,26 +4799,24 @@ mod tests {
         });
         assert!(
             s2.piano.truemidi_rec.is_none(),
-            "a disabled Record must not start"
+            "Record does not capture before the engine is up"
         );
-        assert!(
-            s2.status.is_none(),
-            "a disabled Record must not report anything"
-        );
-        // The header's Start engine button starts the lifecycle; while it is starting the same
-        // button says Stop and puts it back down. No real engine is involved (the injected
-        // frozen state and its empty backend).
-        h.click(lay2.start_stop.center(), |ui| {
-            truemidi_dock(ui, &mut p2, &mut s2, dock, &lk)
-        });
         assert!(
             matches!(
                 s2.piano.truemidi_engine.state(),
                 crate::truemidi_engine::State::Starting { .. }
             ),
-            "Start engine must start it: {:?}",
+            "Record offers to start the engine: {:?}",
             s2.piano.truemidi_engine.state()
         );
+        assert!(
+            s2.status
+                .as_deref()
+                .is_some_and(|t| t.contains("Starting the TrueMIDI engine")),
+            "Record says what it did: {:?}",
+            s2.status
+        );
+        // Stop while it is starting (the same header button) puts it back down.
         h.click(lay2.start_stop.center(), |ui| {
             truemidi_dock(ui, &mut p2, &mut s2, dock, &lk)
         });
@@ -4726,7 +4825,7 @@ mod tests {
                 s2.piano.truemidi_engine.state(),
                 crate::truemidi_engine::State::Down { .. }
             ),
-            "Stop must stop it again: {:?}",
+            "Stop cancels a start: {:?}",
             s2.piano.truemidi_engine.state()
         );
         // A running job draws too (the progress branch).
@@ -4742,6 +4841,60 @@ mod tests {
         for _ in 0..2 {
             h.frame(vec![], |ui| truemidi_dock(ui, &mut p2, &mut s2, dock, &lk));
         }
+    }
+
+    /// A file dropped on the dock while the engine is down is kept and queued: the drop is
+    /// never refused because a background service is asleep.
+    #[test]
+    fn a_file_dropped_while_the_engine_is_down_is_queued() {
+        use crate::ui_test::Harness;
+
+        let dock = Rect::from_min_size(pos2(0.0, 0.0), vec2(TRUEMIDI_MIN_W, 460.0));
+        let lk = Look::new();
+        let mut s = crate::UiState::new();
+        s.piano.show_truemidi = true;
+        s.piano.truemidi_engine =
+            crate::truemidi_engine::Lifecycle::frozen(crate::truemidi_engine::State::Down {
+                why: None,
+            });
+        let mut p = crate::model::Project::demo();
+        let mut h = Harness::new(TRUEMIDI_MIN_W, 460.0);
+        let draw = |ui: &mut Ui, p: &mut crate::model::Project, s: &mut crate::UiState| {
+            truemidi_dock(ui, p, s, dock, &lk)
+        };
+        for _ in 0..2 {
+            h.frame(vec![], |ui| draw(ui, &mut p, &mut s));
+        }
+        let file = std::path::PathBuf::from("/tmp/prowave-shots/dropped take.wav");
+        h.move_to(dock.center(), |ui| draw(ui, &mut p, &mut s));
+        h.drop_file(file.clone(), |ui| draw(ui, &mut p, &mut s));
+        assert_eq!(
+            s.piano.truemidi_pending.as_deref(),
+            Some(file.as_path()),
+            "the dropped file is kept while the engine is down"
+        );
+        assert!(
+            s.piano.truemidi_job.is_none(),
+            "no job is submitted before the engine is up"
+        );
+        assert!(
+            s.status.as_deref().is_some_and(|t| t.contains("queued")),
+            "the dock says the file is queued: {:?}",
+            s.status
+        );
+        // Recording the same way: the take is kept and queued, not lost.
+        s.piano.truemidi_rec = None;
+        s.piano.truemidi_pending = None;
+        s.status = None;
+        h.drop_file(
+            std::path::PathBuf::from("/tmp/prowave-shots/recording.wav"),
+            |ui| draw(ui, &mut p, &mut s),
+        );
+        assert!(
+            s.status.as_deref().is_some_and(|t| t.contains("queued")),
+            "a second file replaces the queue and is named: {:?}",
+            s.status
+        );
     }
 
     /// The engine chip says the real reason a start failed (the child's output is in the hover
@@ -4812,9 +4965,9 @@ mod tests {
                 .is_some_and(|r| r.contains("already starting")),
             "Start while starting explains itself"
         );
-        // While the engine is down, Choose audio, the drop zone and Record are dimmed with the
-        // hover reason "Click Start engine to transcribe audio." — and the header's live Start
-        // engine is always there, so the dimmed state can always be left.
+        // Every other dock control is drawn enabled unconditionally (Choose audio, the drop
+        // zone, Record, Quantize, the two options, the launch preference, Open and Split); the
+        // engine switch above is the only one the dock can grey out.
     }
 
     /// The legibility contract, measured in every palette: the grid lines stay low contrast

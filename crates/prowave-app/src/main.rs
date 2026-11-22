@@ -1435,6 +1435,11 @@ impl eframe::App for App {
         let _frame_time = bench::frame_timer();
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
+        // The TrueMIDI engine's lifecycle: a start that is still loading keeps going, a failed
+        // one is noticed, and a file queued while the engine was down is transcribed when it is
+        // ready. Before anything is drawn, so the dock shows this frame's state.
+        let now = ctx.input(|i| i.time);
+        piano_roll::service_truemidi(&mut self.ui, &ctx, now);
         ui_scale::apply(&ctx, self.ui.ui_scale);
         // The palette can change while running (Settings › Theme): rebuild the widget style
         // the frame it does.
@@ -2927,7 +2932,8 @@ fn main() -> eframe::Result {
                 // show their names; `pianoroll-dock` opens the TrueMIDI dock with a finished job.
                 // The other `pianoroll-dock-*` scenes photograph the engine's states without a
                 // real engine: `-off` (down), `-starting` (the spinner), `-failed` (a real
-                // failure message) and `-parts` (scrolled to the parts).
+                // failure message), `-queued` (a file waiting for a down engine), `-parts`
+                // (scrolled to the parts).
                 if scene == "pianoroll"
                     || scene == "pianoroll-zoom"
                     || scene.starts_with("pianoroll-dock")
@@ -2967,11 +2973,20 @@ fn main() -> eframe::Result {
                             // Scrolled to the parts: the dock is taller than a small window.
                             app.ui.piano.truemidi_scroll = 240.0;
                         }
+                        if scene == "pianoroll-dock-queued" {
+                            // A file chosen while the engine is down: the dock says it is
+                            // queued instead of refusing the file.
+                            app.ui.piano.truemidi_pending = Some(std::path::PathBuf::from(
+                                "/tmp/prowave-shots/Lead vocal.wav",
+                            ));
+                        }
                         // The engine's state, placed by hand: the shot never talks to a real
                         // engine (and never starts one).
                         use crate::truemidi_engine::{Failure, Lifecycle, State};
                         app.ui.piano.truemidi_engine = match scene.as_str() {
-                            "pianoroll-dock-off" => Lifecycle::frozen(State::Down { why: None }),
+                            "pianoroll-dock-off" | "pianoroll-dock-queued" => {
+                                Lifecycle::frozen(State::Down { why: None })
+                            }
                             "pianoroll-dock-starting" => {
                                 Lifecycle::frozen(State::Starting { since: -12.0 })
                             }
