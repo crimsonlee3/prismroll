@@ -40,6 +40,7 @@
 #![forbid(unsafe_code)]
 
 use crate::convolver::Fft;
+use crate::fx::{FxMotion, MotionSource};
 use crate::spectral::DISPLAY_BINS;
 use crate::triple::{triple_buffer, Reader, Writer};
 use std::f32::consts::TAU;
@@ -64,6 +65,18 @@ pub const HISTORY_HZ: f32 = 60.0;
 pub const HISTORY_SECONDS: f32 = 2.0;
 /// Meter records in [`History`]: 120 at 60 Hz.
 pub const HISTORY_LEN: usize = (HISTORY_HZ as usize) * (HISTORY_SECONDS as usize);
+
+/// Publish rate of the motion frames the time-based displays animate from (the audio thread
+/// runs this many times a second; a display at 60 or 120 Hz always sees a current frame).
+pub const MOTION_HZ: f32 = 120.0;
+/// The onset threshold the Tape Delay's echo field follows, in dBFS of the insert's input.
+const ONSET_THRESHOLD_DB: f32 = -30.0;
+/// How long after an onset before another one can be reported, in seconds.
+const ONSET_HOLD_SECONDS: f32 = 0.08;
+/// Attack and release time constants of the level envelopes the echo field brightens with, in
+/// seconds (a 1 ms attack catches the transient; a 150 ms release decays like the echo does).
+const LEVEL_ATTACK_SECONDS: f32 = 0.001;
+const LEVEL_RELEASE_SECONDS: f32 = 0.15;
 
 /// Target value meaning "analyze the whole insert chain", not one slot.
 const NO_SLOT: usize = usize::MAX;
@@ -218,9 +231,97 @@ impl SpectralGain {
     }
 }
 
-/// Everything the audio side needs, shared read-only by every tap of one engine: the FFT's
-/// twiddle/bit-reversal tables, the Hann window and the display-bin mapping. Allocated once on
-/// the UI thread.
+/// The time-based effects' motion, as a plain copy the GUI can keep: the effect's own snapshot
+/// ([`FxMotion`]) plus the per-side output level and the input onset counter the Tape Delay's
+/// echo field draws from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MotionData {
+    /// The watched insert's own motion (which effect, smoothed delay time or LFO phase).
+    pub motion: FxMotion,
+    /// The insert's output peak per side, in dBFS, envelope-followed (the echo brightness).
+    pub level_db: [f32; 2],
+    /// The insert's input peak, in dBFS, envelope-followed.
+    pub input_db: f32,
+    /// Rising edges of the input past -30 dBFS (with an 80 ms hold) since the tap reset: the
+    /// display restarts its now line whenever this changes.
+    pub onset_count: u32,
+    /// The sample rate the motion was measured at, for the phaser's response curve.
+    pub sample_rate: f32,
+}
+
+/// One published motion frame.
+#[derive(Clone, Copy)]
+struct MotionFrame {
+    data: MotionData,
+    revision: u64,
+}
+
+impl MotionFrame {
+    fn silent(sample_rate: f32) -> Self {
+        Self {
+            data: MotionData {
+                input_db: FLOOR_DB,
+                level_db: [FLOOR_DB; 2],
+                sample_rate: if sample_rate.is_finite() && sample_rate > 0.0 {
+                    sample_rate
+                } else {
+                    48_000.0
+                },
+                ..MotionData::default()
+            },
+            revision: 0,
+        }
+    }
+}
+
+/// The GUI's motion handle for the watched insert: the Tape Delay echo field, the Chorus voice
+/// field and the Phaser response read this once per frame ([`Motion::update`]), then
+/// [`Motion::data`].
+pub struct Motion {
+    reader: Reader<MotionFrame>,
+    frame: MotionFrame,
+}
+
+impl Motion {
+    fn new(reader: Reader<MotionFrame>, sample_rate: f32) -> Self {
+        Self {
+            reader,
+            frame: MotionFrame::silent(sample_rate),
+        }
+    }
+
+    /// Takes the newest published frame. Wait-free. Returns whether a new frame arrived.
+    pub fn update(&mut self) -> bool {
+        let next = *self.reader.read();
+        let changed = next.revision != self.frame.revision;
+        if changed {
+            self.frame = next;
+        }
+        changed
+    }
+
+    /// The newest motion data, by value. All zeros (and [`MotionSource::None`]) until an
+    /// animated effect's window is open and the audio thread has published a frame.
+    pub fn data(&self) -> MotionData {
+        self.frame.data
+    }
+
+    /// Which time-based effect the watched insert is, if any.
+    pub fn source(&self) -> MotionSource {
+        self.frame.data.motion.source
+    }
+
+    /// Whether that effect is processing (false while it is bypassed).
+    pub fn active(&self) -> bool {
+        self.frame.data.motion.active
+    }
+
+    /// How many frames have been published (a cheap "is anything moving" check).
+    pub fn revision(&self) -> u64 {
+        self.frame.revision
+    }
+}
+
 struct Kernel {
     fft: Fft,
     window: [f32; FFT_SIZE],
@@ -450,6 +551,9 @@ pub struct Analyzer {
     pub history: History,
     /// The watched EQ's per-bin spectral dynamic gain (all zeros while none runs).
     pub spectral: SpectralGain,
+    /// The watched time-based effect's motion (the Tape Delay echo field, the chorus/phaser
+    /// modulation), all default until one of those windows is open.
+    pub motion: Motion,
     enabled: Arc<AtomicBool>,
     /// Which insert slot of the strip to watch, or [`NO_SLOT`] for the whole chain.
     slot: Arc<AtomicUsize>,
@@ -460,6 +564,7 @@ impl Analyzer {
         spectrum: Spectrum,
         history: History,
         spectral: SpectralGain,
+        motion: Motion,
         enabled: Arc<AtomicBool>,
         slot: Arc<AtomicUsize>,
     ) -> Self {
@@ -467,6 +572,7 @@ impl Analyzer {
             spectrum,
             history,
             spectral,
+            motion,
             enabled,
             slot,
         }
@@ -506,12 +612,18 @@ impl Analyzer {
         }
     }
 
-    /// Refreshes both snapshots. Call once per GUI frame; returns whether either changed.
+    /// Refreshes every snapshot. Call once per GUI frame; returns whether any changed.
     pub fn update(&mut self) -> bool {
         let spectrum = self.spectrum.update();
         let history = self.history.update();
         let spectral = self.spectral.update();
-        spectrum || history || spectral
+        let motion = self.motion.update();
+        spectrum || history || spectral || motion
+    }
+
+    /// The watched time-based effect's motion handle.
+    pub fn motion(&self) -> &Motion {
+        &self.motion
     }
 
     /// The spectrum fill handle.
@@ -565,6 +677,26 @@ pub struct AnalyzerTap {
     history: [MeterSample; HISTORY_LEN],
     history_head: usize,
     history_len: usize,
+    /// The watched time-based effect's motion, copied in every sample by [`AnalyzerTap::push_motion`].
+    motion: FxMotion,
+    motion_out: Writer<MotionFrame>,
+    /// Per-side output level and input level envelopes (linear) for the motion frame.
+    motion_level: [f32; 2],
+    motion_input: f32,
+    /// Onset detector: how many onsets have fired, how long the hold has left, and whether the
+    /// input has fallen back below the threshold since the last one.
+    onset_count: u32,
+    onset_hold: usize,
+    onset_armed: bool,
+    /// One-pole envelope coefficients (computed here once, never on the audio path).
+    level_attack: f32,
+    level_release: f32,
+    onset_threshold: f32,
+    onset_hold_samples: usize,
+    /// Samples between motion publications, and the countdown to the next one.
+    motion_hop: usize,
+    motion_countdown: usize,
+    motion_revision: u64,
 }
 
 impl AnalyzerTap {
@@ -580,6 +712,7 @@ impl AnalyzerTap {
         let (spectrum_writer, spectrum_reader) = triple_buffer(SpectrumFrame::silence(sample_rate));
         let (history_writer, history_reader) = triple_buffer(HistoryFrame::empty());
         let (spectral_writer, spectral_reader) = triple_buffer(SpectralFrame::silent());
+        let (motion_writer, motion_reader) = triple_buffer(MotionFrame::silent(sample_rate));
         let enabled = Arc::new(AtomicBool::new(false));
         let slot = Arc::new(AtomicUsize::new(NO_SLOT));
         let tap = Self {
@@ -610,11 +743,26 @@ impl AnalyzerTap {
             history: [MeterSample::default(); HISTORY_LEN],
             history_head: 0,
             history_len: 0,
+            motion: FxMotion::default(),
+            motion_out: motion_writer,
+            motion_level: [0.0; 2],
+            motion_input: 0.0,
+            onset_count: 0,
+            onset_hold: 0,
+            onset_armed: true,
+            level_attack: 1.0 - (-1.0 / (LEVEL_ATTACK_SECONDS * sample_rate)).exp(),
+            level_release: 1.0 - (-1.0 / (LEVEL_RELEASE_SECONDS * sample_rate)).exp(),
+            onset_threshold: 10f32.powf(ONSET_THRESHOLD_DB / 20.0),
+            onset_hold_samples: (ONSET_HOLD_SECONDS * sample_rate).round() as usize,
+            motion_hop: ((sample_rate / MOTION_HZ).round() as usize).max(1),
+            motion_countdown: ((sample_rate / MOTION_HZ).round() as usize).max(1),
+            motion_revision: 0,
         };
         let analyzer = Analyzer::new(
             Spectrum::new(spectrum_reader, sample_rate),
             History::new(history_reader),
             SpectralGain::new(spectral_reader),
+            Motion::new(motion_reader, sample_rate),
             enabled,
             slot,
         );
@@ -669,6 +817,17 @@ impl AnalyzerTap {
         let fresh = SpectralFrame::silent();
         *self.spectral_out.input() = fresh;
         self.spectral_out.publish();
+        self.motion = FxMotion::default();
+        self.motion_level = [0.0; 2];
+        self.motion_input = 0.0;
+        self.onset_count = 0;
+        self.onset_hold = 0;
+        self.onset_armed = true;
+        self.motion_countdown = self.motion_hop;
+        self.motion_revision = 0;
+        let fresh = MotionFrame::silent(self.kernel.sample_rate);
+        *self.motion_out.input() = fresh;
+        self.motion_out.publish();
     }
 
     /// One audio frame: `input` is the signal going into the insert, `output` the signal coming
@@ -707,6 +866,93 @@ impl AnalyzerTap {
         if self.frames as usize >= self.history_hop {
             self.finish_history_tick();
         }
+
+        self.push_motion_envelopes(il, ir, ol, or);
+    }
+
+    /// Copies the watched effect's motion snapshot in for the sample just pushed (call right
+    /// after [`AnalyzerTap::push`]). The tap publishes the newest one about 120 times a second;
+    /// between publications the copy only costs a few moves. Wait-free and allocation-free.
+    #[inline]
+    pub fn push_motion(&mut self, motion: FxMotion) {
+        self.motion = motion;
+    }
+
+    /// The per-side output and input level envelopes, and the input onset detector, for the
+    /// motion frame: a 1 ms attack catches transients, a 150 ms release decays them, and an
+    /// onset is a rising edge past -30 dBFS with an 80 ms hold (the echo field's now line).
+    #[inline]
+    fn push_motion_envelopes(&mut self, il: f32, ir: f32, ol: f32, or: f32) {
+        let input = il.abs().max(ir.abs());
+        let k = if input > self.motion_input {
+            self.level_attack
+        } else {
+            self.level_release
+        };
+        self.motion_input += (input - self.motion_input) * k;
+        for (env, out) in self.motion_level.iter_mut().zip([ol.abs(), or.abs()]) {
+            let k = if out > *env {
+                self.level_attack
+            } else {
+                self.level_release
+            };
+            *env += (out - *env) * k;
+        }
+
+        if self.onset_hold > 0 {
+            self.onset_hold -= 1;
+        }
+        if !self.onset_armed {
+            // A sustained sound gives one onset per note, not one every hold period: the input
+            // has to fall back below the threshold (with some room) before another can fire.
+            if self.onset_hold == 0 && self.motion_input < self.onset_threshold * 0.5 {
+                self.onset_armed = true;
+            }
+        } else if self.motion_input >= self.onset_threshold {
+            self.onset_count = self.onset_count.wrapping_add(1);
+            self.onset_hold = self.onset_hold_samples;
+            self.onset_armed = false;
+        }
+
+        if self.motion_countdown > 0 {
+            self.motion_countdown -= 1;
+            if self.motion_countdown > 0 {
+                return;
+            }
+        }
+        self.motion_countdown = self.motion_hop;
+        self.motion_revision = self.motion_revision.wrapping_add(1);
+        let data = MotionData {
+            motion: self.motion,
+            level_db: [
+                linear_to_db(self.motion_level[0]),
+                linear_to_db(self.motion_level[1]),
+            ],
+            input_db: linear_to_db(self.motion_input),
+            onset_count: self.onset_count,
+            sample_rate: self.kernel.sample_rate,
+        };
+        let frame = MotionFrame {
+            data,
+            revision: self.motion_revision,
+        };
+        *self.motion_out.input() = frame;
+        self.motion_out.publish();
+    }
+
+    /// The watched effect's output level per side in dBFS (the echo field's brightness) and the
+    /// input level in dBFS, from the newest motion frame.
+    #[inline]
+    pub fn motion_levels_db(&self) -> ([f32; 2], f32) {
+        // The envelope is in the tap, not the last published frame, so a display asking between
+        // publications still gets the newest; the published frame carries the same values.
+        (
+            [
+                linear_to_db(self.motion_level[0]),
+                linear_to_db(self.motion_level[1]),
+            ],
+            linear_to_db(self.motion_input),
+        )
     }
 
     /// The watched EQ's per-band dynamic gain change for the frame just pushed (call right
@@ -891,6 +1137,16 @@ pub fn bank(sample_rate: f32, count: usize) -> (Vec<AnalyzerTap>, Vec<Analyzer>)
     (taps, readers)
 }
 
+/// A linear level as dBFS, with a floor instead of -infinity on silence.
+#[inline]
+fn linear_to_db(x: f32) -> f32 {
+    if x.is_finite() && x > 1.0e-6 {
+        (20.0 * x.log10()).clamp(FLOOR_DB, 24.0)
+    } else {
+        FLOOR_DB
+    }
+}
+
 #[inline]
 fn finite(x: f32) -> f32 {
     if x.is_finite() {
@@ -1042,6 +1298,15 @@ mod tests {
                     bins: &bins,
                 };
                 tap.push_spectral(Some(&trace));
+                // The Tape Delay / chorus / phaser displays' motion, published every sample.
+                tap.push_motion(FxMotion {
+                    source: MotionSource::Delay,
+                    active: true,
+                    delay_ms: [375.0 + s.abs(), 375.0 - s.abs()],
+                    feedback: 0.35,
+                    ping_pong: 1.0,
+                    ..FxMotion::default()
+                });
             }
             tap.push_spectral(None);
             tap.reset();
@@ -1166,5 +1431,126 @@ mod tests {
         };
         assert!(updates > 0, "the reader never progressed");
         assert!(revision > 0, "the reader never saw a published spectrum");
+    }
+    #[test]
+    fn the_motion_frame_carries_the_delay_time_levels_and_onsets() {
+        let (mut tap, mut gui) = AnalyzerTap::new(48_000.0);
+        // A 100 ms burst of a loud tone into the insert, then silence: the motion frame must
+        // carry the effect's own state (the smoothed delay time and its flags), the per-side
+        // output level the echo brightness is drawn from, and one onset for the burst.
+        let motion = FxMotion {
+            source: MotionSource::Delay,
+            active: true,
+            delay_ms: [375.0, 410.0],
+            feedback: 0.42,
+            ping_pong: 1.0,
+            mix: 0.35,
+            ..FxMotion::default()
+        };
+        for n in 0..(0.1 * 48_000.0) as usize {
+            let s = 0.5 * sine(48_000.0, 220.0, n);
+            tap.push((s, 0.25 * s), (s, 0.5 * s), 0.0);
+            tap.push_motion(motion);
+        }
+        assert!(gui.update());
+        let d = gui.motion.data();
+        assert_eq!(d.motion.source, MotionSource::Delay);
+        assert!(d.motion.active);
+        assert!((d.motion.delay_ms[0] - 375.0).abs() < 1e-3);
+        assert!((d.motion.delay_ms[1] - 410.0).abs() < 1e-3);
+        assert!((d.motion.feedback - 0.42).abs() < 1e-6);
+        assert!(d.onset_count > 0, "a loud burst makes an onset");
+        let onsets_before = d.onset_count;
+        assert!(d.level_db[0] > -20.0, "the left level: {}", d.level_db[0]);
+        assert!(d.level_db[1] > -30.0, "the right level: {}", d.level_db[1]);
+        assert!(
+            (d.input_db - (-6.0)).abs() < 1.0,
+            "the burst's input: {}",
+            d.input_db
+        );
+        assert!((d.sample_rate - 48_000.0).abs() < 1e-3);
+        // Silence for half a second: the envelope falls to the floor, a sustained sound gives
+        // no further onsets, and the delay tail is still reported while it rings out.
+        for _ in 0..24_000 {
+            tap.push((0.0, 0.0), (0.0, 0.0), 0.0);
+            tap.push_motion(motion);
+        }
+        assert!(gui.update());
+        let quiet = gui.motion.data();
+        assert_eq!(quiet.onset_count, onsets_before, "silence makes no onset");
+        assert!(
+            quiet.level_db[0] < d.level_db[0] - 12.0,
+            "the level falls on silence: {} then {}",
+            d.level_db[0],
+            quiet.level_db[0]
+        );
+        // The GUI handle reads the effect's own state, which the display uses to fall back to
+        // the parameter values while no audio has been pushed at all.
+        tap.reset();
+        assert!(gui.update());
+        assert_eq!(gui.motion.source(), MotionSource::None);
+        assert_eq!(gui.motion.revision(), 0);
+    }
+
+    #[test]
+    fn motion_is_published_at_120_frames_a_second() {
+        let (mut tap, mut gui) = AnalyzerTap::new(48_000.0);
+        let motion = FxMotion {
+            source: MotionSource::Chorus,
+            active: true,
+            phase: 0.25,
+            rate_hz: 0.6,
+            depth: 3.0,
+            voices: 2,
+            voice_delay_ms: [12.0, 9.0, 0.0, 0.0],
+            voice_pan: [-1.0, 1.0, 0.0, 0.0],
+            ..FxMotion::default()
+        };
+        let mut frames = 0;
+        for _ in 0..48_000 {
+            tap.push((0.0, 0.0), (0.0, 0.0), 0.0);
+            tap.push_motion(motion);
+            if gui.motion.update() {
+                frames += 1;
+            }
+        }
+        assert!(
+            (frames as f32 - MOTION_HZ).abs() <= 2.0,
+            "a second of audio publishes about {MOTION_HZ} frames, got {frames}"
+        );
+        let d = gui.motion.data();
+        assert_eq!(d.motion.source, MotionSource::Chorus);
+        assert!((d.motion.phase - 0.25).abs() < 1e-6);
+        assert_eq!(d.motion.voices, 2);
+        assert!((d.motion.voice_delay_ms[0] - 12.0).abs() < 1e-6);
+        assert!((d.motion.voice_pan[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_motion_frame_starts_silent_and_resets_with_the_window() {
+        let (mut tap, mut gui) = AnalyzerTap::new(44_100.0);
+        // Before the audio thread publishes anything, the GUI reads silence.
+        assert!(!gui.update());
+        assert_eq!(gui.motion.data().motion.source, MotionSource::None);
+        assert_eq!(gui.motion.data().level_db, [FLOOR_DB; 2]);
+        // A delay's motion publishes a frame...
+        let motion = FxMotion {
+            source: MotionSource::Delay,
+            active: true,
+            delay_ms: [240.0, 240.0],
+            ..FxMotion::default()
+        };
+        for _ in 0..500 {
+            tap.push((0.5, 0.5), (0.5, 0.5), 0.0);
+            tap.push_motion(motion);
+        }
+        assert!(gui.update());
+        assert_eq!(gui.motion.source(), MotionSource::Delay);
+        assert!(gui.motion.data().level_db[0] > -20.0);
+        // ...and the window's reset clears it, so a reopened window starts from silence.
+        tap.reset();
+        assert!(gui.update());
+        assert_eq!(gui.motion.source(), MotionSource::None);
+        assert_eq!(gui.motion.data().level_db, [FLOOR_DB; 2]);
     }
 }

@@ -1251,6 +1251,11 @@ struct PhaserState {
     y1: [[f32; 4]; 2],
     last: [f32; 2],
     phase: f32,
+    /// The first-order allpass coefficient and notch centre the last sample used, published to
+    /// the display so it draws the response the audio thread is really running (no sample rate
+    /// on the GUI side).
+    allpass: f32,
+    center_hz: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -1504,6 +1509,59 @@ impl AutoGain {
     }
 }
 
+/// Most chorus voices a [`FxMotion`] snapshot can carry (the display's array; the engine's
+/// chorus has two, one per side).
+pub const MAX_MOTION_VOICES: usize = 4;
+
+/// Which time-based effect a [`FxMotion`] snapshot describes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MotionSource {
+    /// The effect is not one of the displayed time-based effects.
+    #[default]
+    None,
+    /// Tape Delay: the echo field.
+    Delay,
+    /// Chorus: the voice field.
+    Chorus,
+    /// Phaser: the sweeping notches and the LFO strip.
+    Phaser,
+}
+
+/// What a time-based effect publishes to its own display, once per audio sample.
+///
+/// The engine's app-facing tap copies this into a triple buffer about 120 times a second, so the
+/// delay's echo field and the chorus/phaser displays animate with the modulation the audio
+/// thread is really running — not with a GUI-side guess. Filling it is a handful of multiplies
+/// and (for the chorus) two sines, so it is safe on the per-sample path.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FxMotion {
+    /// Which effect this is, so the display knows which half of the struct is meaningful.
+    pub source: MotionSource,
+    /// The effect is processing (not bypassed); a bypassed display holds still, dimmed.
+    pub active: bool,
+    /// Tape Delay: the smoothed delay time the engine is playing now, in ms, per side.
+    pub delay_ms: [f32; 2],
+    /// Tape Delay: feedback (0..0.95), ping-pong cross amount (0..1) and mix (0..1).
+    pub feedback: f32,
+    pub ping_pong: f32,
+    pub mix: f32,
+    /// Chorus and Phaser: the LFO phase in turns (0..1) and its rate in Hz.
+    pub phase: f32,
+    pub rate_hz: f32,
+    /// Chorus: depth in ms. Phaser: sweep amount (0..1).
+    pub depth: f32,
+    /// Chorus: how many voices are sounding, and each voice's current delay in ms and pan
+    /// (-1 hard left, +1 hard right). Only the first `voices` entries are meaningful.
+    pub voices: u8,
+    pub voice_delay_ms: [f32; MAX_MOTION_VOICES],
+    pub voice_pan: [f32; MAX_MOTION_VOICES],
+    /// Phaser: the allpass stages in series, the current notch centre in Hz, the first-order
+    /// allpass coefficient at this phase, and the feedback amount.
+    pub stages: u8,
+    pub center_hz: f32,
+    pub allpass_a: f32,
+}
+
 #[derive(Clone, Debug)]
 enum State {
     Gate(GateState),
@@ -1572,6 +1630,8 @@ impl Fx {
                 y1: [[0.0; 4]; 2],
                 last: [0.0; 2],
                 phase: 0.0,
+                allpass: 0.0,
+                center_hz: 300.0,
             })),
             FxKind::Overdrive => State::Drive(DriveState {
                 tone: [0.0; 2],
@@ -1901,6 +1961,59 @@ impl Fx {
         }
     }
 
+    /// What this effect's own display needs to animate with the modulation the audio thread is
+    /// really running: the Tape Delay's smoothed time, feedback and ping-pong, or the
+    /// chorus/phaser LFO phase and voice offsets. `None` data for every other effect
+    /// ([`MotionSource::None`]). Call once per sample right after [`Fx::process`]; it never
+    /// allocates and only adds a few multiplies (two sines for the chorus).
+    pub fn motion(&self) -> FxMotion {
+        let pr = self.params;
+        let mut m = FxMotion {
+            active: !self.bypass,
+            ..FxMotion::default()
+        };
+        match &self.state {
+            State::Delay(s) => {
+                m.source = MotionSource::Delay;
+                // The smoothed read time the engine is playing, per side: the two sides share
+                // one time today, but the display is written for the day they do not.
+                let ms = (s.current as f32) * 1000.0 / self.sr;
+                m.delay_ms = [ms, ms];
+                m.feedback = pr[1];
+                m.ping_pong = pr[3];
+                m.mix = pr[4];
+            }
+            State::Chorus(s) => {
+                m.source = MotionSource::Chorus;
+                m.phase = s.phase;
+                m.rate_hz = pr[0];
+                m.depth = pr[1];
+                m.mix = pr[2];
+                // One voice per side, each with its own LFO phase (the right is a quarter turn
+                // behind the left), exactly as the engine reads its two delay lines.
+                m.voices = 2;
+                const BASE_MS: f32 = 12.0;
+                for (v, offset) in [0.0f32, 0.25].into_iter().enumerate() {
+                    m.voice_delay_ms[v] = BASE_MS + pr[1] * ((s.phase + offset) * TAU).sin();
+                    m.voice_pan[v] = if v == 0 { -1.0 } else { 1.0 };
+                }
+            }
+            State::Phaser(s) => {
+                m.source = MotionSource::Phaser;
+                m.phase = s.phase;
+                m.rate_hz = pr[0];
+                m.depth = pr[1];
+                m.mix = pr[3];
+                m.stages = 4;
+                m.center_hz = s.center_hz;
+                m.allpass_a = s.allpass;
+                m.feedback = pr[2];
+            }
+            _ => {}
+        }
+        m
+    }
+
     /// One stereo sample through the effect.
     #[inline]
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
@@ -2078,6 +2191,9 @@ impl Fx {
                 let hz = 300.0 * 10f32.powf(sweep * pr[1]);
                 let t = (PI * hz / sr).tan();
                 let a = (t - 1.0) / (t + 1.0);
+                // The display draws this sample's real response from these two numbers.
+                s.allpass = a;
+                s.center_hz = hz;
                 let input = [l, r];
                 let mut out = [0f32; 2];
                 for ch in 0..2 {
@@ -2668,6 +2784,131 @@ mod tests {
             State::Delay(s) => s.current as f32,
             _ => panic!("not a delay"),
         }
+    }
+
+    #[test]
+    fn the_delay_publishes_the_time_it_is_really_playing() {
+        // A free-time 100 ms echo: the display gets the smoothed read time the engine plays
+        // (not the parameter's target), plus the feedback, ping-pong and mix it draws from.
+        let mut p = FxKind::Delay.defaults();
+        p[0] = 100.0;
+        p[1] = 0.4;
+        p[3] = 1.0;
+        p[4] = 0.35;
+        let mut fx = Fx::new(FxKind::Delay, p, false, SR);
+        for _ in 0..4_800 {
+            fx.process(0.0, 0.0);
+        }
+        let m = fx.motion();
+        assert_eq!(m.source, MotionSource::Delay);
+        assert!(m.active);
+        assert!(
+            (m.delay_ms[0] - 100.0).abs() < 0.01,
+            "the display time: {}",
+            m.delay_ms[0]
+        );
+        assert_eq!(m.delay_ms[0], m.delay_ms[1]);
+        assert!((m.feedback - 0.4).abs() < 1e-6);
+        assert!((m.ping_pong - 1.0).abs() < 1e-6);
+        assert!((m.mix - 0.35).abs() < 1e-6);
+        // While the tempo glides the read time, the published time glides with it (the display
+        // must not jump its nodes to the target while the ears hear a glide).
+        let mut synced = synced_delay(2.0);
+        synced.set_tempo(120.0);
+        synced.process(0.0, 0.0);
+        let steady = synced.motion().delay_ms[0];
+        synced.set_tempo(140.0);
+        synced.process(0.0, 0.0);
+        let moved = synced.motion().delay_ms[0];
+        assert!(
+            moved < steady && moved > steady - 1.0,
+            "{steady} then {moved}"
+        );
+        // Bypassed: the display is told to hold still, but the times stay meaningful so the
+        // static pattern is still the effect's own.
+        let off = Fx::new(FxKind::Delay, p, true, SR);
+        let m = off.motion();
+        assert_eq!(m.source, MotionSource::Delay);
+        assert!(!m.active);
+        assert!((m.delay_ms[0] - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_chorus_publishes_the_lfo_phase_and_each_voices_delay() {
+        let mut p = FxKind::Chorus.defaults();
+        p[0] = 2.0; // Rate
+        p[1] = 4.0; // Depth in ms
+        p[2] = 0.5; // Mix
+        let mut fx = Fx::new(FxKind::Chorus, p, false, SR);
+        let samples = 6_000;
+        for _ in 0..samples {
+            fx.process(0.0, 0.0);
+        }
+        let m = fx.motion();
+        assert_eq!(m.source, MotionSource::Chorus);
+        let phase = (2.0 * samples as f32 / SR).fract();
+        assert!(
+            (m.phase - phase).abs() < 1e-3,
+            "the display phase {} must be the engine's {phase}",
+            m.phase
+        );
+        assert!((m.rate_hz - 2.0).abs() < 1e-6);
+        assert!((m.depth - 4.0).abs() < 1e-6);
+        assert_eq!(m.voices, 2);
+        // Each voice sits where the engine's own LFO puts it: base 12 ms plus the sine of its
+        // phase, and hard left / hard right because the two delay lines feed one side each.
+        for (v, offset) in [0.0f32, 0.25].into_iter().enumerate() {
+            let want = 12.0 + 4.0 * ((phase + offset) * std::f32::consts::TAU).sin();
+            assert!(
+                (m.voice_delay_ms[v] - want).abs() < 0.01,
+                "voice {v}: {} vs {want}",
+                m.voice_delay_ms[v]
+            );
+        }
+        assert_eq!([m.voice_pan[0], m.voice_pan[1]], [-1.0, 1.0]);
+        // The phase advances with the audio clock, not with GUI frames.
+        for _ in 0..(SR * 0.1) as usize {
+            fx.process(0.0, 0.0);
+        }
+        let later = fx.motion().phase;
+        let advanced = (later - phase).rem_euclid(1.0);
+        assert!((advanced - 0.2).abs() < 1e-3, "advanced by {advanced}");
+    }
+
+    #[test]
+    fn the_phaser_publishes_the_response_it_is_really_running() {
+        let mut p = FxKind::Phaser.defaults();
+        p[0] = 0.5; // Rate
+        p[1] = 0.7; // Depth
+        p[2] = 0.4; // Feedback
+        let mut fx = Fx::new(FxKind::Phaser, p, false, SR);
+        for _ in 0..12_000 {
+            fx.process(0.0, 0.0);
+        }
+        let m = fx.motion();
+        assert_eq!(m.source, MotionSource::Phaser);
+        assert_eq!(m.stages, 4);
+        let phase = (0.5 * 12_000.0 / SR).fract();
+        assert!((m.phase - phase).abs() < 1e-3);
+        // The centre the engine computed for this sample, from the same sweep the DSP runs.
+        let sweep = 0.5 + 0.5 * (phase * std::f32::consts::TAU).sin();
+        let hz = 300.0 * 10f32.powf(sweep * 0.7);
+        assert!(
+            (m.center_hz - hz).abs() < 0.5,
+            "the centre: {} vs {hz}",
+            m.center_hz
+        );
+        assert!(m.center_hz >= 300.0 && m.center_hz <= 3000.0);
+        // The allpass coefficient is the one the sample is filtered with, so the GUI can draw
+        // the real notches without knowing the sample rate.
+        let t = (std::f32::consts::PI * hz / SR).tan();
+        let a = (t - 1.0) / (t + 1.0);
+        assert!((m.allpass_a - a).abs() < 1e-5, "{} vs {a}", m.allpass_a);
+        assert!((m.feedback - 0.4).abs() < 1e-6);
+        assert!((m.mix - 0.5).abs() < 1e-6);
+        // Every other effect publishes no motion of its own.
+        let eq = Fx::new(FxKind::ChannelEq, FxKind::ChannelEq.defaults(), false, SR);
+        assert_eq!(eq.motion().source, MotionSource::None);
     }
 
     #[test]
