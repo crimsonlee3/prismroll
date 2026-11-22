@@ -95,6 +95,20 @@ impl Harness {
         self.frame(vec![], &mut ui);
     }
 
+    /// One frame in which the system drops `path` on the window (the pointer stays where the
+    /// last frame left it, so a drop is "over" whatever is under it).
+    pub fn drop_file(&mut self, path: std::path::PathBuf, mut ui: impl FnMut(&mut Ui)) {
+        self.time += 1.0 / 60.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            dropped_files: vec![std::sync::Arc::new(DroppedAt(path))],
+            ..RawInput::default()
+        };
+        let mut out = self.ctx.run_ui(input, |u| ui(u));
+        out.textures_delta.clear();
+    }
+
     /// Records each widget's description (`WidgetInfo`) from now on, so a test can find a
     /// button by its label or a text field by its hint with [`Self::find_label_rect`] and
     /// [`Self::find_hint_rect`]. egui keeps that only in debug builds, and only with this debug
@@ -129,5 +143,19 @@ impl Harness {
                 })
             })
         })
+    }
+}
+
+/// A file dropped by the operating system: egui only needs its path from a test.
+#[derive(Debug)]
+struct DroppedAt(std::path::PathBuf);
+
+impl egui::DroppedFile for DroppedAt {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
     }
 }
