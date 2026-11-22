@@ -12,7 +12,9 @@
 //! [`window`] is the Auto Sampler window on the shared design system (`fx_look`): the plan grid,
 //! Logic's recording controls, a run you can watch and stop keeping the partial instrument, and
 //! the result view. A run writes WAV files plus an SFZ instrument, which it loads into a new
-//! Sampler track.
+//! Sampler track. The run column's IN meter is the source track's own meter, read through the
+//! engine's per-track meters (the same values the mixer draws), so it shows what the source
+//! instrument is putting out without a second audio path.
 //!
 //! The source instrument is rendered **dry**: no inserts, sends or master strip are applied, so
 //! what lands in the Sampler is the instrument (or hosted plug-in) itself. A hosted instrument
@@ -1313,6 +1315,26 @@ struct Actions {
     reveal: bool,
 }
 
+/// What the run column shows: the take being recorded, the progress, the clocks and the IN
+/// level. It comes from the live [`Job`], or from the layout picture's fixture (the board's
+/// recording state) when there is no run to look at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RunView {
+    note: u8,
+    velocity: u8,
+    /// Takes attempted, of the plan's total.
+    done: usize,
+    total: usize,
+    /// Takes "Stop and keep" would keep: the captured ones (a silent take is skipped and kept
+    /// out of the instrument, so this can trail `done`).
+    kept: usize,
+    elapsed: f32,
+    remaining: Option<f32>,
+    /// The IN meter's level in dB for the layout picture; `None` for a live run, whose level
+    /// comes from the source track's own engine meter.
+    demo_level_db: Option<f32>,
+}
+
 /// The Auto Sampler window's state (open it from the Instrument slot's menu).
 pub struct Window {
     /// The source track in the project.
@@ -1343,6 +1365,8 @@ pub struct Window {
     demo_done: usize,
     demo_recording: Option<(u8, u8)>,
     demo_built: Option<Built>,
+    /// The layout picture's run, drawn in the run column without a [`Job`].
+    demo_run: Option<RunView>,
 }
 
 impl Window {
@@ -1374,6 +1398,7 @@ impl Window {
             demo_done: 0,
             demo_recording: None,
             demo_built: None,
+            demo_run: None,
         }
     }
 
@@ -1401,8 +1426,38 @@ impl Window {
             win.demo_recording = roots
                 .get(win.demo_done)
                 .map(|&(root, _, _)| (root, win.plan.velocities[0]));
+            // The board's recording state: 48 takes of 84 done, 2:58 elapsed, 2:17 left,
+            // "Stop and keep 47" and the IN meter at −9.1 dB.
+            win.demo_run = Some(RunView {
+                note: roots.get(win.demo_done).map_or(48, |r| r.0),
+                velocity: win.plan.velocities[0],
+                done: 12 * win.plan.velocities.len(),
+                total: win.plan.takes().len(),
+                kept: 12 * win.plan.velocities.len() - 1,
+                elapsed: 178.0,
+                remaining: Some(137.0),
+                demo_level_db: Some(-9.1),
+            });
         }
         win
+    }
+
+    /// The run column's values: the live run when one is on, else the layout picture's fixture.
+    fn run_view(&self) -> Option<RunView> {
+        if let Some(job) = self.job.as_ref() {
+            let (note, velocity) = job.current().unwrap_or((job_plan_first(&self.plan), 0));
+            return Some(RunView {
+                note,
+                velocity,
+                done: job.done(),
+                total: job.total(),
+                kept: job.captured_count(),
+                elapsed: job.elapsed(),
+                remaining: job.remaining(),
+                demo_level_db: None,
+            });
+        }
+        self.demo_run
     }
 
     fn size_scale(&self) -> f32 {
@@ -1465,12 +1520,19 @@ fn default_output_dir() -> PathBuf {
 ///
 /// `audition` is the app's live-note queue (the plan grid previews the take under the pointer)
 /// and `quick` is opened when the result's built instrument is a single sample.
+///
+/// `source_meter` is the source track's live post-fader stereo peaks (linear), read from the
+/// engine's per-track meters — the same values the mixer's meter for that track draws. It feeds
+/// the run column's IN meter, so the window shows what the source instrument is putting out
+/// while the run plays it; the run itself renders offline, so the meter never touches the audio
+/// thread beyond that lock-free read.
 pub fn window(
     ctx: &egui::Context,
     p: &mut Project,
     state: &mut Option<Window>,
     audition: &mut Vec<crate::piano_roll::Audition>,
     quick: &mut Option<crate::quick_sampler_ui::QuickSamplerWindow>,
+    source_meter: (f32, f32),
 ) {
     let Some(win) = state.as_mut() else {
         return;
@@ -1512,7 +1574,7 @@ pub fn window(
                     c: area.min,
                     s: scale,
                 };
-                actions = draw(ui, p, win, g);
+                actions = draw(ui, p, win, g, source_meter);
             });
             fx_look::finish_window(ui, win_rect);
         });
@@ -1523,15 +1585,15 @@ pub fn window(
         win.partial = false;
         win.status.clear();
     }
-    if actions.cancel {
+    if actions.cancel && win.job.is_some() {
         win.job = None;
         win.status = tr("Cancelled; the samples already written stayed in the folder").to_string();
     }
     if actions.stop_keep {
         if let Some(job) = win.job.as_mut() {
             job.stop_after_current();
+            win.partial = true;
         }
-        win.partial = true;
     }
     if actions.run && win.job.is_none() && win.result.is_none() {
         match Job::new_named(
@@ -1722,13 +1784,13 @@ fn demo_spark(note: u8, velocity: u8) -> [f32; SPARK_POINTS] {
 // The drawing
 // ---------------------------------------------------------------------------------------------
 
-fn draw(ui: &mut egui::Ui, p: &Project, win: &mut Window, g: G) -> Actions {
+fn draw(ui: &mut egui::Ui, p: &Project, win: &mut Window, g: G, source_meter: (f32, f32)) -> Actions {
     let mut actions = Actions::default();
     let painter = ui.painter_at(g.r(0.0, 0.0, WIN_W, WIN_H));
     top_bar(ui, p, win, g, &mut actions);
     plan_grid(ui, p, win, g, &mut actions);
     keyboard(&painter, win, g);
-    panel(ui, p, win, g, &mut actions);
+    panel(ui, p, win, g, &mut actions, source_meter);
     bottom_bar(ui, p, win, g, &mut actions);
     actions
 }
@@ -2128,7 +2190,14 @@ fn keyboard(painter: &Painter, win: &Window, g: G) {
 }
 
 /// The glass control panel, its three columns of Logic's settings, and the run/result column.
-fn panel(ui: &mut egui::Ui, p: &Project, win: &mut Window, g: G, actions: &mut Actions) {
+fn panel(
+    ui: &mut egui::Ui,
+    p: &Project,
+    win: &mut Window,
+    g: G,
+    actions: &mut Actions,
+    source_meter: (f32, f32),
+) {
     let painter = ui.painter_at(g.r(0.0, 0.0, WIN_W, WIN_H));
     let panel = g.r(PANEL_X, PANEL_TOP, WIN_W - PANEL_X * 2.0, PANEL_H);
     fx_look::glass(&painter, panel, fx_look::RADIUS_PANEL);
@@ -2501,8 +2570,8 @@ fn panel(ui: &mut egui::Ui, p: &Project, win: &mut Window, g: G, actions: &mut A
     let built = win.result.clone().or_else(|| win.demo_built.clone());
     if let Some(built) = built {
         result_column(ui, &painter, g, win, right_x, right_w, &built, actions);
-    } else if win.job.is_some() {
-        run_column(ui, &painter, g, win, right_x, right_w, actions);
+    } else if win.run_view().is_some() {
+        run_column(ui, &painter, g, win, right_x, right_w, actions, source_meter);
     } else {
         ready_column(ui, &painter, g, win, right_x, right_w, actions);
     }
@@ -2778,8 +2847,11 @@ fn ready_column(
     let _ = w;
 }
 
-/// The run column: which take is recording, how far along, the time left, and the two
-/// stopping buttons (one keeps the partial instrument, the other throws the run away).
+/// The run column: which take is recording, how far along, the time left, the source track's
+/// live IN meter, and the two stopping buttons (one keeps the partial instrument, the other
+/// throws the run away). The values come from the live [`Job`] or, in a layout picture, from
+/// the board's fixture (see [`Window::picture`]).
+#[allow(clippy::too_many_arguments)]
 fn run_column(
     ui: &mut egui::Ui,
     painter: &Painter,
@@ -2788,14 +2860,15 @@ fn run_column(
     x: f32,
     w: f32,
     actions: &mut Actions,
+    source_meter: (f32, f32),
 ) {
-    let Some(job) = win.job.as_ref() else {
+    let Some(view) = win.run_view() else {
         return;
     };
-    let (note, velocity) = job.current().unwrap_or((job_plan_first(&win.plan), 0));
+    let live = win.job.is_some();
     let title = trf(
         "Recording {} · vel {}",
-        &[&crate::inspector::note_name(note), &velocity],
+        &[&crate::inspector::note_name(view.note), &view.velocity],
     );
     text(
         painter,
@@ -2807,7 +2880,7 @@ fn run_column(
         txt(),
         Align2::LEFT_CENTER,
     );
-    let count = format!("{} / {}", job.done(), job.total());
+    let count = format!("{} / {}", view.done, view.total);
     mono(
         painter,
         g,
@@ -2820,13 +2893,13 @@ fn run_column(
     );
     // The 8 px progress bar.
     let bar = g.r(x, row_center(g, 0) + 18.0, w, 8.0);
-    let frac = if job.total() > 0 {
-        job.done() as f32 / job.total() as f32
+    let frac = if view.total > 0 {
+        view.done as f32 / view.total as f32
     } else {
         0.0
     };
     progress_bar(painter, g, bar, frac);
-    let elapsed = trf("elapsed {}", &[&clock(job.elapsed())]);
+    let elapsed = trf("elapsed {}", &[&clock(view.elapsed)]);
     mono(
         painter,
         g,
@@ -2837,7 +2910,7 @@ fn run_column(
         dim(),
         Align2::LEFT_CENTER,
     );
-    let remaining = job.remaining().map_or_else(
+    let remaining = view.remaining.map_or_else(
         || tr("estimating…").to_string(),
         |s| trf("about {} left", &[&clock(s)]),
     );
@@ -2851,7 +2924,14 @@ fn run_column(
         faint(),
         Align2::RIGHT_CENTER,
     );
-    let keep = trf("Stop and keep {}", &[&job.done()]);
+    // The IN meter shows the source track itself, through the same per-track engine meter the
+    // mixer draws, so it moves with the instrument that is being sampled. A layout picture has
+    // no engine, so it draws the board's fixture level instead.
+    let level_db = view.demo_level_db.unwrap_or_else(|| {
+        crate::mixer::lin_to_db(source_meter.0.max(source_meter.1).max(0.0))
+    });
+    in_meter(ui, painter, g, x, row_center(g, 3), w, level_db, live);
+    let keep = trf("Stop and keep {}", &[&view.kept]);
     let keep_resp = action_button(
         ui,
         g,
@@ -2861,7 +2941,7 @@ fn run_column(
         true,
         "auto_sampler_stop_keep",
     );
-    if keep_resp.clicked() {
+    if keep_resp.clicked() && live {
         actions.stop_keep = true;
     }
     let cancel = action_button(
@@ -2873,8 +2953,92 @@ fn run_column(
         true,
         "auto_sampler_cancel",
     );
-    if cancel.clicked() {
+    if cancel.clicked() && live {
         actions.cancel = true;
+    }
+}
+
+/// The run column's IN meter: the source track's level, on the mixer's meter taper
+/// ([`crate::mixer::db_to_frac`]) with the mixer's 12 dB/s peak-hold fall. The board draws it
+/// as a 6 px horizontal bar — "IN" on the left, the level on the right — filled with the
+/// design system's level green to its level yellow (red once the source clips).
+fn in_meter(
+    ui: &egui::Ui,
+    painter: &Painter,
+    g: G,
+    x: f32,
+    y: f32,
+    w: f32,
+    db: f32,
+    live: bool,
+) {
+    // The hold line lives in egui's temporary state so it survives frames, exactly as the
+    // mixer's strips keep theirs (the same 12 dB/s fall).
+    let hold_id = egui::Id::new("auto_sampler_in_hold");
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    let previous: f32 = ui.ctx().data(|d| d.get_temp(hold_id).unwrap_or(-120.0));
+    let hold = db.max(previous - 12.0 * dt).clamp(-120.0, 12.0);
+    ui.ctx().data_mut(|d| d.insert_temp(hold_id, hold));
+
+    caps(painter, g, x, y, "IN", 9.0, dim());
+    let readout = if db <= -60.0 {
+        "-∞ dB".to_string()
+    } else {
+        format!("{db:.1} dB")
+    };
+    let readout_w = painter
+        .layout_no_wrap(readout.clone(), g.mono(10.5), dim())
+        .size()
+        .x;
+    let left = x + 22.0;
+    let right = (x + w - readout_w / g.s - 8.0).max(left + 20.0);
+    // Board points, mapped to the screen like everything else the window draws.
+    let bar = g.r(left, y - 3.0, right - left, 6.0);
+    let radius = CornerRadius::same((g.d(3.0) as u8).max(1));
+    painter.rect_filled(bar, radius, Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+    let frac = crate::mixer::db_to_frac(db);
+    if frac > 0.0 {
+        let filled = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
+        // A two-colour gradient mesh, clipped to the filled part: the board's green-to-yellow
+        // meter fill, in the design system's level colours.
+        let from = crate::fx_look::tokens::ok();
+        let to = if db > 0.0 {
+            crate::mixer::meter_colour(db)
+        } else {
+            crate::palette::MONITOR
+        };
+        let mut mesh = egui::Mesh::default();
+        for (vx, colour) in [(filled.left(), from), (filled.right(), to)] {
+            mesh.colored_vertex(pos2(vx, filled.top()), colour);
+            mesh.colored_vertex(pos2(vx, filled.bottom()), colour);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 2, 3);
+        let clip = painter.with_clip_rect(filled.intersect(painter.clip_rect()));
+        clip.add(egui::Shape::mesh(mesh));
+        if hold > -60.0 {
+            let hx = bar.left() + bar.width() * crate::mixer::db_to_frac(hold);
+            painter.line_segment(
+                [pos2(hx, bar.top() - g.d(1.0)), pos2(hx, bar.bottom() + g.d(1.0))],
+                Stroke::new(
+                    g.d(1.5),
+                    crate::mixer::meter_colour(hold).lerp_to_gamma(Color32::WHITE, 0.4),
+                ),
+            );
+        }
+    }
+    mono(
+        painter,
+        g,
+        x + w,
+        y,
+        &readout,
+        10.5,
+        dim(),
+        Align2::RIGHT_CENTER,
+    );
+    if live && (db > -60.0 || hold > -60.0) {
+        ui.ctx().request_repaint();
     }
 }
 
@@ -3919,7 +4083,14 @@ mod tests {
         let mut h = crate::ui_test::Harness::new(1200.0, 900.0);
         for _ in 0..3 {
             h.frame(vec![], |ui| {
-                window(ui.ctx(), &mut p, &mut state, &mut audition, &mut quick)
+                window(
+                    ui.ctx(),
+                    &mut p,
+                    &mut state,
+                    &mut audition,
+                    &mut quick,
+                    (0.0, 0.0),
+                )
             });
         }
         assert!(state.is_some(), "the window stays open");
@@ -3931,11 +4102,82 @@ mod tests {
         let mut state = Some(Window::picture("result", 0));
         for _ in 0..3 {
             h.frame(vec![], |ui| {
-                window(ui.ctx(), &mut p, &mut state, &mut audition, &mut quick)
+                window(
+                    ui.ctx(),
+                    &mut p,
+                    &mut state,
+                    &mut audition,
+                    &mut quick,
+                    (0.0, 0.0),
+                )
             });
         }
         assert!(state.is_some());
         assert_eq!(p.tracks.len(), 1);
+    }
+
+    #[test]
+    fn the_run_column_shows_the_boards_fixture_and_the_live_in_meter() {
+        // The layout picture's run column is the board's: 48 of 84 takes, "Stop and keep 47",
+        // 2:58 elapsed / about 2:17 left, and the IN meter at -9.1 dB.
+        let mut p = bass_project();
+        let mut state = Some(Window::picture("run", 0));
+        let mut audition = Vec::new();
+        let mut quick = None;
+        let mut h = crate::ui_test::Harness::new(1200.0, 900.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| {
+                window(
+                    ui.ctx(),
+                    &mut p,
+                    &mut state,
+                    &mut audition,
+                    &mut quick,
+                    (0.0, 0.0),
+                )
+            });
+        }
+        let view = state.as_ref().and_then(Window::run_view).expect("a run");
+        assert_eq!((view.done, view.total, view.kept), (48, 84, 47));
+        let hold: f32 = h
+            .ctx
+            .data(|d| d.get_temp(egui::Id::new("auto_sampler_in_hold")))
+            .expect("the IN meter's peak hold");
+        assert!(
+            (hold - -9.1).abs() < 0.05,
+            "the IN meter holds the board's -9.1 dB, not {hold}"
+        );
+
+        // The meter's own ballistics: a -9.1 dB source, then silence; the hold falls at the
+        // mixer's 12 dB/s, and the level read is the source track's own peak.
+        assert!((crate::mixer::lin_to_db(0.35) - -9.12).abs() < 0.05);
+        let mut h = crate::ui_test::Harness::new(400.0, 200.0);
+        let id = egui::Id::new("auto_sampler_in_hold");
+        h.frame(vec![], |ui| {
+            let painter = ui.painter().clone();
+            let g = G {
+                c: Pos2::ZERO,
+                s: 1.0,
+            };
+            in_meter(ui, &painter, g, 0.0, 20.0, 240.0, -9.1, true);
+        });
+        let first: f32 = h.ctx.data(|d| d.get_temp(id)).unwrap();
+        assert!((first - -9.1).abs() < 0.01, "the level drives the meter");
+        let dt = 1.0 / 60.0;
+        h.frame(vec![], |ui| {
+            let painter = ui.painter().clone();
+            let g = G {
+                c: Pos2::ZERO,
+                s: 1.0,
+            };
+            in_meter(ui, &painter, g, 0.0, 20.0, 240.0, -120.0, true);
+        });
+        let second: f32 = h.ctx.data(|d| d.get_temp(id)).unwrap();
+        let fallen = first - second;
+        assert!(
+            (fallen - 12.0 * dt).abs() < 0.01,
+            "the hold falls 12 dB/s, the mixer's ballistics: {fallen}"
+        );
     }
 
     #[test]

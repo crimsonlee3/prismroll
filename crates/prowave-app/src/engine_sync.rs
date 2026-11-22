@@ -1471,6 +1471,13 @@ impl EngineSync {
         (0..n).map(|i| state.track_peaks(i)).collect()
     }
 
+    /// Post-fader stereo peaks of one track (linear), from the same state the mixer's meters
+    /// read: a window that shows a track's own meter (the Auto Sampler's IN) takes it here
+    /// rather than through a second path. Read-only and lock-free.
+    pub fn track_peaks(&mut self, track: usize) -> (f32, f32) {
+        self.engine.state().track_peaks(track)
+    }
+
     /// Gain reduction in dB of the compressors of the first `n` tracks, for the mixer.
     pub fn gain_reduction(&mut self, n: usize) -> Vec<f32> {
         let state = self.engine.state();

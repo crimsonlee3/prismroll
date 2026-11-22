@@ -1539,12 +1539,23 @@ impl eframe::App for App {
             quick_playhead,
             &mut self.ui.audition,
         );
+        // The Auto Sampler's IN meter is the source track's own meter: read the same per-track
+        // engine peaks the mixer draws, before the window runs (the mixer's copy of them is
+        // taken later in the frame). No allocation and no second audio path.
+        let auto_sampler_source = {
+            let track = self.ui.mixer.auto_sampler.as_ref().map(|w| w.track);
+            match (track, self.sync.as_mut()) {
+                (Some(track), Some(sync)) => sync.track_peaks(track),
+                _ => (0.0, 0.0),
+            }
+        };
         crate::auto_sampler::window(
             &ctx,
             &mut self.project,
             &mut self.ui.mixer.auto_sampler,
             &mut self.ui.audition,
             &mut self.ui.mixer.quick_sampler,
+            auto_sampler_source,
         );
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
