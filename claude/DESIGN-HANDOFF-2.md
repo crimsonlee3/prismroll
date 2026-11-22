@@ -573,5 +573,4 @@ brushed panel = base colour + 3 px hairline pattern + top-light/bottom-dark grad
 skirts (40 knurls) or pointer-shaped selector knobs, VU = cream face, red zone from +0, needle with
 glass highlight. All drawable in egui; cache the panel as a texture.
 
-Faceplates will be our own drawings in the hardware's layout. I'll photograph Traven's installed
-emulations (noshige, Kardeaa, Lindell, MORG, Knight, bx_console) only for layout reference.
+Faceplates are our own drawings in the hardware's layout. Layout reference photos of Traven's installed emulations (noshige2A/76/73/3609, Kardeaa 76, RiverFlux RF-EQ1-A, bx_console SSL 4000 E) are in `~/Downloads/handoff/reference-analog/` — look-only, not in the repo. **Conversion tables: `claude/ANALOG-LOGIC-CONVERSION.md`** (rows marked ? get checked against Logic's own plug-ins).

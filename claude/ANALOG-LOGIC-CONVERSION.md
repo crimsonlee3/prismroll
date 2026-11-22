@@ -1,0 +1,164 @@
+# Logic → Pro Wave conversion tables: analog set
+
+**For:** `logicx` (importer), `dynamics`, `eq`.
+**From:** Claude (design). **Date:** 2026-11-22.
+**Status:** 🔵 in progress.
+
+The rows marked **✓** were read off Logic's own plug-in windows. The rows marked **?** come from
+the manual or experience and must be checked in Logic before code depends on them; a check
+screenshot is listed for each.
+
+Goal: a Logic project that uses the stock Compressor (vintage circuits) or the Vintage EQ collection
+loads into Pro Wave with the matching analog unit and the same sound settings. The faceplates are
+on the `Analog-Faceplates` board in `plugin-design/round2/`. Layout reference photos are in
+`~/Downloads/handoff/reference-analog/`. Those photos are for looking at only: don't add them to
+the repo.
+
+## 0. Rules for every table
+
+1. Convert **values, not knob positions.** Store dB, ms or Hz on both sides. A knob's taper is a
+   drawing detail.
+2. Logic parameters that we can't express are mapped as closely as possible. Each one is listed
+   in the "Lost on import" column, and the importer writes them to the import report. It never
+   drops them silently.
+3. Stepped controls (ratio buttons, frequency selectors) round to the nearest step. The importer
+   reports the rounding when it is more than 5 % off.
+4. Null test, per AGENTS.md: render the Logic bounce and the Pro Wave render of the same settings
+   on the test stems. The difference must be ≤ −60 dB for the clean models.
+   - For saturating models (FET 76, Opto 2A, Tube EQP) the target is the gain-reduction curve
+     matching within 0.5 dB and the harmonic profile matching within 3 dB up to the 5th harmonic.
+   - A sample-exact null is not expected there, because the nonlinear models differ.
+
+## 1. Logic Compressor → circuit types
+
+Logic's Compressor has seven circuit types. Four of them load an analog unit; the other three stay
+on our stock Compressor with the matching "Style".
+
+| Logic circuit type | Pro Wave plug-in | Style / model |
+|---|---|---|
+| Platinum Digital | Compressor (stock) | Clean |
+| Studio VCA | Compressor (stock) | Studio VCA |
+| Studio FET | Compressor (stock) | Studio FET |
+| Classic VCA | **Classic VCA** (dbx 160 layout) | — |
+| Vintage VCA | **Bus VCA** (SSL bus layout) | — |
+| Vintage FET | **FET 76** (1176 layout) | — |
+| Vintage Opto | **Opto 2A** (LA-2A layout) | — |
+
+### 1a. Parameters common to every circuit type
+
+| Logic parameter | Logic range | ✓/? | Pro Wave target | Notes |
+|---|---|---|---|---|
+| Threshold | −50 … 0 dB | ? | Threshold (dB) | FET 76 and Opto 2A have no threshold. See their tables. |
+| Ratio | 1.0 : 1 … 30 : 1 | ? | Ratio | Stepped on Bus VCA (2/4/10) and FET 76 (4/8/12/20/All). |
+| Knee | 0 … 1.0 | ? | Knee (dB) = 0 … 12 dB, linear | Classic VCA: OverEasy on if knee > 0.5. |
+| Attack | 0 … 200 ms | ? | Attack (ms) | Stepped on Bus VCA (.1/.3/1/3/10/30). |
+| Release | 5 … 5000 ms | ? | Release (ms) | Bus VCA: .1/.3/.6/1.2 s or Auto. |
+| Auto Release | on/off | ? | Auto release / Bus VCA "A" | |
+| Make Up | −30 … +30 dB | ? | Output / Make-up | |
+| Auto Gain | Off / 0 dB / −12 dB | ? | Auto gain (Off / 0 / −12) | Add −12 dB mode to our stock Compressor. |
+| Input Gain (vintage types) | −30 … +30 dB | ? | Input | FET 76 uses this as INPUT. |
+| Limiter on, Limiter Threshold | on/off, −20 … 0 dB | ? | Stock Compressor › Advanced › Limiter | Analog units have no limiter. Insert a Limiter after the unit and report it. |
+| Distortion | Off / Soft / Hard / Clip | ? | Output stage clip mode | |
+| Mix | 0 … 100 % (1:1 … dry) | ? | Mix / Dry | Opto 2A and FET 76 get the hidden MIX in Advanced. |
+| Output Gain | −30 … +30 dB | ? | Output | |
+| Side chain: Detection | Max / Sum | ? | Stereo link: Max → linked by loudest, Sum → linked by sum | |
+| Side chain filter | LP, HP, BP, ParEQ, HS, LS; 20 Hz … 20 kHz; Q 0.1 … 100; ±24 dB | ? | Side-chain EQ (one band) | Bus VCA: only the HPF maps. Other filter types are lost and reported. |
+| External side chain | input bus | ? | Side-chain source | |
+
+### 1b. Vintage FET → FET 76
+
+| Logic | Pro Wave FET 76 | Conversion |
+|---|---|---|
+| Input Gain | INPUT | dB → INPUT gain dB. The 0–10 dial is only the drawing. |
+| Make Up / Output | OUTPUT | dB → dB |
+| Ratio | RATIO 4/8/12/20/All | < 6 → 4; < 10 → 8; < 16 → 12; < 25 → 20; ≥ 25 → All (report) |
+| Attack | ATTACK 1–7 | 1 = 0.8 ms … 7 = 0.02 ms, log mapping. 7 is the fastest, as on the hardware. |
+| Release | RELEASE 1–7 | 1 = 1.1 s … 7 = 50 ms, log mapping |
+| Threshold | — | Lost. The FET has a fixed threshold, so the importer adds the difference to INPUT and subtracts it at OUTPUT, keeping GR equal. Reported. |
+| Mix | MIX (Advanced) | % → % |
+
+### 1c. Vintage Opto → Opto 2A
+
+| Logic | Pro Wave Opto 2A | Conversion |
+|---|---|---|
+| Threshold | PEAK REDUCTION | Peak Reduction = 100 × (0 − threshold) / 50, clamped to 0–100 |
+| Ratio | Compress/Limit | ≤ 4 → Compress; > 4 → Limit |
+| Make Up | GAIN | dB → GAIN 0–100, mapped as gain (dB) = (GAIN − 50) × 0.8 (?) |
+| Attack / Release | — | Lost: the opto cell sets its own timing (10 ms attack; 60 ms then 1–15 s two-stage release). Reported. |
+| Side chain HS filter | R37 (HF emphasis) | High-shelf gain → R37 amount |
+| Mix | MIX (Advanced) | % → % |
+
+### 1d. Vintage VCA → Bus VCA
+
+| Logic | Pro Wave Bus VCA | Conversion |
+|---|---|---|
+| Threshold | THRESHOLD −20 … +20 | Value in dBFS + 20 → dial position. Clamp and report. |
+| Ratio | RATIO 2/4/10 | < 3 → 2; < 7 → 4; else 10 |
+| Attack | ATTACK .1/.3/1/3/10/30 ms | nearest |
+| Release | RELEASE .1/.3/.6/1.2 s/Auto | nearest; Auto Release → A |
+| Make Up | MAKE-UP 0 … +15 | Clamp and report |
+| Side chain HP | SC HPF on, at 100 Hz | HP filter on → on |
+
+### 1e. Classic VCA → Classic VCA
+
+| Logic | Pro Wave Classic VCA | Conversion |
+|---|---|---|
+| Threshold | THRESHOLD | dB → dB |
+| Ratio | COMPRESSION 1 … ∞ | ratio → ratio, with ≥ 30 → ∞ |
+| Knee | OverEasy | knee > 0.5 → on |
+| Make Up / Output | OUTPUT GAIN ±20 | Clamp and report |
+| Attack / Release | — | Program-dependent on the 160. Reported. |
+
+## 2. Logic Vintage EQ collection
+
+### 2a. Vintage Console EQ → Console 73
+
+| Logic | ✓/? | Pro Wave Console 73 | Conversion |
+|---|---|---|---|
+| Drive (input gain) | ? | MIC/LINE gain | dB → nearest 5 dB step |
+| Low Cut 50/80/160/300 Hz | ? | HIGH PASS | step → step |
+| Low Shelf freq 35/60/110/220 Hz | ? | LOW FREQ | step → step |
+| Low Shelf gain ±16 dB | ? | LOW gain (inner) | dB → dB |
+| Mid freq .36/.7/1.6/3.2/4.8/7.2 kHz | ? | MID FREQ | step → step |
+| Mid gain ±18 dB | ? | MID gain (inner) | dB → dB |
+| High Shelf 12 kHz ±16 dB | ? | HIGH 12 kHz | dB → dB |
+| Phase invert | ? | PHASE | |
+| Output | ? | OUTPUT trim | dB → dB |
+
+### 2b. Vintage Graphic EQ → Graphic 560
+
+| Logic | ✓/? | Pro Wave Graphic 560 | Conversion |
+|---|---|---|---|
+| 10 bands, 31 Hz … 16 kHz, ±12 dB | ? | 10 sliders | dB → dB per band |
+| Drive / Output | ? | Input / Output trims (Advanced) | dB → dB |
+
+### 2c. Vintage Tube EQ → Tube EQP
+
+Logic's Tube EQ has two sections, in the EQP-1A and MEQ-5 layouts. The importer creates the
+**Tube EQP** for the EQP section. When any MEQ-5 band is active, it also creates a second unit,
+**Tube MEQ** (design 🔴, to do).
+
+| Logic | ✓/? | Pro Wave | Conversion |
+|---|---|---|---|
+| Low freq 20/30/60/100 Hz | ? | LOW FREQUENCY | step → step |
+| Low boost 0 … 10 | ? | LOW BOOST | value → value |
+| Low atten 0 … 10 | ? | LOW ATTEN | value → value |
+| High boost freq 3/4/5/8/10/12/16 kHz | ? | HIGH FREQUENCY | step → step |
+| High boost 0 … 10 | ? | HIGH BOOST | value → value |
+| Bandwidth sharp … broad | ? | BANDWIDTH | value → value |
+| High atten freq 5/10/20 kHz | ? | ATTEN SEL | step → step |
+| High atten 0 … 10 | ? | HIGH ATTEN | value → value |
+| MEQ section (low peak, mid dip, high peak) | ? | Tube MEQ (second unit) | see the line above |
+| Drive / Output | ? | Advanced › Drive, Output | dB → dB |
+
+## 3. Check list (fills the ? marks)
+
+Do these in a **new, unsaved** Logic project (never `soulrise`). For each, take one screenshot of
+the plug-in and read the ranges by dragging each control to its ends.
+
+1. Compressor in all 7 circuit types, main view plus the Side Chain and Output views.
+2. Vintage Console EQ, Vintage Graphic EQ, Vintage Tube EQ.
+3. The Controls view (the list of sliders and values) for each of the above. This gives the exact
+   parameter names the `.logicx` plug-in state uses, which is what the importer needs.
+
+When the check is done, replace each **?** with **✓** and correct the ranges.
