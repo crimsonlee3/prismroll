@@ -489,18 +489,87 @@ mod tests {
         assert!(full.is_full());
     }
 
-    #[test]
-    fn the_work_is_bounded() {
-        // Ten minutes of audio analyse in a few seconds even in a debug build.
-        let began = std::time::Instant::now();
-        let mut a = Analyzer::new(SR);
-        let beat = (SR as f32 * 0.5) as usize;
-        for i in 0..(f64::from(SR) * MAX_SECONDS) as usize {
+    /// A half-second click at 0.5 for `seconds`, alternating sign: at 44.1 kHz a hit every
+    /// half second is a 120 BPM click track, and the analysis is the same work as a recording.
+    fn timed_clicks(a: &mut Analyzer, sr: u32, seconds: f64) {
+        let beat = (sr as f32 * 0.5) as usize;
+        for i in 0..(f64::from(sr) * seconds) as usize {
             let level = if i % beat < 400 { 0.5 } else { 0.0 };
             a.push(if i % 2 == 0 { level } else { -level });
         }
+    }
+
+    /// Analyses `seconds` of that click track and says how long the whole analysis took.
+    fn timed_analysis(sr: u32, seconds: f64) -> (std::time::Duration, Analysis) {
+        let began = std::time::Instant::now();
+        let mut a = Analyzer::new(sr);
+        timed_clicks(&mut a, sr, seconds);
         let found = a.finish();
+        (began.elapsed(), found)
+    }
+
+    #[test]
+    fn the_work_is_bounded() {
+        // "Bounded" is a claim about growth, so measure growth: four times the material takes
+        // about four times as long, not sixteen. The old form of this test timed ten minutes
+        // against 40 seconds of wall clock. That is true only of the machine it runs on — it
+        // passes alone and fails while the machine is doing something else (QC's pass on build
+        // 45 had it fail while screenshots were taken), so the suite could not be trusted as a
+        // gate. A ratio of two measurements is what the claim says, and the machine's speed
+        // cancels out of it.
+        const SMALL: f64 = 10.0;
+        const BIG: f64 = 40.0;
+        /// Pairs of runs. The middle of the ratios is judged, so one stalled run on a loaded
+        /// machine cannot decide it: a delay that halves one measurement moves one pair, not
+        /// the middle.
+        const PAIRS: usize = 5;
+        let mut ratios = Vec::with_capacity(PAIRS);
+        let mut found_big = None;
+        for _ in 0..PAIRS {
+            let (small, found) = timed_analysis(SR, SMALL);
+            assert!(
+                found.tempo.is_some(),
+                "no tempo from {SMALL} s of a click track"
+            );
+            let (big, found) = timed_analysis(SR, BIG);
+            ratios.push(big.as_secs_f64() / small.as_secs_f64().max(1e-9));
+            found_big = Some(found);
+        }
+        // Four times the material is still analysed, and still gives its tempo.
+        let found = found_big.expect("a run");
+        let tempo = found.tempo.expect("a tempo from four times the material");
+        assert!((tempo.bpm - 120.0).abs() < 1.0, "{}", tempo.bpm);
+        ratios.sort_by(f64::total_cmp);
+        let ratio = ratios[PAIRS / 2];
+        // A stage that became quadratic puts this near 16; log-linear stays near 4; a stage
+        // that stopped bounding the work is worse than either.
+        assert!(
+            (2.5..=7.0).contains(&ratio),
+            "four times the audio took {ratio:.1} times as long (all {PAIRS}: {:?})",
+            ratios
+                .iter()
+                .map(|r| (r * 100.0).round() / 100.0)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// The absolute guard, kept out of the default suite.
+    ///
+    /// A wall-clock bound is only ever true of the machine it ran on: this one is 18 s on an
+    /// idle machine in a debug build, and it failed on QC's machine while it was taking
+    /// screenshots. A suite that has to be trusted on a loaded machine cannot contain one, so
+    /// this runs only when someone asks for it, on a machine that is idle:
+    ///
+    /// ```text
+    /// cargo test -p prowave-engine --offline -- --ignored ten_minutes_analyse_in_seconds
+    /// ```
+    ///
+    /// Ten minutes is [`MAX_SECONDS`], the most the analysis ever reads.
+    #[test]
+    #[ignore = "wall-clock, so it only means anything on an idle machine: run it deliberately"]
+    fn ten_minutes_analyse_in_seconds() {
+        let (took, found) = timed_analysis(SR, MAX_SECONDS);
         assert!(found.tempo.is_some());
-        assert!(began.elapsed().as_secs() < 40, "{:?}", began.elapsed());
+        assert!(took.as_secs() < 40, "{took:?}");
     }
 }
