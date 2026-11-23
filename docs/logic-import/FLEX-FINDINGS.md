@@ -97,10 +97,27 @@ let Some(mut f) = a.flex.take().filter(|f| f.fingerprint() == fp) else { continu
 
 When a sound for a *different* fingerprint arrived, `take()` had already removed the edit, the
 filter said no, and the region was left with **no Flex edit at all** — markers gone, playback back
-on the recording, nothing on screen. Two ways to hit it: a marker dragged while that region's
-render is in flight (the render then lands with the old fingerprint), or two regions whose edits
-differ while one render finishes. `a_sound_for_another_edit_does_not_throw_the_edit_away` fails on
-the old code and passes now.
+on the recording, nothing on screen to say why.
+
+This was **not a latent, test-only situation: it was a way to lose an edit by using the app.** Two
+reachable paths, both confirmed against the old code:
+
+- **Moving a marker while that region's render is in flight.** The edit's fingerprint changes the
+  moment a marker moves or the Flex mode changes, but `poll_renders` is not gated by
+  `FlexState::dragging` (only `start_renders` is). The render that lands mid-drag was made for the
+  previous fingerprint, so it no longer matched and the edit was erased. This is not a narrow
+  race: measured in the debug test build on a 30 s recording, one render takes 342 ms in Slicing,
+  6.5 s in Rhythmic and 12.8 s in Polyphonic. These are debug figures and the shipped app is a
+  release build, but even a tenth of the Slicing figure is several frames of a 60 fps drag.
+  Changing the Flex mode during a render does the same thing.
+- **Two regions with Flex edits.** `poll_renders` walks *every* region for every finished render,
+  so when one region's sound arrived it matched itself and erased the edit on every other region
+  whose fingerprint differed — i.e. every other Flex-edited region. No drag, no timing: two edits
+  are enough. `a_sound_that_lands_on_one_region_does_not_take_another_regions_edit` fails on the
+  old code (the second region's edit is gone, `expect("its edit is still there")` panics) and
+  passes now, while still checking that the first region did get its sound.
+
+`a_sound_for_another_edit_does_not_throw_the_edit_away` fails on the old code and passes now.
 
 ## The fix
 
@@ -114,30 +131,84 @@ the old code and passes now.
    another edit leaves the region and its edit untouched, and the region's own sound is still
    made on the next frame.
 
-Tests added (4):
+**Decided behaviour, 2026-11-23 (phase delivery lead): the temporary-folder fallback is the
+product answer, and it is deliberately silent — no status line.** A cache that cannot be written
+where it prefers belongs in the temporary folder; telling the user about a cache location is
+noise. What must *not* be silent is a render that fails: that keeps the edit and reports
+(`a_sound_that_cannot_be_made_keeps_the_edit_and_says_why`). A later session should not "fix" the
+fallback by adding a message or by making the settings folder mandatory.
+
+Tests added (5):
 
 - `a_cache_folder_that_cannot_be_written_falls_back_to_the_temporary_one` — the decision: a
   writable folder is used as-is, none at all and a read-only folder both fall back.
 - `the_folder_the_sounds_go_in_can_actually_be_written` — the invariant, end to end through
   `cache_dir()`; this is the test that fails on the old code in this environment.
-- `a_sound_for_another_edit_does_not_throw_the_edit_away` — the sibling defect.
+- `a_sound_for_another_edit_does_not_throw_the_edit_away` — the sibling defect, one region.
+- `a_sound_that_lands_on_one_region_does_not_take_another_regions_edit` — the same defect with
+  two Flex-edited regions: the sound still lands where it belongs and the other edit survives.
 - `a_sound_that_cannot_be_made_keeps_the_edit_and_says_why` — a failed render keeps the edit and
   the reason is shown (no silent drop).
 
 No test was ignored, weakened or removed.
 
-## Found, not fixed (item 6 later, or a decision)
+## Tickets — found here, ranked, unstaffed (2026-11-23, phase delivery lead)
 
-- **Cache eviction ignores live references.** `clean_cache` deletes `.wav` files older than 14 days
-  once per run. A project opened with an edit whose rendered file is older than that keeps
-  `rendered == fingerprint` in memory, so nothing re-renders, and the file the region plays can be
-  deleted under it. A real fix needs reference tracking (or touching a file when a project uses
-  it); not this order.
-- **The fingerprint's file time is whole seconds.** `a_replaced_recording_is_another_sound` covers
-  a different length; a same-length replacement under the same name within the same second is
-  still "the same sound" to the fingerprint. Real but narrow, and a nanosecond-based test would be
-  filesystem-dependent.
-- **A thread that cannot be spawned is not reported.** `start_renders` ignores `spawn` failure and
-  retries every frame. Not reachable in the tests.
-- Item 6's larger scope (importing a Logic flex edit from a converted project) is untouched: this
-  order was the three failing tests and the path they exercise.
+These are for whoever picks up item 6 proper. Each has the diagnosis so it does not have to be
+redone. None is fixed on this branch.
+
+### FLEX-1 (rank 1) — Cache eviction deletes a file a project is still playing
+
+`render()` writes each sound to `cache_dir()/<fingerprint>.wav`; `clean_cache(dir, CACHE_DAYS)`
+deletes every `.wav`/`.part` in that folder older than `CACHE_DAYS` (14 days), once per run (the
+`CLEANED` `Once` in `start_renders`). It has no idea which sounds are in use.
+
+How it loses audio: open a project whose Flex edit was rendered more than 14 days ago. The region
+plays that file and, in memory, `flex.rendered == flex.fingerprint()`, so `start_renders` never
+re-renders it. The first time this run makes *any* sound, `clean_cache` deletes it. The region now
+points at a file that is gone, and nothing re-renders because the fingerprint still matches.
+
+Where: `crates/prowave-app/src/flex_edit.rs` — `clean_cache`, `start_renders`, `poll_renders`,
+`render`. `FlexEdit::rendered` is not saved (`FlexDoc` keeps mode, markers and pitch only;
+`flex_from_doc` builds with `..FlexEdit::new(..)`, so `rendered` comes back 0), so *reopening* the
+project re-renders and hides the bug. The failure is within a single long session: open, then do
+anything that makes a sound.
+
+Fix shape: track live references before eviction (collect every `AudioFile.path` under a region
+plus the renders in `s.flex.renders`, skip those), and/or refresh the file's mtime whenever a
+project opens with it, and/or evict only on open rather than mid-session. A test can be written
+without the app: build two cache files, reference one, run `clean_cache`, assert it survives.
+`clean_cache` already takes `days`, so a test calls it directly with a small cutoff instead of
+waiting 14 days; `CACHE_DAYS` itself need not become configurable.
+
+### FLEX-2 (rank 2) — The fingerprint's file time has one-second resolution
+
+`FlexEdit::fingerprint` mixes `metadata(original.path).modified()` as `d.as_secs()`. The promise
+in its own comment is "a file that was replaced under the same name is another sound". That holds
+when the replacement has a different length (`a_replaced_recording_is_another_sound`, 2 s vs 3 s),
+but not when a same-length, same-rate, same-channel recording is written over the old one **within
+the same second**: same fingerprint, so the cached render is reused and the region plays the old
+take. Real, narrow (overwriting a take under the same name inside one second).
+
+Fix shape: mix nanoseconds (`as_nanos`) instead of seconds. Caution: a test must not depend on
+filesystem timestamp granularity — on a coarse-timestamp filesystem two writes in the same second
+still collide, so either assert only when the two mtimes differ, or make the test set the mtime
+explicitly. Changing the hash changes every cache key once (one re-render), which is harmless.
+
+### FLEX-3 (rank 3) — A render thread that cannot be spawned is not reported
+
+`start_renders` does `if spawned.is_ok() { push }` and otherwise nothing: no status, no backoff.
+Because the region's `rendered` was not set, it retries on the next frame and tries to spawn
+another thread every frame while thread creation keeps failing. Not reachable in the tests (thread
+creation succeeds); reached in the field under memory/thread exhaustion, where the retry loop is
+the opposite of what is wanted.
+
+Fix shape: on spawn failure set a status once and record the fingerprint as attempted (a
+`failed: u64` on `Render`, or keep the job with a sentinel result), and retry on a timer rather
+than every frame.
+
+## Larger scope, still item 6's later order
+
+Importing a Logic flex edit from a converted project is untouched. This order was the three
+failing tests and the path they exercise; the user-visible feature is item 6's later scope and is
+not on Traven's desk yet.
