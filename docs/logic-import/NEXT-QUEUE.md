@@ -179,3 +179,44 @@ palettes and 1.20:1 in Light — so the complaint was only ever true of the dark
 palette now lifts its black-key rows by the step that lands nearest 1.20:1 (Dark 19, Black 24,
 Classic 24), and the contrast test fails below 1.12:1 or above 1.30:1 so it cannot drift back.
 Evidence: `claude/shots/pianoroll/`.
+
+---
+
+## Q8 — Pick several files and drag them in together (samples, stems)
+
+> "we multi drag in samples / stems, the ability to pick and drag"
+
+**Traven, 2026-11-23.** The browser selects one file; a drag carries one path
+(`drag_drop::DragFile`), so a folder of stems or a handful of samples means one drag each.
+He wants to pick several and drag them as one gesture.
+
+**Decided (phase lead):** match Logic, which is what he means by "the ability to pick and
+drag":
+
+1. **Selection:** Shift-click a range and Cmd/Ctrl-click to add or drop, in the browser's file
+   list, with the selection visible (the row highlight, plus "3 files" in the status or the
+   browser footer). A drag started on a selected row carries **the whole selection**; a drag
+   started on an unselected row carries just that row.
+2. **The payload becomes a list, not a path** — `DragFile { paths: Vec<PathBuf> }` — so the
+   ghost, the Quick Sampler question and the import all read one shape. The OS drop path
+   arrives as a list already.
+3. **Where they land:** one new audio track per file, each region starting at the **same drop
+   bar** (that is what makes a stem set line up), named for its file, in the order the files
+   were selected. Not sequential — a stem set must stay aligned, and Logic does the same.
+4. **The Quick Sampler question** is asked only when a **single** file is dropped on a
+   software-instrument track; a multi-file drop always makes audio tracks, because that is
+   what stems are.
+5. **Failure:** a file that cannot be opened is left out and **named** in the status line; the
+   others still land. Nothing is dropped silently, and a failed multi-drop never leaves a
+   half-made track.
+
+- **Where:** `drag_drop.rs` (payload), `file_browser.rs` (selection and the drag start),
+  `tracks_area.rs` (`drop_preview` over N files: one ghost per file, or one ghost plus a
+  count), `drop_import.rs` (`plan`/`apply`/`import` over a list), `import.rs`
+  (`place_audio_region` per file).
+- **Accept:** Shift/Cmd-click selects several files; dragging one of them carries all; the
+  ghost shows what will land; dropping 3 files at bar 5 makes 3 tracks with 3 regions all
+  starting at bar 5, each named for its file; a 4th file that cannot be read is named in the
+  status line and does not stop the other three; a single file on an instrument track still
+  asks Optimized or Original.
+- **Size:** M. Independent of the install; lands in the next build.
