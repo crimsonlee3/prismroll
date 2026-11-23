@@ -107,18 +107,42 @@ impl Look {
     fn for_palette(p: &crate::palette::Palette, light: bool) -> Self {
         // The two lanes: natural-key rows are the base, black-key rows a quiet step away from
         // them. Near-black tones have tiny contrast ratios, so the step is a fixed sRGB delta
-        // (7 points) rather than a percentage. Night mode lifts the black-key rows instead of
-        // darkening them, as design v4's boards do.
+        // rather than a percentage. Night mode lifts the black-key rows instead of darkening
+        // them, as design v4's boards do.
+        //
+        // The step was 7, which measures 1.04–1.09:1 on a dark lane: on a real monitor the
+        // alternating rows read as one flat field (Traven, 2026-11-23). 12 measures ~1.12:1 and
+        // is still a quiet lane, well under the 1.5:1 of the beat line. Light keeps its own
+        // larger step, which was never the complaint.
         let lift = |c: Color32, d: i32| {
             let f = |v: u8| (i32::from(v) + d).clamp(0, 255) as u8;
             Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
         };
+        // A dark lane is already near black, so lowering it buys almost nothing, and a fixed
+        // sRGB step buys a different amount in each palette: measured on the real palettes, a
+        // step of 12 lands anywhere from 1.08:1 (Black) to 1.19:1 (Classic), while Light's own
+        // pair is 1.20:1. So every dark palette lightens the black-key rows by the smallest step
+        // that reaches the same contrast Light has — the alternating rows then read alike
+        // whichever dark theme is chosen (Traven, 2026-11-23: "they need to differentiate just a
+        // little bit more").
+        // Light's own lane pair measures 1.20:1, and that is the contrast the alternating rows
+        // aim for in every dark palette.
+        const LANE_TARGET: f32 = 1.20;
         let (row_white, row_black) = if light {
             (p.well, p.ctrl)
-        } else if p.app == crate::palette::BLACK.app {
-            (p.lane, lift(p.lane, 7))
         } else {
-            (p.lane, lift(p.lane, -7))
+            // Closest step, not the first that reaches the target: the steps are coarse on a
+            // dark lane, so a "first at or above" search overshoots (Classic jumped from 1.19:1
+            // to 1.84:1) and a stripe is worse than a quiet lane.
+            let mut best = (f32::MAX, 4);
+            for s in 4..=28 {
+                let ratio = crate::palette::contrast_ratio(p.lane, lift(p.lane, s));
+                let miss = (ratio - LANE_TARGET).abs();
+                if miss < best.0 {
+                    best = (miss, s);
+                }
+            }
+            (p.lane, lift(p.lane, best.1))
         };
         // A hairline of the palette's ink over the natural-key lane, opaque: light lines in a
         // dark palette, dark ones in Light.
@@ -5041,8 +5065,9 @@ mod tests {
                 worst >= 2.4,
                 "{id:?}: a note is not clearly brighter than its lane ({worst:.2}:1)"
             );
-            // Both lanes are distinguishable without being loud: a clear sRGB step, a quiet
-            // contrast ratio.
+            // Both lanes are distinguishable without being loud, and every palette now reaches
+            // the same contrast as Light (1.20:1 measured), so the alternating rows read alike in
+            // whichever theme is chosen. A regression below 1.12:1 is the complaint coming back.
             let delta = i32::from(lk.row_white.r())
                 .abs_diff(i32::from(lk.row_black.r()))
                 .max(i32::from(lk.row_white.g()).abs_diff(i32::from(lk.row_black.g())))
@@ -5050,7 +5075,7 @@ mod tests {
             let lanes = contrast_ratio(lk.row_white, lk.row_black);
             println!("  black-key lanes {lanes:.2}:1 (step {delta})");
             assert!(
-                delta >= 5 && lanes > 1.02 && lanes < 2.4,
+                delta >= 8 && lanes > 1.12 && lanes < 1.30,
                 "{id:?}: black-key lanes are too quiet or too loud ({lanes:.2}:1, step {delta})"
             );
         }

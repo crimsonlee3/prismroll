@@ -4,7 +4,7 @@ His words are quoted; where I describe Logic's behaviour it is from the manual a
 reference photos, and anything I have not verified is marked **verify**.
 
 **Traven's order, 2026-11-23:** Q2 → Q3 → Q5 → Q1. Q4 is folded into the import phase now. Q6 is
-tracked but not picked, so it waits.
+tracked but not picked, so it waits. **Q7 (piano roll lane contrast) is done** — see the bottom.
 
 ---
 
@@ -131,3 +131,14 @@ Real plug-in parameter lanes, which is what item 2 and the stock map both need:
 | `falling Girls.logicx` | 2 | fader, two strips |
 
 `test 3.logicx` has none, so validation happens against these three, on copies, by name.
+
+## Q7 — Piano roll: the alternating rows need to read apart in the dark themes (DONE)
+
+> "in the darker themes, the piano role. The alternating kind of colors … one of them's got to be a
+> little bit lighter gray"
+
+Measured, the black-key lane against the natural-key lane was **1.04–1.09:1** on the three dark
+palettes and 1.20:1 in Light — so the complaint was only ever true of the dark themes. Every dark
+palette now lifts its black-key rows by the step that lands nearest 1.20:1 (Dark 19, Black 24,
+Classic 24), and the contrast test fails below 1.12:1 or above 1.30:1 so it cannot drift back.
+Evidence: `claude/shots/pianoroll/`.
