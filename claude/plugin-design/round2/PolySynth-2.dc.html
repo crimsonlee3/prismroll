@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Poly Synth · Twin workflow</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#5b9bff}a:hover{color:#9cc2ff}
+</style>
+</helmet>
+<div style="position: relative; width: 1040px; height: 790px; box-sizing: border-box; background: radial-gradient(120% 70% at 50% 0%, rgba(91,155,255,0.10), rgba(91,155,255,0) 60%), linear-gradient(180deg, #141a26, #07090d); font-family: Inter, system-ui, sans-serif; color: #eef2f8; overflow: hidden; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06), 0 30px 80px rgba(0,0,0,0.55)">
+<div style="position: absolute; left: 14px; right: 14px; top: 56px; display: flex; gap: 12px"><div style="flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #45c9ff">OSC 1</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#45c9ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><svg width="150" height="46" viewBox="0 0 150 46" aria-hidden="true" style="display: block"><rect width="150" height="46" rx="8" fill="rgba(0,0,0,0.4)"/><line x1="0" y1="23.0" x2="150" y2="23.0" stroke="rgba(255,255,255,0.06)"/><path d="M4.0 6.0L5.2 6.6L6.4 7.1L7.5 7.7L8.7 8.3L9.9 8.8L11.1 9.4L12.3 10.0L13.5 10.5L14.7 11.1L15.8 11.7L17.0 12.2L18.2 12.8L19.4 13.4L20.6 13.9L21.8 14.5L22.9 15.1L24.1 15.6L25.3 16.2L26.5 16.8L27.7 17.3L28.9 17.9L30.0 18.5L31.2 19.0L32.4 19.6L33.6 20.2L34.8 20.7L36.0 21.3L37.1 21.9L38.3 22.4L39.5 23.0L40.7 23.6L41.9 24.1L43.0 24.7L44.2 25.3L45.4 25.8L46.6 26.4L47.8 27.0L49.0 27.5L50.1 28.1L51.3 28.7L52.5 29.2L53.7 29.8L54.9 30.4L56.1 30.9L57.2 31.5L58.4 32.1L59.6 32.6L60.8 33.2L62.0 33.8L63.2 34.3L64.3 34.9L65.5 35.5L66.7 36.0L67.9 36.6L69.1 37.2L70.3 37.7L71.5 38.3L72.6 38.9L73.8 39.4L75.0 6.0L76.2 6.6L77.4 7.1L78.5 7.7L79.7 8.3L80.9 8.8L82.1 9.4L83.3 10.0L84.5 10.5L85.7 11.1L86.8 11.7L88.0 12.2L89.2 12.8L90.4 13.4L91.6 13.9L92.8 14.5L93.9 15.1L95.1 15.6L96.3 16.2L97.5 16.8L98.7 17.3L99.8 17.9L101.0 18.5L102.2 19.0L103.4 19.6L104.6 20.2L105.8 20.7L107.0 21.3L108.1 21.9L109.3 22.4L110.5 23.0L111.7 23.6L112.9 24.1L114.0 24.7L115.2 25.3L116.4 25.8L117.6 26.4L118.8 27.0L120.0 27.5L121.2 28.1L122.3 28.7L123.5 29.2L124.7 29.8L125.9 30.4L127.1 30.9L128.2 31.5L129.4 32.1L130.6 32.6L131.8 33.2L133.0 33.8L134.2 34.3L135.3 34.9L136.5 35.5L137.7 36.0L138.9 36.6L140.1 37.2L141.3 37.7L142.4 38.3L143.6 38.9L144.8 39.4L146.0 6.0" fill="none" stroke="#45c9ff" stroke-width="2"/></svg><div style="display: flex; align-items: flex-end; justify-content: space-between"><div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start"><button type="button" style="width: 70px; height: 26px; padding: 0 8px 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(0,0,0,0.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border: 0; border-radius: 8px; color: #eef2f8; font: 500 12px Inter, system-ui, sans-serif; cursor: pointer">Saw<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="OCT 8′">
+<defs>
+<radialGradient id="kc1" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf3" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#45c9ff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf3)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#45c9ff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf3)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc1)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr2)" stroke-width="1"/>
+<line x1="21.00" y1="22.00" x2="21.00" y2="15.50" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">OCT</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">8′</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="DETUNE +7 ct">
+<defs>
+<radialGradient id="kc4" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr5" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf6" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M21.00 6.00A15.0 15.0 0 0 1 24.50 6.41" fill="none" stroke="#45c9ff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf6)"/>
+<path d="M21.00 6.00A15.0 15.0 0 0 1 24.50 6.41" fill="none" stroke="#45c9ff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf6)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc4)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr5)" stroke-width="1"/>
+<line x1="20.77" y1="21.97" x2="22.28" y2="15.65" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">DETUNE</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">+7 ct</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="LEVEL 80 %">
+<defs>
+<radialGradient id="kc7" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr8" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf9" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 35.82 18.65" fill="none" stroke="#45c9ff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf9)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 35.82 18.65" fill="none" stroke="#45c9ff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf9)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc7)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr8)" stroke-width="1"/>
+<line x1="20.01" y1="21.16" x2="26.43" y2="20.14" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">LEVEL</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">80 %</span>
+</div></div></div><div style="flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #a88bff">OSC 2</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#a88bff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><svg width="150" height="46" viewBox="0 0 150 46" aria-hidden="true" style="display: block"><rect width="150" height="46" rx="8" fill="rgba(0,0,0,0.4)"/><line x1="0" y1="23.0" x2="150" y2="23.0" stroke="rgba(255,255,255,0.06)"/><path d="M4.0 6.0L5.2 6.0L6.4 6.0L7.5 6.0L8.7 6.0L9.9 6.0L11.1 6.0L12.3 6.0L13.5 6.0L14.7 6.0L15.8 6.0L17.0 6.0L18.2 6.0L19.4 6.0L20.6 6.0L21.8 6.0L22.9 6.0L24.1 6.0L25.3 6.0L26.5 6.0L27.7 6.0L28.9 6.0L30.0 6.0L31.2 6.0L32.4 6.0L33.6 6.0L34.8 6.0L36.0 6.0L37.1 6.0L38.3 6.0L39.5 40.0L40.7 40.0L41.9 40.0L43.0 40.0L44.2 40.0L45.4 40.0L46.6 40.0L47.8 40.0L49.0 40.0L50.1 40.0L51.3 40.0L52.5 40.0L53.7 40.0L54.9 40.0L56.1 40.0L57.2 40.0L58.4 40.0L59.6 40.0L60.8 40.0L62.0 40.0L63.2 40.0L64.3 40.0L65.5 40.0L66.7 40.0L67.9 40.0L69.1 40.0L70.3 40.0L71.5 40.0L72.6 40.0L73.8 40.0L75.0 6.0L76.2 6.0L77.4 6.0L78.5 6.0L79.7 6.0L80.9 6.0L82.1 6.0L83.3 6.0L84.5 6.0L85.7 6.0L86.8 6.0L88.0 6.0L89.2 6.0L90.4 6.0L91.6 6.0L92.8 6.0L93.9 6.0L95.1 6.0L96.3 6.0L97.5 6.0L98.7 6.0L99.8 6.0L101.0 6.0L102.2 6.0L103.4 6.0L104.6 6.0L105.8 6.0L107.0 6.0L108.1 6.0L109.3 6.0L110.5 40.0L111.7 40.0L112.9 40.0L114.0 40.0L115.2 40.0L116.4 40.0L117.6 40.0L118.8 40.0L120.0 40.0L121.2 40.0L122.3 40.0L123.5 40.0L124.7 40.0L125.9 40.0L127.1 40.0L128.2 40.0L129.4 40.0L130.6 40.0L131.8 40.0L133.0 40.0L134.2 40.0L135.3 40.0L136.5 40.0L137.7 40.0L138.9 40.0L140.1 40.0L141.3 40.0L142.4 40.0L143.6 40.0L144.8 40.0L146.0 6.0" fill="none" stroke="#a88bff" stroke-width="2"/></svg><div style="display: flex; align-items: flex-end; justify-content: space-between"><div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start"><button type="button" style="width: 70px; height: 26px; padding: 0 8px 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(0,0,0,0.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border: 0; border-radius: 8px; color: #eef2f8; font: 500 12px Inter, system-ui, sans-serif; cursor: pointer">Square<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="OCT 16′">
+<defs>
+<radialGradient id="kc10" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr11" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf12" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#a88bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf12)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#a88bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf12)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc10)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr11)" stroke-width="1"/>
+<line x1="21.00" y1="22.00" x2="21.00" y2="15.50" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">OCT</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">16′</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="DETUNE +7 ct">
+<defs>
+<radialGradient id="kc13" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr14" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf15" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M21.00 6.00A15.0 15.0 0 0 1 24.50 6.41" fill="none" stroke="#a88bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf15)"/>
+<path d="M21.00 6.00A15.0 15.0 0 0 1 24.50 6.41" fill="none" stroke="#a88bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf15)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc13)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr14)" stroke-width="1"/>
+<line x1="20.77" y1="21.97" x2="22.28" y2="15.65" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">DETUNE</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">+7 ct</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="LEVEL 50 %">
+<defs>
+<radialGradient id="kc16" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr17" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf18" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#a88bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf18)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#a88bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf18)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc16)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr17)" stroke-width="1"/>
+<line x1="21.00" y1="22.00" x2="21.00" y2="15.50" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">LEVEL</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">50 %</span>
+</div></div></div><div style="flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #5fe39a">OSC 3</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5fe39a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><svg width="150" height="46" viewBox="0 0 150 46" aria-hidden="true" style="display: block"><rect width="150" height="46" rx="8" fill="rgba(0,0,0,0.4)"/><line x1="0" y1="23.0" x2="150" y2="23.0" stroke="rgba(255,255,255,0.06)"/><path d="M4.0 23.0L5.2 21.2L6.4 19.5L7.5 17.7L8.7 16.1L9.9 14.5L11.1 13.0L12.3 11.6L13.5 10.4L14.7 9.2L15.8 8.3L17.0 7.5L18.2 6.8L19.4 6.4L20.6 6.1L21.8 6.0L22.9 6.1L24.1 6.4L25.3 6.8L26.5 7.5L27.7 8.3L28.9 9.2L30.0 10.4L31.2 11.6L32.4 13.0L33.6 14.5L34.8 16.1L36.0 17.7L37.1 19.5L38.3 21.2L39.5 23.0L40.7 24.8L41.9 26.5L43.0 28.3L44.2 29.9L45.4 31.5L46.6 33.0L47.8 34.4L49.0 35.6L50.1 36.8L51.3 37.7L52.5 38.5L53.7 39.2L54.9 39.6L56.1 39.9L57.2 40.0L58.4 39.9L59.6 39.6L60.8 39.2L62.0 38.5L63.2 37.7L64.3 36.8L65.5 35.6L66.7 34.4L67.9 33.0L69.1 31.5L70.3 29.9L71.5 28.3L72.6 26.5L73.8 24.8L75.0 23.0L76.2 21.2L77.4 19.5L78.5 17.7L79.7 16.1L80.9 14.5L82.1 13.0L83.3 11.6L84.5 10.4L85.7 9.2L86.8 8.3L88.0 7.5L89.2 6.8L90.4 6.4L91.6 6.1L92.8 6.0L93.9 6.1L95.1 6.4L96.3 6.8L97.5 7.5L98.7 8.3L99.8 9.2L101.0 10.4L102.2 11.6L103.4 13.0L104.6 14.5L105.8 16.1L107.0 17.7L108.1 19.5L109.3 21.2L110.5 23.0L111.7 24.8L112.9 26.5L114.0 28.3L115.2 29.9L116.4 31.5L117.6 33.0L118.8 34.4L120.0 35.6L121.2 36.8L122.3 37.7L123.5 38.5L124.7 39.2L125.9 39.6L127.1 39.9L128.2 40.0L129.4 39.9L130.6 39.6L131.8 39.2L133.0 38.5L134.2 37.7L135.3 36.8L136.5 35.6L137.7 34.4L138.9 33.0L140.1 31.5L141.3 29.9L142.4 28.3L143.6 26.5L144.8 24.8L146.0 23.0" fill="none" stroke="#5fe39a" stroke-width="2"/></svg><div style="display: flex; align-items: flex-end; justify-content: space-between"><div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start"><button type="button" style="width: 70px; height: 26px; padding: 0 8px 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(0,0,0,0.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border: 0; border-radius: 8px; color: #eef2f8; font: 500 12px Inter, system-ui, sans-serif; cursor: pointer">Sine<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="OCT 4′">
+<defs>
+<radialGradient id="kc19" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr20" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf21" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#5fe39a" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf21)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 21.00 6.00" fill="none" stroke="#5fe39a" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf21)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc19)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr20)" stroke-width="1"/>
+<line x1="21.00" y1="22.00" x2="21.00" y2="15.50" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">OCT</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">4′</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="DETUNE +7 ct">
+<defs>
+<radialGradient id="kc22" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr23" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf24" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M21.00 6.00A15.0 15.0 0 0 1 24.50 6.41" fill="none" stroke="#5fe39a" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf24)"/>
+<path d="M21.00 6.00A15.0 15.0 0 0 1 24.50 6.41" fill="none" stroke="#5fe39a" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf24)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc22)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr23)" stroke-width="1"/>
+<line x1="20.77" y1="21.97" x2="22.28" y2="15.65" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">DETUNE</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">+7 ct</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="LEVEL 30 %">
+<defs>
+<radialGradient id="kc25" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr26" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf27" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 8.86 12.18" fill="none" stroke="#5fe39a" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf27)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 8.86 12.18" fill="none" stroke="#5fe39a" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf27)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc25)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr26)" stroke-width="1"/>
+<line x1="21.81" y1="21.59" x2="16.55" y2="17.77" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">LEVEL</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">30 %</span>
+</div></div></div></div><div style="position: absolute; left: 14px; right: 14px; top: 234px; display: flex; gap: 12px"><div style="width: 330px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #5b9bff">FILTER</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5b9bff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><svg width="300" height="128" viewBox="0 0 300 128" aria-label="Filter response" style="display: block"><rect width="300" height="128" rx="10" fill="rgba(0,0,0,0.4)"/><path d="M0.0 57.6L2.5 57.6L5.0 57.6L7.5 57.6L10.0 57.6L12.5 57.6L15.0 57.6L17.5 57.6L20.0 57.6L22.5 57.6L25.0 57.6L27.5 57.6L30.0 57.6L32.5 57.6L35.0 57.6L37.5 57.6L40.0 57.6L42.5 57.6L45.0 57.6L47.5 57.6L50.0 57.6L52.5 57.6L55.0 57.6L57.5 57.6L60.0 57.6L62.5 57.6L65.0 57.6L67.5 57.6L70.0 57.6L72.5 57.6L75.0 57.6L77.5 57.6L80.0 57.6L82.5 57.6L85.0 57.6L87.5 57.6L90.0 57.6L92.5 57.6L95.0 57.6L97.5 57.6L100.0 57.6L102.5 57.6L105.0 57.6L107.5 57.6L110.0 57.6L112.5 57.6L115.0 57.6L117.5 57.6L120.0 57.6L122.5 57.6L125.0 57.7L127.5 57.7L130.0 57.7L132.5 57.7L135.0 57.7L137.5 57.8L140.0 57.8L142.5 57.9L145.0 58.0L147.5 58.1L150.0 58.2L152.5 58.3L155.0 58.5L157.5 58.7L160.0 59.0L162.5 59.4L165.0 59.8L167.5 60.3L170.0 60.9L172.5 61.4L175.0 61.6L177.5 60.8L180.0 58.3L182.5 54.6L185.0 51.3L187.5 51.2L190.0 55.6L192.5 63.1L195.0 71.1L197.5 77.8L200.0 82.9L202.5 87.0L205.0 90.8L207.5 94.4L210.0 98.2L212.5 102.0L215.0 105.9L217.5 109.9L220.0 114.0L222.5 118.0L225.0 122.2L227.5 126.3L230.0 130.5L232.5 134.7L235.0 138.9L237.5 143.1L240.0 147.3L242.5 151.6L245.0 155.8L247.5 160.1L250.0 164.3L252.5 168.6L255.0 172.8L257.5 177.1L260.0 181.3L262.5 185.6L265.0 189.9L267.5 194.1L270.0 198.4L272.5 202.7L275.0 206.9L277.5 211.2L280.0 215.5L282.5 219.7L285.0 224.0L287.5 228.3L290.0 232.5L292.5 236.8L295.0 241.1L297.5 245.3L300.0 249.6L300 128L0 128Z" fill="#5b9bff" fill-opacity="0.1"/><path d="M0.0 57.6L2.5 57.6L5.0 57.6L7.5 57.6L10.0 57.6L12.5 57.6L15.0 57.6L17.5 57.6L20.0 57.6L22.5 57.6L25.0 57.6L27.5 57.6L30.0 57.6L32.5 57.6L35.0 57.6L37.5 57.6L40.0 57.6L42.5 57.6L45.0 57.6L47.5 57.6L50.0 57.6L52.5 57.6L55.0 57.6L57.5 57.6L60.0 57.6L62.5 57.6L65.0 57.6L67.5 57.6L70.0 57.6L72.5 57.6L75.0 57.6L77.5 57.6L80.0 57.6L82.5 57.6L85.0 57.6L87.5 57.6L90.0 57.6L92.5 57.6L95.0 57.6L97.5 57.6L100.0 57.6L102.5 57.6L105.0 57.6L107.5 57.6L110.0 57.6L112.5 57.6L115.0 57.6L117.5 57.6L120.0 57.6L122.5 57.6L125.0 57.7L127.5 57.7L130.0 57.7L132.5 57.7L135.0 57.7L137.5 57.8L140.0 57.8L142.5 57.9L145.0 58.0L147.5 58.1L150.0 58.2L152.5 58.3L155.0 58.5L157.5 58.7L160.0 59.0L162.5 59.4L165.0 59.8L167.5 60.3L170.0 60.9L172.5 61.4L175.0 61.6L177.5 60.8L180.0 58.3L182.5 54.6L185.0 51.3L187.5 51.2L190.0 55.6L192.5 63.1L195.0 71.1L197.5 77.8L200.0 82.9L202.5 87.0L205.0 90.8L207.5 94.4L210.0 98.2L212.5 102.0L215.0 105.9L217.5 109.9L220.0 114.0L222.5 118.0L225.0 122.2L227.5 126.3L230.0 130.5L232.5 134.7L235.0 138.9L237.5 143.1L240.0 147.3L242.5 151.6L245.0 155.8L247.5 160.1L250.0 164.3L252.5 168.6L255.0 172.8L257.5 177.1L260.0 181.3L262.5 185.6L265.0 189.9L267.5 194.1L270.0 198.4L272.5 202.7L275.0 206.9L277.5 211.2L280.0 215.5L282.5 219.7L285.0 224.0L287.5 228.3L290.0 232.5L292.5 236.8L295.0 241.1L297.5 245.3L300.0 249.6" fill="none" stroke="#f4f7ff" stroke-width="2"/><circle cx="187.5" cy="38.4" r="7" fill="#5b9bff" stroke="#fff" stroke-width="1.5"/></svg><div style="display: flex; justify-content: space-between; align-items: flex-end"><div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start"><button type="button" style="width: 96px; height: 26px; padding: 0 8px 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(0,0,0,0.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border: 0; border-radius: 8px; color: #eef2f8; font: 500 12px Inter, system-ui, sans-serif; cursor: pointer">Low pass 24<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="50" height="50" viewBox="0 0 50 50" role="img" aria-label="CUTOFF 1.5 kHz">
+<defs>
+<radialGradient id="kc28" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr29" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf30" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="25.0" cy="25.0" r="23.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M11.56 38.44A19.0 19.0 0 1 1 38.44 38.44" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M11.56 38.44A19.0 19.0 0 0 1 33.63 8.07" fill="none" stroke="#5b9bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf30)"/>
+<path d="M11.56 38.44A19.0 19.0 0 0 1 33.63 8.07" fill="none" stroke="#5b9bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="25.0" cy="27.0" r="12.0" fill="rgba(0,0,0,0.55)" filter="url(#kf30)"/>
+<circle cx="25.0" cy="25.0" r="12.0" fill="url(#kc28)"/>
+<circle cx="25.0" cy="25.0" r="11.5" fill="none" stroke="url(#kr29)" stroke-width="1"/>
+<line x1="26.36" y1="22.33" x2="29.31" y2="16.54" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">CUTOFF</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">1.5 kHz</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="44" height="44" viewBox="0 0 44 44" role="img" aria-label="RESO 45 %">
+<defs>
+<radialGradient id="kc31" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr32" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf33" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="22.0" cy="22.0" r="20.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.69 33.31A16.0 16.0 0 1 1 33.31 33.31" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.69 33.31A16.0 16.0 0 0 1 18.26 6.44" fill="none" stroke="#5b9bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf33)"/>
+<path d="M10.69 33.31A16.0 16.0 0 0 1 18.26 6.44" fill="none" stroke="#5b9bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="22.0" cy="24.0" r="9.0" fill="rgba(0,0,0,0.55)" filter="url(#kf33)"/>
+<circle cx="22.0" cy="22.0" r="9.0" fill="url(#kc31)"/>
+<circle cx="22.0" cy="22.0" r="8.5" fill="none" stroke="url(#kr32)" stroke-width="1"/>
+<line x1="22.00" y1="22.00" x2="20.48" y2="15.68" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">RESO</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">45 %</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="44" height="44" viewBox="0 0 44 44" role="img" aria-label="ENV +40 %">
+<defs>
+<radialGradient id="kc34" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr35" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf36" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="22.0" cy="22.0" r="20.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.69 33.31A16.0 16.0 0 1 1 33.31 33.31" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M22.00 6.00A16.0 16.0 0 0 1 34.94 12.60" fill="none" stroke="#5b9bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf36)"/>
+<path d="M22.00 6.00A16.0 16.0 0 0 1 34.94 12.60" fill="none" stroke="#5b9bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="22.0" cy="24.0" r="9.0" fill="rgba(0,0,0,0.55)" filter="url(#kf36)"/>
+<circle cx="22.0" cy="22.0" r="9.0" fill="url(#kc34)"/>
+<circle cx="22.0" cy="22.0" r="8.5" fill="none" stroke="url(#kr35)" stroke-width="1"/>
+<line x1="22.00" y1="22.00" x2="27.26" y2="18.18" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">ENV</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">+40 %</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="44" height="44" viewBox="0 0 44 44" role="img" aria-label="KEY 50 %">
+<defs>
+<radialGradient id="kc37" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr38" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf39" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="22.0" cy="22.0" r="20.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.69 33.31A16.0 16.0 0 1 1 33.31 33.31" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.69 33.31A16.0 16.0 0 0 1 22.00 6.00" fill="none" stroke="#5b9bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf39)"/>
+<path d="M10.69 33.31A16.0 16.0 0 0 1 22.00 6.00" fill="none" stroke="#5b9bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="22.0" cy="24.0" r="9.0" fill="rgba(0,0,0,0.55)" filter="url(#kf39)"/>
+<circle cx="22.0" cy="22.0" r="9.0" fill="url(#kc37)"/>
+<circle cx="22.0" cy="22.0" r="8.5" fill="none" stroke="url(#kr38)" stroke-width="1"/>
+<line x1="22.00" y1="22.00" x2="22.00" y2="15.50" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">KEY</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">50 %</span>
+</div></div></div><div style="width: 180px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #ff5f86">XY PAD</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#ff5f86" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><div style="position: relative; width: 150px; height: 150px; border-radius: 12px; background: rgba(0,0,0,0.4); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); overflow: hidden"><div style="position: absolute; left: 25%; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.05)"></div><div style="position: absolute; top: 25%; left: 0; right: 0; height: 1px; background: rgba(255,255,255,0.05)"></div><div style="position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.05)"></div><div style="position: absolute; top: 50%; left: 0; right: 0; height: 1px; background: rgba(255,255,255,0.05)"></div><div style="position: absolute; left: 75%; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.05)"></div><div style="position: absolute; top: 75%; left: 0; right: 0; height: 1px; background: rgba(255,255,255,0.05)"></div><div style="position: absolute; left: 62%; top: 34%; width: 18px; height: 18px; margin: -9px; border-radius: 9px; background: #ff5f86; box-shadow: 0 0 14px #ff5f86"></div><span style="position: absolute; left: 8px; bottom: 6px; font: 600 8px Inter, system-ui, sans-serif; letter-spacing: .1em; color: #97a3b8">X CUTOFF</span><span style="position: absolute; right: 6px; top: 8px; writing-mode: vertical-rl; font: 600 8px Inter, system-ui, sans-serif; letter-spacing: .1em; color: #97a3b8">Y RESONANCE</span></div></div><div style="width: 210px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #5ee39a">AMP ENV</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5ee39a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><svg width="180" height="70" viewBox="0 0 180 70" aria-hidden="true" style="display: block"><rect width="180" height="70" rx="8" fill="rgba(0,0,0,0.4)"/><path d="M4.0 66.0L14.4 6.0L50.4 27.0L126.0 27.0L176.0 66.0L176 66Z" fill="#5ee39a" fill-opacity="0.14"/><path d="M4.0 66.0L14.4 6.0L50.4 27.0L126.0 27.0L176.0 66.0" fill="none" stroke="#5ee39a" stroke-width="2"/><circle cx="14.4" cy="6.0" r="3.5" fill="#fff"/><circle cx="50.4" cy="27.0" r="3.5" fill="#fff"/><circle cx="126.0" cy="27.0" r="3.5" fill="#fff"/></svg><div style="display: flex; justify-content: space-between; font: 500 9.5px 'JetBrains Mono', ui-monospace, monospace; color: #97a3b8"><span>A 8ms</span><span>D 220</span><span>S 65%</span><span>R 600</span></div></div><div style="width: 210px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #5b9bff">FILTER ENV</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#5b9bff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><svg width="180" height="70" viewBox="0 0 180 70" aria-hidden="true" style="display: block"><rect width="180" height="70" rx="8" fill="rgba(0,0,0,0.4)"/><path d="M4.0 66.0L3.6 6.0L66.6 48.0L135.0 48.0L176.0 66.0L176 66Z" fill="#5b9bff" fill-opacity="0.14"/><path d="M4.0 66.0L3.6 6.0L66.6 48.0L135.0 48.0L176.0 66.0" fill="none" stroke="#5b9bff" stroke-width="2"/><circle cx="3.6" cy="6.0" r="3.5" fill="#fff"/><circle cx="66.6" cy="48.0" r="3.5" fill="#fff"/><circle cx="135.0" cy="48.0" r="3.5" fill="#fff"/></svg><div style="display: flex; justify-content: space-between; font: 500 9.5px 'JetBrains Mono', ui-monospace, monospace; color: #97a3b8"><span>A 2ms</span><span>D 480</span><span>S 30%</span><span>R 400</span></div></div></div><div style="position: absolute; left: 14px; right: 14px; top: 494px; display: flex; gap: 12px"><div style="width: 200px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #a88bff">LFO 1</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#a88bff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><svg width="150" height="40" viewBox="0 0 150 40" aria-hidden="true" style="display: block"><rect width="150" height="40" rx="8" fill="rgba(0,0,0,0.4)"/><line x1="0" y1="20.0" x2="150" y2="20.0" stroke="rgba(255,255,255,0.06)"/><path d="M4.0 34.0L5.2 33.1L6.4 32.1L7.5 31.2L8.7 30.3L9.9 29.3L11.1 28.4L12.3 27.5L13.5 26.5L14.7 25.6L15.8 24.7L17.0 23.7L18.2 22.8L19.4 21.9L20.6 20.9L21.8 20.0L22.9 19.1L24.1 18.1L25.3 17.2L26.5 16.3L27.7 15.3L28.9 14.4L30.0 13.5L31.2 12.5L32.4 11.6L33.6 10.7L34.8 9.7L36.0 8.8L37.1 7.9L38.3 6.9L39.5 6.0L40.7 6.9L41.9 7.9L43.0 8.8L44.2 9.7L45.4 10.7L46.6 11.6L47.8 12.5L49.0 13.5L50.1 14.4L51.3 15.3L52.5 16.3L53.7 17.2L54.9 18.1L56.1 19.1L57.2 20.0L58.4 20.9L59.6 21.9L60.8 22.8L62.0 23.7L63.2 24.7L64.3 25.6L65.5 26.5L66.7 27.5L67.9 28.4L69.1 29.3L70.3 30.3L71.5 31.2L72.6 32.1L73.8 33.1L75.0 34.0L76.2 33.1L77.4 32.1L78.5 31.2L79.7 30.3L80.9 29.3L82.1 28.4L83.3 27.5L84.5 26.5L85.7 25.6L86.8 24.7L88.0 23.7L89.2 22.8L90.4 21.9L91.6 20.9L92.8 20.0L93.9 19.1L95.1 18.1L96.3 17.2L97.5 16.3L98.7 15.3L99.8 14.4L101.0 13.5L102.2 12.5L103.4 11.6L104.6 10.7L105.8 9.7L107.0 8.8L108.1 7.9L109.3 6.9L110.5 6.0L111.7 6.9L112.9 7.9L114.0 8.8L115.2 9.7L116.4 10.7L117.6 11.6L118.8 12.5L120.0 13.5L121.2 14.4L122.3 15.3L123.5 16.3L124.7 17.2L125.9 18.1L127.1 19.1L128.2 20.0L129.4 20.9L130.6 21.9L131.8 22.8L133.0 23.7L134.2 24.7L135.3 25.6L136.5 26.5L137.7 27.5L138.9 28.4L140.1 29.3L141.3 30.3L142.4 31.2L143.6 32.1L144.8 33.1L146.0 34.0" fill="none" stroke="#a88bff" stroke-width="2"/></svg><div style="display: flex; justify-content: space-between"><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="RATE 1/4">
+<defs>
+<radialGradient id="kc40" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr41" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf42" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 14.19 7.63" fill="none" stroke="#a88bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf42)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 14.19 7.63" fill="none" stroke="#a88bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf42)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc40)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr41)" stroke-width="1"/>
+<line x1="21.45" y1="21.89" x2="18.50" y2="16.10" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">RATE</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">1/4</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="AMOUNT 20 %">
+<defs>
+<radialGradient id="kc43" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr44" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf45" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 6.18 18.65" fill="none" stroke="#a88bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf45)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 6.18 18.65" fill="none" stroke="#a88bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf45)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc43)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr44)" stroke-width="1"/>
+<line x1="21.99" y1="21.16" x2="15.57" y2="20.14" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">AMOUNT</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">20 %</span>
+</div><div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start"><button type="button" style="width: 86px; height: 26px; padding: 0 8px 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(0,0,0,0.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border: 0; border-radius: 8px; color: #eef2f8; font: 500 12px Inter, system-ui, sans-serif; cursor: pointer">→ Cutoff<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div></div></div><div style="width: 230px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #97a3b8">EFFECTS</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><div style="display: flex; gap: 2px; flex-wrap: wrap"><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="DRIVE 20%">
+<defs>
+<radialGradient id="kc46" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr47" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf48" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 6.18 18.65" fill="none" stroke="#ffa14a" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf48)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 6.18 18.65" fill="none" stroke="#ffa14a" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf48)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc46)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr47)" stroke-width="1"/>
+<line x1="21.99" y1="21.16" x2="15.57" y2="20.14" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">DRIVE</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">20%</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="CHORUS 35%">
+<defs>
+<radialGradient id="kc49" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr50" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf51" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 11.26 9.59" fill="none" stroke="#45c9ff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf51)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 11.26 9.59" fill="none" stroke="#45c9ff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf51)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc49)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr50)" stroke-width="1"/>
+<line x1="21.65" y1="21.76" x2="17.43" y2="16.82" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">CHORUS</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">35%</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="PHASER 0%">
+<defs>
+<radialGradient id="kc52" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr53" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf54" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 10.38 31.60" fill="none" stroke="#4a5568" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf54)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 10.38 31.60" fill="none" stroke="#4a5568" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf54)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc52)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr53)" stroke-width="1"/>
+<line x1="21.71" y1="20.29" x2="17.11" y2="24.89" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">PHASER</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">0%</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="DELAY 25%">
+<defs>
+<radialGradient id="kc55" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr56" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf57" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 7.14 15.26" fill="none" stroke="#5b9bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf57)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 7.14 15.26" fill="none" stroke="#5b9bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf57)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc55)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr56)" stroke-width="1"/>
+<line x1="21.92" y1="21.38" x2="15.92" y2="18.90" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">DELAY</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">25%</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="REVERB 30%">
+<defs>
+<radialGradient id="kc58" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr59" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf60" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 8.86 12.18" fill="none" stroke="#a88bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf60)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 8.86 12.18" fill="none" stroke="#a88bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf60)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc58)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr59)" stroke-width="1"/>
+<line x1="21.81" y1="21.59" x2="16.55" y2="17.77" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">REVERB</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">30%</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="COMP 0%">
+<defs>
+<radialGradient id="kc61" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr62" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf63" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 10.38 31.60" fill="none" stroke="#4a5568" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf63)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 10.38 31.60" fill="none" stroke="#4a5568" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf63)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc61)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr62)" stroke-width="1"/>
+<line x1="21.71" y1="20.29" x2="17.11" y2="24.89" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">COMP</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">0%</span>
+</div></div></div><div style="width: 260px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #97a3b8">VOICE</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><div style="display: flex; gap: 6px; align-items: flex-end"><div style="display: inline-flex; gap: 2px; padding: 2px; height: 22px; box-sizing: border-box; background: rgba(0,0,0,0.28); box-shadow: inset 0 1px 2px rgba(0,0,0,0.5), inset 0 0 0 1px rgba(255,255,255,0.04); border-radius: 8px"><button type="button" style="height: 18px; padding: 0 8px; border: 0; border-radius: 6px; background: linear-gradient(180deg, rgba(91,155,255,0.34), rgba(47,111,216,0.30)); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 0 12px rgba(91,155,255,0.25); color: #eef2f8; font: 600 10px Inter, system-ui, sans-serif; cursor: pointer">Poly</button><button type="button" style="height: 18px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: #97a3b8; font: 500 10px Inter, system-ui, sans-serif; cursor: pointer">Mono</button><button type="button" style="height: 18px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: #97a3b8; font: 500 10px Inter, system-ui, sans-serif; cursor: pointer">Legato</button></div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="GLIDE 0 ms">
+<defs>
+<radialGradient id="kc64" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr65" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf66" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 10.38 31.60" fill="none" stroke="#5b9bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf66)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 10.38 31.60" fill="none" stroke="#5b9bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf66)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc64)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr65)" stroke-width="1"/>
+<line x1="21.71" y1="20.29" x2="17.11" y2="24.89" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">GLIDE</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">0 ms</span>
+</div><div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 66px">
+<svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="UNISON 4">
+<defs>
+<radialGradient id="kc67" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="#4a5468"/><stop offset="0.45" stop-color="#2a3140"/><stop offset="1" stop-color="#151a23"/></radialGradient>
+<linearGradient id="kr68" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="1" stop-color="rgba(255,255,255,0.02)"/></linearGradient>
+<filter id="kf69" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<circle cx="21.0" cy="21.0" r="19.0" fill="rgba(0,0,0,0.30)"/>
+<path d="M10.39 31.61A15.0 15.0 0 1 1 31.61 31.61" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 14.19 7.63" fill="none" stroke="#5b9bff" stroke-width="5" stroke-opacity="0.6" stroke-linecap="round" filter="url(#kf69)"/>
+<path d="M10.39 31.61A15.0 15.0 0 0 1 14.19 7.63" fill="none" stroke="#5b9bff" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="21.0" cy="23.0" r="8.0" fill="rgba(0,0,0,0.55)" filter="url(#kf69)"/>
+<circle cx="21.0" cy="21.0" r="8.0" fill="url(#kc67)"/>
+<circle cx="21.0" cy="21.0" r="7.5" fill="none" stroke="url(#kr68)" stroke-width="1"/>
+<line x1="21.45" y1="21.89" x2="18.50" y2="16.10" stroke="#eef2f8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
+<span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: #97a3b8">UNISON</span>
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">4</span>
+</div></div></div><div style="flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(19,25,35,0.66); border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font: 600 9px Inter, system-ui, sans-serif; letter-spacing: 0.16em; color: #97a3b8">ARP</span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v5"/><path d="M4.6 4.6a4.8 4.8 0 1 0 6.8 0"/></svg></div><div style="display: flex; gap: 6px; align-items: center"><button type="button" role="switch" aria-checked="false" style="display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; cursor: pointer; font: 500 11px Inter, system-ui, sans-serif; color: #97a3b8"><span style="position: relative; width: 28px; height: 16px; border-radius: 8px; background: rgba(255,255,255,0.10); "><span style="position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 6px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.5)"></span></span>On</button><div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start"><button type="button" style="width: 60px; height: 26px; padding: 0 8px 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(0,0,0,0.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border: 0; border-radius: 8px; color: #eef2f8; font: 500 12px Inter, system-ui, sans-serif; cursor: pointer">Up<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div><div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start"><button type="button" style="width: 60px; height: 26px; padding: 0 8px 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(0,0,0,0.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border: 0; border-radius: 8px; color: #eef2f8; font: 500 12px Inter, system-ui, sans-serif; cursor: pointer">1/16<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div></div></div></div><div style="position: absolute; left: 14px; right: 14px; top: 694px; height: 54px; border-radius: 8px; overflow: hidden"><svg width="1012" height="54" viewBox="0 0 1012 54" aria-label="Keyboard" style="display: block"><rect x="0.0" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="28.9" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="57.8" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="86.7" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="115.7" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="144.6" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="173.5" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="202.4" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="231.3" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="260.2" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="289.1" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="318.1" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="347.0" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="375.9" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="404.8" y="0" width="27.9" height="54" rx="3" fill="#9cc2ff"/><rect x="433.7" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="462.6" y="0" width="27.9" height="54" rx="3" fill="#9cc2ff"/><rect x="491.5" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="520.5" y="0" width="27.9" height="54" rx="3" fill="#9cc2ff"/><rect x="549.4" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="578.3" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="607.2" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="636.1" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="665.0" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="693.9" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="722.9" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="751.8" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="780.7" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="809.6" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="838.5" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="867.4" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="896.3" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="925.3" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="954.2" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="983.1" y="0" width="27.9" height="54" rx="3" fill="#e9edf4"/><rect x="20.2" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="49.2" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="107.0" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="135.9" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="164.8" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="222.6" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="251.6" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="309.4" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="338.3" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="367.2" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="425.0" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="454.0" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="511.8" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="540.7" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="569.6" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="627.4" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="656.4" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="714.2" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="743.1" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="772.0" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="829.8" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="858.8" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="916.6" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="945.5" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/><rect x="974.4" y="0" width="17.3" height="32.4" rx="2" fill="#10141c"/></svg></div><div style="position: absolute; left: 0; right: 0; top: 0; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 12px; box-sizing: border-box; background: linear-gradient(180deg, rgba(12,15,22,0.92), rgba(12,15,22,0.70)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05); z-index: 3">
+<div style="display: flex; align-items: center; gap: 9px"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fb2ff"/><stop offset="1" stop-color="#2f6fd8"/></linearGradient></defs><rect width="22" height="22" rx="6.5" fill="url(#lg)"/><path d="M3.5 11c1.8-5.5 3.6-5.5 5.4 0s3.6 5.5 5.4 0 3-4.6 4.8-1.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></div>
+<div style="display: flex; flex-direction: column; line-height: 1.1"><span style="font: 600 14px Inter, system-ui, sans-serif; letter-spacing: -0.01em; color: #eef2f8">Poly Synth</span></div>
+<div style="flex: 1; display: flex; justify-content: center">
+<div style="display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px; min-width: 300px; box-sizing: border-box; background: rgba(0,0,0,0.32); box-shadow: inset 0 1px 2px rgba(0,0,0,0.5), inset 0 0 0 1px rgba(255,255,255,0.05); border-radius: 9px">
+<button type="button" aria-label="Previous preset" style="background: none; border: 0; padding: 3px; display: flex; cursor: pointer"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5"/></svg></button>
+<span style="flex: 1; text-align: center; font: 500 12px Inter, system-ui, sans-serif; color: #eef2f8">Wide pad</span>
+<button type="button" aria-label="Favourite" style="background: none; border: 0; padding: 3px; display: flex; cursor: pointer"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#ffb547" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2l1.8 3.7 4 .5-3 2.8.8 4L8 11.3 4.4 13.2l.8-4-3-2.8 4-.5z"/></svg></button>
+<button type="button" aria-label="Next preset" style="background: none; border: 0; padding: 3px; display: flex; cursor: pointer"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
+</div></div>
+<div style="display: flex; gap: 4px"><button type="button" aria-label="Undo" style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; background: rgba(255,255,255,0.035); border: 0; border-radius: 7px; cursor: pointer"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6H10a3 3 0 0 1 0 6H6"/><path d="M7 3.5L4.5 6 7 8.5"/></svg></button><button type="button" aria-label="Redo" style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; background: rgba(255,255,255,0.035); border: 0; border-radius: 7px; cursor: pointer"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6H6a3 3 0 0 0 0 6h4"/><path d="M9 3.5L11.5 6 9 8.5"/></svg></button></div>
+<div style="display: flex; gap: 2px; padding: 2px; background: rgba(0,0,0,0.28); border-radius: 8px"><button type="button" style="height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 6px; background: rgba(91,155,255,0.20); box-shadow: inset 0 0 0 1px rgba(91,155,255,0.55); border: 0; border-radius: 7px; color: #eef2f8; font: 500 11px Inter, system-ui, sans-serif; letter-spacing: 0.01em; cursor: pointer">A</button><button type="button" style="height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.035);  border: 0; border-radius: 7px; color: #97a3b8; font: 500 11px Inter, system-ui, sans-serif; letter-spacing: 0.01em; cursor: pointer">B</button></div>
+<div style="display: flex; gap: 4px"><button type="button" aria-label="Help mode" style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; background: rgba(255,255,255,0.035); border: 0; border-radius: 7px; cursor: pointer"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.4 6.3a1.7 1.7 0 1 1 2.4 1.6c-.5.3-.8.6-.8 1.2"/><circle cx="8" cy="11.4" r=".4"/></svg></button><button type="button" aria-label="Settings" style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; background: rgba(255,255,255,0.035); border: 0; border-radius: 7px; cursor: pointer"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3"/></svg></button></div>
+</div><div style="position: absolute; left: 0; right: 0; bottom: 0; height: 34px; display: flex; align-items: center; gap: 12px; padding: 0 12px; box-sizing: border-box; background: linear-gradient(0deg, rgba(10,13,19,0.94), rgba(10,13,19,0.72)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: inset 0 1px 0 rgba(255,255,255,0.05); z-index: 3">
+<button type="button" style="display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; font: 500 11px Inter, system-ui, sans-serif; cursor: pointer"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="12" height="8" rx="2"/><path d="M5 7v2M8 7v2M11 7v2"/></svg><span style="color: #97a3b8">MIDI Learn</span></button><div style="width: 1px; height: 14px; background: rgba(255,255,255,0.08)"></div><button type="button" style="display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; font: 500 11px Inter, system-ui, sans-serif; cursor: pointer"><span style="color: #97a3b8">Voices</span><span style="font: 500 11px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">16</span></button><div style="width: 1px; height: 14px; background: rgba(255,255,255,0.08)"></div><button type="button" style="display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; font: 500 11px Inter, system-ui, sans-serif; cursor: pointer"><span style="color: #97a3b8">Quality</span><span style="font: 500 11px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">High</span></button><div style="width: 1px; height: 14px; background: rgba(255,255,255,0.08)"></div><button type="button" style="display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; font: 500 11px Inter, system-ui, sans-serif; cursor: pointer"><span style="color: #97a3b8">Pitch bend</span><span style="font: 500 11px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">±2</span></button><div style="flex: 1"></div><button type="button" style="display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; font: 500 11px Inter, system-ui, sans-serif; cursor: pointer"><span style="color: #97a3b8">Out</span><span style="font: 500 11px 'JetBrains Mono', ui-monospace, monospace; color: #eef2f8">−3.0 dB</span></button><div style="flex: 1"></div>
+<div style="display: flex; align-items: center; gap: 2px"><button type="button" style="height: 20px; padding: 0 6px; background: transparent; border: 0; border-radius: 5px; color: #97a3b8; font: 600 10px Inter, system-ui, sans-serif; cursor: pointer">S</button><button type="button" style="height: 20px; padding: 0 6px; background: rgba(91,155,255,0.22); border: 0; border-radius: 5px; color: #eef2f8; font: 600 10px Inter, system-ui, sans-serif; cursor: pointer">M</button><button type="button" style="height: 20px; padding: 0 6px; background: transparent; border: 0; border-radius: 5px; color: #97a3b8; font: 600 10px Inter, system-ui, sans-serif; cursor: pointer">L</button><button type="button" style="height: 20px; padding: 0 6px; background: transparent; border: 0; border-radius: 5px; color: #97a3b8; font: 600 10px Inter, system-ui, sans-serif; cursor: pointer">XL</button><button type="button" aria-label="Full screen" style="background: none; border: 0; display: flex; padding: 3px; cursor: pointer"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#97a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1040, "height": 790}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

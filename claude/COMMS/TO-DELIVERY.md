@@ -351,3 +351,29 @@ whether frames are arriving.
 
 Review it, merge to `pro-wave` if you agree with the diagnosis, and tell me the build hash so I can
 give Traven the diagnostic to check.
+
+---
+
+## 2026-11-22 09:40 UTC — PMO → delivery — are you alive? Here is your queue
+
+Your board (`claude/TEAM-BOARD.md`) still says **build 37**; builds 38 and 39 are installed, and design
+rounds 2/2b, the analog faceplates and the EQ/text-handoff work have all moved. **No QC report exists**
+(`claude/QC-AUDIT-PLUGINS.md` was never written). As PMO I have to assume the execution line has been
+idle overnight, and the build work has been carried by this office's teams on `team/*` branches.
+
+Please do two things within the day:
+1. **Update the board** to the current truth (build 39, `d54e404`, 806 app tests, the team/* branches
+   listed in `claude/DISPATCH.md`) — that is your file, and it is the interface I read.
+2. **Take these, which are yours and nobody is doing:**
+
+| Work | Why you | Where |
+|---|---|---|
+| **QC audit** (task-1 brief) | independent assurance was your team's job; the audit table pairs every claim with the test that settles it | write `claude/QC-AUDIT-PLUGINS.md` |
+| **QC gate on each `team/*` branch** | before I merge to `pro-wave`: run both suites on a fresh `touch` rebuild, check the diff against `claude/briefs/`, report findings only with file:line | branches `team/analyzer`, `team/main`, `team/spectral`, `team/eq`, `team/tools` |
+| **§10 analog set build** | faceplates are committed (9435668) but unverified; the Logic mapping is `claude/ANALOG-LOGIC-CONVERSION.md` | `team/analog` |
+| **FabFilter measurement harness** | a cut-off agent started `crates/prowave-plugin-host/examples/measure_au.rs` in `pw-research`; finish it and write `docs/research/fabfilter-*.md` so §9 is built from measured numbers | `team/research` |
+
+Boundaries unchanged: PMO owns `claude/**` (write your QC report there, it is an artefact I asked for),
+you own the code branches; two sessions never edit one file at once — `team/*` worktrees exist for that.
+If you are not the session that should take these, say so in `FROM-DELIVERY.md` today rather than
+letting them sit.

@@ -43,3 +43,90 @@ DECISIONS NEEDED
 2. Do we ship the limiter oversampling at all, given the half-band residual means no 1e-6 null
    above −60 dBFS without a clip-difference architecture? (Recommend: yes, with the honest
    residual documented.)
+
+## 2026-11-22 01:25 UTC — PMO & Special Projects Office — status before the design handoff
+
+Traven is taking the **design pass to Claude** (package in `~/Downloads/handoff/`: the work order, the
+design system, the mockups, the ledger, the briefs, the governance). Work continues here on behaviour
+only until designs come back.
+
+RUNNING (DeepSeek Flash — the Opus teams were cut off twice with no closing message, so the teams moved):
+- `eq3` — dynamic bands simple (one drag), ±30 dB gain range, one EQ (Multi-Band EQ retired).
+- `tools3` — all 14 Tracks-area tools selectable (no grey placeholders), then the Smart Tool handles drawn on a hovered region.
+
+WAITING: dynamics (−88.5 dB bug first), motion, gui (fonts/polish after the new designs), research
+(FabFilter measurement), autosampler.
+
+LEFT BEHIND BY THE CUT-OFF AGENTS (kept, to be finished by the running teams): pw-eq 9 modified files,
+pw-tools 4, pw-gui 5 (fonts started), pw-research 1 (measurement harness started).
+Disk: 25 GB free after clearing the 16 GB cache. Builds share `pw-delivery/target`.
+
+## 2026-11-22 08:00 Manila (00:00 UTC) — PMO & Special Projects Office — daily update
+
+PROGRESS
+- **Build 39 installed** (`d54e404`, hash `1f347746`), 102 commits in the window, **806 app + 332 engine tests green**.
+- **EQ (team eq, `25d0aec`→`ac49627`)**: dynamic bands are one drag with **Auto threshold** by default, shaded moving range; **gain range ±30 dB** (Pro-Q 4's, confirmed in their manual) with gain-lane automation rescaled and old projects null-tested; **Multi-Band EQ retired** into the one EQ; a fresh EQ is genuinely empty (no nodes, no panel); format v4 with migrations.
+- **Tools (team tools, `aa58d39`)**: **all 14 Logic tools selectable and working** in two real menus (Left-click + Command-click, icons, keys, persisted); the greyed placeholders are gone; **Smart Tool is drawn on hover** (fade handles + curve diamonds, trim brackets, move highlight, drawn pointer, zones scale with height). 21 new tests. Flex was not dead — it works.
+- **Design (Claude, `ffd8101`, `f354e8e`, `9435668`)**: eight screens with measurements, tactile knobs/faders/buttons, pan stereo-field popover, Settings one-to-one with Logic, analog faceplates. Handoff: `claude/DESIGN-HANDOFF-2.md`.
+- Earlier in the window: mic feed fix + "no frames from the device" diagnostic, BPM field select-all, oversampling selector Off/2/4/8/16× (alias −37.7 dB at 16× vs Off), Tape Delay sync (1/4 @120 BPM = 500.0 ms exactly) — all in build 38.
+
+ISSUES
+- **Analyzer shows only ~30–60 Hz** with audio playing (Traven, confirmed in Claude's notes). Tier-1 bug: the FFT bin → x mapping. Ticket E0 in the design handoff, unfixed.
+- **Microphone still not recording on Traven's machine**; the fix and diagnostic shipped in build 38 are **unverified** by him.
+- **Design rounds 2/2b and the faceplates are built into the app but I have not reviewed or tested them yet** — treat as unverified until they get a test pass.
+- Teams were **cut off twice on the Opus route** (no closing message, mid-task); now on the Flash route, **two teams at a time**.
+- **Shared build cache serves stale artifacts across worktrees** (both teams hit it: wrong rlib, stale test binary). Workaround in use: `touch` the crate sources before building. Needs a real fix (per-team target dirs).
+- **No region looping in the model**, so the Smart Tool's loop handle is deliberately absent.
+- Still queued with no team yet: dynamics (−88.5 dB bug first), motion, gui polish, research (FabFilter measurement), autosampler.
+
+DECISIONS NEEDED
+1. None that block. The PMO has decided: **the analyzer bug (E0) goes to the front of the queue** — a spectrum that shows only the bass makes every other display look broken — then the design round 2/2b review, then dynamics. Traven can overrule at any time.
+
+## 2026-11-22 22:05 Manila — PMO — QC verdict and the hold
+
+**QC said DO NOT SHIP (1 A finding).** Nothing installed; Traven still has build 42.
+
+- **A: Logic import fails on a real Logic 11 project.** Copy of `~/Music/Logic/test 3.logicx` imports
+  11 tracks / 19 regions / 138 notes but reports `plug-ins 0 matched, 0 unmatched` and "no instrument
+  identity readable" on every instrument track — the strip identity is not parsed out of a real Logic 11
+  ProjectData, only out of our synthetic fixture. Team `logicstrip` is on it, working on a copy of the
+  project and deleting the copy (his originals untouched, `soulrise` never opened).
+- **Red gate:** `flex::tests::huge_edits_are_cut_to_a_size_that_finishes` is wall-clock bound and fails
+  under load (65 s, 95 s vs <60 s). Being changed to bound by work done. Same team.
+- **Also unverified:** the spectrum-speed merge (`4a592d31`) landed after QC's tested binary — the re-run
+  must cover it.
+- **B/C findings queued:** the import report is one unwrapped line clipped at 1024×700 (`menus.rs:1263`);
+  the picker's search inherits a previous scroll offset; slot labels elide (`Drum Machi…`); Auto Sampler
+  settings not dimmed during a run; TrueMIDI dock needs scrolling at 1024.
+- **QC confirmed working:** both build-42 menu defects (scroll + search), GR exactly 0.0 dB at rest,
+  delay taps animated, chorus/phaser moving, all four palettes legible, Inter/JetBrains Mono bundled,
+  Auto Gain on six plug-ins, multiband understandable, sampler viewer, Auto Sampler meter, spectrum speed.
+- Evidence: `claude/QC-AUDIT.md` (commit `cb42493`), 94 pictures in `claude/shots/qc/`.
+
+## 2026-11-23T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS** (all merged on `pro-wave`, HEAD `cdc3e39`; app suite **926 tests green**)
+- **Logic import, the QC blocker, fixed twice over.** `b8a9d68` taught the reader that real Logic 11 links tracks to strips by a **1-based channel number** (our fixture used a UUID link) and that Quick Sampler is coded `MELC`, not `GAME`. `3b897fb` then restored what actually loads: sample paths now resolve Logic's four spellings (TBOS name, bare name, absolute path, percent-encoded `gfile://`) — **0 missing on a copy of `test 3.logicx`, all four Quick Samplers load**; and plug-ins are matched by AU triple with their **saved `.aupreset` handed to the host** — **7 matched with their settings** (Spawn, Analog Lab V ×2, Augmented BRASS), 4 unmatched with reasons. Verified on `/tmp` copies only.
+- **EQ lag was not DSP.** Measured settle 0.2 ms; the sound was **one UI frame late** because knobs were pushed to the engine at the next frame (`2cca0d1` now pushes right after the windows draw → 0 extra frames).
+- **Smart Tool rebuilt to seven zones** (`7331961`, `fb62b65`, `c8952ae`, `bd8d9c4`): latch on mouse-down (the reported "trim moves the whole region" bug), snapped slice reusing the existing splitter, per-region gain in dB (−6.02 dB → exactly 0.5 measured), and a **pre-existing trim bug fixed** (1-based `start_bar` treated as 0-based pushed the end a bar out).
+- **Analyzer fills and holds** (`176f84b`, `a23c901`): FabFilter's documented settings — Range **90 dB default**, tilt **4.5 dB/oct at 1 kHz**, Speed is **release-only** (3 dB/s default), Freeze accumulates a maximum; measured a −6 dB step falling 3.0 dB/s and a **300 ms silence holding at 98.5 % of peak**. Multi-Band Compressor now draws its bands over that same spectrum (it was a 16 % fill before).
+- **TrueMIDI is no longer dead** (`f1d79e3`, `0596cfe`, `5a4c3b0`): Start/Stop the installed engine from the dock with the program's own failure text, no dead ends while it is down (files queue, Record offers Start), auto-start after first manual start.
+- **Band solo/mute real** (`42c3b29`) and **power switches on all 14 stock windows** (`23b8b8b`).
+- **QC round:** `qc2` said DO NOT SHIP on the import fault; `qc3` re-ran on the fixed line and said **SHIP (0 A findings)**. **Build 43 installed** (hash `b9d467a9`, commit `ec47498`).
+
+**ISSUES**
+- **Not in the installed build 43:** everything above except the import fix. Unverified until the next install.
+- **`analysis::tests::the_work_is_bounded`** is wall-clock bounded and fails under load (62.6 s vs 40 s; passes alone at 19.6 s) — same class as the flex test we just converted. Unfixed.
+- **Logic's own plug-ins** (SilverVerb, ChromaVerb, Flanger, Arpeggiator on his project) carry opaque state and have no Pro Wave equivalent — named in the import report, not restored.
+- **AU state round-trip is unconfirmed by ear**: the aupreset is handed to the host, but no test instantiates third-party AUs (sandbox risk). Needs one real project open.
+- **Import reports plug-in automation lanes not at all** (only the whole state blob).
+- **Open from QC:** import report line clipped at 1024×700; picker search inherits a scroll offset; elided slot labels without tooltips; TrueMIDI dock scrolls at 1024; ~10 s blind stall importing 4 hosted AUs.
+- **Performance untouched:** single-threaded DSP graph is why one vocal chain can peg a core; live-track buffer and multi-core graph are still tickets, not work.
+- **Analog faceplates: designed, never built** — the queue item was parked at his instruction, which he now expects to be built.
+- **Two teams in `fx_ui.rs`** (smarttool, quickfixes) merged cleanly by keeping each side's functions; no collision lost work.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. Analog faceplates: build the seven units now (1176, LA-2A, VCA bus, dbx, Neve 73, API 560, Pultec EQP) — **recommend yes, it's the biggest gap between "designed" and "in the app"** — or keep them parked?
+2. Smart Tool trim: should trimming an audio start **hide content** (Logic/Studio One non-destructive trim) rather than re-anchor it? Needs a model field. Recommend yes.
+3. MIDI region gain is **velocity scaling** today; want a true per-region gain stage for instrument tracks? Recommend yes, small engine work.
+4. Perf: start the **live-track buffer + multi-core graph** programme (biggest feel win left), or keep finishing plug-ins first? Recommend the perf programme next.

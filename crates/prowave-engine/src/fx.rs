@@ -53,6 +53,12 @@ pub enum FxKind {
     ConsoleEq,
     /// Graphic 560: the ten-band graphic equaliser (see [`crate::analog`]).
     GraphicEq,
+    /// Colour Verb: the ChromaVerb-style room reverb (see [`crate::verb`]).
+    ColourVerb,
+    /// Silk Verb: the SilverVerb-style simple reverb (see [`crate::verb`]).
+    SilkVerb,
+    /// Flanger: the modulated-delay comb (see [`crate::flanger`]).
+    Flanger,
 }
 
 /// One parameter of an effect.
@@ -566,6 +572,17 @@ pub fn division_rate_hz(division: f32, bpm: f32) -> f32 {
     1000.0 / ms
 }
 
+/// How many quarter-note beats a Tempo Sync division lasts (the index is the Division
+/// parameter's value: 0 = 1/1, 2 = 1/4, 4 = 1/16, then the dotted and triplet forms).
+pub fn delay_division_beats(division: f32) -> f64 {
+    let index = if division.is_finite() {
+        (division.round() as i32).clamp(0, DELAY_DIVISION_BEATS.len() as i32 - 1) as usize
+    } else {
+        2
+    };
+    DELAY_DIVISION_BEATS[index]
+}
+
 /// The delay time a Tape Delay's parameters ask for, in milliseconds: the free Time knob, or
 /// in sync mode the note division at `bpm` (see [`delay_division_ms`]).
 pub fn delay_time_ms(params: &[f32; MAX_FX_PARAMS], bpm: f32) -> f32 {
@@ -586,7 +603,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 20] = [
+    pub const ALL: [FxKind; 23] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -607,6 +624,9 @@ impl FxKind {
         FxKind::ClassicVca,
         FxKind::ConsoleEq,
         FxKind::GraphicEq,
+        FxKind::ColourVerb,
+        FxKind::SilkVerb,
+        FxKind::Flanger,
     ];
 
     /// The name the mixer shows in the slot.
@@ -636,6 +656,9 @@ impl FxKind {
             FxKind::ClassicVca => "Classic VCA",
             FxKind::ConsoleEq => "Console EQ",
             FxKind::GraphicEq => "Graphic EQ",
+            FxKind::ColourVerb => "Colour Verb",
+            FxKind::SilkVerb => "Silk Verb",
+            FxKind::Flanger => "Flanger",
         }
     }
 
@@ -661,6 +684,13 @@ impl FxKind {
             FxKind::ChannelEq | FxKind::MultiEq => crate::eq::spectral_latency(&p),
             FxKind::Overdrive => oversampling_latency(p[4], sample_rate),
             FxKind::Compressor => oversampling_latency(p[5], sample_rate),
+            // Through-zero Flanger delays its dry path by the sweep centre (Delay x Intensity),
+            // so the wet can sweep across it; the mixer compensates the same amount.
+            FxKind::Flanger if p[crate::flanger::idx::THRU_ZERO] >= 0.5 => {
+                let ms = p[crate::flanger::idx::DELAY]
+                    * (p[crate::flanger::idx::INTENSITY] / 100.0).clamp(0.0, 1.0);
+                ((ms * 0.001 * sample_rate).round() as usize).min(48_000)
+            }
             _ => self.latency_samples(sample_rate),
         }
     }
@@ -755,6 +785,10 @@ impl FxKind {
             "classic vca" | "classicvca" => FxKind::ClassicVca,
             "console eq" | "console 73" | "console73" | "vintage console eq" => FxKind::ConsoleEq,
             "graphic eq" | "graphic 560" | "graphic560" | "vintage graphic eq" => FxKind::GraphicEq,
+            // Our round-3 names, and the Logic stock names they convert from.
+            "colour verb" | "color verb" | "chromaverb" => FxKind::ColourVerb,
+            "silk verb" | "silververb" => FxKind::SilkVerb,
+            "flanger" => FxKind::Flanger,
             _ => return None,
         })
     }
@@ -783,6 +817,9 @@ impl FxKind {
             FxKind::ClassicVca => &crate::analog::DBX_PARAMS,
             FxKind::ConsoleEq => &crate::analog::CONSOLE_PARAMS,
             FxKind::GraphicEq => &crate::analog::GRAPHIC_PARAMS,
+            FxKind::ColourVerb => &crate::verb::COLOUR_PARAMS,
+            FxKind::SilkVerb => &crate::verb::SILK_PARAMS,
+            FxKind::Flanger => &crate::flanger::FLANGER_PARAMS,
         }
     }
 
@@ -1067,6 +1104,8 @@ pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr
                 .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
                 .collect()
         }
+        // Colour Verb's Details page draws the six-band output EQ the engine is running.
+        FxKind::ColourVerb => crate::verb::colour_eq_response(&params, freqs, sr),
         _ => vec![0.0; freqs.len()],
     }
 }
@@ -1731,6 +1770,8 @@ pub enum MotionSource {
     Chorus,
     /// Phaser: the sweeping notches and the LFO strip.
     Phaser,
+    /// Flanger: the comb response sweeping with the LFO.
+    Flanger,
 }
 
 /// What a time-based effect publishes to its own display, once per audio sample.
@@ -1787,6 +1828,12 @@ enum State {
     PultEq(Box<PultState>),
     /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
     Analog(Box<crate::analog::AnalogState>),
+    /// Colour Verb's room reverb (see [`crate::verb`]).
+    ColourVerb(Box<crate::verb::Verb>),
+    /// Silk Verb's simple reverb (the same core, see [`crate::verb`]).
+    SilkVerb(Box<crate::verb::SilkVerb>),
+    /// The Flanger's modulated delay (see [`crate::flanger`]).
+    Flanger(Box<crate::flanger::Flanger>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1804,6 +1851,9 @@ pub struct Fx {
     auto_param: Option<usize>,
     /// The auto-gain measurement and make-up (see [`AutoGain`]).
     auto: AutoGain,
+    /// The project tempo at the playhead, in quarter notes per minute: the effects whose
+    /// parameters can be tempo-synced (Tape Delay, Colour Verb, Flanger) read it.
+    bpm: f32,
 }
 
 impl Fx {
@@ -1861,6 +1911,9 @@ impl Fx {
                 &kind.clamp_params(params),
                 sr,
             ))),
+            FxKind::ColourVerb => State::ColourVerb(Box::new(crate::verb::Verb::new(sr))),
+            FxKind::SilkVerb => State::SilkVerb(Box::new(crate::verb::SilkVerb::new(sr))),
+            FxKind::Flanger => State::Flanger(Box::new(crate::flanger::Flanger::new(sr))),
         };
         let mut fx = Self {
             kind,
@@ -1871,6 +1924,7 @@ impl Fx {
             state,
             auto_param: kind.auto_gain_param(),
             auto: AutoGain::new(sr),
+            bpm: DEFAULT_BPM,
         };
         fx.set(params, bypass);
         fx
@@ -1913,12 +1967,23 @@ impl Fx {
     /// time, the Chorus's and the Phaser's synced LFO rate, and Space Designer's synced
     /// Predelay.
     pub fn set_tempo(&mut self, bpm: f32) {
+        let bpm = if bpm.is_finite() {
+            bpm.clamp(crate::tempo_map::MIN_BPM, crate::tempo_map::MAX_BPM)
+        } else {
+            DEFAULT_BPM
+        };
+        let changed = (bpm - self.bpm).abs() > 0.001;
+        self.bpm = bpm;
         match &mut self.state {
             State::Delay(s) => s.set_tempo(bpm),
             State::Chorus(s) => s.set_tempo(bpm),
             State::Phaser(s) => s.set_tempo(bpm),
             State::Reverb(s) => s.set_tempo(bpm),
             _ => {}
+        }
+        // The synced Colour Verb / Flanger times follow the tempo; re-map them only when it moved.
+        if changed && matches!(self.kind, FxKind::ColourVerb | FxKind::Flanger) {
+            self.apply();
         }
     }
 
@@ -2072,6 +2137,15 @@ impl Fx {
             State::Plugin(s) => s.apply_settings(&pr),
             State::PultEq(s) => s.retune(&pr, sr),
             State::Analog(s) => s.retune(&pr, sr),
+            State::ColourVerb(s) => {
+                let params = crate::verb::colour_from_params(&pr, self.bpm);
+                s.sync_params(params, sr);
+            }
+            State::SilkVerb(s) => {
+                let params = crate::verb::silk_from_params(&pr);
+                s.sync_params(params, sr);
+            }
+            State::Flanger(s) => s.p = crate::flanger::from_params(&pr, self.bpm),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -2273,6 +2347,15 @@ impl Fx {
                 m.center_hz = s.center_hz;
                 m.allpass_a = s.allpass;
                 m.feedback = pr[2];
+            }
+            State::Flanger(s) => {
+                m.source = MotionSource::Flanger;
+                m.phase = s.gui_phase;
+                m.rate_hz = s.p.rate_hz;
+                m.depth = s.p.depth;
+                m.delay_ms = [s.gui_delay_ms; 2];
+                m.feedback = s.p.feedback;
+                m.mix = s.p.mix;
             }
             _ => {}
         }
@@ -2635,6 +2718,9 @@ impl Fx {
                     (dr * s.gain).clamp(-ceiling, ceiling),
                 )
             }
+            State::ColourVerb(s) => s.process(l, r),
+            State::SilkVerb(s) => s.process(l, r),
+            State::Flanger(s) => s.process(l, r),
         };
         // Auto Gain: the level the processing just took away (or added) is measured and put
         // back, so bypassing the effect does not change the perceived loudness. It is off in
@@ -2719,6 +2805,9 @@ impl Fx {
                 s.os.reset();
                 s.dry.iter_mut().for_each(|l| l.buf.fill(0.0));
             }
+            State::ColourVerb(s) => s.reset(),
+            State::SilkVerb(s) => s.reset(),
+            State::Flanger(s) => s.reset(),
             State::Plugin(s) => s.reset(),
             State::PultEq(s) => s.reset(),
             State::Analog(s) => s.reset(),

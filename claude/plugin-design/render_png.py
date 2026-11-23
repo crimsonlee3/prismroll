@@ -17,6 +17,7 @@ import tarfile
 import tempfile
 
 SRC, OUT = sys.argv[1], sys.argv[2]
+SCALE = os.environ.get("PW_SCALE", "2")  # PW_SCALE=1 renders 1x pictures
 ONLY = sys.argv[3:]
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.join(HERE, ".fonts")
@@ -73,7 +74,7 @@ def main():
                      f"{head}</head><body>{body}</body></html>")
         png = os.path.join(OUT, base.replace(".dc.html", ".png"))
         subprocess.run([chrome(), "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
-                        "--force-device-scale-factor=2", "--virtual-time-budget=3000", "--allow-file-access-from-files",
+                        f"--force-device-scale-factor={SCALE}", "--virtual-time-budget=3000", "--allow-file-access-from-files",
                         f"--window-size={w},{h}", f"--screenshot={png}", f"file://{html}"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(png)

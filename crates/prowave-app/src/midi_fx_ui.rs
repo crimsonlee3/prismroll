@@ -19,7 +19,7 @@ fn title(fx: &MidiFx) -> &'static str {
         MidiFx::Scale { .. } => tr("Scale Quantizer"),
         MidiFx::Chord { .. } => tr("Chord Trigger"),
         MidiFx::Repeater { .. } => tr("Note Repeater"),
-        MidiFx::Arpeggiator { .. } => tr("Arpeggiator"),
+        MidiFx::Arpeggiator(_) => tr("Arpeggiator"),
         MidiFx::Randomizer { .. } => tr("Randomizer"),
     }
 }
@@ -62,9 +62,14 @@ fn pattern_name(p: ArpPattern) -> &'static str {
         ArpPattern::Up => tr("Up"),
         ArpPattern::Down => tr("Down"),
         ArpPattern::UpDown => tr("Up and Down"),
+        ArpPattern::OutsideIn => tr("Outside-in"),
         ArpPattern::Random => tr("Random"),
         ArpPattern::AsPlayed => tr("As Played"),
     }
+}
+
+fn rate_name(rate: StepRate) -> &'static str {
+    rate.name()
 }
 
 fn rate_combo(ui: &mut Ui, id: &str, rate: &mut StepRate) -> bool {
@@ -83,8 +88,9 @@ fn rate_combo(ui: &mut Ui, id: &str, rate: &mut StepRate) -> bool {
     changed
 }
 
-/// The settings of one effect; returns whether any changed.
-fn settings(ui: &mut Ui, fx: &mut MidiFx, id: usize) -> bool {
+/// The settings of one effect; returns whether any changed. An Arpeggiator's settings live in
+/// its own window, so this only offers the way in.
+fn settings(ui: &mut Ui, fx: &mut MidiFx, id: usize, open_arp: &mut Option<usize>) -> bool {
     let mut changed = false;
     match fx {
         MidiFx::Scripter { source } => {
@@ -245,38 +251,20 @@ fn settings(ui: &mut Ui, fx: &mut MidiFx, id: usize) -> bool {
                 changed |= rate_combo(ui, &format!("fx_rate{id}"), rate);
             });
         }
-        MidiFx::Arpeggiator {
-            rate,
-            pattern,
-            octaves,
-            gate,
-        } => {
+        MidiFx::Arpeggiator(ref settings) => {
             ui.horizontal(|ui| {
-                ui.label(tr("Rate:"));
-                changed |= rate_combo(ui, &format!("fx_rate{id}"), rate);
-                ui.label(tr("Pattern:"));
-                ComboBox::from_id_salt(("fx_pattern", id))
-                    .selected_text(pattern_name(*pattern))
-                    .width(110.0)
-                    .show_ui(ui, |ui| {
-                        for p in ArpPattern::ALL {
-                            if ui
-                                .selectable_label(*pattern == p, pattern_name(p))
-                                .clicked()
-                            {
-                                *pattern = p;
-                                changed = true;
-                            }
-                        }
-                    });
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr("Octaves:"));
-                changed |= ui.add(DragValue::new(octaves).range(1..=4)).changed();
-                ui.label(tr("Gate:"));
-                changed |= ui
-                    .add(DragValue::new(gate).range(5..=100).suffix(" %"))
-                    .changed();
+                ui.label(trf(
+                    "{} · {} · {} steps · {}",
+                    &[
+                        &rate_name(settings.rate),
+                        &pattern_name(settings.pattern),
+                        &settings.steps.len(),
+                        &if settings.latch { tr("Latch on") } else { tr("Latch off") },
+                    ],
+                ));
+                if ui.button(tr("Edit Arpeggiator")).clicked() {
+                    *open_arp = Some(id);
+                }
             });
         }
         MidiFx::Randomizer {
@@ -325,6 +313,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 ui.label(tr("No MIDI FX on this track"));
             }
             let (mut remove, mut up) = (None, None);
+            let mut open_arp = None;
             let count = chain.len();
             for (i, slot) in chain.iter_mut().enumerate() {
                 ui.separator();
@@ -349,8 +338,11 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     });
                 });
                 ui.add_enabled_ui(slot.on, |ui| {
-                    changed |= settings(ui, &mut slot.fx, i);
+                    changed |= settings(ui, &mut slot.fx, i, &mut open_arp);
                 });
+            }
+            if let Some(i) = open_arp {
+                s.arp_editor = Some((ti, i));
             }
             if let Some(i) = remove {
                 chain.remove(i);

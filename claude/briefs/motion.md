@@ -1,0 +1,7 @@
+# Team motion — displays that move
+Traven: "the delay doesn't show the graphic — the feedbacks don't show from the different nodes; a little animation, like the FabFilter delay, so you can see where the delays are going in the stereo field"; "the chorus doesn't have the graphic movement"; "the display should show what the effect does, more interactive". Reference: https://www.fabfilter.com/help/timeless/ ; research will message Timeless 3 numbers.
+Code: delay/chorus/phaser displays in `crates/prowave-app/src/fx_ui.rs` (~5009, ~5792), effects in `crates/prowave-engine/src/fx.rs` (DelayState sync/division, chorus, phaser), wait-free publication pattern in `crates/prowave-engine/src/analyzer.rs`. Engine exports `delay_time_ms`, `DELAY_DIVISION_NAMES`.
+1. Delay: taps as nodes by time and stereo position, feedback echoes decaying, ping-pong alternating L/R, animating outward at the real delay time, brightness from real level. Publish what the display needs from the audio thread wait-free (smoothed delay time, per-side levels) with an assert_no_alloc test. Calm static pattern when nothing plays.
+2. Chorus/phaser: publish LFO phase (and chorus voice offsets) the same way; the display animates with the real modulation; static when bypassed.
+3. Show the effect on the sound where cheap (input vs echoes, chorus spread) using the analyzer.
+Time-based animation; repaint only while the window is open and audio/transport runs. Two screenshots at different times as evidence (scene `mixfx:Tape Delay`, check main.rs syntax).
