@@ -252,3 +252,42 @@ ticket is about the gap and not the whole feature:
 first job is to reproduce it — the six tests above are the contract, so a bug will be in what
 they do not cover. Either way this lands after Q8, on the same base.
 
+---
+
+## Q10 — Hide duplicate plug-ins (the same product as an AU and a VST3)
+
+> "Let's also build in a high duplicate. Instruments in mixing plugins, especially if we have the AU
+> version in a VST3, we should be able to toggle on to like auto hide that or something."
+
+**Traven, 2026-11-23.** A product installed in more than one format appears once per format in the
+Audio FX menu and the Instrument menu. On his Mac, Audio Units dominate (1001 components) while
+VST3 is rare (2 bundles), so the AU is almost always the one he wants.
+
+**Decided (phase lead):**
+
+1. **A toggle, persisted, in both places he meets the list**: the **Plugin Manager** (where he can see
+   everything) and the picker menus (where he picks). Default **on** — hide duplicates — because a
+   duplicate list is noise until someone wants the other format.
+2. **Duplicates are grouped by product, not by file**: same manufacturer and same name, case-insensitive,
+   ignoring formatting suffixes like `(m)` / `(s)` / `x64` when they are the only difference. A product
+   named differently in each format is not a duplicate — do not guess.
+3. **Preferred format order**: **AU → VST3 → CLAP** on macOS; **VST3 → CLAP → AU** elsewhere. The kept
+   entry is only the default choice; the picker shows which format it is (an `AU`/`VST3`/`CLAP` tag on
+   the row) so the list never becomes anonymous.
+4. **Nothing is hidden silently.** With the toggle on, the Plugin Manager still lists every format, with
+   the non-preferred ones marked as hidden from the menus, so he can find the VST3 when he wants it and
+   switch which one the menus offer for a product. That is the "or something" that stops a hidden
+   plug-in from becoming an invisible one.
+5. **The Logic import is untouched**: it matches Audio Units by identity and name because that is what a
+   `.logicx` names. This item changes menus, never the importer.
+
+- **Where:** `plugins.rs` / `hosted_plugins.rs` (the catalog and its grouping), `plugin_picker.rs` (the
+  menus and the format tag), `plugin_manager.rs` (all formats listed, the hidden ones marked, the
+  toggle), plus the settings file the other view preferences already use, and 16 locales for the new
+  strings.
+- **Accept:** with a product installed as both AU and VST3, the Audio FX menu shows it **once**, tagged
+  with the format it will load; turning the toggle off shows both; the Plugin Manager shows both either
+  way and says which is hidden; the choice survives a restart; a product whose two formats have
+  different names is not merged; the Logic import still matches AUs exactly as before.
+- **Size:** M. Independent of Q8 — it touches the plug-in surfaces, not the drag or the browser.
+
