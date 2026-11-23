@@ -13,7 +13,7 @@
 //!   menu with a field must not close on clicks inside it.
 //! - [`scrollable_list`]: a menu list that never grows past the window and scrolls its rows, so
 //!   the tail of a long plug-in list is reachable with the wheel and the arrow keys.
-use crate::hosted_plugins::{Format, PluginInfo, Scan};
+use crate::hosted_plugins::{PluginInfo, Scan};
 use crate::i18n::tr;
 use egui::Ui;
 use prowave_engine::FxKind;
@@ -51,10 +51,6 @@ pub enum Pick {
 /// focus away after the first character.
 const SEARCH_ID: &str = "prowave.plugin_picker.search";
 
-/// The formats of hosted plug-ins, in the order of the picker's submenus (Logic has one,
-/// "Audio Units").
-const FORMATS: [Format; 3] = [Format::AudioUnit, Format::Clap, Format::Vst3];
-
 /// What the menu chrome (frame, the rows above the list, the search field and the "Hide duplicate
 /// plug-ins" switch at the foot) may take; the rest of the window is left for the list itself.
 const MENU_CHROME: f32 = 240.0;
@@ -80,7 +76,23 @@ pub fn list_max_height(ctx: &egui::Context) -> f32 {
 /// open while the field is used; a click outside still closes it, Escape always does, and a
 /// chosen item closes it through the caller's `ui.close()`.
 pub fn search_menu(response: &egui::Response) -> egui::Popup<'_> {
-    egui::Popup::menu(response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+    // The popup is declared a menu in egui's UI stack, with its close behaviour carried into
+    // the submenus' config: a click inside stays inside, a click outside closes, Escape closes.
+    //
+    // What made the submenus "move around" (Traven, 0.4.0: "that plugin menu just needs to stay
+    // off to the right … I feel like right now it's able to move around") was not the anchor: a
+    // submenu body that stretched to `ui.available_width()` inside a fresh popup asked for the
+    // whole screen, so egui pushed it aside to fit and it landed under the menu it belongs to.
+    // The submenu bodies bound their width (`vendor_list`, `plugin_list`), and the test holds the
+    // submenu to the right of its row while the pointer travels into it.
+    let mut config = egui::menu::MenuConfig::default();
+    config.close_behavior = egui::PopupCloseBehavior::CloseOnClickOutside;
+    egui::Popup::menu(response)
+        .close_behavior(config.close_behavior)
+        .info(
+            egui::UiStackInfo::new(egui::UiKind::Menu)
+                .with_tag_value(egui::menu::MenuConfig::MENU_CONFIG_TAG, config),
+        )
 }
 
 /// A menu list that scrolls when it is long, with the wheel and by following the keyboard's
@@ -124,6 +136,18 @@ pub fn row(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
         response.scroll_to_me(None);
     }
     response
+}
+
+/// Traven, testing 0.4.0: "I feel like I have to immediately scroll too far, maybe there's too
+/// many spaces between those manufacturers." The menu's rows and the gaps between them are
+/// tighter than a button's default, so markedly more names fit at the same window height. The
+/// text is the same size: this is density, not a smaller menu, so nothing becomes cramped.
+pub fn tight_rows(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.y = 1.0;
+    ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
+    // A menu row's height is the text's plus its padding, but never less than the interaction
+    // size: a submenu button with default padding is 21 points tall where its text is 14.
+    ui.spacing_mut().interact_size.y = 14.0;
 }
 
 /// A submenu row in a scrolling menu list (a category, a vendor): the list follows the keyboard's
@@ -207,6 +231,7 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
             .desired_width(f32::INFINITY),
     );
     let mut picked = None;
+    tight_rows(ui);
     scrollable_list(ui, "picker", |ui| {
         if search.trim().is_empty() {
             for name in CATEGORIES {
@@ -306,9 +331,13 @@ fn plugin_menu(ui: &mut Ui) -> Option<Pick> {
     picked
 }
 
-/// The installed plug-ins below the categories: a submenu for each format, then one for each
-/// manufacturer, as Logic's "Audio Units" submenu has. Both lists scroll, because a maker with a
-/// big catalogue (or a format with many makers) is longer than a menu can be.
+/// The installed plug-ins below the categories: **one manufacturer per row**, and that maker's
+/// plug-ins in the submenu that hangs to its right. Two levels, no more — a format level used to
+/// sit in between, so a maker's products were three submenus away (Traven, 0.4.0: "you go to a
+/// manufacturer and then inside the manufacturer's folder should be all the plugs"). Each plug-in
+/// row carries the tag of the format it will load, so nothing is anonymous without the format
+/// level. The maker list scrolls: a computer with a thousand Audio Units has more makers than a
+/// menu is tall.
 fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) {
     if matches!(crate::hosted_plugins::scan_status(), Scan::Running(..)) {
         ui.separator();
@@ -318,22 +347,21 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
         return;
     }
     ui.separator();
-    let before = ui.min_rect().height();
-    for format in FORMATS {
-        let of_format: Vec<&PluginInfo> = catalog.iter().filter(|i| i.format == format).collect();
-        if of_format.is_empty() {
-            continue;
-        }
-        submenu_row(ui, format.name(), |ui| vendor_list(ui, &of_format, picked));
-    }
+    let all: Vec<&PluginInfo> = catalog.iter().collect();
+    vendor_list(ui, &all, picked);
 }
 
-/// The manufacturers of one plug-in format (the format submenu). Scrolls: a format with many
-/// makers is longer than a menu can be (upstream v0.3.1 #163, the "format list").
-fn vendor_list(ui: &mut Ui, of_format: &[&PluginInfo], picked: &mut Option<Pick>) {
+/// The manufacturers of the installed plug-ins, one row each. Scrolls: a computer with a
+/// thousand plug-ins has more makers than a menu is tall (upstream v0.3.1 #163).
+fn vendor_list(ui: &mut Ui, catalog: &[&PluginInfo], picked: &mut Option<Pick>) {
+    tight_rows(ui);
+    // The submenu's own width: without it the body asks for the whole screen, gets pushed
+    // aside to fit, and lands under the menu it belongs to instead of beside it.
+    ui.set_min_width(200.0);
+    ui.set_max_width(360.0);
     // The catalog is sorted by manufacturer, so each one's plug-ins are together.
     scrollable_list(ui, "hosted-vendors", |ui| {
-        for group in of_format.chunk_by(|a, b| a.vendor.eq_ignore_ascii_case(&b.vendor)) {
+        for group in catalog.chunk_by(|a, b| a.vendor.eq_ignore_ascii_case(&b.vendor)) {
             let vendor = match group[0].vendor.as_str() {
                 "" => "—",
                 vendor => vendor,
@@ -349,6 +377,9 @@ fn vendor_list(ui: &mut Ui, of_format: &[&PluginInfo], picked: &mut Option<Pick>
 /// Each row carries the tag of the format it will load (`AU`, `VST3`, `CLAP`): with the
 /// duplicates hidden a product is listed once, and the row says which of its formats that is.
 fn plugin_list(ui: &mut Ui, group: &[&PluginInfo], picked: &mut Option<Pick>) {
+    tight_rows(ui);
+    ui.set_min_width(200.0);
+    ui.set_max_width(360.0);
     scrollable_list(ui, "hosted-plugins", |ui| {
         let mut chosen: Option<&PluginInfo> = None;
         for info in group {
@@ -1006,7 +1037,7 @@ mod tests {
     #[test]
     fn a_long_third_party_catalog_reaches_its_last_result_through_the_search() {
         use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
-        let effects: Vec<PluginInfo> = (1..=30)
+        let effects: Vec<PluginInfo> = (1..=60)
             .map(|n| PluginInfo {
                 format: Format::Clap,
                 id: format!("org.test.zeta{n}"),
@@ -1054,11 +1085,11 @@ mod tests {
             .find_label_rect("Zeta 01 (CLAP)")
             .expect("the results start at the first Zeta plug-in");
         let last = h
-            .find_label_rect("Zeta 30 (CLAP)")
+            .find_label_rect("Zeta 60 (CLAP)")
             .expect("the last Zeta plug-in is laid out, below the fold");
         assert!(
             last.1.bottom() > h.size.y,
-            "30 results are longer than the menu, so the last one starts below the window"
+            "60 results are longer than the menu, so the last one starts below the window"
         );
         // Wheel down over the results; the tail must come into view.
         let over = Pos2::new(
@@ -1088,7 +1119,7 @@ mod tests {
                 &mut picked,
             );
             let last = h
-                .find_label_rect("Zeta 30 (CLAP)")
+                .find_label_rect("Zeta 60 (CLAP)")
                 .expect("the last result stays laid out");
             if (last.1.top() - before).abs() < 0.5 {
                 break;
@@ -1096,7 +1127,7 @@ mod tests {
             before = last.1.top();
         }
         let last = h
-            .find_label_rect("Zeta 30 (CLAP)")
+            .find_label_rect("Zeta 60 (CLAP)")
             .expect("the last result stays laid out");
         assert!(
             last.1.bottom() <= h.size.y + 1.0 && last.1.top() >= 0.0,
@@ -1105,7 +1136,7 @@ mod tests {
         );
         picker_click(&mut h, last.1.center(), &mut open, &mut search, &mut picked);
         assert!(
-            matches!(&picked, Some(Pick::Hosted(info)) if info.name == "Zeta 30"),
+            matches!(&picked, Some(Pick::Hosted(info)) if info.name == "Zeta 60"),
             "the last result of the long list was clickable, got {picked:?}"
         );
     }
@@ -1256,5 +1287,146 @@ mod tests {
             "the row loads the format its tag names, got {picked:?}"
         );
         set_hide_duplicates(true);
+    }
+
+    /// Q15.1, Traven testing 0.4.0: "I feel like I have to immediately scroll too far, maybe
+    /// there's too many spaces between those manufacturers." The maker list must fit markedly
+    /// more names at the same window height — density, not a smaller menu.
+    #[test]
+    fn the_manufacturer_list_fits_many_makers_without_scrolling() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        let _prefs = crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
+        let makers: Vec<PluginInfo> = (0..60)
+            .map(|n| PluginInfo {
+                format: Format::AudioUnit,
+                id: format!("au-maker-{n}"),
+                name: format!("Plug-in {n:02}"),
+                vendor: format!("Vendor {n:02}"),
+                path: std::path::PathBuf::from("/plug-ins/test"),
+                instrument: false,
+            })
+            .collect();
+        let _guard = install_catalog_for_menu_tests(makers);
+        let mut h = Harness::new(1024.0, 700.0);
+        h.record_widgets();
+        let (mut search, mut picked, mut open) = (String::new(), None, true);
+        for _ in 0..4 {
+            picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
+        }
+        let visible = (0..60)
+            .filter(|n| {
+                h.find_label_rect(&format!("Vendor {n:02}"))
+                    .is_some_and(|(_, rect)| {
+                        rect.top() >= 0.0 && rect.bottom() <= 700.0 && rect.right() <= 1024.0
+                    })
+            })
+            .count();
+        // The button default fitted 21 of them at this height (4 points of padding and 4 of
+        // gap between rows); the menu's own rows fit at least 27.
+        let pitch = h
+            .find_label_rect("Vendor 10")
+            .zip(h.find_label_rect("Vendor 00"))
+            .map(|(ten, zero)| (ten.1.top() - zero.1.top()) / 10.0)
+            .expect("two maker rows are laid out");
+        // Measured on the same test with the button's default padding and gaps: 11 makers
+        // before scrolling and a 23.00-point row pitch. The ticket's complaint is that; 16 and
+        // 18.5 leave room for a different window size without letting the rows grow back.
+        assert!(
+            visible >= 16,
+            "only {visible} of the 60 makers fit the menu without scrolling (pitch {pitch:.2}); \
+             the old rows fitted 11"
+        );
+        assert!(
+            pitch <= 18.5,
+            "a maker row is {pitch:.2} points tall; it was 23.00 before Q15"
+        );
+    }
+
+    /// Q15.2 and Q15.3, same report: "that plugin menu just needs to stay off to the right …
+    /// you go to a manufacturer and then inside the manufacturer's folder should be all the
+    /// plugs, that needs to hang to the right and not get in the way … it's able to move
+    /// around." Two levels only (maker, then its plug-ins), the second menu hanging to the
+    /// right of the first and staying there while the pointer travels into it.
+    #[test]
+    fn the_makers_plug_ins_hang_to_the_right_of_the_maker_list_and_stay_there() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        let _prefs = crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
+        let catalog: Vec<PluginInfo> = (0..6)
+            .flat_map(|maker| {
+                (0..3).map(move |plug| PluginInfo {
+                    format: Format::AudioUnit,
+                    id: format!("au-{maker}-{plug}"),
+                    name: format!("Plug {maker} {plug}"),
+                    vendor: format!("Vendor {maker}"),
+                    path: std::path::PathBuf::from("/plug-ins/test"),
+                    instrument: false,
+                })
+            })
+            .collect();
+        let _guard = install_catalog_for_menu_tests(catalog);
+        let mut h = Harness::new(1280.0, 800.0);
+        h.record_widgets();
+        let (mut search, mut picked, mut open) = (String::new(), None, true);
+        for _ in 0..4 {
+            picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
+        }
+        // The first menu lists the makers themselves: no format level in between any more.
+        let maker = h
+            .find_label_rect("Vendor 1")
+            .expect("the makers are in the first menu");
+        assert!(
+            h.find_label_rect("Audio Unit").is_none(),
+            "a format level between the maker and its plug-ins is gone"
+        );
+        // Go into the maker's folder: its plug-ins are the second menu.
+        for _ in 0..4 {
+            picker_frame(
+                &mut h,
+                vec![Event::PointerMoved(maker.1.center())],
+                &mut open,
+                &mut search,
+                &mut picked,
+            );
+        }
+        let plug = h
+            .find_label_rect("Plug 1 0")
+            .expect("the maker's folder holds its plug-ins");
+        assert!(
+            plug.1.left() >= maker.1.right() - 1.0,
+            "the plug-ins hang to the right of the maker list, not over it: \
+             maker {:?}, plug-ins {:?}",
+            maker.1,
+            plug.1
+        );
+        // The pointer travels from the maker row into the submenu, as it does for a person: the
+        // second menu must not move, re-anchor or cover the first.
+        let mut before = plug.1;
+        for step in 1..=8 {
+            let t = step as f32 / 8.0;
+            let pos = egui::pos2(
+                maker.1.center().x + (plug.1.center().x - maker.1.center().x) * t,
+                maker.1.center().y + (plug.1.center().y - maker.1.center().y) * t,
+            );
+            picker_frame(
+                &mut h,
+                vec![Event::PointerMoved(pos)],
+                &mut open,
+                &mut search,
+                &mut picked,
+            );
+            let now = h
+                .find_label_rect("Plug 1 0")
+                .expect("the submenu stays open while the pointer crosses the gap");
+            assert!(
+                (now.1.left() - before.left()).abs() < 0.5 && (now.1.top() - before.top()).abs() < 0.5,
+                "the second menu moved while the pointer travelled into it: {before:?} -> {:?}",
+                now.1
+            );
+            assert!(
+                now.1.left() >= maker.1.right() - 1.0,
+                "the second menu slid over the first: {now:?}"
+            );
+            before = now.1;
+        }
     }
 }
