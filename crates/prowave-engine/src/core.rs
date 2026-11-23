@@ -7,6 +7,7 @@ use crate::fx::{Chain, Pdc, MAX_FX_PARAMS};
 use crate::gain_smoothing::GainRamp;
 use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 use crate::mtc::{MtcGenerator, MtcMessage};
+use crate::plugin::PLUGIN_BLOCK;
 #[cfg(test)]
 use crate::routing::AutoPoint;
 #[cfg(test)]
@@ -22,6 +23,8 @@ use std::sync::Arc;
 
 /// Tracks the engine mixes (Logic: 1000 tracks per project).
 pub const MAX_TRACKS: usize = 1024;
+/// How many 64-bit words a live-track mask ([`Command::SetLiveTracks`]) has.
+pub const LIVE_TRACK_WORDS: usize = MAX_TRACKS.div_ceil(64);
 /// One analyzer per strip, plus the master bus's analyzer at index [`MAX_TRACKS`].
 const ANALYZER_SLOTS: usize = MAX_TRACKS + 1;
 /// The `track` number that addresses the master bus (the Stereo Out strip) in
@@ -492,6 +495,18 @@ pub enum Command {
     /// The effects of the master bus (Stereo Out): they process the whole mix before the master
     /// fader. The old chain goes back through the garbage queue.
     SetMasterInserts(Box<Chain>),
+    /// Which tracks are **live**: the ones the user is playing through (record-armed,
+    /// selected, input-monitored, or with a plug-in editor open). A live track's hosted
+    /// plug-ins process at the device callback size (short latency, work spread over every
+    /// callback); every other track keeps the larger [`PLUGIN_BLOCK`] (low per-block
+    /// overhead). This is Logic's Process Buffer Range, per track. Bit `t` of word
+    /// `t / 64` is track `t` (see [`LIVE_TRACK_WORDS`]); an empty mask makes every track a
+    /// background track. The switch does not allocate: a hosted slot's buffers are sized for
+    /// [`PLUGIN_BLOCK`] when the chain is built off the audio thread, so changing the block
+    /// only re-points the slot.
+    SetLiveTracks {
+        mask: [u64; LIVE_TRACK_WORDS],
+    },
     /// Space Designer: a new impulse response for the effect in `slot` of `track` (made with
     /// [`Convolver::for_params`]); the old one goes back through the garbage queue.
     SetConvolver {
@@ -858,6 +873,15 @@ pub struct EngineCore {
     chains: Vec<Option<Box<Chain>>>,
     /// The effects of the master bus.
     master_chain: Option<Box<Chain>>,
+    /// The tracks the user is playing through ([`Command::SetLiveTracks`]): their hosted
+    /// plug-ins run at `live_block` frames. Empty until the app says otherwise, so a core
+    /// driven by tests behaves exactly as before.
+    live: [u64; LIVE_TRACK_WORDS],
+    /// The block a live track's hosted plug-ins run at: the device callback size, kept from
+    /// the last apply (0 before the first). A background track always uses [`PLUGIN_BLOCK`].
+    live_block: usize,
+    /// The live mask changed since the last apply (the blocks of existing chains must follow).
+    live_dirty: bool,
     /// Audio-side spectrum / level-history taps, one per strip and one for the master.
     analyzers: Vec<AnalyzerTap>,
     /// The GUI halves of those taps, handed to the app by [`EngineCore::take_readers`].
@@ -1066,6 +1090,9 @@ impl EngineCore {
             sf_notes: [SfNote::default(); MAX_SF_NOTES],
             chains: (0..MAX_TRACKS).map(|_| None).collect(),
             master_chain: None,
+            live: [0; LIVE_TRACK_WORDS],
+            live_block: 0,
+            live_dirty: false,
             analyzers,
             analyzer_readers: Some(analyzer_readers.into_iter().map(Some).collect()),
             analyzer_on: vec![false; ANALYZER_SLOTS],
@@ -1624,6 +1651,64 @@ impl EngineCore {
         out
     }
 
+    /// Whether track `t` is one the user is playing through now.
+    fn is_live(&self, t: usize) -> bool {
+        t < MAX_TRACKS && self.live[t / 64] & (1u64 << (t % 64)) != 0
+    }
+
+    /// The device callback size a live track's hosted plug-ins run at: the last one reported,
+    /// or `frames` of the current callback when the device has not said yet, or 128.
+    fn device_live_block(&self, frames: usize) -> usize {
+        let device = if self.shown.block_frames == 0 {
+            frames
+        } else {
+            self.shown.block_frames as usize
+        };
+        if device == 0 {
+            128
+        } else {
+            device.clamp(1, PLUGIN_BLOCK)
+        }
+    }
+
+    /// The block a hosted plug-in of track `t` gets: the device callback size on a live track,
+    /// [`PLUGIN_BLOCK`] everywhere else.
+    fn block_for(&self, t: usize) -> usize {
+        if self.is_live(t) {
+            if self.live_block > 0 {
+                self.live_block
+            } else {
+                self.device_live_block(0)
+            }
+        } else {
+            PLUGIN_BLOCK
+        }
+    }
+
+    /// Puts every hosted plug-in on the block its track's live state calls for. Called once per
+    /// callback: it does nothing (one comparison) unless the live mask changed or the device
+    /// callback size changed, so a steady project pays for one branch. Allocation free: the
+    /// slots hold [`PLUGIN_BLOCK`]-long buffers that were made with the chain.
+    fn apply_live_blocks(&mut self, frames: usize) {
+        let live_block = self.device_live_block(frames);
+        if !self.live_dirty && live_block == self.live_block {
+            return;
+        }
+        self.live_dirty = false;
+        if live_block != self.live_block {
+            self.live_block = live_block;
+        }
+        for t in 0..MAX_TRACKS {
+            let block = self.block_for(t);
+            if let Some(chain) = self.chains[t].as_mut() {
+                chain.set_plugin_block(block);
+            }
+        }
+        if let Some(chain) = self.master_chain.as_mut() {
+            chain.set_plugin_block(PLUGIN_BLOCK);
+        }
+    }
+
     fn drain_commands(&mut self) {
         while let Ok(next) = self.rx.peek() {
             // Leave owning commands in the queue until their old state can be returned.
@@ -1838,9 +1923,10 @@ impl EngineCore {
                         player.set_piano_params(params);
                     }
                 }
-                Command::SetInserts { track, chain } => {
+                Command::SetInserts { track, mut chain } => {
                     let t = track as usize;
                     if t < MAX_TRACKS {
+                        chain.set_plugin_block(self.block_for(t));
                         let old = self.chains[t].replace(chain);
                         if let Some(old) = old {
                             let _ = self.trash.push(Garbage::Chain(old));
@@ -1862,7 +1948,8 @@ impl EngineCore {
                         let _ = self.trash.push(Garbage::Pdc(pdc));
                     }
                 }
-                Command::SetMasterInserts(chain) => {
+                Command::SetMasterInserts(mut chain) => {
+                    chain.set_plugin_block(PLUGIN_BLOCK);
                     if let Some(old) = self.master_chain.replace(chain) {
                         let _ = self.trash.push(Garbage::Chain(old));
                     }
@@ -1893,6 +1980,12 @@ impl EngineCore {
                     };
                     if let Some(fx) = chain.and_then(|c| c.fx.get_mut(slot as usize)) {
                         fx.set(params, bypass);
+                    }
+                }
+                Command::SetLiveTracks { mask } => {
+                    if mask != self.live {
+                        self.live = mask;
+                        self.live_dirty = true;
                     }
                 }
                 Command::SetRoute { track, route } => {
@@ -2204,6 +2297,7 @@ impl EngineCore {
     pub fn process(&mut self, out: &mut [f32]) {
         flush_denormals();
         self.drain_commands();
+        self.apply_live_blocks(out.len() / 2);
         self.refresh_analyzer_taps();
         // The tempo at the playhead goes to the effects that follow it (the Tape Delay's sync)
         // once per block; a tempo-map change reaches them on the next callback and they glide
@@ -2594,6 +2688,7 @@ fn flush_denormals() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fx::{Fx, FxKind};
 
     #[cfg(target_arch = "x86_64")]
     #[test]
@@ -4951,5 +5046,375 @@ mod tests {
             swing(&moving),
             swing(&still)
         );
+    }
+
+    // ---- Live-track buffer (perf step 1) ------------------------------------------------
+    //
+    // The track the user is playing through (armed / selected / monitored / with a plug-in
+    // editor open) runs its hosted plug-ins at the device callback size; every other track
+    // keeps PLUGIN_BLOCK. These tests pin the three promises: same output, no added latency
+    // on the live track, and background tracks at their old position.
+
+    /// A hosted effect that reproduces the input and records the block lengths it was fed.
+    struct BlockProbe(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
+
+    impl crate::plugin::BlockEffect for BlockProbe {
+        fn set_param(&mut self, _index: usize, _norm: f32) {}
+        fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+            if let Ok(mut blocks) = self.0.lock() {
+                blocks.push(in_l.len());
+            }
+            out_l.copy_from_slice(in_l);
+            out_r.copy_from_slice(in_r);
+        }
+        fn reset(&mut self) {}
+    }
+
+    /// A hosted effect with a per-sample gain: block-size independent by construction, so the
+    /// live track's block and a background track's block can be compared bit for bit.
+    struct Gain(f32);
+
+    impl crate::plugin::BlockEffect for Gain {
+        fn set_param(&mut self, _index: usize, _norm: f32) {}
+        fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+            for i in 0..in_l.len() {
+                out_l[i] = in_l[i] * self.0;
+                out_r[i] = in_r[i] * self.0;
+            }
+        }
+        fn reset(&mut self) {}
+    }
+
+    /// A hosted effect that plays one impulse at the first frame of its first block; where the
+    /// impulse comes out is the block latency.
+    struct Impulse {
+        fired: bool,
+    }
+
+    impl crate::plugin::BlockEffect for Impulse {
+        fn set_param(&mut self, _index: usize, _norm: f32) {}
+        fn process(&mut self, in_l: &[f32], _in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+            out_l.fill(0.0);
+            out_r.fill(0.0);
+            if !self.fired && !in_l.is_empty() {
+                out_l[0] = 1.0;
+                out_r[0] = 1.0;
+                self.fired = true;
+            }
+        }
+        fn reset(&mut self) {
+            self.fired = false;
+        }
+    }
+
+    /// A one-effect chain with `plugin` in slot 0.
+    fn plugin_chain(plugin: Box<dyn crate::plugin::BlockEffect>) -> Box<Chain> {
+        let mut fx = Fx::new(FxKind::Plugin, FxKind::Plugin.defaults(), false, 48_000.0);
+        fx.set_plugin(plugin);
+        Box::new(Chain::new(vec![fx]))
+    }
+
+    fn live_mask(tracks: &[usize]) -> [u64; LIVE_TRACK_WORDS] {
+        let mut mask = [0u64; LIVE_TRACK_WORDS];
+        for &t in tracks {
+            mask[t / 64] |= 1u64 << (t % 64);
+        }
+        mask
+    }
+
+    /// Plays `callbacks` callbacks of `frames` frames and returns the interleaved output.
+    fn render_callbacks(core: &mut EngineCore, callbacks: usize, frames: usize) -> Vec<f32> {
+        let mut out = vec![0f32; callbacks * frames * 2];
+        for c in 0..callbacks {
+            let buf = &mut out[c * frames * 2..(c + 1) * frames * 2];
+            core.process(buf);
+        }
+        out
+    }
+
+    #[test]
+    fn the_live_track_buffer_does_not_change_the_project_output() {
+        // A project of stock effects: the live flag may only change how hosted plug-ins are
+        // scheduled, and there are none, so the samples must be identical to the old path.
+        fn run(live: Option<[u64; LIVE_TRACK_WORDS]>) -> Vec<f32> {
+            let (mut core, mut tx, _) = rig();
+            let tracks = 5;
+            let notes: Vec<NoteEvent> = (0..tracks)
+                .flat_map(|t| {
+                    (0..8).map(move |i| NoteEvent {
+                        start_beat: i as f64 * 0.5,
+                        end_beat: i as f64 * 0.5 + 1.0,
+                        pitch: 48 + (t * 5 + i) as u8 % 24,
+                        vel: 90,
+                        track: t as u16,
+                    })
+                })
+                .collect();
+            assert!(tx
+                .push(Command::SetSong(Box::new(Song::new(
+                    notes,
+                    vec![TrackMix::default(); tracks]
+                ))))
+                .is_ok());
+            assert!(tx
+                .push(Command::SetTempoMap(Box::new(TempoMap::constant(
+                    120.0,
+                    (4, 4)
+                ))))
+                .is_ok());
+            // Effects on four of the five tracks: EQ, compressor, delay, pult EQ.
+            let chains: Vec<(u16, Vec<Fx>)> = vec![
+                (
+                    0,
+                    vec![Fx::new(
+                        FxKind::ChannelEq,
+                        crate::eq::defaults(),
+                        false,
+                        48_000.0,
+                    )],
+                ),
+                (
+                    1,
+                    vec![
+                        Fx::new(
+                            FxKind::Compressor,
+                            FxKind::Compressor.defaults(),
+                            false,
+                            48_000.0,
+                        ),
+                        Fx::new(FxKind::PultEq, FxKind::PultEq.defaults(), false, 48_000.0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![Fx::new(
+                        FxKind::Delay,
+                        FxKind::Delay.defaults(),
+                        false,
+                        48_000.0,
+                    )],
+                ),
+                (
+                    3,
+                    vec![Fx::new(
+                        FxKind::ChannelEq,
+                        crate::eq::defaults(),
+                        false,
+                        48_000.0,
+                    )],
+                ),
+            ];
+            for (track, fx) in chains {
+                assert!(tx
+                    .push(Command::SetInserts {
+                        track,
+                        chain: Box::new(Chain::new(fx)),
+                    })
+                    .is_ok());
+            }
+            assert!(tx.push(Command::Play).is_ok());
+            if let Some(mask) = live {
+                assert!(tx.push(Command::SetLiveTracks { mask }).is_ok());
+            }
+            core.set_device_info(128, 0);
+            render_callbacks(&mut core, 400, 128)
+        }
+        let before = run(None);
+        let after = run(Some(live_mask(&[0, 1, 4])));
+        assert_eq!(before.len(), after.len());
+        assert_eq!(
+            before, after,
+            "the live-track buffer changed the project output"
+        );
+    }
+
+    #[test]
+    fn a_live_track_does_not_change_a_background_tracks_hosted_plug_in() {
+        // The same hosted, block-size independent plug-in on a background track: its output is
+        // bit for bit what the old path made, live tracks or not. That is the "background
+        // tracks stay in sync" promise: nothing on them moves.
+        fn run(live: Option<[u64; LIVE_TRACK_WORDS]>) -> Vec<f32> {
+            let (mut core, mut tx, _) = rig();
+            let notes: Vec<NoteEvent> = (0..2)
+                .flat_map(|t| {
+                    (0..4).map(move |i| NoteEvent {
+                        start_beat: i as f64 * 0.5,
+                        end_beat: i as f64 * 0.5 + 1.0,
+                        pitch: 48 + (t * 7 + i) as u8 % 24,
+                        vel: 90,
+                        track: t as u16,
+                    })
+                })
+                .collect();
+            assert!(tx
+                .push(Command::SetSong(Box::new(Song::new(
+                    notes,
+                    vec![TrackMix::default(); 2]
+                ))))
+                .is_ok());
+            // Track 1 is the background track with the hosted gain; track 0 gets stock effects.
+            assert!(tx
+                .push(Command::SetInserts {
+                    track: 0,
+                    chain: Box::new(Chain::new(vec![Fx::new(
+                        FxKind::ChannelEq,
+                        crate::eq::defaults(),
+                        false,
+                        48_000.0,
+                    )])),
+                })
+                .is_ok());
+            assert!(tx
+                .push(Command::SetInserts {
+                    track: 1,
+                    chain: plugin_chain(Box::new(Gain(0.5))),
+                })
+                .is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            if let Some(mask) = live {
+                assert!(tx.push(Command::SetLiveTracks { mask }).is_ok());
+            }
+            core.set_device_info(128, 0);
+            // Solo track 1 so the comparison is that track's hosted plug-in alone.
+            assert!(tx
+                .push(Command::SetTrackMix {
+                    track: 1,
+                    mix: TrackMix {
+                        solo: true,
+                        ..TrackMix::default()
+                    },
+                })
+                .is_ok());
+            render_callbacks(&mut core, 400, 128)
+        }
+        assert_eq!(run(None), run(Some(live_mask(&[0]))));
+    }
+
+    #[test]
+    fn a_live_plugin_is_one_callback_late_not_one_plugin_block() {
+        fn impulse_frame(live: Option<[u64; LIVE_TRACK_WORDS]>) -> usize {
+            let (mut core, mut tx, _) = rig();
+            assert!(tx
+                .push(Command::SetSong(Box::new(Song::new(
+                    vec![],
+                    vec![TrackMix::default()]
+                ))))
+                .is_ok());
+            assert!(tx
+                .push(Command::SetInserts {
+                    track: 0,
+                    chain: plugin_chain(Box::new(Impulse { fired: false })),
+                })
+                .is_ok());
+            core.set_device_info(128, 0);
+            if let Some(mask) = live {
+                assert!(tx.push(Command::SetLiveTracks { mask }).is_ok());
+            }
+            let out = render_callbacks(&mut core, 16, 128);
+            out.chunks_exact(2)
+                .position(|frame| frame[0] != 0.0)
+                .unwrap_or(usize::MAX)
+        }
+        // The current path: a hosted plug-in is PLUGIN_BLOCK frames late.
+        assert_eq!(impulse_frame(None), PLUGIN_BLOCK);
+        // The live track: the device callback's size late, and not a sample more.
+        assert_eq!(impulse_frame(Some(live_mask(&[0]))), 128);
+    }
+
+    #[test]
+    fn a_live_plugin_processes_the_callback_block_and_a_background_plugin_the_plugin_block() {
+        let live_blocks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let background_blocks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (mut core, mut tx, _) = rig();
+        let notes: Vec<NoteEvent> = (0..2)
+            .map(|t| NoteEvent {
+                start_beat: 0.0,
+                end_beat: 8.0,
+                pitch: 60 + t as u8,
+                vel: 90,
+                track: t as u16,
+            })
+            .collect();
+        assert!(tx
+            .push(Command::SetSong(Box::new(Song::new(
+                notes,
+                vec![TrackMix::default(); 2]
+            ))))
+            .is_ok());
+        assert!(tx
+            .push(Command::SetInserts {
+                track: 0,
+                chain: plugin_chain(Box::new(BlockProbe(live_blocks.clone()))),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetInserts {
+                track: 1,
+                chain: plugin_chain(Box::new(BlockProbe(background_blocks.clone()))),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetLiveTracks {
+                mask: live_mask(&[0])
+            })
+            .is_ok());
+        core.set_device_info(128, 0);
+        render_callbacks(&mut core, 9, 128);
+        let live = live_blocks.lock().map(|b| b.clone()).unwrap_or_default();
+        let background = background_blocks
+            .lock()
+            .map(|b| b.clone())
+            .unwrap_or_default();
+        assert!(!live.is_empty(), "the live plug-in ran");
+        assert!(live.iter().all(|&n| n == 128), "live blocks {live:?}");
+        assert_eq!(
+            background,
+            vec![PLUGIN_BLOCK],
+            "background blocks {background:?}"
+        );
+    }
+
+    #[test]
+    fn switching_the_live_track_does_not_allocate_on_the_audio_thread() {
+        let (mut core, mut tx, _) = rig();
+        assert!(tx
+            .push(Command::SetSong(Box::new(Song::new(
+                vec![],
+                vec![TrackMix::default(); 2]
+            ))))
+            .is_ok());
+        assert!(tx
+            .push(Command::SetInserts {
+                track: 0,
+                chain: plugin_chain(Box::new(Gain(0.5))),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetInserts {
+                track: 1,
+                chain: plugin_chain(Box::new(Gain(0.5))),
+            })
+            .is_ok());
+        core.set_device_info(128, 0);
+        let mut buf = vec![0f32; 128 * 2];
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut buf));
+        // Arming track 1, then going back to track 0: the mask arrives in a command the audio
+        // thread drains, and the blocks switch without the callback allocating.
+        assert!(tx
+            .push(Command::SetLiveTracks {
+                mask: live_mask(&[1])
+            })
+            .is_ok());
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut buf));
+        assert!(tx
+            .push(Command::SetLiveTracks {
+                mask: live_mask(&[0])
+            })
+            .is_ok());
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut buf));
+        // A device change (a new callback size) re-points the live blocks once, also in place.
+        let mut big = vec![0f32; 256 * 2];
+        core.set_device_info(256, 0);
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut big));
     }
 }
