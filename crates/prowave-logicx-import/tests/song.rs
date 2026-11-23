@@ -4,6 +4,7 @@
 //! `fixtures/ATTRIBUTION.md`): one software-instrument track named `Inst 1` holding one 4/4 bar
 //! with three notes — C1, C3 and C5 at velocities 32, 64 and 100 on beats 1, 2 and 3.
 
+use prowave_logicx_import::automation::Target;
 use prowave_logicx_import::song::{read_song, PluginKind, Song, SongError, Strip, TrackKind};
 use std::path::PathBuf;
 
@@ -322,4 +323,86 @@ fn reads_a_three_four_project() {
     assert_eq!(midi[1].start, 5760);
     assert_eq!(midi[1].length, 2880);
     assert_eq!(midi[1].notes.len(), 3);
+}
+
+/// The synthetic automation fixture: the donor's one track (Environment channel 0x58) carries
+/// a fader lane 0 dB → -3 dB → 0 dB, a pan lane centre → hard left, and a two-point plug-in
+/// parameter lane on the Channel EQ in insert 1 (Logic's "Master Gain", parameter 32). The
+/// donor's other automation list is empty and must not become a lane.
+#[test]
+fn automation_lanes_are_read_and_linked_to_their_track() {
+    let song = synthetic_song("SYNTHETIC_automation.logicx");
+    assert_eq!(song.tracks.len(), 1);
+    assert_eq!(song.tracks[0].channel, 0x58);
+    assert_eq!(song.automation.sequences, 2, "one empty list and one with points");
+    assert_eq!(song.automation.lanes.len(), 3);
+    assert_eq!(song.automation.points(), 7);
+    assert_eq!(song.automation.unknown_events, 0);
+
+    let lane = |target| {
+        song.automation
+            .lanes
+            .iter()
+            .find(|lane| lane.target == target)
+            .unwrap_or_else(|| panic!("no {target:?} lane"))
+    };
+    let volume = lane(Target::Volume);
+    assert_eq!(volume.channel, 0x58);
+    let db: Vec<f64> = volume.points.iter().map(|p| p.value).collect();
+    assert_eq!(db, vec![0.0, -3.0, 0.0]);
+    let beats: Vec<f64> = volume.points.iter().map(|p| p.beat()).collect();
+    assert_eq!(beats, vec![0.0, 1.0, 2.0]);
+
+    let pan = lane(Target::Pan);
+    assert_eq!(pan.points[0].value, 0.0);
+    assert_eq!(pan.points[1].value, -1.0);
+
+    let fx = lane(Target::Insert {
+        slot: 1,
+        parameter: 32,
+    });
+    assert_eq!(fx.channel, 0x58);
+    assert_eq!(fx.points.len(), 2);
+    assert!((fx.points[0].value - 0.5).abs() < 1e-6);
+    assert!((fx.points[1].value - 0.75).abs() < 1e-6);
+}
+
+/// The measurement the phase is built on, pinned to a project copy rather than described:
+/// `test 3.logicx` holds 13 automation sequences — one each for Stereo Out, Output 2 and the
+/// 11 arrange tracks — and **every one is empty**. It has no volume, pan, mute or plug-in
+/// automation points at all, so the import has nothing to place for it.
+///
+/// Run it on a copy the way the phase measures the importer:
+/// `PW_REAL_LOGICX=/tmp/test3-auto.logicx cargo test -p prowave-logicx-import --offline \
+///  the_test_project_copy -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn the_test_project_copy_has_thirteen_empty_automation_sequences() {
+    let Ok(bundle) = std::env::var("PW_REAL_LOGICX") else {
+        return;
+    };
+    let bundle = PathBuf::from(bundle);
+    if !bundle.exists() {
+        return;
+    }
+    let project = prowave_logicx_import::read(&bundle).expect("the project bundle reads");
+    let data = std::fs::read(
+        bundle
+            .join("Alternatives")
+            .join(format!("{:03}", project.alternative))
+            .join("ProjectData"),
+    )
+    .expect("ProjectData");
+    let song = read_song(&data).expect("the project decodes");
+    eprintln!(
+        "automation: {} sequences, {} lanes, {} points, {} unknown events",
+        song.automation.sequences,
+        song.automation.lanes.len(),
+        song.automation.points(),
+        song.automation.unknown_events
+    );
+    assert_eq!(song.automation.sequences, 13, "one list per automatable strip");
+    assert_eq!(song.automation.points(), 0, "the sample holds no points");
+    assert!(song.automation.lanes.is_empty());
+    assert_eq!(song.automation.unknown_events, 0);
 }
