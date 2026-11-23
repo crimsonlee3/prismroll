@@ -12,7 +12,9 @@ use crate::plugin::PLUGIN_BLOCK;
 use crate::routing::AutoPoint;
 #[cfg(test)]
 use crate::routing::SendSpec;
-use crate::routing::{send_gain, AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
+use crate::routing::{
+    send_gain, AutoLane, AutoTarget, ChannelFormat, Route, MAX_BUSES, MAX_SENDS,
+};
 use crate::soundfont::SfPlayer;
 use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS};
 use crate::tempo_map::{SmpteRate, TempoMap};
@@ -1722,7 +1724,9 @@ impl EngineCore {
         if let Some(pdc) = self.pdc[t].as_mut() {
             (xl, xr) = pdc.delay_before(xl, xr);
         }
-        let (xl, xr) = (xl as f64, xr as f64);
+        // A Mono strip sums here, before its sends, fader and output, so everything the strip
+        // contributes is centred; the effects still see the pair they were given.
+        let (xl, xr) = fold_mono(route.format, xl as f64, xr as f64);
         if audible && route.bus_in == 0 {
             for (slot, s) in route.sends.iter().enumerate() {
                 if s.bus > 0 && s.pre {
@@ -1826,7 +1830,8 @@ impl EngineCore {
             if self.strip_kind[t] != 0 {
                 continue;
             }
-            let (yl, yr) = (
+            let (yl, yr) = fold_mono(
+                self.routes[t].format,
                 self.in_l[t] * self.track_gain_l[t] as f64,
                 self.in_r[t] * self.track_gain_r[t] as f64,
             );
@@ -2900,6 +2905,18 @@ fn flush_denormals() {
     unsafe {
         use std::arch::x86_64::{_mm_getcsr, _mm_setcsr};
         _mm_setcsr(_mm_getcsr() | 0x8040);
+    }
+}
+
+/// The Mono fold: both channels carry the mean of the strip's pair, so the signal sits centred.
+/// Stereo passes the pair untouched.
+fn fold_mono(format: ChannelFormat, l: f64, r: f64) -> (f64, f64) {
+    match format {
+        ChannelFormat::Mono => {
+            let m = (l + r) * 0.5;
+            (m, m)
+        }
+        ChannelFormat::Stereo => (l, r),
     }
 }
 
@@ -5930,5 +5947,130 @@ mod tests {
         let mut big = vec![0f32; 256 * 2];
         core.set_device_info(256, 0);
         assert_no_alloc::assert_no_alloc(|| core.process(&mut big));
+    }
+
+    // ---------------------------------------------------------------- the channel format
+
+    /// The fold itself: the Mono mean on both channels, Stereo untouched, and a centred
+    /// signal unchanged (the pass-through case is exact).
+    #[test]
+    fn the_mono_fold_is_the_mean_and_stereo_is_untouched() {
+        let (l, r) = fold_mono(ChannelFormat::Mono, 0.8, -0.2);
+        assert!((l - 0.3).abs() < 1e-12 && (r - 0.3).abs() < 1e-12, "{l} {r}");
+        assert_eq!(fold_mono(ChannelFormat::Stereo, 0.8, -0.2), (0.8, -0.2));
+        assert_eq!(fold_mono(ChannelFormat::Mono, 0.25, 0.25), (0.25, 0.25));
+    }
+
+    /// A Mono route sums a simple strip to the centre; a Stereo route passes the pair, and
+    /// setting the format back restores it (the change is not a one-way trip).
+    #[test]
+    fn a_mono_strip_sums_its_signal_to_the_centre_and_stereo_passes_it() {
+        use crate::routing::{ChannelFormat, Route};
+        let (mut e, mut tx, _s) = rig();
+        assert!(tx.push(Command::SetSong(two_tracks_song(vec![]))).is_ok());
+        e.drain_commands();
+
+        // Stereo (the default): both channels.
+        e.in_l[0] = 0.8;
+        e.in_r[0] = -0.2;
+        e.touched[0] = true;
+        e.dirty.push(0);
+        let (l, r) = e.mix_strips();
+        assert!((l - 0.8).abs() < 1e-6 && (r + 0.2).abs() < 1e-6, "{l} {r}");
+
+        // Mono: the mean on both, and the meters read the same.
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 0,
+                route: Route {
+                    format: ChannelFormat::Mono,
+                    ..Route::default()
+                },
+            })
+            .is_ok());
+        e.drain_commands();
+        // Clear the peak-hold so the meters show this render, not the stereo one before it.
+        e.track_pk_l[0] = 0.0;
+        e.track_pk_r[0] = 0.0;
+        e.in_l[0] = 0.8;
+        e.in_r[0] = -0.2;
+        e.touched[0] = true;
+        e.dirty.push(0);
+        let (l, r) = e.mix_strips();
+        assert!((l - 0.3).abs() < 1e-6, "{l}");
+        assert_eq!(l, r, "the Mono strip is centred");
+        assert_eq!(e.track_pk_l[0], e.track_pk_r[0], "its meters read the same");
+
+        // Back to Stereo: the pair returns.
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 0,
+                route: Route::default(),
+            })
+            .is_ok());
+        e.drain_commands();
+        e.in_l[0] = 0.8;
+        e.in_r[0] = -0.2;
+        e.touched[0] = true;
+        e.dirty.push(0);
+        let (l, r) = e.mix_strips();
+        assert!((l - 0.8).abs() < 1e-6 && (r + 0.2).abs() < 1e-6, "{l} {r}");
+    }
+
+    /// A complex strip (one with a send) folds too: its peak meters are centred although the
+    /// input pair was not.
+    #[test]
+    fn a_mono_strip_with_a_send_still_folds_its_output() {
+        use crate::routing::{ChannelFormat, Route, SendSpec};
+        let (mut e, mut tx, _s) = rig();
+        assert!(tx.push(Command::SetSong(two_tracks_song(vec![]))).is_ok());
+        let mut route = Route {
+            format: ChannelFormat::Mono,
+            ..Route::default()
+        };
+        route.sends[0] = SendSpec {
+            bus: 1,
+            level: 0.5,
+            pre: false,
+        };
+        assert!(tx.push(Command::SetRoute { track: 0, route }).is_ok());
+        e.drain_commands();
+        e.in_l[0] = 0.8;
+        e.in_r[0] = -0.2;
+        e.touched[0] = true;
+        e.dirty.push(0);
+        let _ = e.mix_strips();
+        assert_eq!(
+            e.track_pk_l[0], e.track_pk_r[0],
+            "the complex strip folded its output"
+        );
+        assert!(e.track_pk_l[0] > 0.0, "and it is not silent");
+    }
+
+    /// The format rides on the route through `sanitized` and equality; it is not a bus number.
+    #[test]
+    fn the_route_carries_the_format_and_sanitizing_keeps_it() {
+        use crate::routing::{ChannelFormat, Route};
+        let mono = Route {
+            format: ChannelFormat::Mono,
+            ..Route::default()
+        };
+        assert_ne!(mono, Route::default(), "a format change is a different route");
+        assert_eq!(mono.sanitized(), mono);
+        assert_eq!(mono.sanitized().format, ChannelFormat::Mono);
+        assert_eq!(mono.top_bus(), 0, "the format is not a bus");
+        let wild = Route {
+            bus_in: 900,
+            output: 900,
+            format: ChannelFormat::Mono,
+            sends: [SendSpec {
+                bus: 900,
+                level: 2.0,
+                pre: true,
+            }; MAX_SENDS],
+        };
+        let fixed = wild.sanitized();
+        assert_eq!(fixed.format, ChannelFormat::Mono);
+        assert_eq!((fixed.bus_in, fixed.output), (0, 0));
     }
 }

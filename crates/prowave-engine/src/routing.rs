@@ -30,6 +30,39 @@ pub fn send_gain(level: f32) -> f32 {
     }
 }
 
+/// A channel strip's format: Logic's Mono / Stereo (the button at the foot of the strip).
+///
+/// Playback only: recording still follows the audio track's input setting. A **Mono** strip
+/// sums its signal to one channel and plays it centred; a **Stereo** strip passes both channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChannelFormat {
+    /// One channel, the mean of the strip's pair, played centred.
+    Mono,
+    /// Both channels, as they are.
+    #[default]
+    Stereo,
+}
+
+impl ChannelFormat {
+    /// The project file's text for the format.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mono => "mono",
+            Self::Stereo => "stereo",
+        }
+    }
+
+    /// The format a project file names, or `None` for an unknown text (a file from a later
+    /// version, or a hand edit): the track then takes its format from its content.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "mono" => Some(Self::Mono),
+            "stereo" => Some(Self::Stereo),
+            _ => None,
+        }
+    }
+}
+
 /// Where a channel strip's signal goes besides the output.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Route {
@@ -38,6 +71,8 @@ pub struct Route {
     /// The bus the strip plays into instead of Stereo Out (Logic: the Output slot); 0 is
     /// Stereo Out.
     pub output: u16,
+    /// The strip's Mono / Stereo format; the mixer folds the signal to the centre for Mono.
+    pub format: ChannelFormat,
     pub sends: [SendSpec; MAX_SENDS],
 }
 
@@ -55,6 +90,7 @@ impl Route {
     /// bus a strip listens to and the bus it plays into are separate fields; a loop through them
     /// is broken by the dependency order, not here.
     pub fn sanitized(mut self) -> Self {
+        // The format is an enum, so it is always in range and is carried through as it is.
         let ok = |b: u16| b as usize <= MAX_BUSES;
         if !ok(self.bus_in) {
             self.bus_in = 0;
@@ -297,6 +333,7 @@ mod tests {
         let r = Route {
             bus_in: 2000,
             output: 0,
+            format: ChannelFormat::Stereo,
             sends,
         }
         .sanitized();
@@ -315,6 +352,7 @@ mod tests {
         let route = Route {
             bus_in: 0,
             output: 0,
+            format: ChannelFormat::Stereo,
             sends,
         }
         .sanitized();

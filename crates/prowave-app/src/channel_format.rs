@@ -6,8 +6,9 @@
 //! the project has no saved value (an older project, or a track whose content has just loaded).
 //!
 //! This module is the table and the rules, plus the guard that proves the default render does
-//! not move. The engine route, the project file and the strip's button are wired to it in the
-//! commits that follow (Q6 is deliberately split: engine, model/persistence, UI).
+//! not move. `ChannelFormat` itself lives in the engine's routing (the route carries it, see
+//! [`prowave_engine::ChannelFormat`]); the project file and the strip's button are
+//! wired to it in the commits that follow (Q6 is deliberately split: engine, model, UI).
 //!
 //! A format is playback, not recording: `TrackDoc::input_stereo` still decides how an audio
 //! track records. A **Mono** strip sums its signal to one channel and plays it centred
@@ -16,35 +17,9 @@
 
 use crate::model::{Track, TrackKind};
 
-/// A channel strip's format: Logic's Mono / Stereo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ChannelFormat {
-    /// One channel, played centred (the strip sums its signal).
-    Mono,
-    /// Both channels, as they are.
-    #[default]
-    Stereo,
-}
-
-impl ChannelFormat {
-    /// The project file's text for the format.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mono => "mono",
-            Self::Stereo => "stereo",
-        }
-    }
-
-    /// The format a project file names, or `None` for an unknown text (a file from a later
-    /// version, or a hand edit): the track then takes its format from its content.
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "mono" => Some(Self::Mono),
-            "stereo" => Some(Self::Stereo),
-            _ => None,
-        }
-    }
-}
+/// The project file's text for the format, and the engine's route format, are one type: the
+/// engine folds the strip and the project file names it, so they cannot drift apart.
+pub use prowave_engine::ChannelFormat;
 
 /// What decides a track's format when the project saved none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

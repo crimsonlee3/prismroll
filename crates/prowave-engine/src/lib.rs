@@ -102,8 +102,8 @@ pub use crate::output::{
 };
 pub use crate::plugin::{BlockEffect, BlockInstrument, PLUGIN_BLOCK};
 pub use crate::routing::{
-    curve_shape, lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec,
-    MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,
+    curve_shape, lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, ChannelFormat, Route,
+    SendSpec, MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,
 };
 pub use crate::soundfont::{
     PresetInfo, SfPlayer, SoundFontBank, MAX_SOUNDFONT_BYTES, PITCH_BEND_CONTROL,
