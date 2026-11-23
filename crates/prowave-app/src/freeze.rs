@@ -440,6 +440,97 @@ pub fn thaw(p: &mut Project, index: usize) -> bool {
     had
 }
 
+/// What the interface asks Freeze to do (the Track menu's entries and the strip's button).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreezeCmd {
+    /// Freeze the track in `mode` (freezing a stale one again replaces its render).
+    Freeze(FreezeMode),
+    /// Thaw the track: its own instrument and effects play again.
+    Thaw,
+    /// The strip's own button: thaw when frozen, else freeze (full — the mode that makes a
+    /// heavy instrument cheap, which is what the button is for).
+    Toggle,
+}
+
+/// What the mixer and the inspector show for a track's freeze.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StripState {
+    /// The track plays a frozen render now (not stale).
+    pub frozen: bool,
+    /// It has a freeze that no longer matches it: edited since. It plays its live chain, and
+    /// the strip says why rather than looking frozen.
+    pub stale: bool,
+    pub mode: Option<FreezeMode>,
+}
+
+impl StripState {
+    /// Whether the strip's plug-ins and instrument can be used. A frozen strip's cannot: its
+    /// effects and instrument are in the file, and changing them would change nothing. A stale
+    /// one can — it is playing its live chain.
+    pub fn controls_live(self) -> bool {
+        !self.frozen
+    }
+
+    /// The hover text: what the strip is, or why it cannot be touched.
+    pub fn note(self) -> Option<&'static str> {
+        if self.frozen {
+            Some(match self.mode {
+                Some(FreezeMode::SourceOnly) => {
+                    "Frozen — Source Only (the instrument is rendered; the effects still run)"
+                }
+                _ => "Frozen — Full (the instrument and the effects are rendered; nothing on the strip runs)",
+            })
+        } else if self.stale {
+            Some("Frozen, but the track changed since: it plays its own chain. Freeze it again to update")
+        } else {
+            None
+        }
+    }
+}
+
+/// The freeze state the interface draws for track `index`.
+pub fn strip_state(p: &Project, index: usize) -> StripState {
+    let Some(t) = p.tracks.get(index) else {
+        return StripState::default();
+    };
+    let Some(f) = t.freeze.as_ref() else {
+        return StripState::default();
+    };
+    let frozen = playing_mode_id(p, index).is_some();
+    StripState {
+        frozen,
+        stale: !frozen,
+        mode: Some(f.mode),
+    }
+}
+
+/// Runs a freeze command for track `index` and returns the status line: what happened, or the
+/// reason it could not. The strip shows it and nothing else changes.
+pub fn run(p: &mut Project, index: usize, cmd: FreezeCmd, sample_rate: u32) -> String {
+    let name = p
+        .tracks
+        .get(index)
+        .map(|t| t.name.clone())
+        .unwrap_or_else(|| format!("track {}", index + 1));
+    let mode = match cmd {
+        FreezeCmd::Thaw => None,
+        FreezeCmd::Toggle if playing_mode_id(p, index).is_some() => None,
+        FreezeCmd::Toggle => Some(FreezeMode::Full),
+        FreezeCmd::Freeze(mode) => Some(mode),
+    };
+    let Some(mode) = mode else {
+        return if thaw(p, index) {
+            format!("Thawed {name}")
+        } else {
+            format!("{name} is not frozen")
+        };
+    };
+    match freeze(p, index, mode, sample_rate) {
+        Ok(()) => format!("Froze {name} — {}", mode.label()),
+        Err(e) => e,
+    }
+}
+
 /// The tracks whose freeze no longer matches them: edited since it was rendered.
 pub fn stale_tracks(p: &Project) -> Vec<usize> {
     (0..p.tracks.len()).filter(|i| is_stale(p, *i)).collect()
@@ -741,5 +832,129 @@ mod tests {
         let (mut q, u) = project_with_a_note(0.0, 72);
         q.tracks[u].regions.clear();
         assert!(render(&q, u, FreezeMode::Full, SR).is_err());
+    }
+}
+
+#[cfg(test)]
+mod interface_tests {
+    use super::*;
+    use crate::model::{Note, Region, RegionParams, TrackKind};
+
+    const SR: u32 = 48_000;
+
+    /// One software instrument track with a note, at pitch `pitch` so parallel tests do not
+    /// share a render.
+    fn project(pitch: u8) -> (Project, usize) {
+        let mut p = Project::empty();
+        p.tempo = 120.0;
+        let t = p.add_track(TrackKind::Instrument);
+        p.tracks[t].regions.push(Region {
+            name: "r".into(),
+            start_bar: 1.0,
+            len_bars: 2.0,
+            notes: vec![Note {
+                start: 0.0,
+                len: 1.0,
+                pitch,
+                vel: 100,
+                muted: false,
+            }],
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+        });
+        (p, t)
+    }
+
+    #[test]
+    fn the_strip_button_freezes_and_thaws() {
+        let (mut p, t) = project(60);
+        assert_eq!(strip_state(&p, t), StripState::default(), "not frozen yet");
+        // The button: freeze (full), which is the mode that answers a heavy instrument.
+        let note = run(&mut p, t, FreezeCmd::Toggle, SR);
+        assert!(note.starts_with("Froze"), "{note}");
+        assert!(note.contains("Full"), "{note}");
+        let state = strip_state(&p, t);
+        assert!(state.frozen, "the strip reports itself frozen");
+        assert!(!state.controls_live(), "its plug-ins are not live");
+        assert_eq!(state.mode, Some(FreezeMode::Full));
+        assert!(state.note().unwrap_or("").contains("Frozen"));
+        // Pressed again: thaw.
+        let note = run(&mut p, t, FreezeCmd::Toggle, SR);
+        assert!(note.starts_with("Thawed"), "{note}");
+        assert!(p.tracks[t].freeze.is_none());
+        assert_eq!(strip_state(&p, t), StripState::default());
+        assert!(strip_state(&p, t).controls_live());
+    }
+
+    #[test]
+    fn the_menu_commands_freeze_both_modes_and_thaw() {
+        let (mut p, t) = project(61);
+        let note = run(&mut p, t, FreezeCmd::Freeze(FreezeMode::SourceOnly), SR);
+        assert!(note.starts_with("Froze"), "{note}");
+        assert!(note.contains("Source Only"), "{note}");
+        let state = strip_state(&p, t);
+        assert_eq!(state.mode, Some(FreezeMode::SourceOnly));
+        run(&mut p, t, FreezeCmd::Thaw, SR);
+        assert!(p.tracks[t].freeze.is_none());
+        run(&mut p, t, FreezeCmd::Freeze(FreezeMode::Full), SR);
+        assert_eq!(p.tracks[t].freeze.as_ref().unwrap().mode, FreezeMode::Full);
+        // Thawing a track that is not frozen says so rather than pretending.
+        run(&mut p, t, FreezeCmd::Thaw, SR);
+        let again = run(&mut p, t, FreezeCmd::Thaw, SR);
+        assert!(again.contains("not frozen"), "{again}");
+    }
+
+    #[test]
+    fn a_track_edited_under_a_freeze_is_stale_and_never_plays_the_file() {
+        let (mut p, t) = project(62);
+        run(&mut p, t, FreezeCmd::Freeze(FreezeMode::Full), SR);
+        p.tracks[t].regions[0].notes.push(Note {
+            start: 1.0,
+            len: 0.5,
+            pitch: 64,
+            vel: 90,
+            muted: false,
+        });
+        let state = strip_state(&p, t);
+        assert!(state.stale, "the strip says it is stale");
+        assert!(!state.frozen);
+        assert!(
+            state.note().unwrap_or("").contains("changed"),
+            "and says why: {:?}",
+            state.note()
+        );
+        assert!(state.controls_live(), "it plays its live chain again");
+        assert!(
+            playing_mode_id(&p, t).is_none(),
+            "the rendered file is not played"
+        );
+        // Freezing again is the way out: a fresh render, and the strip is frozen again.
+        let note = run(&mut p, t, FreezeCmd::Freeze(FreezeMode::Full), SR);
+        assert!(note.starts_with("Froze"), "{note}");
+        assert!(strip_state(&p, t).frozen);
+        assert!(!strip_state(&p, t).stale);
+    }
+
+    #[test]
+    fn what_cannot_be_frozen_says_why_on_the_strip() {
+        // An audio track: its sound is the recording, not an instrument to render.
+        let mut p = Project::empty();
+        let t = p.add_track(TrackKind::Audio);
+        let note = run(&mut p, t, FreezeCmd::Freeze(FreezeMode::Full), SR);
+        assert!(note.contains("software instrument"), "{note}");
+        assert!(p.tracks[t].freeze.is_none());
+        // A Sampler: the offline renderer cannot make it, and the reason names it.
+        let (mut q, u) = project(63);
+        q.tracks[u].sampler = Some(crate::model::SamplerUse {
+            source: crate::sampler_load::SamplerSource::Sfz("/nope.sfz".into()),
+            params: [0.0; prowave_engine::sampler::PARAMS],
+            quick: crate::model::QuickSampler::default(),
+        });
+        let note = run(&mut q, u, FreezeCmd::Freeze(FreezeMode::Full), SR);
+        assert!(note.contains("Sampler"), "{note}");
+        assert!(q.tracks[u].freeze.is_none(), "nothing frozen");
     }
 }
