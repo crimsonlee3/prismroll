@@ -1389,3 +1389,7 @@ Plug-in {} stopped working = Wtyczka {} przestała działać
 Plug-in stopped working = Wtyczka przestała działać
 Still running in the background; it may be using a CPU core. = Nadal działa w tle; może zajmować jedno rdzeń procesora.
 Intel-only: cannot load on this Mac = Tylko Intel: nie wczyta się na tym Macu
+Mute All = Wycisz wszystko
+Solo All = Solo wszystko
+Mute every strip; click again to restore the mutes that were set before. = Wycisz wszystkie kanały; kliknij ponownie, aby przywrócić wcześniejsze wyciszenia.
+Solo every strip, including muted ones; click again to restore the solos that were set before. = Włącz solo na wszystkich kanałach, także wyciszonych; kliknij ponownie, aby przywrócić wcześniejsze sola.

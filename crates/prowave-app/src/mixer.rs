@@ -146,6 +146,8 @@ pub struct MixerView {
     pub auto_editor: crate::automation::AutoEditor,
     /// Sends on Faders: the bus whose send levels the faders set.
     pub sends_on_faders: Option<u16>,
+    /// The toolbar's Mute All / Solo All toggles and the patterns they restore.
+    pub all: AllStrips,
     /// Edit > Copy Channel Strip.
     pub copied: Option<CopiedStrip>,
     /// The audio input device that the Input slots choose from.
@@ -207,6 +209,91 @@ pub struct CopiedStrip {
     pan: f32,
 }
 
+/// The toolbar's Mute All / Solo All toggles (Q29). While a button is on it holds the per-strip
+/// pattern it overrode; pressing it again puts that pattern back, except for strips the user
+/// changed meanwhile (that change is the new pattern). Never saved with the project: these are
+/// mixer actions, not a mix state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AllStrips {
+    /// Mute All is on: every strip is held muted.
+    pub mute_all: bool,
+    /// Solo All is on: every strip is held soloed and unmuted (the engine lets a mute win over
+    /// another strip's solo, so soloing alone would leave a muted strip silent).
+    pub solo_all: bool,
+    /// The per-track mutes when Mute All was pressed.
+    mute_before: Vec<bool>,
+    /// The per-track solos and mutes when Solo All was pressed.
+    solo_before: Vec<bool>,
+    mute_before_solo: Vec<bool>,
+}
+
+impl AllStrips {
+    /// Mute All: mute every strip now; pressed again, put back the mutes that were there before,
+    /// keeping any strip the user changed while it was on.
+    pub fn toggle_mute_all(&mut self, p: &mut Project) {
+        if self.mute_all {
+            self.restore_mute_all(p);
+        } else {
+            // The two buttons are exclusive: Solo All cannot leave anything muted, so it is
+            // released (its own pattern returns) before Mute All takes the mutes.
+            if self.solo_all {
+                self.restore_solo_all(p);
+            }
+            self.mute_before = p.tracks.iter().map(|t| t.mute).collect();
+            for t in &mut p.tracks {
+                t.mute = true;
+            }
+            self.mute_all = true;
+        }
+    }
+
+    /// Solo All: solo every strip and clear the mutes that would win over those solos, so
+    /// everything is audible; pressed again, put back the solos and mutes that were there
+    /// before, keeping any strip the user changed while it was on.
+    pub fn toggle_solo_all(&mut self, p: &mut Project) {
+        if self.solo_all {
+            self.restore_solo_all(p);
+        } else {
+            if self.mute_all {
+                self.restore_mute_all(p);
+            }
+            self.solo_before = p.tracks.iter().map(|t| t.solo).collect();
+            self.mute_before_solo = p.tracks.iter().map(|t| t.mute).collect();
+            for t in &mut p.tracks {
+                t.solo = true;
+                t.mute = false;
+            }
+            self.solo_all = true;
+        }
+    }
+
+    fn restore_mute_all(&mut self, p: &mut Project) {
+        for (i, t) in p.tracks.iter_mut().enumerate() {
+            // A strip still at the forced value was not touched; one the user moved is the new
+            // pattern and is kept.
+            if t.mute && i < self.mute_before.len() {
+                t.mute = self.mute_before[i];
+            }
+        }
+        self.mute_before.clear();
+        self.mute_all = false;
+    }
+
+    fn restore_solo_all(&mut self, p: &mut Project) {
+        for (i, t) in p.tracks.iter_mut().enumerate() {
+            if t.solo && i < self.solo_before.len() {
+                t.solo = self.solo_before[i];
+            }
+            if !t.mute && i < self.mute_before_solo.len() {
+                t.mute = self.mute_before_solo[i];
+            }
+        }
+        self.solo_before.clear();
+        self.mute_before_solo.clear();
+        self.solo_all = false;
+    }
+}
+
 impl Default for MixerView {
     fn default() -> Self {
         Self {
@@ -221,6 +308,7 @@ impl Default for MixerView {
             fx_window: None,
             auto_editor: Default::default(),
             sends_on_faders: None,
+            all: AllStrips::default(),
             copied: None,
             inputs: crate::audio_rec::InputChoice::default(),
             picker_search: String::new(),
@@ -3621,7 +3709,22 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
         })
         .collect();
     let filters_w = filter_widths.iter().map(|w| w + 3.0).sum::<f32>();
-    let fit = fit_toolbar(menus_end, bar.center().x, rx, filters_w);
+    // Q29's two buttons are required, so their width goes to the fit before Sends on Faders'.
+    let all_labels = [tr("Mute All"), tr("Solo All")];
+    let all_widths: Vec<f32> = all_labels
+        .iter()
+        .map(|label| {
+            g.layout_no_wrap(
+                (*label).into(),
+                FontId::proportional(12.5),
+                palette::palette().text,
+            )
+            .size()
+            .x + 16.0
+        })
+        .collect();
+    let all_w = all_widths.iter().map(|w| w + 3.0).sum::<f32>();
+    let fit = fit_toolbar(menus_end, bar.center().x, rx, filters_w, all_w);
 
     if fit.filters_inline {
         for (i, label) in FILTERS.iter().enumerate().rev() {
@@ -3674,6 +3777,34 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
     if fit.show_sends {
         draw_sends_on_faders(ui, &g, menus_end, cy, &mut v.sends_on_faders);
     }
+    // Q29: Mute All / Solo All, beside Sends on Faders. Both are required, so a narrow toolbar
+    // drops Sends on Faders first and keeps these.
+    let mut ax = if fit.show_sends {
+        menus_end + SENDS_W + TOOLBAR_GAP
+    } else {
+        menus_end
+    };
+    for (k, (label, w)) in all_labels.iter().zip(&all_widths).enumerate() {
+        let r = Rect::from_min_size(pos2(ax, cy - 10.0), vec2(*w, 20.0));
+        let on = if k == 0 {
+            v.all.mute_all
+        } else {
+            v.all.solo_all
+        };
+        let hint = if k == 0 {
+            tr("Mute every strip; click again to restore the mutes that were set before.")
+        } else {
+            tr("Solo every strip, including muted ones; click again to restore the solos that were set before.")
+        };
+        if toolbar_toggle(ui, &g, r, id(NS, ("all", k)), *label, on, hint) {
+            if k == 0 {
+                v.all.toggle_mute_all(p);
+            } else {
+                v.all.toggle_solo_all(p);
+            }
+        }
+        ax += w + 3.0;
+    }
     let left = fit.modes_left;
 
     // Single | Tracks | All
@@ -3721,7 +3852,8 @@ const TOOLBAR_GAP: f32 = 10.0;
 
 /// Where the Mixer toolbar's groups go so that none overlaps another: the mode switch at the
 /// centre when there is room, else just left of the filters; the filters as buttons when they
-/// fit, else as one menu; "Sends on Faders" only in the room left over.
+/// fit, else as one menu; "Sends on Faders" only in the room left over. The Mute All / Solo All
+/// pair is required (Q29), so it takes the space after the menus first.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct ToolbarFit {
     modes_left: f32,
@@ -3729,21 +3861,28 @@ struct ToolbarFit {
     show_sends: bool,
 }
 
-fn fit_toolbar(menus_end: f32, center: f32, right_end: f32, filters_w: f32) -> ToolbarFit {
+fn fit_toolbar(
+    menus_end: f32,
+    center: f32,
+    right_end: f32,
+    filters_w: f32,
+    all_w: f32,
+) -> ToolbarFit {
+    let required_end = menus_end + all_w + TOOLBAR_GAP;
     let place = |filters_left: f32| {
         let centred = center - MODE_W / 2.0 + 60.0;
         centred.min(filters_left - TOOLBAR_GAP - MODE_W)
     };
     let mut filters_inline = true;
     let mut modes_left = place(right_end - filters_w);
-    if modes_left < menus_end + TOOLBAR_GAP {
+    if modes_left < required_end {
         filters_inline = false;
         modes_left = place(right_end - FILTER_MENU_W);
     }
     // When even that is too tight, the modes stay just after the menus (the panel has a
     // minimum width, so this only happens in very narrow windows).
-    modes_left = modes_left.max(menus_end + TOOLBAR_GAP);
-    let show_sends = menus_end + SENDS_W + TOOLBAR_GAP <= modes_left;
+    modes_left = modes_left.max(required_end);
+    let show_sends = menus_end + SENDS_W + TOOLBAR_GAP + all_w + TOOLBAR_GAP <= modes_left;
     ToolbarFit {
         modes_left,
         filters_inline,
@@ -3796,6 +3935,47 @@ fn draw_sends_on_faders(ui: &Ui, g: &egui::Painter, x: f32, cy: f32, bus: &mut O
             }
         });
     });
+}
+
+/// A toolbar toggle (Q29's Mute All / Solo All): lit in the accent while on, with its state in
+/// the widget info so the accessibility tree (and the tests) can read it. Returns whether it
+/// was clicked.
+fn toolbar_toggle(
+    ui: &Ui,
+    g: &egui::Painter,
+    r: Rect,
+    id: egui::Id,
+    label: &str,
+    on: bool,
+    hint: &str,
+) -> bool {
+    let resp = ui.interact(r, id, Sense::click());
+    g.rect_filled(
+        r,
+        4.0,
+        if on {
+            palette::palette().accent
+        } else if resp.hovered() {
+            Color32::from_gray(0x5e)
+        } else {
+            Color32::from_gray(0x50)
+        },
+    );
+    g.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.5),
+        if on {
+            Color32::WHITE
+        } else {
+            palette::palette().text
+        },
+    );
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    let clicked = resp.clicked();
+    resp.on_hover_text(hint);
+    clicked
 }
 
 /// Whether a strip of `kind` is shown with the toolbar's filter buttons set as `filters`
@@ -4997,20 +5177,206 @@ mod tests {
     #[test]
     fn toolbar_groups_never_overlap_and_give_way_in_order() {
         // Wide panel: modes centred, every filter a button, Sends on Faders shown.
-        let f = fit_toolbar(200.0, 1200.0, 2300.0, 520.0);
+        let f = fit_toolbar(200.0, 1200.0, 2300.0, 520.0, 160.0);
         assert!(f.filters_inline && f.show_sends);
         assert_eq!(f.modes_left, 1200.0 - MODE_W / 2.0 + 60.0);
 
-        // Narrower: the modes move left of the filters, Sends on Faders goes first.
-        let f = fit_toolbar(200.0, 700.0, 1100.0, 520.0);
+        // Narrower: the modes move left of the filters, Sends on Faders goes first, the
+        // required Mute All / Solo All pair stays.
+        let f = fit_toolbar(200.0, 700.0, 1100.0, 520.0, 160.0);
         assert!(f.filters_inline && !f.show_sends);
         assert!(f.modes_left + MODE_W + TOOLBAR_GAP <= 1100.0 - 520.0);
-        assert!(f.modes_left >= 200.0 + TOOLBAR_GAP);
+        assert!(f.modes_left >= 200.0 + 160.0 + TOOLBAR_GAP);
 
         // Narrower still: the filters fold into one menu.
-        let f = fit_toolbar(200.0, 500.0, 700.0, 520.0);
+        let f = fit_toolbar(200.0, 500.0, 700.0, 520.0, 160.0);
         assert!(!f.filters_inline);
+        assert!(f.modes_left >= 200.0 + 160.0 + TOOLBAR_GAP);
         assert!(f.modes_left + MODE_W + TOOLBAR_GAP <= 700.0 - FILTER_MENU_W);
+    }
+
+    /// The accent fill at `at`, if a filled rect there says the button is lit.
+    fn fill_at(shapes: &[egui::Shape], at: egui::Pos2) -> Option<Color32> {
+        let mut smallest: Option<(f32, Color32)> = None;
+        for shape in shapes {
+            if let egui::Shape::Rect(r) = shape {
+                if r.rect.contains(at) && r.fill.a() > 0 {
+                    let area = r.rect.width() * r.rect.height();
+                    if smallest.is_none_or(|(a, _)| area < a) {
+                        smallest = Some((area, r.fill));
+                    }
+                }
+            }
+        }
+        smallest.map(|(_, c)| c)
+    }
+
+    /// Q29: both buttons are in the toolbar and read as on (the accent fill) only while on.
+    #[test]
+    fn the_toolbar_mute_all_and_solo_all_lit_while_they_are_on() {
+        let mut p = mixer_project();
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        run(&mut h, &mut p, &mut s, 3);
+        let mute = h
+            .find_label_rect("Mute All")
+            .expect("the toolbar has Mute All");
+        let solo = h
+            .find_label_rect("Solo All")
+            .expect("the toolbar has Solo All");
+        let accent = palette::palette().accent;
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        assert_ne!(
+            fill_at(&shapes, mute.1.center()),
+            Some(accent),
+            "Mute All starts off"
+        );
+        assert_ne!(
+            fill_at(&shapes, solo.1.center()),
+            Some(accent),
+            "Solo All starts off"
+        );
+
+        h.click(mute.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(s.mixer.all.mute_all, "Mute All is on");
+        assert!(p.tracks.iter().all(|t| t.mute), "every strip is muted");
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        assert_eq!(
+            fill_at(&shapes, mute.1.center()),
+            Some(accent),
+            "Mute All reads as on"
+        );
+
+        h.click(solo.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            s.mixer.all.solo_all && !s.mixer.all.mute_all,
+            "Solo All took over from Mute All"
+        );
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        assert_eq!(
+            fill_at(&shapes, solo.1.center()),
+            Some(accent),
+            "Solo All reads as on"
+        );
+        assert_ne!(
+            fill_at(&shapes, mute.1.center()),
+            Some(accent),
+            "Mute All reads as released"
+        );
+    }
+
+    /// Q29: Mute All puts every strip's mute back on release (a blanket unmute would be wrong)
+    /// and a strip the user changed while it was on keeps that change.
+    #[test]
+    fn mute_all_restores_the_previous_mutes_and_keeps_one_changed_meanwhile() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for _ in 0..3 {
+            p.add_track(TrackKind::Audio);
+        }
+        p.tracks[0].mute = true;
+        p.tracks[1].mute = true;
+        let mut all = AllStrips::default();
+        all.toggle_mute_all(&mut p);
+        assert!(all.mute_all);
+        assert!(
+            p.tracks.iter().all(|t| t.mute),
+            "Mute All silences every strip"
+        );
+        // Not a blanket unmute: the strip the user clears while it is on is the new pattern,
+        // and the other previously muted strip comes back muted.
+        p.tracks[0].mute = false;
+        all.toggle_mute_all(&mut p);
+        assert!(!all.mute_all);
+        assert_eq!(
+            p.tracks.iter().map(|t| t.mute).collect::<Vec<_>>(),
+            vec![false, true, false]
+        );
+    }
+
+    /// Q29's acceptance case: Solo All alone is not enough, because the engine lets a mute win
+    /// over another strip's solo; Solo All clears the mutes so everything is audible, and its
+    /// release restores the solos and mutes, keeping changes made while it was on.
+    #[test]
+    fn solo_all_makes_everything_audible_and_restores_the_pattern_after_it() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for _ in 0..4 {
+            p.add_track(TrackKind::Audio);
+        }
+        p.tracks[0].mute = true; // a muted strip: a naive Solo All would leave it silent
+        p.tracks[2].solo = true; // a solo to restore
+        p.tracks[3].solo = true; // a solo the user will change while Solo All is on
+        let mut all = AllStrips::default();
+        // The naive implementation: every solo, mutes untouched. The engine's audibility rule
+        // (`!mute && (!any_solo || solo)`) then keeps strip 0 silent.
+        let mut naive = p.clone();
+        for t in &mut naive.tracks {
+            t.solo = true;
+        }
+        assert!(
+            naive.track_mix_of(0).1,
+            "a mute wins over the solo, so soloing alone is not enough"
+        );
+
+        all.toggle_solo_all(&mut p);
+        assert!(all.solo_all);
+        for i in 0..4 {
+            let (_, mute, solo) = p.track_mix_of(i);
+            assert!(!mute, "strip {i} is still muted under Solo All");
+            assert!(solo, "strip {i} is not soloed");
+            assert!(!crate::tracks_area::silenced_by_solo(&p, i));
+        }
+        // A strip toggled while Solo All is on is the new pattern, not lost on release.
+        p.tracks[3].solo = false; // was soloed before, too
+        p.tracks[1].mute = true; // was not muted before
+        all.toggle_solo_all(&mut p);
+        assert!(!all.solo_all);
+        assert_eq!(
+            p.tracks.iter().map(|t| t.solo).collect::<Vec<_>>(),
+            vec![false, false, true, false],
+            "2 returns to its solo; 3 keeps the change made while it was on"
+        );
+        assert_eq!(
+            p.tracks.iter().map(|t| t.mute).collect::<Vec<_>>(),
+            vec![true, true, false, false],
+            "0 returns to its mute; 1 keeps the mute set while Solo All was on"
+        );
+    }
+
+    /// Q29: the two buttons cannot both own the strips' mute/solo state; pressing one releases
+    /// the other first, so Solo All pressed while Mute All is on still makes everything audible.
+    #[test]
+    fn mute_all_and_solo_all_release_each_other() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for _ in 0..3 {
+            p.add_track(TrackKind::Audio);
+        }
+        p.tracks[0].mute = true;
+        p.tracks[1].solo = true;
+        let mut all = AllStrips::default();
+        all.toggle_mute_all(&mut p);
+        assert!(p.tracks.iter().all(|t| t.mute));
+        all.toggle_solo_all(&mut p);
+        assert!(all.solo_all && !all.mute_all, "Solo All released Mute All");
+        for i in 0..3 {
+            let (_, mute, solo) = p.track_mix_of(i);
+            assert!(!mute && solo, "strip {i} is audible");
+        }
+        all.toggle_mute_all(&mut p);
+        assert!(all.mute_all && !all.solo_all, "Mute All released Solo All");
+        assert!(p.tracks.iter().all(|t| t.mute));
+        // Releasing Mute All puts back the solo pattern Solo All had restored.
+        all.toggle_mute_all(&mut p);
+        assert!(!all.mute_all);
+        assert!(p.tracks[1].solo, "the solo that was set before is back");
+        assert!(p.tracks[0].mute, "the mute that was set before is back");
     }
 
     #[test]
