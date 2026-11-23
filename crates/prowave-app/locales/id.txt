@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} adalah stereo; track mono ini memutarnya sebagai hasil gabungan. Ubah strip ke Stereo untuk mempertahankan kedua kanal.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Klik untuk mengalihkan strip ini antara mono dan stereo.
+Hide duplicate plug-ins = Sembunyikan plug-in duplikat
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = Tampilkan setiap plug-in sekali di menu, dengan format yang dimuatnya. Matikan untuk mencantumkan semua format.
+Menus = Menu
+Hidden from menus = Disembunyikan dari menu
+The Audio FX and Instrument menus list this format. = Menu Efek Audio dan Instrumen mencantumkan format ini.
+Another format of this plug-in is the one the menus list. Click to list this one instead. = Format lain dari plug-in ini yang dicantumkan di menu. Klik untuk mencantumkan yang ini.

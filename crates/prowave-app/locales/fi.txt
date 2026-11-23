@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} on stereo; tämä monoraita toistaa sen yhdistettynä. Vaihda kanava stereoksi säilyttääksesi molemmat kanavat.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Napsauta vaihtaaksesi tämän kanavan monon ja stereon välillä.
+Hide duplicate plug-ins = Piilota liitännäisten kaksoiskappaleet
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = Näytä jokainen liitännäinen kerran valikoissa lataamassaan muodossa. Poista käytöstä, jos haluat luetella kaikki muodot.
+Menus = Valikot
+Hidden from menus = Piilotettu valikoista
+The Audio FX and Instrument menus list this format. = Valikot Äänitehosteet ja Instrumentit luettelevat tämän muodon.
+Another format of this plug-in is the one the menus list. Click to list this one instead. = Valikot luettelevat tämän liitännäisen toisen muodon. Napsauta, jos haluat luetella tämän.

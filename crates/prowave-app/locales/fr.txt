@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} est stéréo ; cette piste mono le reproduit en mixage. Passez la tranche en stéréo pour conserver les deux canaux.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Cliquez pour basculer cette tranche entre mono et stéréo.
+Hide duplicate plug-ins = Masquer les plug-ins en double
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = Afficher chaque plug-in une seule fois dans les menus, avec le format qu'il charge. Désactivez pour lister tous les formats.
+Menus = Menus
+Hidden from menus = Masqué dans les menus
+The Audio FX and Instrument menus list this format. = Les menus Effets audio et Instruments listent ce format.
+Another format of this plug-in is the one the menus list. Click to list this one instead. = Un autre format de ce plug-in est listé dans les menus. Cliquez pour lister celui-ci à la place.

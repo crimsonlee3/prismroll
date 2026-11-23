@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} er stereo; dette monosporet spiller det sammenblandet. Bytt stripen til stereo for å beholde begge kanalene.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Klikk for å veksle denne stripen mellom mono og stereo.
+Hide duplicate plug-ins = Skjul dupliserte plug-iner
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = Vis hver plug-in én gang i menyene, med formatet den laster. Slå av for å liste alle formater.
+Menus = Menyer
+Hidden from menus = Skjult fra menyene
+The Audio FX and Instrument menus list this format. = Lydeffekter og Instrumenter viser dette formatet.
+Another format of this plug-in is the one the menus list. Click to list this one instead. = Et annet format av denne plug-inen vises i menyene. Klikk for å vise dette i stedet.

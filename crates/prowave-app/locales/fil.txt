@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = Stereo ang {}; pinapatugtog ito ng mono track na pinagsama. Ilipat ang strip sa Stereo upang mapanatili ang dalawang channel.
 Mono = Mono
 Click to switch this strip between mono and stereo. = I-click upang ilipat ang strip na ito sa pagitan ng mono at stereo.
+Hide duplicate plug-ins = Itago ang mga dobleng plug-in
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = Ipakita nang isang beses ang bawat plug-in sa mga menu, kasama ang format na nilo-load nito. I-off para ilista ang lahat ng format.
+Menus = Mga Menu
+Hidden from menus = Nakatago sa mga menu
+The Audio FX and Instrument menus list this format. = Inililista ng Audio FX at Mga Instrumento ang format na ito.
+Another format of this plug-in is the one the menus list. Click to list this one instead. = Iba pang format ng plug-in na ito ang inililista ng mga menu. I-click para ito ang ilista.

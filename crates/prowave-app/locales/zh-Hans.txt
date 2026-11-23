@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} 是立体声；此单声道轨道会将其合并播放。将通道条切换为立体声可保留两个声道。
 Mono = 单声道
 Click to switch this strip between mono and stereo. = 点击可在此通道条的单声道和立体声之间切换。
+Hide duplicate plug-ins = 隐藏重复的插件
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = 在菜单中每个插件只显示一次，并标注其加载的格式。关闭此项可列出所有格式。
+Menus = 菜单
+Hidden from menus = 已从菜单中隐藏
+The Audio FX and Instrument menus list this format. = 音频效果 和 乐器 菜单会列出此格式。
+Another format of this plug-in is the one the menus list. Click to list this one instead. = 菜单中列出的是此插件的另一种格式。点按改为列出此格式。

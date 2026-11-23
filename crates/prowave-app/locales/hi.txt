@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} स्टीरियो है; यह मोनो ट्रैक इसे मिलाकर बजाता है। दोनों चैनल रखने के लिए स्ट्रिप को स्टीरियो पर स्विच करें।
 Mono = मोनो
 Click to switch this strip between mono and stereo. = इस स्ट्रिप को मोनो और स्टीरियो के बीच बदलने के लिए क्लिक करें।
+Hide duplicate plug-ins = डुप्लिकेट प्लग-इन छिपाएँ
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = प्रत्येक प्लग-इन को मेन्यू में एक बार दिखाएँ, उसी फ़ॉर्मैट के साथ जो वह लोड करता है। सभी फ़ॉर्मैट सूचीबद्ध करने के लिए इसे बंद करें।
+Menus = मेन्यू
+Hidden from menus = मेन्यू से छिपा हुआ
+The Audio FX and Instrument menus list this format. = ऑडियो इफ़ेक्ट और वाद्ययंत्र मेन्यू इस फ़ॉर्मैट को सूचीबद्ध करते हैं।
+Another format of this plug-in is the one the menus list. Click to list this one instead. = इस प्लग-इन का दूसरा फ़ॉर्मैट मेन्यू में सूचीबद्ध है। इसके बजाय इसे सूचीबद्ध करने के लिए क्लिक करें।

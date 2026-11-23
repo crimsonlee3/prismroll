@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} yra stereo; šis mono takelis groja jį sumaišytą. Perjunkite kanalą į stereo, kad išliktų abu kanalai.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Spustelėkite, kad perjungtumėte šį kanalą tarp mono ir stereo.
+Hide duplicate plug-ins = Slėpti pasikartojančius papildinius
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = Rodyti kiekvieną papildinį meniu vieną kartą su formatu, kurį jis įkelia. Išjunkite, kad būtų rodomi visi formatai.
+Menus = Meniu
+Hidden from menus = Paslėpta nuo meniu
+The Audio FX and Instrument menus list this format. = Garso efektai ir Instrumentai meniu rodo šį formatą.
+Another format of this plug-in is the one the menus list. Click to list this one instead. = Meniu rodo kitą šio papildinio formatą. Spustelėkite, kad būtų rodomas šis.

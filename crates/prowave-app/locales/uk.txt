@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} є стерео; ця моно-доріжка відтворює його зведеним. Перемкніть канал на стерео, щоб зберегти обидва канали.
 Mono = Моно
 Click to switch this strip between mono and stereo. = Натисніть, щоб перемкнути цей канал між моно та стерео.
+Hide duplicate plug-ins = Приховати дублікати плагінів
+Show each plug-in once in the menus, with the format it loads. Turn this off to list every format. = Показувати кожен плагін у меню один раз, із форматом, який він завантажує. Вимкніть, щоб показувати всі формати.
+Menus = Меню
+Hidden from menus = Приховано з меню
+The Audio FX and Instrument menus list this format. = Аудіоефекти та Інструменти показують цей формат.
+Another format of this plug-in is the one the menus list. Click to list this one instead. = У меню показано інший формат цього плагіна. Клацніть, щоб показати цей.
