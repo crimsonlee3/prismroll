@@ -64,30 +64,37 @@ Logic opens the plug-in window on insert.
   second insert replaces the shown window; closing it does not close the plug-in.
 - **Size:** S. **Fold into this phase's usability item** rather than the queue.
 
-## Q5 — The tracks show where they go, and a bus shows what feeds it
+## Q5 — The mixer shows the signal flow, and a send takes you to its bus
 
-> "my tracks need to show just like in logic … what they're sent to. So if I have a track, it goes
-> to a group … to the right of that track it needs to show the group, or if I click on a bus it
-> should automatically show me that track going to the bus"
+> "When I'm looking at the mixer view. If I have a track going to Stereo Out, to the right of that
+> track in the mixer view I should be seeing the Stereo Out … now if I have it going to a bus I
+> should be seeing that bus to the right of it. This is on the side panel view. If I have sends on
+> there and I click on one send, that right channel should show the send so that I can mess with
+> that send if I need to, plug in, I can do any edits"
 
-What Logic actually does — and it is not in the arrange headers: the **mixer channel strips** carry
-the routing. Each strip has Sends slots and an Output slot; an Aux strip shows its *Input* slot
-(the bus it listens to); the Mixer is laid out in signal-flow order, tracks then Aux then Output.
-Logic's **Track Inspector** shows the same for the selected track. So "like Logic" = the strip
-shows it, not the arrange row.
+Clarified 2026-11-23. This is **not** a routing column and **not** an arrange-view chip — those were
+my guesses. It is the mixer laid out the way Logic lays it out, plus navigation:
 
-**Decided (Traven, 2026-11-23): the routing column in the Mixer's Tracks view**, not a chip in the
-arrange header. Each track row carries its Output and its Sends as small slots, Logic-style, and
-the selected bus's row shows the Input bus it listens to. Selecting a bus highlights the strips that
-feed it and dims the rest, so "click a bus, see what goes there" is answered where the graph lives.
+1. **Strips in signal-flow order:** the tracks (in arrange order), then the Aux strips (by bus),
+   then Stereo Out, then Master. So a track's destination is always the strip to its right, and a
+   bus is to the right of the tracks that feed it. One strip per bus — a bus is not duplicated
+   beside every track that sends to it.
+2. **Clicking a send slot jumps to the bus it feeds:** that strip is selected and scrolled into
+   view, so its inserts and fader can be worked on immediately. Same for the output: clicking a
+   track's Output slot takes you to the bus or Stereo Out it runs into.
+3. **The send itself stays editable in place** (level, pre/post) — the click navigates, it does not
+   replace the send's own control.
 
-- **Where:** `mixer.rs` (the Tracks-view strip slots), `model.rs` (`aux_bus_of`, `sends`),
-  `groups.rs`. No change to `tracks_area.rs`.
-- **Depends on:** `team/routing` importing the real graph — a display of a graph we do not import
-  would be a dead control.
-- **Accept:** every track shows its destination; clicking a destination selects the strip; selecting
-  a bus shows its feeders and only them; a project with no routing shows nothing, not an empty chip.
-- **Size:** M.
+- **Where:** `crates/prowave-app/src/mixer.rs` — `StripKey` ordering (today every track is a strip
+  in arrange order, with Aux among them), the strip selection/scroll state, and the send and output
+  slots' click handling.
+- **Depends on:** the imported routing graph from `team/routing` (a flow order drawn from a graph we
+  do not import would be a dead control).
+- **Accept:** with a project where track 1 → Bus 3 and tracks 2–3 send to Bus 3, Bus 3's strip sits
+  to the right of the tracks and only once; clicking track 1's Output slot selects Bus 3; clicking a
+  send on track 2 selects the same strip; the send's level is still editable where it is; a project
+  with no sends shows tracks then Stereo Out, nothing invented.
+- **Size:** M (ordering is small; the click-through and scroll-into-view is the work).
 
 ## Q6 — A track knows whether it is mono or stereo
 
