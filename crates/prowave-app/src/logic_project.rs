@@ -205,11 +205,19 @@ impl Imported {
         if !self.samples_missing.is_empty() {
             groups.push((tr("Samples").to_string(), self.samples_missing.clone()));
         }
-        if !self.stock_settings.is_empty() {
-            groups.push((
-                tr("Settings carried").to_string(),
-                self.stock_settings.clone(),
+        // What came across, not only what did not: the stock settings and the automation lanes
+        // that landed. A carried lane used to be silent — the report only spoke about the ones
+        // it could not place (QC, phase pass 2).
+        let mut carried = self.stock_settings.clone();
+        if self.automation_lanes > 0 {
+            carried.push(format!(
+                "Automation: {}, {} carried",
+                plural(self.automation_lanes, "lane"),
+                plural(self.automation_points, "point")
             ));
+        }
+        if !carried.is_empty() {
+            groups.push((tr("Settings carried").to_string(), carried));
         }
         groups
     }
@@ -1491,6 +1499,31 @@ fn apply_automation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lane that came across used to be silent: the report only spoke about the ones it could
+    /// not place. What landed belongs in the same group as the stock settings.
+    #[test]
+    fn carried_automation_lanes_are_reported_not_just_the_unplaced_ones() {
+        let done = Imported {
+            automation_lanes: 2,
+            automation_points: 5,
+            ..Default::default()
+        };
+        let sections = done.sections();
+        assert_eq!(sections.len(), 1, "the carried group alone: {sections:?}");
+        assert_eq!(sections[0].0, "Settings carried");
+        assert_eq!(sections[0].1, vec!["Automation: 2 lanes, 5 points carried"]);
+        // One lane, one point reads as singular.
+        let one = Imported {
+            automation_lanes: 1,
+            automation_points: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            one.sections()[0].1,
+            vec!["Automation: 1 lane, 1 point carried"]
+        );
+    }
 
     /// A save that names its Audio Unit by display name only, matching an installed AU of the
     /// same name, used to report `Pro-Q 4 → Pro-Q 4` — a line that says nothing.
