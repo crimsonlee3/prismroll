@@ -132,6 +132,9 @@ pub struct MixerView {
     /// The strip a send or an output slot click asked for: selected and scrolled into view by
     /// the next `show` (see [`destination`]). Taken once.
     pub scroll_to: Option<StripKey>,
+    /// A strip's Freeze button was pressed: the track and what to do. Taken once by the app,
+    /// which owns the engine the render is made with.
+    pub freeze_cmd: Option<(usize, crate::freeze::FreezeCmd)>,
     /// How many Audio FX rows of a strip's rack are scrolled off the top. A strip can hold 50
     /// effects but the mixer shows [`MAX_FX_ROWS`]; the wheel over the rack moves this.
     pub fx_scroll: HashMap<StripKey, usize>,
@@ -302,6 +305,7 @@ impl Default for MixerView {
             wide: false,
             scroll_x: 0.0,
             scroll_to: None,
+            freeze_cmd: None,
             fx_scroll: HashMap::new(),
             notice: None,
             peak_hold: HashMap::new(),
@@ -1686,7 +1690,9 @@ fn insert_slot(
     if k > count || (have.is_none() && count >= prowave_engine::MAX_INSERTS) {
         return;
     }
-    let off = have.is_some_and(|fx| inactive || fx.bypass);
+    let state = crate::freeze::strip_state(p, i);
+    let frozen = !state.controls_live();
+    let off = have.is_some_and(|fx| inactive || fx.bypass || frozen);
     let missing =
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
     let refused =
@@ -1704,7 +1710,12 @@ fn insert_slot(
     } else {
         r
     };
-    let resp = ui.interact(shown, uid, Sense::click_and_drag());
+    // A frozen strip's effects are in the rendered file: they are dimmed and answer nothing.
+    let resp = if frozen {
+        ui.interact(shown, uid, Sense::hover())
+    } else {
+        ui.interact(shown, uid, Sense::click_and_drag())
+    };
     let (alt, pointer, down, frame) = ui.input(|inp| {
         (
             inp.modifiers.alt,
@@ -2402,21 +2413,31 @@ pub fn channel_strip(
             // shows its window.
             (Some(TrackKind::Instrument), _) => {
                 if let StripKey::Track(i) = key {
-                    let slot_id = id(ns, (key, "instrument"));
-                    instrument_slot(
-                        ui,
-                        g,
-                        input_r,
-                        p,
-                        &mut v.instrument_search,
-                        &mut v.quick_sampler,
-                        &mut v.auto_sampler,
-                        &mut v.sampler_view,
-                        i,
-                        slot_id,
-                        plug,
-                        plug_text,
-                    );
+                    let state = crate::freeze::strip_state(p, i);
+                    if !state.controls_live() {
+                        // The instrument is in the frozen file: it is dimmed and its editor
+                        // does not open (there is nothing on the strip left to change).
+                        let text = instrument.unwrap_or("Instrument");
+                        slot(g, input_r, text, slot_empty(), palette::palette().label);
+                        ui.interact(input_r, id(ns, (key, "instrument")), Sense::hover())
+                            .on_hover_text(state.note().unwrap_or("Frozen"));
+                    } else {
+                        let slot_id = id(ns, (key, "instrument"));
+                        instrument_slot(
+                            ui,
+                            g,
+                            input_r,
+                            p,
+                            &mut v.instrument_search,
+                            &mut v.quick_sampler,
+                            &mut v.auto_sampler,
+                            &mut v.sampler_view,
+                            i,
+                            slot_id,
+                            plug,
+                            plug_text,
+                        );
+                    }
                 }
             }
             (Some(TrackKind::Drummer), Some(inst)) => slot(g, input_r, inst, plug, plug_text),
@@ -2894,18 +2915,19 @@ pub fn channel_strip(
         }
     }
 
-    // Name.
+    // Name, and the strip's own Freeze control: a track that can be frozen has its button on
+    // the name plate, where the strip is found. Dim when it is not frozen, lit with the mode
+    // when it is, amber when the track changed under the render (it plays its live chain then).
+    let freeze_state = match key {
+        StripKey::Track(i) => Some(crate::freeze::strip_state(p, i)),
+        _ => None,
+    };
+    let freeze_button = matches!(kind, Some(TrackKind::Instrument) | Some(TrackKind::Drummer));
     let name_r = Rect::from_min_max(pos2(strip.left(), strip.bottom() - name_h), strip.max);
-    let size = crate::fonts::fit_size(
-        g,
-        &name,
-        egui::FontFamily::Proportional,
-        10.5,
-        9.0,
-        name_r.width() - 6.0,
-    );
+    let name_w = name_r.width() - 6.0 - if freeze_button { 16.0 } else { 0.0 };
+    let size = crate::fonts::fit_size(g, &name, egui::FontFamily::Proportional, 10.5, 9.0, name_w);
     let font = FontId::proportional(size);
-    let shown = elide(g, &name, &font, name_r.width() - 6.0);
+    let shown = elide(g, &name, &font, name_w);
     match name_style {
         NameStyle::Coloured if coloured => {
             // Handoff §2: the name plate is the track colour at 25 % with a 2 px top edge at
@@ -2942,6 +2964,42 @@ pub fn channel_strip(
                 palette::palette().text,
             );
         }
+    }
+    if let (StripKey::Track(i), true) = (key, freeze_button) {
+        let state = freeze_state.unwrap_or_default();
+        let btn = Rect::from_min_max(
+            pos2(name_r.right() - 16.0, name_r.top() + 3.0),
+            pos2(name_r.right() - 3.0, name_r.bottom() - 3.0),
+        );
+        let (fill, ink) = if state.frozen {
+            (
+                palette::palette().accent,
+                Color32::from_rgb(0x06, 0x09, 0x0d),
+            )
+        } else if state.stale {
+            (
+                Color32::from_rgb(0xd9, 0xaa, 0x2a),
+                Color32::from_rgb(0x06, 0x09, 0x0d),
+            )
+        } else {
+            (slot_gray(), palette::palette().label)
+        };
+        g.rect_filled(btn, 3.0, fill);
+        g.text(
+            btn.center(),
+            Align2::CENTER_CENTER,
+            "F",
+            FontId::proportional(9.5),
+            ink,
+        );
+        let resp = ui.interact(btn, id(ns, (key, "freeze")), Sense::click());
+        if resp.clicked() {
+            v.freeze_cmd = Some((i, crate::freeze::FreezeCmd::Toggle));
+        }
+        let note = state
+            .note()
+            .unwrap_or("Click to freeze this track (Full) — Track > Freeze Track");
+        resp.on_hover_text(note);
     }
     if shown != name {
         // The strip is too narrow for the whole name: the picture keeps the ellipsis and the

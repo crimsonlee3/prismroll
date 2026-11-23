@@ -27,6 +27,7 @@ mod file_browser;
 mod file_commands;
 mod fl_tools_ui;
 mod flex_edit;
+mod freeze;
 mod fonts;
 mod fx_blocks;
 mod fx_look;
@@ -245,6 +246,9 @@ pub struct UiState {
     pub bounce_join_cmd: bool,
     /// File > Bounce picked this frame; run by `App` (which owns the engine).
     pub bounce_cmd: bool,
+    /// Freeze or Thaw picked this frame (the Track menu, or a strip's button): the track and
+    /// what to do. Run by `App`, which knows the engine's sample rate.
+    pub freeze_cmd: Option<(usize, crate::freeze::FreezeCmd)>,
     /// A bounce is running (greys the Bounce entry).
     pub bouncing: bool,
     /// File > Import > Other Projects… picked this frame (a GarageBand bundle).
@@ -382,6 +386,7 @@ impl UiState {
             bounce_region_cmd: false,
             bounce_join_cmd: false,
             bounce_cmd: false,
+            freeze_cmd: None,
             bouncing: false,
             open_band_cmd: false,
             reveal_cmd: false,
@@ -734,6 +739,22 @@ impl App {
                 self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]))
             }
         }
+    }
+
+    /// Runs Freeze or Thaw for a track: the Track menu's entries and a strip's own button both
+    /// come here. The engine's sample rate is the one the render is made at.
+    fn run_freeze(&mut self, track: usize, cmd: crate::freeze::FreezeCmd) {
+        let sample_rate = self
+            .sync
+            .as_ref()
+            .map_or(48_000, |s| s.engine.sample_rate().max(8_000));
+        self.ui.status = Some(crate::freeze::run(
+            &mut self.project,
+            track,
+            cmd,
+            sample_rate,
+        ));
+        self.history.record(&self.project);
     }
 
     /// File > Bounce > Project or Section…: asks where to write and starts the bounce.
@@ -1988,6 +2009,14 @@ impl eframe::App for App {
         }
         if std::mem::take(&mut self.ui.import_audio_cmd) {
             self.import_audio_file(&ctx);
+        }
+        if let Some((track, cmd)) = self
+            .ui
+            .freeze_cmd
+            .take()
+            .or_else(|| self.ui.mixer.freeze_cmd.take())
+        {
+            self.run_freeze(track, cmd);
         }
         if std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();

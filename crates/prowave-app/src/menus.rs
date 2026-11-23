@@ -156,6 +156,9 @@ const TRACK: &[&str] = &[
     "MIDI FX…",
     "Rename Track",
     "Delete Track",
+    "Freeze Track",
+    "Freeze Track (Source Only)",
+    "Thaw Track",
     "-",
     "Create Track Stack…",
     "Release Track Stack",
@@ -426,6 +429,19 @@ fn shortcut(label: &str) -> Option<KeyboardShortcut> {
             ))
         }
         "Delete" => return Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
+        // Freeze and Thaw: the Track menu's entries, and what the strip's button does.
+        "Freeze Track" => {
+            return Some(KeyboardShortcut::new(
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                Key::F,
+            ))
+        }
+        "Thaw Track" => {
+            return Some(KeyboardShortcut::new(
+                Modifiers::COMMAND | Modifiers::ALT,
+                Key::F,
+            ))
+        }
         // Every region in the Tracks area (Logic's Edit > Select All).
         "Select All" => return Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::A)),
         _ => {}
@@ -592,6 +608,17 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         // File > Show in File Manager: a project that has been saved is on disk.
         "Show in File Manager" => s.has_path,
         "Delete Track" => p.tracks.len() > 1,
+        // Freezing is for a software instrument track (the ones with an instrument to save).
+        "Freeze Track" | "Freeze Track (Source Only)" => {
+            p.tracks.get(p.selected_track).is_some_and(|t| {
+                matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer)
+                    && crate::freeze::playing_mode_id(p, p.selected_track).is_none()
+            })
+        }
+        "Thaw Track" => p
+            .tracks
+            .get(p.selected_track)
+            .is_some_and(|t| t.freeze.is_some()),
         // A stack needs two or more selected tracks to put into it.
         "Create Track Stack…" => s.tracks.selected_tracks(p).len() >= 2,
         "Release Track Stack" => p
@@ -932,6 +959,20 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 forget_region_selection(s);
             }
         }
+        // The render needs the engine's sample rate, so the command is left for `App`.
+        "Freeze Track" => {
+            s.freeze_cmd = Some((
+                p.selected_track,
+                crate::freeze::FreezeCmd::Freeze(crate::model::FreezeMode::Full),
+            ))
+        }
+        "Freeze Track (Source Only)" => {
+            s.freeze_cmd = Some((
+                p.selected_track,
+                crate::freeze::FreezeCmd::Freeze(crate::model::FreezeMode::SourceOnly),
+            ))
+        }
+        "Thaw Track" => s.freeze_cmd = Some((p.selected_track, crate::freeze::FreezeCmd::Thaw)),
         "Release Track Stack" => {
             if p.release_track_stack(p.selected_track) {
                 forget_region_selection(s);
@@ -1333,6 +1374,7 @@ mod tests {
                     s.export_track_cmd,
                     s.bounce_region_cmd,
                     s.bounce_join_cmd,
+                    s.freeze_cmd,
                     (s.mixer.auto_editor.track, s.tracks.show_auto),
                     // (a tuple holds twelve at most to print)
                     (
@@ -1557,6 +1599,64 @@ mod tests {
             .expect("the File menu");
         assert!(file.contains(&"Close Project"));
         assert!(!file.contains(&"Close"));
+    }
+
+    /// The free interface path: the Track menu sets the command, and running it freezes and
+    /// thaws the selected track. The menu entries are enabled only where they mean something.
+    #[test]
+    fn the_track_menu_freezes_and_thaws_the_selected_track() {
+        use crate::freeze::FreezeCmd;
+        use crate::model::{FreezeMode, Note, Region, RegionParams};
+        let mut p = Project::empty();
+        let t = p.add_track(TrackKind::Instrument);
+        p.tracks[t].regions.push(Region {
+            name: "r".into(),
+            start_bar: 1.0,
+            len_bars: 2.0,
+            notes: vec![Note {
+                start: 0.0,
+                len: 1.0,
+                pitch: 60,
+                vel: 100,
+                muted: false,
+            }],
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+        });
+        p.selected_track = t;
+        let mut s = crate::UiState::new();
+        assert!(enabled("Freeze Track", &p, &s));
+        assert!(enabled("Freeze Track (Source Only)", &p, &s));
+        assert!(!enabled("Thaw Track", &p, &s), "nothing to thaw yet");
+        apply("Freeze Track", &mut p, &mut s);
+        let (track, cmd) = s.freeze_cmd.take().expect("the menu asked for a freeze");
+        assert_eq!((track, cmd), (t, FreezeCmd::Freeze(FreezeMode::Full)));
+        // What the app does with the command (it knows the engine's sample rate).
+        let note = crate::freeze::run(&mut p, track, cmd, 48_000);
+        assert!(note.starts_with("Froze"), "{note}");
+        assert!(p.tracks[t].freeze.is_some());
+        assert!(enabled("Thaw Track", &p, &s), "now it can be thawed");
+        assert!(!enabled("Freeze Track", &p, &s), "already frozen");
+        apply("Thaw Track", &mut p, &mut s);
+        let (track, cmd) = s.freeze_cmd.take().expect("the menu asked for a thaw");
+        assert_eq!(cmd, FreezeCmd::Thaw);
+        let note = crate::freeze::run(&mut p, track, cmd, 48_000);
+        assert!(note.starts_with("Thawed"), "{note}");
+        assert!(p.tracks[t].freeze.is_none());
+        assert!(enabled("Freeze Track", &p, &s), "free again");
+        // A track kind that cannot be frozen does not offer it in the menu. The key command
+        // still reaches the command, which refuses with the reason (never a silent freeze).
+        let a = p.add_track(TrackKind::Audio);
+        p.selected_track = a;
+        assert!(!enabled("Freeze Track", &p, &s));
+        apply("Freeze Track", &mut p, &mut s);
+        let (track, cmd) = s.freeze_cmd.take().expect("the key command reaches it");
+        let note = crate::freeze::run(&mut p, track, cmd, 48_000);
+        assert!(note.contains("software instrument"), "{note}");
+        assert!(p.tracks[a].freeze.is_none());
     }
 
     #[test]
