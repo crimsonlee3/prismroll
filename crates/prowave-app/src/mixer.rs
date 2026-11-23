@@ -10,6 +10,7 @@
 //! drawn but not functional yet.
 //!
 //! [`channel_strip`] is also used by the Inspector's two strips.
+use crate::channel_format::ChannelFormat;
 use crate::i18n::{tr, trf};
 use crate::model::{
     AutoMode, AutoTarget, Automation, Insert, Project, SendSlot, TrackKind, MAX_SENDS,
@@ -34,9 +35,9 @@ const GAP: f32 = 4.0;
 /// would shift with them and take the keyboard's focus out of the field after the first
 /// character.
 const INSTRUMENT_SEARCH_ID: &str = "prowave.mixer.instrument_search";
-/// The strip's bottom block: the 2-point inset, the M/S buttons (26 points above the bottom)
+/// The strip's bottom block: the 2-point inset, the channel-format button, the M/S buttons
 /// and the name label (22 points).
-const STRIP_FOOTER_H: f32 = 50.0;
+const STRIP_FOOTER_H: f32 = 68.0;
 /// The shortest fader that still shows its scale and has a useful travel. A shorter one is
 /// what a too-short Mixer panel left on screen (see [`min_panel_height`]).
 const MIN_FADER_H: f32 = 72.0;
@@ -2461,7 +2462,7 @@ pub fn channel_strip(
     let name_h = 22.0;
     let fader_area = Rect::from_min_max(
         pos2(sx, r.fader_top),
-        pos2(strip.right() - 4.0, strip.bottom() - 26.0 - name_h),
+        pos2(strip.right() - 4.0, strip.bottom() - 44.0 - name_h),
     );
     let fader_free = match key {
         StripKey::Track(i) => {
@@ -2513,8 +2514,68 @@ pub fn channel_strip(
         }
     }
 
-    // M / S
+    // The channel format (Logic's Mono/Stereo at the foot of the strip), above M/S.
     let by = strip.bottom() - 22.0 - name_h;
+    let f_r = Rect::from_min_size(pos2(sx, by - 18.0), vec2(inner_w, 16.0));
+    match key {
+        StripKey::Track(i) => match p.tracks[i].channel_format() {
+            Some(format) => {
+                let (label, mono) = match format {
+                    ChannelFormat::Mono => (tr("Mono"), true),
+                    ChannelFormat::Stereo => (tr("Stereo"), false),
+                };
+                let resp = ui.interact(f_r, id(ns, (key, "format")), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let base = if mono {
+                    palette::palette().accent.gamma_multiply(0.45)
+                } else {
+                    slot_gray()
+                };
+                g.rect_filled(
+                    f_r,
+                    3.0,
+                    if resp.hovered() {
+                        base.gamma_multiply(1.25)
+                    } else {
+                        base
+                    },
+                );
+                let size = crate::fonts::fit_size(
+                    g,
+                    label,
+                    egui::FontFamily::Proportional,
+                    9.5,
+                    7.0,
+                    f_r.width() - 6.0,
+                );
+                g.text(
+                    f_r.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(size),
+                    palette::palette().text,
+                );
+                let clicked = resp.clicked();
+                resp.on_hover_text(tr(
+                    "Click to switch this strip between mono and stereo.",
+                ));
+                if clicked {
+                    p.tracks[i].format = Some(match format {
+                        ChannelFormat::Mono => ChannelFormat::Stereo,
+                        ChannelFormat::Stereo => ChannelFormat::Mono,
+                    });
+                }
+            }
+            // A kind with no channel strip (a VCA or an External MIDI track): the row stays
+            // empty, like the other slots of those strips.
+            None => slot(g, f_r, "", slot_empty(), palette::palette().text),
+        },
+        // Stereo Out and the Master are stereo strips and do not change.
+        _ => slot(g, f_r, tr("Stereo"), slot_gray(), palette::palette().label),
+    }
+    // M / S
     let bw = (inner_w - 6.0) / 2.0;
     let m_r = Rect::from_min_size(pos2(sx, by), vec2(bw, 16.0));
     let s_r = Rect::from_min_size(pos2(sx + bw + 6.0, by), vec2(bw, 16.0));
@@ -3596,7 +3657,7 @@ mod tests {
         let r = rows(TOOLBAR_H, fx_rows_for(p, &keys), send_rows_for(p, &keys));
         let strip_bottom = 700.0 - 2.0;
         let top = r.fader_top + 8.0;
-        let bottom = strip_bottom - 26.0 - 22.0 - 6.0;
+        let bottom = strip_bottom - 44.0 - 22.0 - 6.0;
         let sx = LABEL_W + 4.0 + 4.0;
         pos2(sx + 22.0, bottom - db_to_frac(db) * (bottom - top))
     }
@@ -4164,6 +4225,55 @@ mod tests {
         );
     }
 
+    /// The channel-format button at the foot of a strip: it says what the strip is, a click
+    /// switches it, and the route the engine is sent follows (Q6's visible, changeable part).
+    #[test]
+    fn the_strip_footer_switches_the_channel_format_and_the_route_follows() {
+        let mut p = mixer_project();
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        // Strip 0's format row: the strip spans y 0..698, the format row sits above M/S at
+        // 636..652, four points in from the strip's left (68).
+        let row = Rect::from_min_size(pos2(LABEL_W + 8.0, 636.0), vec2(64.0, 16.0));
+        let button = row.center();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        // It says what the strip is before any click.
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(
+            painted_text(&shapes, "Stereo", row).is_some(),
+            "the footer says the strip is stereo"
+        );
+        h.click(button, |ui| show(ui, &mut p, &mut s, &meters));
+        assert_eq!(
+            p.tracks[0].format,
+            Some(crate::channel_format::ChannelFormat::Mono),
+            "the click chose Mono"
+        );
+        assert_eq!(
+            p.tracks[0].channel_format(),
+            Some(crate::channel_format::ChannelFormat::Mono)
+        );
+        assert_eq!(
+            crate::engine_sync::route_of(&p, 0).format,
+            crate::channel_format::ChannelFormat::Mono,
+            "the route the engine is sent follows the button"
+        );
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(
+            painted_text(&shapes, "Mono", row).is_some(),
+            "the footer now says Mono"
+        );
+        // And back to Stereo, so the button is not a one-way switch.
+        h.click(button, |ui| show(ui, &mut p, &mut s, &meters));
+        assert_eq!(
+            p.tracks[0].format,
+            Some(crate::channel_format::ChannelFormat::Stereo)
+        );
+    }
+
     /// The Mixer panel can be dragged taller and shorter from its top edge, from a whole strip
     /// to the whole window, and the app keeps the height for the next session.
     #[test]
@@ -4187,19 +4297,29 @@ mod tests {
         let min = min_panel_height(&p, &s.mixer);
         let start = panel_height(1200.0, &p, &s.mixer);
         assert!(start > min, "the automatic panel is taller than a strip");
-        // Grab the handle at the panel's top edge and pull it down 60 points: the panel gets
-        // that much shorter.
+        // Grab the handle at the panel's top edge and pull it down: the panel gets that much
+        // shorter. The pull stays above the whole-strip minimum (the format row made that
+        // minimum taller by 18 points).
+        let pull = 40.0;
+        assert!(
+            start - pull > min,
+            "the {pull}-point pull stays above the minimum {min}"
+        );
         let top = 1200.0 - start;
         let handle = pos2(500.0, top + 2.0);
         h.drag(
-            &[handle, handle + vec2(0.0, 30.0), handle + vec2(0.0, 60.0)],
+            &[
+                handle,
+                handle + vec2(0.0, pull / 2.0),
+                handle + vec2(0.0, pull),
+            ],
             PointerButton::Primary,
             |ui| layout(ui, &mut p, &mut s),
         );
         let after = s.mixer.height.expect("the drag sets a height");
         assert!(
-            (after - (start - 60.0)).abs() <= 3.0,
-            "dragged down 60 from {start}: got {after}"
+            (after - (start - pull)).abs() <= 3.0,
+            "dragged down {pull} from {start}: got {after}"
         );
         assert!(s.mixer.height_dirty, "the new height must be saved");
         // Pull it down much further: it stops at the shortest panel that shows a whole strip,

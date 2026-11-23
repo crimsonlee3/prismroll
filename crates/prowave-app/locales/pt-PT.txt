@@ -1363,3 +1363,5 @@ Post Fader = Pós-fader
 Click to show the bus this send feeds; Option-click or right-click to change it. = Clique para mostrar o bus que este envio alimenta; Option-clique ou clique com o botão direito para o alterar.
 Click to show the strip this output runs into; Option-click or right-click to change it. = Clique para mostrar a faixa para onde esta saída vai; Option-clique ou clique com o botão direito para a alterar.
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} é estéreo; esta pista mono reproduz-o somado. Mude a faixa para estéreo para manter os dois canais.
+Mono = Mono
+Click to switch this strip between mono and stereo. = Clique para alternar esta faixa entre mono e estéreo.

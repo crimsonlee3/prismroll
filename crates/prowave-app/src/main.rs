@@ -3639,6 +3639,24 @@ fn main() -> eframe::Result {
                 app.ui.show_mixer = true;
                 app.ui.bottom = Bottom::Mixer;
             }
+            // `--screenshot` picture of the channel format (`PROWAVE_SHOT_SCENE=formats`): the
+            // first strip's footer says Mono and the second's Stereo, so the button is visible
+            // and the state is readable (Q6).
+            if app.shot.is_some()
+                && std::env::var("PROWAVE_SHOT_SCENE").as_deref() == Ok("formats")
+            {
+                use crate::channel_format::ChannelFormat;
+                if let Some(track) = app.project.tracks.get_mut(0) {
+                    track.format = Some(ChannelFormat::Mono);
+                }
+                if let Some(track) = app.project.tracks.get_mut(1) {
+                    track.format = Some(ChannelFormat::Stereo);
+                }
+                app.project.selected_track = 0;
+                app.ui.mixer.mode = crate::mixer::MixerMode::Tracks;
+                app.ui.show_mixer = true;
+                app.ui.bottom = Bottom::Mixer;
+            }
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();
                 app.ui.browser.favourites = file_browser::FolderFavourites::load();

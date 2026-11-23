@@ -1363,3 +1363,5 @@ Post Fader = Post-Fader
 Click to show the bus this send feeds; Option-click or right-click to change it. = Klicken zeigt den Bus, den dieser Send speist; zum Ändern Option-klicken oder rechtsklicken.
 Click to show the strip this output runs into; Option-click or right-click to change it. = Klicken zeigt den Kanalzug, in den dieser Ausgang läuft; zum Ändern Option-klicken oder rechtsklicken.
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} ist Stereo; diese Monospur spielt ihn zusammengefasst ab. Stellen Sie den Kanalzug auf Stereo, um beide Kanäle zu behalten.
+Mono = Mono
+Click to switch this strip between mono and stereo. = Klicken, um diesen Kanalzug zwischen Mono und Stereo umzuschalten.

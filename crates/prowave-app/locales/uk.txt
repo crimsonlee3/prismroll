@@ -1363,3 +1363,5 @@ Post Fader = Після фейдера
 Click to show the bus this send feeds; Option-click or right-click to change it. = Натисніть, щоб показати шину, до якої йде цей надсил; щоб змінити — Option-клік або правий клік.
 Click to show the strip this output runs into; Option-click or right-click to change it. = Натисніть, щоб показати канал, до якого йде цей вихід; щоб змінити — Option-клік або правий клік.
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} є стерео; ця моно-доріжка відтворює його зведеним. Перемкніть канал на стерео, щоб зберегти обидва канали.
+Mono = Моно
+Click to switch this strip between mono and stereo. = Натисніть, щоб перемкнути цей канал між моно та стерео.

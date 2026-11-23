@@ -1363,3 +1363,5 @@ Post Fader = Efter fader
 Click to show the bus this send feeds; Option-click or right-click to change it. = Klicka för att visa bussen som den här senden går till; Option-klicka eller högerklicka för att ändra.
 Click to show the strip this output runs into; Option-click or right-click to change it. = Klicka för att visa kanalremsan som den här utgången går till; Option-klicka eller högerklicka för att ändra.
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} är stereo; det här monospåret spelar det sammanslaget. Byt remsan till stereo för att behålla båda kanalerna.
+Mono = Mono
+Click to switch this strip between mono and stereo. = Klicka för att växla den här remsan mellan mono och stereo.
