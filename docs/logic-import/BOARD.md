@@ -36,7 +36,8 @@ capture Traven owes. They travel to the PMO, not into a team's scope.
 | `lead-stockmap` | stock plug-in settings and mapping tables | 1, 3 | `stock_plugin_state.rs`, `prowave-logicx-import`, `claude/round3-dsp/tools/` |
 | `lead-automation` | plug-in automation lanes | 2 | `prowave-logicx-import`, `logic_project.rs` (automation only) |
 | `lead-arrangement` | markers, tempo curves, signatures, cycle/locators, colours, take folders, flex | 4, 6 | `logic_project.rs` (arrangement only), `marker_track.rs` |
-| `lead-routing` | aux/bus/sends and side-chain | 5 | `logic_project.rs` (routing only), `mixer.rs` |
+| `lead-routing` | aux/bus/sends and side-chain | 5 | `logic_project.rs` (routing only) |
+| `lead-workflow` | drop, Quick Sampler, browser favourites, **the mixer's layout** | Q1–Q3, Q5 | `mixer.rs`, `tracks_area.rs`, `file_browser.rs`, `drop_import.rs` |
 | `lead` (this session) | item 7 remainder (non-blocking AU load), integration, the gate | 7 | `hosted_plugins.rs`, `main.rs` |
 
 Four leads share `logic_project.rs`, so **each keeps its change additive and in its own section**;
@@ -97,4 +98,4 @@ Merged into `team/logicimport2` on 2026-11-23 (`b3fd2c5`, `5ee4a95`, `987b85a`):
 | 6. Flex / time-stretch | — | not started | the three failing tests are the entry point |
 | 7b. AU load blocks | lead | measuring | import measures 172 ms; the freeze is at first playback, not import |
 | Q2/Q3/Q1 | lead-workflow | in flight | Quick Sampler drop, browser favourites, drag ghost |
-| Q5 | lead-routing | next order | mixer signal-flow order + click-through to the bus |
+| Q5 | lead-workflow | **merged** (`7100b1d`) | signal-flow order, one strip per bus, send/output click-through; shot `shots/mix-signal-flow.png` |
