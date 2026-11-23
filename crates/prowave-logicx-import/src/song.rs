@@ -209,8 +209,15 @@ pub struct PluginInsert {
     pub samples: Vec<String>,
     /// An Audio Unit's saved state — the `.aupreset` property list Logic keeps after the
     /// insert's fixed fields — so the importer can give the plug-in its saved settings. `None`
-    /// for Logic's own plug-ins (their state is opaque) and for an AU saved without one.
+    /// for Logic's own plug-ins and for an AU saved without one.
     pub state: Option<Vec<u8>>,
+    /// A Logic stock plug-in's state: the "GAMETSPP" preset envelope (24-byte header — file
+    /// size, version, parameter count, magic, flags — then little-endian float32 parameter
+    /// values) that a `GAME` insert carries at payload +0xAC. `None` for Audio Units, for a
+    /// native insert that carries no preset envelope, and when the envelope's header does not
+    /// add up. The bytes are kept whole so the importer decodes the same bytes Logic wrote;
+    /// the stock plug-in map lives in the app (ticket X2).
+    pub native_state: Option<Vec<u8>>,
 }
 
 /// One mixer channel strip: its identity and the plug-ins in its insert rack.
@@ -539,6 +546,34 @@ fn saved_state(payload: &[u8]) -> Option<Vec<u8>> {
     Some(payload[start..start + len].to_vec())
 }
 
+/// The "GAMETSPP" preset envelope a Logic stock plug-in (`GAME` insert) carries: a fixed
+/// 24-byte header (file size, format version, parameter count, magic, flags — all little-endian)
+/// followed by the plug-in's parameter values. The envelope starts 40 bytes after the `GAME`
+/// tag (payload +0xAC); its own file-size field is the length, because Logic pads it to the
+/// record's 4-byte boundary (the Arpeggiator's 586-byte preset sits in 588 record bytes).
+///
+/// `None` when the bytes do not add up: a real insert always has the magic, a version of at
+/// least 1, a parameter count whose floats fit in the record, and a file size that does.
+fn native_pst(payload: &[u8]) -> Option<Vec<u8>> {
+    if payload.get(0x84..0x88) != Some(&b"GAME"[..]) {
+        return None;
+    }
+    let pst = payload.get(0xAC..)?;
+    if pst.get(0x0C..0x14) != Some(&b"GAMETSPP"[..]) {
+        return None;
+    }
+    let file_size = u32_at(pst, 0x00)? as usize;
+    let version = u32_at(pst, 0x04)?;
+    let floats = u32_at(pst, 0x08)? as usize;
+    if version < 1 || file_size < 0x18 || file_size > pst.len() {
+        return None;
+    }
+    if 0x18usize.checked_add(4usize.checked_mul(floats)?)? > file_size {
+        return None;
+    }
+    Some(pst[..file_size].to_vec())
+}
+
 /// The plugin inserts of every channel strip, grouped by the strip ordinal the record names.
 fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<PluginInsert>> {
     let mut out: std::collections::HashMap<u32, Vec<PluginInsert>> =
@@ -581,11 +616,15 @@ fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<
         } else {
             PluginKind::Native
         };
-        // Only an Audio Unit has a state this tool can carry back into the plug-in; a native
-        // plug-in's blob is Logic's own and is not restored here.
+        // An Audio Unit's `.aupreset` and a stock plug-in's `GAMETSPP` envelope are the two
+        // forms of saved state a reader can delimit today; the importer decodes them.
         let state = match &plugin {
             PluginKind::AudioUnit { .. } => saved_state(payload),
             PluginKind::Native => None,
+        };
+        let native_state = match &plugin {
+            PluginKind::Native => native_pst(payload),
+            PluginKind::AudioUnit { .. } => None,
         };
         out.entry(strip).or_default().push(PluginInsert {
             slot: u16_at(r.raw, 0x12).unwrap_or(0),
@@ -594,6 +633,7 @@ fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<
             preset: cstr_at(payload, 0x0e, 0x78 - 0x0e),
             samples: sample_refs(payload),
             state,
+            native_state,
         });
     }
     for inserts in out.values_mut() {
@@ -951,4 +991,61 @@ fn audio_region(region: Option<&Record>, file: Option<&Record>, start: u32) -> O
         frames,
         sample_rate,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hand-written stock-plug-in `UCuA` payload: name at +0x78, `GAME` at +0x84, and a
+    /// "GAMETSPP" envelope at +0xAC holding `floats` as little-endian float32 values.
+    fn stock_insert_payload(name: &str, floats: &[f32]) -> Vec<u8> {
+        let mut payload = vec![0u8; 0xAC];
+        payload[0x04..0x06].copy_from_slice(&2u16.to_le_bytes());
+        payload[0x0A..0x0C].copy_from_slice(&0x1235u16.to_le_bytes());
+        payload[0x78..0x78 + name.len()].copy_from_slice(name.as_bytes());
+        payload[0x84..0x88].copy_from_slice(b"GAME");
+        payload.extend_from_slice(&((24 + 4 * floats.len()) as u32).to_le_bytes());
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        payload.extend_from_slice(&(floats.len() as u32).to_le_bytes());
+        payload.extend_from_slice(b"GAMETSPP");
+        payload.extend_from_slice(&0x11Fu32.to_le_bytes());
+        for value in floats {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        payload
+    }
+
+    #[test]
+    fn a_native_insert_exposes_its_preset_envelope() {
+        let floats = [0.0f32, 50.0, 2.5];
+        let payload = stock_insert_payload("ChromaVerb", &floats);
+        let Some(state) = native_pst(&payload) else {
+            panic!("the preset envelope should be read");
+        };
+        assert_eq!(u32_at(&state, 0x00), Some(24 + 12));
+        assert_eq!(u32_at(&state, 0x04), Some(1));
+        assert_eq!(u32_at(&state, 0x08), Some(3));
+        assert_eq!(&state[0x0C..0x14], b"GAMETSPP");
+        assert_eq!(&state[0x14..0x18], &0x11Fu32.to_le_bytes());
+        let (words, rest) = state[0x18..].as_chunks::<4>();
+        assert!(rest.is_empty());
+        let values: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
+        assert_eq!(values, floats);
+    }
+
+    #[test]
+    fn an_insert_without_a_games_envelope_carries_no_native_state() {
+        // An Audio Unit: the four bytes after the name are its type/product codes, not `GAME`.
+        let mut payload = stock_insert_payload("Pro-Q 4", &[1.0]);
+        payload[0x84..0x88].copy_from_slice(b"xfua");
+        assert_eq!(native_pst(&payload), None);
+        // A `GAME` insert whose envelope is cut short, or whose count does not fit its size,
+        // is refused rather than read out of bounds.
+        let payload = stock_insert_payload("ChromaVerb", &[0.0; 81]);
+        assert_eq!(native_pst(&payload[..0xB0]), None);
+        let mut short = payload.clone();
+        short[0xAC..0xB0].copy_from_slice(&28u32.to_le_bytes()); // 24 + one float
+        assert_eq!(native_pst(&short), None);
+    }
 }
