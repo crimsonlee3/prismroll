@@ -565,7 +565,7 @@ pub fn render_note(
 /// Plays `commands` through a fresh offline engine for `secs` seconds and returns the master
 /// frames, interleaved. This is the loop `bench::render` runs; it lives here because that path
 /// keeps the frames private (it measures them and drops them).
-fn render_commands(
+pub(crate) fn render_commands(
     commands: Vec<Command>,
     sample_rate: u32,
     secs: f64,
@@ -637,7 +637,10 @@ impl prowave_engine::BlockInstrument for OfflineHosted {
 
 /// A private offline player of instrument plug-in `plugin`, with the state the live plug-in
 /// has (its loaded library, its settings). One instance is loaded per run.
-fn hosted_player(plugin: u32, sample_rate: u32) -> Result<prowave_engine::SfPlayer, String> {
+pub(crate) fn hosted_player(
+    plugin: u32,
+    sample_rate: u32,
+) -> Result<prowave_engine::SfPlayer, String> {
     OFFLINE_HOSTED.with(|cache| {
         let mut cache = cache.borrow_mut();
         let reload = !cache

@@ -80,6 +80,33 @@ const MAX_FLEX_POINTS: usize = prowave_engine::MAX_FLEX_POINTS;
 
 /// A region's Flex edit from the file: only finite times inside the limits, in order; the
 /// sound is made again from it after the project opens.
+/// A track's frozen render as the project file keeps it.
+fn freeze_to_doc(f: &crate::model::Freeze) -> prowave_project::FreezeDoc {
+    prowave_project::FreezeDoc {
+        mode: f.mode.name().to_string(),
+        file: f.file.path.to_string_lossy().into_owned(),
+        fingerprint: f.fingerprint,
+        start_beat: f.start_beat,
+        len_beats: f.len_beats,
+        latency_frames: f.latency_frames,
+    }
+}
+
+/// The frozen render from the project file. A file that is no longer there (a moved project, a
+/// cleared cache) leaves the track unfrozen: it plays its own chain rather than silence.
+fn freeze_from_doc(d: &prowave_project::FreezeDoc) -> Option<crate::model::Freeze> {
+    let mode = crate::model::FreezeMode::from_name(&d.mode)?;
+    let file = prowave_engine::AudioFile::open(&d.file).ok()?;
+    Some(crate::model::Freeze {
+        mode,
+        file,
+        fingerprint: d.fingerprint,
+        start_beat: d.start_beat,
+        len_beats: d.len_beats,
+        latency_frames: d.latency_frames,
+    })
+}
+
 fn flex_from_doc(d: &prowave_project::FlexDoc, original: AudioFile) -> crate::flex_edit::FlexEdit {
     use prowave_engine::{FlexMode, PitchShift};
     let mode = FlexMode::from_name(&d.mode).unwrap_or_default();
@@ -643,6 +670,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             indent: t.indent,
             folded: t.folded,
             summing_stack: t.summing_stack,
+            freeze: t.freeze.as_ref().map(freeze_to_doc),
             vca: t.vca,
             midi_port: t.midi_port.clone(),
             midi_channel: t.midi_channel,
@@ -1098,6 +1126,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
             summing_stack: t.summing_stack
                 && t.kind == TrackKindDoc::Aux
                 && (1..=prowave_engine::MAX_BUSES).contains(&usize::from(t.aux_bus)),
+            freeze: t.freeze.as_ref().and_then(freeze_from_doc),
             midi_fx: t
                 .midi_fx
                 .iter()

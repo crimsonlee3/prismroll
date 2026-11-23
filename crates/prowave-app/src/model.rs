@@ -1006,6 +1006,63 @@ pub struct Track {
     /// that listens to the bus its children send their output to. Its children are the tracks
     /// indented under it, as in a folder stack.
     pub summing_stack: bool,
+    /// The frozen render of the track (Logic Pro: Track > Freeze): while it is here and not
+    /// stale, the track plays it instead of running its instrument and effects.
+    pub freeze: Option<Freeze>,
+}
+
+/// Which part of a track a freeze render holds (Logic Pro: Freeze Mode Source Only / Full).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreezeMode {
+    /// The instrument alone: the track's effects still run while it is frozen.
+    SourceOnly,
+    /// The instrument and its effects: no instrument and no insert chain runs.
+    Full,
+}
+
+impl FreezeMode {
+    /// The name saved in the project file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SourceOnly => "source-only",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "source-only" => Some(Self::SourceOnly),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    /// What the mode is called on screen (Logic's Freeze Mode menu).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SourceOnly => "Source Only",
+            Self::Full => "Full",
+        }
+    }
+}
+
+/// A frozen track's render: the file, what it was made from, and where it sits in the timeline.
+/// See `freeze.rs`.
+#[derive(Clone, Debug)]
+pub struct Freeze {
+    pub mode: FreezeMode,
+    /// The rendered audio. Its length is the track's content plus the render's tail.
+    pub file: prowave_engine::AudioFile,
+    /// [`crate::freeze::fingerprint`] of the track when the render was made. When the track no
+    /// longer hashes to it, the render is stale and the track's chain plays instead.
+    pub fingerprint: u64,
+    /// The beat the file's first frame sits at: the first content on the track.
+    pub start_beat: f64,
+    /// The file's length in beats at the tempo it was rendered at.
+    pub len_beats: f64,
+    /// The chain latency, in samples, that the render removed from the front of the file so
+    /// that it lines up with where the live track plays. 0 for a source-only freeze.
+    pub latency_frames: u64,
 }
 
 /// The Sampler on a track: where its sounds come from, and its dials (see
@@ -1258,6 +1315,7 @@ impl Track {
             midi_bank: None,
             midi_fx: Vec::new(),
             summing_stack: false,
+            freeze: None,
         }
     }
 
@@ -1485,6 +1543,7 @@ impl Project {
             drums: None,
             icon: None,
             summing_stack: false,
+            freeze: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,
@@ -1556,6 +1615,7 @@ impl Project {
             drums: None,
             icon: None,
             summing_stack: false,
+            freeze: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,
