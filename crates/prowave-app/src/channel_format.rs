@@ -447,7 +447,7 @@ mod tests {
             bar: 3,
             beat: p.bar_to_beats(2.0),
         };
-        let (status, select) = crate::drop_import::import(&mut p, &stereo, Some(target), &ctx);
+        let (status, select) = crate::drop_import::import(&mut p, std::slice::from_ref(&stereo), Some(target), &ctx);
         assert!(
             status.contains("stereo") && status.contains("summed"),
             "the drop says it is summed: {status}"
@@ -457,7 +457,11 @@ mod tests {
             Some(ChannelFormat::Mono),
             "the drop does not rewrite the strip"
         );
-        assert_eq!(select.map(|(t, _)| t), Some(ti), "it landed on that track");
+        assert_eq!(
+            select.first().map(|(t, _)| *t),
+            Some(ti),
+            "it landed on that track"
+        );
         assert_eq!(p.tracks[ti].regions.len(), 2, "both regions are there");
         assert!(
             p.tracks[ti].regions.iter().any(|r| r.start_bar == 3.0),
@@ -478,12 +482,12 @@ mod tests {
         };
         let (status, select) = crate::drop_import::import(
             &mut p,
-            std::path::Path::new("/nonexistent/nope.wav"),
+            &[std::path::PathBuf::from("/nonexistent/nope.wav")],
             Some(target),
             &ctx,
         );
         assert!(status.contains("cannot import"), "{status}");
-        assert_eq!(select, None);
+        assert!(select.is_empty(), "nothing was added");
         assert!(
             p.tracks[ti].regions.is_empty(),
             "a failed drop inserts nothing"

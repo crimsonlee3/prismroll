@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} स्टीरियो है; यह मोनो ट्रैक इसे मिलाकर बजाता है। दोनों चैनल रखने के लिए स्ट्रिप को स्टीरियो पर स्विच करें।
 Mono = मोनो
 Click to switch this strip between mono and stereo. = इस स्ट्रिप को मोनो और स्टीरियो के बीच बदलने के लिए क्लिक करें।
+{} files = {} फ़ाइलें
+{} selected = {} चयनित
+added {} files at bar {} = {} फ़ाइलें बार {} पर जोड़ी गईं
+added {} files = {} फ़ाइलें जोड़ी गईं
+could not read {} = {} पढ़ी नहीं जा सकी
+Nothing was imported. = कुछ भी आयात नहीं हुआ।

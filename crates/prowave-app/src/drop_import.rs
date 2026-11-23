@@ -52,12 +52,19 @@ pub enum QuickChoice {
 }
 
 /// What the drop should do, given where it landed.
-pub fn plan(p: &Project, path: &Path, target: Option<DropTarget>) -> Plan {
-    if !crate::import::is_audio_path(path) {
+///
+/// The Quick Sampler question is asked only for **one** audio file on a software-instrument
+/// track. Several files are a stem set, and stems are audio tracks: asking once per file would
+/// be wrong, and loading several samples into one track would not keep them aligned.
+pub fn plan(p: &Project, paths: &[PathBuf], target: Option<DropTarget>) -> Plan {
+    let [one] = paths else {
+        return Plan::Import;
+    };
+    if !crate::import::is_audio_path(one) {
         return Plan::Import;
     }
     match target {
-        Some(t) if quick_sampler_for(p, t.track, path).is_some() => Plan::Ask { track: t.track },
+        Some(t) if quick_sampler_for(p, t.track, one).is_some() => Plan::Ask { track: t.track },
         _ => Plan::Import,
     }
 }
@@ -78,10 +85,29 @@ pub fn quick_sampler_for(p: &Project, ti: usize, path: &Path) -> Option<SamplerS
     Some(source(path, default_root(p, ti)?, false))
 }
 
-/// Carries out a drop that does not ask: a MIDI file becomes tracks; an audio file lands on the
-/// audio track under the pointer at the bar the preview showed, or adds a new track at the
-/// playhead when it was dropped over nothing. Returns the status line and the region to select.
+/// Carries out a drop that does not ask. One file keeps the old rules: a MIDI file becomes
+/// tracks, an audio file lands on the audio track under the pointer at the bar the preview
+/// showed, or adds a track at the playhead when dropped over nothing. Several files are a stem
+/// set: one new audio track each, **every region on the same bar**, in the order the files were
+/// selected. A file that cannot be read is named and left out; the rest still land, and a
+/// failed file never leaves a half-made track (the file is opened before its track is made).
+///
+/// Returns the status line and the regions to select.
 pub fn import(
+    p: &mut Project,
+    paths: &[PathBuf],
+    target: Option<DropTarget>,
+    ctx: &egui::Context,
+) -> (String, Vec<(usize, usize)>) {
+    if let [one] = paths {
+        let (status, select) = import_one(p, one, target, ctx);
+        return (status, select.into_iter().collect());
+    }
+    import_many(p, paths, target, ctx)
+}
+
+/// One file: the drop rules from before multi-drag (see [`import`]).
+fn import_one(
     p: &mut Project,
     path: &Path,
     target: Option<DropTarget>,
@@ -137,6 +163,63 @@ pub fn import(
         ),
         Err(e) => (trf("cannot import {}: {}", &[&name, &e]), None),
     }
+}
+
+/// Several files: one new audio track each, all regions on `target`'s bar (or the playhead's
+/// when the drop was over nothing). MIDI files still make their own tracks; the status does
+/// not claim a bar for them. See [`import`].
+fn import_many(
+    p: &mut Project,
+    paths: &[PathBuf],
+    target: Option<DropTarget>,
+    ctx: &egui::Context,
+) -> (String, Vec<(usize, usize)>) {
+    let bar = target
+        .map(|t| t.bar)
+        .unwrap_or_else(|| p.beats_to_bar(p.position_beats).floor() as u32 + 1);
+    let mut select = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let mut midi_tracks = 0usize;
+    for path in paths {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("a file")
+            .to_string();
+        if crate::midi_file::is_midi_path(path) {
+            match crate::midi_file::import_path(p, path) {
+                Ok(n) => midi_tracks += n,
+                Err(e) => failed.push(format!("{name}: {e}")),
+            }
+            continue;
+        }
+        if !crate::import::is_audio_path(path) {
+            failed.push(name);
+            continue;
+        }
+        match crate::import::import_audio_at(p, path, bar, ctx) {
+            Ok(ti) => select.push((ti, 0)),
+            Err(e) => failed.push(format!("{name}: {e}")),
+        }
+    }
+    let added = select.len() + midi_tracks;
+    let mut parts: Vec<String> = Vec::new();
+    if added > 0 {
+        parts.push(if midi_tracks == 0 {
+            trf("added {} files at bar {}", &[&added, &bar])
+        } else {
+            trf("added {} files", &[&added])
+        });
+    }
+    if !failed.is_empty() {
+        parts.push(trf("could not read {}", &[&failed.join(", ")]));
+    }
+    let status = if parts.is_empty() {
+        tr("Nothing was imported.").to_string()
+    } else {
+        parts.join("; ")
+    };
+    (status, select)
 }
 
 /// The Quick Sampler source for a file, at `root`, looping when `looped`.
@@ -335,17 +418,17 @@ mod tests {
     #[test]
     fn a_drop_on_an_instrument_track_asks_before_touching_it() {
         let (p, target) = rig();
-        let path = Path::new("/tmp/kick.wav");
-        assert_eq!(plan(&p, path, Some(target)), Plan::Ask { track: 0 });
+        let path = PathBuf::from("/tmp/kick.wav");
+        assert_eq!(plan(&p, &[path.clone()], Some(target)), Plan::Ask { track: 0 });
         // A file that is not audio, or a drop on an audio track, imports the old way.
         let mut a = p.clone();
         a.tracks[0].kind = TrackKind::Audio;
-        assert_eq!(plan(&a, path, Some(target)), Plan::Import);
+        assert_eq!(plan(&a, &[path.clone()], Some(target)), Plan::Import);
         assert_eq!(
-            plan(&p, Path::new("/tmp/song.mid"), Some(target)),
+            plan(&p, &[PathBuf::from("/tmp/song.mid")], Some(target)),
             Plan::Import
         );
-        assert_eq!(plan(&p, path, None), Plan::Import, "no track under it");
+        assert_eq!(plan(&p, &[path.clone()], None), Plan::Import, "no track under it");
     }
 
     #[test]
@@ -513,5 +596,82 @@ mod tests {
         let sampler = p.tracks[0].sampler.as_ref().expect("Optimized loaded it");
         assert!(sampler.quick.normalise);
         assert!(s.quick_sampler_ask.is_none(), "the question closed");
+    }
+
+    #[test]
+    fn a_multi_file_drop_never_asks_the_question() {
+        let (p, target) = rig();
+        let paths = vec![PathBuf::from("/tmp/a.wav"), PathBuf::from("/tmp/b.wav")];
+        assert_eq!(plan(&p, &paths, Some(target)), Plan::Import);
+    }
+
+    /// The ticket's acceptance case: a folder of stems, all six at the same bar.
+    #[test]
+    fn three_stems_dropped_at_bar_five_make_three_tracks_all_starting_at_beat_twenty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for (n, name) in ["Kick.wav", "Snare.wav", "Bass.wav"].iter().enumerate() {
+            let path = dir.path().join(name);
+            std::fs::write(&path, tone_wav(0, 4_800 + n * 1_000, 0, 220.0)).unwrap();
+            paths.push(path);
+        }
+        let ctx = egui::Context::default();
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let target = DropTarget {
+            track: 0,
+            bar: 5,
+            beat: p.bar_to_beats(4.0),
+        };
+        let (status, select) = import(&mut p, &paths, Some(target), &ctx);
+        assert_eq!(select.len(), 3, "one region per file");
+        assert_eq!(p.tracks.len(), 3, "one new audio track per file");
+        for (k, (ti, ri)) in select.iter().enumerate() {
+            let t = &p.tracks[*ti];
+            assert_eq!(t.kind, TrackKind::Audio);
+            assert_eq!(
+                t.name,
+                paths[k].file_stem().unwrap().to_str().unwrap(),
+                "named for its file, in selection order"
+            );
+            let region = &t.regions[*ri];
+            assert_eq!(region.start_bar, 5.0, "all on the same drop bar");
+            assert_eq!(
+                p.region_start_beats(region),
+                p.bar_to_beats(4.0),
+                "bar 5's start (beat 16 in 4/4)"
+            );
+        }
+        assert_eq!(status, trf("added {} files at bar {}", &[&3, &5]));
+        assert_eq!(p.selected_track, 2, "the last stem is selected");
+    }
+
+    #[test]
+    fn an_unreadable_stem_is_named_and_the_others_still_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for name in ["Kick.wav", "Snare.wav", "Bass.wav"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, tone_wav(0, 4_800, 0, 220.0)).unwrap();
+            paths.push(path);
+        }
+        paths.push(dir.path().join("Broken.wav"));
+        let ctx = egui::Context::default();
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let target = DropTarget {
+            track: 0,
+            bar: 5,
+            beat: p.bar_to_beats(4.0),
+        };
+        let (status, select) = import(&mut p, &paths, Some(target), &ctx);
+        assert_eq!(select.len(), 3, "the three readable files landed");
+        assert_eq!(p.tracks.len(), 3, "no half-made track for the fourth");
+        assert!(status.contains("added 3 files at bar 5"), "{status}");
+        assert!(status.contains("could not read"), "{status}");
+        assert!(
+            status.contains("Broken.wav"),
+            "the failed file is named: {status}"
+        );
     }
 }

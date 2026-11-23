@@ -9,16 +9,33 @@ use egui::{Pos2, Rect, Vec2};
 
 /// The payload a file drag from the browser carries.
 ///
-/// It is its own type rather than a bare path because the TrueMIDI dock also drags a path (as
-/// a `String`) and the two drops do different things.
+/// It is its own type rather than bare paths because the TrueMIDI dock also drags a path (as a
+/// `String`) and the two drops do different things. The list is in selection order, so a
+/// multi-file drop makes its tracks in the order the user picked the files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DragFile {
-    pub path: std::path::PathBuf,
+    pub paths: Vec<std::path::PathBuf>,
 }
 
 impl DragFile {
+    /// A drag of one file.
     pub fn new(path: impl Into<std::path::PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            paths: vec![path.into()],
+        }
+    }
+
+    /// A drag of several files, in selection order.
+    pub fn files(paths: Vec<std::path::PathBuf>) -> Self {
+        Self { paths }
+    }
+
+    /// The one file, when the drag carries exactly one (the Quick Sampler question).
+    pub fn single(&self) -> Option<&std::path::Path> {
+        match self.paths.as_slice() {
+            [one] => Some(one),
+            _ => None,
+        }
     }
 }
 
@@ -159,8 +176,16 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_carries_the_file_it_came_from() {
-        let f = DragFile::new("/tmp/kick.wav");
-        assert_eq!(f.path, std::path::PathBuf::from("/tmp/kick.wav"));
+    fn a_drag_carries_the_files_it_came_from_in_order() {
+        let one = DragFile::new("/tmp/kick.wav");
+        assert_eq!(one.paths, vec![std::path::PathBuf::from("/tmp/kick.wav")]);
+        assert_eq!(one.single(), Some(std::path::Path::new("/tmp/kick.wav")));
+        let three = DragFile::files(vec![
+            "/tmp/kick.wav".into(),
+            "/tmp/snare.wav".into(),
+            "/tmp/hat.wav".into(),
+        ]);
+        assert_eq!(three.paths.len(), 3, "the whole selection travels, in order");
+        assert_eq!(three.single(), None, "a multi-drag has no single file");
     }
 }

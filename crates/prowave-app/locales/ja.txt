@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} はステレオです。このモノラルトラックでは合算して再生されます。両チャンネルを保つにはストリップをステレオに切り替えてください。
 Mono = モノ
 Click to switch this strip between mono and stereo. = クリックでこのストリップをモノラルとステレオの間で切り替えます。
+{} files = {}ファイル
+{} selected = {}件選択
+added {} files at bar {} = {}ファイルを小節{}に追加しました
+added {} files = {}ファイルを追加しました
+could not read {} = {}を読み込めませんでした
+Nothing was imported. = 何も読み込まれませんでした。

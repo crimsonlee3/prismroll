@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = Stereo ang {}; pinapatugtog ito ng mono track na pinagsama. Ilipat ang strip sa Stereo upang mapanatili ang dalawang channel.
 Mono = Mono
 Click to switch this strip between mono and stereo. = I-click upang ilipat ang strip na ito sa pagitan ng mono at stereo.
+{} files = {} file
+{} selected = {} napili
+added {} files at bar {} = idinaragdag ang {} file sa bar {}
+added {} files = idinaragdag ang {} file
+could not read {} = hindi mabasa ang {}
+Nothing was imported. = Walang na-import.

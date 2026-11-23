@@ -111,7 +111,20 @@ pub fn place_audio_region(
 
 /// Adds a new audio track with one region starting at the bar under the playhead.
 pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<(), AudioError> {
-    let start_bar = p.beats_to_bar(p.position_beats).floor() + 1.0;
+    let start_bar = p.beats_to_bar(p.position_beats).floor() as u32 + 1;
+    import_audio_at(p, path, start_bar, ctx).map(|_| ())
+}
+
+/// Adds a new audio track with one region starting at `start_bar` (1-based), and returns the
+/// track's index. The file is opened before the track is made: a file that cannot be read adds
+/// nothing, so a multi-file drop never leaves a half-made track (see `drop_import`).
+pub fn import_audio_at(
+    p: &mut Project,
+    path: &Path,
+    start_bar: u32,
+    ctx: &egui::Context,
+) -> Result<usize, AudioError> {
+    let start_bar = f64::from(start_bar.max(1));
     let region = region_at(p, path, start_bar, ctx)?;
     p.tracks.push(Track {
         name: region_name(path),
@@ -158,5 +171,5 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
     // A new track takes its channel format from the file it was made from.
     crate::channel_format::set_source_format(&mut p.tracks[ti]);
     p.song_rev += 1;
-    Ok(())
+    Ok(ti)
 }
