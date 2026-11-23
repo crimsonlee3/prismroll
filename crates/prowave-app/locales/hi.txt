@@ -1388,3 +1388,4 @@ Plug-in could not start = प्लग-इन शुरू नहीं हो �
 Plug-in {} stopped working = प्लग-इन {} काम करना बंद कर चुका है
 Plug-in stopped working = प्लग-इन ने काम करना बंद कर दिया
 Still running in the background; it may be using a CPU core. = यह अभी भी बैकग्राउंड में चल रहा है; हो सकता है कि यह एक CPU कोर ले रहा हो।
+Intel-only: cannot load on this Mac = केवल Intel: इस Mac पर लोड नहीं हो सकता

@@ -124,6 +124,8 @@ struct Entry {
     latency: String,
     /// What the plug-in menus do with this row's format.
     menus: Menus,
+    /// The file is x86_64 with no arm64 slice: it cannot load on this Mac.
+    intel_only: bool,
     /// The product and format a click on "Hidden from menus" asks the menus for (none for a
     /// LADSPA effect, which has one format and no such choice).
     choice: Option<(Product, hosted_plugins::Format)>,
@@ -161,6 +163,7 @@ fn entries(hosted: &[hosted_plugins::PluginInfo], ladspa: &plugins::Catalog) -> 
                 format: info.format.name().to_string(),
                 vendor: info.vendor.clone(),
                 menus,
+                intel_only: crate::hosted_plugins::is_intel_only(info),
                 choice: (menus == Menus::Hidden).then(|| (product, info.format)),
             }
         })
@@ -171,6 +174,7 @@ fn entries(hosted: &[hosted_plugins::PluginInfo], ladspa: &plugins::Catalog) -> 
         vendor: info.maker.clone(),
         latency: String::new(),
         menus: Menus::Only,
+        intel_only: false,
         choice: None,
     }));
     all.sort_by_cached_key(|e| (e.vendor.to_lowercase(), e.name.to_lowercase()));
@@ -189,6 +193,12 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry) -> bool {
         });
         cell(ui, widths[1], |ui| {
             ui.add(text(&entry.format));
+            // A VST3 or CLAP file that is x86_64 with no arm64 slice will never load here:
+            // say so on the row, in the words that say what it means.
+            if entry.intel_only {
+                ui.label(crate::plugin_products::intel_text())
+                    .on_hover_text(tr("Intel-only: cannot load on this Mac"));
+            }
         });
         cell(ui, widths[2], |ui| {
             ui.add(text(&entry.vendor));
@@ -648,5 +658,32 @@ mod tests {
                 .find(|f| f.name() == self.format)
                 .expect("a hosted row's format has a name")
         }
+    }
+
+    /// Q19 / arch: the Plugin Manager says which rows cannot load here, in words that mean
+    /// something, so a plug-in that would silently refuse is found before it is inserted.
+    #[test]
+    fn the_manager_marks_an_intel_only_plug_in() {
+        let _prefs = prefs_for_tests(Prefs::default());
+        let intel = PluginInfo {
+            format: Format::Vst3,
+            id: "old-intel".into(),
+            name: "Old Intel".into(),
+            vendor: "Test Audio".into(),
+            path: PathBuf::from("/plug-ins/old.vst3"),
+            instrument: false,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![intel.clone()]);
+        crate::hosted_plugins::mark_intel_only_for_tests(&intel);
+        let p = crate::model::Project::demo();
+        let mut s = UiState::new();
+        s.show_plugin_manager = true;
+        let mut h = crate::ui_test::Harness::new(1000.0, 600.0);
+        h.record_widgets();
+        h.settle(|ui| show(ui.ctx(), &p, &mut s));
+        assert!(
+            h.find_label_rect("Intel-only: cannot load on this Mac").is_some(),
+            "the row says the plug-in cannot load on this Mac"
+        );
     }
 }

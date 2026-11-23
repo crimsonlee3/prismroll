@@ -117,6 +117,15 @@ fn from_tag(text: &str) -> Option<Format> {
     preference_order().into_iter().find(|f| tag(*f) == text)
 }
 
+/// The marker for a plug-in that can only run as Intel on this Mac: the words say what it
+/// means, so a row that will never load is not mistaken for one that is merely unusual. Drawn
+/// weak beside the format tag in the plug-in menus and the Plugin Manager.
+pub fn intel_text() -> egui::RichText {
+    egui::RichText::new(tr("Intel-only: cannot load on this Mac"))
+        .size(9.5)
+        .weak()
+}
+
 /// A menu row's format tag, drawn weak beside the plug-in's name.
 pub fn tag_text(format: Format) -> egui::RichText {
     egui::RichText::new(tag(format)).size(9.5).weak()

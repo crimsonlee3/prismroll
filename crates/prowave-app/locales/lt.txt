@@ -1388,3 +1388,4 @@ Plug-in could not start = Papildinio paleisti nepavyko
 Plug-in {} stopped working = Papildinys {} nustojo veikti
 Plug-in stopped working = Papildinys nustojo veikti
 Still running in the background; it may be using a CPU core. = Vis dar veikia fone; gali naudoti vieną CPU branduolį.
+Intel-only: cannot load on this Mac = Tik Intel: šiame Mac kompiuteryje neįkeliamas

@@ -1388,3 +1388,4 @@ Plug-in could not start = Liitännäistä ei voitu käynnistää
 Plug-in {} stopped working = Liitännäinen {} lakkasi toimimasta
 Plug-in stopped working = Liitännäinen lakkasi toimimasta
 Still running in the background; it may be using a CPU core. = Käy yhä taustalla; saattaa käyttää yhtä suoritinta.
+Intel-only: cannot load on this Mac = Vain Intel: ei lataudu tällä Macilla

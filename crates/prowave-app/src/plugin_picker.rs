@@ -283,7 +283,12 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
                 any = true;
                 // The format is on the row: a menu that hides a duplicate still says which
                 // format it will load.
-                let label = format!("{} ({})", info.name, crate::plugin_products::tag(info.format));
+                let mut label =
+                    format!("{} ({})", info.name, crate::plugin_products::tag(info.format));
+                if crate::hosted_plugins::is_intel_only(info) {
+                    label.push_str(" \u{2014} ");
+                    label.push_str(&tr("Intel-only: cannot load on this Mac"));
+                }
                 if row(ui, label).clicked() {
                     picked = Some(Pick::Hosted(info.clone()));
                 }
@@ -388,6 +393,9 @@ fn plugin_list(ui: &mut Ui, group: &[&PluginInfo], picked: &mut Option<Pick>) {
                     chosen = Some(info);
                 }
                 ui.label(crate::plugin_products::tag_text(info.format));
+                if crate::hosted_plugins::is_intel_only(info) {
+                    ui.label(crate::plugin_products::intel_text());
+                }
             });
         }
         if let Some(info) = chosen {
@@ -1428,5 +1436,57 @@ mod tests {
             );
             before = now.1;
         }
+    }
+
+    /// Q19 / arch: a VST3 or CLAP file that is x86_64 with no arm64 slice cannot load on this
+    /// Mac, and its row says so in words that say what it means. His TH5/TH8 are that, and the
+    /// first sign used to be a plug-in that silently refused.
+    #[test]
+    fn an_intel_only_plug_in_says_so_on_its_row() {
+        use crate::hosted_plugins::{
+            install_catalog_for_menu_tests, mark_intel_only_for_tests, Format, PluginInfo,
+        };
+        let _prefs =
+            crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
+        let vst3 = |name: &str, id: &str| PluginInfo {
+            format: Format::Vst3,
+            id: id.to_string(),
+            name: name.to_string(),
+            vendor: "Test Audio".to_string(),
+            path: std::path::PathBuf::from("/plug-ins/test.vst3"),
+            instrument: false,
+        };
+        let intel = vst3("Old Intel", "old-intel");
+        let native = vst3("Native One", "native-one");
+        let _guard = install_catalog_for_menu_tests(vec![intel.clone(), native.clone()]);
+        mark_intel_only_for_tests(&intel);
+
+        let mut h = Harness::new(1024.0, 700.0);
+        h.record_widgets();
+        let (mut search, mut picked, mut open) = (String::new(), None, true);
+        for _ in 0..4 {
+            picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
+        }
+        let field = h.find_hint_rect("Search").expect("the search field is on screen");
+        picker_click(&mut h, field.1.center(), &mut open, &mut search, &mut picked);
+        picker_frame(
+            &mut h,
+            vec![Event::Text("e".to_string())],
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        let marked = format!(
+            "Old Intel (VST3) \u{2014} {}",
+            "Intel-only: cannot load on this Mac"
+        );
+        assert!(
+            h.find_label_rect(&marked).is_some(),
+            "the Intel-only row says it cannot load here: {marked:?}"
+        );
+        assert!(
+            h.find_label_rect("Native One (VST3)").is_some(),
+            "a native plug-in's row is unchanged"
+        );
     }
 }

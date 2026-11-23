@@ -1388,3 +1388,4 @@ Plug-in could not start = 插件无法启动
 Plug-in {} stopped working = 插件 {} 已停止工作
 Plug-in stopped working = 插件已停止工作
 Still running in the background; it may be using a CPU core. = 仍在后台运行；可能占用一个 CPU 核心。
+Intel-only: cannot load on this Mac = 仅限 Intel：无法在此 Mac 上载入

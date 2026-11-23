@@ -1388,3 +1388,4 @@ Plug-in could not start = El plug-in no ha podido iniciarse
 Plug-in {} stopped working = El plug-in {} ha dejado de funcionar
 Plug-in stopped working = El plug-in ha dejado de funcionar
 Still running in the background; it may be using a CPU core. = Sigue ejecutándose en segundo plano; puede estar usando un núcleo de la CPU.
+Intel-only: cannot load on this Mac = Solo Intel: no puede cargarse en este Mac

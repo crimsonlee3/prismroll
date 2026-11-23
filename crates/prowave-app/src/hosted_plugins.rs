@@ -20,6 +20,7 @@
 use prowave_engine::{BlockEffect, Fx, PLUGIN_BLOCK};
 use prowave_plugin_host as host;
 pub use prowave_plugin_host::{Format, Instance, PluginInfo};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -100,6 +101,10 @@ struct Rack {
     repaint: Option<egui::Context>,
     /// The plug-ins whose crash has already been reported, so the app-wide notice says it once.
     reported_crashes: Vec<u32>,
+    /// The CLAP and VST3 plug-ins that are Intel-only (an x86_64 slice and no arm64 one), by
+    /// format and id: they cannot load on an Apple-silicon Mac, and the menus and the Plugin
+    /// Manager say so. Read from the scan, cached with it.
+    intel_only: HashSet<(Format, String)>,
     /// `--layout-shots` pictures of the plug-in menus list these stand-ins for third-party
     /// plug-ins after the real catalog, so the picture is the same on a machine with none
     /// installed (see [`install_shot_catalog`]). Empty in the app.
@@ -111,7 +116,14 @@ impl Rack {
     /// counts the change and asks for a new picture.
     fn rebuild(&mut self) {
         let mut catalog = self.audio_units.clone();
-        catalog.extend(self.files.iter().flat_map(|f| f.plugins.iter().cloned()));
+        catalog.extend(self.files.iter().flat_map(|f| f.plugins.iter().map(|p| p.info.clone())));
+        self.intel_only = self
+            .files
+            .iter()
+            .flat_map(|f| f.plugins.iter())
+            .filter(|p| p.intel)
+            .map(|p| (p.info.format, p.info.id.clone()))
+            .collect();
         // The shot stand-ins outlive the scan's rebuilds, so a picture does not change under it.
         catalog.extend(self.shot_catalog.iter().cloned());
         sort(&mut catalog);
@@ -733,6 +745,20 @@ pub fn loaded() -> Vec<(String, Format, usize)> {
         .collect()
 }
 
+/// Whether `info` can only run as Intel on this Mac. True for a CLAP or VST3 file whose binary
+/// is x86_64 with no arm64 slice — it refuses to load on Apple silicon, and the menus and the
+/// Plugin Manager say so instead of leaving it to a failed load. Audio Units are not marked:
+/// their catalog entries carry no file, and a plug-in is never labelled on a guess.
+pub fn is_intel_only(info: &PluginInfo) -> bool {
+    rack().intel_only.contains(&(info.format, info.id.clone()))
+}
+
+/// `info` marked Intel-only, for the tests (the scan is what marks a real one).
+#[cfg(test)]
+pub fn mark_intel_only_for_tests(info: &PluginInfo) {
+    rack().intel_only.insert((info.format, info.id.clone()));
+}
+
 /// The installed plug-ins found so far, sorted by vendor and name.
 pub fn catalog() -> Vec<PluginInfo> {
     rack().catalog.clone()
@@ -768,6 +794,8 @@ pub fn install_catalog_for_menu_tests(
     rack.catalog = catalog;
     sort(&mut rack.catalog);
     rack.scan = Scan::Done;
+    // The Intel-only table belongs to the previous test's catalog: a test starts with none.
+    rack.intel_only.clear();
     drop(rack);
     guard
 }
@@ -845,13 +873,79 @@ fn sort(catalog: &mut [PluginInfo]) {
     });
 }
 
+/// Whether the binary at `path` can only run as Intel: it holds an x86_64 slice and no arm64 one.
+/// `path` is the plug-in file a scan listed, or a bundle (its executable is read). A file whose
+/// header cannot be read is **not** marked: a plug-in is never labelled Intel on a guess.
+fn intel_only(path: &Path) -> bool {
+    let binary = if path.is_dir() {
+        let macos = path.join("Contents").join("MacOS");
+        let Ok(entries) = std::fs::read_dir(&macos) else {
+            return false;
+        };
+        let Some(file) = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .find(|path| path.is_file())
+        else {
+            return false;
+        };
+        file
+    } else {
+        path.to_path_buf()
+    };
+    // The header and a fat file's table are all that is read: a plug-in binary can be large.
+    let mut head = [0u8; 4096];
+    let read = std::fs::File::open(&binary)
+        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
+        .unwrap_or(0);
+    let (x86_64, arm64) = arches(&head[..read]);
+    x86_64 && !arm64
+}
+
+/// The architectures a Mach-O file holds: (x86_64, arm64). Only the header and a fat file's table
+/// are looked at; anything unrecognised is (false, false).
+fn arches(head: &[u8]) -> (bool, bool) {
+    const CPU_X86_64: u32 = 0x0100_0007;
+    const CPU_ARM64: u32 = 0x0100_000c;
+    let be = |at: usize| -> Option<u32> {
+        head.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let le = |at: usize| -> Option<u32> {
+        head.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    // A thin file: MH_MAGIC_64 / MH_MAGIC, little-endian on disk, with its one CPU type.
+    if matches!(le(0), Some(0xfeed_facf) | Some(0xfeed_face)) {
+        let cpu = le(4).unwrap_or(0);
+        return (cpu == CPU_X86_64, cpu == CPU_ARM64);
+    }
+    // A fat (universal) file: FAT_MAGIC (or FAT_MAGIC_64), big-endian, then one entry per
+    // architecture with its CPU type first.
+    let stride = match be(0) {
+        Some(0xcafe_babe) => 20,
+        Some(0xcafe_babf) => 32,
+        _ => return (false, false),
+    };
+    let mut x86_64 = false;
+    let mut arm64 = false;
+    for index in 0..be(4).unwrap_or(0).min(64) as usize {
+        match be(8 + index * stride) {
+            Some(CPU_X86_64) => x86_64 = true,
+            Some(CPU_ARM64) => arm64 = true,
+            _ => {}
+        }
+    }
+    (x86_64, arm64)
+}
+
 /// One line of the scan's output and of the cache: tabs and line ends in a name become spaces.
 fn field(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ")
 }
 
-fn plugin_line(info: &PluginInfo) -> String {
-    format!(
+fn plugin_line(info: &PluginInfo, intel: bool) -> String {
+    let mut line = format!(
         "plugin\t{}\t{}\t{}\t{}",
         field(&info.id),
         field(&info.name),
@@ -861,15 +955,19 @@ fn plugin_line(info: &PluginInfo) -> String {
         } else {
             "effect"
         }
-    )
+    );
+    if intel {
+        line.push_str("\tintel");
+    }
+    line
 }
 
-fn parse_plugin_line(line: &str, format: Format, path: &Path) -> Option<PluginInfo> {
+fn parse_plugin_line(line: &str, format: Format, path: &Path) -> Option<ScannedPlugin> {
     let mut parts = line.split('\t');
     if parts.next() != Some("plugin") {
         return None;
     }
-    Some(PluginInfo {
+    let info = PluginInfo {
         format,
         id: parts.next()?.to_string(),
         name: parts.next()?.to_string(),
@@ -877,6 +975,11 @@ fn parse_plugin_line(line: &str, format: Format, path: &Path) -> Option<PluginIn
         path: path.to_path_buf(),
         // Our DAW: older caches have no fifth field (all effects then).
         instrument: parts.next() == Some("instrument"),
+    };
+    // Older caches have no sixth field: nothing is Intel-only until a scan says so.
+    Some(ScannedPlugin {
+        info,
+        intel: parts.next() == Some("intel"),
     })
 }
 
@@ -892,8 +995,10 @@ pub fn run_scan_if_requested(args: &[std::ffi::OsString]) -> bool {
     if let (Some(format), Some(path)) = (format, args.get(at + 2)) {
         match host::scan_file(format, Path::new(path)) {
             Ok(found) => {
+                // One read of the file's binary: every plug-in in a file has the same arches.
+                let intel = intel_only(Path::new(path));
                 for info in &found {
-                    println!("{}", plugin_line(info));
+                    println!("{}", plugin_line(info, intel));
                 }
                 println!("done");
             }
@@ -918,13 +1023,20 @@ fn stamp(path: &Path) -> u64 {
     of(path).max(if inner.is_dir() { of(&inner) } else { 0 })
 }
 
+/// One plug-in a scan found, and whether its file is Intel-only.
+#[derive(Clone, Debug, PartialEq)]
+struct ScannedPlugin {
+    info: PluginInfo,
+    intel: bool,
+}
+
 /// One scanned file as the cache keeps it.
 #[derive(Clone, Debug, PartialEq)]
 struct Scanned {
     format: Format,
     path: PathBuf,
     stamp: u64,
-    plugins: Vec<PluginInfo>,
+    plugins: Vec<ScannedPlugin>,
 }
 
 /// A plug-in file on disk now, with the stamp that tells whether it changed.
@@ -975,8 +1087,8 @@ fn cache_text(files: &[Scanned]) -> String {
             file.stamp,
             field(&file.path.to_string_lossy())
         ));
-        for info in &file.plugins {
-            out.push_str(&plugin_line(info));
+        for plugin in &file.plugins {
+            out.push_str(&plugin_line(&plugin.info, plugin.intel));
             out.push('\n');
         }
     }
@@ -999,8 +1111,8 @@ fn parse_cache(text: &str) -> Vec<Scanned> {
                 });
             }
         } else if let Some(file) = files.last_mut() {
-            if let Some(info) = parse_plugin_line(line, file.format, &file.path) {
-                file.plugins.push(info);
+            if let Some(plugin) = parse_plugin_line(line, file.format, &file.path) {
+                file.plugins.push(plugin);
             }
         }
     }
@@ -1219,7 +1331,16 @@ mod tests {
                 format: Format::Clap,
                 path: PathBuf::from("/plug-ins/test.clap"),
                 stamp: 42,
-                plugins: vec![info("One"), info("Two")],
+                plugins: vec![
+                    ScannedPlugin {
+                        info: info("One"),
+                        intel: true,
+                    },
+                    ScannedPlugin {
+                        info: info("Two"),
+                        intel: false,
+                    },
+                ],
             },
             Scanned {
                 format: Format::Vst3,
@@ -1231,12 +1352,12 @@ mod tests {
         let read = parse_cache(&cache_text(&files));
         assert_eq!(read.len(), 2);
         assert_eq!(read[0].plugins.len(), 2);
-        assert_eq!(read[0].plugins[1].name, "Two");
+        assert_eq!(read[0].plugins[1].info.name, "Two");
         assert_eq!(
-            read[0].plugins[0].vendor, "Test Vendor",
+            read[0].plugins[0].info.vendor, "Test Vendor",
             "a tab becomes a space"
         );
-        assert_eq!(read[0].plugins[0].path, files[0].path);
+        assert_eq!(read[0].plugins[0].info.path, files[0].path);
         assert_eq!((read[1].format, read[1].stamp), (Format::Vst3, 7));
         assert!(read[1].plugins.is_empty(), "a file that failed stays known");
     }
@@ -1293,7 +1414,10 @@ mod tests {
             format,
             path: PathBuf::from(path),
             stamp,
-            plugins,
+            plugins: plugins
+                .into_iter()
+                .map(|info| ScannedPlugin { info, intel: false })
+                .collect(),
         }
     }
 
@@ -1355,6 +1479,112 @@ mod tests {
         );
     }
 
+
+
+    /// The Intel-only flag rides the scan line and the cache: a plug-in whose file is x86_64
+    /// with no arm64 slice is the one that refuses to load on his M1 (his TH5/TH8), and the
+    /// menus must not have to guess it again after a restart.
+    #[test]
+    fn the_intel_only_flag_rides_the_scan_line_and_the_cache() {
+        let native = info("Native");
+        let mut intel = info("IntelOnly");
+        intel.format = Format::Vst3;
+        intel.path = PathBuf::from("/plug-ins/intel.vst3");
+        let file = Scanned {
+            format: Format::Vst3,
+            path: PathBuf::from("/plug-ins/intel.vst3"),
+            stamp: 5,
+            plugins: vec![
+                ScannedPlugin {
+                    info: intel.clone(),
+                    intel: true,
+                },
+                ScannedPlugin {
+                    info: native.clone(),
+                    intel: false,
+                },
+            ],
+        };
+        let text = cache_text(std::slice::from_ref(&file));
+        assert!(
+            text.contains("\tintel"),
+            "the line says it: {text:?}"
+        );
+        let read = parse_cache(&text);
+        assert!(read[0].plugins[0].intel, "and it reads back");
+        assert!(!read[0].plugins[1].intel);
+        // A cache from before this change has no sixth field: nothing is marked.
+        let old = parse_cache("file\tVST3\t5\t/plug-ins/intel.vst3\nplugin\ta\tA\tV\teffect\n");
+        assert_eq!(old.len(), 1);
+        assert!(!old[0].plugins[0].intel, "an old cache marks nothing");
+    }
+
+    /// The reader behind the mark: an Intel-only binary is marked, a universal or arm64 one is
+    /// not, and an unreadable file is not guessed at.
+    #[test]
+    fn the_mach_o_reader_marks_only_intel_only_binaries() {
+        let dir = std::env::temp_dir().join(format!("prowave-arch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let thin_x86 = {
+            let mut v = vec![0xcf, 0xfa, 0xed, 0xfe];
+            v.extend(0x0100_0007u32.to_le_bytes());
+            v
+        };
+        let thin_arm = {
+            let mut v = vec![0xcf, 0xfa, 0xed, 0xfe];
+            v.extend(0x0100_000cu32.to_le_bytes());
+            v
+        };
+        let fat = |cpus: &[u32]| {
+            let mut v = 0xcafe_babeu32.to_be_bytes().to_vec();
+            v.extend((cpus.len() as u32).to_be_bytes());
+            for cpu in cpus {
+                v.extend(cpu.to_be_bytes());
+                v.extend(0u32.to_be_bytes());
+                v.extend(0u32.to_be_bytes());
+                v.extend(0u32.to_be_bytes());
+                v.extend(0u32.to_be_bytes());
+            }
+            v
+        };
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        assert!(intel_only(&write("intel", &thin_x86)), "x86_64 only");
+        assert!(!intel_only(&write("native", &thin_arm)), "arm64 only");
+        assert!(
+            !intel_only(&write("universal", &fat(&[0x0100_0007, 0x0100_000c]))),
+            "universal runs natively"
+        );
+        assert!(
+            intel_only(&write("two-intel", &fat(&[0x0100_0007, 0x0100_0007]))),
+            "a fat file of x86_64 slices is still Intel-only"
+        );
+        assert!(!intel_only(&write("garbage", b"not a mach-o")), "not a guess");
+        assert!(!intel_only(&dir.join("missing")), "a file that is not there");
+        // A bundle: the executable inside it is what is read.
+        let bundle = dir.join("Thing.vst3");
+        std::fs::create_dir_all(bundle.join("Contents").join("MacOS")).unwrap();
+        std::fs::write(bundle.join("Contents").join("MacOS").join("Thing"), &thin_x86).unwrap();
+        assert!(intel_only(&bundle), "a VST3 bundle's executable");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The table the menus ask
+    #[test]
+    fn only_the_plug_ins_a_scan_marked_are_intel_only() {
+        let native = info("Native");
+        let mut intel = info("IntelOnly");
+        intel.format = Format::Vst3;
+        intel.id = "org.test.intel".to_string();
+        assert!(!is_intel_only(&native), "a fresh test rack marks none");
+        mark_intel_only_for_tests(&intel);
+        assert!(is_intel_only(&intel), "the marked one");
+        assert!(!is_intel_only(&native), "and not its neighbour");
+    }
 
     /// A crash is reported once, by name, and only for a plug-in that really ended — the app-wide
     /// notice must not repeat itself every frame, and must not name a plug-in that is fine.
