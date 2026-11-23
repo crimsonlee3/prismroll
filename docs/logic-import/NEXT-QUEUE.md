@@ -1,0 +1,115 @@
+# Queue — Traven, 2026-11-23 (stated during the Logic-import phase)
+
+His words are quoted; where I describe Logic's behaviour it is from the manual and the reference
+photos, and anything I have not verified is marked **verify**. These are tickets for the PMO to
+sequence, not work taken on inside the import phase — except Q4, which is small enough to fold in.
+
+---
+
+## Q1 — Drag-and-drop preview: Logic's animation, from the file browser and Finder
+
+> "we need to do a better animation for drag and drop it needs to be more similar to Logic's
+> animation when you drag and drop from the file Explorer"
+
+Logic shows a translucent ghost of the region under the pointer, the track it will land on lit
+up, and a vertical insertion line at the bar where it will start; the ghost carries the file name
+and length. Dropping inserts at that bar, at that track.
+
+- **Where:** `crates/prowave-app/src/{tracks_area,file_browser}.rs` — the egui drag payload and
+  the preview painting.
+- **Accept:** a dragged file paints a ghost with name and target bar, lights the target track, and
+  the region lands exactly where the ghost showed; a screenshot test (`--screenshot`) plus a click
+  test for the drop bar.
+- **Size:** M. No dependency.
+
+## Q2 — Quick Sampler drop asks Optimized or Original
+
+> "in quick sampler the drag and drop right when you drag and drop from the file Explorer it should
+> give you that optimized or original the same way logic kind of does and ask you how you want it"
+
+A drop on a software-instrument track should ask, the way Logic does, whether the sample comes in
+optimised (trim, detect root note and tempo, set the loop) or as-is.
+
+- **Where:** `quick_sampler_ui.rs`, `main.rs` (`quick_sampler_for`), `inspector::use_sampler`,
+  `sampler_load.rs`.
+- **Verify:** Logic's exact wording and options before building — do not invent a dialog.
+- **Accept:** dropping a file on a Quick Sampler track asks; Optimized trims/roots/loops and the
+  sampler plays at the detected pitch; Original is byte-for-byte the same sample, unchanged;
+  cancelling leaves the track alone.
+- **Size:** M–L (the analysis is the work). Depends on Q1 for the drop itself.
+
+## Q3 — Favourite folders in the file browser
+
+> "in File Explorer, I should have a way to, like, favorite a bookmark folder, so I don't always
+> have to go through a bunch of folders"
+
+- **Where:** `crates/prowave-app/src/file_browser.rs` plus the settings that already persist
+  (`audio_prefs`, `recent_files`), a "Favourites" section above the tree, star/unstar inline.
+- **Accept:** starring a folder puts it at the top, it survives a restart, and a missing favourite
+  is shown as unavailable instead of vanishing silently.
+- **Size:** S–M. No dependency.
+
+## Q4 — A plug-in's window opens when you insert the plug-in
+
+> "when I load a plugin, the interface needs just pop up … right now I'm having to go click and pop up"
+
+Logic opens the plug-in window on insert.
+
+- **Where:** every path that inserts an effect — `plugin_picker.rs`, `fx_ui.rs`, `mixer.rs`,
+  `menus.rs` — sets `mixer.fx_window = Some((track, slot))`; the hosted-AU path already does this
+  for the hosted browser (`main.rs` demo path sets it), so most of it is wiring.
+- **Accept:** inserting from the mixer, from the picker and from the menu opens the window; a
+  second insert replaces the shown window; closing it does not close the plug-in.
+- **Size:** S. **Fold into this phase's usability item** rather than the queue.
+
+## Q5 — The tracks show where they go, and a bus shows what feeds it
+
+> "my tracks need to show just like in logic … what they're sent to. So if I have a track, it goes
+> to a group … to the right of that track it needs to show the group, or if I click on a bus it
+> should automatically show me that track going to the bus"
+
+What Logic actually does — and it is not in the arrange headers: the **mixer channel strips** carry
+the routing. Each strip has Sends slots and an Output slot; an Aux strip shows its *Input* slot
+(the bus it listens to); the Mixer is laid out in signal-flow order, tracks then Aux then Output.
+Logic's **Track Inspector** shows the same for the selected track. So "like Logic" = the strip
+shows it, not the arrange row.
+
+Two shapes to choose from (Traven to pick — that is the one open question):
+1. **A routing chip in the track header** in the arrange area: `→ Bus 3` next to the name, clickable
+   to select that bus strip; selecting a bus highlights its feeders and dims the rest.
+2. **A routing column in the Mixer's Tracks view**, Logic-style: each track row carries its Output
+   and its Sends as small slots, and the selected bus's row shows its Input.
+
+- **Where:** `mixer.rs` (strip slots), `tracks_area.rs` (header chip), `model.rs`
+  (`aux_bus_of`, `sends`), `groups.rs`.
+- **Depends on:** `team/routing` importing the real graph — a display of a graph we do not import
+  would be a dead control.
+- **Accept:** every track shows its destination; clicking a destination selects the strip; selecting
+  a bus shows its feeders and only them; a project with no routing shows nothing, not an empty chip.
+- **Size:** M.
+
+## Q6 — A track knows whether it is mono or stereo
+
+> "tracks need to automatically know when something needs to be stereo or mono"
+
+Logic gives every strip a channel format, mono or stereo, chosen from what is on it — the audio
+file's channel count, the instrument's samples — and shows it at the bottom of the strip.
+
+- **Where:** `model.rs` (a format per track, next to `TrackKind`), `engine_sync.rs` (`Route`… the
+  engine route already carries `stereo`), the audio import path (`import.rs` knows the file's
+  channels) and the instrument paths (`quick_sampler`, `instrument`).
+- **Accept:** a mono file imports to a mono track and plays its one channel down the middle; a
+  stereo file to a stereo track; a stereo file dropped on a mono track is reported, not silently
+  summed; the format is visible and changeable, and changing it is not a no-op.
+- **Size:** M. Pairs with Q5 (the chip and the format indicator are the same strip information).
+
+---
+
+## What is *not* in this queue but came out of the phase
+
+- Three `flex_edit` tests fail on build 45 itself (`quantize_moves_the_hits…`,
+  `pitch_is_corrected…`, `a_region_can_follow_the_project_tempo`). They are item 6's starting
+  point, and the QC gate cannot pass until they are fixed or waived.
+- The phase file's auth recipe (`AUTH=$(cat …)`) is wrong — the file is a script, run it.
+- Traven's `test 3.logicx` has **no automation of any kind** (13 empty Automation sequences), so
+  automation placement can only be validated against the projects that do carry lanes.

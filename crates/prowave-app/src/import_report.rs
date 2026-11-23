@@ -40,13 +40,21 @@ pub fn show(ctx: &egui::Context, s: &mut UiState) {
         .default_pos(pos)
         .default_size(size)
         .max_height(size.y)
-        .min_width(420.0)
+        // The window's width is pinned to the box `pos` was centred for: with a smaller
+        // minimum egui shrank it to the content and the centred `default_pos` left it ~35 px
+        // left of centre (QC, item 7 note).
+        .min_width(size.x)
         .show(ctx, |ui| {
             ui.label(egui::RichText::new(done.headline()).strong());
             ui.separator();
             egui::ScrollArea::vertical()
                 .max_height(body)
                 .auto_shrink([false, false])
+                // A report longer than the window must say so: the cut line at the fold alone
+                // read as clipped text (QC, item 7 note).
+                .scroll_bar_visibility(
+                    egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                )
                 .show(ui, |ui| {
                     let mut font = egui::TextStyle::Monospace.resolve(ui.style());
                     font.size = 12.0;
@@ -78,6 +86,7 @@ pub fn show(ctx: &egui::Context, s: &mut UiState) {
     if !open || close {
         s.show_import_report = false;
     }
+
 }
 
 /// The report as plain text: the status bar's headline, then every group and line. The Copy
