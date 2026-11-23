@@ -369,6 +369,34 @@ impl Bundle {
     }
 }
 
+/// A marker event (48 bytes): a `0x12` head with its tick, one `0x88` data line (text slot at
+/// +0, kind at +8, length at +12) and a second all-zero `0x88` line.
+fn marker_event(tick: u32, slot: u32, length: u32, flags: u8) -> Vec<u8> {
+    let mut ev = vec![0u8; 48];
+    put_u16(&mut ev, 0, 0x12);
+    put_u32(&mut ev, 4, tick);
+    ev[15] = flags;
+    ev[16 + 7] = 0x88;
+    put_u32(&mut ev, 16, slot);
+    put_u32(&mut ev, 16 + 12, length);
+    ev[32 + 7] = 0x88;
+    ev
+}
+
+/// A text record (`qSxT`): its slot in the header at +10, the text NUL-terminated from
+/// payload +98 (where Logic's saves put it; a name Logic renamed is an RTF document there).
+fn text_record(template: &[u8], slot: u16, text: &str) -> Vec<u8> {
+    let mut raw = template[0..36].to_vec();
+    raw[0..4].copy_from_slice(b"qSxT");
+    put_u16(&mut raw, 0x0a, slot);
+    let mut pay = vec![0u8; 98];
+    pay.extend_from_slice(text.as_bytes());
+    pay.push(0);
+    put_u32(&mut raw, 0x1c, pay.len() as u32);
+    raw.extend(pay);
+    raw
+}
+
 fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let donor = root.join("F4b_midinotes.logicx");
@@ -563,6 +591,115 @@ fn main() {
         strips.sample(name, hz);
     }
     strips.done();
+
+    // ---- SYNTHETIC_arrangement: a tempo curve, markers, the cycle and a region colour ----
+    // Built on the strips fixture so the app can import it whole (tracks and regions). The
+    // donor's marker triple is empty; this fills it, adds a tempo point run, turns Cycle on
+    // with a locator range that is not the donor's default (bar 2 to bar 6) and gives the
+    // bar-1 region the colour index (24 + 12) a Logic Color-window swatch writes.
+    let mut arrangement = strips_records.clone();
+    // The cycle locators: payload +400/+408 (and Logic's mirror at +1100/+1108) in ticks from
+    // bar 1 at 38400; byte +194 is the Cycle switch.
+    {
+        let pos = arrangement
+            .iter()
+            .position(|r| tag(r) == b"gnoS")
+            .expect("song record");
+        let at = 36;
+        put_u32(&mut arrangement[pos], at + 194, 1);
+        put_u32(&mut arrangement[pos], at + 894, 1);
+        for (mirror, value) in [(0, 42_240u64), (8, 57_600), (700, 42_240), (708, 57_600)] {
+            arrangement[pos][at + 400 + mirror..at + 400 + mirror + 8]
+                .copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    // The tempo track: 120 at bar 1, 60 at bar 2 (beat 4), 90 at bar 3 (beat 8). A Logic
+    // tempo curve is a run of these points, so three prove none after the first is dropped.
+    {
+        let pos = arrangement
+            .iter()
+            .position(|r| tag(r) == b"qSvE" && &payload(r)[..2] == [0x60, 0])
+            .expect("tempo sequence");
+        let old = arrangement[pos].clone();
+        let body = &old[36..];
+        let head = body[0..16].to_vec();
+        let data = body[16..32].to_vec();
+        let mut pay = Vec::new();
+        for (tick, bpm) in [(38_400u32, 120.0f64), (42_240, 60.0), (46_080, 90.0)] {
+            let mut ev = head.clone();
+            put_u32(&mut ev, 4, tick);
+            ev[15] = 0;
+            let mut line = data.clone();
+            put_u32(&mut line, 0, (bpm * 10_000.0) as u32);
+            put_u32(&mut line, 8, 0);
+            pay.extend_from_slice(&ev);
+            pay.extend_from_slice(&line);
+        }
+        pay.extend_from_slice(&body[body.len() - 16..]); // the 0xf1 end line
+        let mut raw = old[0..36].to_vec();
+        put_u32(&mut raw, 0x1c, pay.len() as u32);
+        raw.extend(pay);
+        arrangement[pos] = raw;
+    }
+    // The marker track: the donor's triple after the 0x11 one, empty until now. Two markers:
+    // "Intro" at bar 1 (a plain text record) and "Chorus" at bar 3 (the RTF record a Logic
+    // rename writes).
+    {
+        let pos = arrangement
+            .iter()
+            .position(|r| {
+                tag(r) == b"qSvE" && u32_at(r, 0x08) == 0x40000 && u16_at(r, 0x06) == 0x16
+            })
+            .expect("marker sequence");
+        let old = arrangement[pos].clone();
+        let mut pay = Vec::new();
+        for (tick, slot, length, flags) in [(38_400u32, 4u16, 0u32, 0u8), (46_080, 8, 1, 0x80)] {
+            pay.extend_from_slice(&marker_event(tick, u32::from(slot), length, flags));
+        }
+        pay.extend_from_slice(&[
+            0xf1, 0, 0, 0, 0xff, 0xff, 0xff, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]);
+        let mut raw = old[0..36].to_vec();
+        put_u32(&mut raw, 0x1c, pay.len() as u32);
+        raw.extend(pay);
+        arrangement[pos] = raw;
+    }
+    let text_header = arrangement
+        .iter()
+        .find(|r| tag(r) == b"qSvE")
+        .expect("a header template")[0..36]
+        .to_vec();
+    arrangement.push(text_record(&text_header, 4, "Intro"));
+    arrangement.push(text_record(
+        &text_header,
+        8,
+        r"{\rtf1\ansi\ansicpg1252{\fonttbl\f0\fnil HelveticaNeue;}{\colortbl;\red255\green255\blue255;}\pard\f0\fs24 Chorus}",
+    ));
+    // The bar-1 region's colour: the ninth byte past the padded name of its `qeSM`.
+    {
+        let pos = arrangement
+            .iter()
+            .position(|r| {
+                tag(r) == b"qeSM" && u32_at(r, 0x08) == REGION_IDX && u16_at(r, 0x06) == 0x17
+            })
+            .expect("region sequence header");
+        let len = u16_at(&arrangement[pos], 0x34) as usize;
+        let mut end = 0x34 + 2 + len;
+        end += end & 1;
+        arrangement[pos][end + 9] = 36;
+    }
+    let arr = Bundle::new(&root, "SYNTHETIC_arrangement.logicx");
+    arr.metadata(&donor);
+    arr.project_data(&header, &arrangement);
+    for (name, hz) in [
+        ("kick.wav", 60.0),
+        ("snare.wav", 180.0),
+        ("hat.wav", 900.0),
+        ("vox.wav", 440.0),
+    ] {
+        arr.sample(name, hz);
+    }
+    arr.done();
 
     // ---- SYNTHETIC_34: 3/4, a one-bar region at bar 3 ------------------------------------
     let mut threefour = records.clone();

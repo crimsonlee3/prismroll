@@ -14,7 +14,10 @@
 use crate::drum_kit::{DrumsUse, PadUse};
 use crate::i18n::tr;
 use crate::hosted_plugins::{self, Format};
-use crate::model::{Note, Project, Region, RegionParams, SamplerUse, Track, TrackKind};
+use crate::model::{
+    Marker, Note, Project, Region, RegionParams, SamplerUse, TempoPoint, Track, TrackKind,
+    MARKER_COLORS,
+};
 use crate::sampler_load::SamplerSource;
 use crate::stock_plugin_state::StockState;
 use prowave_engine::drum_machine::{PadKind, PADS};
@@ -52,6 +55,9 @@ pub struct Imported {
     pub stock_settings: Vec<String>,
     /// Sample files an instrument names that were not found in the bundle.
     pub samples_missing: Vec<String>,
+    /// Regions that carry a Logic palette colour, one line per region. Pro Wave has no
+    /// per-region colour, so this says what was kept in the project but not applied.
+    pub region_colours: Vec<String>,
 }
 
 impl Imported {
@@ -132,11 +138,12 @@ impl Imported {
     /// with a literal key, so the completeness test sees them (see `i18n`).
     pub fn sections(&self) -> Vec<(String, Vec<String>)> {
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-        if !self.plugins_unmatched.is_empty() {
-            groups.push((
-                tr("Could not be placed").to_string(),
-                self.plugins_unmatched.clone(),
-            ));
+        // One group for everything that could not be placed on the project as it stands:
+        // plug-ins and, beside them, the region colours Pro Wave has no field for.
+        if !self.plugins_unmatched.is_empty() || !self.region_colours.is_empty() {
+            let mut lines = self.plugins_unmatched.clone();
+            lines.extend(self.region_colours.iter().cloned());
+            groups.push((tr("Could not be placed").to_string(), lines));
         }
         if !self.plugins_substituted.is_empty() {
             groups.push((
@@ -661,6 +668,71 @@ fn import_signatures(p: &mut Project, signatures: &[(u32, u8, u8)], ppq: f64) {
     p.tidy_signatures();
 }
 
+/// Logic's tempo track → the project's tempo map. The first point is the start tempo; every
+/// later one is a change at its beat. Logic stores a tempo *curve* as a run of sampled points
+/// (one per division, each holding until the next), so every point is imported and none is
+/// collapsed to a ramp: the beat → seconds mapping is the one Logic's own stored times obey.
+fn import_tempo(p: &mut Project, tempos: &[song::TempoPoint], ppq: f64) {
+    let Some(first) = tempos.first() else {
+        return;
+    };
+    p.tempo = (first.bpm as f32).clamp(crate::model::MIN_BPM, crate::model::MAX_BPM);
+    p.tempo_ramp = first.ramp;
+    p.tempo_changes = tempos
+        .iter()
+        .skip(1)
+        .map(|t| TempoPoint {
+            beat: f64::from(t.tick) / ppq,
+            bpm: t.bpm as f32,
+            ramp: t.ramp,
+        })
+        .collect();
+    p.tidy_tempo();
+}
+
+/// Logic's marker track → the Marker track, in beats from bar 1. Logic's marker length (1 is
+/// its "to the next marker", shown as ∞) is not carried: every Pro Wave marker runs to the
+/// next one. Logic's marker colour is not in the marker's event, so the palette's colours are
+/// assigned in order.
+fn import_markers(p: &mut Project, markers: &[song::Marker], ppq: f64) {
+    p.markers.clear();
+    for (i, marker) in markers.iter().enumerate() {
+        let name = marker.name.trim();
+        p.markers.push(Marker {
+            beat: f64::from(marker.tick) / ppq,
+            name: if name.is_empty() {
+                format!("Marker {}", i + 1)
+            } else {
+                name.to_string()
+            },
+            color: MARKER_COLORS[i % MARKER_COLORS.len()],
+        });
+    }
+    p.tidy_markers();
+}
+
+/// Logic's cycle locators → the transport's cycle, in beats from bar 1. Logic has no Skip
+/// Cycle flag: the button swaps the two stored locators, so a swapped pair is put back in
+/// order (a range) here. Returns whether the project carried a cycle range at all.
+fn import_cycle(p: &mut Project, cycle: Option<song::Cycle>, ppq: f64) {
+    let Some(cycle) = cycle else {
+        return;
+    };
+    let left = f64::from(cycle.left.min(cycle.right)) / ppq;
+    let right = f64::from(cycle.left.max(cycle.right)) / ppq;
+    p.cycle = cycle.on;
+    p.cycle_start = left;
+    p.cycle_end = right;
+}
+
+/// The palette index of a region colour the user chose, as opposed to one of Logic's
+/// automatic colours. A colour picked in Logic's Color window is stored as `24 + swatch`;
+/// automatic ones are below 24 (measured: 9 for a MIDI region, 16 for an audio region, both
+/// on the real project and on Logic's own saves).
+fn explicit_region_colour(colour: u8) -> Option<u8> {
+    (colour >= 24).then_some(colour)
+}
+
 /// Reads a Logic project into `p`, matching plug-ins against `catalog` (the installed
 /// plug-ins). Tests pass a synthetic catalog; the app passes `hosted_plugins::catalog()`.
 pub fn import_with_catalog(
@@ -680,14 +752,19 @@ pub fn import_with_catalog(
         .map_err(|e| Error::Read(format!("{}: {e}", data_path.display())))?;
     let song = song::read_song(&data).map_err(|e| Error::Read(e.to_string()))?;
 
-    // Logic's tempo map, in beats from bar 1.
+    // Logic's tempo map, in beats from bar 1: the start tempo and every later point, so a
+    // tempo change or a stored curve is imported whole and not just its first tempo.
     let ppq = f64::from(song::PPQ);
-    p.tempo = song
-        .tempos
-        .first()
-        .map_or(info.tempo as f32, |(_, bpm)| *bpm as f32);
+    if song.tempos.is_empty() {
+        p.tempo = info.tempo as f32;
+    } else {
+        import_tempo(p, &song.tempos, ppq);
+    }
     // The signature track too: the ticks-to-bars maths below reads it.
     import_signatures(p, &song.signatures, ppq);
+    // The arrangement the project opens with: its markers and the cycle range.
+    import_markers(p, &song.markers, ppq);
+    import_cycle(p, song.cycle, ppq);
 
     // A fresh project carries one empty track; an import replaces it rather than leaving a
     // stray empty channel beside the imported material.
@@ -710,6 +787,12 @@ pub fn import_with_catalog(
         out.tracks += 1;
         for region in &track.midi {
             out.regions += 1;
+            if let Some(index) = explicit_region_colour(region.color) {
+                out.region_colours.push(format!(
+                    "Track \"{}\": region \"{}\" is colour {index} in Logic; kept the track colour (no per-region colour in the model)",
+                    track.name, region.name
+                ));
+            }
             let notes: Vec<Note> = region
                 .notes
                 .iter()
@@ -750,6 +833,12 @@ pub fn import_with_catalog(
         }
         for region in &track.audio {
             out.audio_regions += 1;
+            if let Some(index) = explicit_region_colour(region.color) {
+                out.region_colours.push(format!(
+                    "Track \"{}\": region \"{}\" is colour {index} in Logic; kept the track colour (no per-region colour in the model)",
+                    track.name, region.name
+                ));
+            }
             match resolve_audio_file(&bundle, region) {
                 Some(file_path) => match prowave_engine::AudioFile::open(&file_path) {
                     Ok(file) => {
@@ -922,7 +1011,11 @@ mod tests {
         assert_eq!(sections[1].0, "Settings carried");
         assert_eq!(sections.len(), 2, "no empty group is shown");
         // The old summary keeps the whole line, for callers that print it to a log.
-        assert!(done.summary().contains("Track \"T0\""), "{}", done.summary());
+        assert!(
+            done.summary().contains("Track \"T0\""),
+            "{}",
+            done.summary()
+        );
     }
 
     /// The reader's own fixture: one instrument track, one bar, three notes.
@@ -936,6 +1029,14 @@ mod tests {
     fn synthetic() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_strips.logicx")
+    }
+
+    /// The synthetic arrangement fixture: a tempo point run (120 at bar 1, 60 at bar 2, 90 at
+    /// bar 3), two markers ("Intro" at bar 1, "Chorus" at bar 3), Cycle on from bar 2 to bar 6,
+    /// and one region carrying Logic's palette colour 36.
+    fn arrangement() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_arrangement.logicx")
     }
 
     /// A catalog holding the synthetic fixture's FabFilter effect, as a scanned AU would be.
@@ -954,6 +1055,18 @@ mod tests {
         let mut p = Project::empty();
         let done = import_with_catalog(&mut p, &synthetic(), &egui::Context::default(), &catalog())
             .expect("imports");
+        (p, done)
+    }
+
+    fn imported_arrangement() -> (Project, Imported) {
+        let mut p = Project::empty();
+        let done = import_with_catalog(
+            &mut p,
+            &arrangement(),
+            &egui::Context::default(),
+            &catalog(),
+        )
+        .expect("imports");
         (p, done)
     }
 
@@ -1271,6 +1384,120 @@ mod tests {
         );
     }
 
+    /// A tempo change after bar 1 reaches the engine's tempo map. The import used to keep only
+    /// the first tempo, so every beat after a change ran at the old tempo.
+    #[test]
+    fn a_tempo_change_after_bar_one_reaches_the_tempo_map() {
+        let (p, _done) = imported_arrangement();
+        assert_eq!(p.tempo, 120.0);
+        let changes: Vec<(f64, f32, bool)> = p
+            .tempo_changes
+            .iter()
+            .map(|t| (t.beat, t.bpm, t.ramp))
+            .collect();
+        assert_eq!(changes, vec![(4.0, 60.0, false), (8.0, 90.0, false)]);
+        let map = p.tempo_map();
+        // By hand: 120 BPM for 4 beats is 2 s; 60 BPM for the next 4 is another 4 s (6 s at
+        // beat 8); 90 BPM for the next 4 is 8/3 s (8 2/3 s at beat 12). A map that kept only
+        // the first tempo would say 6 s at beat 12.
+        assert!((map.seconds_at(2.0) - 1.0).abs() < 1e-9);
+        assert!((map.seconds_at(4.0) - 2.0).abs() < 1e-9);
+        assert!((map.seconds_at(6.0) - 4.0).abs() < 1e-9);
+        assert!((map.seconds_at(8.0) - 6.0).abs() < 1e-9);
+        assert!((map.seconds_at(12.0) - (8.0 + 2.0 / 3.0)).abs() < 1e-9);
+    }
+
+    /// A two-point tempo change is a step, not a line: at 120 BPM to 60 BPM at beat 4 the map
+    /// says 2.0 s at beat 4 (4 × 60/120). A linear ramp would say 2.7725887 s
+    /// (60/Δbpm × ln(bpm2/bpm1) = −4 × ln 0.5) — the importer must not turn the points into
+    /// one, because Logic's own stored time words obey the step.
+    #[test]
+    fn a_two_point_tempo_change_matches_the_hand_computed_step_time() {
+        let mut p = Project::empty();
+        p.tempo = 120.0;
+        p.tempo_ramp = false;
+        p.tempo_changes = vec![TempoPoint {
+            beat: 4.0,
+            bpm: 60.0,
+            ramp: false,
+        }];
+        let map = p.tempo_map();
+        assert!((map.seconds_at(4.0) - 2.0).abs() < 1e-9);
+        assert!((map.seconds_at(5.0) - 3.0).abs() < 1e-9);
+        assert!((map.seconds_at(8.0) - 6.0).abs() < 1e-9);
+        // The linear-ramp answer at beat 4 would be 4 × 60/120 × ... = 2.7725887 s.
+        assert!((map.seconds_at(4.0) - 2.772_588_722_239_781).abs() > 0.7);
+    }
+
+    /// The marker track: names and positions in beats from bar 1, in time order.
+    #[test]
+    fn markers_reach_the_marker_track() {
+        let (p, _done) = imported_arrangement();
+        let markers: Vec<(f64, &str)> = p
+            .markers
+            .iter()
+            .map(|m| (m.beat, m.name.as_str()))
+            .collect();
+        assert_eq!(markers, vec![(0.0, "Intro"), (8.0, "Chorus")]);
+        // Logic's marker colour is not in the event; ours comes from the marker palette.
+        assert!(p
+            .markers
+            .iter()
+            .all(|m| m.color != egui::Color32::TRANSPARENT));
+    }
+
+    /// The cycle locators: Cycle on, from bar 2 (beat 4) to bar 6 (beat 20), as the fixture
+    /// stores them (not the donor's bar 1–5 default).
+    #[test]
+    fn the_cycle_range_reaches_the_transport() {
+        let (p, _done) = imported_arrangement();
+        assert!(p.cycle);
+        assert_eq!((p.cycle_start, p.cycle_end), (4.0, 20.0));
+    }
+
+    /// A region colour is a Logic palette index, not RGB. Pro Wave has no per-region colour,
+    /// so the import carries the index into the report's "Could not be placed" group instead of
+    /// dropping it: the line says both what Logic had and what the region kept.
+    #[test]
+    fn a_region_colour_is_carried_as_a_palette_index() {
+        let (p, done) = imported_arrangement();
+        assert_eq!(done.region_colours.len(), 1, "{:?}", done.region_colours);
+        let line = &done.region_colours[0];
+        assert!(line.contains("is colour 36 in Logic"), "{line}");
+        assert!(line.contains("kept the track colour"), "{line}");
+        assert!(line.contains("no per-region colour in the model"), "{line}");
+        // It is placed in the existing group, not a new one: one group per team.
+        let sections = done.sections();
+        assert_eq!(sections[0].0, "Could not be placed");
+        assert!(
+            sections[0]
+                .1
+                .iter()
+                .any(|line| line.contains("is colour 36 in Logic")),
+            "{:?}",
+            sections[0]
+        );
+        // The region still draws in its track's colour: no per-region colour exists to set.
+        assert_eq!(p.tracks[0].regions[0].name, "Inst 1");
+    }
+
+    /// A region colour with no unplaced plug-in still opens the "Could not be placed" group:
+    /// an import whose only loss is a colour must say so, not show an empty report.
+    #[test]
+    fn region_colours_alone_open_the_could_not_be_placed_group() {
+        let done = Imported {
+            region_colours: vec![
+                "Track \"Keys\": region \"Verse\" is colour 36 in Logic; kept the track colour (no per-region colour in the model)"
+                    .into(),
+            ],
+            ..Default::default()
+        };
+        let sections = done.sections();
+        assert_eq!(sections.len(), 1, "{sections:?}");
+        assert_eq!(sections[0].0, "Could not be placed");
+        assert_eq!(sections[0].1.len(), 1);
+    }
+
     /// The acceptance check on a copy of a real Logic project (never the original). It needs
     /// the project's plug-ins installed on this machine, so it only runs when asked:
     /// `PW_REAL_LOGICX=/tmp/test3.logicx cargo test -p prowave-app --offline real_logic_project
@@ -1327,6 +1554,18 @@ mod tests {
             std::str::from_utf8(&state).is_ok_and(|text| text.contains("<plist")),
             "the AU state is the saved aupreset"
         );
+        // Arrangement, measured on the copy: the tempo track has two points (119.9986 at bar 1
+        // and 120 at beat 4 — the second used to be dropped), no markers (the marker sequence
+        // is empty), Cycle on from bar 1 to bar 5, and no region with a chosen colour (the
+        // regions carry Logic's automatic 9/16, not a 24 + swatch index).
+        assert_eq!(p.tempo_changes.len(), 1, "the second tempo point");
+        assert!((p.tempo_changes[0].beat - 4.0).abs() < 1e-9);
+        assert!((p.tempo_changes[0].bpm - 120.0).abs() < 1e-3);
+        assert!(p.markers.is_empty(), "the copy has no markers");
+        assert!(p.cycle, "Cycle is on in the copy");
+        assert!((p.cycle_start - 0.0).abs() < 1e-9);
+        assert!((p.cycle_end - 16.0).abs() < 1e-9);
+        assert!(done.region_colours.is_empty(), "{:?}", done.region_colours);
     }
 
     /// An audio region names a file and the folder Logic recorded it in; both shapes resolve.
@@ -1339,6 +1578,7 @@ mod tests {
         let region = prowave_logicx_import::song::AudioRegion {
             name: "kick".to_string(),
             start: 0,
+            color: 16,
             file_name: "kick.wav".to_string(),
             folder: "Audio Files".to_string(),
             trim_in: 0,
