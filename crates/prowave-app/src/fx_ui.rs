@@ -216,6 +216,13 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     // selected speed on the GUI copy, once per frame (frame-rate independent via `stable_dt`).
     let dt = ctx.input(|i| i.stable_dt);
     let live = view.smoothed_analyzer(&live, dt);
+    // The insert's own input and output peaks from the engine's analyzer tap (the tap watches
+    // the open window's slot): the Opto 2A's VU switch shows them, and the stock displays draw
+    // the same numbers. Before the tap has published anything they are silence.
+    let (face_in_peak, face_out_peak) = live
+        .history
+        .as_ref()
+        .map_or((0.0, 0.0), |h| (h.peak(), h.output_peak()));
     egui::Window::new(title)
         .id(egui::Id::unique("fx_window"))
         .title_bar(false)
@@ -251,6 +258,8 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                         slot,
                         beat,
                         reduction,
+                        face_in_peak,
+                        face_out_peak,
                         &mut edits,
                     );
                 } else {

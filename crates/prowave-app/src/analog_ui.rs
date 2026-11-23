@@ -1059,8 +1059,15 @@ struct Face<'a> {
     edits: &'a mut Vec<Edit>,
     /// The gain reduction the meters show (dB, 0 or more).
     gr: f32,
+    /// The signal going into the insert and leaving it (linear peaks), from the engine's
+    /// analyzer tap, for the meters that show a level instead of a reduction.
+    in_peak: f32,
+    out_peak: f32,
     /// The meter-range position the faceplate's meter switch selected.
     meter_mode: u8,
+    /// The source the Opto 2A's VU switch selected: 0 gain reduction, 1 input level, 2 output
+    /// level. A window state, never an engine parameter.
+    meter_source: u8,
 }
 
 impl<'a> Face<'a> {
@@ -1328,6 +1335,41 @@ impl<'a> Face<'a> {
         }
     }
 
+    /// The Opto 2A's VU switch: a chicken-head that chooses what the meter shows. It is a
+    /// window state, exactly as the hardware's switch is a meter switch: it never touches an
+    /// engine parameter (PEAK REDUCTION is a different knob, and the only control that drives
+    /// the peak-reduction parameter). A click steps through the three positions.
+    fn meter_source_knob(&mut self, cx: f32, cy: f32, r: f32, ink: Color32) {
+        let c = self.pos(cx, cy);
+        let radius = r * self.k;
+        let source = self.meter_source.min(OPTO_METER_SOURCES.len() as u8 - 1);
+        paint_knob(
+            &self.p,
+            c,
+            radius,
+            source as f32 / (OPTO_METER_SOURCES.len() - 1) as f32,
+            KnobStyle::Chicken,
+            120.0,
+            Some(&OPTO_METER_SOURCES),
+            ink,
+            self.k,
+        );
+        let hit = Rect::from_center_size(c, vec2(radius * 2.5, radius * 2.5));
+        let resp = self.ui.interact(
+            hit,
+            egui::Id::unique(("analog_meter_source", self.ti, self.slot, self.kind.name())),
+            Sense::click(),
+        );
+        if resp.hovered() {
+            resp.clone().on_hover_text(tr(
+                "The VU switch: click to show gain reduction, input level or output level.",
+            ));
+        }
+        if resp.clicked() {
+            self.meter_source = (source + 1) % OPTO_METER_SOURCES.len() as u8;
+        }
+    }
+
     /// A vertical fader: `param`'s value is the position between the parameter's ends.
     fn slider(&mut self, key: &'static str, param: usize, rect: Rect) {
         let info = self.info(param);
@@ -1378,6 +1420,11 @@ impl<'a> Face<'a> {
         };
         1.0 - (self.gr_db() / range).clamp(0.0, 1.0)
     }
+    /// The Opto 2A's VU needle, for the source its switch selected: gain reduction (the meter's
+    /// own 20 dB scale), the input level or the output level.
+    fn vu_needle(&self) -> f32 {
+        opto_needle(self.meter_source, self.gr_db(), self.in_peak, self.out_peak)
+    }
 }
 
 /// A deterministic meter reading for the picture scenes (`PROWAVE_FX_SHOT_METER=<dB>`), like the
@@ -1400,6 +1447,27 @@ fn shot_meter() -> Option<f32> {
     }
 }
 
+/// A VU needle position for a linear level: the VU face's printed scale runs from −20 to +3 dB,
+/// so the pointer sits where the level is on that scale.
+fn level_needle(peak: f32) -> f32 {
+    let db = if peak.is_finite() && peak > 1e-6 {
+        20.0 * peak.log10()
+    } else {
+        -120.0
+    };
+    ((db - VU_SCALE_DB[0]) / (VU_SCALE_DB[1] - VU_SCALE_DB[0])).clamp(0.0, 1.0)
+}
+
+/// The Opto 2A's VU needle: gain reduction on the meter's own 20 dB scale, or the input or
+/// output level on the VU face's −20 … +3 dB scale (the source its VU switch selected).
+fn opto_needle(source: u8, gr_db: f32, in_peak: f32, out_peak: f32) -> f32 {
+    match source {
+        1 => level_needle(in_peak),
+        2 => level_needle(out_peak),
+        _ => 1.0 - (gr_db / 20.0).clamp(0.0, 1.0),
+    }
+}
+
 /// The units the board prints on the knobs and buttons, so the pictures and the scale labels
 /// cannot drift apart.
 const FET_GAIN_SCALE: [&str; 9] = ["∞", "48", "36", "30", "24", "18", "12", "6", "0"];
@@ -1407,6 +1475,11 @@ const FET_STEP_SCALE: [&str; 7] = ["1", "", "", "", "", "", "7"];
 const OPTO_SCALE: [&str; 11] = [
     "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100",
 ];
+/// The Opto 2A's VU switch positions: gain reduction, then the input level, then the output
+/// level (the hardware's VU switch, generalised to the two levels that go through the unit).
+const OPTO_METER_SOURCES: [&str; 3] = ["GR", "INPUT", "OUTPUT"];
+/// The ends of the VU face's printed scale, in dB, as the levels fall on it.
+const VU_SCALE_DB: [f32; 2] = [-20.0, 3.0];
 const BUS_RATIO_SCALE: [&str; 3] = ["2", "4", "10"];
 const BUS_ATTACK_SCALE: [&str; 6] = [".1", ".3", "1", "3", "10", "30"];
 const BUS_RELEASE_SCALE: [&str; 5] = [".1", ".3", ".6", "1.2", "A"];
@@ -1637,7 +1710,8 @@ fn opto(f: &mut Face) {
         &f.p,
         f.rect(470.0, 96.0, 250.0, 130.0),
         "VU",
-        f.needle(20.0, (10.0, 4.0)),
+        // The VU switch above chooses what this needle shows: gain reduction, input or output.
+        f.vu_needle(),
         f.k,
     );
     f.knob(
@@ -1653,23 +1727,25 @@ fn opto(f: &mut Face) {
         None,
     );
     silk_center(&f.p, f.pos(870.0, 234.0), "PEAK REDUCTION", 9.5, f.k, DARK_INK);
+    f.knob(
+        "opto_pr",
+        0,
+        870.0,
+        160.0,
+        40.0,
+        KnobStyle::Black,
+        300.0,
+        Some(&OPTO_SCALE),
+        DARK_INK,
+        None,
+    );
+    silk_center(&f.p, f.pos(870.0, 234.0), "PEAK REDUCTION", 9.5, f.k, DARK_INK);
     // COMP / LIMIT: the lever is up for Limit.
     f.toggle("opto_mode", Some(2), 116.0, 165.0, "LIMIT", "COMP", DARK_INK);
-    // The three-position meter switch, drawn as a chicken-head pointer.
-    f.knob(
-        "opto_meter",
-        0,
-        1010.0,
-        80.0,
-        16.0,
-        KnobStyle::Chicken,
-        120.0,
-        Some(&["GAIN RED", "+10", "+4"]),
-        DARK_INK,
-        Some(3),
-    );
-    // The chicken-head above is the meter range, not PEAK REDUCTION: drive it through the meter
-    // state instead of the parameter.
+    // The three-position meter switch, drawn as a chicken-head pointer. It selects the meter's
+    // source (gain reduction, input or output level); it is NOT wired to PEAK REDUCTION, and
+    // PEAK REDUCTION has no control other than its own knob.
+    f.meter_source_knob(1010.0, 80.0, 16.0, DARK_INK);
     silk_center(&f.p, f.pos(1010.0, 120.0), "METER", 8.5, f.k, DARK_INK);
     lamp(&f.p, f.pos(1010.0, 160.0), 8.0, f.k, !f.insert.bypass);
     f.toggle("opto_power", None, 1010.0, 205.0, "", "", DARK_INK);
@@ -2044,8 +2120,10 @@ fn tube_eqp(f: &mut Face) {
 // ---------------------------------------------------------------------------------------------
 
 /// Draws and drives the faceplate of `insert` inside the window body. `reduction` is the insert's
-/// gain reduction in dB from the engine (the meters read it); `edits` collects the parameter
-/// moves for the window's normal automation/undo path.
+/// gain reduction in dB from the engine (the GR meters read it); `in_peak` and `out_peak` are the
+/// signal going into and coming out of the insert (linear, from the engine's analyzer tap), for
+/// the Opto 2A's VU switch; `edits` collects the parameter moves for the window's normal
+/// automation/undo path.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn faceplate(
     ui: &mut Ui,
@@ -2056,6 +2134,8 @@ pub(crate) fn faceplate(
     slot: usize,
     beat: f64,
     reduction: f32,
+    in_peak: f32,
+    out_peak: f32,
     edits: &mut Vec<Edit>,
 ) {
     let kind = insert.kind;
@@ -2076,6 +2156,7 @@ pub(crate) fn faceplate(
     let o = area.center() - size / 2.0;
     let meter_id = egui::Id::unique(("analog_meter_mode", ti, slot, kind.name()));
     let mut meter_mode = ui.ctx().data_mut(|d| d.get_temp::<u8>(meter_id).unwrap_or(0));
+    let mut meter_source = meter_source(ui.ctx(), ti, slot, kind);
     let painter = ui.painter_at(area);
     let mut face = Face {
         ui,
@@ -2090,7 +2171,10 @@ pub(crate) fn faceplate(
         beat,
         edits,
         gr: if reduction.is_finite() { reduction.max(0.0) } else { 0.0 },
+        in_peak: if in_peak.is_finite() { in_peak.max(0.0) } else { 0.0 },
+        out_peak: if out_peak.is_finite() { out_peak.max(0.0) } else { 0.0 },
         meter_mode,
+        meter_source,
     };
     match kind {
         FxKind::Fet76 => fet(&mut face),
@@ -2103,9 +2187,25 @@ pub(crate) fn faceplate(
         _ => {}
     }
     meter_mode = face.meter_mode;
+    meter_source = face.meter_source;
     drop(face);
-    ui.ctx().data_mut(|d| d.insert_temp(meter_id, meter_mode));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(meter_id, meter_mode));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(meter_source_id(ti, slot, kind), meter_source));
 }
+
+/// The window-state key of a faceplate's meter source (the Opto 2A's VU switch).
+fn meter_source_id(ti: usize, slot: usize, kind: FxKind) -> egui::Id {
+    egui::Id::unique(("analog_meter_source", ti, slot, kind.name()))
+}
+
+/// What the faceplate's meter switch selected: 0 gain reduction, 1 input level, 2 output level.
+pub(crate) fn meter_source(ctx: &egui::Context, ti: usize, slot: usize, kind: FxKind) -> u8 {
+    let id = meter_source_id(ti, slot, kind);
+    ctx.data_mut(|d| d.get_temp::<u8>(id).unwrap_or(0))
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -2121,7 +2221,7 @@ mod tests {
         let mut edits: Vec<Edit> = Vec::new();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, 322.0));
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 9.0, &mut edits);
+            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 9.0, 0.0, 0.0, &mut edits);
         });
         out.textures_delta.clear();
     }
@@ -2208,12 +2308,12 @@ mod tests {
         // Two frames with no input: the window must be drawn before it can be clicked.
         for _ in 0..2 {
             h.frame(vec![], |ui| {
-                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
             });
         }
         // The "8" angle of the ratio column: board (690, 130).
         h.click(at(690.0, 130.0), |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
+            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
         });
         let ratio = edits.iter().find(|e| e.param == 4).copied();
         assert!(ratio.is_some(), "the 8:1 button wrote no edit: {edits:?}");
@@ -2223,7 +2323,7 @@ mod tests {
         let start = at(320.0, 132.0);
         let path: Vec<egui::Pos2> = (1..=8).map(|i| start - vec2(0.0, i as f32 * 6.0)).collect();
         h.drag(&path, egui::PointerButton::Primary, |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
+            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
         });
         let input = edits.iter().find(|e| e.param == 0).copied();
         assert!(input.is_some(), "dragging INPUT wrote no edit: {edits:?}");
@@ -2234,9 +2334,197 @@ mod tests {
         // The hardware ON/OFF switch (board 126,160) is the insert's bypass.
         edits.clear();
         h.click(at(126.0, 160.0), |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
+            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
         });
         assert!(insert.bypass, "the hardware switch did not bypass the insert");
+    }
+
+    /// The window height that draws an analog faceplate at the board's own 1:1 scale (the
+    /// design-system top and bottom bars plus the frame's padding around the plate).
+    fn window_h(kind: FxKind) -> f32 {
+        plate_height(kind) + fx_look::TOP_BAR_H + fx_look::BOTTOM_BAR_H + 14.0
+    }
+
+    /// Settles a Harness with the analog faceplate drawn two frames, so it can be clicked.
+    fn settle_face(
+        h: &mut crate::ui_test::Harness,
+        insert: &mut Insert,
+        edits: &mut Vec<Edit>,
+        track: &Track,
+    ) {
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, window_h(insert.kind)));
+        for _ in 0..2 {
+            h.frame(vec![], |ui| {
+                faceplate(ui, win, insert, track, 0, 0, 0.0, 0.0, 0.0, 0.0, edits);
+            });
+        }
+    }
+
+    /// The Opto 2A's METER knob is the hardware's VU switch: it chooses what the VU shows (gain
+    /// reduction, input level or output level), steps through its three positions on a click,
+    /// and never moves an engine parameter. It used to be wired to the PEAK REDUCTION parameter,
+    /// which is why turning it changed the sound.
+    #[test]
+    fn the_opto_meter_switch_selects_the_meter_source_and_moves_no_parameter() {
+        use crate::ui_test::Harness;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        let defaults = FxKind::Opto2a.defaults();
+        let mut insert = Insert::new(FxKind::Opto2a);
+        let mut edits: Vec<Edit> = Vec::new();
+        let mut h = Harness::new(1208.0, window_h(FxKind::Opto2a));
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, window_h(FxKind::Opto2a)));
+        settle_face(&mut h, &mut insert, &mut edits, &track);
+        assert_eq!(
+            meter_source(&h.ctx, 0, 0, FxKind::Opto2a),
+            0,
+            "the VU starts on gain reduction"
+        );
+        // Click the METER knob through its three positions: GR → INPUT → OUTPUT → GR.
+        for expected in [1u8, 2, 0] {
+            h.click(at(1010.0, 80.0), |ui| {
+                faceplate(
+                    ui,
+                    win,
+                    &mut insert,
+                    &track,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    &mut edits,
+                );
+            });
+            assert!(
+                edits.is_empty(),
+                "the meter switch wrote a parameter edit: {edits:?}"
+            );
+            assert_eq!(
+                insert.params, defaults,
+                "the meter switch moved an engine parameter"
+            );
+            assert!(!insert.bypass, "the meter switch bypassed the insert");
+            assert_eq!(
+                meter_source(&h.ctx, 0, 0, FxKind::Opto2a),
+                expected,
+                "the VU switch did not step"
+            );
+        }
+    }
+
+    /// Dragging PEAK REDUCTION moves the peak-reduction parameter and nothing else: it is the
+    /// only control wired to it (the METER switch is not).
+    #[test]
+    fn dragging_peak_reduction_changes_only_the_reduction_parameter() {
+        use crate::ui_test::Harness;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        let defaults = FxKind::Opto2a.defaults();
+        let mut insert = Insert::new(FxKind::Opto2a);
+        let mut edits: Vec<Edit> = Vec::new();
+        let mut h = Harness::new(1208.0, window_h(FxKind::Opto2a));
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, window_h(FxKind::Opto2a)));
+        settle_face(&mut h, &mut insert, &mut edits, &track);
+        edits.clear();
+        let start = at(870.0, 160.0);
+        let path: Vec<egui::Pos2> = (1..=8).map(|i| start - vec2(0.0, i as f32 * 6.0)).collect();
+        h.drag(&path, egui::PointerButton::Primary, |ui| {
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
+        });
+        assert!(!edits.is_empty(), "dragging PEAK REDUCTION wrote nothing");
+        for e in &edits {
+            assert_eq!(
+                e.param,
+                prowave_engine::analog::idx::opto::PEAK_REDUCTION,
+                "a drag on PEAK REDUCTION wrote another parameter: {e:?}"
+            );
+        }
+        let last = edits.last().copied().unwrap();
+        assert!(
+            last.value > defaults[prowave_engine::analog::idx::opto::PEAK_REDUCTION],
+            "the drag did not turn PEAK REDUCTION up: {last:?}"
+        );
+    }
+
+    /// The VU needle follows the source: the gain-reduction scale, or a level on the VU face's
+    /// −20 … +3 dB scale.
+    #[test]
+    fn the_opto_vu_needle_follows_the_selected_source() {
+        let loud = 10f32.powf(-6.0 / 20.0);
+        let quiet = 10f32.powf(-12.0 / 20.0);
+        // GR: 0 dB is the right end, 20 dB the left.
+        assert_eq!(opto_needle(0, 0.0, loud, quiet), 1.0);
+        assert_eq!(opto_needle(0, 20.0, loud, quiet), 0.0);
+        // Input and output levels sit on the VU scale −20 … +3 dB.
+        assert!((opto_needle(1, 20.0, loud, quiet) - (14.0 / 23.0)).abs() < 1e-6);
+        assert!((opto_needle(2, 20.0, loud, quiet) - (8.0 / 23.0)).abs() < 1e-6);
+        assert_eq!(
+            opto_needle(1, 0.0, 0.0, quiet),
+            0.0,
+            "silence is off the left end"
+        );
+    }
+
+    /// The other units' meter switches are window states too: pressing them never writes a
+    /// parameter (the same class of wiring mistake the Opto 2A's METER knob had).
+    #[test]
+    fn the_other_meter_switches_are_window_states_and_write_no_parameter() {
+        use crate::ui_test::Harness;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        for kind in [FxKind::Fet76, FxKind::ClassicVca] {
+            let mut insert = Insert::new(kind);
+            let mut edits: Vec<Edit> = Vec::new();
+            let mut h = Harness::new(1208.0, window_h(kind));
+            let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, window_h(kind)));
+            settle_face(&mut h, &mut insert, &mut edits, &track);
+            edits.clear();
+            let spots: &[(f32, f32)] = if kind == FxKind::Fet76 {
+                &[
+                    (1050.0, 54.0),
+                    (1050.0, 94.0),
+                    (1050.0, 134.0),
+                    (1050.0, 174.0),
+                ]
+            } else {
+                &[(772.0, 98.0), (772.0, 98.0)]
+            };
+            for &(x, y) in spots {
+                h.click(at(x, y), |ui| {
+                    faceplate(
+                        ui,
+                        win,
+                        &mut insert,
+                        &track,
+                        0,
+                        0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        &mut edits,
+                    );
+                });
+            }
+            assert!(
+                edits.is_empty(),
+                "{kind:?}: a meter switch wrote a parameter edit: {edits:?}"
+            );
+        }
     }
 
     #[test]
