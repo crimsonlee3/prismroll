@@ -322,3 +322,71 @@ VST3 is rare (2 bundles), so the AU is almost always the one he wants.
   what they say.
 - **Size:** S–M. Independent of the import work; lands in the next build.
 
+---
+
+## Q12 — Routing menus that actually let you route, and bigger capacities
+
+> "When trying to click the output, it just shows stereo out … I should be able to change the stereo out
+> to anything, output it to a bus … I should be able to change the stereo out input as well … the amount
+> of plugins you can add, increase that to 50 max … the amount of buses, set that to 200, we need at
+> least 200 buses."
+
+**Traven, 2026-11-23.** Three things, and the first is a design error I made:
+
+1. **The Output slot on a track navigates instead of offering a choice.** I decided in Q5 that a plain
+   click navigates to the destination strip; he clicked Output and got the Stereo Out strip, which reads
+   as "it just shows Stereo Out". Split it by slot, which is what he asked at each time:
+   - **Output slot: plain click opens the destination menu** — Stereo Out, then every bus up to the
+     limit, plus a way to make a new bus. **Option-click / right-click navigates** to the strip.
+   - **Send slot: unchanged** — plain click takes you to the bus (his Q5 ask), Option/right-click opens
+     the menu.
+2. **An Aux strip's destination must be changeable too** (`mixer.rs:2769` returns early for `Aux`), in
+   both directions: which bus it listens to (its Input) and which bus or Stereo Out it feeds. The engine
+   already supports Aux→Bus after the routing work; the interface does not expose it.
+3. **Capacities:** plug-in inserts per strip **15 → 50** (`prowave-engine::fx::MAX_INSERTS`), buses
+   offered in the menus **32 → 200** (`mixer::MENU_BUSES`; the engine's `MAX_BUSES` is already 256, so
+   the engine is not the limit). The bus list must **scroll** rather than run off the window — reuse
+   `plugin_picker::scrollable_list`, which already caps and scrolls every hosted list.
+
+- **Where:** `mixer.rs` (`output_slot`, `input_slot`, `MENU_BUSES`), `prowave-engine/src/fx.rs`
+  (`MAX_INSERTS`), the project file if a saved rack can hold more than it used to, and any list that
+  enumerates inserts or buses.
+- **Accept:** a track's Output menu lists Stereo Out and the buses, and choosing one routes to it; an Aux
+  can listen to one bus and feed another; the menus reach 200 buses and scroll; a strip takes 50 inserts
+  and the rack scrolls instead of clipping; a project saved with 50 inserts reloads with 50.
+- **Size:** M. Touches the engine's constants, so it needs the engine suite green.
+
+---
+
+## Q13 — The file browser pane must resize (deep paths are cut off)
+
+> "the more I went down into some volumes, it got cut off again, and it's not expandable — I can't expand
+> it to see what I'm actually doing."
+
+Deep folders push the path beyond the pane and there is no way to widen it. Fix: a **draggable divider**
+between the browser and the tracks area (the mixer bottom panel already has drag-resize patterns to
+copy), and the pane remembers its width. Long paths get a horizontal scroll or elision with the full path
+on hover, so nothing is unreachable at any width.
+
+- **Where:** `file_browser.rs`, the side-pane layout in `main.rs`/`tracks_area.rs`.
+- **Accept:** drag the divider to widen and narrow; it survives a restart; a path longer than the pane is
+  either scrollable or elided with the whole path on hover; the tracks area keeps its minimum width.
+- **Size:** S–M.
+
+---
+
+## Q14 — Mono/stereo as Logic's symbol, with the text as an option
+
+> "where it says mono/stereo at the bottom … I'd rather it be that circle that turns to the double
+> connected circle … make that a choice that can be toggleable, but that's what I want by default."
+
+The footer button becomes Logic's **channel-format symbol** by default: one circle for mono, two linked
+circles for stereo. A preference switches back to the words `Mono`/`Stereo` for anyone who prefers them.
+Tooltip keeps the words either way, so the symbol is never the only explanation.
+
+- **Where:** `mixer.rs:2517` (the footer button), the settings file the other view preferences use,
+  16 locales for the preference label.
+- **Accept:** default shows the symbol, mono is one circle and stereo two linked ones; the preference
+  switches to the words and back; the tooltip always names the format; the choice survives a restart.
+- **Size:** S.
+
