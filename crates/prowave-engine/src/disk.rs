@@ -37,7 +37,20 @@ const PREFETCH_BUDGET_BLOCKS: usize = 1024;
 pub fn ring_blocks_for(clips: usize) -> usize {
     (PREFETCH_BUDGET_BLOCKS / clips.max(1)).clamp(RING_BLOCKS, RING_BLOCKS_MAX)
 }
-const BLOCKS_PER_SERVICE: usize = 8;
+/// How many blocks one stream may fill per visit to the disk thread. One at a time makes the
+/// thread sweep *every* stream before any stream gets its second block, so the block a clip is
+/// waiting for after a seek arrives after one short sweep instead of after the other streams
+/// have each read eight. `PROWAVE_DISK_BURST=8` restores the old eight-at-a-time behaviour, for
+/// a measurement that compares the two on one machine.
+fn blocks_per_service() -> usize {
+    static BURST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BURST.get_or_init(|| {
+        std::env::var("PROWAVE_DISK_BURST")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .map_or(1, |n| n.clamp(1, 64))
+    })
+}
 /// How long a clip with nothing to read lets a memory-mapped file go for.
 const RELEASE_AFTER: Duration = Duration::from_secs(1);
 // Imports must not drain an unbounded queue before active clips get a refill.
@@ -694,7 +707,7 @@ impl Stream {
             self.seek_out(frame);
         }
         let mut worked = false;
-        for _ in 0..BLOCKS_PER_SERVICE {
+        for _ in 0..blocks_per_service() {
             if self.producer.slots() == 0 || self.out_frame >= self.out_len {
                 break;
             }

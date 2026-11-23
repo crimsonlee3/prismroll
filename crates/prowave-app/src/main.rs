@@ -123,6 +123,18 @@ pub enum Bottom {
     PianoRoll,
 }
 
+/// The audio counters at the last frame the status line looked, so a message is written when
+/// something new happens rather than on every frame. It keeps the three failures apart, which
+/// sound alike but are not: a callback that ran out of time (CPU), a clip with no audio to play
+/// while the disk fell behind (mid-stream gap), and a glitch the device itself reported.
+#[derive(Clone, Copy, Default)]
+pub struct AudioWatch {
+    mid_stream_gaps: u32,
+    device_xruns: u32,
+    /// When the audio message was written, to clear it after the song has been quiet a while.
+    status_at: f64,
+}
+
 pub struct UiState {
     pub show_mixer: bool,
     pub show_library: bool,
@@ -257,6 +269,9 @@ pub struct UiState {
     pub cores_system: sysinfo::System,
     /// Disk streaming load shown by the LCD's HD meter (1.0 = the thread busy all the time).
     pub hd_load: f32,
+    /// The audio counters at the last frame, so the status line reports what is *new* and can
+    /// say whether the callback ran out of time (CPU) or a clip had no audio (disk).
+    pub audio_watch: AudioWatch,
     /// Light (white) menu bar and menus, toggled by the Smart Controls button.
     pub light_menus: bool,
     /// The Project Chooser, while it covers the window (File > New from Template…).
@@ -375,6 +390,7 @@ impl UiState {
             cores_at: 0.0,
             cores_system: sysinfo::System::new(),
             hd_load: 0.0,
+            audio_watch: AudioWatch::default(),
             light_menus: false,
             chooser: None,
             ui_scale: 1.0,
@@ -444,6 +460,9 @@ struct App {
     native_menu: Option<native_menu::NativeMenu>,
     /// `--bench <file>`: measuring startup, memory and DSP load, then closing.
     bench: Option<bench::Probe>,
+    /// `--bench-song <project>`: playing a real project and measuring the audio callbacks and
+    /// the streamed audio, then closing (see `bench::PlayProbe`).
+    play_bench: Option<bench::PlayProbe>,
     /// `--layout-shots <folder>`: pictures of the layout at several window sizes, then closing.
     shots: Option<bench::LayoutShots>,
     /// `--screenshot <file>`: one picture of the window, then closing.
@@ -1668,16 +1687,54 @@ impl eframe::App for App {
             self.ui.cpu_load = load.max(self.ui.cpu_load - dt as f32 * 0.8);
             // The HD meter holds its peak for about a second, like the CPU meter.
             self.ui.hd_load = sync.disk_load().max(self.ui.hd_load - dt as f32 * 0.8);
-            if sync.underruns() > 0 {
-                self.ui.status = Some(i18n::trf(
-                    "disk too slow: {} underruns",
-                    &[&sync.underruns()],
+            // "Glitchy" is three different failures that sound alike. Say which one happened,
+            // with a number: the callback ran out of its real-time budget (CPU), a streamed
+            // clip had no audio while the disk fell behind (worst of them: it is a gap in the
+            // music), or the device itself reported a glitch.
+            let mid = sync.mid_stream_gaps();
+            let xruns = sync.xruns();
+            let watch = self.ui.audio_watch;
+            let now = ctx.input(|i| i.time);
+            let mut trouble = None;
+            if mid > watch.mid_stream_gaps {
+                trouble = Some(i18n::trf(
+                    "disk too slow: {} audio gaps, worst {:.0} ms",
+                    &[&mid, &sync.worst_gap_ms()],
                 ));
+            } else if load > 1.0 {
+                trouble = Some(i18n::trf(
+                    "system overload: the audio callback needed {:.0}% of its time",
+                    &[&(load * 100.0)],
+                ));
+            } else if xruns > watch.device_xruns {
+                trouble = Some(i18n::trf("the audio device glitched: {} xruns", &[&xruns]));
             }
+            if let Some(message) = trouble {
+                self.ui.status = Some(message);
+                self.ui.audio_watch.status_at = now;
+            } else if watch.status_at > 0.0
+                && now - watch.status_at > 4.0
+                && self.ui.cpu_load < 1.0
+            {
+                // The trouble stopped; do not leave the message up as if it were still going.
+                self.ui.status = None;
+                self.ui.audio_watch.status_at = 0.0;
+            }
+            self.ui.audio_watch.mid_stream_gaps = mid;
+            self.ui.audio_watch.device_xruns = xruns;
         } else if self.project.playing {
             // No audio device: fall back to a UI-driven clock.
             let map = self.project.tempo_map();
             self.project.position_beats = map.advance(self.project.position_beats, dt);
+        }
+        // `--bench-song`: playing a real project and measuring the callbacks and the streaming.
+        // After the sync above, so the play command has gone to the engine this frame.
+        if let Some(probe) = self.play_bench.as_mut() {
+            if probe.frame(&ctx, &mut self.project, self.sync.as_mut()) {
+                self.play_bench = None;
+                self.project.playing = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         if self.project.playing {
             ctx.request_repaint();
@@ -2939,6 +2996,8 @@ fn print_help() {
     println!("  -h, --help                print this help and exit");
     println!("  -V, --version             print the version and exit");
     println!("  --bench <file>            measure startup, memory and DSP load, then exit");
+    println!("  --bench-song <project>    with --bench: play that project and measure the audio");
+    println!("                            callbacks (mean/worst/over budget) and the streaming, then exit");
     println!(
         "  --layout-shots <folder>   save pictures of the layout at four window sizes, then exit"
     );
@@ -2987,6 +3046,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let bench_out = bench::requested(&all_args);
+    let bench_song = bench::song_requested(&all_args);
     let shots_dir = bench::shots_requested(&all_args);
     let shot_out = bench::screenshot_requested(&all_args);
     // A `--screenshot` without a file is an error before the window opens: the session it
@@ -3001,6 +3061,12 @@ fn main() -> eframe::Result {
     }
     // Measuring runs leave the user's settings (recent projects, size) alone.
     let measuring = bench_out.is_some() || shots_dir.is_some() || shot_out.is_some();
+    // `--bench-song` measures a real song: it plays the project it names, so the report file
+    // comes from `--bench` and the project from here.
+    if bench_song.is_some() && bench_out.is_none() {
+        eprintln!("--bench-song needs a report file too: prowave --bench out.txt --bench-song song.logicx");
+        std::process::exit(2);
+    }
     // Release builds: on a crash, write a report to the temp folder instead of a raw panic.
     human_panic::setup_panic!(human_panic::Metadata::new(
         "Pro Wave",
@@ -3118,7 +3184,14 @@ fn main() -> eframe::Result {
                 region_bounce: None,
                 path: None,
                 native_menu: None,
-                bench: bench_out.clone().map(bench::Probe::new),
+                bench: if bench_song.is_some() {
+                    None
+                } else {
+                    bench_out.clone().map(bench::Probe::new)
+                },
+                play_bench: bench_song
+                    .as_ref()
+                    .map(|_| bench::PlayProbe::new(bench_out.clone().unwrap_or_default())),
                 shots: shots_dir.clone().map(bench::LayoutShots::new),
                 shot: shot_out.clone().map(bench::Screenshot::new),
                 shot_exit: shot_exit.clone(),
@@ -3669,7 +3742,10 @@ fn main() -> eframe::Result {
             // A benchmark or layout run takes no other arguments. A `--screenshot` run does:
             // naming a project is how a picture of a real project is taken, so the file
             // arguments are read there too, with the flag and its path left out.
-            let scripted = bench_out.is_some() || shots_dir.is_some();
+            // A benchmark run takes no other arguments, except `--bench-song`, which names the
+            // project to play: the flag goes, its project stays, and opens like any file
+            // argument below.
+            let scripted = shots_dir.is_some() || (bench_out.is_some() && bench_song.is_none());
             let args: Vec<std::ffi::OsString> = if scripted {
                 Vec::new()
             } else {
@@ -3677,6 +3753,7 @@ fn main() -> eframe::Result {
                     .skip(1)
                     .filter(|a| {
                         a != bench::SCREENSHOT_ARG
+                            && a != bench::SONG_ARG
                             && shot_out.as_deref() != Some(std::path::Path::new(a))
                     })
                     .collect()
