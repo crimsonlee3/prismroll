@@ -687,7 +687,7 @@ fn clip_edit(p: &Project, t: &Track, r: &Region) -> prowave_engine::ClipEdit {
 /// [`Region::audio_span`] alone cannot say this: it knows the part of the file the region
 /// holds, not how far the region runs, so a stream built from it plays on after the region
 /// ends — the "cut-out audio is still heard" bug.
-fn audio_span_in(
+pub(crate) fn audio_span_in(
     map: &prowave_engine::TempoMap,
     p: &Project,
     r: &Region,

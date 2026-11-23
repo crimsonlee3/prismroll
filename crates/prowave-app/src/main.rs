@@ -2111,6 +2111,93 @@ fn shot_pointer_scene(app: &mut App, ctx: &egui::Context) {
     app.ui.tracks.scroll_y = 0.0;
 }
 
+/// The trim pictures (`PROWAVE_SHOT_SCENE=trim…`): one two-second file drawn four ways, with a
+/// waveform that ramps from silence to full so time-scale mistakes are obvious — the whole
+/// region, an end trim (the file's first second, ending at half height), a start trim (the
+/// file's second second, starting at half height) and an Option+trim time stretch with the
+/// Flex indicator on its dragged edge (`trim-option`). The end trim's right edge and the start
+/// trim's left edge are the same moment of the recording: their peaks must line up.
+fn shot_trim_scene(app: &mut App, kind: &str) {
+    use crate::model::{AudioRegion, Region, RegionParams, Track, TrackKind};
+    use prowave_engine::AudioFile;
+    use std::sync::{Arc, OnceLock};
+    let mut p = Project::empty();
+    p.tracks.clear();
+    p.tempo = 120.0;
+    // Two seconds at 44.1 kHz: one bar at 120 BPM. Its waveform is a ramp, so the height at a
+    // column says which moment of the file it is.
+    let file = AudioFile {
+        path: "ramp.wav".into(),
+        sample_rate: 44_100,
+        frames: 88_200,
+        channels: 2,
+    };
+    let peaks: Arc<OnceLock<Vec<(f32, f32)>>> = Arc::new(OnceLock::new());
+    let _ = peaks.set(
+        (0..256)
+            .map(|i| {
+                let t = i as f32 / 255.0;
+                (-t, t)
+            })
+            .collect(),
+    );
+    let audio = |peaks: &Arc<OnceLock<Vec<(f32, f32)>>>| AudioRegion {
+        peaks: peaks.clone(),
+        ..AudioRegion::whole(file.clone(), peaks.clone())
+    };
+    let region = |name: &str, start_bar: f32, len_bars: f32, audio: AudioRegion| Region {
+        name: name.into(),
+        start_bar,
+        len_bars,
+        notes: Vec::new(),
+        controls: Vec::new(),
+        folder: None,
+        audio: Some(audio),
+        params: RegionParams::default(),
+        generated: None,
+    };
+    let mut track = Track::new("Audio 1", TrackKind::Audio);
+    track.regions.push(region("Whole", 1.0, 1.0, audio(&peaks)));
+    // The end trimmed in to half a bar: the first second of the file plays, ending at half
+    // height; the old drawing stretched the whole file across it and ended at full height.
+    track
+        .regions
+        .push(region("End trim", 2.5, 0.5, audio(&peaks)));
+    // The start trimmed in by half a bar: the second second of the file plays, starting at half
+    // height exactly where the end trim stopped.
+    let mut trimmed = audio(&peaks);
+    trimmed.content_offset = 44_100;
+    track.regions.push(region("Start trim", 4.0, 0.5, trimmed));
+    p.tracks.push(track);
+    p.selected_track = 0;
+    app.project = p;
+    app.ui.tracks.select_only(0, 0);
+    app.ui.tracks.bar_w = 130.0;
+    app.ui.tracks.row_h = 80.0;
+    app.ui.tracks.scroll_x = 0.0;
+    app.ui.tracks.scroll_y = 0.0;
+    if kind == "option" {
+        // The Option+trim stretch: Flex on the end-trimmed region, the Flex markers drawn and
+        // the time-stretch indicator on the dragged end edge.
+        if let Some(reg) = app.project.tracks[0].regions.get_mut(1) {
+            if let Some(a) = reg.audio.as_mut() {
+                let original = a.file.clone();
+                let mut flex = crate::flex_edit::FlexEdit::new(
+                    original.clone(),
+                    prowave_engine::FlexMode::Rhythmic,
+                );
+                flex.markers = vec![prowave_engine::WarpPoint {
+                    src: 1.998,
+                    dst: 0.998,
+                }];
+                a.flex = Some(flex);
+            }
+        }
+        app.ui.tracks.shot_hover = Some((0, 1, 0.995, 0.5));
+        app.ui.tracks.shot_stretch = true;
+    }
+}
+
 /// The Mixer layout pictures (`PROWAVE_SHOT_SCENE=mix…`): the demo project playing, with two
 /// Aux strips (a reverb and a delay), sends to them, effects on the strips, a compressor
 /// working, and automation in its different modes. `mixfx` also opens the compressor's window,
@@ -3123,6 +3210,9 @@ fn main() -> eframe::Result {
                 }
                 if let Some(kind) = scene.strip_prefix("flex") {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);
+                }
+                if let Some(kind) = scene.strip_prefix("trim") {
+                    shot_trim_scene(&mut app, kind.trim_start_matches('-'));
                 }
                 if let Some(kind) = scene.strip_prefix("mix") {
                     shot_mixer_scene(&mut app, &cc.egui_ctx, kind);

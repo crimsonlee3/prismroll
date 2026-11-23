@@ -230,6 +230,9 @@ pub struct TracksView {
     pub shot_tools_menu: bool,
     /// For the layout pictures only: the Command-click Tool menu is shown open.
     pub shot_menu_command: bool,
+    /// For the layout pictures only: Option is shown held on the region under `shot_hover`,
+    /// so an Option+trim's Flex indicator is drawn.
+    pub shot_stretch: bool,
     /// Logic's View > Show Automation (A): every track shows its automation lane over its
     /// regions, and its header the automation mode and parameter.
     pub show_auto: bool,
@@ -510,6 +513,7 @@ impl Default for TracksView {
             shot_hover: None,
             shot_tools_menu: false,
             shot_menu_command: false,
+            shot_stretch: false,
             fade_drag: None,
             curve_drag: None,
             flex_drag: None,
@@ -2376,14 +2380,17 @@ fn pitch_range(notes: &[crate::model::Note]) -> (f32, f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn draw_region(
     g: &Painter,
     rr: Rect,
     full: Rect,
+    p: &Project,
     track: &Track,
     region: &Region,
     fades: (f32, f32),
     beat_px: f32,
+    tempo: &prowave_engine::TempoMap,
     selected: bool,
     recording: bool,
     silenced: bool,
@@ -2491,17 +2498,29 @@ fn draw_region(
     let edit = region.audio.is_some() || track.kind == TrackKind::Audio;
     if let Some(peaks) = region.audio.as_ref().and_then(|a| a.peaks.get()) {
         let gain = 10f32.powf(region.params.gain_db / 20.0);
-        let full_x = (full.left(), full.width());
-        // A piece of a split, and a trimmed start, draw only the part of the file they play.
-        draw_peaks(
-            g,
-            inner,
-            full_x,
-            region.audio_peaks_part(peaks),
-            gain,
-            region.params.reverse,
-            ink,
-        );
+        if let (Some(a), Some((_, part_len))) = (&region.audio, region.audio_part()) {
+            // The region's sound is cut at the region's end (an end trim hides the rest of the
+            // file): draw only what the stream plays.
+            let played = crate::engine_sync::audio_span_in(tempo, p, region)
+                .and_then(|span| span.len)
+                .unwrap_or(part_len)
+                .min(part_len);
+            draw_waveform(
+                g,
+                inner,
+                full,
+                region.audio_peaks_part(peaks),
+                part_len,
+                played,
+                p.region_start_beats(region),
+                a.file.sample_rate,
+                tempo,
+                beat_px,
+                gain,
+                region.params.reverse,
+                ink,
+            );
+        }
     } else if region.audio.is_some() {
         g.line_segment(
             [
@@ -2670,33 +2689,65 @@ pub(crate) fn display_amp(a: f32) -> f32 {
     (1.0 + K * m).ln() / (1.0 + K).ln() * a.signum()
 }
 
-fn draw_peaks(
+/// Draws an audio region's waveform at its true time scale (Logic Pro: the waveform under the
+/// region sits where the recording does, and a trimmed region shows only the part it plays).
+///
+/// Each column is the file frame that sounds at its time on the timeline — through the tempo
+/// map, so a tempo change inside the region is drawn where it is heard — and the wave stops at
+/// the region's end, or where the file does if the region runs longer. Stretching the whole
+/// file's overview across the region instead (the old way) made an end trim *squeeze* the
+/// waveform: the file's loud end appeared again at the cut.
+// Eight pieces of state: all of them are needed to place one column, and none is a constant.
+#[allow(clippy::too_many_arguments)]
+fn draw_waveform(
     g: &Painter,
     body: Rect,
-    (x0, full_w): (f32, f32),
+    full: Rect,
     peaks: &[(f32, f32)],
+    part_len: u64,
+    played: u64,
+    start_beat: f64,
+    sample_rate: u32,
+    tempo: &prowave_engine::TempoMap,
+    beat_px: f32,
     gain: f32,
     reverse: bool,
     col: Color32,
 ) {
-    if peaks.is_empty() || full_w <= 0.0 {
+    if peaks.is_empty() || part_len == 0 || played == 0 || beat_px <= 0.0 {
         return;
     }
     let mid = body.center().y;
     let half = body.height() * 0.48;
+    let rate = f64::from(sample_rate.max(1));
+    let origin = tempo.seconds_at(start_beat);
+    let n = peaks.len() as u64;
+    // The played frame (from the part's start) at screen x: the region plays in real time.
+    let frame_at = |x: f32| -> u64 {
+        let beat = start_beat + f64::from((x - full.left()) / beat_px);
+        ((tempo.seconds_at(beat) - origin).max(0.0) * rate).round() as u64
+    };
     let mut x = body.left().floor();
     while x < body.right() {
-        let a = (((x - x0) / full_w) * peaks.len() as f32).max(0.0) as usize;
-        if a >= peaks.len() {
+        let from = frame_at(x);
+        if from >= played {
             break;
         }
-        let b =
-            ((((x + 1.0 - x0) / full_w) * peaks.len() as f32) as usize).clamp(a + 1, peaks.len());
+        let to = frame_at(x + 1.0).min(played).max(from + 1);
+        // The overview entries this one-point column covers, in recording order.
         let (a, b) = if reverse {
-            (peaks.len() - b, peaks.len() - a)
+            // A reversed region plays its part from its last frame down.
+            let hi = part_len - from;
+            let lo = part_len - to;
+            (
+                (lo * n / part_len) as usize,
+                ((hi * n / part_len) as usize).max(1),
+            )
         } else {
-            (a, b)
+            ((from * n / part_len) as usize, (to * n / part_len) as usize)
         };
+        let a = a.min(peaks.len() - 1);
+        let b = b.clamp(a + 1, peaks.len());
         let (lo, hi) = peaks[a..b]
             .iter()
             .fold((0f32, 0f32), |(l, h), p| (l.min(p.0), h.max(p.1)));
@@ -3613,6 +3664,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     v.scroll_x = v.scroll_x.clamp(0.0, 1000.0 * v.bar_w);
 
     let beat_px = v.bar_w / bpb as f32;
+    // The timeline's shape, for drawing every audio waveform at its true time scale.
+    let tempo = p.tempo_map();
     // Catch: page the view when the playhead leaves it.
     if v.catch && p.playing {
         let px = p.position_beats as f32 * beat_px - v.scroll_x;
@@ -4436,10 +4489,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 &g,
                 rr,
                 full,
+                p,
                 tr,
                 &tr.regions[ri],
                 p.effective_fades(ti, ri),
                 beat_px,
+                &tempo,
                 selected,
                 rec_targets.contains(&(ti, ri)),
                 silenced_by_solo(p, ti),
@@ -5871,6 +5926,124 @@ mod smart_tool_tests {
         });
         h.release(to, PointerButton::Primary, |ui| show(ui, p, s, &meters));
         h.frame(vec![], |ui| show(ui, p, s, &meters));
+    }
+
+    /// A one-bar audio region at bar 3 whose waveform ramps up from silence to full over the
+    /// file, so the height of a drawn column says which moment of the file it is. The file is
+    /// exactly the region's length: two seconds at 120 BPM.
+    fn ramp_rig() -> (Project, UiState) {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.tempo = 120.0;
+        let mut track = Track::new("Audio 1", TrackKind::Audio);
+        let file = AudioFile {
+            path: "ramp.wav".into(),
+            sample_rate: 44_100,
+            frames: 88_200,
+            channels: 2,
+        };
+        let peaks: Arc<OnceLock<Vec<(f32, f32)>>> = Arc::new(OnceLock::new());
+        let _ = peaks.set(
+            (0..200)
+                .map(|i| {
+                    let t = i as f32 / 199.0;
+                    (-t, t)
+                })
+                .collect(),
+        );
+        let peaks_clone = peaks.clone();
+        track.regions.push(Region {
+            name: "ramp".into(),
+            start_bar: 3.0,
+            len_bars: 1.0,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            audio: Some(AudioRegion {
+                peaks: peaks_clone,
+                ..AudioRegion::whole(file, peaks)
+            }),
+            params: RegionParams::default(),
+            generated: None,
+        });
+        p.tracks.push(track);
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        s.tracks.select_only(0, 0);
+        s.tracks.tool = TrackTool::Pointer;
+        (p, s)
+    }
+
+    /// The height in points of the waveform column drawn at screen x (0 when none is drawn).
+    fn waveform_height(shapes: &[egui::Shape], x: f32) -> f32 {
+        let mut best = 0.0f32;
+        for s in shapes {
+            if let egui::Shape::LineSegment { points, .. } = s {
+                let (a, b) = (points[0], points[1]);
+                // Waveform columns are one point wide and no taller than a track row.
+                if (a.x - b.x).abs() > 0.01 || (a.x - x).abs() > 0.6 {
+                    continue;
+                }
+                let h = (a.y - b.y).abs();
+                if (1.0..=46.0).contains(&h) && h > best {
+                    best = h;
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn a_trimmed_end_waveform_keeps_its_true_time_scale() {
+        let (mut p, mut s) = ramp_rig();
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        // The whole one-bar region (62 points at the default zoom) draws the two-second file.
+        let before = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        let full = waveform_height(&before, BAR3_X + 61.0);
+        assert!(full > 4.0, "the whole region draws a waveform ({full} pt)");
+        // Trim the end in to half a bar: the region's width halves, and the file's first second
+        // plays over it. Each point is now the same moment of the file as it was before (31
+        // points a second before and after), so the columns must keep their heights — a render
+        // that stretched the whole file across the shorter region would draw the ramp taller.
+        p.tracks[0].regions[0].len_bars = 0.5;
+        let after = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        for x in [8.0, 16.0, 24.0] {
+            let at = BAR3_X + x;
+            let (kept, now) = (waveform_height(&before, at), waveform_height(&after, at));
+            assert!(kept > 1.0, "a column at +{x} before the trim");
+            assert!(
+                (now - kept).abs() < 1.6,
+                "the waveform at +{x} moved: {now} pt after the trim, {kept} pt before"
+            );
+        }
+        // The cut end shows the middle of the ramp, not its top: the old drawing stretched the
+        // whole file into the shorter region and ended at full height.
+        let cut = waveform_height(&after, BAR3_X + 24.0);
+        assert!(
+            cut < full * 0.8,
+            "the end trim must hide the loud end, not squeeze it: {cut} of {full} pt"
+        );
+        // A start trim draws the file's second second where it really is: the region now starts
+        // one bar's... half a bar later (31 points in), and its columns are the same moments of
+        // the recording as the whole region had at the same screen positions.
+        let region = &mut p.tracks[0].regions[0];
+        region.start_bar = 3.5;
+        region.len_bars = 0.5;
+        region.audio.as_mut().unwrap().content_offset = 44_100;
+        let started = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        for x in [8.0, 16.0, 24.0] {
+            let at = BAR3_X + 31.0 + x;
+            let (kept, now) = (waveform_height(&before, at), waveform_height(&started, at));
+            assert!(kept > 1.0, "a column at +{x} in the second second");
+            assert!(
+                (now - kept).abs() < 1.6,
+                "the start-trimmed waveform at +{x} is off: {now} pt, {kept} pt whole"
+            );
+        }
     }
 
     #[test]
