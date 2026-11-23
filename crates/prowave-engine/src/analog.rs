@@ -1334,6 +1334,48 @@ mod tests {
     // Graphic 560
     // -----------------------------------------------------------------------------------------
 
+    /// The EQs' boosts are real audio changes, measured through [`crate::fx::Fx`] (not just the
+    /// filter response): each one lifts a tone at the frequency its control names by the gain the
+    /// control sets. This is the "does the boost change the sound" check for the analog set.
+    #[test]
+    fn the_eq_boosts_move_the_engine_output_at_their_stated_frequencies() {
+        // Console 73: +18 dB on the MID bell at 1.6 kHz.
+        let mid = tone_gain_db(
+            crate::fx::FxKind::ConsoleEq,
+            &[(idx::console::MID_FREQ, 2.0), (idx::console::MID_GAIN, 18.0)],
+            1_600.0,
+            0.05,
+        );
+        assert!(mid > 16.0 && mid < 20.0, "Console 73 MID: {mid:+.1} dB at 1.6 kHz");
+        // Console 73: +16 dB on the LOW shelf (110 Hz corner) is full gain at 40 Hz.
+        let low = tone_gain_db(
+            crate::fx::FxKind::ConsoleEq,
+            &[(idx::console::LOW_FREQ, 3.0), (idx::console::LOW_GAIN, 16.0)],
+            40.0,
+            0.05,
+        );
+        assert!(low > 14.0 && low < 18.0, "Console 73 LOW: {low:+.1} dB at 40 Hz");
+        // Console 73: the 12 kHz high shelf lifts 16 kHz by nearly its +16 dB.
+        let high = tone_gain_db(
+            crate::fx::FxKind::ConsoleEq,
+            &[(idx::console::HIGH_GAIN, 16.0)],
+            16_000.0,
+            0.05,
+        );
+        assert!(high > 9.0 && high < 18.0, "Console 73 HIGH: {high:+.1} dB at 16 kHz");
+        // Graphic 560: +12 dB on the 1 kHz fader is +12 dB at 1 kHz.
+        let graphic = tone_gain_db(
+            crate::fx::FxKind::GraphicEq,
+            &[(5, 12.0)],
+            1_000.0,
+            0.05,
+        );
+        assert!(graphic > 10.0 && graphic < 14.0, "Graphic 560 1 kHz: {graphic:+.1} dB");
+        println!(
+            "measured: Console 73 MID {mid:+.1} dB @1.6k, LOW {low:+.1} dB @40, HIGH {high:+.1} dB @16k, Graphic {graphic:+.1} dB @1k"
+        );
+    }
+
     #[test]
     fn graphic_560_ten_bands_hit_their_centres_at_plus_and_minus_12_db() {
         assert_eq!(GRAPHIC_HZ.len(), idx::graphic::BANDS);

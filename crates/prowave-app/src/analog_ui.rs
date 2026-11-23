@@ -575,6 +575,36 @@ fn scale_labels(
     }
 }
 
+/// The hit area of a knob, from its full skirt out by 6 board px (the kit's rule). The area
+/// follows the knob's own skirt — a chrome knob's black dial plate, the pointer of a chicken-head,
+/// the cast skirt of a black knob — so a knob nested on another (the console's MID/LOW gain on its
+/// frequency selector) can still be told apart from the ring around it.
+fn knob_hit_radius(style: KnobStyle, r: f32) -> f32 {
+    let skirt = match style {
+        KnobStyle::Chrome => r * 1.55,
+        KnobStyle::Chicken => r * 1.25,
+        _ => r + 3.0,
+    };
+    skirt + 6.0
+}
+
+/// How far one point of vertical pointer motion moves a knob's position: `fine` is the Shift
+/// modifier, which moves a tenth as fast (the kit's rule: shift = fine).
+fn knob_drag_rate(fine: bool) -> f32 {
+    if fine {
+        0.0006
+    } else {
+        0.006
+    }
+}
+
+/// The drag memory of one knob: the position the gesture started from and the motion since, so
+/// a stepped knob can accumulate a slow drag (a per-frame delta alone would round to the same
+/// step and never move) and a continuous one does not compound the setting it already applied.
+fn knob_drag_id(id: egui::Id) -> egui::Id {
+    id.with("analog_knob_drag")
+}
+
 /// Paints one knob. `r` is the visual radius in screen points; `frac` is the 0..=1 position.
 fn paint_knob(
     p: &egui::Painter,
@@ -1214,7 +1244,8 @@ impl<'a> Face<'a> {
         paint_knob(
             &self.p, c, radius, frac, style, sweep, labels, ink, self.k,
         );
-        let hit = Rect::from_center_size(c, vec2(radius * 2.5, radius * 2.5));
+        let hit_r = knob_hit_radius(style, radius);
+        let hit = Rect::from_center_size(c, vec2(hit_r * 2.0, hit_r * 2.0));
         let resp = self
             .ui
             .interact(hit, self.id(key, param), Sense::click_and_drag());
@@ -1232,13 +1263,32 @@ impl<'a> Face<'a> {
             return;
         }
         let mut next: Option<f32> = None;
+        let drag_id = knob_drag_id(self.id(key, param));
+        if resp.drag_started() {
+            self.ui
+                .ctx()
+                .data_mut(|d| d.insert_temp(drag_id, (frac, 0.0f32)));
+        }
         if resp.dragged() {
-            let mut n = (frac - resp.drag_delta().y * 0.006).clamp(0.0, 1.0);
+            let fine = self.ui.input(|i| i.modifiers.shift);
+            let (start, motion) = self
+                .ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<(f32, f32)>(drag_id))
+                .unwrap_or((frac, 0.0));
+            let motion = motion + resp.drag_delta().y * knob_drag_rate(fine);
+            self.ui
+                .ctx()
+                .data_mut(|d| d.insert_temp(drag_id, (start, motion)));
+            let mut n = (start - motion).clamp(0.0, 1.0);
             if let Some(steps) = positions {
                 let last = steps.max(2) as f32 - 1.0;
                 n = (n * last).round() / last;
             }
             next = Some(info.from_norm(n));
+        }
+        if resp.drag_stopped() {
+            self.ui.ctx().data_mut(|d| d.remove_temp::<(f32, f32)>(drag_id));
         }
         if resp.double_clicked() {
             next = Some(info.default);
@@ -1612,7 +1662,8 @@ impl<'a> Face<'a> {
             self.k,
             DRAWER_INK,
         );
-        let hit = Rect::from_center_size(c, vec2(radius * 2.5, radius * 2.5));
+        let hit_r = knob_hit_radius(KnobStyle::Black, radius);
+        let hit = Rect::from_center_size(c, vec2(hit_r * 2.0, hit_r * 2.0));
         let resp = self.ui.interact(
             hit,
             egui::Id::unique((
@@ -1639,14 +1690,39 @@ impl<'a> Face<'a> {
         if locked {
             return;
         }
+        let drag_id = knob_drag_id(egui::Id::unique((
+            "analog_drawer_knob",
+            self.ti,
+            self.slot,
+            self.kind.name(),
+            n,
+        )));
+        if resp.drag_started() {
+            self.ui
+                .ctx()
+                .data_mut(|d| d.insert_temp(drag_id, (frac, 0.0f32)));
+        }
         let mut next: Option<f32> = None;
         if resp.dragged() {
-            let mut n = (frac - resp.drag_delta().y * 0.006).clamp(0.0, 1.0);
+            let fine = self.ui.input(|i| i.modifiers.shift);
+            let (start, motion) = self
+                .ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<(f32, f32)>(drag_id))
+                .unwrap_or((frac, 0.0));
+            let motion = motion + resp.drag_delta().y * knob_drag_rate(fine);
+            self.ui
+                .ctx()
+                .data_mut(|d| d.insert_temp(drag_id, (start, motion)));
+            let mut n = (start - motion).clamp(0.0, 1.0);
             if let Some(steps) = positions {
                 let last = steps.max(2) as f32 - 1.0;
                 n = (n * last).round() / last;
             }
             next = Some(info.from_norm(n));
+        }
+        if resp.drag_stopped() {
+            self.ui.ctx().data_mut(|d| d.remove_temp::<(f32, f32)>(drag_id));
         }
         if resp.double_clicked() {
             next = Some(info.default);
@@ -1819,7 +1895,8 @@ impl<'a> Face<'a> {
         let frac = info.to_norm(value);
         paint_slider(&self.p, rect, frac, self.k);
         let locked = !self.editable(param);
-        let resp = self.ui.interact(rect, self.id(key, param), Sense::click_and_drag());
+        let hit = rect.expand(6.0 * self.k);
+        let resp = self.ui.interact(hit, self.id(key, param), Sense::click_and_drag());
         if resp.hovered() {
             let why = if locked {
                 tr("Automated: the lane is playing this control.").to_string()
@@ -4092,6 +4169,326 @@ mod tests {
         assert!(
             edits.is_empty(),
             "a disabled drawer control wrote an edit: {edits:?}"
+        );
+    }
+
+    /// Every knob and slider the seven faceplates draw. `(board x, board y, parameter)`; the
+    /// console's concentric pairs use a point on the inner knob for the gain and a point on the
+    /// outer ring (40 px from the centre, outside the inner knob's skirt+6 hit area) for the
+    /// frequency selector.
+    fn faceplate_controls(kind: FxKind) -> Vec<(f32, f32, usize)> {
+        use prowave_engine::analog::idx;
+        match kind {
+            FxKind::Fet76 => vec![
+                (320.0, 132.0, idx::fet::INPUT),
+                (470.0, 132.0, idx::fet::OUTPUT),
+                (590.0, 80.0, idx::fet::ATTACK),
+                (590.0, 168.0, idx::fet::RELEASE),
+            ],
+            FxKind::Opto2a => vec![
+                (330.0, 160.0, idx::opto::GAIN),
+                (870.0, 160.0, idx::opto::PEAK_REDUCTION),
+            ],
+            FxKind::BusVca => vec![
+                (310.0, 92.0, idx::bus::THRESHOLD),
+                (410.0, 95.0, idx::bus::RATIO),
+                (500.0, 95.0, idx::bus::ATTACK),
+                (590.0, 95.0, idx::bus::RELEASE),
+                (690.0, 92.0, idx::bus::MAKEUP),
+            ],
+            FxKind::ClassicVca => vec![
+                (330.0, 78.0, idx::dbx::THRESHOLD),
+                (440.0, 78.0, idx::dbx::COMPRESSION),
+                (550.0, 78.0, idx::dbx::OUTPUT),
+            ],
+            FxKind::ConsoleEq => vec![
+                (330.0, 150.0, idx::console::INPUT),
+                (330.0, 245.0, idx::console::OUTPUT),
+                (500.0, 90.0, idx::console::HIGH_GAIN),
+                (640.0, 150.0, idx::console::MID_GAIN),
+                (600.0, 150.0, idx::console::MID_FREQ),
+                (800.0, 150.0, idx::console::LOW_GAIN),
+                (760.0, 150.0, idx::console::LOW_FREQ),
+                (950.0, 110.0, idx::console::HIGH_PASS),
+            ],
+            FxKind::GraphicEq => (0..10)
+                .map(|b| (320.0 + b as f32 * 68.0, 150.0, b))
+                .collect(),
+            FxKind::PultEq => vec![
+                (300.0, 128.0, 3),
+                (410.0, 128.0, 4),
+                (355.0, 238.0, 2),
+                (560.0, 128.0, 5),
+                (670.0, 128.0, 7),
+                (615.0, 238.0, 6),
+                (840.0, 128.0, 8),
+                (840.0, 238.0, 9),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Drags one faceplate control the way the app does: the frame's edit is applied to the
+    /// insert before the next frame is drawn, so a multi-frame drag accumulates exactly as it
+    /// does in the running window. Returns the insert after the drag, every edit, and the last
+    /// value written to `param`.
+    fn drag_face(kind: FxKind, (x, y, param): (f32, f32, usize)) -> (Insert, Vec<Edit>, f32) {
+        use crate::ui_test::Harness;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        let mut insert = Insert::new(kind);
+        let before = insert.params[param];
+        let frac = kind.params()[param].to_norm(before);
+        // Drag away from the end the value is at, so a stepped control has somewhere to go.
+        let down = if frac > 0.8 { 1.0 } else { -1.0 };
+        let mut pending: Vec<Edit> = Vec::new();
+        let mut all: Vec<Edit> = Vec::new();
+        let mut value = before;
+        let mut h = Harness::new(1208.0, window_h(kind));
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, window_h(kind)));
+        let mut draw = |ui: &mut egui::Ui,
+                        insert: &mut Insert,
+                        pending: &mut Vec<Edit>,
+                        all: &mut Vec<Edit>,
+                        value: &mut f32| {
+            // The window's edits are applied by `finish` after the frame; applying them at the
+            // start of the next frame is the same thing for the control's own reading.
+            for e in pending.drain(..) {
+                if e.param == param {
+                    *value = e.value;
+                }
+                insert.params[e.param] = e.value;
+                all.push(e);
+            }
+            insert.params = kind.clamp_params(insert.params);
+            faceplate(ui, win, insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, pending);
+        };
+        for _ in 0..2 {
+            h.frame(vec![], |ui| draw(ui, &mut insert, &mut pending, &mut all, &mut value));
+        }
+        let start = at(x, y);
+        let path: Vec<egui::Pos2> = (1..=10).map(|i| start + vec2(0.0, down * i as f32 * 6.0)).collect();
+        h.move_to(start, |ui| draw(ui, &mut insert, &mut pending, &mut all, &mut value));
+        h.press(start, egui::PointerButton::Primary, |ui| {
+            draw(ui, &mut insert, &mut pending, &mut all, &mut value)
+        });
+        for pt in &path[1..] {
+            h.frame(vec![egui::Event::PointerMoved(*pt)], |ui| {
+                draw(ui, &mut insert, &mut pending, &mut all, &mut value)
+            });
+        }
+        h.release(*path.last().unwrap(), egui::PointerButton::Primary, |ui| {
+            draw(ui, &mut insert, &mut pending, &mut all, &mut value)
+        });
+        h.frame(vec![], |ui| {
+            draw(ui, &mut insert, &mut pending, &mut all, &mut value)
+        });
+        (insert, all, value)
+    }
+
+    /// Every knob and slider on the seven faceplates turns: a real pointer drag (the kit's
+    /// rule: the hit area is the skirt plus 6 px, vertical drag moves the value, double click
+    /// resets) writes its own parameter and no other. The pointer follows the value by
+    /// construction — the knob's angle is drawn from `info.to_norm(value)` — so a control that
+    /// writes a new value has moved.
+    #[test]
+    fn every_faceplate_knob_and_slider_turns() {
+        let mut checked = 0;
+        for kind in ANALOG_KINDS {
+            for control in faceplate_controls(kind) {
+                let (_, edits, value) = drag_face(kind, control);
+                let (x, y, param) = control;
+                assert!(
+                    !edits.is_empty(),
+                    "{kind:?}: the control at ({x}, {y}) for parameter {param} wrote nothing"
+                );
+                assert!(
+                    edits.iter().all(|e| e.param == param),
+                    "{kind:?}: the control at ({x}, {y}) wrote another parameter: {edits:?}"
+                );
+                let before = Insert::new(kind).params[param];
+                assert!(
+                    (value - before).abs() > 1e-4,
+                    "{kind:?}: parameter {param} did not move ({before} → {value})"
+                );
+                checked += 1;
+            }
+        }
+        println!("knob audit: {checked} faceplate knobs and sliders turned");
+    }
+
+    /// A double click resets a knob to its default, as the kit's rule says.
+    #[test]
+    fn a_double_click_resets_a_knob() {
+        use crate::ui_test::Harness;
+        let kind = FxKind::Fet76;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        let mut insert = Insert::new(kind);
+        insert.params[prowave_engine::analog::idx::fet::INPUT] = 12.0;
+        let mut edits: Vec<Edit> = Vec::new();
+        let mut h = Harness::new(1208.0, window_h(kind));
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, window_h(kind)));
+        for _ in 0..2 {
+            h.frame(vec![], |ui| {
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            });
+        }
+        edits.clear();
+        let knob = at(320.0, 132.0);
+        for _ in 0..2 {
+            h.move_to(knob, |ui| {
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            });
+            h.press(knob, egui::PointerButton::Primary, |ui| {
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            });
+            h.release(knob, egui::PointerButton::Primary, |ui| {
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            });
+            h.frame(vec![], |ui| {
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            });
+        }
+        let reset = edits
+            .iter()
+            .filter(|e| e.param == prowave_engine::analog::idx::fet::INPUT)
+            .last()
+            .copied();
+        assert_eq!(
+            reset.map(|e| e.value),
+            Some(0.0),
+            "a double click did not reset INPUT to its default: {edits:?}"
+        );
+    }
+
+    /// The console's concentric knobs are two controls, not one: the inner knob (gain) takes a
+    /// drag at the centre, the outer chicken-head (frequency) takes one on its ring. Before the
+    /// skirt+6 hit areas, the inner knob's huge hit area swallowed every press and the outer
+    /// selector could not be turned at all.
+    #[test]
+    fn the_console_concentric_knobs_are_both_reachable() {
+        use prowave_engine::analog::idx;
+        let kind = FxKind::ConsoleEq;
+        let (inner_insert, inner_edits, inner) =
+            drag_face(kind, (640.0, 150.0, idx::console::MID_GAIN));
+        assert!(
+            inner_edits.iter().all(|e| e.param == idx::console::MID_GAIN),
+            "a drag at the MID centre turned the frequency selector: {inner_edits:?}"
+        );
+        assert!((inner - Insert::new(kind).params[idx::console::MID_GAIN]).abs() > 0.1);
+        let _ = inner_insert;
+        let (outer_insert, outer_edits, outer) =
+            drag_face(kind, (600.0, 150.0, idx::console::MID_FREQ));
+        assert!(
+            outer_edits.iter().all(|e| e.param == idx::console::MID_FREQ),
+            "a drag on the MID ring turned the gain: {outer_edits:?}"
+        );
+        assert!((outer - Insert::new(kind).params[idx::console::MID_FREQ]).abs() > 0.4);
+        let _ = outer_insert;
+    }
+
+    /// A Shift-drag is ten times finer, as the kit's rule says.
+    #[test]
+    fn shift_makes_a_knob_drag_fine() {
+        use crate::ui_test::Harness;
+        let kind = FxKind::Fet76;
+        let param = prowave_engine::analog::idx::fet::INPUT;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        let before = Insert::new(kind).params[param];
+        let run = |modifiers: egui::Modifiers| {
+            let mut insert = Insert::new(kind);
+            let mut pending: Vec<Edit> = Vec::new();
+            let mut value = before;
+            let mut h = Harness::new(1208.0, window_h(kind));
+            let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, window_h(kind)));
+            let mut draw = |ui: &mut egui::Ui,
+                            insert: &mut Insert,
+                            pending: &mut Vec<Edit>,
+                            value: &mut f32| {
+                for e in pending.drain(..) {
+                    if e.param == param {
+                        *value = e.value;
+                    }
+                    insert.params[e.param] = e.value;
+                }
+                insert.params = kind.clamp_params(insert.params);
+                faceplate(ui, win, insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, pending);
+            };
+            for _ in 0..2 {
+                h.frame(vec![], |ui| draw(ui, &mut insert, &mut pending, &mut value));
+            }
+            let start = at(320.0, 132.0);
+            let path: Vec<egui::Pos2> = (1..=6).map(|i| start - vec2(0.0, i as f32 * 5.0)).collect();
+            h.move_to(start, |ui| draw(ui, &mut insert, &mut pending, &mut value));
+            h.frame(vec![egui::Event::ModifiersChanged(modifiers)], |ui| {
+                draw(ui, &mut insert, &mut pending, &mut value)
+            });
+            h.press(start, egui::PointerButton::Primary, |ui| {
+                draw(ui, &mut insert, &mut pending, &mut value)
+            });
+            for pt in &path[1..] {
+                h.frame(vec![egui::Event::PointerMoved(*pt)], |ui| {
+                    draw(ui, &mut insert, &mut pending, &mut value)
+                });
+            }
+            h.release(*path.last().unwrap(), egui::PointerButton::Primary, |ui| {
+                draw(ui, &mut insert, &mut pending, &mut value)
+            });
+            h.frame(vec![], |ui| {
+                draw(ui, &mut insert, &mut pending, &mut value)
+            });
+            value - before
+        };
+        let coarse = run(egui::Modifiers::NONE);
+        let fine = run(egui::Modifiers::SHIFT);
+        assert!(coarse > 5.0, "the coarse drag moved {coarse:.1} dB");
+        assert!(
+            (fine - coarse / 10.0).abs() < coarse * 0.05,
+            "the fine drag moved {fine:.2} dB, not a tenth of the {coarse:.1} dB coarse drag"
+        );
+        println!("fine drag: coarse {coarse:+.2} dB, shift {fine:+.2} dB");
+    }
+
+    /// The EQ faceplates are audible: turn a control with a real pointer drag, hand the resulting
+    /// edit to the engine, and measure the output at the frequency the control names.
+    #[test]
+    fn the_eq_faceplate_knobs_boost_the_engine_output() {
+        use prowave_engine::analog::idx;
+        // Runs one tone through the effect built from the insert after the drag, and returns the
+        // output's gain in dB at `hz`.
+        let measured_gain = |kind: FxKind, control: (f32, f32, usize), hz: f32| -> f32 {
+            let (insert, edits, _) = drag_face(kind, control);
+            assert!(!edits.is_empty(), "the drag on {kind:?} wrote nothing");
+            let mut fx = prowave_engine::Fx::new(kind, insert.params, false, 48_000.0);
+            let n = 48_000usize;
+            let (mut e_in, mut e_out) = (0f64, 0f64);
+            for i in 0..n {
+                let x = 0.05 * (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin();
+                let (l, r) = fx.process(x, x);
+                if i > n / 2 {
+                    e_in += f64::from(x * x);
+                    e_out += f64::from(l * l + r * r) / 2.0;
+                }
+            }
+            (10.0 * (e_out / e_in.max(1e-30)).log10()) as f32
+        };
+        // Console 73: the MID gain knob, measured at the faceplate's 1.6 kHz bell.
+        let console = measured_gain(
+            FxKind::ConsoleEq,
+            (640.0, 150.0, idx::console::MID_GAIN),
+            1_600.0,
+        );
+        assert!(console > 3.0, "the Console 73's MID boost measured {console:.1} dB at 1.6 kHz");
+        // Graphic 560: the 1 kHz fader, measured at 1 kHz.
+        let graphic = measured_gain(FxKind::GraphicEq, (660.0, 150.0, 5), 1_000.0);
+        assert!(graphic > 3.0, "the Graphic 560's 1 kHz band measured {graphic:.1} dB");
+        // Tube EQP: the HIGH BOOST dial, measured at its default 8 kHz high frequency.
+        let tube = measured_gain(FxKind::PultEq, (560.0, 128.0, 5), 8_000.0);
+        assert!(tube > 1.5, "the Tube EQP's HIGH BOOST measured {tube:.1} dB at 8 kHz");
+        println!(
+            "EQ measured through the engine: Console 73 MID {console:+.1} dB @1.6 kHz, Graphic 560 {graphic:+.1} dB @1 kHz, Tube EQP high {tube:+.1} dB @8 kHz"
         );
     }
 
