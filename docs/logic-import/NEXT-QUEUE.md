@@ -1,8 +1,10 @@
 # Queue — Traven, 2026-11-23 (stated during the Logic-import phase)
 
-His words are quoted; where I describe Logic's behaviour it is from the manual and the reference
-photos, and anything I have not verified is marked **verify**. These are tickets for the PMO to
-sequence, not work taken on inside the import phase — except Q4, which is small enough to fold in.
+His words are quoted; where I describe Logic's behaviour it is from the manual and the
+reference photos, and anything I have not verified is marked **verify**.
+
+**Traven's order, 2026-11-23:** Q2 → Q3 → Q5 → Q1. Q4 is folded into the import phase now. Q6 is
+tracked but not picked, so it waits.
 
 ---
 
@@ -74,14 +76,13 @@ the routing. Each strip has Sends slots and an Output slot; an Aux strip shows i
 Logic's **Track Inspector** shows the same for the selected track. So "like Logic" = the strip
 shows it, not the arrange row.
 
-Two shapes to choose from (Traven to pick — that is the one open question):
-1. **A routing chip in the track header** in the arrange area: `→ Bus 3` next to the name, clickable
-   to select that bus strip; selecting a bus highlights its feeders and dims the rest.
-2. **A routing column in the Mixer's Tracks view**, Logic-style: each track row carries its Output
-   and its Sends as small slots, and the selected bus's row shows its Input.
+**Decided (Traven, 2026-11-23): the routing column in the Mixer's Tracks view**, not a chip in the
+arrange header. Each track row carries its Output and its Sends as small slots, Logic-style, and
+the selected bus's row shows the Input bus it listens to. Selecting a bus highlights the strips that
+feed it and dims the rest, so "click a bus, see what goes there" is answered where the graph lives.
 
-- **Where:** `mixer.rs` (strip slots), `tracks_area.rs` (header chip), `model.rs`
-  (`aux_bus_of`, `sends`), `groups.rs`.
+- **Where:** `mixer.rs` (the Tracks-view strip slots), `model.rs` (`aux_bus_of`, `sends`),
+  `groups.rs`. No change to `tracks_area.rs`.
 - **Depends on:** `team/routing` importing the real graph — a display of a graph we do not import
   would be a dead control.
 - **Accept:** every track shows its destination; clicking a destination selects the strip; selecting
@@ -101,7 +102,7 @@ file's channel count, the instrument's samples — and shows it at the bottom of
 - **Accept:** a mono file imports to a mono track and plays its one channel down the middle; a
   stereo file to a stereo track; a stereo file dropped on a mono track is reported, not silently
   summed; the format is visible and changeable, and changing it is not a no-op.
-- **Size:** M. Pairs with Q5 (the chip and the format indicator are the same strip information).
+- **Size:** M. Pairs with Q5 (the format indicator sits on the same strip).
 
 ---
 
@@ -113,3 +114,20 @@ file's channel count, the instrument's samples — and shows it at the bottom of
 - The phase file's auth recipe (`AUTH=$(cat …)`) is wrong — the file is a script, run it.
 - Traven's `test 3.logicx` has **no automation of any kind** (13 empty Automation sequences), so
   automation placement can only be validated against the projects that do carry lanes.
+
+---
+
+## The six projects that carry automation (found by `lead-automation`, names only)
+
+Real plug-in parameter lanes, which is what item 2 and the stock map both need:
+
+| Project | Points | Where |
+|---|---|---|
+| `All Angels C#min.logicx` | 633 | 1 fader + 632 plug-in, insert slot 1 |
+| `Last Mile 150 E min.logicx` | 62 | plug-in, slots 1 and 3 |
+| `Navbiii 115.logicx` | 9,717 | plug-in, slot 3 |
+| `Seeing Double 140.logicx` | 10 | fader only, across 5 strips |
+| `almost sure.logicx` | 1 | fader |
+| `falling Girls.logicx` | 2 | fader, two strips |
+
+`test 3.logicx` has none, so validation happens against these three, on copies, by name.
