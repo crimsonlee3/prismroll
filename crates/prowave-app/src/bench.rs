@@ -355,6 +355,9 @@ pub struct PlayProbe {
     shape: Option<SongShape>,
     /// Where playback starts, in beats (`PROWAVE_BENCH_START_BEAT`), to measure a dense part.
     start_beat: f64,
+    /// A cycle to engage, in beats (`PROWAVE_BENCH_CYCLE=start,end`), so the wrap a loop
+    /// makes every pass is measured rather than a seek.
+    cycle: Option<(f64, f64)>,
     /// Seconds into the run at which to move the playhead (`PROWAVE_BENCH_SEEK_AT`), so the
     /// refill after a seek is measured too, and where to move it (`PROWAVE_BENCH_SEEK_BEAT`).
     seek_at: Option<f64>,
@@ -463,6 +466,12 @@ impl PlayProbe {
             measuring: false,
             shape: None,
             start_beat: number_from_env("PROWAVE_BENCH_START_BEAT").unwrap_or(0.0),
+            cycle: std::env::var("PROWAVE_BENCH_CYCLE").ok().and_then(|t| {
+                let (a, b) = t.split_once(',')?;
+                let start = a.trim().parse::<f64>().ok()?;
+                let end = b.trim().parse::<f64>().ok()?;
+                (end > start).then_some((start, end))
+            }),
             seek_at: number_from_env("PROWAVE_BENCH_SEEK_AT"),
             seek_beat: number_from_env("PROWAVE_BENCH_SEEK_BEAT").unwrap_or(32.0),
             seeks: 0,
@@ -515,6 +524,11 @@ impl PlayProbe {
             });
             p.position_beats = self.start_beat;
             p.counting_in = false;
+            if let Some((start, end)) = self.cycle {
+                p.cycle = true;
+                p.cycle_start = start;
+                p.cycle_end = end;
+            }
             p.playing = true;
             self.started = Some(std::time::Instant::now());
             self.last_gaps = Gaps::read(sync);
@@ -589,6 +603,14 @@ impl PlayProbe {
         let _ = writeln!(report, "start_beat={:.2}", self.start_beat);
         let _ = writeln!(report, "seek_beat={:.2}", self.seek_beat);
         let _ = writeln!(report, "seeks={}", self.seeks);
+        match self.cycle {
+            Some((start, end)) => {
+                let _ = writeln!(report, "cycle={start:.2},{end:.2}");
+            }
+            None => {
+                let _ = writeln!(report, "cycle=none");
+            }
+        }
         if let (Some(asked), Some(got)) = (sync.buffer_asked(), info.buffer_frames) {
             if asked != got {
                 tracing::warn!(

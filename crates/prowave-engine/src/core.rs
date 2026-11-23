@@ -239,6 +239,11 @@ pub struct AudioClip {
     cur: Option<Block>,
     /// Next clip-relative frame to play (negative = before the region starts).
     pos: i64,
+    /// A position a cycle wrap has been primed for: the generation the disk thread is already
+    /// reading for it, where it starts, and whether it is primed at all. The blocks queue in
+    /// the same ring behind the ones still playing, so the wrap costs no read-ahead.
+    primed_gen: Option<u16>,
+    primed_pos: i64,
     underruns: u32,
     /// The clip frame where the current stretch of waiting for the disk began, if it is
     /// waiting: a gap of silence the listener hears as a click.
@@ -331,6 +336,8 @@ impl AudioClip {
             gen: 0,
             cur: None,
             pos: 0,
+            primed_gen: None,
+            primed_pos: 0,
             underruns: 0,
             gap_start: None,
             played_since_reposition: false,
@@ -345,11 +352,52 @@ impl AudioClip {
     fn reposition(&mut self, offset: i64) {
         self.pos = offset;
         self.gen = self.gen.wrapping_add(1);
+        self.primed_gen = None;
         self.cur = None;
         self.played_since_reposition = false;
         self.repositions = self.repositions.wrapping_add(1);
         let want = self.pos.clamp(0, self.len_frames as i64) as u64;
         self.shared.request(self.gen, want);
+    }
+
+    /// Ask the disk thread for the position a cycle wrap will land on, without disturbing
+    /// what is playing now: the blocks queue behind the current generation in the same ring.
+    /// A wrap that lands here has audio on its first frame instead of waiting for a seek.
+    fn prefetch(&mut self, offset: i64) {
+        if self.primed_gen.is_some() {
+            return;
+        }
+        let gen = self.gen.wrapping_add(1);
+        let want = offset.clamp(0, self.len_frames as i64) as u64;
+        self.primed_gen = Some(gen);
+        self.primed_pos = offset;
+        self.shared.request(gen, want);
+    }
+
+    /// Take the primed generation: the blocks the disk thread has been reading for the cycle
+    /// start are already at the front of the ring. `false` when nothing was primed (an
+    /// arbitrary playhead move), and the caller repositions instead.
+    fn commit_prefetch(&mut self) -> bool {
+        let Some(gen) = self.primed_gen.take() else {
+            return false;
+        };
+        self.gen = gen;
+        self.pos = self.primed_pos;
+        self.cur = None;
+        self.played_since_reposition = false;
+        self.repositions = self.repositions.wrapping_add(1);
+        true
+    }
+
+    /// Drop a prime that will not be used (the transport stopped, the cycle changed, a
+    /// different position was asked for): point the disk thread back at where the clip is.
+    fn cancel_prefetch(&mut self) {
+        if self.primed_gen.take().is_some() {
+            let want = self.pos.clamp(0, self.len_frames as i64) as u64;
+            self.gen = self.gen.wrapping_add(1);
+            self.cur = None;
+            self.shared.request(self.gen, want);
+        }
     }
 
     /// A sample is being played again after a stretch with nothing to play: note how long
@@ -1119,6 +1167,12 @@ pub struct EngineCore {
     tempo_map: Box<TempoMap>,
     metronome: bool,
     cycle: Option<(f64, f64)>,
+    /// The cycle wrap ahead has been prefetched (`prime_cycle_wrap`), so the wrap takes the
+    /// queued blocks instead of starting the read-ahead over.
+    cycle_primed: bool,
+    /// Whether a cycle wrap is prefetched at all (`PROWAVE_NO_WRAP_PREFETCH=1` turns it off,
+    /// for a measurement of the two on one binary). Read off the audio thread.
+    wrap_prefetch: bool,
     master: GainRamp,
     voices: [Voice; MAX_VOICES],
     click_remaining: u32,
@@ -1352,6 +1406,8 @@ impl EngineCore {
             tempo_map: Box::default(),
             metronome: false,
             cycle: None,
+            cycle_primed: false,
+            wrap_prefetch: std::env::var_os("PROWAVE_NO_WRAP_PREFETCH").is_none(),
             master: GainRamp::new(0.8),
             voices: [Voice::default(); MAX_VOICES],
             click_remaining: 0,
@@ -1635,6 +1691,14 @@ impl EngineCore {
     }
 
     fn seek(&mut self, beat: f64) {
+        self.seek_with(beat, false);
+    }
+
+    /// Move the playhead. `primed`: this position was prefetched for a cycle wrap, so the
+    /// clips that were primed take the blocks already queued behind them instead of starting
+    /// their read-ahead over. A clip that was not primed (or whose blocks did not arrive)
+    /// repositions as usual.
+    fn seek_with(&mut self, beat: f64, primed: bool) {
         self.beat = if beat.is_finite() { beat.max(0.0) } else { 0.0 };
         self.kill_voices();
         if self.playing {
@@ -1645,12 +1709,16 @@ impl EngineCore {
             .notes
             .partition_point(|n| n.start_beat < self.beat);
         self.next_control = self.song.controls.partition_point(|c| c.beat < self.beat);
-        self.reposition_clips();
+        self.place_clips(primed);
         self.settle_region_gains();
         self.mtc_locate();
     }
 
     fn reposition_clips(&mut self) {
+        self.place_clips(false);
+    }
+
+    fn place_clips(&mut self, primed: bool) {
         // Clips play in real time, so their offset is the time since the region start.
         let map = &self.tempo_map;
         let now = map.seconds_at(self.beat);
@@ -1659,8 +1727,39 @@ impl EngineCore {
             // Refresh on song/map changes and seeks. The region's end is constant
             // between these events, including while transport is stopped.
             c.end_beat = map.beat_at(start + c.len_frames as f64 / self.sr as f64);
+            if primed && c.commit_prefetch() {
+                continue;
+            }
             let since = now - start;
             c.reposition((since * self.sr as f64).round() as i64);
+        }
+    }
+
+    /// Give the clips that will be heard at the cycle start their blocks before the transport
+    /// gets there: the disk thread reads the wrap position now, while the current position's
+    /// read-ahead plays out, so the wrap does not start from an empty ring.
+    fn prime_cycle_wrap(&mut self, start_beat: f64) {
+        let map = &self.tempo_map;
+        let now = map.seconds_at(start_beat);
+        for c in self.song.clips.iter_mut() {
+            let clip_start = map.seconds_at(c.start_beat);
+            let clip_end = map.seconds_at(c.end_beat);
+            // Only what is heard at the cycle start (or within a second after it): priming a
+            // clip that is silent there would spend the disk thread's time for nothing.
+            if clip_end <= now || clip_start > now + 1.0 {
+                continue;
+            }
+            let offset = ((now - clip_start) * self.sr as f64).round() as i64;
+            c.prefetch(offset);
+        }
+    }
+
+    /// Drop every prime: the transport stopped or the cycle changed, so a primed position
+    /// will not be used and the disk thread should point back at where the clips are.
+    fn cancel_primed_clips(&mut self) {
+        self.cycle_primed = false;
+        for c in self.song.clips.iter_mut() {
+            c.cancel_prefetch();
         }
     }
 
@@ -2185,6 +2284,7 @@ impl EngineCore {
                     }
                     self.playing = false;
                     self.kill_voices();
+                    self.cancel_primed_clips();
                     self.mtc_locate();
                 }
                 Command::Stop => {
@@ -2193,6 +2293,7 @@ impl EngineCore {
                         self.clock_send(ClockMessage::Stop);
                     }
                     self.playing = false;
+                    self.cancel_primed_clips();
                     let b = self.start_beat;
                     self.seek(b);
                 }
@@ -2244,12 +2345,17 @@ impl EngineCore {
                     start_beat,
                     end_beat,
                 } => {
-                    self.cycle = (on
+                    let cycle = (on
                         && start_beat.is_finite()
                         && end_beat.is_finite()
                         && start_beat >= 0.0
                         && end_beat > start_beat)
                         .then_some((start_beat, end_beat));
+                    if cycle != self.cycle {
+                        // A primed position for the old cycle is not where the new one wraps.
+                        self.cancel_primed_clips();
+                    }
+                    self.cycle = cycle;
                 }
                 Command::SetTrackMix { track, mix } => {
                     if let Some(t) = self.song.tracks.get_mut(track as usize) {
@@ -2747,6 +2853,22 @@ impl EngineCore {
         for c in self.song.clips.iter_mut() {
             c.service();
         }
+        // A cycle wrap is predictable, unlike a seek: the blocks the wrap will need can be
+        // read while the end of the loop is still playing. Three callbacks of lead is enough
+        // for one or two sweeps of the disk thread and does not touch steady playback.
+        if self.wrap_prefetch {
+            if let Some((s, e)) = self.cycle {
+                if self.playing && !self.cycle_primed {
+                    let block_secs = (out.len() / 2) as f64 / self.sr as f64;
+                    let lead = 3.0 * block_secs;
+                    let end = self.tempo_map.seconds_at(e);
+                    if self.tempo_map.seconds_at(self.beat) >= end - lead {
+                        self.prime_cycle_wrap(s);
+                        self.cycle_primed = true;
+                    }
+                }
+            }
+        }
         self.track_pk_l.fill(0.0);
         self.track_pk_r.fill(0.0);
         if let Some(feed) = self.input.as_mut() {
@@ -3041,7 +3163,8 @@ impl EngineCore {
                             let excess = self.tempo_map.seconds_at(self.beat) - end;
                             let wrapped =
                                 self.tempo_map.beat_at(start + excess.rem_euclid(duration));
-                            self.seek(wrapped);
+                            self.seek_with(wrapped, true);
+                            self.cycle_primed = false;
                             // A fractional-sample wrap must still trigger notes at cycle start.
                             self.next_note = self.song.notes.partition_point(|n| n.start_beat < s);
                             self.next_control = self.song.controls.partition_point(|c| c.beat < s);
@@ -4705,6 +4828,53 @@ mod tests {
             CallbackStats::default(),
             "reading resets"
         );
+    }
+
+    /// A cycle wrap is predictable, so its first blocks are read before the transport gets
+    /// there: the wrap then plays its first frame instead of waiting one callback for a seek.
+    #[test]
+    fn a_prefetched_wrap_plays_its_first_frame_instead_of_waiting_for_the_disk() {
+        let (mut tx, rx) = rtrb::RingBuffer::<Block>::new(4);
+        let shared = Arc::new(ClipShared::default());
+        let mut clip = AudioClip::new(0, 0.0, 10_000, ClipEdit::default(), rx, shared);
+        let mut block = Block {
+            gen: 0,
+            start: 0,
+            frames: 8,
+            data: [0.0; crate::disk::BLOCK_FRAMES * 2],
+        };
+        block.data.fill(0.5);
+        assert!(tx.push(block).is_ok());
+        assert_eq!(clip.tick(), Some((0.5, 0.5)), "playing before the wrap");
+
+        // The engine primes the cycle start while the loop's end still plays; the disk thread
+        // reads that position and its block queues behind the current generation.
+        clip.prefetch(5_000);
+        let mut block = Block {
+            gen: 1,
+            start: 5_000,
+            frames: 8,
+            data: [0.0; crate::disk::BLOCK_FRAMES * 2],
+        };
+        block.data.fill(0.75);
+        assert!(tx.push(block).is_ok());
+
+        // The wrap takes it: no reposition, and no frame of silence.
+        assert!(clip.commit_prefetch(), "the primed position is taken");
+        let (mid, seek, worst, _) = clip.take_gap_report();
+        assert_eq!((mid, seek, worst), (0, 0, 0), "the wrap had audio ready");
+        assert_eq!(clip.tick(), Some((0.75, 0.75)), "the first frame of the loop plays");
+
+        // A prime that never arrives falls back to a reposition (the old behaviour).
+        clip.prefetch(9_000);
+        assert!(clip.commit_prefetch());
+        assert_eq!(
+            clip.tick(),
+            None,
+            "nothing was read for it: the clip waits, as before"
+        );
+        // And a clip with nothing primed is repositioned by the caller.
+        assert!(!clip.commit_prefetch());
     }
 
     /// A clip whose read-ahead has not filled is silent; the difference between the start of
