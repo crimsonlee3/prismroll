@@ -330,8 +330,18 @@ pub(crate) mod tests {
         set(Lang::En);
     }
 
-    /// Texts that are the same in every language and need no translation line.
-    const UNTRANSLATED: [&str; 3] = ["MIDI", "EQ", "Pro Wave"];
+    /// Texts that are the same in every language and need no translation line. The last four
+    /// are the analog compressor models, which the merged Compressor's model menu names with
+    /// the model names printed on the faceplates.
+    const UNTRANSLATED: [&str; 7] = [
+        "MIDI",
+        "EQ",
+        "Pro Wave",
+        "FET 76",
+        "Opto 2A",
+        "Bus VCA",
+        "Classic VCA",
+    ];
 
     /// The Rust string literal starting at `s` (just after its opening quote), unescaped.
     fn literal(s: &str) -> Option<String> {
@@ -415,6 +425,11 @@ pub(crate) mod tests {
             add(t);
         }
         for t in crate::tooltips::all_texts() {
+            add(t);
+        }
+        // The analog faceplates' Advanced drawers build their hover texts from a table (their
+        // silk labels are part of the hardware artwork, like the rest of the faceplate).
+        for t in crate::analog_ui::advanced_texts() {
             add(t);
         }
         for kind in prowave_engine::drum_machine::PadKind::ALL {

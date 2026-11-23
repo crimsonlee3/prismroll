@@ -4,7 +4,8 @@
 //! plug-in's name and nothing else. This module carries the settings across for the four stock
 //! effects of design round 3 (ticket X2). The reader hands us the insert's raw "GAMETSPP"
 //! preset envelope ([`PluginInsert::native_state`]); [`StockState::decode`] turns it into the
-//! parameter shapes `claude/round3-dsp/` defines for our versions.
+//! engine's parameter arrays for Colour Verb, Silk Verb and Flanger, and into the app's
+//! Arpeggiator MIDI-FX settings.
 //!
 //! ## The envelope
 //!
@@ -29,209 +30,61 @@
 //! index is proven when the blob holds that one known value: the changed control is where it
 //! appears, because every other value is that plug-in's default.
 //!
-//! | plug-in | proven | evidence |
-//! |---|---|---|
-//! | ChromaVerb (Colour Verb) | **decay = index 6** (seconds) | the only `2.5` in the 81 floats; the save has Decay = 2.5 s |
-//! | SilverVerb (Silk Verb) | **size = index 4** (percent) | the only `40.0` in the 14 floats; the save has Size = 40 % |
-//! | Flanger | **rate = index 3** (Hz) | the only frequency-typed value (`0.5`) in the 8 floats; the save has Rate = 0.5 Hz |
-//! | Arpeggiator | none yet | all 65 floats equal the factory `#default.pst` (identical PST flags/headers) — the saved rate 1/16 and direction Up *are* the defaults, so nothing identifies their indices |
+//! | plug-in | proven | evidence | wired into |
+//! |---|---|---|---|
+//! | ChromaVerb (Colour Verb) | **decay = index 6** (seconds) | the only `2.5` in the 81 floats; the save has Decay = 2.5 s | `FxKind::ColourVerb` Decay (seconds) |
+//! | SilverVerb (Silk Verb) | **size = index 4** (percent) | the only `40.0` in the 14 floats; the save has Size = 40 % | `FxKind::SilkVerb` Size (percent) |
+//! | Flanger | **rate = index 3** (Hz) | the only frequency-typed value (`0.5`) in the 8 floats; the save has Rate = 0.5 Hz | `FxKind::Flanger` Rate (Hz, Sync off) |
+//! | Arpeggiator | none yet | all 65 floats equal the factory `#default.pst` (identical PST flags/headers) — the saved rate 1/16 and direction Up *are* the defaults, so nothing identifies their indices | the track's MIDI FX Arpeggiator, at our defaults |
 //!
 //! Everything else stays at our default; assigning more indices needs a capture per parameter
 //! (one control changed per save) — see `claude/round3-dsp/tools/STOCK-STATE-FINDINGS.md`.
 //!
-//! The parameter structs mirror `claude/round3-dsp/src/{verb,flanger,arp}.rs` field for field.
-//! When that DSP moves into `prowave-engine` and hangs off the `FxKind` registry these decode
-//! into the same types; keeping the shapes here lets the importer carry the settings now.
-
+//! The proven indices write into the *same units* the engine's parameters carry, so no curve is
+//! guessed in the import: ChromaVerb's decays are seconds, SilverVerb's Size is a percentage and
+//! the Flanger's Rate is Hz in both products.
+use prowave_engine::flanger as fl;
+use prowave_engine::verb::{colour_idx, silk_idx};
+use prowave_engine::{FxKind, MAX_FX_PARAMS};
 use prowave_logicx_import::song::PluginInsert;
 
-/// The shared reverb core's parameters (`claude/round3-dsp/src/verb.rs`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VerbParams {
-    pub pre_delay_ms: f32,
-    pub rt60_s: f32,
-    pub crossover_hz: f32,
-    pub low_ratio: f32,
-    pub high_ratio: f32,
-    pub size: f32,
-    pub early: f32,
-    pub spread: f32,
-    pub mix: f32,
-    pub dry: f32,
-    pub wet: f32,
-    pub low_cut_hz: f32,
-    pub high_cut_hz: f32,
-    pub mod_phase_deg: f32,
-    pub early_late: f32,
-    pub distance: f32,
-    pub mono_maker_hz: f32,
-    pub attack_ms: f32,
-    pub distort: f32,
-    pub mod_depth: f32,
-    pub mod_rate_hz: f32,
-    pub freeze: bool,
-}
-
-impl Default for VerbParams {
-    fn default() -> Self {
-        Self {
-            pre_delay_ms: 20.0,
-            rt60_s: 1.8,
-            crossover_hz: 720.0,
-            low_ratio: 1.1,
-            high_ratio: 0.7,
-            size: 0.7,
-            early: 0.6,
-            spread: 1.0,
-            mix: 0.24,
-            dry: 1.0,
-            wet: 0.24,
-            low_cut_hz: 20.0,
-            high_cut_hz: 20000.0,
-            mod_phase_deg: 90.0,
-            early_late: 0.5,
-            distance: 0.0,
-            mono_maker_hz: 0.0,
-            attack_ms: 0.0,
-            distort: 0.0,
-            mod_depth: 0.1,
-            mod_rate_hz: 0.6,
-            freeze: false,
-        }
-    }
-}
-
-/// Silk Verb's controls (`claude/round3-dsp/src/verb.rs`); fractions are 0..1, times are ms/Hz.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SilkParams {
-    pub predelay_ms: f32,
-    pub reflectivity: f32,
-    pub size: f32,
-    pub density_time: f32,
-    pub low_cut_hz: f32,
-    pub high_cut_hz: f32,
-    pub mod_on: bool,
-    pub mod_rate_hz: f32,
-    pub mod_phase_deg: f32,
-    pub mod_intensity: f32,
-    pub dry: f32,
-    pub wet: f32,
-}
-
-impl Default for SilkParams {
-    fn default() -> Self {
-        Self {
-            predelay_ms: 20.0,
-            reflectivity: 0.7,
-            size: 0.6,
-            density_time: 0.8,
-            low_cut_hz: 80.0,
-            high_cut_hz: 9000.0,
-            mod_on: true,
-            mod_rate_hz: 0.5,
-            mod_phase_deg: 90.0,
-            mod_intensity: 0.3,
-            dry: 1.0,
-            wet: 0.24,
-        }
-    }
-}
-
-/// Our Flanger (`claude/round3-dsp/src/flanger.rs`). Defaults are ours, not Logic's.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FlangerParams {
-    pub rate_hz: f32,
-    pub depth: f32,
-    pub delay_ms: f32,
-    pub feedback: f32,
-    pub stereo_deg: f32,
-    pub low_cut_hz: f32,
-    pub mix: f32,
-    pub out_db: f32,
-}
-
-impl Default for FlangerParams {
-    fn default() -> Self {
-        Self {
-            rate_hz: 0.42,
-            depth: 0.62,
-            delay_ms: 1.4,
-            feedback: 0.55,
-            stereo_deg: 90.0,
-            low_cut_hz: 120.0,
-            mix: 0.5,
-            out_db: 0.0,
-        }
-    }
-}
-
-impl FlangerParams {
-    /// Logic's five controls, with our advanced controls left neutral so an imported project
-    /// keeps Logic's behaviour: `rate_hz` Hz, `intensity`/`mix` 0..1, `feedback` -1..1.
-    pub fn from_logic(rate_hz: f32, intensity: f32, feedback: f32, mix: f32) -> Self {
-        Self {
-            rate_hz,
-            depth: intensity,
-            feedback: feedback.clamp(-0.95, 0.95),
-            mix,
-            ..Self::default()
-        }
-    }
-}
-
-/// Logic's note order; ours spells the same list. The decode maps an index to these once a
-/// one-change capture proves the Arpeggiator's order/rate indices, so the whole list is kept.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArpOrder {
-    Up,
-    Down,
-    UpDown,
-    OutsideIn,
-    Random,
-    AsPlayed,
-}
-
-/// Our Arpeggiator's settings (`claude/round3-dsp/src/arp.rs`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ArpParams {
-    pub order: ArpOrder,
-    /// 0.25 = 1/16, 0.5 = 1/8, multiplying by 2/3 for triplet and 1.5 for dotted.
-    pub rate_beats: f64,
-    pub octaves: u8,
-    pub gate: f32,
-    pub swing: f32,
-    pub latch: bool,
-}
-
-impl Default for ArpParams {
-    fn default() -> Self {
-        Self {
-            order: ArpOrder::UpDown,
-            rate_beats: 0.25,
-            octaves: 2,
-            gate: 0.8,
-            swing: 0.12,
-            latch: false,
-        }
-    }
-}
-
 /// A stock plug-in whose saved state was decoded into our equivalent.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum StockPlugin {
-    /// ChromaVerb → Colour Verb.
-    ColourVerb(VerbParams),
+    /// ChromaVerb → Colour Verb: the engine's parameters with the proven settings applied.
+    ColourVerb([f32; MAX_FX_PARAMS]),
     /// SilverVerb → Silk Verb.
-    SilkVerb(SilkParams),
+    SilkVerb([f32; MAX_FX_PARAMS]),
     /// Logic Flanger → our Flanger.
-    Flanger(FlangerParams),
-    /// Logic Arpeggiator → our Arpeggiator (state found, index map unproven: defaults).
-    Arpeggiator(ArpParams),
+    Flanger([f32; MAX_FX_PARAMS]),
+    /// Logic Arpeggiator → our Arpeggiator MIDI effect (the state is read; no index is proven,
+    /// so the settings stay at our defaults).
+    Arpeggiator(Box<crate::midi_fx::ArpSettings>),
+}
+
+impl StockPlugin {
+    /// The audio effect kind, or `None` for the Arpeggiator (a MIDI effect, so it goes into the
+    /// track's MIDI FX chain, not the audio insert rack).
+    pub fn kind(&self) -> Option<FxKind> {
+        match self {
+            Self::ColourVerb(_) => Some(FxKind::ColourVerb),
+            Self::SilkVerb(_) => Some(FxKind::SilkVerb),
+            Self::Flanger(_) => Some(FxKind::Flanger),
+            Self::Arpeggiator(_) => None,
+        }
+    }
+
+    /// The audio effect's parameters (`None` for the Arpeggiator).
+    pub fn params(&self) -> Option<[f32; MAX_FX_PARAMS]> {
+        match self {
+            Self::ColourVerb(p) | Self::SilkVerb(p) | Self::Flanger(p) => Some(*p),
+            Self::Arpeggiator(_) => None,
+        }
+    }
 }
 
 /// One decoded insert: the plug-in and what the preset envelope held.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StockState {
     pub plugin: StockPlugin,
     /// How many parameter floats the envelope declared.
@@ -252,41 +105,40 @@ impl StockState {
         let values = preset_values(state)?;
         let name = name.trim().to_ascii_lowercase();
         let plugin = match name.as_str() {
-            "chromaverb" => {
+            "chromaverb" | "colour verb" | "color verb" => {
                 let decay = values
                     .get(6)
                     .copied()
                     .filter(|v| v.is_finite() && *v > 0.0)?;
-                StockPlugin::ColourVerb(VerbParams {
-                    rt60_s: decay.clamp(0.1, 20.0),
-                    ..VerbParams::default()
-                })
+                let mut params = FxKind::ColourVerb.defaults();
+                params[colour_idx::DECAY] = decay.clamp(0.1, 20.0);
+                StockPlugin::ColourVerb(params)
             }
-            "silververb" => {
+            "silververb" | "silk verb" => {
                 let size = values.get(4).copied().filter(|v| v.is_finite())?;
-                StockPlugin::SilkVerb(SilkParams {
-                    size: (size / 100.0).clamp(0.0, 1.0),
-                    ..SilkParams::default()
-                })
+                let mut params = FxKind::SilkVerb.defaults();
+                params[silk_idx::SIZE] = size.clamp(0.0, 100.0);
+                StockPlugin::SilkVerb(params)
             }
             "flanger" => {
                 let rate = values
                     .get(3)
                     .copied()
                     .filter(|v| v.is_finite() && *v > 0.0)?;
-                // Only Rate is proven; intensity, feedback and mix are left at our defaults.
-                let defaults = FlangerParams::default();
-                StockPlugin::Flanger(FlangerParams::from_logic(
-                    rate.clamp(0.05, 10.0),
-                    defaults.depth,
-                    defaults.feedback,
-                    defaults.mix,
-                ))
+                let mut params = FxKind::Flanger.defaults();
+                // Only Rate is proven; intensity, feedback and mix are left at our defaults,
+                // and the advanced controls stay neutral (the engine's defaults) so the import
+                // keeps Logic's behaviour.
+                params[fl::idx::RATE] = rate.clamp(0.05, 10.0);
+                params[fl::idx::SYNC] = 0.0;
+                StockPlugin::Flanger(params)
             }
             // The saved Arpeggiator state equals the factory default in all 65 floats, so no
-            // index is proven. The state is still reported (it was read), and the settings stay
-            // at our defaults until a one-change capture identifies rate and direction.
-            "arpeggiator" => StockPlugin::Arpeggiator(ArpParams::default()),
+            // index is proven. The state is still read and the unit is carried into the track's
+            // MIDI FX chain with our default settings.
+            "arpeggiator" => {
+                StockPlugin::Arpeggiator(Box::new(crate::midi_fx::ArpSettings::default()))
+            }
             _ => return None,
         };
         Some(Self {
@@ -301,21 +153,22 @@ impl StockState {
             StockPlugin::ColourVerb(p) => format!(
                 "ChromaVerb → Colour Verb: decay {:.3} s (state index 6); other controls at \
                  default (index map unproven)",
-                p.rt60_s
+                p[colour_idx::DECAY]
             ),
             StockPlugin::SilkVerb(p) => format!(
                 "SilverVerb → Silk Verb: size {:.0} % (state index 4); other controls at \
                  default (index map unproven)",
-                p.size * 100.0
+                p[silk_idx::SIZE]
             ),
             StockPlugin::Flanger(p) => format!(
                 "Flanger → Flanger: rate {:.3} Hz (state index 3); intensity/feedback/mix at \
                  default (index map unproven)",
-                p.rate_hz
+                p[fl::idx::RATE]
             ),
             StockPlugin::Arpeggiator(_) => format!(
-                "Arpeggiator → Arpeggiator: {} parameters read but the index map is unproven \
-                 (saved rate/direction equal the factory defaults); settings left at default",
+                "Arpeggiator → Arpeggiator (MIDI effect): {} parameters read but the index map \
+                 is unproven (saved rate/direction equal the factory defaults); settings at \
+                 default",
                 self.parameter_count
             ),
         }
@@ -402,10 +255,13 @@ mod tests {
         values[6] = 2.5;
         let state = StockState::decode("ChromaVerb", &preset(&values)).expect("decoded");
         let StockPlugin::ColourVerb(params) = state.plugin else {
-            panic!("not a ChromaVerb: {:?}", state.plugin);
+            panic!("not a ColourVerb: {:?}", state.plugin);
         };
-        assert_eq!(params.rt60_s, 2.5);
+        assert_eq!(params[colour_idx::DECAY], 2.5);
         assert_eq!(state.parameter_count, 81);
+        assert_eq!(state.plugin.kind(), Some(FxKind::ColourVerb));
+        let applied = state.plugin.params().expect("an audio effect");
+        assert_eq!(applied[colour_idx::DECAY], 2.5);
         assert!(
             state.describe().contains("decay 2.500 s"),
             "{}",
@@ -420,16 +276,16 @@ mod tests {
     }
 
     /// The capture's SilverVerb Size = 40 % sits at index 4 of its 14 values; the stored value
-    /// is a percentage, our `SilkParams::size` is a fraction.
+    /// is a percentage, exactly the unit our Size parameter carries.
     #[test]
     fn silververb_size_is_carried_over_from_index_four() {
         let mut values = [0.0f32; 14];
         values[4] = 40.0;
         let state = StockState::decode("SilverVerb", &preset(&values)).expect("decoded");
         let StockPlugin::SilkVerb(params) = state.plugin else {
-            panic!("not a SilverVerb: {:?}", state.plugin);
+            panic!("not a SilkVerb: {:?}", state.plugin);
         };
-        assert!((params.size - 0.4).abs() < f32::EPSILON);
+        assert!((params[silk_idx::SIZE] - 40.0).abs() < f32::EPSILON);
         assert!(
             state.describe().contains("size 40 %"),
             "{}",
@@ -446,7 +302,11 @@ mod tests {
         let StockPlugin::Flanger(params) = state.plugin else {
             panic!("not a Flanger: {:?}", state.plugin);
         };
-        assert_eq!(params.rate_hz, 0.5);
+        assert_eq!(params[fl::idx::RATE], 0.5);
+        // The advanced controls stay neutral, so an imported project hears Logic's flanger.
+        assert_eq!(params[fl::idx::SYNC], 0.0);
+        assert_eq!(params[fl::idx::STEREO], 0.0);
+        assert_eq!(params[fl::idx::THRU_ZERO], 0.0);
         assert!(
             state.describe().contains("rate 0.500 Hz"),
             "{}",
@@ -454,14 +314,19 @@ mod tests {
         );
     }
 
-    /// The Arpeggiator's state is recognised and reported, but no index is applied because the
-    /// saved values are the factory defaults: the settings stay at our defaults until a
-    /// one-change capture proves rate and direction.
+    /// The Arpeggiator's state is recognised and carried into the MIDI FX chain, but no index is
+    /// applied because the saved values are the factory defaults: the settings stay at ours
+    /// until a one-change capture proves rate and direction.
     #[test]
-    fn the_arpeggiator_state_is_read_but_not_mapped() {
+    fn the_arpeggiator_state_is_read_and_carried_as_a_midi_effect() {
         let state = StockState::decode("Arpeggiator", &preset(&[1.0; 65])).expect("decoded");
-        assert_eq!(state.plugin, StockPlugin::Arpeggiator(ArpParams::default()));
+        let StockPlugin::Arpeggiator(settings) = &state.plugin else {
+            panic!("not the Arpeggiator: {:?}", state.plugin);
+        };
+        assert_eq!(**settings, crate::midi_fx::ArpSettings::default());
         assert_eq!(state.parameter_count, 65);
+        assert_eq!(state.plugin.kind(), None);
+        assert_eq!(state.plugin.params(), None);
         assert!(
             state.describe().contains("unproven"),
             "{}",

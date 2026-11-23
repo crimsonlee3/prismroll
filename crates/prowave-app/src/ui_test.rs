@@ -46,7 +46,10 @@ impl Harness {
             events,
             ..RawInput::default()
         };
-        let out = self.ctx.run_ui(input, |u| ui(u));
+        let mut out = self.ctx.run_ui(input, |u| ui(u));
+        // The texture changes are not needed for a test that only reads shapes, and an
+        // unapplied delta must not be dropped (epaint asserts on it).
+        out.textures_delta.clear();
         out.shapes
             .into_iter()
             .map(|clipped| clipped.shape)

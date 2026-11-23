@@ -14,6 +14,9 @@ mod analysis;
 /// Analog circuit models for the seven faceplate units (the FET, opto, VCA and dbx-style
 /// compressors and the console and graphic equalisers; see `analog.rs`).
 pub mod analog;
+/// The Arpeggiator's MIDI note logic (design round 3): a MIDI effect, run by the app's MIDI FX
+/// chain, never the audio chain. See `arp.rs`.
+pub mod arp;
 /// Audio → GUI analysis tap for the plug-in windows (spectrum fill, level history, GR trace).
 pub mod analyzer;
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,6 +30,8 @@ pub mod epiano;
 /// The Channel EQ and Multi-Band EQ engines (twelve bands each; see also [`FxKind`]).
 pub mod eq;
 mod flac;
+/// The Flanger's modulated delay (design round 3; see `flanger.rs`).
+pub mod flanger;
 mod flex;
 mod fx;
 mod gain_smoothing;
@@ -50,6 +55,8 @@ pub mod spectral;
 mod synth;
 mod tempo_map;
 mod triple;
+/// The Colour Verb / Silk Verb reverb core (design round 3; see `verb.rs`).
+pub mod verb;
 #[cfg(windows)]
 mod wasapi;
 
@@ -78,10 +85,11 @@ pub use crate::flex::{
     PitchShift, WarpPoint, MAX_POINTS as MAX_FLEX_POINTS,
 };
 pub use crate::fx::{
-    delay_division_ms, delay_time_ms, eq_response_db, oversampling_factor, oversampling_latencies,
-    oversampling_latency, response_db, Chain, Fx, FxKind, FxMotion, MotionSource, ParamInfo, Pdc,
-    AMP_CABS, AMP_MODELS, DELAY_DIVISION_NAMES, MAX_FX_PARAMS, MAX_INSERTS, MAX_MOTION_VOICES,
-    MULTICOMP_MUTE, MULTICOMP_SOLO, OVERSAMPLING_NAMES,
+    delay_division_beats, delay_division_ms, delay_time_ms, division_rate_hz, eq_response_db,
+    oversampling_factor, oversampling_latencies, oversampling_latency, response_db, Chain, Fx,
+    FxKind, FxMotion, MotionSource, ParamInfo, Pdc, AMP_CABS, AMP_MODELS, CHORUS_DIVISION,
+    CHORUS_SYNC, DELAY_DIVISION_NAMES, MAX_FX_PARAMS, MAX_INSERTS, MAX_MOTION_VOICES,
+    MULTICOMP_MUTE, MULTICOMP_SOLO, OVERSAMPLING_NAMES, PHASER_DIVISION, PHASER_SYNC,
 };
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{

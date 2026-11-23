@@ -622,6 +622,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         let mut params = sel
             .map(|(t, r)| p.tracks[t].regions[r].params)
             .unwrap_or_default();
+        // What the frame began with: the Inspector edits this copy and `region_params` copies
+        // the fields that actually moved onto every selected region.
+        let base = params;
         let vx = left + VALUE_LEFT;
         let vw = w - VALUE_LEFT - 10.0;
 
@@ -835,11 +838,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 y += ROW_H;
             }
         }
-        if let Some((t, r)) = sel {
-            if p.tracks[t].regions[r].params != params {
-                p.tracks[t].regions[r].params = params;
-                changed_song = true;
-            }
+        if sel.is_some() && crate::region_params::apply_inspector_edit(p, &s.tracks, &base, &params)
+        {
+            changed_song = true;
         }
         y += 4.0;
     }

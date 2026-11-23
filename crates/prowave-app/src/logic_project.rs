@@ -388,6 +388,8 @@ enum Matched {
         substituted: Option<String>,
     },
     Instrument,
+    /// A MIDI effect: it goes into the track's MIDI FX chain, never the audio insert rack.
+    MidiFx,
     /// Not put on the strip, and why (for the report).
     Unmatched(String),
 }
@@ -400,6 +402,11 @@ fn match_insert(insert: &PluginInsert, catalog: &[hosted_plugins::PluginInfo]) -
         return Matched::Instrument;
     }
     match &insert.plugin {
+        PluginKind::Native if insert.name.trim().eq_ignore_ascii_case("arpeggiator") => {
+            // Logic's Arpeggiator is a MIDI effect on the channel strip, not an audio insert:
+            // it belongs in the track's MIDI FX chain.
+            Matched::MidiFx
+        }
         PluginKind::Native => match prowave_engine::FxKind::from_name(&insert.name) {
             Some(kind) => Matched::Builtin(kind),
             None => {
@@ -736,9 +743,36 @@ pub fn import_with_catalog(
             for insert in &strip.inserts {
                 // A stock plug-in's saved settings are decoded before matching: the reader
                 // exposes the raw "GAMETSPP" preset and this side knows what its indices mean.
+                // A decoded unit is put on the strip with its carried settings, so a converted
+                // project no longer gets the right plug-in on defaults (ticket X2).
                 if let Some(state) = StockState::from_insert(insert) {
                     out.stock_settings
                         .push(format!("{}: {}", track.name, state.describe()));
+                    match &state.plugin {
+                        crate::stock_plugin_state::StockPlugin::Arpeggiator(settings) => {
+                            // The Arpeggiator is a MIDI effect: it goes into the track's MIDI FX
+                            // chain, not the audio insert rack.
+                            p.tracks[ti].midi_fx.push(crate::midi_fx::FxSlot {
+                                fx: crate::midi_fx::MidiFx::Arpeggiator(settings.clone()),
+                                on: true,
+                            });
+                            out.plugins_matched += 1;
+                            continue;
+                        }
+                        _ => {
+                            let Some(kind) = state.plugin.kind() else {
+                                continue;
+                            };
+                            let Some(params) = state.plugin.params() else {
+                                continue;
+                            };
+                            let mut ins = crate::model::Insert::new(kind);
+                            ins.params = params;
+                            p.tracks[ti].inserts.push(ins);
+                            out.plugins_matched += 1;
+                            continue;
+                        }
+                    }
                 }
                 match match_insert(insert, catalog) {
                     Matched::Builtin(kind) => {
@@ -757,6 +791,17 @@ pub fn import_with_catalog(
                             out.plugins_substituted
                                 .push(format!("{}: {note}", track.name));
                         }
+                    }
+                    Matched::MidiFx => {
+                        // No decodable state (or no preset envelope): still carry the unit into
+                        // the MIDI FX chain on our defaults.
+                        p.tracks[ti].midi_fx.push(crate::midi_fx::FxSlot {
+                            fx: crate::midi_fx::MidiFx::Arpeggiator(Box::new(
+                                crate::midi_fx::ArpSettings::default(),
+                            )),
+                            on: true,
+                        });
+                        out.plugins_matched += 1;
                     }
                     Matched::Instrument => {}
                     Matched::Unmatched(why) => out
@@ -964,19 +1009,26 @@ mod tests {
         let drums = track("Inst 1");
         assert_eq!(drums.inserts.len(), 1);
         assert_eq!(drums.inserts[0].name(), "FabFilter Pro-Q 4");
-        // Keys: the Compressor that the owner strip (Inst 2) carries.
+        // Keys: the Compressor that the owner strip (Inst 2) carries, and the stock
+        // ChromaVerb the importer now builds as our Colour Verb with its saved decay (X2).
         let keys = track("Keys");
-        assert_eq!(keys.inserts.len(), 1);
+        assert_eq!(keys.inserts.len(), 2, "{:?}", keys.inserts);
         assert_eq!(keys.inserts[0].kind, prowave_engine::FxKind::Compressor);
+        assert_eq!(keys.inserts[1].kind, prowave_engine::FxKind::ColourVerb);
+        assert_eq!(
+            keys.inserts[1].params[prowave_engine::verb::colour_idx::DECAY],
+            2.5,
+            "the saved ChromaVerb decay rides on the insert"
+        );
         // GTR: its strip has the uninstalled UAD effect and a Channel EQ; only the EQ is put on.
         let gtr = track("GTR");
         assert_eq!(gtr.inserts.len(), 1);
         assert_eq!(gtr.inserts[0].kind, prowave_engine::FxKind::ChannelEq);
         // A plug-in that is not installed is reported by name and track, never shifted.
-        assert_eq!(done.plugins_matched, 3);
+        assert_eq!(done.plugins_matched, 4);
         assert_eq!(
             done.plugins_unmatched.len(),
-            2,
+            1,
             "{:?}",
             done.plugins_unmatched
         );
@@ -989,10 +1041,11 @@ mod tests {
             unmatched.contains("Audio Unit aufx/Fair/UADx"),
             "{unmatched}"
         );
-        // The Keys strip's stock ChromaVerb has no built-in effect here yet, so it is reported
-        // as unmatched — but its saved settings were decoded on the way (ticket X2).
+        // The Keys strip's stock ChromaVerb is no longer unmatched: it is on the strip as our
+        // Colour Verb, and its saved settings were decoded on the way (ticket X2).
         assert!(
-            done.plugins_unmatched
+            !done
+                .plugins_unmatched
                 .iter()
                 .any(|line| line.starts_with("Keys: ChromaVerb")),
             "{:?}",
@@ -1099,7 +1152,7 @@ mod tests {
             .expect("imports");
         let drums = p.tracks.iter().find(|t| t.name == "Inst 1").unwrap();
         assert_eq!(drums.inserts[0].name(), "Pro-Q 4");
-        assert_eq!(done.plugins_matched, 3);
+        assert_eq!(done.plugins_matched, 4);
         assert!(
             done.plugins_substituted
                 .iter()
@@ -1107,11 +1160,10 @@ mod tests {
             "{:?}",
             done.plugins_substituted
         );
-        // Only the uninstalled Fairchild and the not-yet-built ChromaVerb are unmatched, and the
-        // Audio Unit says why.
+        // Only the uninstalled Fairchild is unmatched, and the Audio Unit says why.
         assert_eq!(
             done.plugins_unmatched.len(),
-            2,
+            1,
             "{:?}",
             done.plugins_unmatched
         );

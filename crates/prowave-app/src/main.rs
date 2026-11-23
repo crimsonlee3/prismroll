@@ -44,6 +44,7 @@ mod marker_track;
 mod menus;
 mod midi_file;
 mod midi_fx;
+mod arp_ui;
 mod midi_fx_ui;
 mod midi_in;
 mod midi_learn;
@@ -68,6 +69,7 @@ mod quick_sampler_ui;
 mod recent_files;
 mod recorder;
 mod region_edit;
+mod region_params;
 mod sampler_load;
 mod sampler_view;
 mod score;
@@ -81,6 +83,7 @@ mod space_designer_ui;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;
+mod round3_ui;
 mod stock_plugin_state;
 mod sync_menu;
 mod sysex;
@@ -160,6 +163,8 @@ pub struct UiState {
     pub piano: piano_roll::PianoView,
     /// The MIDI FX window of the selected track is open.
     pub show_midi_fx: bool,
+    /// The Arpeggiator window's MIDI FX slot (track, slot), when it is open.
+    pub arp_editor: Option<(usize, usize)>,
     /// The Project Settings window, with the tab it shows.
     pub settings_tab: Option<project_settings::SettingsTab>,
     /// A Track menu window (rename, colour, icon, header), when one is open.
@@ -313,6 +318,7 @@ impl UiState {
             piano: piano_roll::PianoView::default(),
             steps: step_editor::StepView::default(),
             show_midi_fx: false,
+            arp_editor: None,
             settings_tab: None,
             track_dialog: None,
             new_track: Default::default(),
@@ -394,7 +400,11 @@ impl UiState {
         self.tracks.tool = tool;
         self.tracks.cmd_tool = cmd_tool;
         self.tracks.save_tools = save_tools;
+        // The Mixer panel's dragged height is a window preference, not project state: it
+        // survives a new or reopened project.
+        let mixer_height = self.mixer.height;
         self.mixer = mixer::MixerView::default();
+        self.mixer.height = mixer_height;
         self.group_watch.reset();
         self.inspector = inspector::InspectorView::default();
         self.piano = piano_roll::PianoView::default();
@@ -1717,13 +1727,35 @@ impl eframe::App for App {
                 .show(ui, |ui| event_list::show(ui, p, s));
         }
         if s.show_mixer || s.bottom == Bottom::PianoRoll {
-            // About half of the space under the control bar (500 points at most), so the Tracks
-            // area keeps room on short screens, but never less than a whole channel strip tall:
-            // a shorter panel cut every strip's fader off at the bottom (issue #36). The Piano
-            // Roll can be pulled taller; the mixer has a fixed height, as in Logic. (It follows
-            // the window, so it is never outside its range when the window shrinks.)
+            // The Mixer is a resizable bottom panel (Traven: shorter or taller, up to the whole
+            // view): its top edge is the drag handle in `mixer::show`, and `MixerView::height`
+            // is the height the user dragged it to (persisted in `mixer.txt`). With no height
+            // set it takes about half of the space under the control bar (500 points at most),
+            // so the Tracks area keeps room on short screens, but never less than a whole
+            // channel strip tall: a shorter panel cut every strip's fader off at the bottom
+            // (issue #36). The Tracks area under the panel reflows through the layout, and the
+            // panel follows the window, so it is never outside its range when the window
+            // shrinks. The Piano Roll keeps its own resizable panel.
             let room = ui.available_height();
             let usual = (room * 0.48).clamp(160.0, 500.0);
+            s.mixer.room = room;
+            // Layout pictures of the Mixer at a chosen height: `PROWAVE_MIXER_HEIGHT`
+            // (`min`, `mid`, `max` or points) sets the height for a `--layout-shots` run.
+            #[cfg(not(test))]
+            {
+                if let Ok(spec) = std::env::var("PROWAVE_MIXER_HEIGHT") {
+                    let min = mixer::min_panel_height(p, &s.mixer);
+                    let height = match spec.trim().to_ascii_lowercase().as_str() {
+                        "min" | "short" => Some(min),
+                        "max" | "full" => Some(room),
+                        "mid" | "half" => Some(((min + room) / 2.0).clamp(min, room)),
+                        other => other.trim().parse::<f32>().ok().map(|h| h.clamp(min, room)),
+                    };
+                    if let Some(height) = height {
+                        s.mixer.height = Some(height);
+                    }
+                }
+            }
             let panel = egui::Panel::bottom("bottom").frame(egui::Frame::new());
             let panel = if s.bottom == Bottom::Mixer {
                 panel
@@ -1736,6 +1768,15 @@ impl eframe::App for App {
                 Bottom::Mixer => mixer::show(ui, p, s, &meters),
                 Bottom::PianoRoll => piano_roll::show(ui, p, s),
             });
+            // The Mixer's drag handle changed the panel's height: write the user's choice as
+            // soon as the pointer lets go, so the next session opens the same layout.
+            if s.mixer.height_dirty && !ctx.input(|i| i.pointer.any_down()) {
+                s.mixer.height_dirty = false;
+                mixer::panel_prefs::PanelPrefs {
+                    height: s.mixer.height,
+                }
+                .save();
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
@@ -1858,6 +1899,7 @@ impl eframe::App for App {
         new_track_dialog::show(&ctx, &mut self.project, &mut self.ui);
         stack_dialog::show(&ctx, &mut self.project, &mut self.ui);
         midi_fx_ui::show(&ctx, &mut self.project, &mut self.ui);
+        arp_ui::show(&ctx, &mut self.project, &mut self.ui);
         transform_ui::show(&ctx, &mut self.project, &mut self.ui);
         smart_tempo::show(&ctx, &mut self.project, &mut self.ui);
         group_editor::show(&ctx, &mut self.project, &mut self.ui);
@@ -2109,6 +2151,93 @@ fn shot_pointer_scene(app: &mut App, ctx: &egui::Context) {
     app.ui.tracks.row_h = 60.0;
     app.ui.tracks.scroll_x = 8.0 * (200.0 / pr.bar_len(0) as f32) - 60.0;
     app.ui.tracks.scroll_y = 0.0;
+}
+
+/// The trim pictures (`PROWAVE_SHOT_SCENE=trim…`): one two-second file drawn four ways, with a
+/// waveform that ramps from silence to full so time-scale mistakes are obvious — the whole
+/// region, an end trim (the file's first second, ending at half height), a start trim (the
+/// file's second second, starting at half height) and an Option+trim time stretch with the
+/// Flex indicator on its dragged edge (`trim-option`). The end trim's right edge and the start
+/// trim's left edge are the same moment of the recording: their peaks must line up.
+fn shot_trim_scene(app: &mut App, kind: &str) {
+    use crate::model::{AudioRegion, Region, RegionParams, Track, TrackKind};
+    use prowave_engine::AudioFile;
+    use std::sync::{Arc, OnceLock};
+    let mut p = Project::empty();
+    p.tracks.clear();
+    p.tempo = 120.0;
+    // Two seconds at 44.1 kHz: one bar at 120 BPM. Its waveform is a ramp, so the height at a
+    // column says which moment of the file it is.
+    let file = AudioFile {
+        path: "ramp.wav".into(),
+        sample_rate: 44_100,
+        frames: 88_200,
+        channels: 2,
+    };
+    let peaks: Arc<OnceLock<Vec<(f32, f32)>>> = Arc::new(OnceLock::new());
+    let _ = peaks.set(
+        (0..256)
+            .map(|i| {
+                let t = i as f32 / 255.0;
+                (-t, t)
+            })
+            .collect(),
+    );
+    let audio = |peaks: &Arc<OnceLock<Vec<(f32, f32)>>>| AudioRegion {
+        peaks: peaks.clone(),
+        ..AudioRegion::whole(file.clone(), peaks.clone())
+    };
+    let region = |name: &str, start_bar: f32, len_bars: f32, audio: AudioRegion| Region {
+        name: name.into(),
+        start_bar,
+        len_bars,
+        notes: Vec::new(),
+        controls: Vec::new(),
+        folder: None,
+        audio: Some(audio),
+        params: RegionParams::default(),
+        generated: None,
+    };
+    let mut track = Track::new("Audio 1", TrackKind::Audio);
+    track.regions.push(region("Whole", 1.0, 1.0, audio(&peaks)));
+    // The end trimmed in to half a bar: the first second of the file plays, ending at half
+    // height; the old drawing stretched the whole file across it and ended at full height.
+    track
+        .regions
+        .push(region("End trim", 2.5, 0.5, audio(&peaks)));
+    // The start trimmed in by half a bar: the second second of the file plays, starting at half
+    // height exactly where the end trim stopped.
+    let mut trimmed = audio(&peaks);
+    trimmed.content_offset = 44_100;
+    track.regions.push(region("Start trim", 4.0, 0.5, trimmed));
+    p.tracks.push(track);
+    p.selected_track = 0;
+    app.project = p;
+    app.ui.tracks.select_only(0, 0);
+    app.ui.tracks.bar_w = 130.0;
+    app.ui.tracks.row_h = 80.0;
+    app.ui.tracks.scroll_x = 0.0;
+    app.ui.tracks.scroll_y = 0.0;
+    if kind == "option" {
+        // The Option+trim stretch: Flex on the end-trimmed region, the Flex markers drawn and
+        // the time-stretch indicator on the dragged end edge.
+        if let Some(reg) = app.project.tracks[0].regions.get_mut(1) {
+            if let Some(a) = reg.audio.as_mut() {
+                let original = a.file.clone();
+                let mut flex = crate::flex_edit::FlexEdit::new(
+                    original.clone(),
+                    prowave_engine::FlexMode::Rhythmic,
+                );
+                flex.markers = vec![prowave_engine::WarpPoint {
+                    src: 1.998,
+                    dst: 0.998,
+                }];
+                a.flex = Some(flex);
+            }
+        }
+        app.ui.tracks.shot_hover = Some((0, 1, 0.995, 0.5));
+        app.ui.tracks.shot_stretch = true;
+    }
 }
 
 /// The Mixer layout pictures (`PROWAVE_SHOT_SCENE=mix…`): the demo project playing, with two
@@ -2416,8 +2545,12 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         // `mixfx:<name>`: any stock effect (FxKind::name, e.g. "Channel EQ") on the bass
         // track, its window open; for screenshots of effect windows (see
         // claude/STOCK-PLUGINS-HANDOFF.md, "Checking your work").
-        k if k.starts_with("fx:") => {
-            let name = &k[3..];
+        k if k.starts_with("fx:") || k.starts_with("fxdetails:") => {
+            let details = k.starts_with("fxdetails:");
+            let name = if details { &k[10..] } else { &k[3..] };
+            if details {
+                crate::round3_ui::show_details_page(ctx);
+            }
             if let Some(kind) = FxKind::ALL.iter().copied().find(|f| f.name() == name) {
                 let mut fx = Insert::new(kind);
                 if kind == FxKind::ChannelEq {
@@ -2429,6 +2562,25 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                     fx.params[1] = 0.52; // Feedback
                     fx.params[3] = 1.0; // Ping-Pong: echoes alternate L / R
                     fx.params[4] = 0.4; // Mix
+                }
+                // `PROWAVE_FX_SHOT_SYNC=1`: the Chorus, the Phaser or Space Designer with its
+                // tempo sync on, for the P1 sync pictures.
+                if std::env::var("PROWAVE_FX_SHOT_SYNC").is_ok() {
+                    match kind {
+                        FxKind::Chorus => {
+                            fx.params[prowave_engine::CHORUS_SYNC] = 1.0;
+                            fx.params[prowave_engine::CHORUS_DIVISION] = 2.0;
+                        }
+                        FxKind::Phaser => {
+                            fx.params[prowave_engine::PHASER_SYNC] = 1.0;
+                            fx.params[prowave_engine::PHASER_DIVISION] = 2.0;
+                        }
+                        FxKind::Reverb => {
+                            fx.params[prowave_engine::sd::PREDELAY_SYNC] = 1.0;
+                            fx.params[prowave_engine::sd::PREDELAY_DIVISION] = 2.0;
+                        }
+                        _ => {}
+                    }
                 }
                 // The analog set's pictures: each faceplate at a setting that shows its dials
                 // where the board draws them, and its meter at a reading (the meter's shot
@@ -2483,6 +2635,62 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                             {
                                 fx.params[band] = db;
                             }
+                        }
+                        FxKind::ColourVerb => {
+                            // The board's Large Hall · Velvet settings, so the picture is the
+                            // design's own display and read-outs.
+                            use prowave_engine::verb::colour_idx as i;
+                            fx.params[i::ROOM] = 2.0; // Concert Hall
+                            fx.params[i::ATTACK] = 30.0;
+                            fx.params[i::SIZE] = 70.0;
+                            fx.params[i::DENSITY] = 65.0;
+                            fx.params[i::DISTANCE] = 40.0;
+                            fx.params[i::PREDELAY] = 24.0;
+                            fx.params[i::DECAY] = 2.4;
+                            fx.params[i::DRY] = 100.0;
+                            fx.params[i::WET] = 28.0;
+                            fx.params[i::WIDTH] = 100.0;
+                            fx.params[i::EARLY_LATE] = 50.0;
+                            fx.params[i::MONO_MAKER] = 1.0;
+                            fx.params[i::MONO_FREQ] = 120.0;
+                            fx.params[i::QUALITY] = 2.0;
+                            fx.params[i::MOD_RATE] = 0.6;
+                            fx.params[i::MOD_DEPTH] = 18.0;
+                            let eq = [0.0, 2.0, -2.5, 1.5, -3.0, 0.0];
+                            for (band, gain) in eq.into_iter().enumerate() {
+                                fx.params[i::EQ + band] = gain;
+                            }
+                        }
+                        FxKind::SilkVerb => {
+                            // The board's Smooth Plate settings.
+                            use prowave_engine::verb::silk_idx as i;
+                            fx.params[i::PREDELAY] = 20.0;
+                            fx.params[i::REFLECTIVITY] = 70.0;
+                            fx.params[i::SIZE] = 60.0;
+                            fx.params[i::DENSITY_TIME] = 80.0;
+                            fx.params[i::LOW_CUT] = 80.0;
+                            fx.params[i::HIGH_CUT] = 9000.0;
+                            fx.params[i::MODULATION] = 1.0;
+                            fx.params[i::MOD_RATE] = 0.5;
+                            fx.params[i::MOD_PHASE] = 90.0;
+                            fx.params[i::MOD_INTENSITY] = 30.0;
+                            fx.params[i::DRY] = 100.0;
+                            fx.params[i::WET] = 24.0;
+                        }
+                        FxKind::Flanger => {
+                            // The board's Jet Sweep settings.
+                            use prowave_engine::flanger::idx as i;
+                            fx.params[i::SYNC] = 0.0;
+                            fx.params[i::RATE] = 0.42;
+                            fx.params[i::INTENSITY] = 62.0;
+                            fx.params[i::FEEDBACK] = 55.0;
+                            fx.params[i::MIX] = 50.0;
+                            fx.params[i::SHAPE] = 0.0;
+                            fx.params[i::DELAY] = 1.4;
+                            fx.params[i::STEREO] = 90.0;
+                            fx.params[i::LOW_CUT] = 20.0;
+                            fx.params[i::THRU_ZERO] = 0.0;
+                            fx.params[i::DIVISION] = 4.0;
                         }
                         FxKind::PultEq => {
                             // The Pultec faceplate's dials (see `pult_eq::idx`).
@@ -2852,6 +3060,7 @@ fn main() -> eframe::Result {
             let mut audio_error = None;
             let mut midi_out = None;
             let prefs = audio_prefs::AudioPrefs::load();
+            let mixer_prefs = mixer::panel_prefs::PanelPrefs::load();
             let sync = match open_output(&prefs) {
                 Ok((e, fell_back)) => {
                     if fell_back {
@@ -2875,14 +3084,16 @@ fn main() -> eframe::Result {
                     None
                 }
             };
+            let mut ui = UiState::new();
+            ui.audio_prefs = prefs;
+            // The Mixer panel's height is a window preference, not part of the project: it is
+            // the height the user dragged the panel to last session (none: automatic).
+            ui.mixer.height = mixer_prefs.height;
             let mut app = App {
                 saved: file_commands::content(&project),
                 history: undo::History::new(&project),
                 project,
-                ui: UiState {
-                    audio_prefs: prefs,
-                    ..UiState::new()
-                },
+                ui,
                 sync,
                 bounce: None,
                 region_bounce: None,
@@ -3076,9 +3287,30 @@ fn main() -> eframe::Result {
                     app.ui.mixer.auto_sampler =
                         Some(crate::auto_sampler::Window::picture(kind, ti));
                 }
-                // `select-all`: every region selected (Edit > Select All).
+                // `select-all`: every region selected (Edit > Select All), in shorter track
+                // rows so the picture shows all six of them without scrolling.
                 if scene == "select-all" {
                     app.ui.tracks.select_all(&app.project);
+                    app.ui.tracks.row_h = 36.0;
+                    // The mixer takes half the window; the picture is of the Tracks area.
+                    app.ui.show_mixer = false;
+                }
+                // `marquee`: a rubber band frozen over the first bars and four tracks, with the
+                // regions it touches selected — the empty-space selection, as a picture.
+                if scene == "marquee" {
+                    // Rows 1 and 2 are the VCA and External MIDI tracks, which hold no regions:
+                    // the band crosses them and selects the four regions it touches.
+                    app.ui.tracks.select_many(&[(0, 0), (3, 0), (4, 0), (5, 0)]);
+                    app.ui.tracks.shot_band = Some(((0, 0.0), (5, 28.0)));
+                    app.ui.tracks.row_h = 36.0;
+                    // The mixer takes half the window; the picture is of the Tracks area.
+                    app.ui.show_mixer = false;
+                }
+                // `hotkeys`: Select All with Quick Help open, for the picture of where the
+                // selection gestures are documented.
+                if scene == "hotkeys" {
+                    app.ui.tracks.select_all(&app.project);
+                    app.ui.show_quick_help = true;
                 }
                 // `tracks-extras`: the Master strip, two hidden header parts and a chosen icon.
                 if scene == "tracks-extras" {
@@ -3100,20 +3332,35 @@ fn main() -> eframe::Result {
                     "settings-midi" => Some(project_settings::SettingsTab::Midi),
                     _ => None,
                 };
-                if scene == "score" || scene == "midifx" {
+                if scene == "score" || scene == "midifx" || scene == "arp" {
                     app.ui.tracks.select_only(0, 0);
                     app.project.selected_track = 0;
                     app.ui.bottom = Bottom::PianoRoll;
                     app.ui.score_tab = true;
-                    app.ui.show_midi_fx = scene == "midifx";
+                    app.ui.show_midi_fx = scene == "midifx" || scene == "arp";
+                    let mut arp = midi_fx::ArpSettings {
+                        rate: pattern::StepRate::Sixteenth,
+                        pattern: midi_fx::ArpPattern::UpDown,
+                        octaves: 2,
+                        swing: 12,
+                        latch: true,
+                        note_length: 80,
+                        velocity_base: 64,
+                        ..midi_fx::ArpSettings::default()
+                    };
+                    // The board's example grid: accents and a couple of ties.
+                    let accents = [100u8, 70, 85, 60, 110, 70, 90, 55, 100, 75, 85, 60, 118, 70, 92, 50];
+                    for (i, a) in accents.into_iter().enumerate() {
+                        if let Some(step) = arp.steps.get_mut(i) {
+                            step.velocity = a;
+                            step.on = ![3, 9, 14].contains(&i);
+                            step.tie = i == 4 || i == 12;
+                            step.pitch = [0i8, 2, 1, 0, 3, 1, 2, 0, 4, 2, 1, 0, 5, 3, 1, 0][i];
+                        }
+                    }
                     app.project.tracks[0].midi_fx = vec![
                         midi_fx::FxSlot {
-                            fx: midi_fx::MidiFx::Arpeggiator {
-                                rate: pattern::StepRate::Eighth,
-                                pattern: midi_fx::ArpPattern::UpDown,
-                                octaves: 2,
-                                gate: 80,
-                            },
+                            fx: midi_fx::MidiFx::Arpeggiator(Box::new(arp)),
                             on: true,
                         },
                         midi_fx::FxSlot {
@@ -3124,9 +3371,17 @@ fn main() -> eframe::Result {
                             on: true,
                         },
                     ];
+                    if scene == "arp" {
+                        app.ui.arp_editor = Some((0, 0));
+                        app.ui.show_midi_fx = false;
+                        app.ui.score_tab = false;
+                    }
                 }
                 if let Some(kind) = scene.strip_prefix("flex") {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);
+                }
+                if let Some(kind) = scene.strip_prefix("trim") {
+                    shot_trim_scene(&mut app, kind.trim_start_matches('-'));
                 }
                 if let Some(kind) = scene.strip_prefix("mix") {
                     shot_mixer_scene(&mut app, &cc.egui_ctx, kind);

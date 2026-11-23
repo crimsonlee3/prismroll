@@ -2453,16 +2453,23 @@ pub(crate) mod tests {
 
     #[test]
     fn midi_fx_are_saved_in_order_and_unknown_ones_are_dropped() {
-        use crate::midi_fx::{ArpPattern, FxSlot, MidiFx};
+        use crate::midi_fx::{ArpPattern, ArpSettings, FxSlot, MidiFx};
         let mut p = Project::demo();
+        let mut arp = ArpSettings {
+            rate: crate::pattern::StepRate::Eighth,
+            pattern: ArpPattern::UpDown,
+            position: 2,
+            octaves: 2,
+            note_length: 60,
+            swing: 18,
+            variation: 2,
+            ..ArpSettings::default()
+        };
+        arp.steps[3].pitch = 5;
+        arp.steps[5].on = false;
         p.tracks[0].midi_fx = vec![
             FxSlot {
-                fx: MidiFx::Arpeggiator {
-                    rate: crate::pattern::StepRate::Eighth,
-                    pattern: ArpPattern::UpDown,
-                    octaves: 2,
-                    gate: 60,
-                },
+                fx: MidiFx::Arpeggiator(Box::new(arp)),
                 on: true,
             },
             FxSlot {
@@ -2809,6 +2816,55 @@ pub(crate) mod tests {
         assert!(q.groups.iter().all(|g| g.name.chars().count() <= 64));
         assert_eq!(q.tracks[1].group, None, "no such group");
         assert_eq!(q.tracks[2].group, Some(3));
+    }
+
+    /// The merged Compressor's chosen model is the insert's kind, so a project saves the
+    /// circuit it is on and reopening it gives the same compressor and settings back. A file
+    /// saved before the merge holds the digital "Compressor": it opens as exactly that, with
+    /// its parameters untouched (the null test for old projects).
+    #[test]
+    fn the_compressor_model_survives_saving_and_an_old_project_stays_the_digital_one() {
+        use crate::model::Insert;
+        use prowave_engine::FxKind;
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut p = Project::demo();
+        let mut digital = Insert::new(FxKind::Compressor);
+        digital.params[0] = -22.0;
+        digital.params[1] = 4.0;
+        digital.params[5] = 2.0; // 4x oversampling must survive too
+        let mut fet = Insert::new(FxKind::Fet76);
+        fet.params[2] = 3.0; // attack step
+        fet.params[4] = 1.0; // ratio step
+        let mut bus = Insert::new(FxKind::BusVca);
+        bus.params[0] = -6.0;
+        bus.params[5] = 1.0; // side-chain HPF
+        p.tracks[0].inserts = vec![digital, fet, bus];
+        let path = save_project(&p, &dir.path().join("models")).unwrap();
+        let (q, warnings) = open_project(&path, &ctx).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            q.tracks[0].inserts, p.tracks[0].inserts,
+            "the models and their settings came back"
+        );
+        // Every saved slot is the model it was, not a collapsed "Compressor".
+        let doc = to_doc(&p).0;
+        let kinds: Vec<&str> = doc.tracks[0]
+            .fx
+            .iter()
+            .map(|fx| fx.kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["Compressor", "FET 76", "Bus VCA"]);
+        // A pre-merge project: the digital compressor, as the old files really stored it.
+        let mut old = Project::demo();
+        let mut comp = Insert::new(FxKind::Compressor);
+        comp.params[0] = -22.0;
+        comp.params[1] = 4.0;
+        old.tracks[0].inserts = vec![comp];
+        let mut old_doc = to_doc(&old).0;
+        old_doc.tracks[0].fx[0].kind = "Compressor".into();
+        let back = from_doc(&old_doc, dir.path(), &ctx).0;
+        assert_eq!(back.tracks[0].inserts, vec![comp]);
     }
 
     #[test]

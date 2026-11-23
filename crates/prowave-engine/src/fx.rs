@@ -53,6 +53,12 @@ pub enum FxKind {
     ConsoleEq,
     /// Graphic 560: the ten-band graphic equaliser (see [`crate::analog`]).
     GraphicEq,
+    /// Colour Verb: the ChromaVerb-style room reverb (see [`crate::verb`]).
+    ColourVerb,
+    /// Silk Verb: the SilverVerb-style simple reverb (see [`crate::verb`]).
+    SilkVerb,
+    /// Flanger: the modulated-delay comb (see [`crate::flanger`]).
+    Flanger,
 }
 
 /// One parameter of an effect.
@@ -177,7 +183,7 @@ pub const MULTICOMP_SOLO: usize = 17;
 
 /// Space Designer (Logic's own ranges and starting values): see [`crate::convolver::sd`] for
 /// where each one sits.
-const REVERB_PARAMS: [ParamInfo; 30] = [
+const REVERB_PARAMS: [ParamInfo; 32] = [
     p("Predelay", 0.0, 500.0, 15.0, "ms"),
     pl("Length", 0.1, 10.0, 4.52, "s"),
     pl("Size", 10.0, 1000.0, 100.0, "%"),
@@ -208,6 +214,11 @@ const REVERB_PARAMS: [ParamInfo; 30] = [
     p("Resonance", 0.0, 1.0, 0.1, ""),
     p("Output EQ Low", -12.0, 12.0, -2.0, "dB"),
     p("Output EQ High", -12.0, 12.0, -1.0, "dB"),
+    // Appended tempo sync for the Predelay: a file saved before them (30 values) loads with
+    // Sync off and sounds exactly as before. (`convolver::sd::COUNT` stays 30: it is the
+    // number of settings that shape the impulse response, and these two do not.)
+    p("Sync", 0.0, 1.0, 0.0, ""),
+    p("Division", 0.0, 13.0, 2.0, ""),
 ];
 const DELAY_PARAMS: [ParamInfo; 7] = [
     pl("Time", 1.0, 2000.0, 375.0, "ms"),
@@ -220,17 +231,32 @@ const DELAY_PARAMS: [ParamInfo; 7] = [
     p("Sync", 0.0, 1.0, 0.0, ""),
     p("Division", 0.0, 13.0, 2.0, ""),
 ];
-const CHORUS_PARAMS: [ParamInfo; 3] = [
+const CHORUS_PARAMS: [ParamInfo; 5] = [
     pl("Rate", 0.05, 5.0, 0.6, "Hz"),
     p("Depth", 0.0, 8.0, 3.0, "ms"),
     p("Mix", 0.0, 1.0, 0.5, ""),
+    // Appended so the free Rate keeps index 0 in projects, presets and automation; a file
+    // saved before them (3 values) loads with Sync off and sounds exactly as before.
+    p("Sync", 0.0, 1.0, 0.0, ""),
+    p("Division", 0.0, 13.0, 2.0, ""),
 ];
-const PHASER_PARAMS: [ParamInfo; 4] = [
+const PHASER_PARAMS: [ParamInfo; 6] = [
     pl("Rate", 0.05, 8.0, 0.4, "Hz"),
     p("Depth", 0.0, 1.0, 0.7, ""),
     p("Feedback", 0.0, 0.9, 0.4, ""),
     p("Mix", 0.0, 1.0, 0.5, ""),
+    // Appended tempo sync, as on the Chorus.
+    p("Sync", 0.0, 1.0, 0.0, ""),
+    p("Division", 0.0, 13.0, 2.0, ""),
 ];
+/// The appended tempo-sync parameters of the Chorus: Sync on/off, and the note division (an
+/// index into [`DELAY_DIVISION_NAMES`]).
+pub const CHORUS_SYNC: usize = 3;
+pub const CHORUS_DIVISION: usize = 4;
+/// The appended tempo-sync parameters of the Phaser.
+pub const PHASER_SYNC: usize = 4;
+pub const PHASER_DIVISION: usize = 5;
+
 const DRIVE_PARAMS: [ParamInfo; 5] = [
     p("Drive", 0.0, 40.0, 6.0, "dB"),
     pl("Tone", 500.0, 16000.0, 8000.0, "Hz"),
@@ -538,6 +564,25 @@ pub fn delay_division_ms(division: f32, bpm: f32) -> f32 {
     (DELAY_DIVISION_BEATS[index] * 60.0 / bpm as f64 * 1000.0) as f32
 }
 
+/// The rate a tempo-synced LFO (the Chorus's and the Phaser's) runs at for a note division:
+/// one whole cycle per note value, so 1/4 at 120 BPM is 2 Hz. The effect clamps it to its Rate
+/// knob's range, so a very short division at a fast tempo never runs faster than the knob can.
+pub fn division_rate_hz(division: f32, bpm: f32) -> f32 {
+    let ms = delay_division_ms(division, bpm).max(1e-3);
+    1000.0 / ms
+}
+
+/// How many quarter-note beats a Tempo Sync division lasts (the index is the Division
+/// parameter's value: 0 = 1/1, 2 = 1/4, 4 = 1/16, then the dotted and triplet forms).
+pub fn delay_division_beats(division: f32) -> f64 {
+    let index = if division.is_finite() {
+        (division.round() as i32).clamp(0, DELAY_DIVISION_BEATS.len() as i32 - 1) as usize
+    } else {
+        2
+    };
+    DELAY_DIVISION_BEATS[index]
+}
+
 /// The delay time a Tape Delay's parameters ask for, in milliseconds: the free Time knob, or
 /// in sync mode the note division at `bpm` (see [`delay_division_ms`]).
 pub fn delay_time_ms(params: &[f32; MAX_FX_PARAMS], bpm: f32) -> f32 {
@@ -558,7 +603,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 20] = [
+    pub const ALL: [FxKind; 23] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -579,6 +624,9 @@ impl FxKind {
         FxKind::ClassicVca,
         FxKind::ConsoleEq,
         FxKind::GraphicEq,
+        FxKind::ColourVerb,
+        FxKind::SilkVerb,
+        FxKind::Flanger,
     ];
 
     /// The name the mixer shows in the slot.
@@ -608,6 +656,9 @@ impl FxKind {
             FxKind::ClassicVca => "Classic VCA",
             FxKind::ConsoleEq => "Console EQ",
             FxKind::GraphicEq => "Graphic EQ",
+            FxKind::ColourVerb => "Colour Verb",
+            FxKind::SilkVerb => "Silk Verb",
+            FxKind::Flanger => "Flanger",
         }
     }
 
@@ -633,6 +684,13 @@ impl FxKind {
             FxKind::ChannelEq | FxKind::MultiEq => crate::eq::spectral_latency(&p),
             FxKind::Overdrive => oversampling_latency(p[4], sample_rate),
             FxKind::Compressor => oversampling_latency(p[5], sample_rate),
+            // Through-zero Flanger delays its dry path by the sweep centre (Delay x Intensity),
+            // so the wet can sweep across it; the mixer compensates the same amount.
+            FxKind::Flanger if p[crate::flanger::idx::THRU_ZERO] >= 0.5 => {
+                let ms = p[crate::flanger::idx::DELAY]
+                    * (p[crate::flanger::idx::INTENSITY] / 100.0).clamp(0.0, 1.0);
+                ((ms * 0.001 * sample_rate).round() as usize).min(48_000)
+            }
             _ => self.latency_samples(sample_rate),
         }
     }
@@ -727,6 +785,10 @@ impl FxKind {
             "classic vca" | "classicvca" => FxKind::ClassicVca,
             "console eq" | "console 73" | "console73" | "vintage console eq" => FxKind::ConsoleEq,
             "graphic eq" | "graphic 560" | "graphic560" | "vintage graphic eq" => FxKind::GraphicEq,
+            // Our round-3 names, and the Logic stock names they convert from.
+            "colour verb" | "color verb" | "chromaverb" => FxKind::ColourVerb,
+            "silk verb" | "silververb" => FxKind::SilkVerb,
+            "flanger" => FxKind::Flanger,
             _ => return None,
         })
     }
@@ -755,6 +817,9 @@ impl FxKind {
             FxKind::ClassicVca => &crate::analog::DBX_PARAMS,
             FxKind::ConsoleEq => &crate::analog::CONSOLE_PARAMS,
             FxKind::GraphicEq => &crate::analog::GRAPHIC_PARAMS,
+            FxKind::ColourVerb => &crate::verb::COLOUR_PARAMS,
+            FxKind::SilkVerb => &crate::verb::SILK_PARAMS,
+            FxKind::Flanger => &crate::flanger::FLANGER_PARAMS,
         }
     }
 
@@ -1039,6 +1104,8 @@ pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr
                 .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
                 .collect()
         }
+        // Colour Verb's Details page draws the six-band output EQ the engine is running.
+        FxKind::ColourVerb => crate::verb::colour_eq_response(&params, freqs, sr),
         _ => vec![0.0; freqs.len()],
     }
 }
@@ -1130,6 +1197,8 @@ struct SpaceState {
     /// The gain the Dry, Wet and Input settings make (linear), smoothed so a move does not
     /// click.
     gains: [f32; 3],
+    /// The project tempo the synced Predelay division is measured against.
+    bpm: f32,
 }
 
 impl SpaceState {
@@ -1146,6 +1215,14 @@ impl SpaceState {
             eq: [eq(0), eq(1)],
             gains: space_gains(params),
             in_peak: 0.0,
+            bpm: DEFAULT_BPM,
+        }
+    }
+
+    /// The engine's project tempo, for a tempo-synced Predelay.
+    fn set_tempo(&mut self, bpm: f32) {
+        if bpm.is_finite() && bpm > 0.0 {
+            self.bpm = bpm;
         }
     }
 }
@@ -1314,6 +1391,55 @@ fn delay_target_samples(sr: f32, params: &[f32; MAX_FX_PARAMS], bpm: f32) -> f32
 struct ChorusState {
     lines: [Line; 2],
     phase: f32,
+    /// The LFO rate now, in Hz: the free Rate knob, or the synced division at `bpm`.
+    rate_hz: f32,
+    /// The project tempo the synced rate follows.
+    bpm: f32,
+    /// The settings the rate is derived from (kept so a tempo change is a retune, not a
+    /// per-sample division).
+    params: [f32; MAX_FX_PARAMS],
+}
+
+impl ChorusState {
+    fn new(sr: f32, params: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut state = Self {
+            lines: [Line::new((0.05 * sr) as usize), Line::new((0.05 * sr) as usize)],
+            phase: 0.0,
+            rate_hz: params[0],
+            bpm: DEFAULT_BPM,
+            params: *params,
+        };
+        state.retune();
+        state
+    }
+
+    /// The rate from the settings: the free Rate knob, or one LFO cycle per synced division,
+    /// kept inside the Rate knob's range.
+    fn retune(&mut self) {
+        let rate = if self.params[CHORUS_SYNC] >= 0.5 {
+            division_rate_hz(self.params[CHORUS_DIVISION], self.bpm)
+        } else {
+            self.params[0]
+        };
+        let info = &FxKind::Chorus.params()[0];
+        self.rate_hz = rate.clamp(info.min, info.max);
+    }
+
+    /// New settings (already in range): they may change the synced rate.
+    fn set_params(&mut self, params: &[f32; MAX_FX_PARAMS]) {
+        if self.params != *params {
+            self.params = *params;
+            self.retune();
+        }
+    }
+
+    /// The engine sends the project tempo before it processes the block.
+    fn set_tempo(&mut self, bpm: f32) {
+        if bpm.is_finite() && bpm > 0.0 && bpm != self.bpm {
+            self.bpm = bpm;
+            self.retune();
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1328,6 +1454,53 @@ struct PhaserState {
     /// on the GUI side).
     allpass: f32,
     center_hz: f32,
+    /// The LFO rate now: the free Rate knob, or the synced division at `bpm`.
+    rate_hz: f32,
+    bpm: f32,
+    params: [f32; MAX_FX_PARAMS],
+}
+
+impl PhaserState {
+    fn new(params: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut state = Self {
+            x1: [[0.0; 4]; 2],
+            y1: [[0.0; 4]; 2],
+            last: [0.0; 2],
+            phase: 0.0,
+            allpass: 0.0,
+            center_hz: 300.0,
+            rate_hz: params[0],
+            bpm: DEFAULT_BPM,
+            params: *params,
+        };
+        state.retune();
+        state
+    }
+
+    /// The rate from the settings: the free Rate knob, or one LFO cycle per synced division.
+    fn retune(&mut self) {
+        let rate = if self.params[PHASER_SYNC] >= 0.5 {
+            division_rate_hz(self.params[PHASER_DIVISION], self.bpm)
+        } else {
+            self.params[0]
+        };
+        let info = &FxKind::Phaser.params()[0];
+        self.rate_hz = rate.clamp(info.min, info.max);
+    }
+
+    fn set_params(&mut self, params: &[f32; MAX_FX_PARAMS]) {
+        if self.params != *params {
+            self.params = *params;
+            self.retune();
+        }
+    }
+
+    fn set_tempo(&mut self, bpm: f32) {
+        if bpm.is_finite() && bpm > 0.0 && bpm != self.bpm {
+            self.bpm = bpm;
+            self.retune();
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1597,6 +1770,8 @@ pub enum MotionSource {
     Chorus,
     /// Phaser: the sweeping notches and the LFO strip.
     Phaser,
+    /// Flanger: the comb response sweeping with the LFO.
+    Flanger,
 }
 
 /// What a time-based effect publishes to its own display, once per audio sample.
@@ -1653,6 +1828,12 @@ enum State {
     PultEq(Box<PultState>),
     /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
     Analog(Box<crate::analog::AnalogState>),
+    /// Colour Verb's room reverb (see [`crate::verb`]).
+    ColourVerb(Box<crate::verb::Verb>),
+    /// Silk Verb's simple reverb (the same core, see [`crate::verb`]).
+    SilkVerb(Box<crate::verb::SilkVerb>),
+    /// The Flanger's modulated delay (see [`crate::flanger`]).
+    Flanger(Box<crate::flanger::Flanger>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1670,6 +1851,9 @@ pub struct Fx {
     auto_param: Option<usize>,
     /// The auto-gain measurement and make-up (see [`AutoGain`]).
     auto: AutoGain,
+    /// The project tempo at the playhead, in quarter notes per minute: the effects whose
+    /// parameters can be tempo-synced (Tape Delay, Colour Verb, Flanger) read it.
+    bpm: f32,
 }
 
 impl Fx {
@@ -1692,21 +1876,13 @@ impl Fx {
             FxKind::Delay => {
                 State::Delay(Box::new(DelayState::new(sr, &kind.clamp_params(params))))
             }
-            FxKind::Chorus => State::Chorus(Box::new(ChorusState {
-                lines: [
-                    Line::new((0.05 * sr) as usize),
-                    Line::new((0.05 * sr) as usize),
-                ],
-                phase: 0.0,
-            })),
-            FxKind::Phaser => State::Phaser(Box::new(PhaserState {
-                x1: [[0.0; 4]; 2],
-                y1: [[0.0; 4]; 2],
-                last: [0.0; 2],
-                phase: 0.0,
-                allpass: 0.0,
-                center_hz: 300.0,
-            })),
+            FxKind::Chorus => State::Chorus(Box::new(ChorusState::new(
+                sr,
+                &kind.clamp_params(params),
+            ))),
+            FxKind::Phaser => State::Phaser(Box::new(PhaserState::new(
+                &kind.clamp_params(params),
+            ))),
             FxKind::Overdrive => State::Drive(DriveState {
                 tone: [0.0; 2],
                 dc_in: [0.0; 2],
@@ -1735,6 +1911,9 @@ impl Fx {
                 &kind.clamp_params(params),
                 sr,
             ))),
+            FxKind::ColourVerb => State::ColourVerb(Box::new(crate::verb::Verb::new(sr))),
+            FxKind::SilkVerb => State::SilkVerb(Box::new(crate::verb::SilkVerb::new(sr))),
+            FxKind::Flanger => State::Flanger(Box::new(crate::flanger::Flanger::new(sr))),
         };
         let mut fx = Self {
             kind,
@@ -1745,6 +1924,7 @@ impl Fx {
             state,
             auto_param: kind.auto_gain_param(),
             auto: AutoGain::new(sr),
+            bpm: DEFAULT_BPM,
         };
         fx.set(params, bypass);
         fx
@@ -1783,10 +1963,27 @@ impl Fx {
     }
 
     /// The project tempo, in quarter notes per minute, at the playhead. The engine sends it
-    /// before each block; the effects that follow the tempo (the Tape Delay's sync) use it.
+    /// before each block; the effects that follow the tempo use it: the Tape Delay's synced
+    /// time, the Chorus's and the Phaser's synced LFO rate, and Space Designer's synced
+    /// Predelay.
     pub fn set_tempo(&mut self, bpm: f32) {
-        if let State::Delay(s) = &mut self.state {
-            s.set_tempo(bpm);
+        let bpm = if bpm.is_finite() {
+            bpm.clamp(crate::tempo_map::MIN_BPM, crate::tempo_map::MAX_BPM)
+        } else {
+            DEFAULT_BPM
+        };
+        let changed = (bpm - self.bpm).abs() > 0.001;
+        self.bpm = bpm;
+        match &mut self.state {
+            State::Delay(s) => s.set_tempo(bpm),
+            State::Chorus(s) => s.set_tempo(bpm),
+            State::Phaser(s) => s.set_tempo(bpm),
+            State::Reverb(s) => s.set_tempo(bpm),
+            _ => {}
+        }
+        // The synced Colour Verb / Flanger times follow the tempo; re-map them only when it moved.
+        if changed && matches!(self.kind, FxKind::ColourVerb | FxKind::Flanger) {
+            self.apply();
         }
     }
 
@@ -1881,6 +2078,8 @@ impl Fx {
         let sr = self.sr;
         match &mut self.state {
             State::Eq(s) => s.set_params(&pr),
+            State::Chorus(s) => s.set_params(&pr),
+            State::Phaser(s) => s.set_params(&pr),
             State::Reverb(s) => {
                 let new = space_eq(&pr, sr);
                 for ch in s.eq.iter_mut() {
@@ -1938,6 +2137,15 @@ impl Fx {
             State::Plugin(s) => s.apply_settings(&pr),
             State::PultEq(s) => s.retune(&pr, sr),
             State::Analog(s) => s.retune(&pr, sr),
+            State::ColourVerb(s) => {
+                let params = crate::verb::colour_from_params(&pr, self.bpm);
+                s.sync_params(params, sr);
+            }
+            State::SilkVerb(s) => {
+                let params = crate::verb::silk_from_params(&pr);
+                s.sync_params(params, sr);
+            }
+            State::Flanger(s) => s.p = crate::flanger::from_params(&pr, self.bpm),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -2117,7 +2325,7 @@ impl Fx {
             State::Chorus(s) => {
                 m.source = MotionSource::Chorus;
                 m.phase = s.phase;
-                m.rate_hz = pr[0];
+                m.rate_hz = s.rate_hz;
                 m.depth = pr[1];
                 m.mix = pr[2];
                 // One voice per side, each with its own LFO phase (the right is a quarter turn
@@ -2132,13 +2340,22 @@ impl Fx {
             State::Phaser(s) => {
                 m.source = MotionSource::Phaser;
                 m.phase = s.phase;
-                m.rate_hz = pr[0];
+                m.rate_hz = s.rate_hz;
                 m.depth = pr[1];
                 m.mix = pr[3];
                 m.stages = 4;
                 m.center_hz = s.center_hz;
                 m.allpass_a = s.allpass;
                 m.feedback = pr[2];
+            }
+            State::Flanger(s) => {
+                m.source = MotionSource::Flanger;
+                m.phase = s.gui_phase;
+                m.rate_hz = s.p.rate_hz;
+                m.depth = s.p.depth;
+                m.delay_ms = [s.gui_delay_ms; 2];
+                m.feedback = s.p.feedback;
+                m.mix = s.p.mix;
             }
             _ => {}
         }
@@ -2271,7 +2488,13 @@ impl Fx {
                     .max((r * in_g).abs());
                 s.pre[0].push(l * in_g);
                 s.pre[1].push(r * in_g);
-                let d = (pr[sd::PREDELAY] * 0.001 * sr).max(1.0);
+                // The Predelay is the free knob, or the note division at the project tempo.
+                let predelay_ms = if pr[sd::PREDELAY_SYNC] >= 0.5 {
+                    delay_division_ms(pr[sd::PREDELAY_DIVISION], s.bpm)
+                } else {
+                    pr[sd::PREDELAY]
+                };
+                let d = (predelay_ms * 0.001 * sr).max(1.0);
                 let (wl, wr) = s.conv.tick(s.pre[0].read(d), s.pre[1].read(d));
                 let (mut wl, mut wr) = (wl, wr);
                 if pr[sd::OUTPUT_EQ] >= 0.5 {
@@ -2321,7 +2544,7 @@ impl Fx {
                 (l + dl * pr[4], r + dr * pr[4])
             }
             State::Chorus(s) => {
-                s.phase += pr[0] / sr;
+                s.phase += s.rate_hz / sr;
                 if s.phase >= 1.0 {
                     s.phase -= 1.0;
                 }
@@ -2339,7 +2562,7 @@ impl Fx {
                 )
             }
             State::Phaser(s) => {
-                s.phase += pr[0] / sr;
+                s.phase += s.rate_hz / sr;
                 if s.phase >= 1.0 {
                     s.phase -= 1.0;
                 }
@@ -2495,6 +2718,9 @@ impl Fx {
                     (dr * s.gain).clamp(-ceiling, ceiling),
                 )
             }
+            State::ColourVerb(s) => s.process(l, r),
+            State::SilkVerb(s) => s.process(l, r),
+            State::Flanger(s) => s.process(l, r),
         };
         // Auto Gain: the level the processing just took away (or added) is measured and put
         // back, so bypassing the effect does not change the perceived loudness. It is off in
@@ -2579,6 +2805,9 @@ impl Fx {
                 s.os.reset();
                 s.dry.iter_mut().for_each(|l| l.buf.fill(0.0));
             }
+            State::ColourVerb(s) => s.reset(),
+            State::SilkVerb(s) => s.reset(),
+            State::Flanger(s) => s.reset(),
             State::Plugin(s) => s.reset(),
             State::PultEq(s) => s.reset(),
             State::Analog(s) => s.reset(),
@@ -3349,6 +3578,139 @@ mod tests {
         p[5] = 1.0;
         p[6] = 2.0;
         assert!((delay_time_ms(&p, 90.0) - 666.666_7).abs() < 1e-3);
+    }
+
+    /// The Chorus, the Phaser and Space Designer append their tempo-sync parameters after the
+    /// free controls, so every project, preset and automation index written before them keeps
+    /// its meaning; a file saved before them loads with Sync off and sounds exactly as before.
+    #[test]
+    fn the_chorus_phaser_and_reverb_append_their_sync_parameters_instead_of_renumbering() {
+        use crate::convolver::sd;
+        assert_eq!(
+            (CHORUS_SYNC, CHORUS_DIVISION, PHASER_SYNC, PHASER_DIVISION),
+            (3, 4, 4, 5)
+        );
+        for (kind, sync, division) in [
+            (FxKind::Chorus, CHORUS_SYNC, CHORUS_DIVISION),
+            (FxKind::Phaser, PHASER_SYNC, PHASER_DIVISION),
+            (FxKind::Reverb, sd::PREDELAY_SYNC, sd::PREDELAY_DIVISION),
+        ] {
+            let params = kind.params();
+            assert_eq!(params[sync].name, "Sync", "{kind:?}");
+            assert_eq!(params[sync].default, 0.0, "{kind:?}: sync starts off");
+            assert_eq!(params[division].name, "Division", "{kind:?}");
+            assert_eq!(params[division].max, DELAY_DIVISION_NAMES.len() as f32 - 1.0);
+        }
+        // The free controls keep their indices.
+        assert_eq!(FxKind::Chorus.params()[0].name, "Rate");
+        assert_eq!(FxKind::Phaser.params()[0].name, "Rate");
+        assert_eq!(FxKind::Reverb.params()[sd::PREDELAY].name, "Predelay");
+        // An old chorus (three values) and an old Space Designer (thirty) load with their free
+        // settings exactly as saved and Sync off.
+        let old_chorus = [0.9f32, 5.0, 0.4];
+        let migrated = FxKind::Chorus.migrate_params(&old_chorus);
+        assert_eq!(&migrated[..3], &old_chorus);
+        assert_eq!((migrated[CHORUS_SYNC], migrated[CHORUS_DIVISION]), (0.0, 2.0));
+        let mut old_reverb = FxKind::Reverb.defaults();
+        old_reverb[sd::PREDELAY] = 123.0;
+        old_reverb[sd::WET] = -3.0;
+        let migrated = FxKind::Reverb.migrate_params(&old_reverb[..30]);
+        assert_eq!(&migrated[..30], &old_reverb[..30]);
+        assert_eq!((migrated[30], migrated[31]), (0.0, 2.0));
+    }
+
+    /// A synced chorus runs one LFO cycle per note division (1/4 at 120 BPM is 2 Hz), a tempo
+    /// change re-times it before the next sample, and the knob's own range bounds it.
+    #[test]
+    fn a_synced_chorus_and_phaser_run_one_cycle_per_division_at_the_tempo() {
+        let mut chorus_params = FxKind::Chorus.defaults();
+        chorus_params[CHORUS_SYNC] = 1.0;
+        chorus_params[CHORUS_DIVISION] = 2.0; // 1/4: the fourth name
+        assert_eq!(DELAY_DIVISION_NAMES[2], "1/4");
+        let mut chorus = Fx::new(FxKind::Chorus, chorus_params, false, SR);
+        // Before the engine has sent a tempo the default 120 BPM applies.
+        assert!((chorus.motion().rate_hz - 2.0).abs() < 1e-6);
+        chorus.set_tempo(120.0);
+        assert!((chorus.motion().rate_hz - 2.0).abs() < 1e-6);
+        // An eighth of a second is a quarter of an LFO cycle at 2 Hz.
+        for _ in 0..(SR as usize / 8) {
+            chorus.process(0.0, 0.0);
+        }
+        let phase = match &chorus.state {
+            State::Chorus(s) => s.phase,
+            _ => panic!("not a chorus"),
+        };
+        assert!((phase - 0.25).abs() < 1e-3, "phase {phase}");
+        // Half the tempo, half the rate: a quarter second is a quarter cycle at 1 Hz.
+        chorus.set_tempo(60.0);
+        assert!((chorus.motion().rate_hz - 1.0).abs() < 1e-6);
+        for _ in 0..(SR as usize / 4) {
+            chorus.process(0.0, 0.0);
+        }
+        let phase = match &chorus.state {
+            State::Chorus(s) => s.phase,
+            _ => panic!("not a chorus"),
+        };
+        assert!((phase - 0.5).abs() < 1e-3, "phase {phase}");
+        // A very short division at a fast tempo cannot run the LFO past the Rate knob's range.
+        let mut fast = FxKind::Chorus.defaults();
+        fast[CHORUS_SYNC] = 1.0;
+        fast[CHORUS_DIVISION] = 5.0; // 1/32
+        let mut chorus = Fx::new(FxKind::Chorus, fast, false, SR);
+        chorus.set_tempo(990.0);
+        assert_eq!(chorus.motion().rate_hz, FxKind::Chorus.params()[0].max);
+        // The Phaser has the same controls.
+        let mut phaser_params = FxKind::Phaser.defaults();
+        phaser_params[PHASER_SYNC] = 1.0;
+        phaser_params[PHASER_DIVISION] = 2.0; // 1/4
+        let mut phaser = Fx::new(FxKind::Phaser, phaser_params, false, SR);
+        phaser.set_tempo(120.0);
+        assert!((phaser.motion().rate_hz - 2.0).abs() < 1e-6);
+        phaser.set_tempo(90.0);
+        assert!((phaser.motion().rate_hz - 1.5).abs() < 1e-6);
+        // With Sync off the Rate knob is the rate and the tempo does not move it.
+        let mut free_params = FxKind::Phaser.defaults();
+        free_params[0] = 0.75;
+        let mut free = Fx::new(FxKind::Phaser, free_params, false, SR);
+        free.set_tempo(174.0);
+        assert_eq!(free.motion().rate_hz, 0.75);
+    }
+
+    /// A synced Space Designer Predelay plays the note division at the tempo, exactly like the
+    /// free knob set to the same time: 1/4 at 120 BPM is 500 ms of predelay, 1/4 at 240 BPM
+    /// 250 ms. The whole output is compared sample for sample (the two settings must be the
+    /// same predelay, not merely a similar one).
+    #[test]
+    fn a_synced_reverb_predelay_is_the_division_time() {
+        use crate::convolver::sd;
+        let reverb = |predelay: Option<f32>, division: f32, bpm: f32| {
+            let mut p = FxKind::Reverb.defaults();
+            p[sd::DRY] = -96.0; // the dry sound is what makes the comparison about the reverb
+            p[sd::WET] = 0.0;
+            p[sd::INPUT] = 0.0;
+            p[sd::OUTPUT_EQ] = 0.0;
+            if let Some(ms) = predelay {
+                p[sd::PREDELAY] = ms;
+                p[sd::PREDELAY_SYNC] = 0.0;
+            } else {
+                p[sd::PREDELAY_SYNC] = 1.0;
+                p[sd::PREDELAY_DIVISION] = division;
+            }
+            let mut fx = Fx::new(FxKind::Reverb, p, false, SR);
+            fx.set_tempo(bpm);
+            fx
+        };
+        for (division, bpm, ms) in [(2.0f32, 120.0f32, 500.0f32), (2.0, 240.0, 250.0)] {
+            assert!((delay_division_ms(division, bpm) - ms).abs() < 1e-3);
+            let mut free = reverb(Some(ms), 0.0, 120.0);
+            let mut synced = reverb(None, division, bpm);
+            for i in 0..(crate::convolver::BLOCK + (ms * 0.001 * SR) as usize + 4_000) {
+                let x = if i == 0 { 1.0 } else { 0.0 };
+                let a = free.process(x, x);
+                let b = synced.process(x, x);
+                assert_eq!(a, b, "division {division} at {bpm} BPM, sample {i}");
+            }
+        }
     }
 
     #[test]

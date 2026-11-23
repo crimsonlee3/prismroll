@@ -687,6 +687,194 @@ const GRAPHIC_FACTORY: &[FactoryPreset] = &[
     },
 ];
 
+/// Colour Verb's factory set: the board's Large Hall · Velvet (the one the design picture
+/// shows), a bright plate and a small dark room. Indices are `verb::colour_idx`.
+const COLOUR_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Large Hall · Velvet",
+        values: &[
+            (0, 2.0),   // Room Type: Concert Hall
+            (1, 30.0),  // Attack %
+            (2, 70.0),  // Size %
+            (3, 65.0),  // Density %
+            (4, 40.0),  // Distance %
+            (5, 24.0),  // Predelay ms
+            (7, 2.4),   // Decay s
+            (10, 100.0),// Dry %
+            (11, 28.0), // Wet %
+            (12, 1.1),  // Damping Low
+            (13, 0.7),  // Damping High
+            (14, 100.0),// Width %
+            (15, 50.0), // Early / Late
+            (16, 1.0),  // Mono Maker on
+            (17, 120.0),// Mono Maker 120 Hz
+            (18, 2.0),  // Quality: High
+            (19, 0.6),  // Mod Rate Hz
+            (20, 18.0), // Mod Depth %
+            (22, 2.0),  // Output EQ: +2 dB at 300 Hz
+            (23, -2.5), // -2.5 dB at 900 Hz
+            (24, 1.5),  // +1.5 dB at 3 kHz
+            (25, -3.0), // -3 dB at 8 kHz
+        ],
+    },
+    FactoryPreset {
+        name: "Bright Plate",
+        values: &[
+            (0, 1.0),   // Chamber
+            (1, 8.0),
+            (2, 45.0),
+            (3, 80.0),
+            (4, 10.0),
+            (5, 12.0),
+            (7, 1.2),
+            (10, 100.0),
+            (11, 32.0),
+            (12, 1.0),
+            (13, 1.2),
+            (14, 100.0),
+            (15, 60.0),
+            (16, 0.0),
+            (18, 2.0),
+            (19, 0.8),
+            (20, 25.0),
+            (21, 2.0),  // +2 dB at 100 Hz
+            (25, 3.0),  // +3 dB at 8 kHz
+            (26, 2.0),  // +2 dB at 14 kHz
+        ],
+    },
+    FactoryPreset {
+        name: "Small Dark Room",
+        values: &[
+            (0, 5.0),   // Dark Room
+            (1, 0.0),
+            (2, 30.0),
+            (3, 35.0),
+            (4, 55.0),
+            (5, 4.0),
+            (7, 0.55),
+            (10, 100.0),
+            (11, 18.0),
+            (12, 1.6),  // the lows ring longer
+            (13, 0.45), // the top dies early
+            (14, 80.0),
+            (15, 25.0),
+            (16, 1.0),
+            (17, 160.0),
+            (19, 0.3),
+            (20, 10.0),
+            (22, -4.0),
+            (26, -6.0),
+        ],
+    },
+];
+
+/// Silk Verb's factory set: the board's Smooth Plate, a bright room and a long hall. Indices
+/// are `verb::silk_idx`.
+const SILK_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Smooth Plate",
+        values: &[
+            (0, 20.0),   // Predelay ms
+            (1, 70.0),   // Reflectivity %
+            (2, 60.0),   // Size %
+            (3, 80.0),   // Density / Time %
+            (4, 80.0),   // Low Cut Hz
+            (5, 9000.0), // High Cut Hz
+            (6, 1.0),    // Modulation on
+            (7, 0.5),    // Rate Hz
+            (8, 90.0),   // Phase °
+            (9, 30.0),   // Intensity %
+            (10, 100.0), // Dry %
+            (11, 24.0),  // Wet %
+        ],
+    },
+    FactoryPreset {
+        name: "Bright Room",
+        values: &[
+            (0, 8.0),
+            (1, 55.0),
+            (2, 35.0),
+            (3, 65.0),
+            (4, 120.0),
+            (5, 14000.0),
+            (6, 1.0),
+            (7, 0.7),
+            (8, 45.0),
+            (9, 20.0),
+            (10, 100.0),
+            (11, 20.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Long Hall",
+        values: &[
+            (0, 30.0),
+            (1, 95.0),
+            (2, 95.0),
+            (3, 100.0),
+            (4, 60.0),
+            (5, 7000.0),
+            (6, 1.0),
+            (7, 0.35),
+            (8, 120.0),
+            (9, 40.0),
+            (10, 100.0),
+            (11, 30.0),
+        ],
+    },
+];
+
+/// Flanger's factory set, with the proven Logic Rate index mapping (the imported Rate is the
+/// Rate control). Indices are `flanger::idx`.
+const FLANGER_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Jet Sweep",
+        values: &[
+            (0, 0.0),
+            (1, 0.42),
+            (2, 62.0),
+            (3, 55.0),
+            (4, 50.0),
+            (5, 0.0),  // Sine
+            (6, 1.4),
+            (7, 90.0),
+            (8, 20.0),
+            (9, 0.0),
+            (10, 4.0), // 1/16 when synced
+        ],
+    },
+    FactoryPreset {
+        name: "Slow Tape Flange",
+        values: &[
+            (0, 0.0),
+            (1, 0.12),
+            (2, 45.0),
+            (3, 80.0), // strong feedback, the hollow tape sound
+            (4, 45.0),
+            (5, 1.0),  // Triangle
+            (6, 3.5),
+            (7, 30.0),
+            (8, 120.0),
+            (9, 0.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Through-Zero Rush",
+        values: &[
+            (0, 0.0),
+            (1, 0.9),
+            (2, 85.0),
+            (3, -70.0), // negative feedback inverts the comb
+            (4, 55.0),
+            (5, 0.0),
+            (6, 1.0),
+            (7, 180.0),
+            (8, 20.0),
+            (9, 1.0), // through-zero on
+        ],
+    },
+];
+
 /// The factory presets of `kind`, in the order the preset field lists them.
 fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
     match kind {
@@ -710,6 +898,9 @@ fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
         FxKind::ClassicVca => DBX_FACTORY,
         FxKind::ConsoleEq => CONSOLE_FACTORY,
         FxKind::GraphicEq => GRAPHIC_FACTORY,
+        FxKind::ColourVerb => COLOUR_FACTORY,
+        FxKind::SilkVerb => SILK_FACTORY,
+        FxKind::Flanger => FLANGER_FACTORY,
         // A hosted plug-in has its own settings and its own preset format; none of ours.
         FxKind::Plugin => &[],
     }

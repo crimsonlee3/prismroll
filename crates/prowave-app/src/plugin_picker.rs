@@ -160,17 +160,20 @@ pub fn category(kind: FxKind) -> &'static str {
         | FxKind::ConsoleEq
         | FxKind::GraphicEq => "EQ",
         FxKind::Filter => "Filter",
-        FxKind::Chorus | FxKind::Phaser => "Modulation",
-        FxKind::Reverb => "Reverb",
+        FxKind::Chorus | FxKind::Phaser | FxKind::Flanger => "Modulation",
+        FxKind::Reverb | FxKind::ColourVerb | FxKind::SilkVerb => "Reverb",
         FxKind::Plugin => "Specialized",
     }
 }
 
 /// Whether an insert menu offers an effect. The Multi-Band EQ and the Channel EQ are the same
 /// twelve-band EQ now (Pro-Q style), so only the Channel EQ is listed; a project that still
-/// holds a Multi-Band EQ loads it and opens it in the same EQ window.
+/// holds a Multi-Band EQ loads it and opens it in the same EQ window. The four analog
+/// compressors are models of the one Compressor plug-in (the window's model menu, as in Logic),
+/// so the menu offers "Compressor" and not the circuits behind it. The Multi-Band Compressor is
+/// its own plug-in and stays in the menu.
 pub fn offered(kind: FxKind) -> bool {
-    kind != FxKind::MultiEq
+    kind != FxKind::MultiEq && !crate::model::is_analog_compressor(kind)
 }
 
 /// Whether `kind` matches a search: its name, ignoring case and surrounding spaces. An empty
@@ -348,8 +351,25 @@ mod tests {
         // opens the same EQ window, but a new insert is always the Channel EQ.
         assert!(!offered(FxKind::MultiEq));
         assert!(offered(FxKind::ChannelEq));
+        // The four analog compressors are models of the merged Compressor (its window's model
+        // menu); only the Compressor and the separate Multi-Band Compressor are plug-ins.
+        for circuit in [
+            FxKind::Fet76,
+            FxKind::Opto2a,
+            FxKind::BusVca,
+            FxKind::ClassicVca,
+        ] {
+            assert!(
+                !offered(circuit),
+                "{} is a Compressor model, not a separate plug-in",
+                circuit.name()
+            );
+        }
+        for kind in [FxKind::Compressor, FxKind::MultiComp] {
+            assert!(offered(kind), "{} vanished from the insert menu", kind.name());
+        }
         for kind in FxKind::ALL {
-            if kind == FxKind::MultiEq {
+            if kind == FxKind::MultiEq || crate::model::is_analog_compressor(kind) {
                 continue;
             }
             assert!(offered(kind), "{kind:?} vanished from the insert menu");

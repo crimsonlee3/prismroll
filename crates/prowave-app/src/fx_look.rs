@@ -1165,6 +1165,8 @@ pub mod analysis {
         Delay,
         Chorus,
         Phaser,
+        /// The Flanger's comb response, sweeping with the engine's LFO.
+        Flanger,
     }
 
     /// What a time-based effect publishes to its display: the Tape Delay's smoothed time,
@@ -1214,6 +1216,7 @@ pub mod analysis {
                 MotionSource::Delay => MotionKind::Delay,
                 MotionSource::Chorus => MotionKind::Chorus,
                 MotionSource::Phaser => MotionKind::Phaser,
+                MotionSource::Flanger => MotionKind::Flanger,
                 MotionSource::None => MotionKind::None,
             };
             Self {

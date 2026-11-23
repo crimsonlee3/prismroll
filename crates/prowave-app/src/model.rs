@@ -147,7 +147,7 @@ impl Generated {
 const MAX_GENERATED_BARS: usize = 1024;
 
 /// Logic Pro Region Inspector values.
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct RegionParams {
     pub mute: bool,
     /// Playback quantize grid in beats (`None` = Off).
@@ -287,6 +287,80 @@ impl Insert {
             None if self.hosted != 0 => crate::hosted_plugins::name(self.hosted).to_string(),
             None => self.kind.name().to_string(),
         }
+    }
+}
+
+/// The merged Compressor's model menu: the single-band circuits behind the one compressor
+/// plug-in, in the menu's order, the main digital compressor first. This is Logic's shape — one
+/// Compressor plug-in whose window's Model menu picks Platinum/FET/opto/VCA — so the Mixer's
+/// Compressor slot loads the digital Compressor ([`crate::model::COMPRESSOR_VARIANTS`]`[0]`) and
+/// the window can switch it to any of these circuits without adding or moving an insert. The
+/// Multi-Band Compressor is its own plug-in (Pro-MB style) and is deliberately not a model here.
+pub const COMPRESSOR_VARIANTS: [prowave_engine::FxKind; 5] = [
+    prowave_engine::FxKind::Compressor,
+    prowave_engine::FxKind::Fet76,
+    prowave_engine::FxKind::Opto2a,
+    prowave_engine::FxKind::BusVca,
+    prowave_engine::FxKind::ClassicVca,
+];
+
+/// Whether `kind` is one of the merged single-band compressor models.
+pub fn is_compressor(kind: prowave_engine::FxKind) -> bool {
+    COMPRESSOR_VARIANTS.contains(&kind)
+}
+
+/// Whether `kind` is one of the analog circuits behind the merged Compressor (FET 76, Opto 2A,
+/// Bus VCA, Classic VCA). They are not plug-ins of their own any more: the Audio FX menu offers
+/// the one "Compressor" and the window's model menu picks these.
+pub fn is_analog_compressor(kind: prowave_engine::FxKind) -> bool {
+    is_compressor(kind) && kind != prowave_engine::FxKind::Compressor
+}
+
+/// The model's place in [`COMPRESSOR_VARIANTS`], or `None` for any other effect.
+pub fn compressor_variant(kind: prowave_engine::FxKind) -> Option<usize> {
+    COMPRESSOR_VARIANTS.iter().position(|k| *k == kind)
+}
+
+/// The settings a compressor model switch carries over. A parameter of the new model keeps the
+/// old model's value when its **name and unit** both match (Threshold in dB stays Threshold in
+/// dB, Attack-as-ms stays Attack-as-ms); the value is clamped into the new model's range.
+/// Everything else — the parameters that only one circuit has (drive, peak reduction, ratio
+/// buttons, SC HPF, over-easy) — keeps the new circuit's default, because a value from the other
+/// circuit would mean a different thing in the new one.
+pub fn mapped_compressor_params(
+    from_kind: prowave_engine::FxKind,
+    from: &[f32; prowave_engine::MAX_FX_PARAMS],
+    to: prowave_engine::FxKind,
+) -> [f32; prowave_engine::MAX_FX_PARAMS] {
+    let mut out = to.defaults();
+    let old = from_kind.params();
+    for (i, info) in to.params().iter().enumerate() {
+        let Some(j) = old
+            .iter()
+            .position(|o| o.name == info.name && o.unit == info.unit)
+        else {
+            continue;
+        };
+        let v = from[j];
+        if v.is_finite() {
+            out[i] = v.clamp(info.min, info.max);
+        }
+    }
+    out
+}
+
+impl Insert {
+    /// Switches a merged compressor (the digital Compressor or one of the analog circuits) to
+    /// another model, keeping the insert where it is: the same slot, the same bypass, and every
+    /// parameter that corresponds between the circuits (see [`mapped_compressor_params`]). Does
+    /// nothing, returning false, for an effect outside the family or for the model it already is.
+    pub fn switch_compressor(&mut self, to: prowave_engine::FxKind) -> bool {
+        if !is_compressor(self.kind) || !is_compressor(to) || self.kind == to {
+            return false;
+        }
+        self.params = mapped_compressor_params(self.kind, &self.params, to);
+        self.kind = to;
+        true
     }
 }
 
@@ -3929,5 +4003,97 @@ mod stack_tests {
                 .collect::<Vec<_>>(),
             ["Folder 1", "a", "d", "b", "c"]
         );
+    }
+
+    /// The merged Compressor's family: the digital Compressor first (the slot's default), then
+    /// the four analog circuits. The Multi-Band Compressor is a separate plug-in, not a model.
+    #[test]
+    fn the_compressor_family_is_the_digital_one_plus_the_four_analog_circuits() {
+        use prowave_engine::FxKind;
+        assert_eq!(COMPRESSOR_VARIANTS[0], FxKind::Compressor);
+        assert_eq!(COMPRESSOR_VARIANTS.len(), 5);
+        for kind in COMPRESSOR_VARIANTS {
+            assert!(is_compressor(kind), "{kind:?}");
+            assert!(compressor_variant(kind).is_some(), "{kind:?}");
+        }
+        for kind in [
+            FxKind::MultiComp,
+            FxKind::Gate,
+            FxKind::Limiter,
+            FxKind::ChannelEq,
+            FxKind::Delay,
+        ] {
+            assert!(!is_compressor(kind), "{kind:?}");
+            assert_eq!(compressor_variant(kind), None, "{kind:?}");
+        }
+        // The models are distinct, so the menu cannot list one twice.
+        for (i, a) in COMPRESSOR_VARIANTS.iter().enumerate() {
+            for b in &COMPRESSOR_VARIANTS[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    /// A model switch carries the settings whose name and unit mean the same thing in both
+    /// circuits, and leaves the rest of the new circuit at its defaults.
+    #[test]
+    fn a_compressor_model_switch_maps_params_by_name_and_unit_and_keeps_the_rest_at_default() {
+        use prowave_engine::FxKind;
+        let mut comp = Insert::new(FxKind::Compressor);
+        comp.params[0] = -12.0; // Threshold, dB (the bus VCA has the same control)
+        comp.params[1] = 6.0; // Ratio: ":1" on the digital, a stepped switch on the bus VCA
+        comp.params[2] = 25.0; // Attack: ms on the digital, a switch position on the bus VCA
+        comp.params[3] = 300.0; // Release: ms on the digital, a switch position on the bus VCA
+        comp.params[4] = 7.5; // Make-up, dB (the bus VCA has the same control)
+        comp.bypass = true;
+
+        let mut bus = comp;
+        assert!(bus.switch_compressor(FxKind::BusVca));
+        assert_eq!(bus.kind, FxKind::BusVca, "the circuit is the new one");
+        let want = FxKind::BusVca.defaults();
+        assert_eq!(bus.params[0], -12.0, "Threshold in dB carries over");
+        assert_eq!(bus.params[4], 7.5, "Make-up in dB carries over");
+        assert_eq!(bus.params[1], want[1], "the stepped Ratio keeps its default");
+        assert_eq!(bus.params[2], want[2], "Attack in ms vs a switch position");
+        assert_eq!(bus.params[3], want[3], "Release in ms vs a switch position");
+        assert_eq!(bus.params[5], want[5], "the side-chain HPF keeps its default");
+        assert!(bus.bypass, "bypass travels with the insert");
+
+        // Out-of-range values are clamped into the new circuit's range.
+        let mut hot = Insert::new(FxKind::Compressor);
+        hot.params[0] = -40.0; // inside the digital range (-60..0), below the bus VCA's -20 floor
+        hot.params[4] = 20.0; // the bus VCA's Make-up tops out at 15 dB
+        assert!(hot.switch_compressor(FxKind::BusVca));
+        assert_eq!(hot.params[0], -20.0, "clamped to the bus VCA's -20 dB floor");
+        assert_eq!(hot.params[4], 15.0, "clamped to the bus VCA's 15 dB");
+
+        // FET 76 has none of the digital controls (Input/Output drive, fixed threshold), so
+        // everything comes up at the circuit's defaults.
+        let mut fet = comp;
+        assert!(fet.switch_compressor(FxKind::Fet76));
+        assert_eq!(fet.params, FxKind::Fet76.defaults());
+
+        // The stepped Attack/Release/Ratio positions are the same kind of control on the FET
+        // and the bus VCA, so they do carry over (clamped to the target's step count).
+        let mut fet = Insert::new(FxKind::Fet76);
+        fet.params[2] = 4.0; // Attack step
+        fet.params[3] = 5.0; // Release step
+        fet.params[4] = 3.0; // Ratio step
+        assert!(fet.switch_compressor(FxKind::BusVca));
+        assert_eq!(fet.params[2], 4.0);
+        assert_eq!(fet.params[3], 4.0, "the bus VCA has 5 release steps, so 5 clamps to 4");
+        assert_eq!(fet.params[1], 2.0, "the bus VCA ratio clamps 3 to its 3rd position");
+
+        // Nothing happens for an effect outside the family, or for the model it already is.
+        let mut eq = Insert::new(FxKind::ChannelEq);
+        assert!(!eq.switch_compressor(FxKind::Fet76));
+        assert_eq!(eq.kind, FxKind::ChannelEq);
+        let mut comp = Insert::new(FxKind::Compressor);
+        let before = comp;
+        assert!(!comp.switch_compressor(FxKind::Compressor));
+        assert_eq!(comp, before, "the same model is not a change");
+        let mut multi = Insert::new(FxKind::MultiComp);
+        assert!(!multi.switch_compressor(FxKind::Fet76));
+        assert_eq!(multi.kind, FxKind::MultiComp);
     }
 }
