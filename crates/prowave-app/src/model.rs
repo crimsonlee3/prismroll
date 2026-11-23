@@ -147,7 +147,7 @@ impl Generated {
 const MAX_GENERATED_BARS: usize = 1024;
 
 /// Logic Pro Region Inspector values.
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct RegionParams {
     pub mute: bool,
     /// Playback quantize grid in beats (`None` = Off).

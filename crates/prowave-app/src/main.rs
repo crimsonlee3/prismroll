@@ -68,6 +68,7 @@ mod quick_sampler_ui;
 mod recent_files;
 mod recorder;
 mod region_edit;
+mod region_params;
 mod sampler_load;
 mod sampler_view;
 mod score;

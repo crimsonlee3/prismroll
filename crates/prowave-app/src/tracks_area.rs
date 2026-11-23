@@ -1818,8 +1818,7 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
             }
         }
         CtxAction::ToggleRegionMute(t, r) => {
-            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
-                region.params.mute = !region.params.mute;
+            if crate::region_params::toggle_mute(p, v, t, r) {
                 p.song_rev += 1;
             }
         }
@@ -1840,8 +1839,10 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
             }
         }
         CtxAction::ToggleReverse(t, r) => {
-            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
-                region.params.reverse = !region.params.reverse;
+            // The region menu's Reverse is a parameter edit like Mute: the selection follows
+            // the clicked region (a single unselected region is edited alone).
+            if crate::region_params::toggle_reverse(p, v, t, r) {
+                p.song_rev += 1;
             }
         }
         CtxAction::Normalize(t, r) => start_normalize(p, s, t, r),
@@ -4020,8 +4021,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             }
             if resp.double_clicked() && tool == TrackTool::Pointer {
                 if press_zone == Some(SmartZone::Gain) {
-                    // Studio One: a double-click on the gain resets the region to 0 dB.
-                    p.tracks[ti].regions[ri].params.gain_db = 0.0;
+                    // Studio One: a double-click on the gain resets the region to 0 dB (every
+                    // selected region, like the gain band's drags).
+                    crate::region_params::reset_gain(p, v);
                     moved = true;
                 } else if !audio {
                     s.bottom = Bottom::PianoRoll;
@@ -4157,12 +4159,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     (resp.dragged(), v.fade_drag, resp.interact_pointer_pos())
                 {
                     let beats = fade_for_drag(beat_of(pt.x), start_beat, len_beats, fade_in);
-                    let params = &mut p.tracks[ti].regions[ri].params;
-                    if fade_in {
-                        params.fade_in = beats;
+                    let region = &p.tracks[ti].regions[ri];
+                    let before = if fade_in {
+                        region.params.fade_in
                     } else {
-                        params.fade_out = beats;
-                    }
+                        region.params.fade_out
+                    };
+                    // Every selected region takes the same amount of fade (a multi-selection
+                    // fades together); the dragged region is the one the pointer measures.
+                    crate::region_params::add_fade_beats(p, v, fade_in, beats - before);
                 }
                 if resp.drag_stopped() {
                     v.fade_drag = None;
@@ -4245,22 +4250,29 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     if let Some(fade_in) = v.fade_drag {
                         // A fade corner of the Pointer behaves exactly like the Fade tool.
                         let beats = fade_for_drag(beat_of(pt.x), start_beat, len_beats, fade_in);
-                        let params = &mut p.tracks[ti].regions[ri].params;
-                        if fade_in {
-                            params.fade_in = beats;
+                        let region = &p.tracks[ti].regions[ri];
+                        let before = if fade_in {
+                            region.params.fade_in
                         } else {
-                            params.fade_out = beats;
-                        }
+                            region.params.fade_out
+                        };
+                        crate::region_params::add_fade_beats(p, v, fade_in, beats - before);
                         moved = true;
                     } else if v.curve_drag.is_some() {
                         // The curve handle: the curve whose line passes nearest the pointer.
                         let level = (inner.bottom() - pt.y) / inner.height().max(1.0);
-                        p.tracks[ti].regions[ri].params.fade_curve =
-                            crate::track_tools::curve_for_level(level);
+                        crate::region_params::set_fade_curve(
+                            p,
+                            v,
+                            crate::track_tools::curve_for_level(level),
+                        );
                         moved = true;
                     } else if let Some((y0, db0)) = v.gain_drag {
-                        p.tracks[ti].regions[ri].params.gain_db =
-                            crate::track_tools::gain_after_drag(db0, y0, pt.y);
+                        // Each region moves from its own gain by the same amount: the dragged
+                        // one's target comes from the drag, the others follow its step.
+                        let target = crate::track_tools::gain_after_drag(db0, y0, pt.y);
+                        let current = p.tracks[ti].regions[ri].params.gain_db;
+                        crate::region_params::add_gain_db(p, v, target - current);
                         moved = true;
                     } else if let Some(d) = v.trim_drag {
                         if (d.track, d.region) == (ti, ri) {
@@ -4485,8 +4497,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     moved = true;
                 }
             }
-            ToolClick::RemoveFade(t, r, fade_in) => {
-                crate::track_tools::remove_fade(p, t, r, fade_in);
+            ToolClick::RemoveFade(_, _, fade_in) => {
+                // Option-click with the Fade tool: the fade goes from every selected region.
+                crate::region_params::remove_fade(p, v, fade_in);
                 moved = true;
             }
             ToolClick::MarqueeAt(_, at) => {
