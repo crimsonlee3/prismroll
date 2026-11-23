@@ -1389,3 +1389,7 @@ Plug-in {} stopped working = Плагін {} припинив роботу
 Plug-in stopped working = Плагін припинив роботу
 Still running in the background; it may be using a CPU core. = Досі працює у фоні; можливо, використовує одне ядро ЦП.
 Intel-only: cannot load on this Mac = Лише Intel: не завантажиться на цьому Mac
+Mute All = Вимкнути всі
+Solo All = Соло всіх
+Mute every strip; click again to restore the mutes that were set before. = Вимкнути всі канали; клацніть ще раз, щоб відновити попередні вимкнення.
+Solo every strip, including muted ones; click again to restore the solos that were set before. = Увімкнути соло на всіх каналах, зокрема вимкнених; клацніть ще раз, щоб відновити попередні соло.

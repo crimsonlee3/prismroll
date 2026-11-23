@@ -1389,3 +1389,7 @@ Plug-in {} stopped working = Liitännäinen {} lakkasi toimimasta
 Plug-in stopped working = Liitännäinen lakkasi toimimasta
 Still running in the background; it may be using a CPU core. = Käy yhä taustalla; saattaa käyttää yhtä suoritinta.
 Intel-only: cannot load on this Mac = Vain Intel: ei lataudu tällä Macilla
+Mute All = Mykistä kaikki
+Solo All = Soolo kaikille
+Mute every strip; click again to restore the mutes that were set before. = Mykistää kaikki kanavat; napsauta uudelleen palauttaaksesi aiemmat mykistykset.
+Solo every strip, including muted ones; click again to restore the solos that were set before. = Laittaa kaikki kanavat sooloon, myös mykistetyt; napsauta uudelleen palauttaaksesi aiemmat soolot.

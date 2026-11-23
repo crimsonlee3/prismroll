@@ -1389,3 +1389,7 @@ Plug-in {} stopped working = O plug-in {} parou de funcionar
 Plug-in stopped working = O plug-in parou de funcionar
 Still running in the background; it may be using a CPU core. = Ainda em execução em segundo plano; pode estar a usar um núcleo da CPU.
 Intel-only: cannot load on this Mac = Apenas Intel: não pode ser carregado neste Mac
+Mute All = Silenciar tudo
+Solo All = Solo em tudo
+Mute every strip; click again to restore the mutes that were set before. = Silencia todos os canais; clique novamente para restaurar os silenciamentos anteriores.
+Solo every strip, including muted ones; click again to restore the solos that were set before. = Coloca todos os canais em solo, incluindo os silenciados; clique novamente para restaurar os solos anteriores.

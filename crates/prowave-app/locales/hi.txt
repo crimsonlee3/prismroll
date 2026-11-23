@@ -1389,3 +1389,7 @@ Plug-in {} stopped working = प्लग-इन {} काम करना ब�
 Plug-in stopped working = प्लग-इन ने काम करना बंद कर दिया
 Still running in the background; it may be using a CPU core. = यह अभी भी बैकग्राउंड में चल रहा है; हो सकता है कि यह एक CPU कोर ले रहा हो।
 Intel-only: cannot load on this Mac = केवल Intel: इस Mac पर लोड नहीं हो सकता
+Mute All = सभी म्यूट करें
+Solo All = सभी सोलो करें
+Mute every strip; click again to restore the mutes that were set before. = सभी स्ट्रिप म्यूट करें; पहले से लगे म्यूट बहाल करने के लिए फिर क्लिक करें।
+Solo every strip, including muted ones; click again to restore the solos that were set before. = म्यूट वाले सहित सभी स्ट्रिप सोलो करें; पहले से लगे सोलो बहाल करने के लिए फिर क्लिक करें।

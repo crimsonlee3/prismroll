@@ -1389,3 +1389,7 @@ Plug-in {} stopped working = Huminto na ang plug-in {}
 Plug-in stopped working = Huminto na ang plug-in
 Still running in the background; it may be using a CPU core. = Tumutakbo pa rin ito sa background; maaaring gumagamit ito ng isang CPU core.
 Intel-only: cannot load on this Mac = Intel lamang: hindi ito ma-load sa Mac na ito
+Mute All = I-mute lahat
+Solo All = I-solo lahat
+Mute every strip; click again to restore the mutes that were set before. = I-mute ang lahat ng strip; i-click muli para ibalik ang dating mga mute.
+Solo every strip, including muted ones; click again to restore the solos that were set before. = I-solo ang lahat ng strip, pati ang mga naka-mute; i-click muli para ibalik ang dating mga solo.
