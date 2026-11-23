@@ -425,6 +425,8 @@ fn shortcut(label: &str) -> Option<KeyboardShortcut> {
             ))
         }
         "Delete" => return Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
+        // Every region in the Tracks area (Logic's Edit > Select All).
+        "Select All" => return Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::A)),
         _ => {}
     }
     let interface_key = match label {
@@ -1194,6 +1196,12 @@ pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState)
     } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) {
         s.undo_cmd = Some(UndoCmd::Undo);
     }
+    // Edit > Select All (Cmd/Ctrl-A): every region in the Tracks area. Not while the Piano
+    // Roll has the keys, where Select All means its notes.
+    let select_all = KeyboardShortcut::new(Modifiers::COMMAND, Key::A);
+    if !s.piano_focus && ctx.input_mut(|i| i.consume_shortcut(&select_all)) {
+        s.tracks.select_all(p);
+    }
     // Cmd/Ctrl + = also comes as Plus on keyboards where = needs no Shift.
     let bigger = KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus);
     if ctx.input_mut(|i| i.consume_shortcut(&bigger)) {
@@ -1390,6 +1398,52 @@ mod tests {
             apply(label, &mut Project::demo(), &mut s);
             assert_eq!(s.file_cmd.take(), Some(cmd));
         }
+    }
+
+    #[test]
+    fn command_a_selects_every_region_in_the_tracks_area() {
+        let mut p = Project::demo();
+        let mut s = crate::UiState::new();
+        let total: usize = p.tracks.iter().map(|track| track.regions.len()).sum();
+        assert!(total > 1, "the demo project has several regions");
+        assert_eq!(
+            shortcut("Select All").map(|k| (k.modifiers, k.logical_key)),
+            Some((Modifiers::COMMAND, Key::A)),
+            "Edit > Select All is Command-A"
+        );
+        let mut h = crate::ui_test::Harness::new(600.0, 400.0);
+        h.frame(
+            vec![egui::Event::Key {
+                key: Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }],
+            |ui| handle_keys(ui.ctx(), &mut p, &mut s),
+        );
+        assert_eq!(
+            s.tracks.selection().len(),
+            total,
+            "every region is selected"
+        );
+        // Over the Piano Roll, Select All means the notes: the Tracks area is left alone.
+        s.tracks.clear_selection();
+        s.piano_focus = true;
+        h.frame(
+            vec![egui::Event::Key {
+                key: Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }],
+            |ui| handle_keys(ui.ctx(), &mut p, &mut s),
+        );
+        assert!(
+            s.tracks.selection().is_empty(),
+            "the Piano Roll owns Command-A"
+        );
     }
 
     #[test]

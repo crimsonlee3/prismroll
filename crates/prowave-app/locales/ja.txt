@@ -1260,3 +1260,7 @@ Show the advanced controls: the Logic plug-in's own parameters, drawn in the har
 Shelf = シェルフ
 Peak = ベル
 The VU switch: click to show gain reduction, input level or output level. = VU スイッチ：クリックでゲインリダクション、入力レベル、出力レベルを切り替えます。
+{} regions selected — edits apply to all of them = {} 個のリージョンを選択中 — 変更はすべてに適用されます
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = クリック：選択 · ⌘クリック：追加/削除 · Shiftクリック：範囲を拡張 · 空白をドラッグ：マーキー選択 · Esc：解除 · ⌘A：すべて選択
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = トラックエリア：クリックでリージョンを選択、⌘クリックで追加または削除、Shiftクリックで選択を拡張、空白部分のドラッグで帯に触れたすべてのリージョンを選択します。
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = 複数のリージョンを選択中は、ゲイン、フェード、ミュート、移動、分割が選択中のすべてのリージョンに適用されます。Esc で選択を解除し、⌘A でトラックエリアのすべてのリージョンを選択します。

@@ -1260,3 +1260,7 @@ Show the advanced controls: the Logic plug-in's own parameters, drawn in the har
 Shelf = Shelf
 Peak = Peak
 The VU switch: click to show gain reduction, input level or output level. = Der VU-Schalter: Klicken zeigt Pegelreduktion, Eingangs- oder Ausgangspegel.
+{} regions selected — edits apply to all of them = {} Regionen ausgewählt — Änderungen betreffen alle
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Klick: auswählen · ⌘-Klick: hinzufügen/entfernen · Shift-Klick: erweitern · Ziehen im leeren Bereich: Rahmenauswahl · Esc: aufheben · ⌘A: alles auswählen
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Tracks-Bereich: Ein Klick auf eine Region wählt sie aus, ⌘-Klick fügt sie hinzu oder entfernt sie, Shift-Klick erweitert die Auswahl, und Ziehen im leeren Bereich wählt jede Region, die das Band berührt.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Sind mehrere Regionen ausgewählt, ändern Gain, Ein-/Ausblenden, Stumm, Verschieben und Schneiden jede ausgewählte Region. Esc hebt die Auswahl auf, und ⌘A wählt jede Region im Tracks-Bereich aus.

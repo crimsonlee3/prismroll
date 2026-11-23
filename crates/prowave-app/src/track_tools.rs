@@ -1051,27 +1051,12 @@ pub fn erase(p: &mut Project, v: &mut TracksView, t: usize, r: usize) {
 }
 
 /// The Mute tool: mutes the clicked region or unmutes it; when it is selected, every selected
-/// region takes its new state (Logic).
+/// region takes its new state (Logic). The edit itself is made by `region_params`, the one path
+/// every region parameter edit takes, so a multi-selection mutes and unmutes together.
 pub fn mute(p: &mut Project, v: &TracksView, t: usize, r: usize) {
-    let Some(now) = p
-        .tracks
-        .get(t)
-        .and_then(|tr| tr.regions.get(r))
-        .map(|reg| !reg.params.mute)
-    else {
-        return;
-    };
-    let targets = if v.is_selected(t, r) {
-        v.selection()
-    } else {
-        vec![(t, r)]
-    };
-    for (gt, gr) in targets {
-        if let Some(reg) = p.tracks.get_mut(gt).and_then(|tr| tr.regions.get_mut(gr)) {
-            reg.params.mute = now;
-        }
+    if crate::region_params::toggle_mute(p, v, t, r) {
+        p.song_rev += 1;
     }
-    p.song_rev += 1;
 }
 
 /// The Scissors tool: cuts the clicked region at beat `at` — and every other selected region
@@ -1303,17 +1288,6 @@ pub fn solo_end(p: &mut Project, hold: SoloHold) {
 
 /// The Fade tool with Option: a click on the left half of a region removes its fade in, on
 /// the right half its fade out.
-pub fn remove_fade(p: &mut Project, t: usize, r: usize, fade_in: bool) {
-    if let Some(reg) = p.tracks.get_mut(t).and_then(|tr| tr.regions.get_mut(r)) {
-        if fade_in {
-            reg.params.fade_in = 0.0;
-        } else {
-            reg.params.fade_out = 0.0;
-        }
-        p.song_rev += 1;
-    }
-}
-
 /// The Flex tool on an audio region: Flex is switched on (in its default mode) when the region
 /// has none, so a drag can stretch it. `false` when the region cannot take Flex (it is not
 /// audio, or it is a piece of a split recording).
@@ -1780,10 +1754,10 @@ mod tests {
 
     #[test]
     fn the_fade_tool_option_click_removes_that_fade() {
-        let (mut p, _v) = rig();
+        let (mut p, v) = rig();
         p.tracks[0].regions[0].params.fade_in = 4.0;
         p.tracks[0].regions[0].params.fade_out = 8.0;
-        remove_fade(&mut p, 0, 0, true);
+        assert!(crate::region_params::remove_fade(&mut p, &v, true));
         assert_eq!(p.tracks[0].regions[0].params.fade_in, 0.0);
         assert_eq!(p.tracks[0].regions[0].params.fade_out, 8.0);
     }

@@ -68,6 +68,7 @@ mod quick_sampler_ui;
 mod recent_files;
 mod recorder;
 mod region_edit;
+mod region_params;
 mod sampler_load;
 mod sampler_view;
 mod score;
@@ -3076,9 +3077,30 @@ fn main() -> eframe::Result {
                     app.ui.mixer.auto_sampler =
                         Some(crate::auto_sampler::Window::picture(kind, ti));
                 }
-                // `select-all`: every region selected (Edit > Select All).
+                // `select-all`: every region selected (Edit > Select All), in shorter track
+                // rows so the picture shows all six of them without scrolling.
                 if scene == "select-all" {
                     app.ui.tracks.select_all(&app.project);
+                    app.ui.tracks.row_h = 36.0;
+                    // The mixer takes half the window; the picture is of the Tracks area.
+                    app.ui.show_mixer = false;
+                }
+                // `marquee`: a rubber band frozen over the first bars and four tracks, with the
+                // regions it touches selected — the empty-space selection, as a picture.
+                if scene == "marquee" {
+                    // Rows 1 and 2 are the VCA and External MIDI tracks, which hold no regions:
+                    // the band crosses them and selects the four regions it touches.
+                    app.ui.tracks.select_many(&[(0, 0), (3, 0), (4, 0), (5, 0)]);
+                    app.ui.tracks.shot_band = Some(((0, 0.0), (5, 28.0)));
+                    app.ui.tracks.row_h = 36.0;
+                    // The mixer takes half the window; the picture is of the Tracks area.
+                    app.ui.show_mixer = false;
+                }
+                // `hotkeys`: Select All with Quick Help open, for the picture of where the
+                // selection gestures are documented.
+                if scene == "hotkeys" {
+                    app.ui.tracks.select_all(&app.project);
+                    app.ui.show_quick_help = true;
                 }
                 // `tracks-extras`: the Master strip, two hidden header parts and a chosen icon.
                 if scene == "tracks-extras" {

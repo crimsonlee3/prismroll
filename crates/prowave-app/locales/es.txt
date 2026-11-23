@@ -1260,3 +1260,7 @@ Show the advanced controls: the Logic plug-in's own parameters, drawn in the har
 Shelf = Estante
 Peak = Campana
 The VU switch: click to show gain reduction, input level or output level. = El conmutador VU: haz clic para ver reducción de ganancia, nivel de entrada o de salida.
+{} regions selected — edits apply to all of them = {} regiones seleccionadas — los cambios se aplican a todas
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Clic: seleccionar · ⌘-clic: añadir/quitar · Mayús-clic: extender · Arrastrar en vacío: marco de selección · Esc: borrar · ⌘A: seleccionar todo
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Área de pistas: un clic selecciona una región, ⌘-clic la añade o la quita, Mayús-clic extiende la selección y arrastrar en un espacio vacío selecciona todas las regiones que toca el marco.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Con varias regiones seleccionadas, la ganancia, los fundidos, el silencio, el movimiento y el corte se aplican a todas las regiones seleccionadas. Esc borra la selección y ⌘A selecciona todas las regiones del área de pistas.

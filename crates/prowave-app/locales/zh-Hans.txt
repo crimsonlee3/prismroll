@@ -1260,3 +1260,7 @@ Show the advanced controls: the Logic plug-in's own parameters, drawn in the har
 Shelf = 搁架
 Peak = 钟形
 The VU switch: click to show gain reduction, input level or output level. = VU 开关：点击可显示增益衰减、输入或输出电平。
+{} regions selected — edits apply to all of them = 已选择 {} 个片段 — 更改会应用到全部
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = 点按：选择 · ⌘-点按：添加/移除 · Shift-点按：扩展 · 在空白处拖动：框选 · Esc：清除 · ⌘A：全选
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = 轨道区域：点按选择一个片段，⌘-点按将其添加或移除，Shift-点按扩展选择，而在空白处拖动会选择框碰到的每个片段。
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = 选择多个片段后，增益、淡入淡出、静音、移动和剪切会更改每个选中的片段。Esc 清除选择，⌘A 选择轨道区域中的所有片段。

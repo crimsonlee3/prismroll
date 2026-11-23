@@ -1260,3 +1260,7 @@ Show the advanced controls: the Logic plug-in's own parameters, drawn in the har
 Shelf = Lentyna
 Peak = Varpas
 The VU switch: click to show gain reduction, input level or output level. = VU jungiklis: spustelėkite, kad matytumėte stiprinimo sumažėjimą, įėjimo arba išėjimo lygį.
+{} regions selected — edits apply to all of them = {} sritis pažymėta — pakeitimai taikomi visoms
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Spustelėjimas: pažymėti · ⌘-spustelėjimas: pridėti/pašalinti · Shift-spustelėjimas: išplėsti · Vilkite tuščioje vietoje: rėmelio žymėjimas · Esc: išvalyti · ⌘A: pažymėti viską
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Takelių sritis: spustelėjimas pažymi sritį, ⌘-spustelėjimas ją prideda arba pašalina, Shift-spustelėjimas išplečia žymėjimą, o tempimas tuščioje vietoje pažymi kiekvieną sritį, kurią paliečia rėmelis.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Kai pažymėtos kelios sritys, stiprinimas, fade, nutildymas, perkėlimas ir pjovimas keičia kiekvieną pažymėtą sritį. Esc išvalo žymėjimą, o ⌘A pažymi kiekvieną takelių srities sritį.

@@ -1260,3 +1260,7 @@ Show the advanced controls: the Logic plug-in's own parameters, drawn in the har
 Shelf = Hylle
 Peak = Klokke
 The VU switch: click to show gain reduction, input level or output level. = VU-bryteren: klikk for å vise gain reduction, inngangs- eller utgangsnivå.
+{} regions selected — edits apply to all of them = {} regioner valgt — endringene gjelder alle
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Klikk: velg · ⌘-klikk: legg til/fjern · Shift-klikk: utvid · Dra i tomt område: markeringsramme · Esc: fjern · ⌘A: velg alle
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Sporområdet: et klikk velger en region, ⌘-klikk legger den til eller fjerner den, Shift-klikk utvider utvalget, og å dra i et tomt område velger hver region rammen berører.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Når flere regioner er valgt, endrer forsterkning, toninger, demp, flytting og klipping hver valgte region. Esc fjerner utvalget og ⌘A velger hver region i sporområdet.
