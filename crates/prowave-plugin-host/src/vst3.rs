@@ -1073,12 +1073,28 @@ fn library_file(path: &Path) -> Option<PathBuf> {
     } else {
         (format!("{arch}-linux"), "so")
     };
-    let file = path
-        .join("Contents")
-        .join(folder)
-        .join(stem)
-        .with_extension(ext);
-    file.is_file().then_some(file)
+    library_in(&path.join("Contents").join(folder), stem, ext)
+}
+
+/// The library in a VST3 bundle's `Contents/<platform>` folder: the one named after the bundle
+/// when it is there, else the one file of the right kind. Many bundles name their library
+/// differently from the bundle (`Dragonfly.vst3` holding `libdragonfly.so`); the old lookup
+/// only tried the bundle's own name, so those bundles were skipped without a message
+/// (upstream v0.3.1, issue #163). The macOS branch does not need this: `bundle_binary` asks
+/// the bundle itself, which handles any library name.
+fn library_in(dir: &Path, stem: &std::ffi::OsStr, ext: &str) -> Option<PathBuf> {
+    let named = dir.join(stem).with_extension(ext);
+    if named.is_file() {
+        return Some(named);
+    }
+    let mut libs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some(ext))
+        .collect();
+    libs.sort();
+    libs.into_iter().next()
 }
 
 #[cfg(target_os = "macos")]
@@ -1939,5 +1955,50 @@ impl Drop for Vst3Backend {
             (comp.terminate)(self.component);
             release(self.component);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod bundle_library_tests {
+    use super::library_in;
+    use std::ffi::OsStr;
+
+    /// A bundle whose library is named after something else (upstream issue #163): the old
+    /// lookup only tried the bundle's own name, missed this library, and the scan skipped the
+    /// bundle silently.
+    #[test]
+    fn a_bundle_whose_library_has_another_name_still_yields_it() {
+        let root = std::env::temp_dir().join(format!("prowave-vst3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let other = root.join("libdejavu.so");
+        std::fs::write(&other, b"not really a library").unwrap();
+
+        // The old lookup, as it was: only the file named after the bundle.
+        let old = {
+            let file = root.join("DejaVu").with_extension("so");
+            file.is_file().then_some(file)
+        };
+        assert_eq!(old, None, "the old lookup skipped this bundle silently");
+
+        assert_eq!(
+            library_in(&root, OsStr::new("DejaVu"), "so"),
+            Some(other.clone()),
+            "the fix finds the bundle's one library despite its name"
+        );
+
+        // A library named after the bundle is preferred when both are there.
+        let named = root.join("DejaVu.so");
+        std::fs::write(&named, b"x").unwrap();
+        assert_eq!(library_in(&root, OsStr::new("DejaVu"), "so"), Some(named));
+
+        // No library of that kind: not a plug-in, exactly as before.
+        let empty = root.join("Empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(empty.join("README"), b"x").unwrap();
+        assert_eq!(library_in(&empty, OsStr::new("Empty"), "so"), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

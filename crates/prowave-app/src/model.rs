@@ -2183,7 +2183,12 @@ impl Project {
         if !track.kind.has_regions() || track.kind == TrackKind::Audio {
             return None;
         }
+        // A drum track: a Drummer track, a Drum Machine, a Library drum kit (its category),
+        // or a track whose instrument label says Drum (tracks from before the Library stopped
+        // setting that label: upstream v0.3.1 #167).
         let drums = track.kind == TrackKind::Drummer
+            || track.drums.is_some()
+            || track.category.is_some_and(|c| c.contains("Drum"))
             || track.instrument.is_some_and(|i| i.contains("Drum"));
         let (name, source) = if drummer {
             (
@@ -3811,6 +3816,38 @@ mod tests {
             .made_for ^= 1;
         p.song_rev += 1;
         assert!(p.refresh_generated());
+    }
+
+    #[test]
+    fn a_library_drum_kit_with_no_instrument_label_gets_a_drum_pattern() {
+        let mut p = Project::empty();
+        let kit = p.add_track(TrackKind::Instrument);
+        p.tracks[kit].instrument = None;
+        p.tracks[kit].category = Some("Drum Kit");
+        let r = p
+            .add_generated_region(kit, false, 1.0)
+            .expect("a MIDI track");
+        let got = p.tracks[kit].regions[r]
+            .generated
+            .as_ref()
+            .map(|g| g.source.clone());
+        assert_eq!(
+            got,
+            Some(Generator::Pattern(PatternParams::drums())),
+            "a Library drum kit is recognised by its category, not its old label"
+        );
+        // A melodic category still gets a melodic pattern.
+        let synth = p.add_track(TrackKind::Instrument);
+        p.tracks[synth].instrument = None;
+        p.tracks[synth].category = Some("Synthesizer");
+        let r = p
+            .add_generated_region(synth, false, 1.0)
+            .expect("a MIDI track");
+        let got = p.tracks[synth].regions[r]
+            .generated
+            .as_ref()
+            .map(|g| g.source.clone());
+        assert_eq!(got, Some(Generator::Pattern(PatternParams::melodic())));
     }
 }
 

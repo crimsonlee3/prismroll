@@ -286,6 +286,26 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
 mod tests {
     use super::*;
 
+    /// Issue #163's release note: a LADSPA library that could not be read is listed at the
+    /// bottom of the Plugin Manager with the scan folders. "At the bottom" must still be on
+    /// screen: the table above it fills the window, so the section needs to be reachable.
+    #[test]
+    fn the_ladspa_scan_section_at_the_bottom_is_on_screen() {
+        let p = crate::model::Project::demo();
+        let mut s = UiState::new();
+        s.show_plugin_manager = true;
+        let mut h = crate::ui_test::Harness::new(900.0, 600.0);
+        h.record_widgets();
+        h.settle(|ui| show(ui.ctx(), &p, &mut s));
+        let (_, rect) = h
+            .find_label_rect("LADSPA scan")
+            .expect("the bottom section is drawn");
+        assert!(
+            rect.bottom() <= 600.0 + 1.0,
+            "the LADSPA scan section is below the window: {rect:?}"
+        );
+    }
+
     #[test]
     fn the_window_opens_from_the_menu_and_closes_again() {
         let mut p = crate::model::Project::demo();

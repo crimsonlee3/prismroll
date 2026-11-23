@@ -315,28 +315,36 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
         if of_format.is_empty() {
             continue;
         }
-        submenu_row(ui, format.name(), |ui| {
-            // The catalog is sorted by manufacturer, so each one's plug-ins are together.
-            scrollable_list(ui, "hosted-vendors", |ui| {
-                for group in of_format.chunk_by(|a, b| a.vendor.eq_ignore_ascii_case(&b.vendor)) {
-                    let vendor = match group[0].vendor.as_str() {
-                        "" => "—",
-                        vendor => vendor,
-                    };
-                    submenu_row(ui, vendor, |ui| {
-                        scrollable_list(ui, "hosted-plugins", |ui| {
-                            for info in group {
-                                if row(ui, &info.name).clicked() {
-                                    *picked = Some(Pick::Hosted((*info).clone()));
-                                    ui.close();
-                                }
-                            }
-                        });
-                    });
-                }
-            });
-        });
+        submenu_row(ui, format.name(), |ui| vendor_list(ui, &of_format, picked));
     }
+}
+
+/// The manufacturers of one plug-in format (the format submenu). Scrolls: a format with many
+/// makers is longer than a menu can be (upstream v0.3.1 #163, the "format list").
+fn vendor_list(ui: &mut Ui, of_format: &[&PluginInfo], picked: &mut Option<Pick>) {
+    // The catalog is sorted by manufacturer, so each one's plug-ins are together.
+    scrollable_list(ui, "hosted-vendors", |ui| {
+        for group in of_format.chunk_by(|a, b| a.vendor.eq_ignore_ascii_case(&b.vendor)) {
+            let vendor = match group[0].vendor.as_str() {
+                "" => "—",
+                vendor => vendor,
+            };
+            submenu_row(ui, vendor, |ui| plugin_list(ui, group, picked));
+        }
+    });
+}
+
+/// One manufacturer's plug-ins (the manufacturer submenu). Scrolls: a whole bundle under one
+/// maker is longer than a menu can be (upstream v0.3.1 #163, the "manufacturer list").
+fn plugin_list(ui: &mut Ui, group: &[&PluginInfo], picked: &mut Option<Pick>) {
+    scrollable_list(ui, "hosted-plugins", |ui| {
+        for info in group {
+            if row(ui, &info.name).clicked() {
+                *picked = Some(Pick::Hosted((*info).clone()));
+                ui.close();
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -688,6 +696,150 @@ mod tests {
                 "the last row was clicked at {w}x{height}"
             );
         }
+    }
+
+    /// Issue #163's two list symptoms, through the real lists: the format submenu's manufacturer
+    /// list and a manufacturer's plug-in list both scroll, so the last plug-in is reachable and
+    /// can be clicked instead of running off the bottom of the screen.
+    #[test]
+    fn the_format_and_manufacturer_lists_scroll_to_the_last_plugin() {
+        use crate::hosted_plugins::{Format, PluginInfo};
+        use std::path::PathBuf;
+
+        let mut catalog: Vec<PluginInfo> = (0..60)
+            .map(|n| PluginInfo {
+                format: Format::AudioUnit,
+                id: format!("au-{n}"),
+                name: format!("Vendor {n:02} Plug-in"),
+                vendor: format!("Vendor {n:02}"),
+                path: PathBuf::new(),
+                instrument: false,
+            })
+            .collect();
+        // The last manufacturer has a forty-plug-in bundle: the manufacturer list symptom.
+        for k in 0..40 {
+            catalog.push(PluginInfo {
+                format: Format::AudioUnit,
+                id: format!("bundle-{k}"),
+                name: format!("Bundle Plug-in {k:02}"),
+                vendor: "Vendor 59".into(),
+                path: PathBuf::new(),
+                instrument: false,
+            });
+        }
+        catalog.sort_by_key(|i| (i.vendor.to_lowercase(), i.name.to_lowercase()));
+        let of_format: Vec<&PluginInfo> = catalog.iter().collect();
+
+        fn draw(
+            ui: &mut Ui,
+            open: &mut bool,
+            of_format: &[&PluginInfo],
+            picked: &mut Option<Pick>,
+        ) {
+            let resp = ui.interact(
+                slot(),
+                ui.make_persistent_id("hosted-lists-slot"),
+                egui::Sense::click(),
+            );
+            if *open {
+                *open = false;
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+            }
+            search_menu(&resp).show(|ui| vendor_list(ui, of_format, picked));
+        }
+        fn wheel(dy: f32) -> Event {
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            }
+        }
+
+        let mut h = Harness::new(1000.0, 700.0);
+        h.record_widgets();
+        let mut open = true;
+        let mut picked: Option<Pick> = None;
+        for _ in 0..4 {
+            h.frame(vec![], |ui| draw(ui, &mut open, &of_format, &mut picked));
+        }
+        // The format submenu's manufacturer list: its last maker is off the bottom before the
+        // wheel, and on screen after it (that is the bug #163 fixed).
+        let last = h
+            .find_label_rect("Vendor 59")
+            .expect("the manufacturer list is drawn");
+        assert!(
+            last.1.top() > h.size.y,
+            "before scrolling, the last maker runs off the screen: {:?}",
+            last.1
+        );
+        let first = h
+            .find_label_rect("Vendor 00")
+            .expect("the first maker is drawn");
+        h.frame(vec![Event::PointerMoved(first.1.center())], |ui| {
+            draw(ui, &mut open, &of_format, &mut picked)
+        });
+        for _ in 0..40 {
+            h.frame(vec![wheel(-120.0)], |ui| {
+                draw(ui, &mut open, &of_format, &mut picked)
+            });
+        }
+        let last = h
+            .find_label_rect("Vendor 59")
+            .expect("the manufacturer list is drawn");
+        assert!(
+            last.1.bottom() <= h.size.y + 1.0,
+            "the manufacturer list scrolled to its end: {:?}",
+            last.1
+        );
+        // Open that maker: its forty-plug-in list is the manufacturer list symptom.
+        h.click(last.1.center(), |ui| {
+            draw(ui, &mut open, &of_format, &mut picked)
+        });
+        for _ in 0..3 {
+            h.frame(vec![], |ui| draw(ui, &mut open, &of_format, &mut picked));
+        }
+        let last_plugin = h
+            .find_label_rect("Bundle Plug-in 39")
+            .expect("the manufacturer's plug-in list is drawn");
+        assert!(
+            last_plugin.1.top() > h.size.y,
+            "before scrolling, the bundle's last plug-in runs off the screen: {:?}",
+            last_plugin.1
+        );
+        let first_plugin = h
+            .find_label_rect("Bundle Plug-in 00")
+            .expect("the first plug-in is drawn");
+        h.frame(
+            vec![Event::PointerMoved(first_plugin.1.center())],
+            |ui| draw(ui, &mut open, &of_format, &mut picked),
+        );
+        for _ in 0..40 {
+            h.frame(vec![wheel(-120.0)], |ui| {
+                draw(ui, &mut open, &of_format, &mut picked)
+            });
+        }
+        let last_plugin = h
+            .find_label_rect("Bundle Plug-in 39")
+            .expect("the manufacturer's plug-in list is drawn");
+        assert!(
+            last_plugin.1.bottom() <= h.size.y + 1.0,
+            "the plug-in list scrolled to its end: {:?}",
+            last_plugin.1
+        );
+        // It is not just painted there: the last plug-in can be chosen.
+        h.click(last_plugin.1.center(), |ui| {
+            draw(ui, &mut open, &of_format, &mut picked)
+        });
+        assert_eq!(
+            picked.as_ref().map(|p| match p {
+                Pick::Hosted(info) => info.name.clone(),
+                _ => String::new(),
+            }),
+            Some("Bundle Plug-in 39".to_string()),
+            "the last plug-in of a long manufacturer list was chosen"
+        );
     }
 
     /// The arrow keys walk the list to its last row, with no wheel at all: egui's menu moves the
