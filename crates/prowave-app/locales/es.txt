@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Rango de octavas · inversiones
 Oct Range = Rango de octavas
 Inversions = Inversiones
 Variation = Variación
-Note Length = Duración de nota
 Length Rnd = Duración aleatoria
 Vel Base = Velocidad base
 Vel Range = Rango de velocidad

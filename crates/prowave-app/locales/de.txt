@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Oktavbereich · Umkehrungen
 Oct Range = Oktavbereich
 Inversions = Umkehrungen
 Variation = Variation
-Note Length = Notenlänge
 Length Rnd = Längen-Zufall
 Vel Base = Anschlagsbasis
 Vel Range = Anschlagsbereich

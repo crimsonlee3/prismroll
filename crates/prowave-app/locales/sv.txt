@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Oktavområde · inversioner
 Oct Range = Oktavområde
 Inversions = Inversioner
 Variation = Variation
-Note Length = Notlängd
 Length Rnd = Slumpad längd
 Vel Base = Velocitybas
 Vel Range = Velocityområde

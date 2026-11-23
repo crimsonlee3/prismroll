@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Zakres oktaw · inwersje
 Oct Range = Zakres oktaw
 Inversions = Inwersje
 Variation = Wariacja
-Note Length = Długość nuty
 Length Rnd = Losowa długość
 Vel Base = Bazowa siła
 Vel Range = Zakres siły

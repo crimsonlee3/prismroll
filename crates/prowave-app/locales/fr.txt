@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Étendue d'octaves · renversements
 Oct Range = Étendue d'octaves
 Inversions = Renversements
 Variation = Variation
-Note Length = Durée des notes
 Length Rnd = Durée aléatoire
 Vel Base = Vélocité de base
 Vel Range = Plage de vélocité

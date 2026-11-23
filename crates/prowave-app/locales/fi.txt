@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Oktaavialue · käännökset
 Oct Range = Oktaavialue
 Inversions = Käännökset
 Variation = Muunnelma
-Note Length = Nuotin pituus
 Length Rnd = Satunnainen pituus
 Vel Base = Voimakkuuden perus
 Vel Range = Voimakkuusalue

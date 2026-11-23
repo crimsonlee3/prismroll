@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Діапазон октав · обернення
 Oct Range = Діапазон октав
 Inversions = Обернення
 Variation = Варіація
-Note Length = Довжина ноти
 Length Rnd = Випадкова довжина
 Vel Base = Базова швидкість
 Vel Range = Діапазон швидкості

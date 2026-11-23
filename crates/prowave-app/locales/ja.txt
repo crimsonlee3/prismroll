@@ -1241,7 +1241,6 @@ Oct Range · Inversions = オクターブ範囲 · 転回
 Oct Range = オクターブ範囲
 Inversions = 転回
 Variation = バリエーション
-Note Length = ノートの長さ
 Length Rnd = 長さランダム
 Vel Base = ベロシティ基準
 Vel Range = ベロシティ範囲

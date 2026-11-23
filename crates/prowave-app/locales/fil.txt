@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Oct range · inversions
 Oct Range = Oct range
 Inversions = Inversions
 Variation = Variation
-Note Length = Haba ng nota
 Length Rnd = Random na haba
 Vel Base = Base na velocity
 Vel Range = Saklaw ng velocity

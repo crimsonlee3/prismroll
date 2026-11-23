@@ -1241,7 +1241,6 @@ Oct Range · Inversions = 八度范围 · 转位
 Oct Range = 八度范围
 Inversions = 转位
 Variation = 变化
-Note Length = 音符长度
 Length Rnd = 长度随机
 Vel Base = 力度基准
 Vel Range = 力度范围

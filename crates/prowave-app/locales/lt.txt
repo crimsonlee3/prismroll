@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Oktavų diapazonas · inversijos
 Oct Range = Oktavų diapazonas
 Inversions = Inversijos
 Variation = Variacija
-Note Length = Natos ilgis
 Length Rnd = Atsitiktinis ilgis
 Vel Base = Bazinis stiprumas
 Vel Range = Stiprumo diapazonas

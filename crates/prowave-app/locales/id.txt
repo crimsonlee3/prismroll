@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Rentang oktaf · inversi
 Oct Range = Rentang oktaf
 Inversions = Inversi
 Variation = Variasi
-Note Length = Panjang nada
 Length Rnd = Acak panjang
 Vel Base = Dasar velocity
 Vel Range = Rentang velocity

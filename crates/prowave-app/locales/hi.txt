@@ -1241,7 +1241,6 @@ Oct Range · Inversions = ऑक्टेव रेंज · इनवर्श�
 Oct Range = ऑक्टेव रेंज
 Inversions = इनवर्शन
 Variation = विविधता
-Note Length = स्वर लंबाई
 Length Rnd = लंबाई रैंडम
 Vel Base = वेलोसिटी आधार
 Vel Range = वेलोसिटी रेंज

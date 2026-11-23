@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Oktavområde · inversjoner
 Oct Range = Oktavområde
 Inversions = Inversjoner
 Variation = Variasjon
-Note Length = Notelengde
 Length Rnd = Tilfeldig lengde
 Vel Base = Styrkebasis
 Vel Range = Styrkeområde

@@ -1241,7 +1241,6 @@ Oct Range · Inversions = Âmbito de oitavas · inversões
 Oct Range = Âmbito de oitavas
 Inversions = Inversões
 Variation = Variação
-Note Length = Duração da nota
 Length Rnd = Duração aleatória
 Vel Base = Velocidade base
 Vel Range = Âmbito de velocidade
