@@ -718,8 +718,11 @@ impl App {
                 self.bounce = Some(running);
                 self.region_bounce = None;
                 // Send the seek and Play in this same frame, so the engine starts capturing
-                // exactly when playback starts (no silent lead-in in the file).
+                // exactly when playback starts (no silent lead-in in the file). The bounce
+                // runs on the old path: no live track, so every hosted plug-in keeps its
+                // PLUGIN_BLOCK (the file is exactly what the previous version wrote).
                 if let Some(sync) = self.sync.as_mut() {
+                    sync.set_live_suspended(true);
                     sync.sync(&mut self.project);
                 }
             }
@@ -792,8 +795,10 @@ impl App {
             Ok(running) => {
                 self.bounce = Some(running);
                 self.region_bounce = None;
-                // Seek and Play in this same frame, so the capture starts with the sound.
+                // Seek and Play in this same frame, so the capture starts with the sound; the
+                // bounce runs with no live track (see the project bounce).
                 if let Some(sync) = self.sync.as_mut() {
+                    sync.set_live_suspended(true);
                     sync.sync(&mut self.project);
                 }
             }
@@ -861,8 +866,10 @@ impl App {
             Ok(running) => {
                 self.bounce = Some(running);
                 self.region_bounce = Some((track, regions));
-                // Seek and Play in this same frame, so the capture starts with the sound.
+                // Seek and Play in this same frame, so the capture starts with the sound; the
+                // bounce runs with no live track (see the project bounce).
                 if let Some(sync) = self.sync.as_mut() {
+                    sync.set_live_suspended(true);
                     sync.sync(&mut self.project);
                 }
             }
@@ -1613,6 +1620,8 @@ impl eframe::App for App {
         // Pattern and Drummer regions follow their length and the bars under them.
         self.project.refresh_generated();
         if let Some(sync) = self.sync.as_mut() {
+            sync.set_live_focus(live_focus(&self.project, &self.ui));
+            sync.set_live_suspended(self.bounce.is_some());
             sync.sync(&mut self.project);
             automation::tick(&mut self.project);
             groups::propagate(&mut self.project, &mut self.ui.group_watch);
@@ -3411,4 +3420,14 @@ mod quick_sampler_tests {
             "an audio track gets a region"
         );
     }
+}
+
+/// The track whose hosted plug-in editor window is open. The engine keeps it live (its hosted
+/// plug-ins run at the device callback size), so the window follows the sound without the
+/// plug-in block's added latency. `None` when no hosted editor is on screen.
+fn live_focus(p: &Project, s: &UiState) -> Option<usize> {
+    let plugin = s.mixer.plugin_editor?.plugin();
+    p.tracks
+        .iter()
+        .position(|t| t.inserts.iter().any(|i| i.hosted == plugin))
 }

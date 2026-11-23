@@ -5800,6 +5800,14 @@ pub struct EditorWindow {
 /// instead.
 const EDITOR_GRACE: f64 = 2.0;
 
+impl EditorWindow {
+    /// The rack number of the plug-in whose window is open (the engine perf path needs the
+    /// track it is on: an editor-open track is a live track).
+    pub(crate) fn plugin(&self) -> u32 {
+        self.plugin
+    }
+}
+
 /// Closes the plug-in window that is not the one the Mixer has open any more.
 fn forget_editor(s: &mut UiState, keep: Option<u32>) {
     if let Some(editor) = s.mixer.plugin_editor {
