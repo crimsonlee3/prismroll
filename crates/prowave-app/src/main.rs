@@ -80,6 +80,7 @@ mod space_designer_ui;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;
+mod stock_plugin_state;
 mod sync_menu;
 mod sysex;
 mod takes;

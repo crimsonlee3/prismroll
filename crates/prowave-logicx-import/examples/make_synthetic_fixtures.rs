@@ -200,6 +200,41 @@ fn insert_with_state(
     raw
 }
 
+/// An insert of one of Logic's own plug-ins (`GAME`) carrying its "GAMETSPP" state envelope:
+/// a fixed 24-byte header, then `values` as little-endian float32, beginning 40 bytes after the
+/// `GAME` tag (payload +0xAC). This is the shape a real Logic 11 save stores for ChromaVerb and
+/// friends; the fixture is hand-written so the reader's extraction is pinned down.
+fn insert_with_stock_state(
+    header_template: &[u8],
+    strip: u32,
+    slot: u16,
+    name: &str,
+    values: &[f32],
+) -> Vec<u8> {
+    let mut pay = vec![0u8; 0xAC];
+    put_u32(&mut pay, 0x00, 0x90);
+    put_u16(&mut pay, 0x04, 2); // KIND 2: native plugin-setting blob
+    put_u16(&mut pay, 0x06, slot);
+    put_u16(&mut pay, 0x0a, 0x1235);
+    pay[0x78..0x78 + name.len()].copy_from_slice(name.as_bytes());
+    pay[0x84..0x88].copy_from_slice(b"GAME");
+    pay.extend_from_slice(&((24 + 4 * values.len()) as u32).to_le_bytes());
+    pay.extend_from_slice(&1u32.to_le_bytes());
+    pay.extend_from_slice(&(values.len() as u32).to_le_bytes());
+    pay.extend_from_slice(b"GAMETSPP");
+    pay.extend_from_slice(&0x11Fu32.to_le_bytes()); // ChromaVerb's flags value
+    for value in values {
+        pay.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut raw = header_template.to_vec();
+    put_u32(&mut raw, 0x1c, pay.len() as u32);
+    raw.extend(pay);
+    put_u32(&mut raw, 0x0c, strip << 16); // owning channel strip
+    put_u16(&mut raw, 0x12, slot);
+    put_u32(&mut raw, 0x08, 0x240000); // the shared channel-strip pool
+    raw
+}
+
 /// AudioUnit OSTypes are stored byte-reversed.
 fn reversed(code: &str) -> [u8; 4] {
     let b = code.as_bytes();
@@ -465,6 +500,18 @@ fn main() {
         "Channel EQ",
         Identity::Native,
         &[],
+    ));
+    // A stock plug-in with a hand-written state envelope on the Keys strip: its decay (index 6
+    // of 81 values) is 2.5 s, the value a real capture proved, so the import test can check the
+    // settings decode end to end from a project file.
+    let mut chromaverb = [0.0f32; 81];
+    chromaverb[6] = 2.5;
+    strips_records.push(insert_with_stock_state(
+        &insert_header,
+        38,
+        2,
+        "ChromaVerb",
+        &chromaverb,
     ));
     // More MIDI regions, each a clone of the donor's bar-1 region at a new child index:
     // child 8 is the bar-2 region on track 1; child 9 the bar-3 region on track 0 (the same
