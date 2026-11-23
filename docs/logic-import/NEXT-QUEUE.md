@@ -493,3 +493,44 @@ optionally unloads it), leaving the plug-in and its settings in place.
   instrument produces silence while its track's effects still work; the state survives save.
 - **Size:** S.
 
+---
+
+## Q19 — A plug-in crash must not take the DAW with it (and warn about x64 plug-ins)
+
+Found 2026-11-23 from Traven's own crash report: `prowave-2026-11-23-215022.ips` —
+**EXC_BAD_ACCESS / SIGSEGV at 0x0**, faulting thread inside a hosted plug-in:
+
+```
+pthread_mutex_lock
+juce::ReferenceCountedArray<juce::MessageManager::MessageBase>::add
+juce::Timer::TimerThread::run
+```
+
+The image is **`NUW x64`** — an Intel plug-in, running under Rosetta inside our arm64 app. It
+crashed on its own timer thread and terminated Pro Wave (pid 52199) at 21:50. The noise he heard
+on the machine is very likely the same plug-in misbehaving before it died.
+
+**The defect is ours, not the plug-in's:** Audio Units are hosted **in process**
+(`hosted_plugins::add` sets `in_process: true`), so any AU that segfaults kills the app. CLAP and
+VST3 already have a sandboxed path (the `prowave-plugin-host` crash reports from the same evening
+are our own tests proving the sandbox catches a crashing CLAP fixture). AUs have no such path, and
+`AGENTS.md` states the requirement plainly: *"Must survive plugin crash without DAW crash."*
+
+Decided (phase lead):
+1. **An AU crash must be survivable** — either an out-of-process AU host on the same protocol as
+   CLAP/VST3, or, if an in-process AU cannot be isolated, a documented, user-visible refusal to
+   host known-crashing AUs and a crash guard that the app can recover from. Pick the one that can
+   be proved with a crashing fixture; do not claim isolation without a test that kills it.
+2. **Warn about x64 (Intel) plug-ins.** They run under Rosetta, are heavier and less stable, and he
+   has 1001 AUs of which some are x64. The plug-in list should mark them, and the Import Report
+   should say when a project names one.
+3. **The crash must be reported, not silent** — a notice naming the plug-in when hosting fails or a
+   plug-in dies, so the next crash is a message instead of a mystery.
+
+- **Where:** `hosted_plugins.rs` (`in_process`), `prowave-plugin-host` (AU backend and the sandbox
+  protocol), the plug-in catalog (architecture), `logic_project.rs` (report line), 16 locales.
+- **Accept:** a deliberately crashing AU fixture does not terminate the app; the app names the
+  plug-in that died; an x64 plug-in is marked in the list; a project naming an x64 AU says so in
+  the report.
+- **Size:** M–L. This is the difference between "a plug-in can take your session" and a DAW.
+
