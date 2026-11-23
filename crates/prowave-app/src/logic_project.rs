@@ -138,11 +138,12 @@ impl Imported {
     /// with a literal key, so the completeness test sees them (see `i18n`).
     pub fn sections(&self) -> Vec<(String, Vec<String>)> {
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-        if !self.plugins_unmatched.is_empty() {
-            groups.push((
-                tr("Could not be placed").to_string(),
-                self.plugins_unmatched.clone(),
-            ));
+        // One group for everything that could not be placed on the project as it stands:
+        // plug-ins and, beside them, the region colours Pro Wave has no field for.
+        if !self.plugins_unmatched.is_empty() || !self.region_colours.is_empty() {
+            let mut lines = self.plugins_unmatched.clone();
+            lines.extend(self.region_colours.iter().cloned());
+            groups.push((tr("Could not be placed").to_string(), lines));
         }
         if !self.plugins_substituted.is_empty() {
             groups.push((
@@ -788,7 +789,7 @@ pub fn import_with_catalog(
             out.regions += 1;
             if let Some(index) = explicit_region_colour(region.color) {
                 out.region_colours.push(format!(
-                    "{}: {}: palette index {index} (kept the track colour)",
+                    "Track \"{}\": region \"{}\" is colour {index} in Logic; kept the track colour (no per-region colour in the model)",
                     track.name, region.name
                 ));
             }
@@ -834,7 +835,7 @@ pub fn import_with_catalog(
             out.audio_regions += 1;
             if let Some(index) = explicit_region_colour(region.color) {
                 out.region_colours.push(format!(
-                    "{}: {}: palette index {index} (kept the track colour)",
+                    "Track \"{}\": region \"{}\" is colour {index} in Logic; kept the track colour (no per-region colour in the model)",
                     track.name, region.name
                 ));
             }
@@ -1455,19 +1456,46 @@ mod tests {
     }
 
     /// A region colour is a Logic palette index, not RGB. Pro Wave has no per-region colour,
-    /// so the import carries the index into the report's lines instead of dropping it: this is
-    /// the arrangement loss the phase lead places in the report.
+    /// so the import carries the index into the report's "Could not be placed" group instead of
+    /// dropping it: the line says both what Logic had and what the region kept.
     #[test]
     fn a_region_colour_is_carried_as_a_palette_index() {
         let (p, done) = imported_arrangement();
         assert_eq!(done.region_colours.len(), 1, "{:?}", done.region_colours);
+        let line = &done.region_colours[0];
+        assert!(line.contains("is colour 36 in Logic"), "{line}");
+        assert!(line.contains("kept the track colour"), "{line}");
+        assert!(line.contains("no per-region colour in the model"), "{line}");
+        // It is placed in the existing group, not a new one: one group per team.
+        let sections = done.sections();
+        assert_eq!(sections[0].0, "Could not be placed");
         assert!(
-            done.region_colours[0].contains("palette index 36"),
+            sections[0]
+                .1
+                .iter()
+                .any(|line| line.contains("is colour 36 in Logic")),
             "{:?}",
-            done.region_colours
+            sections[0]
         );
         // The region still draws in its track's colour: no per-region colour exists to set.
         assert_eq!(p.tracks[0].regions[0].name, "Inst 1");
+    }
+
+    /// A region colour with no unplaced plug-in still opens the "Could not be placed" group:
+    /// an import whose only loss is a colour must say so, not show an empty report.
+    #[test]
+    fn region_colours_alone_open_the_could_not_be_placed_group() {
+        let done = Imported {
+            region_colours: vec![
+                "Track \"Keys\": region \"Verse\" is colour 36 in Logic; kept the track colour (no per-region colour in the model)"
+                    .into(),
+            ],
+            ..Default::default()
+        };
+        let sections = done.sections();
+        assert_eq!(sections.len(), 1, "{sections:?}");
+        assert_eq!(sections[0].0, "Could not be placed");
+        assert_eq!(sections[0].1.len(), 1);
     }
 
     /// The acceptance check on a copy of a real Logic project (never the original). It needs
