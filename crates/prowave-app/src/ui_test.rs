@@ -47,7 +47,8 @@ impl Harness {
             ..RawInput::default()
         };
         let mut out = self.ctx.run_ui(input, |u| ui(u));
-        // Nothing paints these frames, so the texture changes are not needed.
+        // The texture changes are not needed for a test that only reads shapes, and an
+        // unapplied delta must not be dropped (epaint asserts on it).
         out.textures_delta.clear();
         out.shapes
             .into_iter()

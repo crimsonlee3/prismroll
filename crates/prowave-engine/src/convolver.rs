@@ -61,8 +61,14 @@ pub mod sd {
     /// Output EQ: the low shelf (100 Hz) and the high shelf (10 kHz), in dB.
     pub const OUT_LO: usize = 28;
     pub const OUT_HI: usize = 29;
-    /// Settings Space Designer has.
+    /// Settings Space Designer has (the ones that shape the response; the two tempo-sync
+    /// settings appended after them do not).
     pub const COUNT: usize = 30;
+    /// The appended tempo sync of the Predelay: Sync on/off, and the note division (an index
+    /// into `DELAY_DIVISION_NAMES`). After [`COUNT`], so a file saved before them loads with
+    /// Sync off and sounds exactly as before.
+    pub const PREDELAY_SYNC: usize = 30;
+    pub const PREDELAY_DIVISION: usize = 31;
 }
 
 /// The settings that change the impulse response itself (the others, Predelay, Dry, Wet,

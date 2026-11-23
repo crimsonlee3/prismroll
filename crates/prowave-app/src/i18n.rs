@@ -330,8 +330,18 @@ pub(crate) mod tests {
         set(Lang::En);
     }
 
-    /// Texts that are the same in every language and need no translation line.
-    const UNTRANSLATED: [&str; 3] = ["MIDI", "EQ", "Pro Wave"];
+    /// Texts that are the same in every language and need no translation line. The last four
+    /// are the analog compressor models, which the merged Compressor's model menu names with
+    /// the model names printed on the faceplates.
+    const UNTRANSLATED: [&str; 7] = [
+        "MIDI",
+        "EQ",
+        "Pro Wave",
+        "FET 76",
+        "Opto 2A",
+        "Bus VCA",
+        "Classic VCA",
+    ];
 
     /// The Rust string literal starting at `s` (just after its opening quote), unescaped.
     fn literal(s: &str) -> Option<String> {
