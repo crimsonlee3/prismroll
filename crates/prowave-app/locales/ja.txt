@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = システム過�
 the audio device glitched: {} xruns this play = オーディオデバイスが途切れました：この再生で {} 回の xrun
 {} · Click to switch this strip between mono and stereo. = {} · このチャンネルをモノとステレオで切り替えるにはクリックします。
 Show Channel Format as Symbols = チャンネルフォーマットを記号で表示
+Plug-in could not start = プラグインを起動できませんでした

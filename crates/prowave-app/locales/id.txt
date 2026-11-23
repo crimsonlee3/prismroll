@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = sistem kelebihan
 the audio device glitched: {} xruns this play = perangkat audio tersendat: {} xrun pada pemutaran ini
 {} · Click to switch this strip between mono and stereo. = {} · Klik untuk mengubah kanal ini antara mono dan stereo.
 Show Channel Format as Symbols = Tampilkan format kanal sebagai simbol
+Plug-in could not start = Plug-in tidak dapat dimulai

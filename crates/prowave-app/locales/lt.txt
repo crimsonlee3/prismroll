@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = sistemos perkrov
 the audio device glitched: {} xruns this play = garso įrenginys sutriko: {} xrun šiame atkūrime
 {} · Click to switch this strip between mono and stereo. = {} · Spustelėkite, kad perjungtumėte šį kanalą tarp mono ir stereo.
 Show Channel Format as Symbols = Rodyti kanalo formatą simboliais
+Plug-in could not start = Papildinio paleisti nepavyko

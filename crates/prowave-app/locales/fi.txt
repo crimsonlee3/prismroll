@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = järjestelmän y
 the audio device glitched: {} xruns this play = äänilaite pätki: {} xrunia tällä toistolla
 {} · Click to switch this strip between mono and stereo. = {} · Napsauta vaihtaaksesi tämän kanavan monon ja stereon välillä.
 Show Channel Format as Symbols = Näytä kanavan formaatti symboleina
+Plug-in could not start = Liitännäistä ei voitu käynnistää

@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = перевант
 the audio device glitched: {} xruns this play = аудіопристрій збився: {} xruns у цьому відтворенні
 {} · Click to switch this strip between mono and stereo. = {} · Клацніть, щоб перемкнути цей канал між моно та стерео.
 Show Channel Format as Symbols = Показувати формат каналу як символи
+Plug-in could not start = Не вдалося запустити плагін

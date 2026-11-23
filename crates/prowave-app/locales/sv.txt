@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = systemöverbelas
 the audio device glitched: {} xruns this play = ljudenheten hackade: {} xruns i den här uppspelningen
 {} · Click to switch this strip between mono and stereo. = {} · Klicka för att växla kanalen mellan mono och stereo.
 Show Channel Format as Symbols = Visa kanalformat som symboler
+Plug-in could not start = Det gick inte att starta plug-in-programmet

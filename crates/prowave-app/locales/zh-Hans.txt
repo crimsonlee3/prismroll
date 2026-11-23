@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = 系统过载：�
 the audio device glitched: {} xruns this play = 音频设备出现故障：本次播放有 {} 次 xrun
 {} · Click to switch this strip between mono and stereo. = {} · 点按以在此通道的单声道与立体声之间切换。
 Show Channel Format as Symbols = 以符号显示通道格式
+Plug-in could not start = 插件无法启动

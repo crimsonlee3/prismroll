@@ -1536,6 +1536,26 @@ fn missing_note(plugin: u32) -> String {
     note
 }
 
+/// What the hover text of a slot whose plug-in refused to start says: that, which plug-in it is,
+/// and the reason the host gave. A plug-in that cannot start used to be invisible: the slot kept
+/// its name and passed the sound through, and nothing said it had been tried and refused.
+fn refused_note(plugin: u32) -> String {
+    let mut note = tr("Plug-in could not start").to_string();
+    if let Some(info) = crate::hosted_plugins::info(plugin) {
+        let known: Vec<&str> = [info.name.as_str(), info.vendor.as_str(), info.format.name()]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect();
+        note.push('\n');
+        note.push_str(&known.join(" \u{b7} "));
+    }
+    if let Some(reason) = crate::hosted_plugins::error(plugin) {
+        note.push('\n');
+        note.push_str(&reason);
+    }
+    note
+}
+
 /// One Audio FX slot of strip `i`, as in Logic: the effect in it (blue, grey when bypassed or
 /// silenced), or the empty slot after the last (half height). Pointing at a filled slot shows
 /// the Bypass button on its left and the menu arrows on its right. Click the middle to open
@@ -1562,6 +1582,8 @@ fn insert_slot(
     let off = have.is_some_and(|fx| inactive || fx.bypass);
     let missing =
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
+    let refused =
+        have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::refused(fx.hosted));
     let ink = if off {
         palette::palette().label
     } else {
@@ -1587,7 +1609,7 @@ fn insert_slot(
     let hover = resp.hovered() && v.fx_drag.is_none();
     match have {
         Some(fx) => {
-            slot(g, r, fx.name(), insert_fill(off, missing), ink);
+            slot(g, r, fx.name(), insert_fill(off, missing || refused), ink);
             if hover || fx.bypass {
                 // The Bypass (power) button.
                 let c = power.center();
@@ -1624,6 +1646,8 @@ fn insert_slot(
     }
     if let (true, Some(fx)) = (missing, have) {
         resp.clone().on_hover_text(missing_note(fx.hosted));
+    } else if let (true, Some(fx)) = (refused, have) {
+        resp.clone().on_hover_text(refused_note(fx.hosted));
     }
     let pos = resp.interact_pointer_pos().or(pointer);
     let in_power = |pt: Option<egui::Pos2>| pt.is_some_and(|q| power.contains(q));

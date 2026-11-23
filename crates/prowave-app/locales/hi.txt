@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = सिस्ट�
 the audio device glitched: {} xruns this play = ऑडियो डिवाइस ने दिक्कत दी: इस प्लेबैक में {} xruns
 {} · Click to switch this strip between mono and stereo. = {} · इस चैनल को मोनो और स्टीरियो के बीच बदलने के लिए क्लिक करें।
 Show Channel Format as Symbols = चैनल फ़ॉर्मैट को प्रतीकों के रूप में दिखाएँ
+Plug-in could not start = प्लग-इन शुरू नहीं हो सका

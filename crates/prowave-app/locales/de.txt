@@ -1384,3 +1384,4 @@ system overload: the audio callback needed {:.0}% of its time = Systemüberlastu
 the audio device glitched: {} xruns this play = Das Audiogerät hat gestockt: {} Xruns in diesem Durchlauf
 {} · Click to switch this strip between mono and stereo. = {} · Klicken, um diesen Kanal zwischen Mono und Stereo umzuschalten.
 Show Channel Format as Symbols = Kanalformat als Symbole anzeigen
+Plug-in could not start = Plug-in konnte nicht starten
