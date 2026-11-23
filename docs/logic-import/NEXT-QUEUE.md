@@ -534,3 +534,130 @@ Decided (phase lead):
   the report.
 - **Size:** M–L. This is the difference between "a plug-in can take your session" and a DAW.
 
+---
+
+## Q20 — A dropped file keeps playing after it is gone (and after a new project) — BUG, first
+
+> "I pulled a track in from the file Explorer on the right panel. It just played, and then when I pulled
+> another one in, the previous one was still playing. Deleted everything, started a new project, and
+> that same wav file was still playing."
+
+A sound that outlives its region, its project and File > New is a leaked audio source in the engine —
+and it is the best explanation for "I can hear audio from the other project". Severity: highest on
+this list, because it makes the app untrustworthy: he cannot stop a sound he deleted.
+
+- Repair: whatever plays a dropped file must be owned by the project and released when the project is
+  replaced, when the region/track is deleted, and on stop. Reproduce with two drops in a row, then
+  delete, then File > New, and assert silence at every step — on the engine, not on a flag.
+- **Where:** `engine_sync.rs` (song replacement and clip players), `drop_import.rs`, the Quick Sampler
+  path if the drop made a sampler voice, `core.rs` (clip handles).
+- **Accept:** drop A, drop B → only B plays; delete both and File > New → silence; the engine holds no
+  player for a region that is gone.
+- **Size:** M. Needs the exact repro from Traven: was it dropped onto an empty lane (audio track) or
+  onto an instrument track (Quick Sampler)?
+
+---
+
+## Q21 — Auto-stretch and sample-rate conversion on import, with a "don't ask again"
+
+> "we need some type of auto stretch … the dialog box that pops up and asks do you want to auto stretch
+> it to the tempo, or even project conversion right, if it's 44.1 or 48 kilohertz — and the little box
+> you can click on or off if you don't want to see that message."
+
+One question on import, with the two independent answers (time-stretch to tempo; sample-rate convert to
+the project) and a "Don't ask again" that remembers the choice.
+
+- **Where:** `import.rs`/`drop_import.rs` (the question), `prowave-stretch` (the stretch),
+  `audio_prefs`/`view_prefs` (the remembered answer), 16 locales.
+- **Accept:** a 44.1 kHz loop into a 48 kHz project asks, and converting makes the region line up
+  sample-accurately; "don't ask" is respected on the next drop and can be reset in settings; choosing
+  "keep original" leaves the file untouched.
+- **Size:** M.
+
+---
+
+## Q22 — Reorder tracks by dragging them in the list
+
+> "In the playlist step sequencer view, you should be able to rearrange your tracks by dragging and
+> dropping them on that side panel."
+
+Drag a track by its header/list row and drop it above or below another. Must respect stacks (a child
+stays under its parent), keep the selection with the track, and keep mixer order following the arrange
+order.
+
+- **Where:** `tracks_area.rs` (rows and drop indicator), `model.rs` (`move_track` honouring folders),
+  `mixer.rs` only if the strip order cache is stale.
+- **Size:** S–M.
+
+---
+
+## Q23 — Several knobs moved at once
+
+> "when you control-click or shift-control-click several different ones, you should be able to drag the
+> volume knobs, the gain knobs, and they should all move at once."
+
+Multi-select strips, then drag one fader/pan/knob: every selected strip moves by the same delta (relative,
+not absolute), in one undo step.
+
+- **Where:** `mixer.rs` (selection state and drag handling), `menus.rs` (command wiring).
+- **Size:** M.
+
+---
+
+## Q24 — A stem import screen: identify, bulk-rename, colour
+
+> "when we import a bunch of stems … some type of smart reader or something like AI that can read the
+> stems and see what kind of stems they are. You should have options like bulk rename … and colour them
+> … a whole interface in there for importing stems."
+
+A drop of N files opens a listing before anything lands: each file's likely role from its name and
+content (kick, snare, hats, bass, vocal, keys…), an editable name, a colour, track order, and bulk
+rename. **On-device heuristics first** (name tokens, spectral centroid/level, transient density) — no
+network, no model download unless he asks.
+
+- **Where:** new `stem_import.rs` (analysis + the screen), `file_browser.rs` (entry point),
+  `drop_import.rs`, `i18n`.
+- **Size:** L. Its own programme.
+
+---
+
+## Q25 — TrueMIDI outside the piano roll, and drops into it
+
+> "TrueMIDI … it only is really on the piano track … how can I use TrueMIDI inside of the app without
+> having to pull the app … maybe that's on the master, on a stereo bus … and dragging into TrueMIDI
+> still doesn't work from our side panel browser."
+
+Two things: TrueMIDI must be reachable on any strip (master/bus included), and a file from the browser
+must be draggable onto the TrueMIDI dock.
+
+- **Where:** `truemidi.rs`/`truemidi_engine.rs` (dock placement), `file_browser.rs` (the drag payload
+  must be accepted by the dock), `main.rs`.
+- **Size:** M.
+
+---
+
+## Q26 — Linear phase for the stock EQs
+
+> "we need linear phase mode for plugins, especially with EQ and stuff."
+
+A per-band or per-instance Linear Phase switch on our Channel EQ (and the other stock EQs), with the
+latency that follows it reported to PDC.
+
+- **Where:** `prowave-engine/src/eq.rs` (and the analog EQs), `fx.rs` params, PDC reporting, UI.
+- **Size:** L (a linear-phase implementation is a real DSP job, not a checkbox).
+
+---
+
+## Q27 — Output and input gain on the stock dynamics and EQs, and "No input"
+
+> "we need output gain knobs for most of those stock plugins, like dynamics and EQs … You already have
+> auto gain … also the input as well, and you should be able to select no input, because sometimes these
+> stems obviously don't need an input."
+
+- **Output gain** on every stock dynamics/EQ unit that lacks it, and **Input gain** where it makes
+  sense; both through the parameter/automation system (no dead controls).
+- **Input slot gains a "No input"** choice for strips that never record, so a stem track is not bound
+  to an interface input it does not use.
+- **Where:** `fx.rs`/`fx_ui.rs` for the unit parameters, `mixer.rs` for the input menu, `i18n`.
+- **Size:** M.
+
