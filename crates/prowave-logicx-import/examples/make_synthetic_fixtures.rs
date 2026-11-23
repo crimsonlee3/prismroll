@@ -14,6 +14,11 @@
 //!   feeds two placements.
 //! - `SYNTHETIC_34.logicx`: the donor in 3/4 with a region at bar 3 that is one bar long, to
 //!   check the tick → bar conversion against a signature that is not 4/4.
+//! - `SYNTHETIC_routing.logicx`: the routing graph — a track with two sends at different
+//!   levels, a track that plays into the same bus, an Aux fed by both, an Aux that outputs to
+//!   another bus, an Aux with no arrange track, and a side-chain-only send to a bus no Aux
+//!   listens to. The record layout is the Logic 11 shape measured in the `fl2logic-ref`
+//!   captures; no Logic project bytes are committed.
 //!
 //! Run from the crate: `cargo run --example make_synthetic_fixtures --offline`.
 //!
@@ -242,6 +247,59 @@ fn reversed(code: &str) -> [u8; 4] {
     [b[3], b[2], b[1], b[0]]
 }
 
+/// A send record: a `UCuA` of 80 bytes (44-byte payload) whose class (`payload + 0x04`) is 0.
+/// The layout is the one measured in Logic 11 saves (`CAP-L2`: destination 0x23 = Bus 2, level
+/// 0x00 = -inf; `CAP-L3`: the same send turned up to 0x5a = 0 dB) and in the reference
+/// converter's `routing-donors.bin`. Record offsets: `+0x0c` owning strip (`ordinal << 16`),
+/// `+0x12` slot, `+0x35` level, `+0x38` destination (`0x21 + N` for Bus N), `+0x3f` the level
+/// repeated, `+0x40` (payload + 0x1c) the constant 0x40 every capture carries.
+fn send_record(strip: u32, slot: u16, bus: u16, level: u8) -> Vec<u8> {
+    let mut raw = vec![0u8; 36];
+    raw[0..4].copy_from_slice(b"UCuA");
+    put_u16(&mut raw, 0x04, 2);
+    put_u16(&mut raw, 0x06, 0x000e);
+    put_u32(&mut raw, 0x08, 0x24_0000);
+    put_u32(&mut raw, 0x0c, strip << 16);
+    put_u16(&mut raw, 0x12, slot);
+    put_u32(&mut raw, 0x18, 2 << 16);
+    let mut pay = vec![0u8; 44];
+    put_u32(&mut pay, 0x00, 0x30);
+    put_u16(&mut pay, 0x0a, 0x1235);
+    pay[0x10] = 1;
+    pay[0x11] = level;
+    pay[0x14] = 0x21 + bus as u8;
+    pay[0x1b] = level;
+    pay[0x1c] = 0x40;
+    put_u32(&mut raw, 0x1c, pay.len() as u32);
+    raw.extend(pay);
+    raw
+}
+
+/// Sets a strip's routing the way Logic 11 stores it: `output` at payload + 0x5c (`0` = Stereo
+/// Out, `0x10 + N` = Bus N, `0xffff` = No Output), an Aux's input at payload + 0x5e
+/// (`0x0f + N` = Bus N), and the active flags at payload + 0x18/+0x19.
+fn route_strip(strip: &mut [u8], output: u16, aux_in: Option<u16>, active: bool) {
+    put_u16(strip, 36 + 0x5c, output);
+    if let Some(bus) = aux_in {
+        put_u16(strip, 36 + 0x5e, 0x0f + bus);
+    }
+    strip[36 + 0x18] = u8::from(active);
+    strip[36 + 0x19] = u8::from(active);
+}
+
+/// A `UCuA` insert of one of Logic's own plug-ins (`GAME`), for the routing fixture.
+fn native_insert(header_template: &[u8], strip: u32, slot: u16, name: &str) -> Vec<u8> {
+    insert(
+        header_template,
+        strip,
+        slot,
+        "",
+        name,
+        Identity::Native,
+        &[],
+    )
+}
+
 #[derive(Clone, Copy)]
 enum Identity {
     Native,
@@ -395,6 +453,14 @@ fn text_record(template: &[u8], slot: u16, text: &str) -> Vec<u8> {
     put_u32(&mut raw, 0x1c, pay.len() as u32);
     raw.extend(pay);
     raw
+}
+
+/// The position of the `OCuA` strip whose mixer ordinal is `ordinal`.
+fn strip_index(records: &[Vec<u8>], ordinal: u32) -> usize {
+    records
+        .iter()
+        .position(|r| tag(r) == b"OCuA" && r.len() >= 36 + 0x5e && u32_at(r, 0x0c) >> 16 == ordinal)
+        .unwrap_or_else(|| panic!("no mixer strip {ordinal}"))
 }
 
 fn main() {
@@ -768,4 +834,60 @@ fn main() {
     l11.project_data(&header, &logic11);
     l11.sample("100 clip kick.wav", 60.0);
     l11.done();
+
+    // ---- SYNTHETIC_routing: outputs, sends, an Aux fed by two tracks, a side-chain feed ----
+    // The donor's own plug-ins are dropped so the routing stands alone. Track 0 (Inst 1) has
+    // two sends at different levels (Bus 1 at 0 dB, Bus 3 at -6 dB); track 1 (Keys) outputs to
+    // Bus 1, so Aux 1 (fed by Bus 1) is fed by both tracks. Aux 1 outputs to Bus 3, where Aux 2
+    // listens: a nested bus. Aux 2 has no arrange row, so the importer has to create it from its
+    // strip. Track 2 (GTR) sends to Bus 7 at 0 dB with no Aux listening: a side-chain-only feed,
+    // which Pro Wave cannot connect to a plug-in side-chain input. The strip bytes are the
+    // Logic 11 shape measured in the `fl2logic-ref` captures (see
+    // `docs/logic-import/ROUTING-FORMAT.md`); the file itself is written here, no Logic project
+    // bytes are committed.
+    let mut routing: Vec<Vec<u8>> = records
+        .iter()
+        .filter(|r| tag(r) != b"UCuA")
+        .cloned()
+        .collect();
+    let aux1_uuid = [0x52u8; 16];
+    let aux2_uuid = [0x44u8; 16];
+    routing.push(environment(&env_template, 0x5c, "Keys", &inst2_uuid));
+    routing.push(environment(&env_template, 0x60, "GTR", &audio1_uuid));
+    routing.push(environment(&env_template, 0x64, "Reverb", &aux1_uuid));
+    routing.push(environment(&env_template, 0x68, "Delay", &aux2_uuid));
+    routing.push(arrange_row(&track_row, 1, 0x5c));
+    routing.push(arrange_row(&track_row, 2, 0x60));
+    routing.push(arrange_row(&track_row, 3, 0x64));
+    let mut routing_master = master_row.clone();
+    put_u16(&mut routing_master, 0x12, 4);
+    routing.push(routing_master);
+    // Track 0: Stereo Out, two sends (slots 0 and 1) with 0 dB and -6 dB.
+    let inst1 = strip_index(&routing, 37);
+    route_strip(&mut routing[inst1], 0, None, true);
+    // Track 1: plays into Bus 1, so the Bus-1 Aux hears it as well as track 0's send.
+    let keys = strip_index(&routing, 38);
+    route_strip(&mut routing[keys], 0x10 + 1, None, true);
+    // Track 2: Stereo Out, one side-chain feed to Bus 7 (0 dB, no Aux on Bus 7).
+    let gtr = strip_index(&routing, 0);
+    route_strip(&mut routing[gtr], 0, None, true);
+    // Aux 1: listens to Bus 1 and outputs to Bus 3. Aux 2: listens to Bus 3, Stereo Out.
+    let aux1 = strip_index(&routing, 35);
+    routing[aux1][..4].copy_from_slice(b"OCuA");
+    route_strip(&mut routing[aux1], 0x10 + 3, Some(1), true);
+    routing[aux1][0xbd..0xbd + 16].copy_from_slice(&aux1_uuid);
+    let aux2 = strip_index(&routing, 36);
+    route_strip(&mut routing[aux2], 0, Some(3), true);
+    routing[aux2][0xbd..0xbd + 16].copy_from_slice(&aux2_uuid);
+    routing.push(send_record(37, 0, 1, 0x5a)); // track 0 -> Bus 1, 0 dB
+    routing.push(send_record(37, 1, 3, 0x3f)); // track 0 -> Bus 3, -6 dB
+    routing.push(send_record(0, 1, 7, 0x5a)); // track 2 -> Bus 7, side-chain feed
+    // One native effect on the Aux so the importer puts an insert on a strip that is not an
+    // arrange track, and one on GTR.
+    routing.push(native_insert(&insert_header, 35, 0, "Channel EQ"));
+    routing.push(native_insert(&insert_header, 0, 0, "Channel EQ"));
+    let rt = Bundle::new(&root, "SYNTHETIC_routing.logicx");
+    rt.metadata(&donor);
+    rt.project_data(&header, &routing);
+    rt.done();
 }

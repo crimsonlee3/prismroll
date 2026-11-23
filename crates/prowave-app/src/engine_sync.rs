@@ -2457,15 +2457,24 @@ mod tests {
     }
 
     #[test]
-    fn a_track_can_play_into_a_bus_but_an_aux_cannot() {
+    fn a_track_and_an_aux_can_play_into_a_bus_but_an_aux_cannot_send() {
         let mut p = Project::empty();
         p.tracks.clear();
         p.tracks.push(Track::new("Vox", TrackKind::Audio));
         p.tracks.push(Track::new("Aux 1", TrackKind::Aux));
         p.tracks[0].output = 3;
         p.tracks[1].output = 3;
+        // An Aux may play into another bus (Logic's nested bus / stem bus); the engine orders
+        // the Aux strips by that dependency.
         assert_eq!(route_of(&p, 0).output, 3);
-        assert_eq!(route_of(&p, 1).output, 0);
+        assert_eq!(route_of(&p, 1).output, 3);
+        // It still does not send: a loop through the buses would never end.
+        p.tracks[1].sends.push(crate::model::SendSlot {
+            bus: Some(1),
+            level: 0.5,
+            pre: false,
+        });
+        assert!(!route_of(&p, 1).has_sends());
     }
 
     #[test]

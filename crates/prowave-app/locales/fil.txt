@@ -1341,5 +1341,6 @@ Advanced (ours · neutral defaults on import) = Advanced (amin · neutral na def
 Import Report = Ulat ng Pag-import
 Could not be placed = Hindi nailagay
 Different version = Ibang bersyon
+Routing = Routing
 Instruments = Mga Instrumento
 Settings carried = Mga setting na nailipat

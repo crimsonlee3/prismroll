@@ -1341,5 +1341,6 @@ Advanced (ours · neutral defaults on import) = Lisäasetukset (omamme · neutra
 Import Report = Tuontiraportti
 Could not be placed = Ei voitu sijoittaa
 Different version = Eri versio
+Routing = Reititys
 Instruments = Instrumentit
 Settings carried = Asetukset siirretty

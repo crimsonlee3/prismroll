@@ -1341,5 +1341,6 @@ Advanced (ours · neutral defaults on import) = Avancé (les nôtres · valeurs 
 Import Report = Rapport d'importation
 Could not be placed = Impossible à placer
 Different version = Version différente
+Routing = Routage
 Instruments = Instruments
 Settings carried = Réglages transférés

@@ -49,14 +49,17 @@ impl Route {
         usize::from(self.bus_in.max(self.output).max(sends)).min(MAX_BUSES)
     }
 
-    /// The same route with every bus number put into range.
+    /// The same route with every bus number put into range. A strip that both listens to a bus
+    /// and plays into another one is kept: Logic routes an Aux onward (a nested bus, a stem bus),
+    /// and the mixer orders the Aux strips by that dependency (see `Engine::sort_strips`). The
+    /// bus a strip listens to and the bus it plays into are separate fields; a loop through them
+    /// is broken by the dependency order, not here.
     pub fn sanitized(mut self) -> Self {
         let ok = |b: u16| b as usize <= MAX_BUSES;
         if !ok(self.bus_in) {
             self.bus_in = 0;
         }
-        // An Aux strip runs after the strips that feed the buses, so it cannot feed one.
-        if !ok(self.output) || self.bus_in > 0 {
+        if !ok(self.output) {
             self.output = 0;
         }
         for s in self.sends.iter_mut() {

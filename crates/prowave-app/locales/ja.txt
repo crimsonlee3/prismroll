@@ -1341,5 +1341,6 @@ Advanced (ours · neutral defaults on import) = アドバンス（当社・読�
 Import Report = 読み込みレポート
 Could not be placed = 配置できませんでした
 Different version = 別バージョン
+Routing = ルーティング
 Instruments = 音源
 Settings carried = 設定を引き継ぎました

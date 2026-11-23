@@ -58,6 +58,10 @@ pub struct Imported {
     /// Regions that carry a Logic palette colour, one line per region. Pro Wave has no
     /// per-region colour, so this says what was kept in the project but not applied.
     pub region_colours: Vec<String>,
+    /// Routing facts Logic has that Pro Wave cannot hold, one line each: an Aux that plays into
+    /// another bus, a send to a bus no Aux listens for (a plug-in side-chain feed), a send the
+    /// strip already has no room for. The Import Report's "Routing" group.
+    pub routing_notes: Vec<String>,
 }
 
 impl Imported {
@@ -150,6 +154,9 @@ impl Imported {
                 tr("Different version").to_string(),
                 self.plugins_substituted.clone(),
             ));
+        }
+        if !self.routing_notes.is_empty() {
+            groups.push((tr("Routing").to_string(), self.routing_notes.clone()));
         }
         if !self.instruments.is_empty() {
             groups.push((tr("Instruments").to_string(), self.instruments.clone()));
@@ -620,6 +627,193 @@ fn apply_instrument(
     }
 }
 
+/// The send-knob position that plays `db` in Pro Wave: the engine's `send_gain(level) = 2 ·
+/// level²` (silent at 0, unity at 0.71, +6 dB at the top), so `level = sqrt(10^(dB/20) / 2)`.
+fn send_knob(db: f32) -> f32 {
+    if !db.is_finite() || db <= -96.0 {
+        return 0.0;
+    }
+    (10f32.powf(db / 20.0) / 2.0).sqrt().clamp(0.0, 1.0)
+}
+
+/// Puts one reader insert on track `ti`: a decoded Logic stock state first (which already knows
+/// our equivalent and its settings), then the built-in / hosted / MIDI-effect match. Shared by
+/// the arrange-track loop and by Aux strips taken from the mixer, so an Aux keeps its effects.
+fn apply_effect_insert(
+    p: &mut Project,
+    ti: usize,
+    track_name: &str,
+    insert: &PluginInsert,
+    catalog: &[hosted_plugins::PluginInfo],
+    out: &mut Imported,
+) {
+    // A stock plug-in's saved settings are decoded before matching: the reader exposes the raw
+    // "GAMETSPP" preset and this side knows what its indices mean. A decoded unit is put on the
+    // strip with its carried settings, so a converted project no longer gets the right plug-in
+    // on defaults (ticket X2).
+    if let Some(state) = StockState::from_insert(insert) {
+        out.stock_settings
+            .push(format!("{track_name}: {}", state.describe()));
+        match &state.plugin {
+            crate::stock_plugin_state::StockPlugin::Arpeggiator(settings) => {
+                // The Arpeggiator is a MIDI effect: it goes into the track's MIDI FX chain, not
+                // the audio insert rack.
+                p.tracks[ti].midi_fx.push(crate::midi_fx::FxSlot {
+                    fx: crate::midi_fx::MidiFx::Arpeggiator(settings.clone()),
+                    on: true,
+                });
+                out.plugins_matched += 1;
+            }
+            _ => {
+                if let (Some(kind), Some(params)) = (state.plugin.kind(), state.plugin.params()) {
+                    let mut ins = crate::model::Insert::new(kind);
+                    ins.params = params;
+                    p.tracks[ti].inserts.push(ins);
+                    out.plugins_matched += 1;
+                }
+            }
+        }
+        return;
+    }
+    match match_insert(insert, catalog) {
+        Matched::Builtin(kind) => {
+            p.tracks[ti].inserts.push(crate::model::Insert::new(kind));
+            out.plugins_matched += 1;
+        }
+        Matched::Hosted {
+            plugin,
+            substituted,
+        } => {
+            p.tracks[ti]
+                .inserts
+                .push(crate::model::Insert::new_hosted(plugin));
+            out.plugins_matched += 1;
+            if let Some(note) = substituted {
+                out.plugins_substituted
+                    .push(format!("{track_name}: {note}"));
+            }
+        }
+        Matched::MidiFx => {
+            // No decodable state (or no preset envelope): still carry the unit into the MIDI
+            // FX chain on our defaults.
+            p.tracks[ti].midi_fx.push(crate::midi_fx::FxSlot {
+                fx: crate::midi_fx::MidiFx::Arpeggiator(Box::new(
+                    crate::midi_fx::ArpSettings::default(),
+                )),
+                on: true,
+            });
+            out.plugins_matched += 1;
+        }
+        Matched::Instrument => {}
+        Matched::Unmatched(why) => out
+            .plugins_unmatched
+            .push(format!("{track_name}: {} ({why})", insert.name)),
+    }
+}
+
+/// Puts a strip's routing on track `ti`: its output destination, an Aux's input bus, and its
+/// sends with their levels. `sidechain_feeds` collects the sends so the caller can tell, once
+/// every Aux exists, which of them go to a bus nothing listens for. Anything Pro Wave cannot
+/// hold is named in `notes` rather than dropped silently.
+fn apply_routing(
+    p: &mut Project,
+    ti: usize,
+    track_name: &str,
+    strip: &Strip,
+    sidechain_feeds: &mut Vec<(String, u16)>,
+    notes: &mut Vec<String>,
+) {
+    let aux = p.tracks[ti].kind == TrackKind::Aux;
+    match strip.output_bus() {
+        Ok(0) => {}
+        // An Aux may play into another bus, as a track may: the engine orders the Aux strips by
+        // that dependency and adds the post-fader signal to the output bus.
+        Ok(bus) => p.tracks[ti].output = bus,
+        Err(why) => notes.push(format!(
+            "{track_name}: Logic's output is {why}; Pro Wave has no such output, so the strip plays into Stereo Out"
+        )),
+    }
+    if aux {
+        p.tracks[ti].aux_bus = strip.aux_bus.unwrap_or(0);
+        if strip.aux_bus.is_none() {
+            notes.push(format!(
+                "{track_name}: this Aux listens to no bus in the save; nothing feeds it"
+            ));
+        }
+        if !strip.sends.is_empty() {
+            notes.push(format!(
+                "{track_name}: {} send(s) not imported — a Pro Wave Aux strip has no sends",
+                strip.sends.len()
+            ));
+        }
+        return;
+    }
+    for send in &strip.sends {
+        if p.tracks[ti].sends.len() >= crate::model::MAX_SENDS {
+            notes.push(format!(
+                "{track_name}: send to Bus {} not imported — the strip already holds the {} sends Pro Wave allows",
+                send.bus,
+                crate::model::MAX_SENDS
+            ));
+            continue;
+        }
+        p.tracks[ti].sends.push(crate::model::SendSlot {
+            bus: Some(send.bus),
+            level: send_knob(send.level_db()),
+            pre: send.pre.unwrap_or(false),
+        });
+        sidechain_feeds.push((track_name.to_string(), send.bus));
+    }
+}
+
+/// Logic lets an Aux play into a bus another Aux listens to (a nested bus, a stem bus), but a
+/// chain that leads back to the bus it started from has no end. The engine breaks such a loop
+/// when it orders the strips (`prowave-engine/src/core.rs`, `sort_strips`); the import clears the
+/// looped strips' output as well, so the mixer does not show a route that plays nowhere, and
+/// names every strip in the loop in the report.
+fn clear_aux_loops(p: &mut Project, notes: &mut Vec<String>) {
+    let auxes: Vec<(usize, u16)> = p
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| track.kind == TrackKind::Aux && track.aux_bus > 0)
+        .map(|(i, track)| (i, track.aux_bus))
+        .collect();
+    let mut loops: Vec<usize> = Vec::new();
+    for &(start, _) in &auxes {
+        let mut seen: Vec<usize> = Vec::new();
+        let mut current = start;
+        loop {
+            if let Some(at) = seen.iter().position(|i| *i == current) {
+                for &i in &seen[at..] {
+                    if !loops.contains(&i) {
+                        loops.push(i);
+                    }
+                }
+                break;
+            }
+            seen.push(current);
+            let output = p.tracks[current].output;
+            if output == 0 {
+                break;
+            }
+            let Some(&(next, _)) = auxes.iter().find(|(_, bus)| *bus == output) else {
+                break;
+            };
+            current = next;
+        }
+    }
+    for i in loops {
+        let name = p.tracks[i].name.clone();
+        let input = p.tracks[i].aux_bus;
+        let output = p.tracks[i].output;
+        p.tracks[i].output = 0;
+        notes.push(format!(
+            "{name}: its bus chain loops (Bus {output} leads back to Bus {input}); the loop is silenced"
+        ));
+    }
+}
+
 /// Reads a Logic project into `p`, adding its tracks, with the plug-ins installed here.
 pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Imported, Error> {
     // The app lists installed plug-ins in the background at start; a project opened before that
@@ -773,10 +967,26 @@ pub fn import_with_catalog(
         p.selected_track = 0;
     }
     let mut out = Imported::default();
+    // Routing that needs the whole mixer (a send to a bus nothing listens for) is checked after
+    // every Aux exists; the rest is applied per track.
+    let mut routing_notes: Vec<String> = Vec::new();
+    let mut sidechain_feeds: Vec<(String, u16)> = Vec::new();
+    let mut sends_imported = 0usize;
+    let mut used_channels: std::collections::HashSet<u32> =
+        song.tracks.iter().map(|track| track.channel).collect();
     for (index, track) in song.tracks.iter().enumerate() {
-        let kind = match track.kind {
-            song::TrackKind::Audio => TrackKind::Audio,
-            song::TrackKind::Instrument => TrackKind::Instrument,
+        // The strip decides what the row is: an Aux channel that Logic gave a track shows as an
+        // Aux strip, not a software instrument. Rows are matched by Environment channel, never
+        // by position in the file.
+        let strip = strip_of(&song, track);
+        let kind = match strip.map(|strip| strip.kind) {
+            Some(song::StripKind::Aux) => TrackKind::Aux,
+            Some(song::StripKind::Audio) => TrackKind::Audio,
+            Some(song::StripKind::Instrument) => TrackKind::Instrument,
+            _ => match track.kind {
+                song::TrackKind::Audio => TrackKind::Audio,
+                song::TrackKind::Instrument => TrackKind::Instrument,
+            },
         };
         let ti = p.add_track(kind);
         p.tracks[ti].name = if track.name.is_empty() {
@@ -882,92 +1092,95 @@ pub fn import_with_catalog(
         // instrument slot is set apart: a Logic instrument has to become one of ours, and a
         // track that keeps the default synth says so.
         let mut instrument_seen = false;
-        if let Some(strip) = strip_of(&song, track) {
-            if let Some(insert) = strip
-                .inserts
-                .iter()
-                .find(|insert| is_instrument_insert(insert))
-            {
-                instrument_seen = true;
-                apply_instrument(p, ti, &bundle, track.kind, insert, catalog, &mut out);
+        if let Some(strip) = strip {
+            let track_name = p.tracks[ti].name.clone();
+            let before = p.tracks[ti].sends.len();
+            apply_routing(
+                p,
+                ti,
+                &track_name,
+                strip,
+                &mut sidechain_feeds,
+                &mut routing_notes,
+            );
+            sends_imported += p.tracks[ti].sends.len() - before;
+            // The instrument slot is set apart: a Logic instrument has to become one of ours,
+            // and a track that keeps the default synth says so. An Aux strip has no instrument.
+            if p.tracks[ti].kind != TrackKind::Aux {
+                if let Some(insert) = strip
+                    .inserts
+                    .iter()
+                    .find(|insert| is_instrument_insert(insert))
+                {
+                    instrument_seen = true;
+                    apply_instrument(p, ti, &bundle, track.kind, insert, catalog, &mut out);
+                }
             }
+            // Its effects go on the track with the identity they were saved with; anything that
+            // cannot be put there is reported by name rather than dropped or shifted.
             for insert in &strip.inserts {
-                // A stock plug-in's saved settings are decoded before matching: the reader
-                // exposes the raw "GAMETSPP" preset and this side knows what its indices mean.
-                // A decoded unit is put on the strip with its carried settings, so a converted
-                // project no longer gets the right plug-in on defaults (ticket X2).
-                if let Some(state) = StockState::from_insert(insert) {
-                    out.stock_settings
-                        .push(format!("{}: {}", track.name, state.describe()));
-                    match &state.plugin {
-                        crate::stock_plugin_state::StockPlugin::Arpeggiator(settings) => {
-                            // The Arpeggiator is a MIDI effect: it goes into the track's MIDI FX
-                            // chain, not the audio insert rack.
-                            p.tracks[ti].midi_fx.push(crate::midi_fx::FxSlot {
-                                fx: crate::midi_fx::MidiFx::Arpeggiator(settings.clone()),
-                                on: true,
-                            });
-                            out.plugins_matched += 1;
-                            continue;
-                        }
-                        _ => {
-                            let Some(kind) = state.plugin.kind() else {
-                                continue;
-                            };
-                            let Some(params) = state.plugin.params() else {
-                                continue;
-                            };
-                            let mut ins = crate::model::Insert::new(kind);
-                            ins.params = params;
-                            p.tracks[ti].inserts.push(ins);
-                            out.plugins_matched += 1;
-                            continue;
-                        }
-                    }
-                }
-                match match_insert(insert, catalog) {
-                    Matched::Builtin(kind) => {
-                        p.tracks[ti].inserts.push(crate::model::Insert::new(kind));
-                        out.plugins_matched += 1;
-                    }
-                    Matched::Hosted {
-                        plugin,
-                        substituted,
-                    } => {
-                        p.tracks[ti]
-                            .inserts
-                            .push(crate::model::Insert::new_hosted(plugin));
-                        out.plugins_matched += 1;
-                        if let Some(note) = substituted {
-                            out.plugins_substituted
-                                .push(format!("{}: {note}", track.name));
-                        }
-                    }
-                    Matched::MidiFx => {
-                        // No decodable state (or no preset envelope): still carry the unit into
-                        // the MIDI FX chain on our defaults.
-                        p.tracks[ti].midi_fx.push(crate::midi_fx::FxSlot {
-                            fx: crate::midi_fx::MidiFx::Arpeggiator(Box::new(
-                                crate::midi_fx::ArpSettings::default(),
-                            )),
-                            on: true,
-                        });
-                        out.plugins_matched += 1;
-                    }
-                    Matched::Instrument => {}
-                    Matched::Unmatched(why) => out
-                        .plugins_unmatched
-                        .push(format!("{}: {} ({why})", track.name, insert.name)),
-                }
+                apply_effect_insert(p, ti, &track_name, insert, catalog, &mut out);
             }
         }
-        if track.kind == song::TrackKind::Instrument && !instrument_seen {
+        if p.tracks[ti].kind == TrackKind::Instrument && !instrument_seen {
             out.instruments.push(format!(
                 "{}: no instrument identity readable, kept the default synth",
                 track.name
             ));
         }
     }
+    // Aux strips that never had an arrange track are still mixer channels: Logic's Mixer shows
+    // them, and a send to their bus needs them. Add them in strip order after the arrange
+    // tracks, with their routing and effect racks.
+    for strip in &song.strips {
+        if strip.kind != song::StripKind::Aux || !strip.active {
+            continue;
+        }
+        if strip
+            .channel
+            .is_some_and(|channel| used_channels.contains(&channel))
+        {
+            continue;
+        }
+        let ti = p.add_track(TrackKind::Aux);
+        out.tracks += 1;
+        if let Some(channel) = strip.channel {
+            used_channels.insert(channel);
+        }
+        if !strip.name.trim().is_empty() {
+            p.tracks[ti].name = strip.name.trim().to_string();
+        }
+        let name = p.tracks[ti].name.clone();
+        apply_routing(
+            p,
+            ti,
+            &name,
+            strip,
+            &mut sidechain_feeds,
+            &mut routing_notes,
+        );
+        for insert in &strip.inserts {
+            apply_effect_insert(p, ti, &name, insert, catalog, &mut out);
+        }
+    }
+    clear_aux_loops(p, &mut routing_notes);
+    // A send to a bus no Aux listens for is audio Logic can only use as a plug-in side chain:
+    // Pro Wave routes it to the bus and nothing hears it, and no model field can point an
+    // insert at it.
+    for (name, bus) in &sidechain_feeds {
+        if !p.bus_has_aux(*bus) {
+            routing_notes.push(format!(
+                "{name}: send to Bus {bus}, which no Aux listens for — a plug-in side-chain feed; Pro Wave has no side-chain input, so nothing hears it"
+            ));
+        }
+    }
+    if sends_imported > 0 {
+        routing_notes.push(
+            "Sends: Logic's pre/post-fader flag is not decoded from the save, so every imported send is placed post-fader"
+                .to_string(),
+        );
+    }
+    out.routing_notes = routing_notes;
     if p.tracks.iter().all(|t: &Track| t.regions.is_empty()) {
         return Err(Error::Nothing);
     }
@@ -1024,6 +1237,14 @@ mod tests {
             .join("../prowave-logicx-import/tests/fixtures/F4b_midinotes.logicx")
     }
 
+    /// The routing fixture: a track with two sends, a track that plays into the same bus, an
+    /// Aux fed by both, an Aux with no arrange track, and a side-chain feed to a bus no Aux
+    /// listens for. Written by `prowave-logicx-import`'s `make_synthetic_fixtures` example.
+    fn routing_fixture() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_routing.logicx")
+    }
+
     /// The synthetic fixture: three tracks whose strips (in a different order in the file)
     /// carry the donor's plug-ins plus a kit, a Quick Sampler and two Audio Units.
     fn synthetic() -> PathBuf {
@@ -1068,6 +1289,134 @@ mod tests {
         )
         .expect("imports");
         (p, done)
+    }
+
+    /// The routing graph lands in the mixer: each track's output, its sends with their levels,
+    /// the Aux strips on the buses they listen to, and an Aux that Logic gave no arrange track.
+    /// What Pro Wave cannot hold is in the report, never dropped.
+    #[test]
+    fn the_routing_graph_lands_in_the_mixer() {
+        let mut p = Project::empty();
+        let done = import_with_catalog(&mut p, &routing_fixture(), &egui::Context::default(), &[])
+            .expect("imports");
+        // Three arrange tracks plus the two Aux channels: one had an arrange row, one did not.
+        assert_eq!(done.tracks, 5, "{:?}", done.routing_notes);
+        let pos = |name: &str| {
+            p.tracks
+                .iter()
+                .position(|t| t.name == name)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no track {name}: {:?}",
+                        p.tracks.iter().map(|t| &t.name).collect::<Vec<_>>()
+                    )
+                })
+        };
+        // Track 0: two sends, Bus 1 at 0 dB and Bus 3 at -6 dB, post-fader (the save's
+        // pre/post flag is not decoded).
+        let inst1 = pos("Inst 1");
+        assert_eq!(p.tracks[inst1].sends.len(), 2);
+        assert_eq!(p.tracks[inst1].sends[0].bus, Some(1));
+        assert!(
+            (p.tracks[inst1].sends[0].level - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3,
+            "0 dB is the unity point of the engine's knob: {:?}",
+            p.tracks[inst1].sends[0].level
+        );
+        assert_eq!(p.tracks[inst1].sends[1].bus, Some(3));
+        assert!(
+            (p.tracks[inst1].sends[1].level - 0.5).abs() < 0.01,
+            "-6 dB is half the knob's gain range: {:?}",
+            p.tracks[inst1].sends[1].level
+        );
+        assert!(p.tracks[inst1].sends.iter().all(|send| !send.pre));
+        // Track 1 plays into Bus 1: its output is a real bus route.
+        let keys = pos("Keys");
+        assert_eq!(p.tracks[keys].output, 1);
+        // Aux 1 ("Reverb") listens to Bus 1, so it is fed by Inst 1's send and Keys's output.
+        // Its Channel EQ came with it.
+        let reverb = pos("Reverb");
+        assert_eq!(p.tracks[reverb].kind, TrackKind::Aux);
+        assert_eq!(p.tracks[reverb].aux_bus, 1);
+        assert!(p.tracks[reverb]
+            .inserts
+            .iter()
+            .any(|insert| insert.kind == prowave_engine::FxKind::ChannelEq));
+        // The engine keeps a normal track's output on its bus, and an Aux's onward output too:
+        // Aux 1 plays into Bus 3, where Aux 2 listens (a nested bus).
+        assert_eq!(crate::engine_sync::route_of(&p, keys).output, 1);
+        assert_eq!(crate::engine_sync::route_of(&p, reverb).bus_in, 1);
+        assert_eq!(p.tracks[reverb].output, 3);
+        assert_eq!(crate::engine_sync::route_of(&p, reverb).output, 3);
+        // Aux 2 ("Delay") had no arrange track; the importer created it from its strip, on the
+        // bus Aux 1 outputs to.
+        let delay = pos("Delay");
+        assert_eq!(p.tracks[delay].kind, TrackKind::Aux);
+        assert_eq!(p.tracks[delay].aux_bus, 3);
+        // The side-chain feed to Bus 7 (no Aux listens) is named, not silently routed nowhere.
+        assert!(
+            done.routing_notes
+                .iter()
+                .any(|note| note.contains("Bus 7") && note.contains("side-chain")),
+            "{:?}",
+            done.routing_notes
+        );
+        // The Aux->Bus 3 chain is carried, so it is not reported as a loss.
+        assert!(
+            !done
+                .routing_notes
+                .iter()
+                .any(|note| note.contains("Reverb") && note.contains("Bus 3")),
+            "{:?}",
+            done.routing_notes
+        );
+        // The pre/post gap is stated once, not once per send.
+        assert_eq!(
+            done.routing_notes
+                .iter()
+                .filter(|note| note.contains("pre/post-fader"))
+                .count(),
+            1,
+            "{:?}",
+            done.routing_notes
+        );
+    }
+
+    /// An Aux may play into another bus; the engine's route keeps it (the strips' dependency
+    /// order is proved by the engine's own chain test). An Aux still does not *send*.
+    #[test]
+    fn an_aux_output_reaches_the_next_bus() {
+        let mut p = Project::empty();
+        let audio = p.add_track(TrackKind::Audio);
+        let aux = p.add_track(TrackKind::Aux);
+        p.tracks[aux].aux_bus = 1;
+        p.tracks[aux].output = 3;
+        let route = crate::engine_sync::route_of(&p, aux);
+        assert_eq!((route.bus_in, route.output), (1, 3));
+        assert!(!route.has_sends(), "an Aux still does not send");
+        p.tracks[audio].output = 5;
+        assert_eq!(crate::engine_sync::route_of(&p, audio).output, 5);
+    }
+
+    /// A bus loop has no end: the import clears the looped Aux outputs, so the mixer does not
+    /// show a route that plays nowhere, and names every strip in it.
+    #[test]
+    fn an_aux_bus_loop_is_cleared_and_named() {
+        let mut p = Project::empty();
+        let a = p.add_track(TrackKind::Aux);
+        let b = p.add_track(TrackKind::Aux);
+        p.tracks[a].name = "A".to_string();
+        p.tracks[a].aux_bus = 1;
+        p.tracks[a].output = 3;
+        p.tracks[b].name = "B".to_string();
+        p.tracks[b].aux_bus = 3;
+        p.tracks[b].output = 1;
+        let mut notes = Vec::new();
+        clear_aux_loops(&mut p, &mut notes);
+        assert_eq!(p.tracks[a].output, 0);
+        assert_eq!(p.tracks[b].output, 0);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes.iter().any(|note| note.starts_with("A:")));
+        assert!(notes.iter().any(|note| note.starts_with("B:")));
     }
 
     #[test]

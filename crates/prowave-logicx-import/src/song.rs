@@ -241,6 +241,70 @@ impl PluginKind {
     }
 }
 
+/// One send of a channel strip (Logic: a "Bus N" send with its level knob).
+///
+/// Logic stores every send as its own `UCuA` record of 80 bytes with class 0 (a plug-in insert
+/// has class 1 or 2 and a `0x1235` magic in the same place), owned by the strip's ordinal. The
+/// destination is `0x21 + bus`; the level is Logic's fader byte in two places (`0 = -inf`,
+/// `0x5a = 0 dB`, `0x7f = +6 dB`). See `docs/logic-import/ROUTING-FORMAT.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Send {
+    /// The send slot, 0 first, as Logic orders them.
+    pub slot: u16,
+    /// Destination bus, 1..=256.
+    pub bus: u16,
+    /// Logic's fader byte for the send level: 0 is -inf, `0x5a` is 0 dB, `0x7f` is +6 dB.
+    /// [`Send::level_db`] turns it into decibels.
+    pub level_byte: u8,
+    /// Whether the send is pre-fader. Logic's save carries a byte that differs by nothing but
+    /// the destination in every capture measured, so the pre/post flag is **not decoded**: this
+    /// is `None`, and the importer places the send post-fader and says so in the report.
+    pub pre: Option<bool>,
+}
+
+impl Send {
+    /// The send level in dB, from Logic's fader byte. The calibration points are the ones the
+    /// reference converter measured against Logic saves (0x1B = -20.5 dB, 0x26 = -14.7,
+    /// 0x29 = -13.4, 0x3F = -6.0, 0x4B = -3.0, 0x5A = 0, 0x6A = +3, 0x7F = +6); between two
+    /// points the byte moves in a straight line, as the writer assumes. Below the first point
+    /// the line is extended (the taper is steeper there, so a very low send is approximated).
+    pub fn level_db(&self) -> f32 {
+        const POINTS: [(u8, f32); 8] = [
+            (0x1b, -20.5),
+            (0x26, -14.7),
+            (0x29, -13.4),
+            (0x3f, -6.0),
+            (0x4b, -3.0),
+            (0x5a, 0.0),
+            (0x6a, 3.0),
+            (0x7f, 6.0),
+        ];
+        let byte = self.level_byte;
+        if byte == 0 {
+            return f32::NEG_INFINITY;
+        }
+        let first = POINTS[0];
+        let last = POINTS[POINTS.len() - 1];
+        if byte <= first.0 {
+            let (_, db0) = first;
+            let (b1, db1) = POINTS[1];
+            let slope = (db1 - db0) / f32::from(b1 - first.0);
+            return db0 + slope * f32::from(first.0 - byte);
+        }
+        if byte >= last.0 {
+            return last.1;
+        }
+        for pair in POINTS.windows(2) {
+            let ((b0, db0), (b1, db1)) = (pair[0], pair[1]);
+            if (b0..=b1).contains(&byte) {
+                let t = f32::from(byte - b0) / f32::from(b1 - b0);
+                return db0 + (db1 - db0) * t;
+            }
+        }
+        last.1
+    }
+}
+
 /// One plug-in on a channel strip's insert rack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginInsert {
@@ -268,7 +332,8 @@ pub struct PluginInsert {
     pub native_state: Option<Vec<u8>>,
 }
 
-/// One mixer channel strip: its identity and the plug-ins in its insert rack.
+/// One mixer channel strip: its identity, the plug-ins in its insert rack, and where its audio
+/// goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Strip {
     /// The strip's own ordinal in the mixer strip pool — the key `UCuA` inserts use.
@@ -280,6 +345,32 @@ pub struct Strip {
     pub name: String,
     pub kind: StripKind,
     pub inserts: Vec<PluginInsert>,
+    /// Whether Logic has the strip in use (`OCuA` payload +0x18 is non-zero). The mixer
+    /// pre-allocates Aux 1/Aux 2, Inputs and Outputs inactive; an inactive strip is not part of
+    /// the project's mixer.
+    pub active: bool,
+    /// Where the strip's signal goes: `0` is Stereo Out, `0x10 + N` is Bus N, `0xffff` is "No
+    /// Output" (an Input or Bus strip). [`Strip::output_bus`] turns it into a bus number.
+    pub output: u16,
+    /// For an Aux strip, the bus it listens to (`0x0f + N`), as a bus number. `None` for every
+    /// other strip, and for an Aux with no input (`0xffff`, the inactive pre-allocated ones).
+    pub aux_bus: Option<u16>,
+    /// The strip's sends, strongest slot first (Logic's own slot order).
+    pub sends: Vec<Send>,
+}
+
+impl Strip {
+    /// The bus this strip plays into (`0` is Stereo Out), or why the code is not understood.
+    /// Logic stores `0x10 + N` for Bus N and `0xffff` for "No Output", which Pro Wave has no
+    /// strip kind for.
+    pub fn output_bus(&self) -> Result<u16, String> {
+        match self.output {
+            0 => Ok(0),
+            0x10..=0x110 => Ok(self.output - 0x10),
+            0xffff => Err("No Output".to_string()),
+            other => Err(format!("unknown output code 0x{other:04x}")),
+        }
+    }
 }
 
 /// An arrange track, in the order Logic shows them.
@@ -701,6 +792,52 @@ fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<
     out
 }
 
+/// The sends of every channel strip, grouped by the strip ordinal the record names.
+///
+/// A send is a `UCuA` record of exactly 80 bytes whose class (`payload + 0x04`) is 0, where a
+/// plug-in insert has class 1 or 2. The owning strip is the record's `+0x0c` ordinal, the slot
+/// is at `+0x12`, the destination is `+0x38 = 0x21 + N` (Bus N), and the level is Logic's fader
+/// byte at `+0x35` (repeated at `+0x3f`). This is the layout the reference converter measured
+/// against Logic 11 saves (`bus_writer.py`, KNOWN-BUGS 18) and it matches the one send in
+/// `CAP-L2`/`CAP-L3` and the `routing-donors.bin` capture: strip 2, slot 0, destination 0x23
+/// (Bus 2), level 0x00 (-inf, before it was turned up) then 0x5a (0 dB).
+fn strip_sends(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<Send>> {
+    let mut out: std::collections::HashMap<u32, Vec<Send>> = std::collections::HashMap::new();
+    for r in records.iter().filter(|r| &r.tag == b"UCuA") {
+        if r.raw.len() != 80 {
+            continue;
+        }
+        let payload = r.payload();
+        if u16_at(payload, 0x04) != Some(0) || u16_at(payload, 0x0a) != Some(0x1235) {
+            continue;
+        }
+        let strip = u32_at(r.raw, 0x0c).unwrap_or(0) >> 16;
+        let Some(slot) = u16_at(r.raw, 0x12) else {
+            continue;
+        };
+        let Some(bus) = u16_at(r.raw, 0x38).and_then(|code| code.checked_sub(0x21)) else {
+            continue;
+        };
+        // A send to no bus (0x21 - 0x21) is an empty slot, not a destination.
+        if !(1..=256).contains(&bus) {
+            continue;
+        }
+        let Some(level) = r.raw.get(0x35).copied() else {
+            continue;
+        };
+        out.entry(strip).or_default().push(Send {
+            slot,
+            bus,
+            level_byte: level,
+            pre: None,
+        });
+    }
+    for sends in out.values_mut() {
+        sends.sort_by_key(|send| send.slot);
+    }
+    out
+}
+
 /// A channel strip's Environment link: the slot it belongs to, the channel number Logic gives
 /// the strip, and the UUID shared with its `ivnE` object.
 struct EnvironmentLink {
@@ -775,6 +912,7 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
     // numbers (stale), so mixing the two links would attach the wrong strip.
     let by_uuid = links.iter().any(|link| link.uuid != [0u8; 16]);
     let inserts = plugin_inserts(records);
+    let sends = strip_sends(records);
     let mut strips: Vec<Strip> = records
         .iter()
         .filter(|r| &r.tag == b"OCuA")
@@ -804,6 +942,13 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
                             .is_some_and(|channel| channel == link.channel)
                 })
             };
+            // An Aux strip's input is `0x0f + N` for Bus N; `0xffff` is the inactive
+            // pre-allocated Aux, which is not part of the mixer.
+            let aux_bus = (kind == StripKind::Aux)
+                .then(|| u16_at(payload, 0x5e))
+                .flatten()
+                .and_then(|code| code.checked_sub(0x0f))
+                .filter(|bus| (1..=256).contains(bus));
             Some(Strip {
                 ordinal,
                 channel: linked.map(|link| link.slot),
@@ -813,6 +958,10 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
                     .unwrap_or(name),
                 kind,
                 inserts: inserts.get(&ordinal).cloned().unwrap_or_default(),
+                active: payload.get(0x18).is_some_and(|byte| *byte != 0),
+                output: u16_at(payload, 0x5c).unwrap_or(0),
+                aux_bus,
+                sends: sends.get(&ordinal).cloned().unwrap_or_default(),
             })
         })
         .collect();

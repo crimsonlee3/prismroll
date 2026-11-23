@@ -1580,6 +1580,13 @@ impl EngineCore {
     }
 
     /// Sorts the strips into plain, complex (effects or sends) and Aux after any of them changed.
+    /// The Aux strips are ordered so one that plays into a bus runs before the Aux that listens
+    /// to it: `run_strip` adds a strip's post-fader signal to its output bus, and reading that
+    /// bus in the same block is only possible when the feeding strip ran first. Track index is
+    /// the stable tiebreak. A loop (no remaining Aux can start) is broken by clearing
+    /// the onward output **and** the input of the remaining Aux strips: the output alone would
+    /// still play the looped strip into Stereo Out, while clearing both keeps the loop silent
+    /// and stops a bus feeding back on itself.
     fn sort_strips(&mut self) {
         self.complex.clear();
         self.aux.clear();
@@ -1596,6 +1603,45 @@ impl EngineCore {
             } else {
                 0
             };
+        }
+        let n = self.aux.len();
+        if n > 1 {
+            for k in 0..n {
+                // Which buses the strips still to place play into.
+                let mut fed = [false; MAX_BUSES + 1];
+                for m in k..n {
+                    let strip = usize::from(self.aux[m]);
+                    let output = self.routes[strip].output;
+                    if (1..=MAX_BUSES as u16).contains(&output) {
+                        fed[usize::from(output)] = true;
+                    }
+                }
+                let mut chosen = None;
+                for j in k..n {
+                    let strip = usize::from(self.aux[j]);
+                    let bus_in = self.routes[strip].bus_in;
+                    // Ready when nothing still to place feeds the bus it listens to. An Aux
+                    // whose own output is its input blocks itself here: that is a loop.
+                    if bus_in == 0 || !fed[usize::from(bus_in)] {
+                        chosen = Some(j);
+                        break;
+                    }
+                }
+                match chosen {
+                    Some(j) => self.aux.swap(k, j),
+                    None => {
+                        // Clearing the output alone would send a looped Aux to Stereo Out
+                        // instead of its bus; clearing the input as well keeps the loop silent
+                        // as well as finite.
+                        for m in k..n {
+                            let strip = usize::from(self.aux[m]);
+                            self.routes[strip].output = 0;
+                            self.routes[strip].bus_in = 0;
+                        }
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -4699,6 +4745,180 @@ mod tests {
         let top = play(true, false, 1.0).0;
         let half = play(true, false, 0.5).0;
         assert!(half < top * 0.2 && half > top * 0.01, "{half} {top}");
+    }
+
+    /// Logic lets an Aux play into another bus (a nested bus, a stem bus). The strip that feeds
+    /// the bus runs before the Aux listening to it, so the signal arrives once and in the same
+    /// block; it must not also reach Stereo Out by its own path.
+    #[test]
+    fn an_aux_output_feeds_the_next_aux_on_a_bus() {
+        let (mut e, mut tx, mut s) = rig();
+        let mixes = vec![
+            TrackMix {
+                gain_db: -96.0,
+                ..TrackMix::default()
+            },
+            TrackMix::default(),
+            TrackMix::default(),
+        ];
+        assert!(tx
+            .push(Command::SetSong(Box::new(Song::new(
+                vec![strip_note(0, 2.0)],
+                mixes
+            ))))
+            .is_ok());
+        // Track 0 sends pre-fader (the fader is down) to Bus 1 at unity.
+        let mut source = Route::default();
+        source.sends[0] = SendSpec {
+            bus: 1,
+            level: std::f32::consts::FRAC_1_SQRT_2,
+            pre: true,
+        };
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 0,
+                route: source
+            })
+            .is_ok());
+        // The listening Aux is on track 1, the feeding Aux on track 2: the reverse of the
+        // dependency order, so only the mixer's ordering can make the chain work.
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 1,
+                route: Route {
+                    bus_in: 3,
+                    ..Route::default()
+                }
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 2,
+                route: Route {
+                    bus_in: 1,
+                    output: 3,
+                    ..Route::default()
+                }
+            })
+            .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let buf = render(&mut e, 0.3);
+        assert_eq!(e.aux, vec![2, 1], "the feeding Aux runs first");
+        let (a_feeding, _) = s.read().track_peaks(2);
+        let (a_listening, _) = s.read().track_peaks(1);
+        let chained = energy(&buf, 0.0, 0.3);
+        assert!(
+            a_feeding > 0.05 && a_listening > 0.05,
+            "both Aux strips carry the signal: {a_feeding} {a_listening}"
+        );
+        assert!(chained > 0.01, "the chain reaches the master: {chained}");
+        // A direct path (the same note, fader up, no send) has the same energy: the signal
+        // arrives once through the chain, it is not summed with a parallel copy.
+        let (mut e2, mut tx2, _s2) = rig();
+        assert!(tx2
+            .push(Command::SetSong(Box::new(Song::new(
+                vec![strip_note(0, 2.0)],
+                vec![TrackMix::default()]
+            ))))
+            .is_ok());
+        assert!(tx2.push(Command::Play).is_ok());
+        let direct = energy(&render(&mut e2, 0.3), 0.0, 0.3);
+        assert!(
+            (chained / direct - 1.0).abs() < 0.02,
+            "the chain adds no second copy: {chained} vs {direct}"
+        );
+    }
+
+    /// Two Aux strips that feed each other's bus are a loop. It must never feed back: the mixer
+    /// clears both the onward output and the input of the looped strips, so the project is
+    /// silent and finite instead of running away.
+    #[test]
+    fn an_aux_bus_loop_is_cleared_and_stays_silent() {
+        let (mut e, mut tx, _s) = rig();
+        let mixes = vec![
+            TrackMix {
+                gain_db: -96.0,
+                ..TrackMix::default()
+            },
+            TrackMix::default(),
+            TrackMix::default(),
+        ];
+        assert!(tx
+            .push(Command::SetSong(Box::new(Song::new(
+                vec![strip_note(0, 2.0)],
+                mixes
+            ))))
+            .is_ok());
+        let mut source = Route::default();
+        source.sends[0] = SendSpec {
+            bus: 1,
+            level: 0.7,
+            pre: true,
+        };
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 0,
+                route: source
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 1,
+                route: Route {
+                    bus_in: 1,
+                    output: 3,
+                    ..Route::default()
+                }
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetRoute {
+                track: 2,
+                route: Route {
+                    bus_in: 3,
+                    output: 1,
+                    ..Route::default()
+                }
+            })
+            .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let buf = render(&mut e, 0.3);
+        assert_eq!(e.routes[1].output, 0, "the loop's onward output is cleared");
+        assert_eq!(e.routes[2].output, 0);
+        assert_eq!(e.routes[1].bus_in, 0, "the loop's input is cleared too");
+        assert_eq!(e.routes[2].bus_in, 0);
+        assert!(buf.iter().all(|x| x.is_finite()), "a loop must stay finite");
+        assert!(
+            energy(&buf, 0.0, 0.3) < 1e-6,
+            "a loop must be silent: {}",
+            energy(&buf, 0.0, 0.3)
+        );
+    }
+
+    /// A project where no Aux plays into a bus must keep exactly the old order: the strip list
+    /// is track index order, so existing renders are unchanged by the dependency ordering.
+    #[test]
+    fn aux_strips_keep_track_order_when_none_plays_into_a_bus() {
+        let (mut e, mut tx, _s) = rig();
+        assert!(tx
+            .push(Command::SetSong(Box::new(Song::new(
+                vec![],
+                vec![TrackMix::default(); 4]
+            ))))
+            .is_ok());
+        for (track, bus) in [(1u16, 1u16), (2, 2), (3, 3)] {
+            assert!(tx
+                .push(Command::SetRoute {
+                    track,
+                    route: Route {
+                        bus_in: bus,
+                        ..Route::default()
+                    }
+                })
+                .is_ok());
+        }
+        let _ = render(&mut e, 0.01);
+        assert_eq!(e.aux, vec![1, 2, 3]);
     }
 
     #[test]
