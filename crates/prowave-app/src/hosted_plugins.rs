@@ -493,6 +493,13 @@ pub fn param_count(plugin: u32) -> usize {
     instance(plugin).map_or(0, |i| i.params().len())
 }
 
+/// The Audio Unit parameter id at `index` of plug-in `plugin`: the id the plug-in itself
+/// handed out, which is what a Logic project stores for plug-in automation. `None` before the
+/// plug-in is loaded, for a format without ids, and for a sandboxed instance.
+pub fn param_id(plugin: u32, index: usize) -> Option<u32> {
+    instance(plugin).and_then(|i| i.param_id(index))
+}
+
 /// The name of parameter `index` of plug-in `plugin` ("?" when there is none).
 pub fn param_name(plugin: u32, index: usize) -> String {
     instance(plugin)
