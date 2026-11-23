@@ -2230,8 +2230,9 @@ pub fn channel_strip(
             let half = Rect::from_min_size(empty.min, vec2(empty.width(), empty.height() / 2.0));
             caption(g, half, tr("Audio FX"));
         }
-        // A send or output slot click asks for the strip it feeds (a bus, or Stereo Out). The
-        // buses that have an Aux strip are read first, before the send list is borrowed.
+        // A send click, or an Option-click on an output slot, asks for the strip it feeds (a
+        // bus, or Stereo Out). The buses that have an Aux strip are read first, before the send
+        // list is borrowed.
         let mut nav_bus: Option<u16> = None;
         let aux_buses: Vec<u16> = (0..p.tracks.len())
             .filter(|&j| p.tracks[j].kind == TrackKind::Aux)
@@ -2740,11 +2741,11 @@ fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, 
     });
 }
 
-/// A strip's Output slot: Stereo Out or a bus (an Aux strip plays that bus). An Aux strip
-/// always goes to Stereo Out. A plain click takes you to the strip this output runs into (the
-/// bus's Aux strip, or Stereo Out); Option-click or right-click opens the menu that changes it,
-/// which the hover text says. With no strip listening to the bus the click opens that menu, so
-/// the slot is never dead.
+/// A strip's Output slot: Stereo Out or a bus (an Aux strip plays that bus). A plain click opens
+/// the destination menu; Option-click or right-click takes you to the strip this output runs
+/// into (the bus's Aux strip, or Stereo Out), which the hover text says. This is the inverse of
+/// the send slot on purpose (Q12): Traven clicked Output expecting a choice, not a jump. With no
+/// strip listening to the bus a navigation click opens the menu too, so the slot is never dead.
 fn output_slot(
     ui: &Ui,
     g: &Painter,
@@ -2769,23 +2770,27 @@ fn output_slot(
     hover_wash(ui, r, &resp);
     let dest = destination(p, current);
     let alt = ui.input(|i| i.modifiers.alt);
-    if resp.clicked() && !alt && dest.is_some() {
+    // The plain click chooses; Option-click or right-click navigates (Q12's split by slot).
+    let navigate = (resp.clicked() && alt) || resp.secondary_clicked();
+    if navigate && dest.is_some() {
         *nav = Some(current);
     }
-    let want_menu = resp.secondary_clicked() || (resp.clicked() && (alt || dest.is_none()));
+    let want_menu = (resp.clicked() && !alt) || (navigate && dest.is_none());
     let mut popup = egui::Popup::menu(&resp);
     if want_menu {
         popup = popup.open_memory(Some(egui::SetOpenCommand::Toggle));
     } else if resp.clicked() {
         popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(false)));
     }
+    let mut picked: Option<u16> = None;
+    let mut new_bus = false;
     popup.show(|ui| {
         ui.set_min_width(120.0);
         if ui
             .selectable_label(current == 0, tr("Stereo Out"))
             .clicked()
         {
-            p.tracks[i].output = 0;
+            picked = Some(0);
             ui.close();
         }
         // The first buses (a bus past them is set from the project or the send menus).
@@ -2794,13 +2799,31 @@ fn output_slot(
                 .selectable_label(current == bus, trf("Bus {}", &[&bus]))
                 .clicked()
             {
-                p.tracks[i].output = bus;
+                picked = Some(bus);
                 ui.close();
             }
         }
+        ui.separator();
+        // Logic's way to a bus that does not exist yet: make it, with the Aux strip that plays
+        // it, so the destination is a strip and not a number that goes nowhere.
+        if ui.button(tr("New Bus")).clicked() {
+            new_bus = true;
+            ui.close();
+        }
     });
+    if new_bus {
+        if let Some(bus) = p.free_bus() {
+            let at = p.add_track(TrackKind::Aux);
+            p.tracks[at].aux_bus = bus;
+            p.tracks[at].name = format!("Bus {bus}");
+            p.tracks[i].output = bus;
+            p.selected_track = i;
+        }
+    } else if let Some(bus) = picked {
+        p.tracks[i].output = bus;
+    }
     resp.on_hover_text(tr(
-        "Click to show the strip this output runs into; Option-click or right-click to change it.",
+        "Click to choose where this output goes; Option-click or right-click to show the strip it feeds.",
     ));
 }
 
@@ -4743,19 +4766,60 @@ mod signal_flow_tests {
         );
     }
 
+    /// Q12: the Output slot's plain click opens the destination menu; the navigation Q5 put on
+    /// it moved to Option-click and right-click. The send slot keeps Q5's gesture.
     #[test]
-    fn clicking_an_output_takes_you_to_its_bus_or_to_stereo_out() {
+    fn the_output_slot_opens_its_menu_on_a_click_and_navigates_on_option_or_right_click() {
         let mut p = long_project(20);
         p.tracks[0].output = 3;
+        // `add_track` selects the last track; start the test on track 0 so a navigation shows.
+        p.selected_track = 0;
         let mut s = UiState::new();
         let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
         run(&mut h, &mut p, &mut s, 2);
         let r = rows_now(&p, &s);
         let out = pos2(strip_left(&s, 0) + 20.0, r.output + 8.0);
+
+        // A plain click opens the menu and does not move you off the strip.
         h.click(out, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 1);
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "a plain click opens the output menu"
+        );
+        assert_eq!(p.selected_track, 0, "a plain click does not navigate");
+        assert_eq!(s.mixer.scroll_x, 0.0, "and does not scroll");
+
+        // Option-click takes you to the bus it runs into.
+        h.click(
+            pos2(20.0, 20.0),
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        run(&mut h, &mut p, &mut s, 1);
+        h.click_with(
+            out,
+            egui::Modifiers {
+                alt: true,
+                ..egui::Modifiers::NONE
+            },
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
         run(&mut h, &mut p, &mut s, 2);
-        assert_eq!(p.selected_track, 20, "the bus it runs into is selected");
-        assert!(s.mixer.scroll_x > 0.0, "and scrolled into view");
+        assert_eq!(
+            p.selected_track, 20,
+            "Option-click selects the bus it runs into"
+        );
+        assert!(s.mixer.scroll_x > 0.0, "and scrolls it into view");
+
+        // Right-click does the same.
+        p.selected_track = 0;
+        s.mixer.scroll_x = 0.0;
+        h.right_click(out, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 2);
+        assert_eq!(
+            p.selected_track, 20,
+            "right-click selects the bus it runs into"
+        );
 
         // The same slot with the output on Stereo Out brings Stereo Out into view; the
         // selection does not jump to a track.
@@ -4764,10 +4828,48 @@ mod signal_flow_tests {
         s.mixer.scroll_x = 0.0;
         let r = rows_now(&p, &s);
         let out = pos2(strip_left(&s, 0) + 20.0, r.output + 8.0);
-        h.click(out, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        h.click_with(
+            out,
+            egui::Modifiers {
+                alt: true,
+                ..egui::Modifiers::NONE
+            },
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
         run(&mut h, &mut p, &mut s, 2);
         assert_eq!(p.selected_track, 0, "no track was selected");
         assert!(s.mixer.scroll_x > 0.0, "Stereo Out was scrolled into view");
+    }
+
+    /// Q12's menu, in the interface: Stereo Out and the buses are offered, and choosing one
+    /// routes the track to it.
+    #[test]
+    fn choosing_a_bus_in_the_output_menu_routes_the_track_to_it() {
+        let mut p = long_project(20);
+        assert_eq!(p.tracks[0].output, 0, "the track starts on Stereo Out");
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows_now(&p, &s);
+        let out = pos2(strip_left(&s, 0) + 20.0, r.output + 8.0);
+        h.click(out, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 2);
+        assert!(
+            h.find_label_rect("Stereo Out").is_some(),
+            "the menu lists Stereo Out"
+        );
+        let bus = h
+            .find_label_rect("Bus 3")
+            .expect("the menu lists the buses");
+        h.click(bus.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 1);
+        assert_eq!(
+            p.tracks[0].output, 3,
+            "choosing Bus 3 routed the track to it"
+        );
     }
 
     #[test]
