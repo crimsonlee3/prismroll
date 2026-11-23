@@ -144,6 +144,12 @@ impl std::error::Error for Error {}
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) trait Backend {
     fn params(&self) -> Vec<ParamInfo>;
+    /// The Audio Unit parameter id at `index`: the id the plug-in itself hands out, which is
+    /// what a Logic project stores for plug-in automation. `None` for a format that has no
+    /// such id (the sandboxed path and the formats without ids use this default).
+    fn param_id(&self, _index: usize) -> Option<u32> {
+        None
+    }
     /// The position (0..=1) of parameter `index` now.
     fn main_param(&self, index: usize) -> f32;
     /// Tells the plug-in's main-thread side about a move (the audio side gets it in `process`).
@@ -220,6 +226,11 @@ impl LocalInstance {
     /// The shared state, whose address identifies this instance.
     pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.0
+    }
+
+    /// The Audio Unit parameter id at `index` (see [`Backend::param_id`]).
+    pub(crate) fn param_id(&self, index: usize) -> Option<u32> {
+        self.0.backend.param_id(index)
     }
 
     fn new(backend: Box<dyn Backend>, info: PluginInfo) -> Self {
@@ -467,6 +478,18 @@ impl Instance {
     /// The parameters, in the plug-in's order.
     pub fn params(&self) -> &[ParamInfo] {
         each!(self, x => x.params())
+    }
+
+    /// The Audio Unit parameter id at `index` — the id a Logic project stores for plug-in
+    /// automation, and the key to join an imported lane to the plug-in's parameter index.
+    /// `None` until the plug-in is loaded, for a format without ids, and for a plug-in running
+    /// in its own process (the sandbox protocol does not carry the id yet).
+    pub fn param_id(&self, index: usize) -> Option<u32> {
+        match &self.0 {
+            Kind::Local(local) => local.param_id(index),
+            #[cfg(unix)]
+            Kind::Remote(_) => None,
+        }
     }
 
     /// The position (0..=1) of parameter `index` (0 when there is none).

@@ -569,6 +569,10 @@ impl Backend for AuBackend {
         self.names.clone()
     }
 
+    fn param_id(&self, index: usize) -> Option<u32> {
+        self.params.get(index).map(|param| param.id)
+    }
+
     fn main_param(&self, index: usize) -> f32 {
         let Some(param) = self.params.get(index) else {
             return 0.0;

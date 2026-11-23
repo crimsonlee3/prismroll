@@ -5,6 +5,12 @@
 //! module records them ([`tick`] and the helpers the Mixer and the effect windows call when a
 //! control is moved) and has the Automation editor window, where the points of a lane are
 //! added, moved and removed and the stretches between them are bent.
+//!
+//! A Logic import cannot address a plug-in parameter lane at import time: Logic stores the
+//! plug-in's own parameter id and our lanes address a parameter by index, and the plug-in is
+//! only loaded when the engine first plays it. Such a lane waits in
+//! [`Automation::imported`](crate::model::Automation::imported) and [`bind_imported`] moves it
+//! onto its parameter the first frame the loaded instance hands out that id.
 use crate::i18n::{tr, trf};
 use crate::mixer::{db_to_frac, frac_to_db};
 use crate::model::{AutoMode, AutoPoint, AutoTarget, Automation, Project, Track};
@@ -81,9 +87,153 @@ pub fn natural(t: &Track, target: AutoTarget, v: f32) -> f32 {
     }
 }
 
+/// A held plug-in lane that bound: what the import report needs to name it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoundLane {
+    pub track: String,
+    /// Logic's 1-based insert slot.
+    pub logic_slot: u8,
+    /// The insert's name as the mixer shows it.
+    pub insert: String,
+    /// The plug-in's own parameter id, as the import report wrote it.
+    pub parameter: u32,
+    /// The parameter's name on the loaded plug-in.
+    pub parameter_name: String,
+    pub points: usize,
+}
+
+/// Binds the plug-in parameter lanes a Logic import is holding (see
+/// [`Automation::imported`](crate::model::Automation::imported)) once their plug-in is loaded:
+/// the lane names the plug-in's own parameter id, and the loaded instance knows which of its
+/// parameter indices carries that id. Returns how many lanes bound.
+///
+/// A lane whose plug-in is not loaded yet, or whose id is not among its parameters, stays held
+/// — and stays in the import report — because no index may be invented for it. Called once a
+/// frame ([`tick`] does): the engine loads a hosted plug-in the first time it plays it, so this
+/// is the first frame after that.
+pub fn bind_imported(p: &mut Project) -> usize {
+    bind_imported_lanes(p).len()
+}
+
+/// The binding, asking each loaded plug-in once: `hosted_plugins::instance` hands out a fresh
+/// handle per call, and a plug-in can have hundreds of parameters.
+fn bind_imported_lanes(p: &mut Project) -> Vec<BoundLane> {
+    let mut lists: std::collections::HashMap<u32, Vec<(Option<u32>, String)>> =
+        std::collections::HashMap::new();
+    for track in &p.tracks {
+        for lane in &track.auto.imported {
+            if lists.contains_key(&lane.plugin) {
+                continue;
+            }
+            let list = crate::hosted_plugins::instance(lane.plugin).map(|instance| {
+                let names = instance.params();
+                (0..names.len())
+                    .map(|index| (instance.param_id(index), names[index].name.clone()))
+                    .collect()
+            });
+            lists.insert(lane.plugin, list.unwrap_or_default());
+        }
+    }
+    if lists.values().all(Vec::is_empty) {
+        return Vec::new();
+    }
+    bind_imported_with(
+        p,
+        |plugin| lists.get(&plugin).map_or(0, Vec::len),
+        |plugin, index| {
+            lists
+                .get(&plugin)
+                .and_then(|list| list.get(index).map(|(id, _)| *id))
+                .flatten()
+        },
+        |plugin, index| {
+            lists
+                .get(&plugin)
+                .and_then(|list| list.get(index).map(|(_, name)| name.clone()))
+                .unwrap_or_default()
+        },
+    )
+}
+
+/// The binding rule, with the plug-in's parameter list passed in. A held lane binds when the
+/// parameter at some index carries the lane's id **and** the lane's insert is still the plug-in
+/// the import placed there; everything else stays held. Split out from [`bind_imported`] so a
+/// test can give a fake parameter list (no Audio Unit is loaded in the test run).
+pub fn bind_imported_with(
+    p: &mut Project,
+    count: impl Fn(u32) -> usize,
+    id: impl Fn(u32, usize) -> Option<u32>,
+    name: impl Fn(u32, usize) -> String,
+) -> Vec<BoundLane> {
+    let mut bound = Vec::new();
+    for track in &mut p.tracks {
+        let track_name = track.name.clone();
+        let mut index = 0;
+        while index < track.auto.imported.len() {
+            let lane = &track.auto.imported[index];
+            let Some(insert) = track.inserts.get(lane.slot as usize) else {
+                index += 1;
+                continue;
+            };
+            // The insert may have been replaced since the import: a different plug-in number is
+            // not the plug-in the lane was saved on.
+            if insert.hosted == 0 || insert.hosted != lane.plugin {
+                index += 1;
+                continue;
+            }
+            let (plugin, parameter) = (insert.hosted, lane.parameter);
+            let found = (0..count(plugin)).find(|&param| id(plugin, param) == Some(parameter));
+            let Some(param) = found.and_then(|param| u8::try_from(param).ok()) else {
+                index += 1;
+                continue;
+            };
+            let insert_name = insert.name().to_string();
+            let lane = track.auto.imported.remove(index);
+            for point in &lane.points {
+                track.auto.set_point(
+                    AutoTarget::Fx {
+                        slot: lane.slot,
+                        param,
+                    },
+                    point.beat,
+                    point.value,
+                );
+            }
+            bound.push(BoundLane {
+                track: track_name.clone(),
+                logic_slot: lane.logic_slot,
+                insert: insert_name,
+                parameter: lane.parameter,
+                parameter_name: name(plugin, usize::from(param)),
+                points: lane.points.len(),
+            });
+        }
+    }
+    bound
+}
+
+/// Once a frame, after the playhead was read from the engine: binds what can be bound and
+/// writes what the strips that record (Write, and Touch or Latch with a control held) have
+/// now. With the import report, a lane that binds replaces its report line — which named the
+/// plug-in's raw parameter id — with the parameter's name on the loaded plug-in.
+pub fn tick_with_report(p: &mut Project, report: Option<&mut crate::logic_project::Imported>) {
+    let bound = bind_imported_lanes(p);
+    if let Some(report) = report {
+        for lane in &bound {
+            report.lane_bound(lane);
+        }
+    }
+    write_automation(p);
+}
+
 /// Once a frame, after the playhead was read from the engine: writes what the strips that
 /// record (Write, and Touch or Latch with a control held) have now.
 pub fn tick(p: &mut Project) {
+    tick_with_report(p, None);
+}
+
+/// Writes the controls the recording modes hold; `tick` has already bound what could be bound.
+fn write_automation(p: &mut Project) {
     let (beat, playing) = (p.position_beats, p.playing);
     for t in p.tracks.iter_mut() {
         if !playing {

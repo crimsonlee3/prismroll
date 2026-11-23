@@ -430,6 +430,25 @@ pub struct SendLane {
     pub points: Vec<AutoPoint>,
 }
 
+/// A plug-in parameter automation lane from a Logic import that our model cannot address yet.
+/// Logic stores the plug-in's own parameter id (an Audio Unit's `AudioUnitParameterID`); our
+/// lanes address a parameter by its index, and the index is only known once the plug-in is
+/// loaded. The lane waits here until then (see [`crate::automation::bind_imported`]); if the
+/// plug-in never loads it stays unbound and the import report says so. Not saved.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ImportedFxLane {
+    /// The insert's slot in the track's rack, as the import placed it.
+    pub slot: u8,
+    /// Logic's 1-based insert slot, for the report.
+    pub logic_slot: u8,
+    /// The hosted plug-in's number in the rack, so a changed insert is not mistaken for it.
+    pub plugin: u32,
+    /// The plug-in's parameter id, as Logic stores it.
+    pub parameter: u32,
+    /// The points, in beats; values are the parameter's position 0..=1.
+    pub points: Vec<AutoPoint>,
+}
+
 /// Automation of one channel strip: a lane for the fader (dB), one for the pan knob, one for
 /// each effect parameter and one for each send level, as points in order of beat, and what the
 /// strip is doing with them.
@@ -460,6 +479,9 @@ pub struct Automation {
     /// The beat and value last written in this pass, so the next write replaces what lies
     /// between. Not saved.
     pub last: Option<(f64, f32)>,
+    /// Plug-in parameter lanes a Logic import is holding until the plug-in is loaded and its
+    /// parameter ids are known ([`ImportedFxLane`]). Not saved.
+    pub imported: Vec<ImportedFxLane>,
 }
 
 /// Points closer than this (in beats) are written as one unless the value moves.
@@ -634,12 +656,14 @@ impl Automation {
         self.last = None;
     }
 
-    /// Removes every point of every lane.
+    /// Removes every point of every lane, including the import lanes still waiting for their
+    /// plug-in (the user asked to clear the automation, not to keep half of it).
     pub fn clear(&mut self) {
         self.volume.clear();
         self.pan.clear();
         self.fx.clear();
         self.sends.clear();
+        self.imported.clear();
         self.last = None;
     }
 

@@ -19,6 +19,10 @@
 //!   another bus, an Aux with no arrange track, and a side-chain-only send to a bus no Aux
 //!   listens to. The record layout is the Logic 11 shape measured in the `fl2logic-ref`
 //!   captures; no Logic project bytes are committed.
+//! - `SYNTHETIC_automation.logicx`: the donor plus a hand-written automation event list on its
+//!   one track's channel (fader and pan points, plus a two-point plug-in parameter lane on a
+//!   Channel EQ insert), so the reader and the import's automation groups can be checked
+//!   end to end from a project file.
 //!
 //! Run from the crate: `cargo run --example make_synthetic_fixtures --offline`.
 //!
@@ -387,6 +391,65 @@ fn wav(frames: u32, hz: f32) -> Vec<u8> {
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
     out.extend_from_slice(&data);
     out
+}
+
+/// The tick of bar 1 in an automation position (960 ticks a quarter note).
+const AUTOMATION_ORIGIN: u32 = 38_400;
+/// The end marker of an automation event list.
+const AUTOMATION_END: [u8; 16] = [
+    0xf1, 0, 0, 0, 0xff, 0xff, 0xff, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+/// A channel-strip automation point (fader byte for volume, pan byte for pan).
+fn strip_automation(tick: u32, value: u8, ctl: u8) -> Vec<u8> {
+    let mut event = vec![0u8; 16];
+    event[0] = 0x50;
+    put_u32(&mut event, 4, AUTOMATION_ORIGIN + tick);
+    event[0x0b] = value;
+    event[0x0c] = ctl;
+    event
+}
+
+/// A plug-in parameter automation point: `slot` is Logic's 1-based insert slot, `value` the
+/// parameter's normalized position and `parameter` the plug-in's parameter id.
+fn insert_automation(tick: u32, slot: u8, value: f32, parameter: u32) -> Vec<u8> {
+    let mut event = vec![0u8; 16];
+    event[0] = 0x50 + slot;
+    event[3] = 0x80;
+    put_u32(&mut event, 4, AUTOMATION_ORIGIN + tick);
+    put_u32(&mut event, 8, (f64::from(value) * 2_147_483_648.0) as u32);
+    put_u32(&mut event, 12, parameter);
+    event
+}
+
+/// Replaces the event list of the "Automation" sequence owned by environment object `owner`
+/// with `events` (the way a save with automation drawn holds them): the `qeSM` + `karT` +
+/// `qSvE` trio keeps its ids, the event list gets the points and the end marker, and the
+/// sequence is marked as holding automation.
+fn set_automation(records: &mut [Vec<u8>], owner: u32, events: &[Vec<u8>]) {
+    let at = (0..records.len().saturating_sub(2))
+        .find(|&i| {
+            tag(&records[i]) == b"qeSM"
+                && records[i].len() == 345
+                && u32_at(&records[i], 0x10e) == owner
+                && tag(&records[i + 1]) == b"karT"
+                && tag(&records[i + 2]) == b"qSvE"
+        })
+        .unwrap_or_else(|| panic!("donor has no automation sequence for owner {owner:#x}"));
+    let mut body: Vec<u8> = events.iter().flatten().copied().collect();
+    body.extend_from_slice(&AUTOMATION_END);
+    let old = records[at + 2].clone();
+    let mut sequence = old[0..36].to_vec();
+    put_u32(&mut sequence, 0x1c, body.len() as u32);
+    sequence.extend_from_slice(&body);
+    records[at + 2] = sequence;
+    // The flags a save with automation drawn carries (measured on the reference capture
+    // CAP-L5); the reader does not depend on them, but a fixture should look like a save.
+    let id = u32_at(&records[at], 0x0a);
+    put_u16(&mut records[at], 0xbd, 0x0454);
+    records[at][0xc1] = 1;
+    put_u32(&mut records[at], 0xee, id);
+    records[at][0x102] = 1;
 }
 
 struct Bundle {
@@ -890,4 +953,53 @@ fn main() {
     rt.metadata(&donor);
     rt.project_data(&header, &routing);
     rt.done();
+
+    // ---- SYNTHETIC_automation: the donor's one track with fader, pan and plug-in lanes ----
+    // The donor's track drives Environment channel 0x58 and strip 37. A Channel EQ goes on
+    // that strip at Logic's raw slot field 2 (a real save numbers the first insert 2; the
+    // plug-in lane's event type 0x51 is the 1-based slot 1). Points: the fader 0 dB → -3 dB →
+    // 0 dB over bars 1–3, pan centre → hard left, Channel EQ parameter 32 (Logic's "Master
+    // Gain") 50 % → 75 %, and Pro-Q 4 parameter 315 (its "Output Level") 50 % → 75 %.
+    let mut automation = records.clone();
+    automation.push(insert(
+        &insert_header,
+        37,
+        2,
+        "",
+        "Channel EQ",
+        Identity::Native,
+        &[],
+    ));
+    // A hosted Audio Unit in the next insert, so a plug-in lane has an insert the importer can
+    // hold the lane against until the AU is loaded (the reader and the importer's deferred
+    // binding are tested on it).
+    automation.push(insert(
+        &insert_header,
+        37,
+        3,
+        "",
+        "Pro-Q 4",
+        Identity::AudioUnit {
+            kind: "aufx",
+            subtype: "FQ4p",
+            manufacturer: "FabF",
+        },
+        &[],
+    ));
+    let events = [
+        strip_automation(0, 0x5a, 7),
+        strip_automation(960, 0x4b, 7),
+        strip_automation(1920, 0x5a, 7),
+        strip_automation(0, 64, 10),
+        strip_automation(1920, 0, 10),
+        insert_automation(0, 1, 0.5, 32),
+        insert_automation(960, 1, 0.75, 32),
+        insert_automation(0, 2, 0.5, 315),
+        insert_automation(960, 2, 0.75, 315),
+    ];
+    set_automation(&mut automation, 0x58, &events);
+    let auto_fixture = Bundle::new(&root, "SYNTHETIC_automation.logicx");
+    auto_fixture.metadata(&donor);
+    auto_fixture.project_data(&header, &automation);
+    auto_fixture.done();
 }

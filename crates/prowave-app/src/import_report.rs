@@ -126,6 +126,12 @@ mod tests {
             routing_notes: vec![
                 "Aux \"Reverb\": send to Bus 7, which no Aux listens for — a plug-in side-chain feed; Pro Wave has no side-chain input, so nothing hears it".into(),
             ],
+            automation_lanes: 2,
+            automation_points: 5,
+            automation_unplaced: vec![
+                "Track \"Pad\": insert 1 \"Channel EQ\" parameter 32 (2 points) not imported"
+                    .into(),
+            ],
         }
     }
 

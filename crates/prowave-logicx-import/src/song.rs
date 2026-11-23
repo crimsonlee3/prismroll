@@ -403,19 +403,22 @@ pub struct Song {
     /// The mixer's channel strips, one per channel, with their insert racks. Matched to the
     /// tracks by [`Strip::channel`], not by their order here.
     pub strips: Vec<Strip>,
+    /// The automation lanes, by the Environment channel of the strip that owns them.
+    pub automation: crate::automation::Automation,
 }
 
-/// One record: its tag and its whole bytes (header + payload).
-struct Record<'a> {
-    tag: [u8; 4],
-    raw: &'a [u8],
+/// One record: its tag and its whole bytes (header + payload). The automation reader
+/// ([`crate::automation`]) walks the same records.
+pub(crate) struct Record<'a> {
+    pub(crate) tag: [u8; 4],
+    pub(crate) raw: &'a [u8],
 }
 
-fn u16_at(b: &[u8], o: usize) -> Option<u16> {
+pub(crate) fn u16_at(b: &[u8], o: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?))
 }
 
-fn u32_at(b: &[u8], o: usize) -> Option<u32> {
+pub(crate) fn u32_at(b: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
 }
 
@@ -430,7 +433,7 @@ impl<'a> Record<'a> {
     fn role(&self) -> u16 {
         u16_at(self.raw, 0x06).unwrap_or(0)
     }
-    fn payload(&self) -> &'a [u8] {
+    pub(crate) fn payload(&self) -> &'a [u8] {
         let size = u32_at(self.raw, 0x1c).unwrap_or(0) as usize;
         let end = (RECORD_HEADER + size).min(self.raw.len());
         self.raw.get(RECORD_HEADER..end).unwrap_or(&[])
@@ -438,7 +441,7 @@ impl<'a> Record<'a> {
 }
 
 /// Walks the records of a `ProjectData`.
-fn records(data: &[u8]) -> Result<Vec<Record<'_>>, SongError> {
+pub(crate) fn records(data: &[u8]) -> Result<Vec<Record<'_>>, SongError> {
     if data.get(..4) != Some(&MAGIC[..]) {
         return Err(SongError::BadMagic);
     }
@@ -1460,6 +1463,9 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
         t.audio.sort_by_key(|r| r.start);
     }
     song.strips = strips;
+    // The automation sequences reference the Environment slots the tracks name, so they are
+    // read after the strips (which the environment links above already resolved).
+    song.automation = crate::automation::read(&recs);
     Ok(song)
 }
 
