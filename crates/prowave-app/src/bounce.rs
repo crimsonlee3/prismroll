@@ -37,8 +37,8 @@ pub struct RegionContent {
     notes: Vec<Note>,
     controls: Vec<Control>,
     params: RegionParams,
-    /// The audio region's part of its file (start frame, length), if it is one.
-    audio: Option<(u64, Option<u64>)>,
+    /// The audio region's part of its file (start frame, length, start trim), if it is one.
+    audio: Option<(u64, Option<u64>, u64)>,
 }
 
 impl RegionContent {
@@ -50,7 +50,10 @@ impl RegionContent {
             notes: r.notes.clone(),
             controls: r.controls.clone(),
             params: r.params,
-            audio: r.audio.as_ref().map(|a| (a.start_frame, a.len_frames)),
+            audio: r
+                .audio
+                .as_ref()
+                .map(|a| (a.start_frame, a.len_frames, a.content_offset)),
         }
     }
 
@@ -62,7 +65,10 @@ impl RegionContent {
             && self.notes == r.notes
             && self.controls == r.controls
             && self.params == r.params
-            && self.audio == r.audio.as_ref().map(|a| (a.start_frame, a.len_frames))
+            && self.audio
+                == r.audio
+                    .as_ref()
+                    .map(|a| (a.start_frame, a.len_frames, a.content_offset))
     }
 }
 

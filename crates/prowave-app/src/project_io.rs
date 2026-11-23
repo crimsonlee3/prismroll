@@ -776,6 +776,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                     }),
                     audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
                     audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
+                    audio_offset: r.audio.as_ref().map_or(0, |a| a.content_offset),
                     mute: r.params.mute,
                     quantize: r.params.quantize,
                     transpose: r.params.transpose,
@@ -981,6 +982,8 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
                             // A region cut from its file plays the part it was saved with.
                             a.start_frame = r.audio_start;
                             a.len_frames = r.audio_frames;
+                            // Older files have no offset: their regions play as they did.
+                            a.content_offset = r.audio_offset;
                             Some(a)
                         }
                         None => continue,
@@ -2595,12 +2598,17 @@ pub(crate) mod tests {
             let a = p.tracks[t].regions[0].audio.as_mut().unwrap();
             a.start_frame = 1_000;
             a.len_frames = Some(2_000);
+            a.content_offset = 250;
         }
         let path = save_project(&p, &dir.path().join("split")).unwrap();
         let (q, warnings) = open_project(&path, &ctx).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let a = q.tracks[t].regions[0].audio.as_ref().unwrap();
-        assert_eq!((a.start_frame, a.len_frames), (1_000, Some(2_000)));
+        assert_eq!(
+            (a.start_frame, a.len_frames, a.content_offset),
+            (1_000, Some(2_000), 250),
+            "a non-destructive start trim survives saving"
+        );
     }
 
     #[test]
@@ -3706,11 +3714,13 @@ mod stack_io_tests {
             assert_eq!(ins.kind, FxKind::MultiComp);
             for b in 0..3 {
                 assert_eq!(
-                    ins.params[MULTICOMP_MUTE + b], 0.0,
+                    ins.params[MULTICOMP_MUTE + b],
+                    0.0,
                     "band {b} must load unmuted"
                 );
                 assert_eq!(
-                    ins.params[MULTICOMP_SOLO + b], 0.0,
+                    ins.params[MULTICOMP_SOLO + b],
+                    0.0,
                     "band {b} must load unsoloed"
                 );
             }
@@ -3724,8 +3734,7 @@ mod stack_io_tests {
         let (doc, _) = to_doc(&p);
         let saved = &doc.tracks[0].fx[0].params;
         assert_eq!(saved.len(), FxKind::MultiComp.params().len());
-        let (back, _) =
-            from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (back, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
         assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
     }
 

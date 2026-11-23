@@ -118,7 +118,7 @@ fn start_with(p: &Project, s: &mut UiState, track: usize, region: usize, used: U
         return;
     };
     // The analysis reads the whole recording, which a piece of a split does not play.
-    if audio.plays_part() {
+    if p.tracks[track].regions[region].audio_plays_part() {
         s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
         return;
     }
@@ -169,7 +169,7 @@ pub fn start_all(p: &Project, s: &mut UiState) {
         .filter(|r| !r.params.mute)
         // A piece of a split is left out: its file is read from the start, not from the piece.
         .filter_map(|r| {
-            let a = r.audio.as_ref().filter(|a| !a.plays_part())?;
+            let a = r.audio.as_ref().filter(|_| !r.audio_plays_part())?;
             Some((a.file.clone(), map.seconds_at(p.region_start_beats(r))))
         })
         .collect();

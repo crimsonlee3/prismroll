@@ -119,6 +119,9 @@ pub struct RegionDoc {
     /// many frames it plays (none: to the end). Older files have neither: the whole file.
     pub audio_start: u64,
     pub audio_frames: Option<u64>,
+    /// How many frames of that part a non-destructive start trim hides. Files saved before
+    /// this field have 0: the region plays its part as it always did.
+    pub audio_offset: u64,
     pub mute: bool,
     /// Playback quantize grid in beats.
     pub quantize: Option<f32>,
@@ -1019,6 +1022,34 @@ mod tests {
         assert!(json.contains("\"gain_db\":-6.0"), "{json}");
         let again: ProjectDoc = serde_json::from_str(&json).unwrap();
         assert_eq!(again.tracks[0].regions[0].gain_db, -6.0);
+    }
+
+    #[test]
+    fn a_region_saved_before_the_content_offset_plays_its_part_from_the_start() {
+        // A project file written before the non-destructive trim field must load with offset 0:
+        // the region plays the part of its file it always played, not a trimmed one.
+        let json = r#"{"name":"old take","start_bar":1.0,"len_bars":2.0,"audio":"media/0_take.wav","audio_start":1000,"audio_frames":2000}"#;
+        let region: RegionDoc = serde_json::from_str(json).unwrap();
+        assert_eq!(region.audio_offset, 0);
+        assert_eq!(
+            (region.audio_start, region.audio_frames),
+            (1000, Some(2000))
+        );
+        // It is saved back with the field, so a trimmed region keeps its hidden frames.
+        let doc = ProjectDoc {
+            tracks: vec![TrackDoc {
+                regions: vec![RegionDoc {
+                    audio_offset: 500,
+                    ..region
+                }],
+                ..TrackDoc::default()
+            }],
+            ..ProjectDoc::default()
+        };
+        let json = serde_json::to_string(&doc).unwrap();
+        assert!(json.contains("\"audio_offset\":500"), "{json}");
+        let again: ProjectDoc = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.tracks[0].regions[0].audio_offset, 500);
     }
 
     #[test]

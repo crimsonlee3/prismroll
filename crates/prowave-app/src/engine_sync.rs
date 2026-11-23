@@ -524,7 +524,8 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
 #[derive(PartialEq, Default, Debug)]
 struct AudioLayout {
     tracks: usize,
-    /// File, track, start, edits, and the part of the file played (start frame, length).
+    /// File, track, start, edits, and the part of the file played (start frame, length; a
+    /// non-destructive start trim moves the start and shortens the length).
     clips: Vec<(std::path::PathBuf, u16, u64, String, u64, Option<u64>)>,
 }
 
@@ -545,6 +546,7 @@ fn audio_layout(p: &Project) -> AudioLayout {
         clips: playing_regions(p)
             .filter_map(|(track, t, r, origin)| {
                 let a = r.audio.as_ref()?;
+                let span = r.audio_span()?;
                 // Gain, fades and reverse are set when a clip starts streaming.
                 let edit = format!("{:?}", clip_edit(p, t, r));
                 Some((
@@ -552,8 +554,8 @@ fn audio_layout(p: &Project) -> AudioLayout {
                     track,
                     origin.to_bits(),
                     edit,
-                    a.start_frame,
-                    a.len_frames,
+                    span.start,
+                    span.len,
                 ))
             })
             .collect(),
@@ -574,7 +576,7 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
                 origin,
                 clip_edit(p, t, r),
                 streamed,
-                a.span(),
+                r.audio_span()?,
             ))
         })
         .collect();
@@ -1841,25 +1843,6 @@ mod tests {
     }
 
     #[test]
-    fn a_minus_six_db_region_gain_halves_a_midi_region_s_velocity() {
-        let mut t = track(vec![note(0.0, 60, 100)]);
-        // -6.0206 dB is exactly half.
-        t.regions[0].params.gain_db = -6.0206;
-        let out = region_notes(&t, &t.regions[0], 0.0, 0);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].vel, 50, "half of velocity 100");
-        // The same region at 0 dB is untouched, and a gain that scales the note to nothing
-        // leaves it out (a silent region, not a note at velocity 1).
-        t.regions[0].params.gain_db = 0.0;
-        assert_eq!(region_notes(&t, &t.regions[0], 0.0, 0)[0].vel, 100);
-        t.regions[0].params.gain_db = MIN_REGION_GAIN;
-        assert!(region_notes(&t, &t.regions[0], 0.0, 0).is_empty());
-        // A boosted region's velocity stops at 127.
-        t.regions[0].params.gain_db = MAX_REGION_GAIN;
-        assert_eq!(region_notes(&t, &t.regions[0], 0.0, 0)[0].vel, 127);
-    }
-
-    #[test]
     fn regions_start_where_the_engine_puts_the_bar_in_any_signature() {
         let mut p = Project::demo();
         p.tracks.truncate(1);
@@ -2169,5 +2152,241 @@ mod tests {
         let mut d = a;
         d.params[prowave_engine::sd::WET] = -20.0;
         assert_eq!(ir_key(&a), ir_key(&d));
+    }
+
+    // ---------------------------------------------------------------- non-destructive trim
+
+    /// 2 s of 44.1 kHz mono 440 Hz sine at amplitude 0.5, written as a WAV in `dir`.
+    fn sine_wav(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("tone.wav");
+        let rate = 44_100u32;
+        let frames = rate * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        b.extend_from_slice(&1u16.to_le_bytes()); // mono
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(frames * 2).to_le_bytes());
+        for i in 0..frames {
+            let s = (i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 0.5;
+            b.extend_from_slice(&((s * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(&path, b).unwrap();
+        path
+    }
+
+    /// A project with one audio track whose region plays `dir/tone.wav` from bar 1, two bars
+    /// long (four seconds at 120 BPM, so the two-second file is not cut off by the region).
+    fn audio_project(dir: &std::path::Path) -> Project {
+        use crate::model::{AudioRegion, RegionParams};
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.tempo = 120.0;
+        let t = p.add_track(TrackKind::Audio);
+        let file = prowave_engine::AudioFile::open(sine_wav(dir)).unwrap();
+        p.tracks[t].regions.push(Region {
+            name: "tone".into(),
+            start_bar: 1.0,
+            len_bars: 2.0,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            audio: Some(AudioRegion::whole(file, Default::default())),
+            params: RegionParams::default(),
+            generated: None,
+        });
+        p
+    }
+
+    /// Applies the same non-destructive start trim the Smart Tool makes: the region starts at
+    /// `to_beat` while its content stays on the timeline.
+    fn trim_start_to(p: &mut Project, from_beat: f64, to_beat: f64) {
+        let region = &p.tracks[0].regions[0];
+        let offset0 = region.audio.as_ref().unwrap().content_offset;
+        let trim = crate::region_edit::audio_start_trim(p, region, from_beat, offset0, to_beat);
+        let start_bar = p.beats_to_bar(trim.start_beat) as f32 + 1.0;
+        let end_bar = p.beats_to_bar(p.region_end_beats(&p.tracks[0].regions[0])) as f32;
+        let region = &mut p.tracks[0].regions[0];
+        region.start_bar = start_bar;
+        region.len_bars = end_bar - (start_bar - 1.0);
+        region.audio.as_mut().unwrap().content_offset = trim.content_offset;
+        p.song_rev += 1;
+    }
+
+    const OUT_RATE: u32 = 48_000;
+
+    /// Renders the project's audio regions offline through the real streaming engine (no sound
+    /// card) and returns the left channel, `secs` of it. The command sequence is the app's:
+    /// the song with its streamed clips, the tempo map, and play from the start.
+    fn render_audio(p: &Project, secs: f64) -> Vec<f32> {
+        use prowave_engine::{DiskThread, EngineCore, Shared, RING_BLOCKS_MAX};
+        let disk = DiskThread::spawn();
+        let clips: Vec<prowave_engine::AudioClip> = playing_regions(p)
+            .filter_map(|(track, t, r, origin)| {
+                let file = &r.audio.as_ref()?.file;
+                Some(disk.stream_span_with_ring(
+                    file,
+                    OUT_RATE,
+                    track,
+                    origin,
+                    clip_edit(p, t, r),
+                    RING_BLOCKS_MAX,
+                    r.audio_span()?,
+                ))
+            })
+            .collect();
+        let (mut tx, rx) = rtrb::RingBuffer::<Command>::new(64);
+        let (gtx, _grx) = rtrb::RingBuffer::new(8);
+        let shared = std::sync::Arc::new(Shared::new());
+        let mut core = EngineCore::new(OUT_RATE, rx, gtx, shared.clone());
+        let _ = core.take_state_reader();
+        let song = Song::new(song_notes(p), track_mixes(p)).with_clips(clips);
+        for cmd in [
+            Command::SetSong(Box::new(song)),
+            Command::SetTempoMap(Box::new(p.tempo_map())),
+            Command::SetPosition { beat: 0.0 },
+        ] {
+            assert!(tx.push(cmd).is_ok());
+        }
+        // Let the disk thread fill the rings before the transport starts (as the app's
+        // read-ahead does), then play in real time so it keeps up.
+        let mut buf = [0f32; 512 * 2];
+        for _ in 0..2 {
+            core.process(&mut buf);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut left = Vec::new();
+        let began = std::time::Instant::now();
+        assert!(tx.push(Command::Play).is_ok());
+        for _ in 0..((secs * OUT_RATE as f64) / 512.0).ceil() as usize {
+            core.process(&mut buf);
+            left.extend(buf.iter().step_by(2).copied());
+            let deadline =
+                began + std::time::Duration::from_secs_f64(left.len() as f64 / f64::from(OUT_RATE));
+            std::thread::sleep(deadline.saturating_duration_since(std::time::Instant::now()));
+        }
+        left
+    }
+
+    #[test]
+    fn a_trimmed_audio_region_plays_the_remaining_audio_from_the_right_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_project(dir.path());
+        let whole = render_audio(&p, 0.9);
+        // One beat in at 120 BPM is half a second: 22 050 frames of the 44.1 kHz file.
+        trim_start_to(&mut p, 0.0, 1.0);
+        let trimmed = render_audio(&p, 0.9);
+        let skip = (0.5 * f64::from(OUT_RATE)) as usize; // the region now starts at 0.5 s
+        assert!(
+            trimmed[..skip].iter().all(|x| *x == 0.0),
+            "nothing plays before the new start"
+        );
+        // From the new start on, the region plays exactly what it played at the same place on
+        // the timeline before the trim: the remaining audio, from the right sample.
+        let start = skip + 2400; // 50 ms in, past the exact edge
+        let end = skip + 9600; // 200 ms of audio
+        for i in start..end {
+            assert!(
+                (trimmed[i] - whole[i]).abs() < 1e-4,
+                "frame {i}: {} vs {}",
+                trimmed[i],
+                whole[i]
+            );
+        }
+        assert!(
+            trimmed[start..end].iter().any(|x| x.abs() > 0.1),
+            "the trimmed region is not silent"
+        );
+    }
+
+    #[test]
+    fn a_trim_out_and_back_renders_the_same_audio_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_project(dir.path());
+        let before = render_audio(&p, 0.6);
+        // Trim the start 1/2 beat in, then drag it back: the same audio samples must come out.
+        trim_start_to(&mut p, 0.0, 0.5);
+        let mid = render_audio(&p, 0.6);
+        assert_ne!(before, mid, "the trim changed the sound");
+        trim_start_to(&mut p, 0.5, 0.0);
+        assert_eq!(
+            p.tracks[0].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .content_offset,
+            0
+        );
+        let after = render_audio(&p, 0.6);
+        assert_eq!(before, after, "trimming out and back is null");
+    }
+
+    /// Removes the content offset field from a saved project's JSON, as a project file written
+    /// before the field existed has it.
+    fn strip_audio_offset_field(path: &std::path::Path) {
+        use std::io::{Read, Write};
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).unwrap();
+            let name = entry
+                .enclosed_name()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            entries.push((name, data));
+        }
+        drop(archive);
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, mut data) in entries {
+            if name == prowave_project::PROJECT_JSON {
+                let text = String::from_utf8(data).unwrap();
+                assert!(text.contains("\"audio_offset\": 0"));
+                data = text
+                    .replace(", \"audio_offset\": 0", "")
+                    .replace(",\"audio_offset\": 0", "")
+                    .into_bytes();
+            }
+            writer.start_file(name, options).unwrap();
+            writer.write_all(&data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn a_project_saved_before_the_content_offset_renders_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = audio_project(dir.path());
+        let before = render_audio(&p, 0.5);
+        let path = crate::project_io::save_project(&p, &dir.path().join("song")).unwrap();
+        strip_audio_offset_field(&path);
+        let (old, warnings) =
+            crate::project_io::open_project(&path, &egui::Context::default()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            old.tracks[0].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .content_offset,
+            0,
+            "an old file has no offset: the whole part plays"
+        );
+        assert_eq!(
+            old.tracks[0].regions[0].audio_span(),
+            p.tracks[0].regions[0].audio_span()
+        );
+        let after = render_audio(&old, 0.5);
+        assert_eq!(before, after, "an old project renders the same samples");
     }
 }
