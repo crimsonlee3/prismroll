@@ -57,8 +57,68 @@ input parameter, and the hardware ON/OFF switch bypasses the insert.
 
 # What these pictures are not
 
-- The board's Advanced drawers (Logic-matched threshold/ratio/knee/attack/release, side-chain,
-  make-up, limiter, oversampling, mix and the console's output model/volume) are not drawn yet:
-  the units expose the classic faceplate controls, which the conversion table maps one-to-one.
-  The engine already covers the compressor faceplate values; the drawers are the next slice.
+- ~~The board's Advanced drawers are not drawn yet~~ — they are: the pictures `<unit>-drawer-<theme>.png`
+  below show every unit with its drawers open (round 2, team `analog2`). The controls whose
+  parameters the engine does not have yet are drawn dimmed with a hover reason, not left dead.
 - The tube MEQ (the lower section of the board's Tube EQP) is a separate unit and is not built.
+
+# The Advanced drawers (team `analog2`, 2026-11-23)
+
+Fourteen pictures, `<unit>-drawer-<theme>.png`, each the whole plug-in window with the board's
+Advanced drawers open under the faceplate, in Dark and Light. The window grows by the drawer
+height, so the faceplate keeps the board's 1:1 scale (the window is the old picture plus the
+drawers: the picture heights are exactly `plate + drawer + 92` board px, ×2 in the PNG).
+
+    PROWAVE_SHOT_SCENE="mixfx:FET 76" PROWAVE_FX_THEME=dark \
+    PROWAVE_SHOT_SIZE=1600x1000 PROWAVE_FX_SHOT_METER=14 \
+    PROWAVE_FX_SHOT_DRAWER=1 PROWAVE_FX_SHOT_ANALYZER=1 PROWAVE_FX_SHOT_RECT=1 \
+    ./target/debug/prowave --layout-shots /tmp/shots
+
+`PROWAVE_FX_SHOT_DRAWER=1` starts the window with the drawers open (a picture run cannot click the
+chevron); `PROWAVE_FX_SHOT_RECT=1` prints the window rect in points so the picture can be cropped
+exactly (the shot itself is the 1600×1000 app window at 2 px a point). The cropped pictures were
+made with Pillow (`/Users/travenlee/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3`).
+
+Pillow checks (all fourteen pictures, both themes):
+
+| unit | drawer rows | window picture | drawer silk pixels (Dark / Light) | top-bar dark/light mean diff |
+|---|---|---|---|---|
+| FET 76 | compressor + side chain | 2416 × 1092 | 6358 / 43336 | 175.1 |
+| Opto 2A | compressor + side chain | 2416 × 1132 | 5226 / 42204 | 174.7 |
+| Bus VCA | compressor + side chain | 2416 × 992 | 9363 / 46341 | 174.6 |
+| Classic VCA | compressor + side chain | 2416 × 932 | 5894 / 42873 | 174.0 |
+| Console 73 | output row | 2416 × 1008 | 8628 / 13780 | 173.9 |
+| Graphic 560 | output row | 2416 × 968 | 4704 / 9856 | 173.9 |
+| Tube EQP | output row | 2416 × 1008 | 5811 / 10963 | 174.6 |
+
+- **The drawer is drawn.** The drawer area's mean colour is the board's `#0c0d10` drawer
+  ((15–19, 16–20, 19–23) in Dark; lighter in Light because the translucent window behind the
+  faceplate follows the theme), with 4 700–46 000 silk pixels (labels, values, notes) per picture.
+- **The drawer adds exactly the board's height.** Each drawer picture is 448 px taller than the
+  round-1 picture before it (224 board px = two rows at 104 px + 8 px gaps; 224 px = one row for
+  the EQP units) — measured on the Dark pairs: FET 644→1092, Opto 684→1132, Bus 544→992,
+  Classic 484→932.
+- **The chevron is in the fixed window.** The bottom-left of every plate has 196–845 light
+  pixels where the disclosure's triangle and the word "Advanced" are drawn.
+- **The chrome follows the theme, the faceplate and the drawer do not.** The top-bar strip's mean
+  colour differs by ~174 (0–255 scale) between Dark and Light, while the plate+drawer means
+  differ by 0.0.
+
+# The Opto 2A's VU switch (the METER knob, team `analog2`)
+
+Three pictures, `opto-2a-vu-<gr|input|output>-dark.png`, with `PROWAVE_FX_SHOT_VU=0|1|2` (the
+fixture only chooses which position the picture starts on — the app never reads it). The METER
+chicken-head steps through the three positions and the VU needle follows:
+
+| meter source | METER pointer angle | VU needle angle |
+|---|---|---|
+| GR (gain reduction) | −63.0° | −19.6° (14 dB on the 20 dB scale) |
+| INPUT (insert input level) | −3.5° | −8.7° |
+| OUTPUT (insert output level) | +58.0° | −48.2° |
+
+The knob's steps are the hardware's 120° switch; the needles are measured from the drawn pixels
+in the VU face. The input and output levels are the engine analyzer tap's pre/post insert peaks
+(the same numbers the stock dynamics displays use). No audio parameter moves when the switch
+does: `analog_ui::tests::the_opto_meter_switch_selects_the_meter_source_and_moves_no_parameter`
+drives the real pointer events and `analog_ui::tests::dragging_peak_reduction_changes_only_the_reduction_parameter`
+proves PEAK REDUCTION is still driven by its own knob only.
