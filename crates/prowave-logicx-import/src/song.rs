@@ -1,14 +1,21 @@
-//! Reading the musical content of a Logic `ProjectData`: tempo and signature maps, the
-//! arrange tracks, MIDI regions with their notes and controllers, and audio regions with the
-//! files they play.
+//! Reading the musical content of a Logic `ProjectData`: tempo and signature maps, the marker
+//! track, the cycle locators, the arrange tracks, MIDI regions with their notes and controllers,
+//! and audio regions with the files they play.
 //!
 //! The layout follows Jon Kubis's LogicProFormatWriter (MIT), `PROJECTDATA_FORMAT.md`:
 //! a 24-byte root header, then a flat list of records (`tag`, 36-byte header, payload size at
 //! +0x1c). Everything placed in time is a typed event in an event sequence (`qSvE`):
-//! tempo points (`0x60`), signature changes (`0x30`), region placements (`0x20` MIDI, `0x24`
-//! audio, 80 bytes, track number at +0x14) and the notes of a region (`0x90`, 32 bytes, in the
-//! sequence that shares the region's cluster index). Positions are 960 PPQ ticks: regions
-//! count from 34560, tempo points, signature changes and notes from 38400.
+//! tempo points (`0x60`), signature changes (`0x30`), markers (`0x12`), region placements
+//! (`0x20` MIDI, `0x24` audio, 80 bytes, track number at +0x14) and the notes of a region
+//! (`0x90`, 32 bytes, in the sequence that shares the region's cluster index). Positions are
+//! 960 PPQ ticks: regions count from 34560, tempo points, signature changes, markers and notes
+//! from 38400.
+//!
+//! A sequence payload is 16-byte lines: a line whose byte 7 has its top bit clear starts an
+//! event (kind `u16` at +0, tick `u32` at +4, flags at +15); a line whose byte 7 has it set
+//! continues the event before it (a `0x88` data line, a tempo curve's `0xb4` line), and a
+//! `0xf1` event ends the sequence. Reading one event per fixed stride (the old 32-byte tempo
+//! walk) drops every point after the first.
 //!
 //! The file is untrusted: every read is bounds-checked, counts are capped, and a record walk
 //! that goes out of step stops with an error instead of guessing.
@@ -57,6 +64,39 @@ pub struct Note {
     pub length: u32,
 }
 
+/// A tempo point (Logic: a node of the Tempo track): ticks from bar 1, quarter notes per
+/// minute, and whether Logic generated it for a ramp.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TempoPoint {
+    /// Ticks from bar 1 (the first point is at 0).
+    pub tick: u32,
+    pub bpm: f64,
+    /// Head byte 15 bit 0x40: a point Logic generated for a ramp, not one the user placed.
+    /// Logic stores a tempo *curve* as a run of these sampled points, not as a slope.
+    pub ramp: bool,
+}
+
+/// A marker on the Marker track (Logic: Global Tracks > Marker).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marker {
+    /// Ticks from bar 1.
+    pub tick: u32,
+    pub name: String,
+    /// The length Logic stores, in ticks; 1 is its "to the next marker" length (shown as ∞).
+    pub length: u32,
+}
+
+/// The cycle (left/right locators) and whether Cycle mode is on, in ticks from bar 1.
+///
+/// Logic stores the two locators swapped when the Skip Cycle button moved them (there is no
+/// skip flag): `right < left` is a project saved in that state, kept as stored here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cycle {
+    pub left: u32,
+    pub right: u32,
+    pub on: bool,
+}
+
 /// A controller, pitch bend or channel pressure event in a MIDI region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -85,6 +125,11 @@ pub struct MidiRegion {
     pub start: u32,
     /// Length in ticks.
     pub length: u32,
+    /// Logic's region colour, as the palette index it stores (never RGB). A colour chosen in
+    /// Logic's Color window is `24 + swatch`; Logic's automatic colours are below 24 (9 on a
+    /// MIDI region, 16 on an audio region, measured on real saves). 0 when the record carries
+    /// no colour byte.
+    pub color: u8,
     pub notes: Vec<Note>,
     pub controls: Vec<Control>,
 }
@@ -95,6 +140,9 @@ pub struct AudioRegion {
     pub name: String,
     /// Ticks from bar 1.
     pub start: u32,
+    /// Logic's region colour palette index (see [`MidiRegion::color`]); 16 is Logic's
+    /// automatic audio-region colour.
+    pub color: u8,
     /// The file's name and the folder Logic recorded for it (relative `Audio Files`, or a
     /// path).
     pub file_name: String,
@@ -249,10 +297,17 @@ pub struct Track {
 /// The musical content of a project.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Song {
-    /// Tempo points: (ticks from bar 1, quarter notes per minute). The first is at 0.
-    pub tempos: Vec<(u32, f64)>,
+    /// Tempo points: (ticks from bar 1, quarter notes per minute). The first is at 0; a
+    /// tempo curve is a run of points, each holding until the next (Logic stores the curve
+    /// sampled, not as a slope).
+    pub tempos: Vec<TempoPoint>,
     /// Time signatures: (ticks from bar 1, numerator, denominator). The first is at 0.
     pub signatures: Vec<(u32, u8, u8)>,
+    /// The Marker track, in time order.
+    pub markers: Vec<Marker>,
+    /// The cycle locators and whether Cycle is on; `None` when the project has no cycle
+    /// range stored (or no song record to read it from).
+    pub cycle: Option<Cycle>,
     pub tracks: Vec<Track>,
     /// The mixer's channel strips, one per channel, with their insert racks. Matched to the
     /// tracks by [`Strip::channel`], not by their order here.
@@ -271,6 +326,10 @@ fn u16_at(b: &[u8], o: usize) -> Option<u16> {
 
 fn u32_at(b: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+
+fn u64_at(b: &[u8], o: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?))
 }
 
 impl<'a> Record<'a> {
@@ -759,55 +818,333 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
     strips
 }
 
+/// The 16-byte filler a sequence event has when it carries no `0x88` data line.
+const ZERO_LINE: [u8; 16] = [0u8; 16];
+
+/// One event of a sequence payload (`qSvE`).
+#[derive(Clone, Copy)]
+struct SeqEvent<'a> {
+    kind: u16,
+    tick: u32,
+    /// The event's first 16-byte line (kind at +0, tick at +4, flags at +15).
+    head: &'a [u8],
+    /// The first `0x88` continuation line (the event's data), or zeros when it has none.
+    data: &'a [u8],
+}
+
+/// The events of a sequence payload, in order. A 16-byte line whose byte 7 has its top bit
+/// clear starts an event (kind `u16` at +0, tick `u32` at +4); a line whose top bit is set
+/// continues the event before it (the `0x88` data line, a tempo curve's `0xb4` line, the
+/// all-zero `0xb1` line); a `0xf1` event ends the sequence.
+fn sequence_events(body: &[u8]) -> Vec<SeqEvent<'_>> {
+    let mut out = Vec::new();
+    let mut head: Option<&[u8]> = None;
+    let mut data: Option<&[u8]> = None;
+    for line in body.chunks_exact(16) {
+        if line[7] & 0x80 != 0 {
+            if head.is_some() && data.is_none() && line[7] == 0x88 {
+                data = Some(line);
+            }
+            continue;
+        }
+        if let Some(head) = head.take() {
+            out.push(SeqEvent {
+                kind: u16_at(head, 0).unwrap_or(0),
+                tick: u32_at(head, 4).unwrap_or(0),
+                head,
+                data: data.take().unwrap_or(&ZERO_LINE),
+            });
+        }
+        if u16_at(line, 0) == Some(0xF1) {
+            break;
+        }
+        head = Some(line);
+    }
+    if let Some(head) = head {
+        out.push(SeqEvent {
+            kind: u16_at(head, 0).unwrap_or(0),
+            tick: u32_at(head, 4).unwrap_or(0),
+            head,
+            data: data.unwrap_or(&ZERO_LINE),
+        });
+    }
+    out
+}
+
+/// The tempo track: the sequence whose first event is a tempo point (kind `0x60`). Every point
+/// is kept, in time order — a Logic tempo curve is a run of points (see [`TempoPoint::ramp`]).
+fn read_tempos(recs: &[Record<'_>]) -> Vec<TempoPoint> {
+    let Some(body) = recs
+        .iter()
+        .filter(|r| &r.tag == b"qSvE")
+        .map(Record::payload)
+        .find(|body| {
+            body.len() >= 32
+                && u16_at(body, 0) == Some(0x60)
+                && (5_000..=9_900_000).contains(&u32_at(body, 0x10).unwrap_or(0))
+        })
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<TempoPoint> = sequence_events(body)
+        .into_iter()
+        .filter(|e| e.kind == 0x60)
+        .filter_map(|e| {
+            let bpm = f64::from(u32_at(e.data, 0)?) / 10_000.0;
+            (5.0..=990.0).contains(&bpm).then(|| TempoPoint {
+                tick: e.tick.saturating_sub(EVENT_ORIGIN),
+                bpm,
+                ramp: e.head.get(15).is_some_and(|flags| flags & 0x40 != 0),
+            })
+        })
+        .collect();
+    out.sort_by_key(|t| t.tick);
+    out
+}
+
+/// The Signature track: the sequence whose first event is a meter change (kind `0x30`). The
+/// numerator is the byte at head +0x0c, the denominator is 2^the byte at head +0x0b. The first
+/// event's tick is 0; later ones count from 38400 (bar 1). A `0x32` event beside them is the
+/// key signature, not a meter.
+fn read_signatures(recs: &[Record<'_>]) -> Vec<(u32, u8, u8)> {
+    let Some(body) = recs
+        .iter()
+        .filter(|r| &r.tag == b"qSvE")
+        .map(Record::payload)
+        .find(|body| body.len() >= 16 && u16_at(body, 0) == Some(0x30))
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<(u32, u8, u8)> = sequence_events(body)
+        .into_iter()
+        .filter(|e| e.kind == 0x30)
+        .filter_map(|e| {
+            let exp = *e.head.get(0x0b)?;
+            let num = *e.head.get(0x0c)?;
+            (exp <= 6 && (1..=64).contains(&num)).then(|| {
+                (e.tick.saturating_sub(EVENT_ORIGIN), num, 1u8 << exp)
+            })
+        })
+        .collect();
+    out.sort_by_key(|s| s.0);
+    out.dedup_by_key(|s| s.0);
+    out
+}
+
+/// The marker track: the sequence triple right after the one whose first event is kind
+/// `0x11` (every project Logic makes carries both; the marker one is empty until a marker is
+/// made). Markers are `0x12` events: the head's tick, then the text record's slot at data +0,
+/// the kind at +8 and the length at +12. Names are `qSxT` records: the slot in the record
+/// header, the text at payload +98 (plain, or an RTF document Logic's rename writes).
+fn read_markers(recs: &[Record<'_>]) -> Vec<Marker> {
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, r) in recs.iter().enumerate() {
+        match &r.tag {
+            b"qeSM" => start = Some(i),
+            b"qSvE" => {
+                if let Some(s) = start.take() {
+                    pairs.push((s, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    let first_kind = |pair: &(usize, usize)| -> Option<u16> {
+        u16_at(recs[pair.1].payload(), 0)
+    };
+    let marker = pairs
+        .iter()
+        .position(|pair| first_kind(pair) == Some(0x11))
+        .and_then(|i| pairs.get(i + 1));
+    let Some(&(_, seq)) = marker else {
+        return Vec::new();
+    };
+    let mut names: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
+    for r in recs.iter().filter(|r| &r.tag == b"qSxT") {
+        let slot = u32::from(u16_at(r.raw, 0x0a).unwrap_or(0));
+        let text = cstr_at(r.payload(), 98, 4096);
+        names.insert(slot, rtf_text(&text));
+    }
+    let mut out: Vec<Marker> = sequence_events(recs[seq].payload())
+        .into_iter()
+        .filter(|e| e.kind == 0x12)
+        .map(|e| {
+            let slot = u32_at(e.data, 0).unwrap_or(0);
+            Marker {
+                tick: e.tick.saturating_sub(EVENT_ORIGIN),
+                name: names.get(&slot).cloned().unwrap_or_default(),
+                length: u32_at(e.data, 12).unwrap_or(0),
+            }
+        })
+        .collect();
+    out.sort_by_key(|m| m.tick);
+    out
+}
+
+/// Logic's text for a `qSxT` record: the plain string, or the visible text of the RTF document
+/// its rename writes (font and colour tables, control words and escapes dropped).
+fn rtf_text(text: &str) -> String {
+    let text = text.trim_end_matches('\0');
+    if !text.starts_with("{\\rtf") {
+        return text.to_string();
+    }
+    // Groups whose content is not the document's text.
+    const SKIP: [&str; 8] = [
+        "fonttbl",
+        "colortbl",
+        "expandedcolortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "header",
+        "footer",
+    ];
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    // One entry per open group: the control word that opened it, when it is one whose content
+    // is skipped.
+    let mut skip: Vec<bool> = Vec::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                skip.push(false);
+                i += 1;
+            }
+            b'}' => {
+                if skip.pop().is_some_and(|s| s) {
+                    // Leaving a skipped group; nothing to emit.
+                }
+                i += 1;
+            }
+            b'\\' => {
+                // A control word, a control symbol or a hex escape.
+                let rest = &bytes[i + 1..];
+                match rest.first() {
+                    Some(b'\'') => {
+                        let hex = |b: u8| (b as char).to_digit(16);
+                        if let (Some(h), Some(l)) = (
+                            rest.get(1).and_then(|b| hex(*b)),
+                            rest.get(2).and_then(|b| hex(*b)),
+                        ) {
+                            let byte = (h * 16 + l) as u8;
+                            if !skip.contains(&true) {
+                                out.push_str(&String::from_utf8_lossy(&[byte]));
+                            }
+                            i += 4;
+                            continue;
+                        }
+                        i += 2;
+                    }
+                    Some(b'u') => {
+                        // \uNNNN? — a signed 16-bit code unit, then an ignorable character.
+                        let mut j = 2;
+                        let neg = rest.get(1) == Some(&b'-');
+                        if neg {
+                            j += 1;
+                        }
+                        let mut value: i32 = 0;
+                        while let Some(d) = rest.get(j).and_then(|b| (*b as char).to_digit(10)) {
+                            value = value * 10 + d as i32;
+                            j += 1;
+                        }
+                        let signed = if neg { -value } else { value };
+                        let value = signed as i16 as i32;
+                        if !skip.contains(&true) {
+                            if let Some(c) = char::from_u32(value as u32) {
+                                out.push(c);
+                            }
+                        }
+                        while rest.get(j) == Some(&b'?') {
+                            j += 1;
+                        }
+                        i += 1 + j;
+                    }
+                    Some(b'\\' | b'{' | b'}') => {
+                        if !skip.contains(&true) {
+                            out.push(rest[0] as char);
+                        }
+                        i += 2;
+                    }
+                    _ => {
+                        // A control word: letters, then an optional number, then a space.
+                        let mut j = 1;
+                        while rest.get(j).is_some_and(|b| b.is_ascii_alphabetic()) {
+                            j += 1;
+                        }
+                        let word = std::str::from_utf8(&rest[..j]).unwrap_or("");
+                        if SKIP.contains(&word) {
+                            if let Some(last) = skip.last_mut() {
+                                *last = true;
+                            }
+                        }
+                        if rest.get(j) == Some(&b'-') {
+                            j += 1;
+                        }
+                        while rest.get(j).is_some_and(|b| b.is_ascii_digit()) {
+                            j += 1;
+                        }
+                        if rest.get(j) == Some(&b' ') {
+                            j += 1;
+                        }
+                        // \par and \line are line breaks; other words are formatting.
+                        if matches!(word, "par" | "line") && !skip.contains(&true) {
+                            out.push('\n');
+                        }
+                        i += 1 + j;
+                    }
+                }
+            }
+            b'\r' | b'\n' => {
+                i += 1;
+            }
+            c => {
+                if !skip.contains(&true) {
+                    out.push(c as char);
+                }
+                i += 1;
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+/// The cycle locators and the Cycle switch, from the song record (`gnoS`). The locators are
+/// ticks from bar 1 at payload +400/+408 (Logic mirrors them at +1100/+1108); the Cycle switch
+/// is byte +194 (mirrored at +894); +416/+424 are the punch in/out locators, +432 the project
+/// start. Those are the measured Logic 12 positions (the same in Logic 11 saves).
+fn read_cycle(recs: &[Record<'_>]) -> Option<Cycle> {
+    let pay = recs
+        .iter()
+        .find(|r| &r.tag == b"gnoS")
+        .map(Record::payload)?;
+    if pay.len() < 409 {
+        return None;
+    }
+    let left = u64_at(pay, 400)?;
+    let right = u64_at(pay, 408)?;
+    // A project that never had a cycle range stores zeros; a real locator is an absolute tick
+    // (bar 1 is 38400), so anything past a day of ticks is not one.
+    let limit = 960u64 * 60 * 60 * 24 * 4;
+    if left == 0 && right == 0 || left > limit || right > limit {
+        return None;
+    }
+    Some(Cycle {
+        left: left.min(u64::from(u32::MAX)) as u32,
+        right: right.min(u64::from(u32::MAX)) as u32,
+        on: pay[194] != 0,
+    })
+}
+
 /// Reads the musical content of a `ProjectData` file.
 pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
     let recs = records(data)?;
     let mut song = Song::default();
-
-    // Tempo: the event sequence whose payload starts with a tempo point.
-    for r in recs.iter().filter(|r| &r.tag == b"qSvE") {
-        let body = r.payload();
-        if body.get(..4) != Some(&[0x60, 0, 0, 0][..]) {
-            continue;
-        }
-        let mut i = 0;
-        while body.get(i..i + 4) == Some(&[0x60, 0, 0, 0][..]) && i + 32 <= body.len() {
-            let pos = u32_at(body, i + 4).unwrap_or(EVENT_ORIGIN);
-            let bpm = f64::from(u32_at(body, i + 0x10).unwrap_or(1_200_000)) / 10_000.0;
-            if (5.0..=999.0).contains(&bpm) {
-                song.tempos.push((pos.saturating_sub(EVENT_ORIGIN), bpm));
-            }
-            i += 32;
-        }
-        break;
-    }
-    // Signatures: an 80-byte header with the first, then one 48-byte record per change.
-    for r in recs.iter().filter(|r| &r.tag == b"qSvE") {
-        let body = r.payload();
-        if body.get(..4) != Some(&[0x30, 0, 0, 0][..]) || body.len() < 80 {
-            continue;
-        }
-        let sig = |b: &[u8], o: usize| -> Option<(u8, u8)> {
-            let exp = *b.get(o + 0x0b)?;
-            let num = *b.get(o + 0x0c)?;
-            (exp <= 6 && (1..=64).contains(&num)).then(|| (num, 1u8 << exp))
-        };
-        if let Some((num, den)) = sig(body, 0) {
-            song.signatures.push((0, num, den));
-        }
-        let mut i = 80;
-        while body.get(i..i + 4) == Some(&[0x30, 0, 0, 0][..]) && i + 48 <= body.len() {
-            if let (Some(pos), Some((num, den))) = (u32_at(body, i + 4), sig(body, i)) {
-                song.signatures
-                    .push((pos.saturating_sub(EVENT_ORIGIN), num, den));
-            }
-            i += 48;
-        }
-        break;
-    }
-    song.tempos.sort_by_key(|t| t.0);
-    song.signatures.sort_by_key(|s| s.0);
-    song.signatures.dedup_by_key(|s| s.0);
+    song.tempos = read_tempos(&recs);
+    song.signatures = read_signatures(&recs);
+    song.markers = read_markers(&recs);
+    song.cycle = read_cycle(&recs);
 
     // Channel-strip objects of the environment: their names are the tracks' names.
     let mut strip_names = std::collections::HashMap::new();
@@ -853,6 +1190,7 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
     let strips = read_strips(&recs);
 
     // MIDI region records by their cluster index: the placement names the index, not an id.
+    // The region's colour is a palette index nine bytes past the padded name.
     let mut region_by_idx = std::collections::HashMap::new();
     for r in recs
         .iter()
@@ -864,7 +1202,10 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
         let Some(length) = u32_at(r.raw, end + 0x3c) else {
             continue;
         };
-        region_by_idx.entry(r.idx()).or_insert((name, length));
+        let color = r.raw.get(end + 9).copied().unwrap_or(0);
+        region_by_idx
+            .entry(r.idx())
+            .or_insert((name, length, color));
     }
     let content_of = |idx: u32| {
         recs.iter()
@@ -910,12 +1251,13 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
                         // `idx = child << 18`. (`+0x10` is the channel object, not a link.)
                         let child = u32_at(body, i + 0x20).unwrap_or(0) / 4;
                         if let Some(idx) = child.checked_mul(0x40000) {
-                            if let Some((name, length)) = region_by_idx.get(&idx) {
+                            if let Some((name, length, color)) = region_by_idx.get(&idx) {
                                 let (notes, controls) = content_of(idx);
                                 track.midi.push(MidiRegion {
                                     name: name.clone(),
                                     start,
                                     length: *length,
+                                    color: *color,
                                     notes,
                                     controls,
                                 });
@@ -985,6 +1327,7 @@ fn audio_region(region: Option<&Record>, file: Option<&Record>, start: u32) -> O
     Some(AudioRegion {
         name,
         start,
+        color: *pay.get(3).unwrap_or(&0),
         file_name,
         folder,
         trim_in,

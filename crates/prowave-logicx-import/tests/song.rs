@@ -4,7 +4,9 @@
 //! `fixtures/ATTRIBUTION.md`): one software-instrument track named `Inst 1` holding one 4/4 bar
 //! with three notes — C1, C3 and C5 at velocities 32, 64 and 100 on beats 1, 2 and 3.
 
-use prowave_logicx_import::song::{read_song, PluginKind, Song, SongError, Strip, TrackKind};
+use prowave_logicx_import::song::{
+    read_song, PluginKind, Song, SongError, Strip, TempoPoint, TrackKind,
+};
 use std::path::PathBuf;
 
 fn fixture() -> Vec<u8> {
@@ -47,7 +49,14 @@ fn track_strip<'a>(song: &'a Song, name: &str) -> &'a Strip {
 #[test]
 fn reads_the_tempo_map_and_time_signature() {
     let song = song();
-    assert_eq!(song.tempos, vec![(0, 120.0)]);
+    assert_eq!(
+        song.tempos,
+        vec![TempoPoint {
+            tick: 0,
+            bpm: 120.0,
+            ramp: false,
+        }]
+    );
     assert_eq!(song.signatures, vec![(0, 4, 4)]);
 }
 
@@ -322,4 +331,85 @@ fn reads_a_three_four_project() {
     assert_eq!(midi[1].start, 5760);
     assert_eq!(midi[1].length, 2880);
     assert_eq!(midi[1].notes.len(), 3);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The synthetic arrangement project: a tempo point run, two markers, the cycle locators and a
+// region colour. Every one is read whole, not just the first item of its list.
+
+/// The tempo track keeps every point: 120 at bar 1, 60 at bar 2 (beat 4) and 90 at bar 3
+/// (beat 8). The old 32-byte walk stopped after the first event because a tempo event is
+/// head + data line + an optional curve line (32, 48 or 64 bytes), not a fixed stride.
+#[test]
+fn reads_every_tempo_point_of_a_curve_not_only_the_first() {
+    let song = synthetic_song("SYNTHETIC_arrangement.logicx");
+    let points: Vec<(u32, f64, bool)> = song
+        .tempos
+        .iter()
+        .map(|t| (t.tick, t.bpm, t.ramp))
+        .collect();
+    assert_eq!(points, vec![(0, 120.0, false), (3840, 60.0, false), (7680, 90.0, false)]);
+}
+
+/// The marker track: the sequence right after the one whose events are type 0x11. "Intro" is
+/// a plain text record, "Chorus" the RTF document a rename writes; ticks count from bar 1.
+#[test]
+fn reads_the_markers_with_their_names_positions_and_lengths() {
+    let song = synthetic_song("SYNTHETIC_arrangement.logicx");
+    let markers: Vec<(u32, &str, u32)> = song
+        .markers
+        .iter()
+        .map(|m| (m.tick, m.name.as_str(), m.length))
+        .collect();
+    assert_eq!(markers, vec![(0, "Intro", 0), (7680, "Chorus", 1)]);
+}
+
+/// The cycle locators are ticks from bar 1 in the song record (+400/+408), and the Cycle
+/// switch is its byte +194. Logic's mirror copies at +1100/+1108 hold the same pair.
+#[test]
+fn reads_the_cycle_locators_and_the_cycle_switch() {
+    let song = synthetic_song("SYNTHETIC_arrangement.logicx");
+    assert_eq!(
+        song.cycle,
+        Some(prowave_logicx_import::song::Cycle {
+            left: 42_240,
+            right: 57_600,
+            on: true,
+        })
+    );
+    // A project with no cycle range (the donor's default pair is kept, but the reader takes
+    // what the record says): the donor's own record carries bar 1 to bar 5.
+    let donor = song_of("F4b_midinotes.logicx");
+    assert_eq!(
+        donor.cycle,
+        Some(prowave_logicx_import::song::Cycle {
+            left: 38_400,
+            right: 53_760,
+            on: false,
+        })
+    );
+}
+
+/// A region's colour is a palette index, not RGB: the ninth byte past the padded name of its
+/// `qeSM`. The fixture gives the bar-1 region 36 = 24 + 12, the value a Color-window swatch
+/// writes.
+#[test]
+fn reads_a_region_colour_palette_index() {
+    let song = synthetic_song("SYNTHETIC_arrangement.logicx");
+    let region = &song.tracks[0].midi[0];
+    assert_eq!(region.name, "Inst 1");
+    assert_eq!(region.color, 36);
+    // A single track's other regions keep Logic's automatic colour 9.
+    assert!(song.tracks[0].midi.iter().skip(1).all(|r| r.color == 9));
+}
+
+/// The fixture read straight from its `ProjectData`.
+fn song_of(name: &str) -> Song {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+        .join("Alternatives/000/ProjectData");
+    let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    read_song(&data).expect("the fixture decodes")
 }
