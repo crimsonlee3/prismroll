@@ -689,3 +689,32 @@ Decided:
   own switch (Q14) and is unaffected by the output's.
 - **Size:** S–M.
 
+---
+
+## Q29 — Solo and mute for every track at once, in the mixer's toolbar
+
+> "In the mixer view next to where it says send faders on … we should definitely have a solo/mute so I
+> can solo or unmute all the tracks at once."
+
+A pair of buttons in the mixer's toolbar, beside the view and **Sends on Faders** controls:
+
+- **Mute All** — mutes every strip; clicking again **restores the mutes that were on before**, it does not
+  blindly unmute everything (that is what makes it safe to use mid-mix).
+- **Solo All** — solos every strip; clicking again clears the solos, restoring the ones that were set
+  before it was pressed.
+- **Both are toggles with a visible state** (lit while active), and the strip buttons keep showing the
+  truth — a strip that was already muted before "Mute All" is still muted after it is released, and one
+  that the user mutes while Mute All is on stays muted when it is released.
+- **Solo and mute together keep the engine's current rule** (a mute wins over another strip's solo), so
+  pressing Solo All while some strips are muted must not produce silence by accident — the expected
+  result is "everything audible", and the acceptance tests exactly that.
+- Not saved with the project: these are mixer actions, not a mix state.
+
+- **Where:** `mixer.rs` (toolbar buttons and the remembered per-strip states), `UiState` (the two toggles
+  and the stacks of states), `engine_sync` only if the mute/solo push needs it, 16 locales.
+- **Accept:** Mute All silences everything and releasing it returns the exact previous mute pattern; Solo
+  All makes everything audible (including strips muted before) and releasing returns the previous solo
+  pattern; a strip toggled while either is active is not lost when the toggle is released; both buttons
+  read as on while they are.
+- **Size:** S–M.
+
