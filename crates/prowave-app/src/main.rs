@@ -394,7 +394,11 @@ impl UiState {
         self.tracks.tool = tool;
         self.tracks.cmd_tool = cmd_tool;
         self.tracks.save_tools = save_tools;
+        // The Mixer panel's dragged height is a window preference, not project state: it
+        // survives a new or reopened project.
+        let mixer_height = self.mixer.height;
         self.mixer = mixer::MixerView::default();
+        self.mixer.height = mixer_height;
         self.group_watch.reset();
         self.inspector = inspector::InspectorView::default();
         self.piano = piano_roll::PianoView::default();
@@ -1717,13 +1721,35 @@ impl eframe::App for App {
                 .show(ui, |ui| event_list::show(ui, p, s));
         }
         if s.show_mixer || s.bottom == Bottom::PianoRoll {
-            // About half of the space under the control bar (500 points at most), so the Tracks
-            // area keeps room on short screens, but never less than a whole channel strip tall:
-            // a shorter panel cut every strip's fader off at the bottom (issue #36). The Piano
-            // Roll can be pulled taller; the mixer has a fixed height, as in Logic. (It follows
-            // the window, so it is never outside its range when the window shrinks.)
+            // The Mixer is a resizable bottom panel (Traven: shorter or taller, up to the whole
+            // view): its top edge is the drag handle in `mixer::show`, and `MixerView::height`
+            // is the height the user dragged it to (persisted in `mixer.txt`). With no height
+            // set it takes about half of the space under the control bar (500 points at most),
+            // so the Tracks area keeps room on short screens, but never less than a whole
+            // channel strip tall: a shorter panel cut every strip's fader off at the bottom
+            // (issue #36). The Tracks area under the panel reflows through the layout, and the
+            // panel follows the window, so it is never outside its range when the window
+            // shrinks. The Piano Roll keeps its own resizable panel.
             let room = ui.available_height();
             let usual = (room * 0.48).clamp(160.0, 500.0);
+            s.mixer.room = room;
+            // Layout pictures of the Mixer at a chosen height: `PROWAVE_MIXER_HEIGHT`
+            // (`min`, `mid`, `max` or points) sets the height for a `--layout-shots` run.
+            #[cfg(not(test))]
+            {
+                if let Ok(spec) = std::env::var("PROWAVE_MIXER_HEIGHT") {
+                    let min = mixer::min_panel_height(p, &s.mixer);
+                    let height = match spec.trim().to_ascii_lowercase().as_str() {
+                        "min" | "short" => Some(min),
+                        "max" | "full" => Some(room),
+                        "mid" | "half" => Some(((min + room) / 2.0).clamp(min, room)),
+                        other => other.trim().parse::<f32>().ok().map(|h| h.clamp(min, room)),
+                    };
+                    if let Some(height) = height {
+                        s.mixer.height = Some(height);
+                    }
+                }
+            }
             let panel = egui::Panel::bottom("bottom").frame(egui::Frame::new());
             let panel = if s.bottom == Bottom::Mixer {
                 panel
@@ -1736,6 +1762,15 @@ impl eframe::App for App {
                 Bottom::Mixer => mixer::show(ui, p, s, &meters),
                 Bottom::PianoRoll => piano_roll::show(ui, p, s),
             });
+            // The Mixer's drag handle changed the panel's height: write the user's choice as
+            // soon as the pointer lets go, so the next session opens the same layout.
+            if s.mixer.height_dirty && !ctx.input(|i| i.pointer.any_down()) {
+                s.mixer.height_dirty = false;
+                mixer::panel_prefs::PanelPrefs {
+                    height: s.mixer.height,
+                }
+                .save();
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
@@ -2848,6 +2883,7 @@ fn main() -> eframe::Result {
             let mut audio_error = None;
             let mut midi_out = None;
             let prefs = audio_prefs::AudioPrefs::load();
+            let mixer_prefs = mixer::panel_prefs::PanelPrefs::load();
             let sync = match open_output(&prefs) {
                 Ok((e, fell_back)) => {
                     if fell_back {
@@ -2871,14 +2907,16 @@ fn main() -> eframe::Result {
                     None
                 }
             };
+            let mut ui = UiState::new();
+            ui.audio_prefs = prefs;
+            // The Mixer panel's height is a window preference, not part of the project: it is
+            // the height the user dragged the panel to last session (none: automatic).
+            ui.mixer.height = mixer_prefs.height;
             let mut app = App {
                 saved: file_commands::content(&project),
                 history: undo::History::new(&project),
                 project,
-                ui: UiState {
-                    audio_prefs: prefs,
-                    ..UiState::new()
-                },
+                ui,
                 sync,
                 bounce: None,
                 region_bounce: None,

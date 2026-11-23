@@ -40,6 +40,9 @@ const STRIP_FOOTER_H: f32 = 50.0;
 /// The shortest fader that still shows its scale and has a useful travel. A shorter one is
 /// what a too-short Mixer panel left on screen (see [`min_panel_height`]).
 const MIN_FADER_H: f32 = 72.0;
+/// The strip at the very top of the Mixer that drags the panel taller or shorter. The toolbar's
+/// own buttons start 6 points down, so the strip overlaps nothing.
+const RESIZE_HANDLE_H: f32 = 6.0;
 
 fn toolbar_bg() -> Color32 {
     palette::palette().bar
@@ -157,6 +160,17 @@ pub struct MixerView {
     pub fx_sweep: Option<(usize, bool)>,
     /// A `--layout-shots` scene keeps this insert menu open: (strip, slot). Never set by the app.
     pub shot_menu: Option<(usize, usize)>,
+    /// The Mixer panel's height the user dragged it to, in points, or `None` for the automatic
+    /// height (about half the room under the control bar). The top edge above the toolbar is
+    /// the drag handle (Logic: the Mixer is a resizable bottom panel); double-clicking it goes
+    /// back to the automatic height. Kept across sessions — see [`panel_prefs`].
+    pub height: Option<f32>,
+    /// The room the panel may take this frame, in points: set by the window layout before the
+    /// panel is shown, so the drag handle can stop at the full window. 0 when the Mixer has not
+    /// been laid out yet.
+    pub room: f32,
+    /// The drag handle changed the height; the app saves it when the pointer is released.
+    pub height_dirty: bool,
 }
 
 /// A plug-in being dragged: from (strip, slot), and whether it is copied.
@@ -200,6 +214,9 @@ impl Default for MixerView {
             fx_drop: None,
             fx_sweep: None,
             shot_menu: None,
+            height: None,
+            room: 0.0,
+            height_dirty: false,
         }
     }
 }
@@ -964,11 +981,139 @@ pub fn min_panel_height(p: &Project, v: &MixerView) -> f32 {
 }
 
 /// The height of the Mixer's bottom panel when `room` points are left under the control bar:
-/// about half the room, 500 at most (a taller panel would only stretch the faders and meters),
-/// but never less than a whole strip needs. The panel never takes more than the room there is.
+/// the height the user dragged the panel to, or about half the room, 500 at most (a taller
+/// panel would only stretch the faders and meters). It is never less than a whole strip needs
+/// nor more than the room there is — so the panel can be a piece of the view or the whole view,
+/// and the Tracks area under it reflows to whatever is left.
 pub fn panel_height(room: f32, p: &Project, v: &MixerView) -> f32 {
     let usual = (room * 0.48).clamp(160.0, 500.0);
-    usual.max(min_panel_height(p, v)).min(room.max(0.0))
+    let wanted = v.height.unwrap_or(usual);
+    wanted
+        .max(min_panel_height(p, v))
+        .min(room.max(0.0))
+}
+
+/// The Mixer's top-edge drag handle: drag it up for a taller panel (down for a shorter one),
+/// from a whole strip to the whole window; the Tracks area under it reflows through the layout
+/// in `main.rs`, which lays the panel out from [`panel_height`]. Double-click goes back to the
+/// automatic height. The user's height is saved by the app to `mixer.txt` when the pointer is
+/// released ([`panel_prefs`]), so the next session opens the same layout.
+fn resize_handle(ui: &Ui, area: Rect, p: &Project, v: &mut MixerView) {
+    let h = RESIZE_HANDLE_H.min(area.height()).max(1.0);
+    let strip = Rect::from_min_size(area.min, vec2(area.width(), h));
+    let resp = ui.interact(strip, id("mixer", "resize"), Sense::click_and_drag());
+    let min = min_panel_height(p, v);
+    // The whole window: everything under the control bar that the other panels leave. When the
+    // app has not told the panel its room (`room` 0), the panel's own height is the most it can
+    // grow to.
+    let max = v.room.max(area.height()).max(min);
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    if resp.dragged() {
+        // Per-frame pointer movement, so the top edge stays under the pointer while the panel
+        // is re-laid out under it every frame.
+        let dy = ui.input(|i| i.pointer.delta().y);
+        let want = (area.height() - dy).clamp(min, max);
+        if v.height != Some(want) {
+            v.height = Some(want);
+            v.height_dirty = true;
+            ui.ctx().request_repaint();
+        }
+    }
+    if resp.double_clicked() {
+        v.height = None;
+        v.height_dirty = true;
+    }
+    // The grip: two short lines at the panel's top edge, in the label ink so they read as a
+    // handle on the dark bar, and in the accent while the pointer is on them (or dragging).
+    let g = ui.painter_at(strip);
+    let c = pos2(strip.center().x, strip.top() + h / 2.0);
+    let col = if resp.hovered() || resp.dragged() {
+        palette::palette().accent
+    } else {
+        palette::palette().label
+    };
+    for d in [-1.5f32, 1.5] {
+        g.line_segment(
+            [pos2(c.x - 20.0, c.y + d), pos2(c.x + 20.0, c.y + d)],
+            Stroke::new(1.0, col),
+        );
+    }
+    resp.on_hover_text(tr(
+        "Drag the top edge to resize the Mixer; double-click for the default height.",
+    ));
+}
+
+/// The Mixer panel's height across sessions: `<config folder>/prowave/mixer.txt`, one
+/// `height=<points>` line when the user has dragged the panel (no line: the automatic height).
+pub mod panel_prefs {
+    use std::path::PathBuf;
+
+    /// The height the user dragged the Mixer panel to, in points; `None` for the automatic
+    /// height (about half the room under the control bar).
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct PanelPrefs {
+        pub height: Option<f32>,
+    }
+
+    /// The saved height's bounds. The real bounds come from the window — the strips' minimum and
+    /// the room under the control bar — so this only keeps a damaged or hand-edited `mixer.txt`
+    /// from asking for something absurd; [`super::panel_height`] clamps to the window anyway.
+    pub const MIN_HEIGHT: f32 = 160.0;
+    pub const MAX_HEIGHT: f32 = 4000.0;
+
+    impl PanelPrefs {
+        /// The saved height, or the automatic one when nothing is saved (or the file is bad).
+        pub fn load() -> Self {
+            let text = file()
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .unwrap_or_default();
+            Self::parse(&text)
+        }
+
+        /// Best effort: a height that cannot be saved is not worth interrupting the user for.
+        pub fn save(&self) {
+            let Some(file) = file() else { return };
+            let result = file
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&file, self.to_text()));
+            if let Err(e) = result {
+                tracing::warn!("could not save the Mixer panel height: {e}");
+            }
+        }
+
+        /// Reads `height=<points>` lines. Other lines, a missing number and a non-finite one are
+        /// ignored; a number outside [`MIN_HEIGHT`]..=[`MAX_HEIGHT`] is clamped.
+        pub fn parse(text: &str) -> Self {
+            let mut prefs = Self::default();
+            for line in text.lines() {
+                let line = line.trim_end_matches('\r');
+                if let Some(v) = line.strip_prefix("height=") {
+                    if let Ok(v) = v.trim().parse::<f32>() {
+                        if v.is_finite() && v > 0.0 {
+                            prefs.height = Some(v.clamp(MIN_HEIGHT, MAX_HEIGHT));
+                        }
+                    }
+                }
+            }
+            prefs
+        }
+
+        /// The file's text: the height line, or nothing for the automatic height.
+        pub fn to_text(&self) -> String {
+            match self.height {
+                Some(h) if h.is_finite() && h > 0.0 => format!("height={h:.1}\n"),
+                _ => String::new(),
+            }
+        }
+    }
+
+    /// `<config folder>/prowave/mixer.txt`.
+    fn file() -> Option<PathBuf> {
+        Some(crate::recent_files::config_dir()?.join("mixer.txt"))
+    }
 }
 
 /// The strip's send slots, one per row: the sends it has, then one empty slot to add another.
@@ -3241,6 +3386,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             NameStyle::Coloured,
         );
     }
+    // The drag handle goes last, so it sits above the toolbar's buttons at the panel's top edge.
+    resize_handle(ui, area, &*p, v);
 }
 
 #[cfg(test)]
@@ -3867,6 +4014,145 @@ mod tests {
         assert!(
             painted_text(&shapes, "Compressor", comp_row).is_none(),
             "the caption must not sit under a filled slot"
+        );
+    }
+
+    /// The Mixer panel can be dragged taller and shorter from its top edge, from a whole strip
+    /// to the whole window, and the app keeps the height for the next session.
+    #[test]
+    fn the_mixer_panel_drags_taller_and_shorter_from_its_top_edge() {
+        let mut p = mixer_project();
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 1200.0);
+        let layout = |ui: &mut Ui, p: &mut Project, s: &mut UiState| {
+            let room = ui.available_height();
+            s.mixer.room = room;
+            let height = panel_height(room, p, &s.mixer);
+            egui::Panel::bottom("bottom")
+                .exact_size(height)
+                .frame(egui::Frame::new())
+                .show(ui, |ui| show(ui, p, s, &meters));
+        };
+        for _ in 0..2 {
+            h.frame(vec![], |ui| layout(ui, &mut p, &mut s));
+        }
+        let min = min_panel_height(&p, &s.mixer);
+        let start = panel_height(1200.0, &p, &s.mixer);
+        assert!(start > min, "the automatic panel is taller than a strip");
+        // Grab the handle at the panel's top edge and pull it down 60 points: the panel gets
+        // that much shorter.
+        let top = 1200.0 - start;
+        let handle = pos2(500.0, top + 2.0);
+        h.drag(
+            &[handle, handle + vec2(0.0, 30.0), handle + vec2(0.0, 60.0)],
+            PointerButton::Primary,
+            |ui| layout(ui, &mut p, &mut s),
+        );
+        let after = s.mixer.height.expect("the drag sets a height");
+        assert!(
+            (after - (start - 60.0)).abs() <= 3.0,
+            "dragged down 60 from {start}: got {after}"
+        );
+        assert!(s.mixer.height_dirty, "the new height must be saved");
+        // Pull it down much further: it stops at the shortest panel that shows a whole strip,
+        // never cutting the faders off.
+        let top = 1200.0 - after;
+        let handle = pos2(500.0, top + 2.0);
+        h.drag(
+            &[handle, handle + vec2(0.0, 300.0)],
+            PointerButton::Primary,
+            |ui| layout(ui, &mut p, &mut s),
+        );
+        assert_eq!(s.mixer.height, Some(min), "the minimum is a whole strip");
+        // Pull it up past the top: it stops at the whole window (the Tracks area is then gone).
+        let top = 1200.0 - min;
+        let handle = pos2(500.0, top + 2.0);
+        h.drag(
+            &[
+                handle,
+                handle - vec2(0.0, 400.0),
+                handle - vec2(0.0, 900.0),
+            ],
+            PointerButton::Primary,
+            |ui| layout(ui, &mut p, &mut s),
+        );
+        assert_eq!(
+            s.mixer.height,
+            Some(s.mixer.room),
+            "the maximum is the whole window"
+        );
+        // Double-click the handle: back to the automatic height.
+        let handle = pos2(500.0, 2.0);
+        let click = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame(
+            vec![egui::Event::PointerMoved(handle)],
+            |ui| layout(ui, &mut p, &mut s),
+        );
+        h.frame(
+            vec![click(handle, true), click(handle, false)],
+            |ui| layout(ui, &mut p, &mut s),
+        );
+        h.frame(
+            vec![click(handle, true), click(handle, false)],
+            |ui| layout(ui, &mut p, &mut s),
+        );
+        assert_eq!(s.mixer.height, None, "double-click goes back to automatic");
+    }
+
+    /// The height the user dragged to is used by [`panel_height`], kept inside the whole
+    /// strip's minimum and the room there is (a shorter window does not lose the panel off the
+    /// bottom).
+    #[test]
+    fn a_saved_mixer_height_is_kept_inside_the_window() {
+        let p = mixer_project();
+        let mut v = MixerView::default();
+        let min = min_panel_height(&p, &v);
+        assert_eq!(panel_height(2000.0, &p, &v), 500.0, "automatic height");
+        // A height between the minimum and the room is used as is.
+        let room = 900.0;
+        v.height = Some(700.0);
+        assert_eq!(panel_height(room, &p, &v), 700.0);
+        // Below the minimum: a whole strip still shows.
+        v.height = Some(100.0);
+        assert_eq!(panel_height(room, &p, &v), min);
+        // Above the room: the panel cannot take more than the window has.
+        v.height = Some(5000.0);
+        assert_eq!(panel_height(room, &p, &v), room);
+        // The window shrinks under the panel: it follows the room instead of hanging off it.
+        assert_eq!(panel_height(300.0, &p, &v), 300.0);
+        assert_eq!(panel_height(0.0, &p, &v), 0.0);
+        // The full window is allowed: it leaves the Tracks area no room but is not clipped.
+        assert_eq!(panel_height(1200.0, &p, &v), 1200.0);
+    }
+
+    /// The Mixer height survives a restart: `mixer.txt` holds one `height=` line, and a
+    /// damaged file falls back to the automatic height.
+    #[test]
+    fn the_mixer_height_survives_a_restart() {
+        use super::panel_prefs::PanelPrefs;
+        let saved = PanelPrefs { height: Some(612.0) };
+        assert_eq!(PanelPrefs::parse(&saved.to_text()), saved);
+        let auto = PanelPrefs::default();
+        assert_eq!(auto.to_text(), "", "automatic height saves no line");
+        assert_eq!(PanelPrefs::parse(&auto.to_text()), auto);
+        // Other lines are ignored, junk numbers are ignored, and an absurd one is clamped.
+        assert_eq!(PanelPrefs::parse("height=480\nother=1\n"), PanelPrefs { height: Some(480.0) });
+        assert_eq!(PanelPrefs::parse("height=abc\n"), PanelPrefs::default());
+        assert_eq!(PanelPrefs::parse("height=-5\n"), PanelPrefs::default());
+        assert_eq!(PanelPrefs::parse("height=NaN\n"), PanelPrefs::default());
+        assert_eq!(
+            PanelPrefs::parse("height=999999\n"),
+            PanelPrefs { height: Some(super::panel_prefs::MAX_HEIGHT) }
+        );
+        assert_eq!(
+            PanelPrefs::parse("height=1\n"),
+            PanelPrefs { height: Some(super::panel_prefs::MIN_HEIGHT) }
         );
     }
 
