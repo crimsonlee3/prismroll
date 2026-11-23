@@ -130,6 +130,17 @@ fn display_rect(win: Rect) -> Rect {
     )
 }
 
+/// The window state key of the effect window's position: the floating window is moved only from
+/// its top bar, by the app, so the position is ours to keep.
+fn fx_window_pos_id(ti: usize, slot: usize) -> egui::Id {
+    egui::Id::unique(("fx_window_pos", ti, slot))
+}
+
+/// The window state key of the top bar drag's pointer motion, waiting for the window's end.
+fn fx_window_drag_id(ti: usize, slot: usize) -> egui::Id {
+    egui::Id::unique(("fx_window_bar_drag", ti, slot))
+}
+
 /// Draws the effect window for the insert the Mixer opened, if any.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let Some((ti, slot)) = s.mixer.fx_window else {
@@ -217,20 +228,43 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     // selected speed on the GUI copy, once per frame (frame-rate independent via `stable_dt`).
     let dt = ctx.input(|i| i.stable_dt);
     let live = view.smoothed_analyzer(&live, dt);
-    egui::Window::new(title)
+    // The insert's own input and output peaks from the engine's analyzer tap (the tap watches
+    // the open window's slot): the Opto 2A's VU switch shows them, and the stock displays draw
+    // the same numbers. Before the tap has published anything they are silence.
+    let (face_in_peak, face_out_peak) = live
+        .history
+        .as_ref()
+        .map_or((0.0, 0.0), |h| (h.peak(), h.output_peak()));
+    // The window is movable only from its top bar. A `Window` without a title bar falls back
+    // to "drag anywhere", which is what made a press on a knob drag the whole window (and the
+    // knob along with it); the built-in drag is off and `top_bar` registers the bar as the
+    // window's own handle. The position is kept in egui's memory per strip slot.
+    let window_pos_id = fx_window_pos_id(ti, slot);
+    let stored_pos = ctx.data_mut(|d| d.get_temp::<Pos2>(window_pos_id));
+    let mut window = egui::Window::new(title)
         .id(egui::Id::unique("fx_window"))
         .title_bar(false)
         .open(&mut open)
         .resizable(false)
-        .frame(frame)
-        .show(ctx, |ui| {
+        .movable(false)
+        .frame(frame);
+    if let Some(pos) = stored_pos {
+        window = window.current_pos(pos);
+    }
+    let shown = window.show(ctx, |ui| {
             let body = fx_look::window_frame(ui);
             body.show(ui, |ui| {
                 // The window is laid out at the mockup's own size, then the whole layer is
                 // scaled by S/M/L/XL. Scaling as one picture keeps every display, knob and
                 // label in the mockup's proportions; at M the transform is the identity and
                 // the look is exactly the mockup's.
-                let base = window_size(edited.kind);
+                // The analog set's Advanced drawers grow the fixed window by the board's
+                // drawer height instead of scrolling inside it.
+                let mut base = window_size(edited.kind);
+                if crate::analog_ui::is_analog(edited.kind) {
+                    base.y +=
+                        crate::analog_ui::drawer_window_extra(ui.ctx(), ti, slot, edited.kind);
+                }
                 let scale = view.size_scale();
                 let (win, _) = ui.allocate_exact_size(base, Sense::hover());
                 win_rect = win;
@@ -252,6 +286,8 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                         slot,
                         beat,
                         reduction,
+                        face_in_peak,
+                        face_out_peak,
                         &mut edits,
                     );
                 } else {
@@ -318,10 +354,31 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     if close {
         open = false;
     }
+    // The bar drag's frame of pointer motion is applied here, one frame after the press (as
+    // egui's own title-bar drag does): the window then follows the pointer without the rest of
+    // the window's content moving under a knob drag.
+    let actual_pos = shown.map_or(win_rect.min, |r| r.response.rect.min);
+    let bar_drag = ctx
+        .data_mut(|d| d.remove_temp::<egui::Vec2>(fx_window_drag_id(ti, slot)))
+        .unwrap_or_default();
+    ctx.data_mut(|d| d.insert_temp(window_pos_id, actual_pos + bar_drag));
     view.store(ctx, ti, slot);
     // The body's rect, kept for the layout tests and for anything that has to place a window
     // on top of it.
     ctx.data_mut(|d| d.insert_temp(FxView::rect_key(ti, slot), win_rect));
+    // A picture run cannot see egui's memory: `PROWAVE_FX_SHOT_RECT=1` prints the window rect
+    // (in points) once per frame so the picture can be cropped to the window exactly. Never
+    // read by the app itself.
+    #[cfg(not(test))]
+    if std::env::var("PROWAVE_FX_SHOT_RECT").is_ok() {
+        eprintln!(
+            "PROWAVE_FX_RECT {:.2} {:.2} {:.2} {:.2}",
+            win_rect.left(),
+            win_rect.top(),
+            win_rect.width(),
+            win_rect.height()
+        );
+    }
     finish(ctx, p, s, ti, slot, insert, edited, edits, open);
 }
 
@@ -346,6 +403,29 @@ fn top_bar(
     fx_look::paint_bar(painter, bar, true);
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
+    // The window's drag handle: dragging the bar's free area moves the window. This is
+    // registered before the bar's own controls, so a press on the power switch, the preset
+    // field or a button is theirs and never a window move.
+    let window_drag = ui.interact(
+        bar,
+        egui::Id::unique(("fx_window_bar", ti, slot)),
+        Sense::click_and_drag(),
+    );
+    if window_drag.dragged() {
+        let delta = ctx.input(|i| i.pointer.delta());
+        let mut pending = ctx
+            .data_mut(|d| d.get_temp::<egui::Vec2>(fx_window_drag_id(ti, slot)))
+            .unwrap_or_default();
+        pending += delta;
+        ctx.data_mut(|d| d.insert_temp(fx_window_drag_id(ti, slot), pending));
+    }
+    if window_drag.hovered() {
+        ctx.set_cursor_icon(if window_drag.dragged() {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::Grab
+        });
+    }
 
     // Power (Logic: the blue switch at the left of the header), then the logo and name. The
     // hosted plug-in windows and Space Designer have the same switch in their top bar.
@@ -11281,6 +11361,115 @@ mod tests {
             show(ui.ctx(), &mut p, &mut s, &meters)
         });
         assert!(!p.tracks[0].inserts[0].bypass);
+    }
+
+    /// A press on an analog faceplate control must never move the window: dragging a knob
+    /// turns the knob and leaves the window where it is; the window moves only from its top
+    /// bar. (Before the fix, a title-bar-less `Window` fell back to drag-anywhere, so the same
+    /// press moved the whole window and the knob read as frozen.)
+    #[test]
+    fn a_knob_press_never_moves_the_analog_window_but_the_top_bar_does() {
+        use crate::ui_test::Harness;
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Fet76)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        // Room for the window to move in: a narrower screen pins it against the edge.
+        let mut h = Harness::new(1400.0, 1000.0);
+        let mut frame =
+            |h: &mut Harness, p: &mut Project, s: &mut UiState, events: Vec<egui::Event>| {
+                h.frame(events, |ui| show(ui.ctx(), p, s, &meters));
+            };
+        for _ in 0..4 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        let rect = |h: &Harness| {
+            h.ctx
+                .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+                .unwrap_or(Rect::NOTHING)
+        };
+        let before = rect(&h);
+        // The FET 76 is the kit: its window is the kit's 892-wide surface, not the board's 1208.
+        let kit_w = crate::analog_ui::plate_width(FxKind::Fet76) + 2.0 * crate::analog_ui::SIDE;
+        assert!(
+            (before.width() - kit_w).abs() < 1.0,
+            "the kit window laid out: {before:?}"
+        );
+        let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // The FET 76's INPUT knob, from the kit manifest → its screen position in the window
+        // (the kit is centred with SIDE padding and sits PAD below the 44-point top bar).
+        let (input_x, input_y) =
+            crate::analog_ui::kit_knob_center("input_gain").expect("the kit's INPUT knob");
+        let knob = pos2(
+            before.left() + crate::analog_ui::SIDE + input_x,
+            before.top() + fx_look::TOP_BAR_H + 7.0 + input_y,
+        );
+        let path: Vec<Pos2> = (0..=8).map(|i| knob - vec2(0.0, i as f32 * 5.0)).collect();
+        for _ in 0..2 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        frame(&mut h, &mut p, &mut s, vec![press(path[0], true)]);
+        let mut edits_seen = 0.0f32;
+        for pos in &path[1..] {
+            frame(&mut h, &mut p, &mut s, vec![egui::Event::PointerMoved(*pos)]);
+            edits_seen = p.tracks[0].inserts[0].params[0];
+        }
+        frame(&mut h, &mut p, &mut s, vec![press(*path.last().unwrap(), false)]);
+        frame(&mut h, &mut p, &mut s, vec![]);
+        let after_knob = rect(&h);
+        assert!(
+            (after_knob.min - before.min).length() < 0.5,
+            "dragging the INPUT knob moved the window: {before:?} → {after_knob:?}"
+        );
+        assert!(
+            (edits_seen - 0.0).abs() > 0.5,
+            "dragging the INPUT knob did not turn it: {edits_seen}"
+        );
+        // Empty plate artwork is not a window handle either: press and drag there (the kit's
+        // top-left corner has no control).
+        let art = pos2(
+            after_knob.left() + crate::analog_ui::SIDE + 40.0,
+            after_knob.top() + fx_look::TOP_BAR_H + 7.0 + 60.0,
+        );
+        let path: Vec<Pos2> = (0..=5).map(|i| art + vec2(0.0, i as f32 * 8.0)).collect();
+        frame(&mut h, &mut p, &mut s, vec![egui::Event::PointerMoved(path[0])]);
+        frame(&mut h, &mut p, &mut s, vec![press(path[0], true)]);
+        for pos in &path[1..] {
+            frame(&mut h, &mut p, &mut s, vec![egui::Event::PointerMoved(*pos)]);
+        }
+        frame(&mut h, &mut p, &mut s, vec![press(*path.last().unwrap(), false)]);
+        frame(&mut h, &mut p, &mut s, vec![]);
+        let after_art = rect(&h);
+        assert!(
+            (after_art.min - after_knob.min).length() < 0.5,
+            "dragging empty faceplate art moved the window: {after_knob:?} → {after_art:?}"
+        );
+        // The top bar's free area (between the name and the preset field) moves the window.
+        let bar = pos2(after_art.left() + 300.0, after_art.top() + 22.0);
+        let path: Vec<Pos2> = (0..=6).map(|i| bar + vec2(i as f32 * 10.0, 0.0)).collect();
+        frame(&mut h, &mut p, &mut s, vec![egui::Event::PointerMoved(path[0])]);
+        frame(&mut h, &mut p, &mut s, vec![press(path[0], true)]);
+        for pos in &path[1..] {
+            frame(&mut h, &mut p, &mut s, vec![egui::Event::PointerMoved(*pos)]);
+        }
+        frame(&mut h, &mut p, &mut s, vec![press(*path.last().unwrap(), false)]);
+        frame(&mut h, &mut p, &mut s, vec![]);
+        let after_bar = rect(&h);
+        let moved = after_bar.min.x - after_art.min.x;
+        assert!(
+            (moved - 60.0).abs() < 3.0,
+            "dragging the top bar moved the window by {moved} px, not 60: {after_art:?} → {after_bar:?}"
+        );
+        assert!(
+            (p.tracks[0].inserts[0].params[0] - edits_seen).abs() < 1e-6,
+            "dragging the top bar moved a parameter"
+        );
     }
 
     #[test]
