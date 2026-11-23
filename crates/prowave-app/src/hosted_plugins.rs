@@ -243,13 +243,22 @@ pub fn state(plugin: u32) -> Option<Vec<u8>> {
 }
 
 /// The delay plug-in `plugin` puts on the sound, in samples: its own and the block the engine
-/// feeds it in (the block counts before the plug-in is loaded, and when it cannot be).
+/// feeds it in (the block counts before the plug-in is loaded, and when it cannot be). This is
+/// the background-track block; a live track's block is the device callback size, see
+/// [`latency_samples_with_block`].
 pub fn latency_samples(plugin: u32) -> usize {
+    latency_samples_with_block(plugin, PLUGIN_BLOCK)
+}
+
+/// The delay plug-in `plugin` puts on the sound when the engine feeds it `block`-frame blocks:
+/// the live track's device callback size, or [`PLUGIN_BLOCK`] on every other track. The
+/// mixer's delay compensation needs this so a live chain's shorter latency is made up for.
+pub fn latency_samples_with_block(plugin: u32, block: usize) -> usize {
     let own = with_slot(plugin, |slot| {
         slot.instance.as_ref().map_or(0, |i| i.latency_samples())
     })
     .unwrap_or(0);
-    PLUGIN_BLOCK + own
+    block.saturating_add(own)
 }
 
 /// Plug-in `plugin` as an effect the engine can run at `sample_rate`, loading it the first time

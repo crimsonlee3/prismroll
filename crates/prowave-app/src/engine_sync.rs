@@ -8,8 +8,8 @@ use crate::model::{
 use crate::patches::synth_patch;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
-    NoteEvent, Pdc, Route, SendSpec, SfPlayer, Song, SynthPatch, TrackMix, MAX_MONITORS,
-    MAX_TRACKS,
+    NoteEvent, Pdc, Route, SendSpec, SfPlayer, Song, SynthPatch, TrackMix, LIVE_TRACK_WORDS,
+    MAX_MONITORS, MAX_TRACKS, PLUGIN_BLOCK,
 };
 
 /// The player for a track's SoundFont preset. The file's first preset plays if it has none
@@ -93,6 +93,18 @@ pub struct EngineSync {
     /// The plug-in revision the chains were last built for (see `plugins::revision`): when a
     /// missing plug-in is installed again, the strips that use hosted plug-ins are rebuilt.
     plugin_rev: u64,
+    /// The tracks the engine was told are live (the ones the user is playing through), and the
+    /// device callback size their hosted plug-ins run at. A live track's hosted plug-ins use
+    /// the callback block; every other track keeps [`PLUGIN_BLOCK`].
+    live: [u64; LIVE_TRACK_WORDS],
+    live_block: usize,
+    /// The track whose hosted-plug-in editor window is open (a live track). Kept here so the
+    /// engine module needs no UI types; the app sets it before each sync.
+    live_focus: Option<usize>,
+    /// A bounce is running: no track is live, so the engine renders every hosted plug-in at
+    /// [`PLUGIN_BLOCK`] and the file is exactly the one the old path wrote (the live buffer
+    /// would move the mix by the block difference of the bounced track).
+    live_suspended: bool,
 }
 
 /// The settings that change the impulse response of a Space Designer (not Predelay, Dry, Wet,
@@ -294,14 +306,23 @@ fn automation_unchanged(p: &Project, sent: &[AutoLane]) -> bool {
     it.next().is_none()
 }
 
-/// The delay every effect of the strip puts on the sound, in samples.
+/// The delay every effect of the strip puts on the sound, in samples (background tracks: a
+/// hosted plug-in is fed [`PLUGIN_BLOCK`]-frame blocks). Tests only: the sync path always
+/// knows which tracks are live and calls [`latency_of_with`].
+#[cfg(test)]
 fn latency_of(t: &Track, sample_rate: f32) -> usize {
+    latency_of_with(t, sample_rate, PLUGIN_BLOCK)
+}
+
+/// [`latency_of`] with the block a hosted plug-in of this strip is fed: the device callback
+/// size on a live track, [`PLUGIN_BLOCK`] on a background one.
+fn latency_of_with(t: &Track, sample_rate: f32, hosted_block: usize) -> usize {
     t.inserts
         .iter()
         .filter(|i| !i.bypass)
         .map(|i| {
             if i.hosted != 0 {
-                crate::hosted_plugins::latency_samples(i.hosted)
+                crate::hosted_plugins::latency_samples_with_block(i.hosted, hosted_block)
             } else {
                 // The effect's own delay depends on its parameters (an oversampled drive
                 // reports the latency of its half-band filters).
@@ -316,12 +337,50 @@ fn latency_of(t: &Track, sample_rate: f32) -> usize {
 /// Strips whose effects look ahead delay the sound; the others wait for them so everything
 /// stays in time. The signal sent to a bus is aligned too, and an Aux strip's own effects
 /// are made up for after the fader.
+#[cfg(test)]
 fn pdc_plan(p: &Project, sample_rate: f32) -> Vec<(usize, usize)> {
+    pdc_plan_with(p, sample_rate, &[0; LIVE_TRACK_WORDS], PLUGIN_BLOCK)
+}
+
+/// The live-track mask as engine words.
+fn is_live(mask: &[u64; LIVE_TRACK_WORDS], track: usize) -> bool {
+    track < MAX_TRACKS && mask[track / 64] & (1u64 << (track % 64)) != 0
+}
+
+/// Which tracks are live now: record-armed, input-monitored, selected, or with a hosted
+/// plug-in editor window open. These run their hosted plug-ins at the device callback size;
+/// `mask_of` is what the engine gets in [`Command::SetLiveTracks`].
+fn live_mask_of(p: &Project, focus: Option<usize>) -> [u64; LIVE_TRACK_WORDS] {
+    let mut mask = [0u64; LIVE_TRACK_WORDS];
+    for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
+        if t.rec || t.monitor || i == p.selected_track || focus == Some(i) {
+            mask[i / 64] |= 1u64 << (i % 64);
+        }
+    }
+    mask
+}
+
+/// [`pdc_plan`] with the live tracks known: a live strip's hosted plug-ins are one device
+/// callback late, so the plan aligns the rest of the project to that shorter latency.
+fn pdc_plan_with(
+    p: &Project,
+    sample_rate: f32,
+    live: &[u64; LIVE_TRACK_WORDS],
+    live_block: usize,
+) -> Vec<(usize, usize)> {
     let sounds = |t: &Track| !matches!(t.kind, TrackKind::Vca | TrackKind::Folder);
     let lat: Vec<usize> = p
         .tracks
         .iter()
-        .map(|t| latency_of(t, sample_rate))
+        .enumerate()
+        .map(|(i, t)| {
+            let block = if is_live(live, i) {
+                live_block
+            } else {
+                PLUGIN_BLOCK
+            };
+            latency_of_with(t, sample_rate, block)
+        })
         .collect();
     let (mut plain, mut aux) = (0, 0);
     for (i, _) in p.tracks.iter().enumerate().filter(|(_, t)| sounds(t)) {
@@ -675,13 +734,54 @@ impl EngineSync {
             automation: Vec::new(),
             retry: false,
             plugin_rev: crate::hosted_plugins::revision(),
+            live: [0; LIVE_TRACK_WORDS],
+            live_block: 0,
+            live_focus: None,
+            live_suspended: false,
         };
         sync.push(p);
         sync
     }
 
+    /// The track whose hosted-plug-in editor window is open (a live track), set by the app
+    /// before [`EngineSync::sync`]; `None` when no hosted editor is on screen.
+    pub fn set_live_focus(&mut self, track: Option<usize>) {
+        self.live_focus = track;
+    }
+
+    /// A bounce is running (or ended): while it runs no track is live, so the mix and the file
+    /// are what the old path made regardless of which track is selected. Set by the app before
+    /// [`EngineSync::sync`].
+    pub fn set_live_suspended(&mut self, suspended: bool) {
+        self.live_suspended = suspended;
+    }
+
+    /// Tells the engine which tracks are live when that set, or the device callback size its
+    /// hosted plug-ins run at, changed. Nothing is sent when neither did (the common case).
+    fn push_live_tracks(&mut self, p: &Project) {
+        let mask = if self.live_suspended {
+            [0u64; LIVE_TRACK_WORDS]
+        } else {
+            live_mask_of(p, self.live_focus)
+        };
+        let frames = self.engine.state().block_frames as usize;
+        let block = if frames == 0 {
+            128
+        } else {
+            frames.clamp(1, PLUGIN_BLOCK)
+        };
+        if mask == self.live && block == self.live_block {
+            return;
+        }
+        if self.send(Command::SetLiveTracks { mask }) {
+            self.live = mask;
+            self.live_block = block;
+        }
+    }
+
     /// Call once per frame: push UI-side changes to the engine, then pull the playhead back.
     pub fn sync(&mut self, p: &mut Project) {
+        self.push_live_tracks(p);
         let counted = !self.playing && p.playing && p.recording && p.count_in;
         let seek_done = self.push(p);
         if counted && self.playing {
@@ -1077,8 +1177,9 @@ impl EngineSync {
                 self.routes[i] = route;
             }
         }
-        // Delay compensation follows the effects (a limiter looks ahead).
-        let plan = pdc_plan(p, sr);
+        // Delay compensation follows the effects (a limiter looks ahead, a live strip's
+        // hosted plug-ins are only one callback late).
+        let plan = pdc_plan_with(p, sr, &self.live, self.live_block.max(1));
         self.pdc.resize(n, (0, 0));
         for (i, want) in plan.iter().copied().enumerate().take(n) {
             if self.pdc[i] != want {
@@ -2169,5 +2270,73 @@ mod tests {
         let mut d = a;
         d.params[prowave_engine::sd::WET] = -20.0;
         assert_eq!(ir_key(&a), ir_key(&d));
+    }
+
+    #[test]
+    fn the_live_tracks_are_the_armed_selected_monitored_and_editor_ones() {
+        let mut p = Project::empty();
+        let a = p.add_track(TrackKind::Audio);
+        let b = p.add_track(TrackKind::Audio);
+        let c = p.add_track(TrackKind::Audio);
+        let d = p.add_track(TrackKind::Audio);
+        p.selected_track = a;
+        assert!(is_live(&live_mask_of(&p, None), a));
+        // Armed, monitored, and the editor's track are live too; a plain track is not.
+        p.tracks[b].rec = true;
+        p.tracks[c].monitor = true;
+        let mask = live_mask_of(&p, Some(d));
+        for t in [a, b, c, d] {
+            assert!(is_live(&mask, t), "track {t} is live");
+        }
+        assert!(
+            !is_live(&mask, p.tracks.len()),
+            "past the end is never live"
+        );
+        // A selection change moves the live track with it; the armed track stays live.
+        p.selected_track = b;
+        let mask = live_mask_of(&p, None);
+        assert!(is_live(&mask, b), "selected");
+        assert!(is_live(&mask, c), "monitored");
+        assert!(!is_live(&mask, a), "no longer selected, never armed");
+    }
+
+    #[test]
+    fn a_live_hosted_chain_is_made_up_for_by_the_callback_not_the_plugin_block() {
+        let sr = 48_000.0;
+        let mut p = Project::empty();
+        let live = p.add_track(TrackKind::Audio);
+        let other = p.add_track(TrackKind::Audio);
+        // A hosted plug-in with no own latency: its strip is exactly one block late. (The rack
+        // has no such plug-in in a test, so its reported latency is 0.)
+        p.tracks[live].inserts = vec![crate::model::Insert::new_hosted(999)];
+        assert_eq!(
+            latency_of_with(&p.tracks[live], sr, PLUGIN_BLOCK),
+            PLUGIN_BLOCK
+        );
+        assert_eq!(latency_of_with(&p.tracks[live], sr, 128), 128);
+        // Background project: the hosted chain sets the latency, the others wait a block.
+        let plain = pdc_plan(&p, sr);
+        assert_eq!(plain[live], (0, 0));
+        assert_eq!(plain[other].0, PLUGIN_BLOCK);
+        // The track is live now: its chain is one callback late, so the other strips wait for
+        // 128 samples instead of a whole plug-in block. The live track itself still waits for
+        // nothing: the live buffer adds no latency on top of what the chain already needs.
+        let mut mask = [0u64; LIVE_TRACK_WORDS];
+        mask[live / 64] |= 1 << (live % 64);
+        let plan = pdc_plan_with(&p, sr, &mask, 128);
+        assert_eq!(plan[live], (0, 0));
+        assert_eq!(plan[other], (128, 0));
+        // A background track's hosted chain is not affected by somebody else being live.
+        p.tracks[other].inserts = vec![crate::model::Insert::new_hosted(998)];
+        let plan = pdc_plan_with(&p, sr, &mask, 128);
+        assert_eq!(
+            latency_of_with(&p.tracks[other], sr, PLUGIN_BLOCK),
+            PLUGIN_BLOCK,
+            "a background hosted chain keeps its block"
+        );
+        // Both chains are hosted: the live one is 128 late, the background one 1024, so the
+        // live strip waits 896 samples (the block difference) and the background one nothing.
+        assert_eq!(plan[live], (PLUGIN_BLOCK - 128, 0));
+        assert_eq!(plan[other], (0, 0));
     }
 }
