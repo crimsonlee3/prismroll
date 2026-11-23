@@ -8,6 +8,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 mod analog_ui;
 mod apple_loops;
 mod audio_prefs;
+mod view_prefs;
 mod audio_rec;
 mod auto_sampler;
 mod automation;
@@ -1811,9 +1812,18 @@ impl eframe::App for App {
                 .show(ui, |ui| side_panes::toolbar(ui, p, s));
         }
         if s.browser.open.is_some() {
+            // The pane's divider (Q13): its width is the user's, clamped so the Tracks area
+            // keeps its minimum, and written when the pointer lets go.
+            let room = ui.available_width();
+            s.browser.room = room;
+            s.browser.width = file_browser::fitted_width(s.browser.width, room);
             egui::Panel::right("browser")
-                .exact_size(file_browser::WIDTH)
+                .exact_size(s.browser.width)
                 .show(ui, |ui| file_browser::show(ui, s));
+            if s.browser.width_dirty && !ctx.input(|i| i.pointer.any_down()) {
+                s.browser.width_dirty = false;
+                view_prefs::set_browser_width(s.browser.width);
+            }
         }
         if s.show_notes {
             egui::Panel::right("notes")
@@ -1856,6 +1866,10 @@ impl eframe::App for App {
                     }
                 }
             }
+            // Q14: the footer's face follows the preference (the symbol by default). Read here,
+            // once per frame, so the settings window's toggle takes effect at once; the tests
+            // set the field directly.
+            s.mixer.format_symbols = view_prefs::format_as_symbols();
             let panel = egui::Panel::bottom("bottom").frame(egui::Frame::new());
             let panel = if s.bottom == Bottom::Mixer {
                 panel

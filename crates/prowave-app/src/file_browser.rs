@@ -7,7 +7,7 @@
 //! loop to the project's tempo and key.
 use crate::apple_loops::{self, LoopTags};
 use crate::i18n::{tr, trf};
-use egui::{pos2, vec2, Sense};
+use egui::{pos2, vec2, Rect, Sense, Stroke};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +16,20 @@ use std::sync::Arc;
 
 /// Width of the pane.
 pub const WIDTH: f32 = 280.0;
+
+/// The narrowest the pane can be dragged, and the room the Tracks area keeps beside it.
+pub const MIN_WIDTH: f32 = crate::view_prefs::MIN_BROWSER_WIDTH;
+pub const TRACKS_MIN: f32 = 360.0;
+
+/// The width the pane takes in `room` points of space beside the other panels: clamped to the
+/// pane's own limits and to leave the Tracks area [`TRACKS_MIN`]. On a window too narrow for
+/// both, the pane keeps its minimum rather than vanishing.
+pub fn fitted_width(width: f32, room: f32) -> f32 {
+    width.clamp(MIN_WIDTH, (room - TRACKS_MIN).max(MIN_WIDTH))
+}
+
+/// The divider's width at the pane's left edge: the drag handle (Q13).
+const HANDLE_W: f32 = 6.0;
 /// A folder with more entries than this shows only these.
 const MAX_ENTRIES: usize = 5000;
 
@@ -95,7 +109,6 @@ fn short_path(dir: &Path) -> String {
     format!("…/{}", all[all.len() - 2..].join("/"))
 }
 
-#[derive(Default)]
 pub struct BrowserView {
     /// The pane on show, if any.
     pub open: Option<Tab>,
@@ -109,6 +122,14 @@ pub struct BrowserView {
     /// picture preset.
     listed_was_set: bool,
     entries: Vec<Entry>,
+    /// The width the user dragged the pane to (Q13), in points; `WIDTH` until then.
+    pub width: f32,
+    /// The divider changed the width; the app saves it when the pointer is released.
+    pub width_dirty: bool,
+    /// The room beside the other panels this frame, in points: set by the window layout before
+    /// the pane is shown, so the divider can stop and leave the Tracks area its minimum. 0
+    /// when the pane has not been laid out yet.
+    pub room: f32,
     /// The files selected in the pane, **in the order they were selected**: a drag from one of
     /// them carries all of them, and that order is the tracks' order.
     selected: Vec<PathBuf>,
@@ -120,7 +141,36 @@ pub struct BrowserView {
     scan: Option<TagScan>,
 }
 
+impl Default for BrowserView {
+    fn default() -> Self {
+        Self::from_prefs(&crate::view_prefs::ViewPrefs::load())
+    }
+}
+
 impl BrowserView {
+    /// The pane with the remembered width from `prefs` (Q13), or the default width.
+    pub fn from_prefs(prefs: &crate::view_prefs::ViewPrefs) -> Self {
+        Self {
+            open: None,
+            dirs: [None, None],
+            favourites: FolderFavourites::default(),
+            listed: None,
+            listed_was_set: false,
+            entries: Vec::new(),
+            selected: Vec::new(),
+            anchor: None,
+            search: String::new(),
+            tags: HashMap::new(),
+            scan: None,
+            width: prefs
+                .browser_width
+                .map(|w| w.clamp(MIN_WIDTH, crate::view_prefs::MAX_BROWSER_WIDTH))
+                .unwrap_or(WIDTH),
+            width_dirty: false,
+            room: 0.0,
+        }
+    }
+
     /// Opens `tab` at `dir`, for the picture scenes and the tests.
     pub fn open_at(&mut self, tab: Tab, dir: impl Into<PathBuf>) {
         self.open = Some(tab);
@@ -345,7 +395,73 @@ fn entry_matches(name: &str, tags: Option<&LoopTags>, search: &str) -> bool {
     matches(name, search) || tags.is_some_and(|t| t.matches(&search.trim().to_lowercase()))
 }
 
+/// The browser pane: the drag divider (Q13) at its left edge, then the pane itself.
 pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
+    let full = ui.max_rect();
+    let handle_rect = Rect::from_min_size(full.min, vec2(HANDLE_W, full.height()));
+    {
+        let v = &mut s.browser;
+        let resp = ui.interact(
+            handle_rect,
+            egui::Id::unique("browser_resize"),
+            Sense::click_and_drag(),
+        );
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if resp.dragged() {
+            // Per-frame pointer movement, so the divider stays under the pointer while the pane
+            // is re-laid out beside it every frame.
+            let dx = ui.input(|i| i.pointer.delta().x);
+            let room = if v.room > 0.0 {
+                v.room
+            } else {
+                ui.ctx().content_rect().width()
+            };
+            let want = fitted_width(v.width - dx, room);
+            if (want - v.width).abs() > 0.01 {
+                v.width = want;
+                v.width_dirty = true;
+                ui.ctx().request_repaint();
+            }
+        }
+        if resp.double_clicked() {
+            v.width = WIDTH;
+            v.width_dirty = true;
+        }
+        // The grip: a line down the edge with a short cross at the middle, in the accent while
+        // the pointer is on it.
+        let g = ui.painter_at(handle_rect);
+        let c = handle_rect.center();
+        let col = if resp.hovered() || resp.dragged() {
+            crate::palette::palette().accent
+        } else {
+            crate::palette::palette().label
+        };
+        g.line_segment(
+            [
+                pos2(c.x, handle_rect.top() + 6.0),
+                pos2(c.x, handle_rect.bottom() - 6.0),
+            ],
+            Stroke::new(1.0, col),
+        );
+        for dy in [-3.0f32, 3.0] {
+            g.line_segment(
+                [pos2(c.x - 3.0, c.y + dy), pos2(c.x + 3.0, c.y + dy)],
+                Stroke::new(1.0, col),
+            );
+        }
+    }
+    let content = Rect::from_min_max(pos2(full.left() + HANDLE_W, full.top()), full.max);
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(content)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| show_inner(ui, s),
+    );
+}
+
+fn show_inner(ui: &mut egui::Ui, s: &mut crate::UiState) {
     let v = &mut s.browser;
     let Some(tab) = v.open else { return };
     let dir = v.dirs[tab.index()]
@@ -1051,5 +1167,167 @@ mod tests {
         let payload = egui::DragAndDrop::payload::<crate::drag_drop::DragFile>(&h.ctx)
             .expect("a drag is in flight");
         assert_eq!(names(&payload.paths), ["d.wav"], "an unselected row drags alone");
+    }
+
+    /// Q13: the pane's divider drags it wider and narrower, and the width is kept.
+    #[test]
+    fn the_divider_drags_the_pane_wider_and_narrower_and_the_width_is_kept() {
+        use egui::PointerButton;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.wav"), b"").unwrap();
+        let mut s = crate::UiState::new();
+        s.browser.open = Some(Tab::Files);
+        s.browser.dirs[Tab::Files.index()] = Some(dir.path().to_path_buf());
+        s.browser.width = WIDTH;
+        let mut h = crate::ui_test::Harness::new(1000.0, 700.0);
+
+        fn draw(ui: &mut egui::Ui, s: &mut crate::UiState) {
+            s.browser.room = ui.available_width();
+            s.browser.width = fitted_width(s.browser.width, s.browser.room);
+            let width = s.browser.width;
+            egui::Panel::right("browser")
+                .exact_size(width)
+                .show(ui, |ui| show(ui, s));
+        }
+        for _ in 0..3 {
+            h.frame(vec![], |ui| draw(ui, &mut s));
+        }
+        let handle = h
+            .ctx
+            .read_response(egui::Id::unique("browser_resize"))
+            .expect("the divider is drawn")
+            .rect
+            .center();
+        // Drag 80 points left: the pane grows by 80.
+        h.press(handle, PointerButton::Primary, |ui| draw(ui, &mut s));
+        h.frame(
+            vec![egui::Event::PointerMoved(handle - egui::vec2(80.0, 0.0))],
+            |ui| draw(ui, &mut s),
+        );
+        h.release(
+            handle - egui::vec2(80.0, 0.0),
+            PointerButton::Primary,
+            |ui| draw(ui, &mut s),
+        );
+        assert!(
+            (s.browser.width - (WIDTH + 80.0)).abs() < 1.0,
+            "the pane grew with the drag: {}",
+            s.browser.width
+        );
+        assert!(s.browser.width_dirty, "the app saves it on release");
+
+        // Drag 40 points right: it shrinks again.
+        for _ in 0..2 {
+            h.frame(vec![], |ui| draw(ui, &mut s));
+        }
+        let handle = h
+            .ctx
+            .read_response(egui::Id::unique("browser_resize"))
+            .expect("the divider is drawn")
+            .rect
+            .center();
+        h.press(handle, PointerButton::Primary, |ui| draw(ui, &mut s));
+        h.frame(
+            vec![egui::Event::PointerMoved(handle + egui::vec2(40.0, 0.0))],
+            |ui| draw(ui, &mut s),
+        );
+        h.release(
+            handle + egui::vec2(40.0, 0.0),
+            PointerButton::Primary,
+            |ui| draw(ui, &mut s),
+        );
+        assert!(
+            (s.browser.width - (WIDTH + 40.0)).abs() < 1.0,
+            "the pane shrank with the drag: {}",
+            s.browser.width
+        );
+
+        // A restart reads the saved width back into a fresh pane.
+        let path = dir.path().join("appearance.txt");
+        crate::view_prefs::ViewPrefs {
+            browser_width: Some(s.browser.width),
+            ..Default::default()
+        }
+        .save_to(&path)
+        .unwrap();
+        let reloaded = crate::view_prefs::ViewPrefs::load_from(&path);
+        let restarted = BrowserView::from_prefs(&reloaded);
+        assert_eq!(
+            restarted.width, s.browser.width,
+            "the pane comes back the width it was left at"
+        );
+    }
+
+    #[test]
+    fn the_pane_leaves_the_tracks_area_its_minimum() {
+        assert_eq!(fitted_width(400.0, 1000.0), 400.0, "room to spare");
+        assert_eq!(fitted_width(900.0, 1000.0), 640.0, "1000 - 360 for the tracks");
+        assert_eq!(fitted_width(50.0, 1000.0), MIN_WIDTH, "the pane's own minimum");
+        assert_eq!(
+            fitted_width(900.0, 400.0),
+            MIN_WIDTH,
+            "a narrow window keeps the pane's minimum"
+        );
+    }
+
+    /// Q13: in a pane at its narrowest, a deep path is elided but the whole path is on hover,
+    /// so nothing becomes unreachable.
+    #[test]
+    fn a_deep_path_is_reachable_from_a_narrow_pane() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir
+            .path()
+            .join("a-very-long-first-folder")
+            .join("second")
+            .join("third")
+            .join("final");
+        std::fs::create_dir_all(&deep).unwrap();
+        let mut s = crate::UiState::new();
+        s.browser.open = Some(Tab::Files);
+        s.browser.dirs[Tab::Files.index()] = Some(deep.clone());
+        s.browser.width = MIN_WIDTH;
+        let mut h = crate::ui_test::Harness::new(600.0, 500.0);
+        fn draw(ui: &mut egui::Ui, s: &mut crate::UiState, width: f32) {
+            egui::Panel::right("browser")
+                .exact_size(width)
+                .show(ui, |ui| show(ui, s));
+        }
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = h.frame_shapes(vec![], |ui| draw(ui, &mut s, MIN_WIDTH));
+        }
+        let short = short_path(&deep);
+        assert!(short.starts_with('…'), "the path is elided: {short:?}");
+        let pos = text_pos(&shapes, &short).expect("the elided path is drawn");
+        h.move_to(pos + egui::vec2(2.0, 6.0), |ui| draw(ui, &mut s, MIN_WIDTH));
+        // The tooltip waits for the pointer to rest on the row, then is laid out.
+        let mut texts = Vec::new();
+        for _ in 0..90 {
+            let shapes = h.frame_shapes(vec![], |ui| draw(ui, &mut s, MIN_WIDTH));
+            texts.extend(drawn_texts(&shapes));
+            if texts.iter().any(|t| t.contains("a-very-long-first-folder")) {
+                break;
+            }
+        }
+        assert!(
+            texts.iter().any(|t| t.contains("a-very-long-first-folder")),
+            "the whole path is on hover at the narrowest width: {texts:?}"
+        );
+    }
+
+    /// Where a drawn text begins, so a test can hover it.
+    fn text_pos(shapes: &[egui::Shape], needle: &str) -> Option<egui::Pos2> {
+        for shape in shapes {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == needle => return Some(t.pos),
+                egui::Shape::Vec(v) => {
+                    if let Some(p) = text_pos(v, needle) {
+                        return Some(p);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 }

@@ -186,6 +186,9 @@ pub struct MixerView {
     pub room: f32,
     /// The drag handle changed the height; the app saves it when the pointer is released.
     pub height_dirty: bool,
+    /// Whether the channel-format button shows Logic's symbol (Q14, the default) or the words
+    /// `Mono`/`Stereo`. The app reads the preference into it each frame; tests set it directly.
+    pub format_symbols: bool,
 }
 
 /// A plug-in being dragged: from (strip, slot), and whether it is copied.
@@ -235,6 +238,7 @@ impl Default for MixerView {
             height: None,
             room: 0.0,
             height_dirty: false,
+            format_symbols: true,
         }
     }
 }
@@ -324,6 +328,66 @@ pub fn elide(g: &Painter, text: &str, font: &FontId, max_w: f32) -> String {
         }
     }
     String::new()
+}
+
+/// The word for a format (the tooltip names it even when the button shows the symbol).
+fn format_label(format: ChannelFormat) -> &'static str {
+    match format {
+        ChannelFormat::Mono => tr("Mono"),
+        ChannelFormat::Stereo => tr("Stereo"),
+    }
+}
+
+/// The footer button's tooltip: always names the format, then what a click does (Q14: the
+/// symbol is never the only explanation).
+fn format_tooltip(format: ChannelFormat) -> String {
+    trf(
+        "{} · Click to switch this strip between mono and stereo.",
+        &[&format_label(format)],
+    )
+}
+
+/// Logic's channel-format symbol: one circle for mono, two linked circles for stereo. With the
+/// preference off, the words `Mono`/`Stereo` instead (Q14).
+fn draw_format_face(
+    g: &Painter,
+    r: Rect,
+    format: ChannelFormat,
+    symbols: bool,
+    ink: Color32,
+) {
+    if symbols {
+        let radius = 4.5;
+        let c = r.center();
+        match format {
+            ChannelFormat::Mono => {
+                g.circle_stroke(c, radius, Stroke::new(1.4, ink));
+            }
+            ChannelFormat::Stereo => {
+                // Two circles overlapping: the linked pair Logic draws for a stereo channel.
+                let d = 3.6;
+                g.circle_stroke(pos2(c.x - d, c.y), radius, Stroke::new(1.4, ink));
+                g.circle_stroke(pos2(c.x + d, c.y), radius, Stroke::new(1.4, ink));
+            }
+        }
+    } else {
+        let label = format_label(format);
+        let size = crate::fonts::fit_size(
+            g,
+            label,
+            egui::FontFamily::Proportional,
+            9.5,
+            7.0,
+            r.width() - 6.0,
+        );
+        g.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(size),
+            ink,
+        );
+    }
 }
 
 fn slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
@@ -2626,10 +2690,7 @@ pub fn channel_strip(
     match key {
         StripKey::Track(i) => match p.tracks[i].channel_format() {
             Some(format) => {
-                let (label, mono) = match format {
-                    ChannelFormat::Mono => (tr("Mono"), true),
-                    ChannelFormat::Stereo => (tr("Stereo"), false),
-                };
+                let mono = format == ChannelFormat::Mono;
                 let resp = ui.interact(f_r, id(ns, (key, "format")), Sense::click());
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2648,25 +2709,9 @@ pub fn channel_strip(
                         base
                     },
                 );
-                let size = crate::fonts::fit_size(
-                    g,
-                    label,
-                    egui::FontFamily::Proportional,
-                    9.5,
-                    7.0,
-                    f_r.width() - 6.0,
-                );
-                g.text(
-                    f_r.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    FontId::proportional(size),
-                    palette::palette().text,
-                );
+                draw_format_face(g, f_r, format, v.format_symbols, palette::palette().text);
                 let clicked = resp.clicked();
-                resp.on_hover_text(tr(
-                    "Click to switch this strip between mono and stereo.",
-                ));
+                resp.on_hover_text(format_tooltip(format));
                 if clicked {
                     p.tracks[i].format = Some(match format {
                         ChannelFormat::Mono => ChannelFormat::Stereo,
@@ -2679,7 +2724,18 @@ pub fn channel_strip(
             None => slot(g, f_r, "", slot_empty(), palette::palette().text),
         },
         // Stereo Out and the Master are stereo strips and do not change.
-        _ => slot(g, f_r, tr("Stereo"), slot_gray(), palette::palette().label),
+        _ => {
+            slot(g, f_r, "", slot_gray(), palette::palette().label);
+            draw_format_face(
+                g,
+                f_r,
+                ChannelFormat::Stereo,
+                v.format_symbols,
+                palette::palette().label,
+            );
+            ui.interact(f_r, id(ns, (key, "format")), Sense::hover())
+                .on_hover_text(tr("Stereo"));
+        }
     }
     // M / S
     let bw = (inner_w - 6.0) / 2.0;
@@ -4638,6 +4694,9 @@ mod tests {
     fn the_strip_footer_switches_the_channel_format_and_the_route_follows() {
         let mut p = mixer_project();
         let mut s = UiState::new();
+        // The default face is Logic's symbol (Q14); this test checks the click and the words,
+        // which the preference keeps for anyone who prefers them.
+        s.mixer.format_symbols = false;
         let meters = Meters::default();
         let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
         // Strip 0's format row: the strip spans y 0..698, the format row sits above M/S at
@@ -4679,6 +4738,64 @@ mod tests {
             p.tracks[0].format,
             Some(crate::channel_format::ChannelFormat::Stereo)
         );
+    }
+
+    /// Q14: the footer draws Logic's channel-format symbol by default (two linked circles for
+    /// stereo, one for mono), the preference switches to the words and back, and the tooltip
+    /// names the format either way.
+    #[test]
+    fn the_format_footer_draws_logic_s_symbol_by_default() {
+        let mut p = mixer_project();
+        let mut s = UiState::new();
+        s.mixer.format_symbols = true;
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        let row = Rect::from_min_size(pos2(LABEL_W + 8.0, 636.0), vec2(64.0, 16.0));
+        let button = row.center();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert_eq!(
+            circles_in(&shapes, row),
+            2,
+            "a stereo strip draws the two linked circles"
+        );
+        assert!(
+            painted_text(&shapes, "Stereo", row).is_none(),
+            "the default is the symbol, not the word"
+        );
+        // The tooltip names the format even when the button shows the symbol.
+        assert!(format_tooltip(ChannelFormat::Stereo).contains("Stereo"));
+        assert!(format_tooltip(ChannelFormat::Mono).contains("Mono"));
+        // The preference asks for the words ...
+        s.mixer.format_symbols = false;
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(
+            painted_text(&shapes, "Stereo", row).is_some(),
+            "with the preference off the footer says Stereo"
+        );
+        // ... and back to the symbol.
+        s.mixer.format_symbols = true;
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert_eq!(circles_in(&shapes, row), 2, "the symbol comes back");
+        // A click switches to mono: one circle, not two.
+        h.click(button, |ui| show(ui, &mut p, &mut s, &meters));
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert_eq!(circles_in(&shapes, row), 1, "a mono strip draws one circle");
+        assert!(format_tooltip(ChannelFormat::Mono).contains("Mono"));
+    }
+
+    /// The circles drawn inside `row`, including inside grouped shapes.
+    fn circles_in(shapes: &[egui::Shape], row: Rect) -> usize {
+        shapes
+            .iter()
+            .map(|shape| match shape {
+                egui::Shape::Circle(c) if row.contains(c.center) => 1,
+                egui::Shape::Vec(v) => circles_in(v, row),
+                _ => 0,
+            })
+            .sum()
     }
 
     /// The Mixer panel can be dragged taller and shorter from its top edge, from a whole strip

@@ -202,6 +202,18 @@ fn appearance(ui: &mut egui::Ui) {
             "The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black.",
         ));
     });
+    // Q14: Logic's channel-format symbol (the default) or the words Mono/Stereo, beside the
+    // other view preferences.
+    ui.horizontal(|ui| {
+        let mut symbols = crate::view_prefs::format_as_symbols();
+        if ui
+            .checkbox(&mut symbols, tr("Show Channel Format as Symbols"))
+            .changed()
+        {
+            crate::view_prefs::set_format_as_symbols(symbols);
+            ui.ctx().request_repaint();
+        }
+    });
     ui.horizontal(|ui| {
         ui.label(tr("Language"));
         let current = crate::i18n::current();
@@ -468,6 +480,32 @@ mod tests {
         for _ in 0..3 {
             h.frame(vec![], |ui| show(ui.ctx(), p, s));
         }
+    }
+
+    /// Q14: the preference beside the other view preferences switches the footer's face from
+    /// Logic's symbol to the words and back; the setting applies at once.
+    #[test]
+    fn the_channel_format_symbol_preference_toggles() {
+        let mut p = Project::demo();
+        let mut s = crate::UiState::new();
+        s.settings_tab = Some(SettingsTab::General);
+        crate::view_prefs::set_format_as_symbols(true);
+        let mut h = crate::ui_test::Harness::new(900.0, 700.0);
+        h.record_widgets();
+        h.settle(|ui| show(ui.ctx(), &mut p, &mut s));
+        let (_, rect) = h
+            .find_label_rect("Show Channel Format as Symbols")
+            .expect("the preference is beside the colour-strips switch");
+        h.click(rect.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert!(
+            !crate::view_prefs::format_as_symbols(),
+            "unchecking asks for the words"
+        );
+        h.click(rect.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert!(
+            crate::view_prefs::format_as_symbols(),
+            "checking brings the symbol back"
+        );
     }
 
     #[test]
