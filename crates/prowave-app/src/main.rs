@@ -3566,6 +3566,7 @@ fn main() -> eframe::Result {
             }
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();
+                app.ui.browser.favourites = file_browser::FolderFavourites::load();
                 app.ui.ui_scale = ui_scale::load();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
