@@ -37,7 +37,20 @@ const PREFETCH_BUDGET_BLOCKS: usize = 1024;
 pub fn ring_blocks_for(clips: usize) -> usize {
     (PREFETCH_BUDGET_BLOCKS / clips.max(1)).clamp(RING_BLOCKS, RING_BLOCKS_MAX)
 }
-const BLOCKS_PER_SERVICE: usize = 8;
+/// How many blocks one stream may fill per visit to the disk thread. One at a time makes the
+/// thread sweep *every* stream before any stream gets its second block, so the block a clip is
+/// waiting for after a seek arrives after one short sweep instead of after the other streams
+/// have each read eight. `PROWAVE_DISK_BURST=8` restores the old eight-at-a-time behaviour, for
+/// a measurement that compares the two on one machine.
+fn blocks_per_service() -> usize {
+    static BURST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BURST.get_or_init(|| {
+        std::env::var("PROWAVE_DISK_BURST")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .map_or(1, |n| n.clamp(1, 64))
+    })
+}
 /// How long a clip with nothing to read lets a memory-mapped file go for.
 const RELEASE_AFTER: Duration = Duration::from_secs(1);
 // Imports must not drain an unbounded queue before active clips get a refill.
@@ -694,7 +707,7 @@ impl Stream {
             self.seek_out(frame);
         }
         let mut worked = false;
-        for _ in 0..BLOCKS_PER_SERVICE {
+        for _ in 0..blocks_per_service() {
             if self.producer.slots() == 0 || self.out_frame >= self.out_len {
                 break;
             }
@@ -1764,9 +1777,14 @@ mod tests {
             eof: false,
             reverse: false,
         };
-        // Fills its ring (8 blocks), then has nothing to do.
-        assert!(matches!(stream.service(), Progress::Worked));
-        assert!(matches!(stream.service(), Progress::Idle));
+        // Fills its ring, one visit at a time (see `blocks_per_service`), then has nothing to
+        // do: the size of one visit is not what this test is about, the letting go is.
+        let mut visits = 0;
+        while matches!(stream.service(), Progress::Worked) {
+            visits += 1;
+            assert!(visits <= 64, "the ring is never full");
+        }
+        assert!(visits >= RING_BLOCKS / super::blocks_per_service());
         assert!(stream.src.is_mapped(), "not for the first moments");
         // On Windows a mapped file cannot be overwritten (saving over it from an audio editor
         // fails): that is why it is let go of.
@@ -1792,10 +1810,27 @@ mod tests {
         let first = consumer.pop().unwrap();
         assert_eq!(first.start, 0);
         while consumer.pop().is_ok() {}
-        assert!(matches!(stream.service(), Progress::Worked));
-        assert!(stream.src.is_mapped(), "mapped again");
-        let next = consumer.pop().unwrap();
-        assert_eq!(next.start, 8 * BLOCK_FRAMES as u64);
+        // Frames decoded before the file was let go of are still in memory, so the file is
+        // taken again on whichever visit needs more than those (a visit fills one block or
+        // several: see `blocks_per_service`), not necessarily the first.
+        let mut next_start = None;
+        let mut visits = 0;
+        loop {
+            visits += 1;
+            let progress = stream.service();
+            while let Ok(block) = consumer.pop() {
+                next_start.get_or_insert(block.start);
+            }
+            if stream.src.is_mapped() {
+                assert!(
+                    matches!(progress, Progress::Worked),
+                    "the visit that took the file produced a block"
+                );
+                break;
+            }
+            assert!(visits <= 128, "the file is never taken again");
+        }
+        assert_eq!(next_start, Some(8 * BLOCK_FRAMES as u64));
         assert_eq!(stream.idle_since, None);
         // A clip that has played to its end also lets go.
         stream.seek_out(30_000);

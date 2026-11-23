@@ -25,6 +25,10 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const ARG: &str = "--bench";
+/// `--bench-song <project>`: open a project, play it, and write what the audio callbacks and
+/// the disk streaming did to the `--bench` report file. This is the measurement of a real
+/// song, on the real device, at the real buffer size (see [`PlayProbe`]).
+pub const SONG_ARG: &str = "--bench-song";
 pub const SHOTS_ARG: &str = "--layout-shots";
 pub const SCREENSHOT_ARG: &str = "--screenshot";
 
@@ -120,6 +124,11 @@ pub fn requested(args: &[std::ffi::OsString]) -> Option<PathBuf> {
 /// The folder given after `--layout-shots`.
 pub fn shots_requested(args: &[std::ffi::OsString]) -> Option<PathBuf> {
     value_after(args, SHOTS_ARG)
+}
+
+/// The project given after `--bench-song`.
+pub fn song_requested(args: &[std::ffi::OsString]) -> Option<PathBuf> {
+    value_after(args, SONG_ARG)
 }
 
 /// The picture file given after `--screenshot`.
@@ -312,6 +321,358 @@ fn write_report(out: &std::path::Path, report: &str) {
     if let Err(e) = std::fs::write(out, report) {
         tracing::error!("bench: cannot write {}: {e}", out.display());
     }
+}
+
+/// Seconds played before the steady-state numbers are kept: the samplers load their samples
+/// and the disk read-ahead fills on the first callbacks, which is real but is not what the
+/// song sounds like once it is running.
+const WARMUP_SECS: f64 = 2.0;
+
+/// `--bench-song <project> --bench <file>`: opens the project, presses play and writes what
+/// the engine did — callback cost (mean, worst, over budget), streamed-audio gaps and device
+/// xruns — so "glitchy" is a number on this machine rather than an impression.
+///
+/// It keeps the two things the app used to show as one apart: callbacks that ran over their
+/// real-time budget (CPU, Logic's System Overload) and callbacks in which a streamed clip had
+/// no audio to play (disk). The latter is also split into gaps that interrupted a clip that
+/// was already playing, and the read-ahead filling after a seek or the start of playback.
+pub struct PlayProbe {
+    out: PathBuf,
+    secs: f64,
+    started: Option<std::time::Instant>,
+    /// True once the warm-up is over, so the steady totals stop growing.
+    past_warmup: bool,
+    all_stats: prowave_engine::CallbackStats,
+    steady_stats: prowave_engine::CallbackStats,
+    last_gaps: Gaps,
+    all_gaps: Gaps,
+    steady_gaps: Gaps,
+    /// The last second written to the log, so a long run shows progress.
+    logged_at: f64,
+    /// The song has been started; it is started only once.
+    measuring: bool,
+    /// Kept from the first frame: what the project is made of.
+    shape: Option<SongShape>,
+    /// Where playback starts, in beats (`PROWAVE_BENCH_START_BEAT`), to measure a dense part.
+    start_beat: f64,
+    /// Seconds into the run at which to move the playhead (`PROWAVE_BENCH_SEEK_AT`), so the
+    /// refill after a seek is measured too, and where to move it (`PROWAVE_BENCH_SEEK_BEAT`).
+    seek_at: Option<f64>,
+    seek_beat: f64,
+    seeks: u32,
+}
+
+struct SongShape {
+    tracks: usize,
+    audio_regions: usize,
+    audio_files: usize,
+    notes: usize,
+}
+
+/// The streaming and device counters, which only grow: read them, and subtract two readings
+/// to get what happened between them.
+#[derive(Clone, Copy, Default)]
+struct Gaps {
+    starve_callbacks: u32,
+    clip_underruns: u32,
+    mid_stream_gaps: u32,
+    seek_gaps: u32,
+    repositions: u32,
+    device_xruns: u32,
+    /// The longest gap since the engine opened (a maximum, so a window cannot be read from it).
+    worst_gap_frames: u32,
+}
+
+impl Gaps {
+    fn read(sync: &crate::engine_sync::EngineSync) -> Self {
+        Self {
+            starve_callbacks: sync.starve_callbacks(),
+            clip_underruns: sync.underruns(),
+            mid_stream_gaps: sync.mid_stream_gaps(),
+            seek_gaps: sync.seek_gaps(),
+            repositions: sync.repositions(),
+            device_xruns: sync.xruns(),
+            worst_gap_frames: sync.worst_gap_frames(),
+        }
+    }
+
+    /// What happened between `earlier` and this reading.
+    fn since(&self, earlier: &Self) -> Self {
+        Self {
+            starve_callbacks: self.starve_callbacks.saturating_sub(earlier.starve_callbacks),
+            clip_underruns: self.clip_underruns.saturating_sub(earlier.clip_underruns),
+            mid_stream_gaps: self.mid_stream_gaps.saturating_sub(earlier.mid_stream_gaps),
+            seek_gaps: self.seek_gaps.saturating_sub(earlier.seek_gaps),
+            repositions: self.repositions.saturating_sub(earlier.repositions),
+            device_xruns: self.device_xruns.saturating_sub(earlier.device_xruns),
+            worst_gap_frames: self.worst_gap_frames,
+        }
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.starve_callbacks += other.starve_callbacks;
+        self.clip_underruns += other.clip_underruns;
+        self.mid_stream_gaps += other.mid_stream_gaps;
+        self.seek_gaps += other.seek_gaps;
+        self.repositions += other.repositions;
+        self.device_xruns += other.device_xruns;
+        self.worst_gap_frames = self.worst_gap_frames.max(other.worst_gap_frames);
+    }
+}
+
+/// Folds one reading of the callback statistics into a running total.
+fn add_stats(into: &mut prowave_engine::CallbackStats, from: &prowave_engine::CallbackStats) {
+    into.callbacks += from.callbacks;
+    into.busy_nanos += from.busy_nanos;
+    into.budget_nanos += from.budget_nanos;
+    into.max_nanos = into.max_nanos.max(from.max_nanos);
+    into.over_budget += from.over_budget;
+    for (total, one) in into.load_hist.iter_mut().zip(from.load_hist.iter()) {
+        *total += *one;
+    }
+}
+
+/// A number from an environment variable, or `None` when it is not set or is not a number.
+fn number_from_env(name: &str) -> Option<f64> {
+    std::env::var(name)
+        .ok()?
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+}
+
+impl PlayProbe {
+    pub fn new(out: PathBuf) -> Self {
+        let secs = std::env::var("PROWAVE_BENCH_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|s| *s > 0.0)
+            .unwrap_or(20.0);
+        Self {
+            out,
+            secs,
+            started: None,
+            past_warmup: false,
+            all_stats: prowave_engine::CallbackStats::default(),
+            steady_stats: prowave_engine::CallbackStats::default(),
+            last_gaps: Gaps::default(),
+            all_gaps: Gaps::default(),
+            steady_gaps: Gaps::default(),
+            logged_at: 0.0,
+            measuring: false,
+            shape: None,
+            start_beat: number_from_env("PROWAVE_BENCH_START_BEAT").unwrap_or(0.0),
+            seek_at: number_from_env("PROWAVE_BENCH_SEEK_AT"),
+            seek_beat: number_from_env("PROWAVE_BENCH_SEEK_BEAT").unwrap_or(32.0),
+            seeks: 0,
+        }
+    }
+
+    /// Starts the song the first time it is called and, every frame, folds the engine's
+    /// counters into the running totals. Returns true when the run is over and the report is
+    /// written.
+    pub fn frame(
+        &mut self,
+        ctx: &egui::Context,
+        p: &mut crate::model::Project,
+        sync: Option<&mut crate::engine_sync::EngineSync>,
+    ) -> bool {
+        ctx.request_repaint();
+        let Some(sync) = sync else {
+            tracing::error!("bench-song: there is no audio output; nothing to measure");
+            write_report(&self.out, "window_error=no audio output\n");
+            return true;
+        };
+        if !self.measuring {
+            self.measuring = true;
+            self.shape = Some(SongShape {
+                tracks: p.tracks.len(),
+                audio_regions: p
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.regions.iter())
+                    .filter(|r| r.audio.is_some() && !r.params.mute)
+                    .count(),
+                audio_files: {
+                    let mut files: Vec<&std::path::Path> = p
+                        .tracks
+                        .iter()
+                        .flat_map(|t| t.regions.iter())
+                        .filter_map(|r| r.audio.as_ref())
+                        .map(|a| a.file.path.as_path())
+                        .collect();
+                    files.sort_unstable();
+                    files.dedup();
+                    files.len()
+                },
+                notes: p
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.regions.iter())
+                    .map(|r| r.notes.len())
+                    .sum(),
+            });
+            p.position_beats = self.start_beat;
+            p.counting_in = false;
+            p.playing = true;
+            self.started = Some(std::time::Instant::now());
+            self.last_gaps = Gaps::read(sync);
+            return false;
+        }
+        let Some(started) = self.started else {
+            return false;
+        };
+        let elapsed = started.elapsed().as_secs_f64();
+        // A playhead move during the run (`PROWAVE_BENCH_SEEK_AT`): every streamed clip drops
+        // its read-ahead and asks the disk for the new position, which is the moment the app
+        // used to report as "disk too slow".
+        if self.seeks == 0 && self.seek_at.is_some_and(|at| elapsed >= at) {
+            self.seeks = 1;
+            p.position_beats = self.seek_beat;
+            tracing::info!(
+                "bench-song: moving the playhead to beat {} at {elapsed:.1}s",
+                self.seek_beat
+            );
+        }
+        // Fold this frame's counters in, whole-run and (after the warm-up) steady.
+        let stats = sync.take_callback_stats();
+        let gaps = Gaps::read(sync);
+        let delta = gaps.since(&self.last_gaps);
+        self.last_gaps = gaps;
+        add_stats(&mut self.all_stats, &stats);
+        self.all_gaps.add(&delta);
+        if elapsed >= WARMUP_SECS {
+            self.past_warmup = true;
+            add_stats(&mut self.steady_stats, &stats);
+            self.steady_gaps.add(&delta);
+        }
+        if elapsed - self.logged_at >= 1.0 {
+            self.logged_at = elapsed;
+            let s = &self.steady_stats;
+            tracing::info!(
+                "bench-song: {elapsed:.1}s load mean {:.1}% p99 {:.1}% max {:.1}%, over budget {}, clip gaps {} ({} mid-stream, {} after seek), worst gap {:.1} ms, device xruns {}",
+                s.mean_load() * 100.0,
+                s.percentile(0.99) * 100.0,
+                s.max_load() * 100.0,
+                self.steady_stats.over_budget,
+                self.steady_gaps.clip_underruns,
+                self.steady_gaps.mid_stream_gaps,
+                self.steady_gaps.seek_gaps,
+                self.steady_gaps.worst_gap_frames as f32 * 1000.0 / sync.audio_info().sample_rate.max(1) as f32,
+                self.steady_gaps.device_xruns
+            );
+        }
+        if elapsed < self.secs {
+            return false;
+        }
+        let info = sync.audio_info();
+        let mut report = String::new();
+        let shape = self.shape.take().unwrap_or(SongShape {
+            tracks: 0,
+            audio_regions: 0,
+            audio_files: 0,
+            notes: 0,
+        });
+        let _ = writeln!(report, "device={}", info.device.replace('\n', " "));
+        let _ = writeln!(report, "sample_rate={}", info.sample_rate);
+        let _ = writeln!(
+            report,
+            "buffer_asked={}",
+            sync.buffer_asked().map_or(0, |b| b)
+        );
+        let _ = writeln!(
+            report,
+            "buffer_frames={}",
+            info.buffer_frames.map_or(0, |b| b)
+        );
+        let _ = writeln!(report, "start_beat={:.2}", self.start_beat);
+        let _ = writeln!(report, "seek_beat={:.2}", self.seek_beat);
+        let _ = writeln!(report, "seeks={}", self.seeks);
+        if let (Some(asked), Some(got)) = (sync.buffer_asked(), info.buffer_frames) {
+            if asked != got {
+                tracing::warn!(
+                    "bench-song: asked for {asked} frames per callback, the device hands out {got}"
+                );
+            }
+        }
+        let _ = writeln!(report, "tracks={}", shape.tracks);
+        let _ = writeln!(report, "audio_regions={}", shape.audio_regions);
+        let _ = writeln!(report, "audio_files={}", shape.audio_files);
+        let _ = writeln!(report, "notes={}", shape.notes);
+        let _ = writeln!(report, "play_seconds={elapsed:.2}");
+        let _ = writeln!(report, "warmup_seconds={WARMUP_SECS:.2}");
+        write_numbers(
+            &mut report,
+            "steady",
+            &self.steady_stats,
+            &self.steady_gaps,
+            info.sample_rate,
+        );
+        write_numbers(
+            &mut report,
+            "all",
+            &self.all_stats,
+            &self.all_gaps,
+            info.sample_rate,
+        );
+        let _ = writeln!(report, "disk_load={:.4}", sync.disk_load());
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            let frames = UI_FRAMES.load(Relaxed).max(1);
+            let _ = writeln!(
+                report,
+                "ui_ms={:.2}",
+                UI_MICROS.load(Relaxed) as f64 / frames as f64 / 1000.0
+            );
+            let _ = writeln!(report, "ui_frames={frames}");
+        }
+        write_report(&self.out, &report);
+        true
+    }
+}
+
+/// Writes one set of callbacks and streaming counters as `key=value` lines under `prefix`.
+fn write_numbers(
+    report: &mut String,
+    prefix: &str,
+    stats: &prowave_engine::CallbackStats,
+    gaps: &Gaps,
+    sample_rate: u32,
+) {
+    let budget_ms = if stats.callbacks > 0 {
+        stats.budget_nanos as f64 / stats.callbacks as f64 / 1e6
+    } else {
+        0.0
+    };
+    let _ = writeln!(report, "{prefix}_callbacks={}", stats.callbacks);
+    let _ = writeln!(report, "{prefix}_budget_ms={budget_ms:.2}");
+    let _ = writeln!(report, "{prefix}_load_mean={:.4}", stats.mean_load());
+    let _ = writeln!(report, "{prefix}_load_p50={:.4}", stats.percentile(0.50));
+    let _ = writeln!(report, "{prefix}_load_p99={:.4}", stats.percentile(0.99));
+    let _ = writeln!(report, "{prefix}_load_max={:.4}", stats.max_load());
+    let _ = writeln!(
+        report,
+        "{prefix}_max_callback_ms={:.3}",
+        stats.max_nanos as f64 / 1e6
+    );
+    let _ = writeln!(report, "{prefix}_over_budget={}", stats.over_budget);
+    let _ = writeln!(
+        report,
+        "{prefix}_share_over_50pct={:.3}",
+        stats.share_at_or_above(0.5)
+    );
+    let _ = writeln!(report, "{prefix}_starve_callbacks={}", gaps.starve_callbacks);
+    let _ = writeln!(report, "{prefix}_clip_underruns={}", gaps.clip_underruns);
+    let _ = writeln!(report, "{prefix}_mid_stream_gaps={}", gaps.mid_stream_gaps);
+    let _ = writeln!(report, "{prefix}_seek_gaps={}", gaps.seek_gaps);
+    let _ = writeln!(report, "{prefix}_repositions={}", gaps.repositions);
+    let _ = writeln!(
+        report,
+        "{prefix}_worst_gap_ms={:.1}",
+        gaps.worst_gap_frames as f32 * 1000.0 / sample_rate.max(1) as f32
+    );
+    let _ = writeln!(report, "{prefix}_device_xruns={}", gaps.device_xruns);
 }
 
 /// Steps through [`LAYOUT_SIZES`], saving a picture at each (see the module docs).
@@ -516,6 +877,46 @@ pub fn report_without_window(out: &std::path::Path, error: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_song_flag_takes_the_project_to_play() {
+        let args: Vec<std::ffi::OsString> = vec![
+            ARG.into(),
+            "out.txt".into(),
+            SONG_ARG.into(),
+            "song.logicx".into(),
+        ];
+        assert_eq!(song_requested(&args), Some(PathBuf::from("song.logicx")));
+        assert_eq!(song_requested(&[SONG_ARG.into()]), None, "no project, no run");
+        assert_eq!(requested(&args), Some(PathBuf::from("out.txt")));
+    }
+
+    /// The run reports what happened *between* two readings, so the steady part of a song is
+    /// not mixed with its first two seconds.
+    #[test]
+    fn the_counters_are_read_as_what_changed_since_the_last_reading() {
+        let earlier = Gaps {
+            mid_stream_gaps: 3,
+            seek_gaps: 30,
+            repositions: 30,
+            device_xruns: 1,
+            ..Gaps::default()
+        };
+        let now = Gaps {
+            mid_stream_gaps: 5,
+            seek_gaps: 30,
+            repositions: 30,
+            device_xruns: 4,
+            ..Gaps::default()
+        };
+        let delta = now.since(&earlier);
+        assert_eq!(delta.mid_stream_gaps, 2);
+        assert_eq!(delta.seek_gaps, 0, "the refilling before the window is not in it");
+        assert_eq!(delta.device_xruns, 3);
+        // Reading the same moment twice adds nothing.
+        delta.since(&now);
+        assert_eq!(now.since(&now).mid_stream_gaps, 0);
+    }
 
     #[test]
     fn the_bench_flag_takes_the_report_file() {

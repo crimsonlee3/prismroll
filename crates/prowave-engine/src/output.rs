@@ -322,8 +322,14 @@ impl Renderer {
                 }
             }
         }
-        let load = dsp_load(started.elapsed(), data.len() / channels, self.sample_rate);
-        self.shared.record_dsp_load(load);
+        let busy = started.elapsed();
+        let frames = data.len() / channels;
+        // Two views of the same callback: the peak for the CPU meter, and the distribution
+        // (mean, worst, over-budget count) for the bench and the status line.
+        self.shared
+            .record_dsp_load(dsp_load(busy, frames, self.sample_rate));
+        self.shared
+            .record_callback(busy, frames, self.sample_rate);
     }
 }
 
@@ -615,6 +621,18 @@ impl Engine {
 
     pub fn shared(&self) -> &Shared {
         &self.shared
+    }
+
+    /// Glitches the audio device itself reported (an overrun or underrun at the driver), since
+    /// the stream opened. The sound goes on; each one is an audible click.
+    pub fn xruns(&self) -> u32 {
+        self.shared.xruns.load(Ordering::Relaxed)
+    }
+
+    /// What the audio callbacks cost since the last call (mean, worst, over-budget count and
+    /// the distribution), then reset. Lock-free.
+    pub fn take_callback_stats(&self) -> crate::core::CallbackStats {
+        self.shared.take_callback_stats()
     }
     /// The playhead, transport and meters after the newest audio block, all from that block.
     pub fn state(&mut self) -> &EngineState {

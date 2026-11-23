@@ -1759,6 +1759,73 @@ impl EngineSync {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Callbacks in which some streamed clip had nothing to play (`underruns` counts one per
+    /// clip; this counts the callback once).
+    pub fn starve_callbacks(&self) -> u32 {
+        self.engine
+            .shared()
+            .starve_callbacks
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The buffer size the app asked the device for (clamped to what it says it supports),
+    /// `None` when the device's own default was used. The size the callbacks actually get is
+    /// [`AudioInfo::buffer_frames`]: a device may hand out more than it was asked for.
+    pub fn buffer_asked(&self) -> Option<u32> {
+        self.engine.buffer_frames()
+    }
+
+    /// Gaps that interrupted a streamed clip which was already playing: the disk fell behind.
+    /// This is the number that means "disk too slow".
+    pub fn mid_stream_gaps(&self) -> u32 {
+        self.engine
+            .shared()
+            .mid_stream_gaps
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Gaps right after a clip was repositioned (first play, seek, cycle wrap): the read-ahead
+    /// refilling. Audible at that moment, but not evidence of a slow disk.
+    pub fn seek_gaps(&self) -> u32 {
+        self.engine
+            .shared()
+            .seek_gaps
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The longest stretch of silence a streamed clip played while waiting for the disk, in
+    /// frames.
+    pub fn worst_gap_frames(&self) -> u32 {
+        self.engine
+            .shared()
+            .worst_gap_frames
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The longest stretch of silence a streamed clip played while waiting for the disk, in
+    /// milliseconds.
+    pub fn worst_gap_ms(&self) -> f32 {
+        self.worst_gap_frames() as f32 * 1000.0 / self.engine.sample_rate().max(1) as f32
+    }
+
+    /// How many times a streamed clip was repositioned.
+    pub fn repositions(&self) -> u32 {
+        self.engine
+            .shared()
+            .repositions
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Glitches the audio device itself reported, since the stream opened.
+    pub fn xruns(&self) -> u32 {
+        self.engine.xruns()
+    }
+
+    /// What the audio callbacks cost since the last call, then reset.
+    pub fn take_callback_stats(&self) -> prowave_engine::CallbackStats {
+        self.engine.take_callback_stats()
+    }
+
     /// Where `track`'s Quick Sampler playhead is (0..1 of the played part of its sample), or
     /// `None` while it is not sounding, for the Quick Sampler window's playhead.
     pub fn sampler_playhead(&mut self, track: usize) -> Option<f32> {

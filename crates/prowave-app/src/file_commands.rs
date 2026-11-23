@@ -517,6 +517,7 @@ mod tests {
             path: None,
             native_menu: None,
             bench: None,
+            play_bench: None,
             shots: None,
             shot: None,
             shot_exit: Default::default(),

@@ -124,6 +124,25 @@ pub enum Bottom {
     PianoRoll,
 }
 
+/// The audio counters at the last frame the status line looked, so a message is written when
+/// something new happens rather than on every frame. It keeps the three failures apart, which
+/// sound alike but are not: a callback that ran out of time (CPU), a clip with no audio to play
+/// while the disk fell behind (mid-stream gap), and a glitch the device itself reported.
+#[derive(Clone, Copy, Default)]
+pub struct AudioWatch {
+    /// The counters when the current playback started, so the line speaks about this
+    /// playback: a number that follows him from an earlier one is the complaint itself.
+    base_mid_stream_gaps: u32,
+    base_device_xruns: u32,
+    /// What this playback has already been told about.
+    shown_mid_stream_gaps: u32,
+    shown_device_xruns: u32,
+    /// Whether the transport was playing at the last frame, to notice the start.
+    playing: bool,
+    /// When the audio message was written, to clear it after the song has been quiet a while.
+    status_at: f64,
+}
+
 pub struct UiState {
     pub show_mixer: bool,
     pub show_library: bool,
@@ -258,6 +277,9 @@ pub struct UiState {
     pub cores_system: sysinfo::System,
     /// Disk streaming load shown by the LCD's HD meter (1.0 = the thread busy all the time).
     pub hd_load: f32,
+    /// The audio counters at the last frame, so the status line reports what is *new* and can
+    /// say whether the callback ran out of time (CPU) or a clip had no audio (disk).
+    pub audio_watch: AudioWatch,
     /// Light (white) menu bar and menus, toggled by the Smart Controls button.
     pub light_menus: bool,
     /// The Project Chooser, while it covers the window (File > New from Template…).
@@ -277,11 +299,6 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// The last Logic project import in full, and whether its report window is open. The status
     /// bar shows the counts; the window shows what did not load and why.
-    /// The streaming-underrun count already reported, so the status line says it once per
-    /// episode instead of being rewritten every frame.
-    pub underruns_seen: u32,
-    /// Whether the transport was playing last frame, so a start can be detected.
-    pub was_playing: bool,
     pub last_import: Option<logic_project::Imported>,
     pub show_import_report: bool,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
@@ -381,6 +398,7 @@ impl UiState {
             cores_at: 0.0,
             cores_system: sysinfo::System::new(),
             hd_load: 0.0,
+            audio_watch: AudioWatch::default(),
             light_menus: false,
             chooser: None,
             ui_scale: 1.0,
@@ -390,8 +408,6 @@ impl UiState {
             show_groups: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
-            underruns_seen: 0,
-            was_playing: false,
             last_import: None,
             show_import_report: false,
             show_drum_machine: None,
@@ -452,6 +468,9 @@ struct App {
     native_menu: Option<native_menu::NativeMenu>,
     /// `--bench <file>`: measuring startup, memory and DSP load, then closing.
     bench: Option<bench::Probe>,
+    /// `--bench-song <project>`: playing a real project and measuring the audio callbacks and
+    /// the streamed audio, then closing (see `bench::PlayProbe`).
+    play_bench: Option<bench::PlayProbe>,
     /// `--layout-shots <folder>`: pictures of the layout at several window sizes, then closing.
     shots: Option<bench::LayoutShots>,
     /// `--screenshot <file>`: one picture of the window, then closing.
@@ -1681,26 +1700,70 @@ impl eframe::App for App {
             self.ui.cpu_load = load.max(self.ui.cpu_load - dt as f32 * 0.8);
             // The HD meter holds its peak for about a second, like the CPU meter.
             self.ui.hd_load = sync.disk_load().max(self.ui.hd_load - dt as f32 * 0.8);
-            // The streaming counter is cumulative since the last start, so it is cleared when
-            // playback starts and the status line only speaks when the count grows. Before
-            // this, one starved block in a session left "disk too slow: N" on screen for every
-            // project afterwards, with N climbing (Traven saw the same 71 on every import).
-            if !self.ui.was_playing && self.project.playing {
-                sync.reset_underruns();
-                self.ui.underruns_seen = 0;
+            // "Glitchy" is three different failures that sound alike. Say which one happened,
+            // with a number: the callback ran out of its real-time budget (CPU), a streamed
+            // clip had no audio while the disk fell behind (worst of them: it is a gap in the
+            // music), or the device itself reported a glitch.
+            let mid = sync.mid_stream_gaps();
+            let xruns = sync.xruns();
+            let now = ctx.input(|i| i.time);
+            let playing = self.project.playing;
+            let mut watch = self.ui.audio_watch;
+            if playing && !watch.playing {
+                // A new playback: count from here, not from since the app opened.
+                watch.base_mid_stream_gaps = mid;
+                watch.base_device_xruns = xruns;
+                watch.shown_mid_stream_gaps = 0;
+                watch.shown_device_xruns = 0;
+                watch.status_at = 0.0;
             }
-            self.ui.was_playing = self.project.playing;
-            if let Some(underruns) = underrun_notice(sync.underruns(), &mut self.ui.underruns_seen)
-            {
-                self.ui.status = Some(i18n::trf(
-                    "disk too slow: {} underruns",
-                    &[&underruns],
+            watch.playing = playing;
+            let this_playback_mid = mid.saturating_sub(watch.base_mid_stream_gaps);
+            let this_playback_xruns = xruns.saturating_sub(watch.base_device_xruns);
+            let mut trouble = None;
+            if this_playback_mid > watch.shown_mid_stream_gaps {
+                watch.shown_mid_stream_gaps = this_playback_mid;
+                trouble = Some(i18n::trf(
+                    "disk too slow: {} audio gaps this play, worst {:.0} ms",
+                    &[&this_playback_mid, &sync.worst_gap_ms()],
+                ));
+            } else if load > 1.0 {
+                trouble = Some(i18n::trf(
+                    "system overload: the audio callback needed {:.0}% of its time",
+                    &[&(load * 100.0)],
+                ));
+            } else if this_playback_xruns > watch.shown_device_xruns {
+                watch.shown_device_xruns = this_playback_xruns;
+                trouble = Some(i18n::trf(
+                    "the audio device glitched: {} xruns this play",
+                    &[&this_playback_xruns],
                 ));
             }
+            if let Some(message) = trouble {
+                self.ui.status = Some(message);
+                watch.status_at = now;
+            } else if watch.status_at > 0.0
+                && now - watch.status_at > 4.0
+                && self.ui.cpu_load < 1.0
+            {
+                // The trouble stopped; do not leave the message up as if it were still going.
+                self.ui.status = None;
+                watch.status_at = 0.0;
+            }
+            self.ui.audio_watch = watch;
         } else if self.project.playing {
             // No audio device: fall back to a UI-driven clock.
             let map = self.project.tempo_map();
             self.project.position_beats = map.advance(self.project.position_beats, dt);
+        }
+        // `--bench-song`: playing a real project and measuring the callbacks and the streaming.
+        // After the sync above, so the play command has gone to the engine this frame.
+        if let Some(probe) = self.play_bench.as_mut() {
+            if probe.frame(&ctx, &mut self.project, self.sync.as_mut()) {
+                self.play_bench = None;
+                self.project.playing = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         if self.project.playing {
             ctx.request_repaint();
@@ -2962,6 +3025,8 @@ fn print_help() {
     println!("  -h, --help                print this help and exit");
     println!("  -V, --version             print the version and exit");
     println!("  --bench <file>            measure startup, memory and DSP load, then exit");
+    println!("  --bench-song <project>    with --bench: play that project and measure the audio");
+    println!("                            callbacks (mean/worst/over budget) and the streaming, then exit");
     println!(
         "  --layout-shots <folder>   save pictures of the layout at four window sizes, then exit"
     );
@@ -2970,19 +3035,6 @@ fn print_help() {
     println!("                            Plugin Manager reads each library in a child process)");
     println!();
     println!("A .prowave path opens that project; other paths are imported as audio files.");
-}
-
-/// The streaming-underrun count to report, or `None` when there is nothing new to say. The
-/// counter is cumulative since playback started (see `EngineSync::reset_underruns`), so the
-/// status line speaks once per episode instead of being rewritten every frame — the defect that
-/// showed Traven the same "71" on every project he opened.
-fn underrun_notice(current: u32, seen: &mut u32) -> Option<u32> {
-    if current > *seen {
-        *seen = current;
-        Some(current)
-    } else {
-        None
-    }
 }
 
 fn main() -> eframe::Result {
@@ -3023,6 +3075,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let bench_out = bench::requested(&all_args);
+    let bench_song = bench::song_requested(&all_args);
     let shots_dir = bench::shots_requested(&all_args);
     let shot_out = bench::screenshot_requested(&all_args);
     // A `--screenshot` without a file is an error before the window opens: the session it
@@ -3037,6 +3090,12 @@ fn main() -> eframe::Result {
     }
     // Measuring runs leave the user's settings (recent projects, size) alone.
     let measuring = bench_out.is_some() || shots_dir.is_some() || shot_out.is_some();
+    // `--bench-song` measures a real song: it plays the project it names, so the report file
+    // comes from `--bench` and the project from here.
+    if bench_song.is_some() && bench_out.is_none() {
+        eprintln!("--bench-song needs a report file too: prowave --bench out.txt --bench-song song.logicx");
+        std::process::exit(2);
+    }
     // Release builds: on a crash, write a report to the temp folder instead of a raw panic.
     human_panic::setup_panic!(human_panic::Metadata::new(
         "Pro Wave",
@@ -3154,7 +3213,14 @@ fn main() -> eframe::Result {
                 region_bounce: None,
                 path: None,
                 native_menu: None,
-                bench: bench_out.clone().map(bench::Probe::new),
+                bench: if bench_song.is_some() {
+                    None
+                } else {
+                    bench_out.clone().map(bench::Probe::new)
+                },
+                play_bench: bench_song
+                    .as_ref()
+                    .map(|_| bench::PlayProbe::new(bench_out.clone().unwrap_or_default())),
                 shots: shots_dir.clone().map(bench::LayoutShots::new),
                 shot: shot_out.clone().map(bench::Screenshot::new),
                 shot_exit: shot_exit.clone(),
@@ -3758,7 +3824,10 @@ fn main() -> eframe::Result {
             // A benchmark or layout run takes no other arguments. A `--screenshot` run does:
             // naming a project is how a picture of a real project is taken, so the file
             // arguments are read there too, with the flag and its path left out.
-            let scripted = bench_out.is_some() || shots_dir.is_some();
+            // A benchmark run takes no other arguments, except `--bench-song`, which names the
+            // project to play: the flag goes, its project stays, and opens like any file
+            // argument below.
+            let scripted = shots_dir.is_some() || (bench_out.is_some() && bench_song.is_none());
             let args: Vec<std::ffi::OsString> = if scripted {
                 Vec::new()
             } else {
@@ -3766,6 +3835,7 @@ fn main() -> eframe::Result {
                     .skip(1)
                     .filter(|a| {
                         a != bench::SCREENSHOT_ARG
+                            && a != bench::SONG_ARG
                             && shot_out.as_deref() != Some(std::path::Path::new(a))
                     })
                     .collect()
@@ -3963,32 +4033,4 @@ fn live_focus(p: &Project, s: &UiState) -> Option<usize> {
     p.tracks
         .iter()
         .position(|t| t.inserts.iter().any(|i| i.hosted == plugin))
-}
-
-#[cfg(test)]
-mod underrun_notice_tests {
-    use super::underrun_notice;
-
-    /// One message per episode: the count grows once, speaks once, and stays quiet until it
-    /// grows again — the old code re-stated it every frame from a session-cumulative counter.
-    #[test]
-    fn the_underrun_line_speaks_once_per_episode() {
-        let mut seen = 0;
-        assert_eq!(underrun_notice(5, &mut seen), Some(5));
-        assert_eq!(seen, 5, "what was reported is remembered");
-        assert_eq!(underrun_notice(5, &mut seen), None, "no growth, nothing to say");
-        assert_eq!(underrun_notice(9, &mut seen), Some(9));
-        assert_eq!(seen, 9);
-        assert_eq!(underrun_notice(0, &mut seen), None, "a reset says nothing either");
-        assert_eq!(seen, 9, "a smaller count does not rewind what we reported");
-    }
-
-    /// Starting playback clears both halves, so a new take starts from zero.
-    #[test]
-    fn a_fresh_start_begins_from_zero() {
-        let mut seen = 0;
-        assert_eq!(underrun_notice(71, &mut seen), Some(71));
-        seen = 0; // what the play transition does, with the counter reset in the engine
-        assert_eq!(underrun_notice(3, &mut seen), Some(3), "the new take reports its own count");
-    }
 }

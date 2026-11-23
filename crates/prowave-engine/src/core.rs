@@ -240,6 +240,17 @@ pub struct AudioClip {
     /// Next clip-relative frame to play (negative = before the region starts).
     pos: i64,
     underruns: u32,
+    /// The clip frame where the current stretch of waiting for the disk began, if it is
+    /// waiting: a gap of silence the listener hears as a click.
+    gap_start: Option<u64>,
+    /// The clip has played at least one frame since it was last repositioned. A gap before
+    /// that is the read-ahead filling after a seek or the start of playback; a gap after it
+    /// means the disk thread fell behind while the clip was playing.
+    played_since_reposition: bool,
+    gaps_mid_stream: u32,
+    gaps_seek: u32,
+    worst_gap_frames: u32,
+    repositions: u32,
 }
 
 /// Non-destructive region edits (Logic Pro: Region Inspector Gain, Fade In/Out, Reverse).
@@ -321,6 +332,12 @@ impl AudioClip {
             cur: None,
             pos: 0,
             underruns: 0,
+            gap_start: None,
+            played_since_reposition: false,
+            gaps_mid_stream: 0,
+            gaps_seek: 0,
+            worst_gap_frames: 0,
+            repositions: 0,
         }
     }
 
@@ -329,8 +346,35 @@ impl AudioClip {
         self.pos = offset;
         self.gen = self.gen.wrapping_add(1);
         self.cur = None;
+        self.played_since_reposition = false;
+        self.repositions = self.repositions.wrapping_add(1);
         let want = self.pos.clamp(0, self.len_frames as i64) as u64;
         self.shared.request(self.gen, want);
+    }
+
+    /// A sample is being played again after a stretch with nothing to play: note how long
+    /// the silence lasted and what caused it.
+    fn close_gap(&mut self, at: u64) {
+        if let Some(start) = self.gap_start.take() {
+            let gap = at.saturating_sub(start).min(u32::MAX as u64) as u32;
+            self.worst_gap_frames = self.worst_gap_frames.max(gap);
+            if self.played_since_reposition {
+                self.gaps_mid_stream = self.gaps_mid_stream.saturating_add(1);
+            } else {
+                self.gaps_seek = self.gaps_seek.saturating_add(1);
+            }
+        }
+    }
+
+    /// The gaps since the last call, for the counters the app and the bench read:
+    /// (mid-stream, after-a-reposition, longest in frames, repositions).
+    fn take_gap_report(&mut self) -> (u32, u32, u32, u32) {
+        (
+            std::mem::take(&mut self.gaps_mid_stream),
+            std::mem::take(&mut self.gaps_seek),
+            std::mem::take(&mut self.worst_gap_frames),
+            std::mem::take(&mut self.repositions),
+        )
     }
 
     /// Once per callback: drop stale blocks so the disk thread gets ring space back.
@@ -359,7 +403,10 @@ impl AudioClip {
                     }
                     if p < b.start + b.frames as u64 {
                         let i = (p - b.start) as usize * 2;
-                        return Some((b.data[i], b.data[i + 1]));
+                        let pair = (b.data[i], b.data[i + 1]);
+                        self.close_gap(p);
+                        self.played_since_reposition = true;
+                        return Some(pair);
                     }
                 }
                 self.cur = None;
@@ -369,6 +416,9 @@ impl AudioClip {
                 Ok(_) => {}
                 Err(_) => {
                     self.underruns += 1;
+                    // Remember where the silence started, so the app can say how long it was
+                    // and whether it interrupted a clip that was already playing.
+                    self.gap_start.get_or_insert(p);
                     return None;
                 }
             }
@@ -754,13 +804,123 @@ impl StateReader {
     }
 }
 
+/// How many load buckets [`CallbackStats`] keeps: bucket `i` holds callbacks that used
+/// `[i/16, (i+1)/16)` of the real-time budget, and the last one everything at or above 2.0.
+pub const LOAD_BUCKETS: usize = 33;
+
+/// What the audio callback cost, against the time its frames take to play (Logic Pro: the CPU
+/// meter, where above 100 % is "System Overload"). Collected on the audio thread, lock- and
+/// allocation-free, and read (and reset) by the interface or by `--bench`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CallbackStats {
+    pub callbacks: u64,
+    /// Time spent rendering, in nanoseconds, and the same for the frames themselves.
+    pub busy_nanos: u64,
+    pub budget_nanos: u64,
+    /// The longest single callback, in nanoseconds.
+    pub max_nanos: u64,
+    /// Callbacks that used more than the whole real-time budget.
+    pub over_budget: u32,
+    /// Callbacks per load bucket (see [`LOAD_BUCKETS`]).
+    pub load_hist: [u32; LOAD_BUCKETS],
+}
+
+impl Default for CallbackStats {
+    fn default() -> Self {
+        Self {
+            callbacks: 0,
+            busy_nanos: 0,
+            budget_nanos: 0,
+            max_nanos: 0,
+            over_budget: 0,
+            load_hist: [0; LOAD_BUCKETS],
+        }
+    }
+}
+
+impl CallbackStats {
+    /// The share of the real-time budget the callbacks used on average (1.0 = the whole
+    /// budget). 0.0 when no callback ran.
+    pub fn mean_load(&self) -> f32 {
+        if self.budget_nanos == 0 {
+            return 0.0;
+        }
+        (self.busy_nanos as f64 / self.budget_nanos as f64) as f32
+    }
+
+    /// The longest callback as a share of one callback's budget.
+    pub fn max_load(&self) -> f32 {
+        if self.callbacks == 0 || self.budget_nanos == 0 {
+            return 0.0;
+        }
+        let budget = self.budget_nanos as f64 / self.callbacks as f64;
+        if budget <= 0.0 {
+            return 0.0;
+        }
+        (self.max_nanos as f64 / budget) as f32
+    }
+
+    /// The load `percent` (0.0 to 1.0) of the callbacks stayed under, from the histogram: for
+    /// example `percentile(0.99)` is the load only 1 % of callbacks went above. Bucket
+    /// resolution is 1/16 of the budget.
+    pub fn percentile(&self, percent: f32) -> f32 {
+        let total: u32 = self.load_hist.iter().sum();
+        if total == 0 {
+            return 0.0;
+        }
+        let want = (percent.clamp(0.0, 1.0) * total as f32).ceil() as u32;
+        let mut seen = 0u32;
+        for (bucket, count) in self.load_hist.iter().enumerate() {
+            seen = seen.saturating_add(*count);
+            if seen >= want.max(1) {
+                // The top of this bucket: an upper bound on the load of its callbacks.
+                return (bucket + 1) as f32 / 16.0;
+            }
+        }
+        LOAD_BUCKETS as f32 / 16.0
+    }
+
+    /// The buckets from load `load` upward, added together: the share of callbacks at or above
+    /// that load.
+    pub fn share_at_or_above(&self, load: f32) -> f32 {
+        let total: u32 = self.load_hist.iter().sum();
+        if total == 0 {
+            return 0.0;
+        }
+        let from = ((load.max(0.0) * 16.0) as usize).min(LOAD_BUCKETS);
+        let above: u32 = self.load_hist[from..].iter().sum();
+        above as f32 / total as f32
+    }
+}
+
 /// Engine -> UI counters, all lock-free. The per-block state is in [`EngineState`].
 pub struct Shared {
     pub xruns: AtomicU32,
     /// Callbacks in which a streamed clip had no data ready (disk too slow).
     pub underruns: AtomicU32,
+    /// Callbacks in which any streamed clip had no data to play: `underruns` counts one per
+    /// clip, this counts the callback once.
+    pub starve_callbacks: AtomicU32,
+    /// Gaps that interrupted a clip that was already playing: the disk thread fell behind
+    /// mid-stream. This is the number that means "the disk cannot keep up".
+    pub mid_stream_gaps: AtomicU32,
+    /// Gaps right after a clip was repositioned (the first play, a seek, a cycle wrap): the
+    /// read-ahead refilling, silent until its first block arrives. Audible as a click at that
+    /// moment, but not evidence that the disk is too slow.
+    pub seek_gaps: AtomicU32,
+    /// The longest stretch of silence while waiting for the disk, in frames.
+    pub worst_gap_frames: AtomicU32,
+    /// How many times a streamed clip was repositioned.
+    pub repositions: AtomicU32,
     /// Highest DSP load (f32 bits, 1.0 = the whole callback budget) since the UI last read it.
     dsp_load_max: AtomicU32,
+    /// The callback-time totals, in nanoseconds.
+    callbacks: AtomicU64,
+    busy_nanos: AtomicU64,
+    budget_nanos: AtomicU64,
+    max_busy_nanos: AtomicU64,
+    over_budget: AtomicU32,
+    load_hist: [AtomicU32; LOAD_BUCKETS],
 }
 
 impl Shared {
@@ -768,7 +928,18 @@ impl Shared {
         Self {
             xruns: AtomicU32::new(0),
             underruns: AtomicU32::new(0),
+            starve_callbacks: AtomicU32::new(0),
+            mid_stream_gaps: AtomicU32::new(0),
+            seek_gaps: AtomicU32::new(0),
+            worst_gap_frames: AtomicU32::new(0),
+            repositions: AtomicU32::new(0),
             dsp_load_max: AtomicU32::new(0),
+            callbacks: AtomicU64::new(0),
+            busy_nanos: AtomicU64::new(0),
+            budget_nanos: AtomicU64::new(0),
+            max_busy_nanos: AtomicU64::new(0),
+            over_budget: AtomicU32::new(0),
+            load_hist: std::array::from_fn(|_| AtomicU32::new(0)),
         }
     }
 
@@ -779,9 +950,52 @@ impl Shared {
             .fetch_max(load.max(0.0).to_bits(), Ordering::Relaxed);
     }
 
+    /// Audio thread: one callback spent `busy` rendering `frames` frames at `sample_rate`.
+    /// Feeds the histogram, the over-budget count and the worst callback the bench reads;
+    /// five relaxed atomic adds and a max: no lock, no allocation, no system call. The CPU
+    /// meter is [`Shared::record_dsp_load`] (the caller has the load already).
+    pub fn record_callback(&self, busy: std::time::Duration, frames: usize, sample_rate: u32) {
+        let nanos = busy.as_nanos().min(u64::MAX as u128) as u64;
+        let budget = if frames > 0 && sample_rate > 0 {
+            (frames as u128 * 1_000_000_000 / sample_rate as u128) as u64
+        } else {
+            0
+        };
+        self.callbacks.fetch_add(1, Ordering::Relaxed);
+        self.busy_nanos.fetch_add(nanos, Ordering::Relaxed);
+        self.budget_nanos.fetch_add(budget, Ordering::Relaxed);
+        self.max_busy_nanos.fetch_max(nanos, Ordering::Relaxed);
+        let load = if budget > 0 {
+            nanos as f64 / budget as f64
+        } else {
+            0.0
+        };
+        if load > 1.0 {
+            self.over_budget.fetch_add(1, Ordering::Relaxed);
+        }
+        let bucket = ((load * 16.0) as usize).min(LOAD_BUCKETS - 1);
+        self.load_hist[bucket].fetch_add(1, Ordering::Relaxed);
+    }
+
     /// UI thread: the highest DSP load since the previous call (Logic's CPU meter), then reset.
     pub fn take_dsp_load(&self) -> f32 {
         f32::from_bits(self.dsp_load_max.swap(0, Ordering::Relaxed))
+    }
+
+    /// UI thread: the callback statistics since the previous call, then reset.
+    pub fn take_callback_stats(&self) -> CallbackStats {
+        let mut load_hist = [0u32; LOAD_BUCKETS];
+        for (slot, atom) in load_hist.iter_mut().zip(self.load_hist.iter()) {
+            *slot = atom.swap(0, Ordering::Relaxed);
+        }
+        CallbackStats {
+            callbacks: self.callbacks.swap(0, Ordering::Relaxed),
+            busy_nanos: self.busy_nanos.swap(0, Ordering::Relaxed),
+            budget_nanos: self.budget_nanos.swap(0, Ordering::Relaxed),
+            max_nanos: self.max_busy_nanos.swap(0, Ordering::Relaxed),
+            over_budget: self.over_budget.swap(0, Ordering::Relaxed),
+            load_hist,
+        }
     }
 }
 
@@ -2864,13 +3078,40 @@ impl EngineCore {
             }
         }
         let mut underruns = 0;
+        let (mut mid_gaps, mut seek_gaps, mut worst_gap, mut repositions) = (0, 0, 0, 0);
         for c in self.song.clips.iter_mut() {
             underruns += std::mem::take(&mut c.underruns).min(1);
+            let (mid, seek, worst, reps) = c.take_gap_report();
+            mid_gaps += mid;
+            seek_gaps += seek;
+            worst_gap = worst_gap.max(worst);
+            repositions += reps;
         }
         if underruns > 0 {
             self.shared
                 .underruns
                 .fetch_add(underruns, Ordering::Relaxed);
+            self.shared.starve_callbacks.fetch_add(1, Ordering::Relaxed);
+        }
+        if mid_gaps > 0 {
+            self.shared
+                .mid_stream_gaps
+                .fetch_add(mid_gaps, Ordering::Relaxed);
+        }
+        if seek_gaps > 0 {
+            self.shared
+                .seek_gaps
+                .fetch_add(seek_gaps, Ordering::Relaxed);
+        }
+        if worst_gap > 0 {
+            self.shared
+                .worst_gap_frames
+                .fetch_max(worst_gap, Ordering::Relaxed);
+        }
+        if repositions > 0 {
+            self.shared
+                .repositions
+                .fetch_add(repositions, Ordering::Relaxed);
         }
         let shown = &mut self.shown;
         shown.position_beats = self.beat;
@@ -4436,6 +4677,96 @@ mod tests {
         let load = dsp_load(Duration::from_micros(1_333), 256, 48_000);
         assert!((load - 0.25).abs() < 0.001, "{load}");
         assert_eq!(dsp_load(Duration::from_millis(1), 0, 48_000), 0.0);
+    }
+
+    #[test]
+    fn the_callback_histogram_separates_a_busy_run_from_one_long_callback() {
+        use std::time::Duration;
+        let s = Shared::new();
+        // Eleven callbacks of 10 ms each (480 frames at 48 kHz): ten at a quarter of the
+        // budget, one at twice it. That is what "glitchy but mostly fine" looks like.
+        assert_no_alloc::assert_no_alloc(|| {
+            for _ in 0..10 {
+                s.record_callback(Duration::from_micros(2_500), 480, 48_000);
+            }
+            s.record_callback(Duration::from_micros(20_000), 480, 48_000);
+        });
+        let stats = s.take_callback_stats();
+        assert_eq!(stats.callbacks, 11);
+        assert_eq!(stats.over_budget, 1, "one callback ran out of time");
+        assert!((stats.mean_load() - 0.409).abs() < 0.01, "{}", stats.mean_load());
+        assert!((stats.max_load() - 2.0).abs() < 0.02, "{}", stats.max_load());
+        // Half the callbacks stayed under 5/16 of the budget; the one overload is the extreme.
+        assert!((stats.percentile(0.50) - 5.0 / 16.0).abs() < 0.01);
+        assert!((stats.percentile(0.99) - 33.0 / 16.0).abs() < 0.01);
+        assert!((stats.share_at_or_above(1.0) - 1.0 / 11.0).abs() < 0.005);
+        assert_eq!(
+            s.take_callback_stats(),
+            CallbackStats::default(),
+            "reading resets"
+        );
+    }
+
+    /// A clip whose read-ahead has not filled is silent; the difference between the start of
+    /// playback and the disk falling behind is what the app now reports separately.
+    #[test]
+    fn a_gap_before_a_clip_played_is_the_read_ahead_and_after_it_is_the_disk() {
+        let (mut tx, rx) = rtrb::RingBuffer::<Block>::new(2);
+        let shared = Arc::new(ClipShared::default());
+        let mut clip = AudioClip::new(0, 0.0, 10_000, ClipEdit::default(), rx, shared);
+        // The read-ahead has not produced anything yet: the start of playback.
+        for _ in 0..64 {
+            assert_eq!(clip.tick(), None);
+        }
+        let mut block = Block {
+            gen: 0,
+            start: 64,
+            frames: 8,
+            data: [0.0; crate::disk::BLOCK_FRAMES * 2],
+        };
+        block.data.fill(0.5);
+        assert!(tx.push(block).is_ok());
+        assert_eq!(clip.tick(), Some((0.5, 0.5)), "the read-ahead arrived");
+        let (mid, seek, worst, _) = clip.take_gap_report();
+        assert_eq!((mid, seek), (0, 1), "not yet playing: the read-ahead filling");
+        assert_eq!(worst, 64, "64 frames of silence");
+
+        // It has played, so the ring running dry now is the disk thread falling behind.
+        // The block covers 64..72 and frame 64 has just played.
+        for _ in 0..7 {
+            assert!(clip.tick().is_some());
+        }
+        for _ in 0..10 {
+            assert_eq!(clip.tick(), None);
+        }
+        let mut block = Block {
+            gen: 0,
+            start: 82,
+            frames: 8,
+            data: [0.0; crate::disk::BLOCK_FRAMES * 2],
+        };
+        block.data.fill(0.25);
+        assert!(tx.push(block).is_ok());
+        assert_eq!(clip.tick(), Some((0.25, 0.25)));
+        let (mid, seek, worst, _) = clip.take_gap_report();
+        assert_eq!((mid, seek), (1, 0), "playing: the disk fell behind");
+        assert_eq!(worst, 10, "10 frames of silence");
+
+        // A new position refills from scratch: that gap is not the disk being slow either.
+        clip.reposition(0);
+        assert_eq!(clip.tick(), None);
+        let mut block = Block {
+            gen: 1,
+            start: 0,
+            frames: 8,
+            data: [0.0; crate::disk::BLOCK_FRAMES * 2],
+        };
+        block.data.fill(0.75);
+        assert!(tx.push(block).is_ok());
+        assert_eq!(clip.tick(), Some((0.75, 0.75)));
+        let (mid, seek, _, repositions) = clip.take_gap_report();
+        assert_eq!((mid, seek), (0, 1), "after a seek: the read-ahead again");
+        assert_eq!(repositions, 1);
     }
 
     #[test]
