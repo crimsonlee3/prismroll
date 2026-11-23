@@ -523,6 +523,170 @@ const PULT_FACTORY: &[FactoryPreset] = &[
     },
 ];
 
+const FET_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Vocal Level",
+        values: &[(0, 10.0), (1, -4.0), (2, 2.0), (3, 2.0), (4, 0.0)],
+    },
+    FactoryPreset {
+        name: "Drum Punch",
+        values: &[(0, 14.0), (1, -6.0), (2, 6.0), (3, 1.0), (4, 0.0)],
+    },
+    FactoryPreset {
+        name: "Bass Control",
+        values: &[(0, 12.0), (1, -5.0), (2, 3.0), (3, 0.0), (4, 1.0)],
+    },
+    FactoryPreset {
+        name: "Crush",
+        values: &[(0, 22.0), (1, -10.0), (2, 6.0), (3, 6.0), (4, 3.0)],
+    },
+];
+
+const OPTO_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Vocal Level",
+        values: &[(0, 60.0), (1, 62.0), (2, 0.0)],
+    },
+    FactoryPreset {
+        name: "Bass Squeeze",
+        values: &[(0, 75.0), (1, 66.0), (2, 0.0)],
+    },
+    FactoryPreset {
+        name: "Limit Ceiling",
+        values: &[(0, 85.0), (1, 55.0), (2, 1.0)],
+    },
+];
+
+const BUS_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Mix Glue",
+        values: &[(0, -6.0), (1, 0.0), (2, 4.0), (3, 4.0), (4, 3.0), (5, 0.0)],
+    },
+    FactoryPreset {
+        name: "Drum Bus",
+        values: &[(0, -10.0), (1, 1.0), (2, 3.0), (3, 3.0), (4, 4.0), (5, 1.0)],
+    },
+    FactoryPreset {
+        name: "Vocal Bus",
+        values: &[(0, -12.0), (1, 0.0), (2, 4.0), (3, 4.0), (4, 2.5), (5, 1.0)],
+    },
+];
+
+const DBX_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Vocal Level",
+        values: &[(0, -22.0), (1, 3.0), (2, 3.0), (3, 1.0), (4, 1.0)],
+    },
+    FactoryPreset {
+        name: "Drum Punch",
+        values: &[(0, -18.0), (1, 4.0), (2, 4.0), (3, 0.0), (4, 1.0)],
+    },
+    FactoryPreset {
+        name: "Bass Control",
+        values: &[(0, -24.0), (1, 2.5), (2, 5.0), (3, 1.0), (4, 1.0)],
+    },
+    FactoryPreset {
+        name: "Guitar Squeeze",
+        values: &[(0, -20.0), (1, 8.0), (2, 6.0), (3, 0.0), (4, 1.0)],
+    },
+];
+
+const CONSOLE_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Vocal Presence",
+        values: &[
+            (0, 0.0),
+            (1, 2.0),
+            (2, 1.5),
+            (3, 3.0),
+            (4, 2.5),
+            (5, 2.0),
+            (6, 2.0),
+            (7, 1.0),
+            (8, 0.0),
+            (9, 0.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Bass Warmth",
+        values: &[
+            (0, 2.0),
+            (1, 1.0),
+            (2, 3.5),
+            (3, 1.0),
+            (4, -1.5),
+            (5, -1.0),
+            (6, 1.0),
+            (7, 1.0),
+            (8, 0.0),
+            (9, -1.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Drum Punch",
+        values: &[
+            (0, 4.0),
+            (1, 3.0),
+            (2, 2.0),
+            (3, 4.0),
+            (4, 3.0),
+            (5, 3.0),
+            (6, 3.0),
+            (7, 1.0),
+            (8, 0.0),
+            (9, -1.0),
+        ],
+    },
+];
+
+const GRAPHIC_FACTORY: &[FactoryPreset] = &[
+    FactoryPreset {
+        name: "Smiley",
+        values: &[
+            (0, 6.0),
+            (1, 5.0),
+            (2, 3.0),
+            (3, 1.0),
+            (4, 0.0),
+            (5, -1.0),
+            (6, 0.0),
+            (7, 2.0),
+            (8, 4.0),
+            (9, 5.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Vocal Air",
+        values: &[
+            (0, -2.0),
+            (1, -1.0),
+            (2, 0.0),
+            (3, 0.0),
+            (4, 1.0),
+            (5, 2.0),
+            (6, 1.0),
+            (7, 2.0),
+            (8, 3.0),
+            (9, 4.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Drum Bus",
+        values: &[
+            (0, 5.0),
+            (1, 3.0),
+            (2, 1.0),
+            (3, -1.0),
+            (4, -2.0),
+            (5, 0.0),
+            (6, 2.0),
+            (7, 3.0),
+            (8, 4.0),
+            (9, 3.0),
+        ],
+    },
+];
+
 /// The factory presets of `kind`, in the order the preset field lists them.
 fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
     match kind {
@@ -540,6 +704,12 @@ fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
         FxKind::MultiEq => MULTIEQ_FACTORY,
         FxKind::Amp => AMP_FACTORY,
         FxKind::PultEq => PULT_FACTORY,
+        FxKind::Fet76 => FET_FACTORY,
+        FxKind::Opto2a => OPTO_FACTORY,
+        FxKind::BusVca => BUS_FACTORY,
+        FxKind::ClassicVca => DBX_FACTORY,
+        FxKind::ConsoleEq => CONSOLE_FACTORY,
+        FxKind::GraphicEq => GRAPHIC_FACTORY,
         // A hosted plug-in has its own settings and its own preset format; none of ours.
         FxKind::Plugin => &[],
     }

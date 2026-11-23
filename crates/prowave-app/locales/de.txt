@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = Die Ausklinggeschwindigkeit: Die Kurve springt sofort auf einen lauteren Pegel und sinkt mit dieser Rate. Ein langsames Ausklingen lässt dich das Spektrum betrachten, bevor es verschwindet; ein schnelles zeigt die Änderungen deutlicher.
 Release: falls at {} dB per second. = Ausklingen: fällt mit {} dB pro Sekunde.
 Freeze stops the sinking and builds up a maximum over time. = Freeze stoppt das Absinken und baut mit der Zeit ein Maximum auf.
+Automated: the lane is playing this control. = Automatisiert: Die Spur spielt dieses Bedienelement.
+The effect is on: click to bypass it. = Der Effekt ist aktiv: Klicken zum Umgehen.
+Meter: gain reduction, full range. = Meter: Pegelreduktion, voller Bereich.
+Meter: gain reduction, 8 dB range. = Meter: Pegelreduktion, 8-dB-Bereich.
+Meter: gain reduction, 4 dB range. = Meter: Pegelreduktion, 4-dB-Bereich.
+Meter off. = Meter aus.
+The reduction ladder's range: 24 dB, then 12 dB. = Bereich der Reduktionsanzeige: 24 dB, dann 12 dB.
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Phantomspeisung hat in einem Plug-in keine Bedeutung: Dieser Schalter gehört zur Hardware.

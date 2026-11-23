@@ -5,6 +5,7 @@
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+mod analog_ui;
 mod apple_loops;
 mod audio_prefs;
 mod audio_rec;
@@ -2428,6 +2429,70 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                     fx.params[1] = 0.52; // Feedback
                     fx.params[3] = 1.0; // Ping-Pong: echoes alternate L / R
                     fx.params[4] = 0.4; // Mix
+                }
+                // The analog set's pictures: each faceplate at a setting that shows its dials
+                // where the board draws them, and its meter at a reading (the meter's shot
+                // fixture, `PROWAVE_FX_SHOT_METER`, supplies the number when no audio device
+                // runs on this machine).
+                {
+                    use prowave_engine::analog::idx;
+                    match kind {
+                        FxKind::Fet76 => {
+                            fx.params[idx::fet::INPUT] = 12.0;
+                            fx.params[idx::fet::OUTPUT] = -8.0;
+                            fx.params[idx::fet::ATTACK] = 4.0;
+                            fx.params[idx::fet::RELEASE] = 2.0;
+                            fx.params[idx::fet::RATIO] = 1.0;
+                        }
+                        FxKind::Opto2a => {
+                            fx.params[idx::opto::PEAK_REDUCTION] = 65.0;
+                            fx.params[idx::opto::GAIN] = 62.0;
+                        }
+                        FxKind::BusVca => {
+                            fx.params[idx::bus::THRESHOLD] = -8.0;
+                            fx.params[idx::bus::RATIO] = 1.0;
+                            fx.params[idx::bus::ATTACK] = 4.0;
+                            fx.params[idx::bus::RELEASE] = 4.0;
+                            fx.params[idx::bus::MAKEUP] = 3.0;
+                            fx.params[idx::bus::SC_HPF] = 1.0;
+                        }
+                        FxKind::ClassicVca => {
+                            fx.params[idx::dbx::THRESHOLD] = -22.0;
+                            fx.params[idx::dbx::COMPRESSION] = 4.0;
+                            fx.params[idx::dbx::OUTPUT] = 4.0;
+                            fx.params[idx::dbx::OVEREASY] = 1.0;
+                            fx.params[idx::dbx::STEREO] = 1.0;
+                        }
+                        FxKind::ConsoleEq => {
+                            fx.params[idx::console::INPUT] = 2.0;
+                            fx.params[idx::console::LOW_FREQ] = 2.0;
+                            fx.params[idx::console::LOW_GAIN] = 1.5;
+                            fx.params[idx::console::MID_FREQ] = 3.0;
+                            fx.params[idx::console::MID_GAIN] = 2.5;
+                            fx.params[idx::console::HIGH_GAIN] = 2.0;
+                            fx.params[idx::console::HIGH_PASS] = 2.0;
+                        }
+                        FxKind::GraphicEq => {
+                            for (band, db) in [6.0, 5.0, 3.0, 1.0, 0.0, -1.0, 0.0, 2.0, 4.0, 5.0]
+                                .into_iter()
+                                .enumerate()
+                            {
+                                fx.params[band] = db;
+                            }
+                        }
+                        FxKind::PultEq => {
+                            // The Pultec faceplate's dials (see `pult_eq::idx`).
+                            fx.params[0] = 1.0; // Mode: Stereo
+                            fx.params[3] = 6.0; // Low Boost
+                            fx.params[4] = 3.0; // Low Atten
+                            fx.params[5] = 5.0; // High Boost
+                            fx.params[6] = 4.0; // High Freq (10 kHz)
+                            fx.params[7] = 6.0; // Bandwidth
+                            fx.params[8] = 2.0; // High Atten
+                            fx.params[9] = 1.0; // Atten Freq (10 kHz)
+                        }
+                        _ => {}
+                    }
                 }
                 app.project.tracks[bass].inserts = vec![fx];
                 app.ui.mixer.fx_window = Some((bass, 0));

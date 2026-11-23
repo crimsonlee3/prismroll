@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = La velocidad de caída: la curva salta de inmediato a un nivel más alto y baja a este ritmo. Una caída lenta te da tiempo para examinar el espectro antes de que desaparezca; una rápida muestra los cambios con más claridad.
 Release: falls at {} dB per second. = Caída: baja a {} dB por segundo.
 Freeze stops the sinking and builds up a maximum over time. = Freeze detiene la caída y acumula un máximo con el tiempo.
+Automated: the lane is playing this control. = Automatizado: el carril reproduce este control.
+The effect is on: click to bypass it. = El efecto está activo: haz clic para omitirlo.
+Meter: gain reduction, full range. = Medidor: reducción de ganancia, escala completa.
+Meter: gain reduction, 8 dB range. = Medidor: reducción de ganancia, escala de 8 dB.
+Meter: gain reduction, 4 dB range. = Medidor: reducción de ganancia, escala de 4 dB.
+Meter off. = Medidor apagado.
+The reduction ladder's range: 24 dB, then 12 dB. = Escala de la reducción: 24 dB, luego 12 dB.
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = La alimentación fantasma no tiene sentido dentro de un plug-in: este interruptor es del hardware.

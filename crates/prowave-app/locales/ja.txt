@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = リリース速度です。カーブはより大きいレベルへ即座に上がり、この速さで下がります。遅いリリースはスペクトルが消える前に調べる時間を与え、速いリリースは変化をより明確に見せます。
 Release: falls at {} dB per second. = リリース：毎秒 {} dB で下降。
 Freeze stops the sinking and builds up a maximum over time. = Freeze は下降を止め、時間とともに最大値を積み重ねます。
+Automated: the lane is playing this control. = オートメーション：このコントロールはレーンが再生中です。
+The effect is on: click to bypass it. = エフェクトはオンです：クリックでバイパスします。
+Meter: gain reduction, full range. = メーター：ゲインリダクション、全範囲。
+Meter: gain reduction, 8 dB range. = メーター：ゲインリダクション、8 dB 範囲。
+Meter: gain reduction, 4 dB range. = メーター：ゲインリダクション、4 dB 範囲。
+Meter off. = メーターオフ。
+The reduction ladder's range: 24 dB, then 12 dB. = リダクションラダーの範囲：24 dB、次に 12 dB。
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = ファンタム電源はプラグイン内では意味がありません：これはハードウェアのスイッチです。

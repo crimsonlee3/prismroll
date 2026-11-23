@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = रिलीज़ गति: कर्व तुरंत ऊँचे स्तर पर जाता है और इस दर से नीचे आता है। धीमा रिलीज़ स्पेक्ट्रम के गायब होने से पहले उसे देखने का समय देता है; तेज़ रिलीज़ बदलावों को अधिक स्पष्ट दिखाता है।
 Release: falls at {} dB per second. = रिलीज़: {} dB प्रति सेकंड गिरता है।
 Freeze stops the sinking and builds up a maximum over time. = Freeze गिरावट रोकता है और समय के साथ अधिकतम जमा करता है।
+Automated: the lane is playing this control. = स्वचालित: यह नियंत्रण लेन से चल रहा है।
+The effect is on: click to bypass it. = इफ़ेक्ट चालू है: बायपास करने के लिए क्लिक करें।
+Meter: gain reduction, full range. = मीटर: गेन रिडक्शन, पूरी रेंज।
+Meter: gain reduction, 8 dB range. = मीटर: गेन रिडक्शन, 8 dB रेंज।
+Meter: gain reduction, 4 dB range. = मीटर: गेन रिडक्शन, 4 dB रेंज।
+Meter off. = मीटर बंद।
+The reduction ladder's range: 24 dB, then 12 dB. = रिडक्शन लैडर की रेंज: 24 dB, फिर 12 dB।
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = प्लग-इन में फ़ैंटम पावर का कोई अर्थ नहीं: यह स्विच हार्डवेयर का है।
