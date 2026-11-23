@@ -535,7 +535,7 @@ fn automation_from_doc(t: &prowave_project::TrackDoc, version: u32) -> crate::mo
     a
 }
 
-/// Most effect lanes of one track a file may have (15 effects, 16 parameters each).
+/// Most effect lanes of one track a file may have (50 effects, 16 parameters each).
 const MAX_FX_LANES: usize = prowave_engine::MAX_INSERTS * prowave_engine::MAX_FX_PARAMS;
 
 /// Points as the file keeps them: [beat, value, curve].
@@ -2807,7 +2807,9 @@ pub(crate) mod tests {
                 crate::model::AutoPoint::new(2.0, -60.0)
             ]
         );
-        assert!(t.auto.fx.len() <= 128);
+        // Q12 raised the insert cap to 50, so more of the file's 300 effect lanes are valid
+        // (never more than it held).
+        assert!(t.auto.fx.len() <= 300);
         for l in &t.auto.fx {
             assert!(usize::from(l.slot) < prowave_engine::MAX_INSERTS);
             assert!(usize::from(l.param) < prowave_engine::MAX_FX_PARAMS);
@@ -3439,6 +3441,47 @@ mod stack_io_tests {
         assert_eq!(
             q.aux_bus_of(q.tracks.iter().position(|t| t.summing_stack).unwrap()),
             sub.aux_bus
+        );
+    }
+
+    /// Q12: a strip can hold 50 inserts, and all of them survive a save and reopen in order
+    /// (the project file no longer caps the rack below the strip).
+    #[test]
+    fn fifty_inserts_save_and_reload_in_order() {
+        use prowave_engine::FxKind;
+        let mut p = Project::demo();
+        p.tracks[0].inserts.clear();
+        for k in 0..prowave_engine::MAX_INSERTS {
+            let kind = if k % 2 == 0 {
+                FxKind::ChannelEq
+            } else {
+                FxKind::Delay
+            };
+            p.tracks[0].inserts.push(crate::model::Insert::new(kind));
+        }
+        let kinds: Vec<FxKind> = p.tracks[0].inserts.iter().map(|i| i.kind).collect();
+        let (doc, _) = to_doc(&p);
+        assert_eq!(doc.tracks[0].fx.len(), 50, "the file holds all fifty");
+        assert_eq!(
+            doc.tracks[0].inserts.len(),
+            50,
+            "the file's name list holds all fifty too"
+        );
+        let (back, _) = from_doc(&doc, Path::new("/tmp"), &egui::Context::default());
+        assert_eq!(back.tracks[0].inserts.len(), 50, "all fifty came back");
+        assert_eq!(
+            back.tracks[0]
+                .inserts
+                .iter()
+                .map(|i| i.kind)
+                .collect::<Vec<_>>(),
+            kinds,
+            "in the same order"
+        );
+        assert_eq!(
+            back.tracks[0].inserts[49].kind,
+            FxKind::Delay,
+            "the last insert is the one that was last"
         );
     }
 

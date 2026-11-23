@@ -25,8 +25,13 @@ use prowave_engine::FxKind;
 use std::collections::HashMap;
 
 const TOOLBAR_H: f32 = 32.0;
-/// The buses the Output menu lists (Logic's 256 are in the project; the menu shows the first).
-const MENU_BUSES: u16 = 32;
+/// The buses the Output menu lists. The engine takes up to [`prowave_engine::MAX_BUSES`] (256);
+/// Traven asked for at least 200, and the menu scrolls, so this is how many it offers.
+const MENU_BUSES: u16 = 200;
+/// The Audio FX rows a strip shows at once. A strip can hold [`prowave_engine::MAX_INSERTS`]
+/// (50) effects; drawing all of them would push the fader off the Mixer, so the rack shows this
+/// many and scrolls with the wheel. Eight rows still leave a whole strip on a 700-point window.
+const MAX_FX_ROWS: usize = 8;
 /// The row-label column and the strip gap (handoff §1: labels 64 px, strips 72 + 4 gap).
 const LABEL_W: f32 = 64.0;
 const GAP: f32 = 4.0;
@@ -127,6 +132,9 @@ pub struct MixerView {
     /// The strip a send or an output slot click asked for: selected and scrolled into view by
     /// the next `show` (see [`destination`]). Taken once.
     pub scroll_to: Option<StripKey>,
+    /// How many Audio FX rows of a strip's rack are scrolled off the top. A strip can hold 50
+    /// effects but the mixer shows [`MAX_FX_ROWS`]; the wheel over the rack moves this.
+    pub fx_scroll: HashMap<StripKey, usize>,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
     /// The effect whose window is open: (track, slot).
@@ -201,6 +209,7 @@ impl Default for MixerView {
             wide: false,
             scroll_x: 0.0,
             scroll_to: None,
+            fx_scroll: HashMap::new(),
             peak_hold: HashMap::new(),
             fx_window: None,
             auto_editor: Default::default(),
@@ -928,9 +937,11 @@ pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
     }
 }
 
-/// Audio FX rows needed so every strip in `keys` fits (inserts + one empty slot).
+/// Audio FX rows needed so every strip in `keys` fits (inserts + one empty slot), up to
+/// [`MAX_FX_ROWS`]; a strip with more scrolls its rack instead of growing the panel.
 pub fn fx_rows_for(p: &Project, keys: &[StripKey]) -> usize {
-    keys.iter()
+    (keys
+        .iter()
         .map(|k| match k {
             StripKey::Track(i) => p.tracks.get(*i).map_or(0, |t| t.inserts.len()),
             StripKey::StereoOut => p.master_inserts.len(),
@@ -938,7 +949,8 @@ pub fn fx_rows_for(p: &Project, keys: &[StripKey]) -> usize {
         })
         .max()
         .unwrap_or(0)
-        + 1
+        + 1)
+    .min(MAX_FX_ROWS)
 }
 
 /// Send slots needed so every strip in `keys` fits (its sends + one empty slot).
@@ -2196,11 +2208,48 @@ pub fn channel_strip(
             }
             _ => slot(g, input_r, "", slot_empty(), palette::palette().text),
         }
+        // The Audio FX rack: a strip can hold 50 effects (Q12) but the Mixer shows at most
+        // MAX_FX_ROWS, so the wheel over the rack scrolls the rest into view instead of pushing
+        // the fader off the panel.
+        let count = inserts.len();
+        let content = count + usize::from(count < prowave_engine::MAX_INSERTS);
+        let max_offset = content.saturating_sub(r.fx_rows);
+        if max_offset > 0 {
+            let rack = Rect::from_min_size(pos2(sx, r.fx), vec2(inner_w, r.fx_rows as f32 * 17.0));
+            if ui
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|pt| rack.contains(pt))
+            {
+                let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                if dy != 0.0 {
+                    // One row per 17 points of wheel; a notch that rounds to nothing still
+                    // moves one row, so a slow wheel is never dead.
+                    let rows = (-dy / 17.0).round() as isize;
+                    let step = if rows == 0 {
+                        if dy < 0.0 {
+                            1
+                        } else {
+                            -1
+                        }
+                    } else {
+                        rows
+                    };
+                    let at = v.fx_scroll.get(&key).copied().unwrap_or(0) as isize;
+                    let next = (at + step).clamp(0, max_offset as isize) as usize;
+                    v.fx_scroll.insert(key, next);
+                }
+            }
+        }
+        let offset = v.fx_scroll.get(&key).copied().unwrap_or(0).min(max_offset);
+        if offset > 0 {
+            v.fx_scroll.insert(key, offset);
+        }
         for k in 0..r.fx_rows {
+            let n = offset + k;
             let rr = row(r.fx + k as f32 * 17.0, 15.0);
             match key {
                 StripKey::Track(i) => {
-                    insert_slot(ui, g, rr, p, v, i, k, id(ns, (key, "fx", k)), inactive)
+                    insert_slot(ui, g, rr, p, v, i, n, id(ns, (key, "fx", n)), inactive)
                 }
                 StripKey::StereoOut => insert_slot(
                     ui,
@@ -2209,13 +2258,13 @@ pub fn channel_strip(
                     p,
                     v,
                     MASTER_STRIP,
-                    k,
-                    id(ns, (key, "fx", k)),
+                    n,
+                    id(ns, (key, "fx", n)),
                     inactive,
                 ),
-                _ => match inserts.get(k) {
+                _ => match inserts.get(n) {
                     Some((fx, _)) => slot(g, rr, fx, plug, plug_text),
-                    None if k == inserts.len() => {
+                    None if n == inserts.len() => {
                         slot(g, rr, "", slot_empty(), palette::palette().text)
                     }
                     None => {}
@@ -2223,10 +2272,11 @@ pub fn channel_strip(
             }
         }
         let captions = name_style == NameStyle::Plain;
-        if captions && inserts.len() < r.fx_rows && !matches!(key, StripKey::Master) {
+        let last = offset + inserts.len();
+        if captions && last < r.fx_rows && !matches!(key, StripKey::Master) {
             // The empty slot is drawn at half height; the caption must sit in that half, or its
             // baseline lands below the slot ("hanging over the edge").
-            let empty = row(r.fx + inserts.len() as f32 * 17.0, 15.0);
+            let empty = row(r.fx + last as f32 * 17.0, 15.0);
             let half = Rect::from_min_size(empty.min, vec2(empty.width(), empty.height() / 2.0));
             caption(g, half, tr("Audio FX"));
         }
@@ -2782,6 +2832,17 @@ fn output_slot(
     } else if resp.clicked() {
         popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(false)));
     }
+    // A 200-bus list is taller than the space below a slot in the middle of the panel. Pin the
+    // menu where it fits (its bottom near the window's, still aligned with the slot) instead of
+    // letting egui re-choose a side as its measured size changes: that walk moved the menu up a
+    // row every frame, so the row under the pointer changed under it.
+    let list_h = crate::plugin_picker::list_max_height(ui.ctx());
+    let screen = ui.ctx().content_rect();
+    let y = (screen.bottom() - list_h - 96.0).max(screen.top() + 4.0);
+    popup = popup
+        .at_position(pos2(r.left(), y))
+        .align(egui::RectAlign::BOTTOM_START)
+        .align_alternatives(&[]);
     let mut picked: Option<u16> = None;
     let mut new_bus = false;
     popup.show(|ui| {
@@ -2793,16 +2854,19 @@ fn output_slot(
             picked = Some(0);
             ui.close();
         }
-        // The first buses (a bus past them is set from the project or the send menus).
-        for bus in 1..=MENU_BUSES {
-            if ui
-                .selectable_label(current == bus, trf("Bus {}", &[&bus]))
-                .clicked()
-            {
-                picked = Some(bus);
-                ui.close();
+        // The buses are many (200) and a menu is not: the same scrolling list as every hosted
+        // plug-in list, so the tail is reachable instead of running off the window (Q12).
+        crate::plugin_picker::scrollable_list(ui, "output-buses", |ui| {
+            for bus in 1..=MENU_BUSES {
+                if ui
+                    .selectable_label(current == bus, trf("Bus {}", &[&bus]))
+                    .clicked()
+                {
+                    picked = Some(bus);
+                    ui.close();
+                }
             }
-        }
+        });
         ui.separator();
         // Logic's way to a bus that does not exist yet: make it, with the Aux strip that plays
         // it, so the destination is a strip and not a number that goes nowhere.
@@ -3536,9 +3600,29 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     // Handoff §1: strips are 72 px wide, 4 px apart; the wide view keeps the old 96.
     let strip_w = if v.wide { 96.0 } else { 72.0 };
     let total_w = keys.len() as f32 * (strip_w + GAP);
-    if ui
-        .input(|i| i.pointer.hover_pos())
-        .is_some_and(|pt| strips_area.contains(pt))
+    let r = rows(body.top(), fx_rows_for(p, &keys), send_rows_for(p, &keys));
+    // The wheel over an Audio FX rack scrolls the rack (Q12: a strip can hold 50 effects);
+    // anywhere else over the strips it scrolls them sideways, as before. While a menu is open
+    // the wheel belongs to the menu (the bus list scrolls, the strips behind it do not).
+    let menu_open = egui::Popup::is_any_open(ui.ctx());
+    let over_rack = ui.input(|i| i.pointer.hover_pos()).is_some_and(|pt| {
+        strips_area.contains(pt)
+            && pt.y >= body.top() + r.fx
+            && pt.y < body.top() + r.fx + r.fx_rows as f32 * 17.0
+            && keys.iter().any(|k| {
+                let inserts = match k {
+                    StripKey::Track(i) => p.tracks.get(*i).map_or(0, |t| t.inserts.len()),
+                    StripKey::StereoOut => p.master_inserts.len(),
+                    StripKey::Master => 0,
+                };
+                inserts + 1 > r.fx_rows
+            })
+    });
+    if !over_rack
+        && !menu_open
+        && ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|pt| strips_area.contains(pt))
     {
         let d = ui.input(|i| i.smooth_scroll_delta);
         v.scroll_x -= d.x + d.y;
@@ -3565,7 +3649,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             .scroll_x
             .clamp(0.0, (total_w - strips_area.width() + 8.0).max(0.0));
     }
-    let r = rows(body.top(), fx_rows_for(p, &keys), send_rows_for(p, &keys));
 
     // Row labels.
     let gl = ui.painter_at(labels);
@@ -3660,7 +3743,7 @@ mod reduction_name_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::PointerButton;
+    use egui::{Event, PointerButton};
 
     /// A project with an audio-style track and an Aux track, and its mixer drawn in a window
     /// 1400 by 700 points.
@@ -4043,7 +4126,8 @@ mod tests {
         assert_eq!(v.fx_window, None, "its effect is gone");
         apply_insert(&mut p, &mut v, 0, 5, InsertAct::Remove);
         apply_insert(&mut p, &mut v, 9, 0, InsertAct::Open);
-        for _ in 0..20 {
+        // Q12 raised the cap to 50: fill the strip to it, then one more must be refused.
+        for _ in 0..prowave_engine::MAX_INSERTS {
             apply_insert(
                 &mut p,
                 &mut v,
@@ -4053,6 +4137,67 @@ mod tests {
             );
         }
         assert_eq!(p.tracks[0].inserts.len(), prowave_engine::MAX_INSERTS);
+    }
+
+    /// Q12: a strip takes 50 inserts; the rack keeps the strip on the panel and the wheel
+    /// scrolls to the last one, which still opens its window (the rack is scrolled, not clipped).
+    #[test]
+    fn a_strip_takes_fifty_inserts_and_the_rack_scrolls_to_the_last() {
+        let mut p = mixer_project();
+        for k in 0..prowave_engine::MAX_INSERTS {
+            let kind = if k % 2 == 0 {
+                FxKind::ChannelEq
+            } else {
+                FxKind::Compressor
+            };
+            p.tracks[0].inserts.push(Insert::new(kind));
+        }
+        assert_eq!(
+            p.tracks[0].inserts.len(),
+            50,
+            "the strip holds fifty inserts"
+        );
+        let cols = [StripKey::Track(0), StripKey::StereoOut];
+        assert_eq!(
+            fx_rows_for(&p, &cols),
+            MAX_FX_ROWS,
+            "the rack no longer grows the strip with every insert"
+        );
+        // The strip (eight rack rows, fader included) still fits the 700-point window.
+        let mut s = UiState::new();
+        assert!(
+            min_panel_height(&p, &s.mixer) < 700.0,
+            "fifty inserts left no room for the fader: {}",
+            min_panel_height(&p, &s.mixer)
+        );
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows(TOOLBAR_H, fx_rows_for(&p, &cols), send_rows_for(&p, &cols));
+        let rack = pos2(LABEL_W + 4.0 + 4.0 + 20.0, r.fx + 8.0);
+        h.move_to(rack, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        for _ in 0..60 {
+            h.frame(
+                vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -120.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                |ui| show(ui, &mut p, &mut s, &Meters::default()),
+            );
+        }
+        // The last visible row is insert 50 (index 49) once the rack is at its end.
+        let last = pos2(
+            LABEL_W + 4.0 + 4.0 + 20.0,
+            r.fx + (MAX_FX_ROWS as f32 - 1.0) * 17.0 + 8.0,
+        );
+        h.click(last, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        assert_eq!(
+            s.mixer.fx_window,
+            Some((0, 49)),
+            "the last insert was reached and opened"
+        );
     }
 
     #[test]
@@ -4619,7 +4764,7 @@ fn reduction_parameter_names_are_matched() {
 #[allow(clippy::unwrap_used)]
 mod signal_flow_tests {
     use super::*;
-    use egui::PointerButton;
+    use egui::{Event, PointerButton};
 
     /// Track 0 → Bus 3; tracks 1 and 2 send to Bus 3; a second Aux on Bus 3 (never shown) and
     /// one on Bus 4. Exactly the acceptance shape.
@@ -4791,10 +4936,9 @@ mod signal_flow_tests {
         assert_eq!(s.mixer.scroll_x, 0.0, "and does not scroll");
 
         // Option-click takes you to the bus it runs into.
-        h.click(
-            pos2(20.0, 20.0),
-            |ui| show(ui, &mut p, &mut s, &Meters::default()),
-        );
+        h.click(pos2(20.0, 20.0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
         run(&mut h, &mut p, &mut s, 1);
         h.click_with(
             out,
@@ -4963,5 +5107,67 @@ mod signal_flow_tests {
             egui::Popup::is_any_open(&h.ctx),
             "Option-click opens the menu that changes the send"
         );
+    }
+
+    /// A wheel notch in a scrolling menu (the picker's tests build the same event).
+    fn wheel(dy: f32) -> Event {
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Q12: the Output menu reaches Bus 200 and scrolls, so the last bus is on screen and can
+    /// be clicked instead of running off the window (the same list the picker uses).
+    #[test]
+    fn the_output_bus_menu_reaches_bus_200_and_scrolls() {
+        let mut p = long_project(3);
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows_now(&p, &s);
+        let out = pos2(strip_left(&s, 0) + 20.0, r.output + 8.0);
+        h.click(out, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 2);
+
+        let last = h
+            .find_label_rect("Bus 200")
+            .expect("the bus list reaches Bus 200");
+        assert!(
+            last.1.top() > h.size.y,
+            "before scrolling the last bus runs off the screen: {:?}",
+            last.1
+        );
+        assert!(
+            h.find_label_rect("Bus 201").is_none(),
+            "the list stops at Bus 200"
+        );
+
+        let first = h.find_label_rect("Bus 1").expect("the first bus is drawn");
+        h.frame(vec![Event::PointerMoved(first.1.center())], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for _ in 0..60 {
+            h.frame(vec![wheel(-120.0)], |ui| {
+                show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        let last = h
+            .find_label_rect("Bus 200")
+            .expect("Bus 200 is still in the list");
+        assert!(
+            last.1.bottom() <= h.size.y + 1.0 && last.1.top() >= 0.0,
+            "the wheel brought Bus 200 on screen: {:?}",
+            last.1
+        );
+        h.click(last.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(p.tracks[0].output, 200, "Bus 200 was chosen");
     }
 }
