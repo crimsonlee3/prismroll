@@ -178,3 +178,13 @@ the plug-in and read the ranges by dragging each control to its ends.
    parameter names the `.logicx` plug-in state uses, which is what the importer needs.
 
 When the check is done, replace each **?** with **✓** and correct the ranges.
+
+
+## Reverb, Flanger, Arpeggiator (round 3)
+| Logic plug-in | Pro Wave unit | Control parity | Settings import |
+|---|---|---|---|
+| ChromaVerb | Colour Verb | all main + details controls placed (ranges unverified) | 🔴 name only until the state blob is decoded |
+| SilverVerb | Silk Verb | all 12 controls | 🔴 same |
+| Flanger | Flanger | all 5 controls + our Advanced | 🔴 same |
+| Arpeggiator | Arpeggiator | direction/rate/octave/options/grid placed; Variation, Keyboard, Controller lists unverified | 🔴 same |
+Details: `DESIGN-HANDOFF-3.md`.

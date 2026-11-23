@@ -17,6 +17,16 @@ pub struct FlangerParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LfoShape { Sine, Triangle, Random }
 
+impl FlangerParams {
+    /// Logic's five controls (Rate Hz, Intensity 0..1, Feedback -1..1, Mix 0..1); everything of ours stays neutral
+    /// so an imported project keeps Logic's behaviour.
+    pub fn from_logic(rate_hz: f32, intensity: f32, feedback: f32, mix: f32) -> Self {
+        Self { rate_hz, depth: intensity, feedback: feedback.clamp(-0.95, 0.95), mix, stereo_deg: 0.0, low_cut_hz: 20.0, through_zero: false, ..Self::default() }
+    }
+    /// Rate from a note value when Sync is on: `beats` = 1.0 for a quarter note, 4.0 for a bar.
+    pub fn sync_rate_hz(bpm: f32, beats: f32) -> f32 { bpm / 60.0 / beats }
+}
+
 impl Default for FlangerParams {
     fn default() -> Self {
         Self { rate_hz: 0.42, depth: 0.62, delay_ms: 1.4, feedback: 0.55, stereo_deg: 90.0, low_cut_hz: 120.0, mix: 0.5, out_db: 0.0, shape: LfoShape::Sine, through_zero: true }
@@ -107,6 +117,11 @@ impl Flanger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sync_rate_matches_note_value() {
+        assert!((FlangerParams::sync_rate_hz(120.0, 1.0) - 2.0).abs() < 1e-6);   // 1/4 at 120 bpm = 2 Hz
+        assert!((FlangerParams::sync_rate_hz(120.0, 4.0) - 0.5).abs() < 1e-6);   // one bar
+    }
     #[test]
     fn mix_zero_is_dry() {
         let mut f = Flanger::new(48000.0);

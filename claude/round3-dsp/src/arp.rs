@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Order { Up, Down, UpDown, DownUp, Random, AsPlayed, Chord }
+pub enum Order { Up, Down, UpDown /* Logic: repeats the top and bottom notes */, UpDownNoRepeat, OutsideIn, Random, AsPlayed, Chord }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event { On { note: u8, vel: u8, at: u32 }, Off { note: u8, at: u32 } }
 
@@ -80,14 +80,27 @@ impl Arp {
             Order::Chord => pool.to_vec(),
             Order::Up | Order::AsPlayed => { let r = pool[self.seq_pos % n]; self.seq_pos = (self.seq_pos + 1) % n; vec![r] }
             Order::Down => { let r = pool[n - 1 - self.seq_pos % n]; self.seq_pos = (self.seq_pos + 1) % n; vec![r] }
-            Order::UpDown | Order::DownUp => {
+            Order::UpDown => {
+                // Logic's Up/Down repeats the highest and lowest notes: 1 2 3 3 2 1
+                let cycle = 2 * n;
+                let k = self.seq_pos % cycle;
+                let idx = if k < n { k } else { cycle - 1 - k };
+                self.seq_pos = (self.seq_pos + 1) % cycle;
+                vec![pool[idx]]
+            }
+            Order::UpDownNoRepeat => {
                 if n == 1 { return vec![pool[0]]; }
-                let up_first = self.p.order == Order::UpDown;
                 let cycle = 2 * (n - 1);
                 let k = self.seq_pos % cycle;
                 let idx = if k < n { k } else { cycle - k };
                 self.seq_pos = (self.seq_pos + 1) % cycle;
-                let idx = if up_first { idx } else { n - 1 - idx };
+                vec![pool[idx]]
+            }
+            Order::OutsideIn => {
+                // lowest, highest, 2nd lowest, 2nd highest ... (alternates inward)
+                let k = self.seq_pos % n;
+                let idx = if k % 2 == 0 { k / 2 } else { n - 1 - k / 2 };
+                self.seq_pos = (self.seq_pos + 1) % n;
                 vec![pool[idx]]
             }
             Order::Random => { self.rnd = self.rnd.wrapping_mul(1664525).wrapping_add(1013904223); vec![pool[(self.rnd >> 8) as usize % n]] }
@@ -164,12 +177,26 @@ mod tests {
         assert_eq!(&ons(&ev)[..6], &[60, 64, 67, 72, 76, 79]);
     }
     #[test]
-    fn up_down_does_not_repeat_the_ends() {
+    fn up_down_no_repeat_variant() {
         let mut a = Arp::new();
-        a.p.order = Order::UpDown; a.p.octaves = 1; a.p.swing = 0.0;
+        a.p.order = Order::UpDownNoRepeat; a.p.octaves = 1; a.p.swing = 0.0;
         for n in [60, 64, 67] { a.note_on(n, 100); }
         let ev = run(&mut a, 200);
         assert_eq!(&ons(&ev)[..8], &[60, 64, 67, 64, 60, 64, 67, 64]);
+    }
+    #[test]
+    fn logic_up_down_repeats_the_ends() {
+        let mut a = Arp::new();
+        a.p.order = Order::UpDown; a.p.octaves = 1; a.p.swing = 0.0;
+        for n in [60, 64, 67] { a.note_on(n, 100); }
+        assert_eq!(&ons(&run(&mut a, 200))[..8], &[60, 64, 67, 67, 64, 60, 60, 64]);
+    }
+    #[test]
+    fn outside_in_alternates_inward() {
+        let mut a = Arp::new();
+        a.p.order = Order::OutsideIn; a.p.octaves = 1; a.p.swing = 0.0;
+        for n in [60, 62, 64, 65, 67] { a.note_on(n, 100); }
+        assert_eq!(&ons(&run(&mut a, 200))[..5], &[60, 67, 62, 65, 64]);
     }
     #[test]
     fn rate_is_sample_accurate() {
