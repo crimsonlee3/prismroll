@@ -41,3 +41,11 @@ Status: 🟡 one test done (the 1176 chrome knob), not yet approved by Traven.
 - Knob and faceplate generator sites (for example KnobMan-style tools) can be used for quick references only; check any licence before using their parts, and never copy other makers' artwork.
 - Render times: knob 40 s. A full unit (about 15 parts) is estimated at 10–20 min of CPU render; do it in the background.
 - Reference photos for the look stay out of the repo and the build (look-only), as before.
+
+## Update v6 (2026-11-23) - 1176 kit assembled
+- 🟢 Faceplate v3 (brushed black anodized, rack ears, silver trim) rendered at the plug-in aspect (892x390 logical, 1784x780 file). Fixes vs v2: plate was a mirror-like metal reflecting a gradient world (hotspots) -> near-dielectric charcoal, flat world, grain also drives base colour; screws darker; stray slot marks removed. `blender/faceplate_1176.py`.
+- 🟢 Knob v5 cropped to a 640 px square (`kit-1176/knob_body@3x.png`).
+- 🟡 Buttons, lamp, VU, silkscreen are drawn in code (the 3D button/lamp renders failed the quality bar and were dropped). Spec in `kit-1176/layout.json` and `DEEPSEEK-GUIDE.md`.
+- 🟡 `kit-1176/reference_composite.png` is the target for DeepSeek (VU in it is a placeholder).
+- Lesson: for a metal plate that should look dark, do not use metallic ~0.6 under a gradient environment; it mirrors the gradient. Use low metallic and a flat world.
+- Next: DeepSeek builds 1176 in egui from the guide -> Traven looks -> LA-2A with the same pipeline.
