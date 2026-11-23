@@ -1641,7 +1641,7 @@ impl eframe::App for App {
             sync.set_live_focus(live_focus(&self.project, &self.ui));
             sync.set_live_suspended(self.bounce.is_some());
             sync.sync(&mut self.project);
-            automation::tick(&mut self.project);
+            automation::tick_with_report(&mut self.project, self.ui.last_import.as_mut());
             groups::propagate(&mut self.project, &mut self.ui.group_watch);
             if sync.needs_retry() {
                 ctx.request_repaint();

@@ -326,17 +326,18 @@ fn reads_a_three_four_project() {
 }
 
 /// The synthetic automation fixture: the donor's one track (Environment channel 0x58) carries
-/// a fader lane 0 dB → -3 dB → 0 dB, a pan lane centre → hard left, and a two-point plug-in
-/// parameter lane on the Channel EQ in insert 1 (Logic's "Master Gain", parameter 32). The
-/// donor's other automation list is empty and must not become a lane.
+/// a fader lane 0 dB → -3 dB → 0 dB, a pan lane centre → hard left, and two-point parameter
+/// lanes on the Channel EQ in insert 1 (Logic's "Master Gain", parameter 32) and the hosted
+/// Pro-Q 4 in insert 2 (its "Output Level", parameter 315). The donor's other automation list
+/// is empty and must not become a lane.
 #[test]
 fn automation_lanes_are_read_and_linked_to_their_track() {
     let song = synthetic_song("SYNTHETIC_automation.logicx");
     assert_eq!(song.tracks.len(), 1);
     assert_eq!(song.tracks[0].channel, 0x58);
     assert_eq!(song.automation.sequences, 2, "one empty list and one with points");
-    assert_eq!(song.automation.lanes.len(), 3);
-    assert_eq!(song.automation.points(), 7);
+    assert_eq!(song.automation.lanes.len(), 4);
+    assert_eq!(song.automation.points(), 9);
     assert_eq!(song.automation.unknown_events, 0);
 
     let lane = |target| {
@@ -357,14 +358,22 @@ fn automation_lanes_are_read_and_linked_to_their_track() {
     assert_eq!(pan.points[0].value, 0.0);
     assert_eq!(pan.points[1].value, -1.0);
 
-    let fx = lane(Target::Insert {
+    let eq = lane(Target::Insert {
         slot: 1,
         parameter: 32,
     });
-    assert_eq!(fx.channel, 0x58);
-    assert_eq!(fx.points.len(), 2);
-    assert!((fx.points[0].value - 0.5).abs() < 1e-6);
-    assert!((fx.points[1].value - 0.75).abs() < 1e-6);
+    assert_eq!(eq.channel, 0x58);
+    assert_eq!(eq.points.len(), 2);
+    assert!((eq.points[0].value - 0.5).abs() < 1e-6);
+    assert!((eq.points[1].value - 0.75).abs() < 1e-6);
+
+    // The hosted Audio Unit's lane keeps its own parameter id (315 = Pro-Q 4 Output Level).
+    let au = lane(Target::Insert {
+        slot: 2,
+        parameter: 315,
+    });
+    assert_eq!(au.channel, 0x58);
+    assert_eq!(au.points.len(), 2);
 }
 
 /// The measurement the phase is built on, pinned to a project copy rather than described:
@@ -405,4 +414,67 @@ fn the_test_project_copy_has_thirteen_empty_automation_sequences() {
     assert_eq!(song.automation.points(), 0, "the sample holds no points");
     assert!(song.automation.lanes.is_empty());
     assert_eq!(song.automation.unknown_events, 0);
+}
+
+/// Decodes a real project copy that carries plug-in parameter lanes and prints each lane's
+/// track, insert slot, parameter id and point count — the ids the deferred binding has to
+/// resolve. The copy is named by `PW_AUTOMATION_LOGICX`; pass a **copy**, never the original:
+/// `PW_AUTOMATION_LOGICX=/tmp/auto-allangels.logicx cargo test -p prowave-logicx-import
+///  --offline a_real_project_copy_decodes -- --ignored --nocapture`
+///
+/// Measured on 2026-11-23: `All Angels C#min.logicx` holds 633 points on insert 1 (fader and
+/// two plug-in parameter ids), `Last Mile 150 E min.logicx` 62 on inserts 1 and 3, and
+/// `Navbiii 115.logicx` 9,717 on insert 3.
+#[test]
+#[ignore]
+fn a_real_project_copy_decodes_its_plugin_parameter_lanes() {
+    let Ok(bundle) = std::env::var("PW_AUTOMATION_LOGICX") else {
+        return;
+    };
+    let bundle = PathBuf::from(bundle);
+    if !bundle.exists() {
+        return;
+    }
+    let project = prowave_logicx_import::read(&bundle).expect("the project bundle reads");
+    let data = std::fs::read(
+        bundle
+            .join("Alternatives")
+            .join(format!("{:03}", project.alternative))
+            .join("ProjectData"),
+    )
+    .expect("ProjectData");
+    let song = read_song(&data).expect("the project decodes");
+    eprintln!(
+        "project: {}",
+        bundle
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("?")
+    );
+    let track_name = |channel: u32| {
+        song.tracks
+            .iter()
+            .find(|track| track.channel == channel)
+            .map(|track| track.name.clone())
+            .unwrap_or_else(|| format!("channel {channel}"))
+    };
+    let (mut lanes, mut points) = (0, 0);
+    for lane in &song.automation.lanes {
+        let Target::Insert { slot, parameter } = lane.target else {
+            continue;
+        };
+        lanes += 1;
+        points += lane.points.len();
+        eprintln!(
+            "{}: insert {slot} parameter {parameter}: {} points",
+            track_name(lane.channel),
+            lane.points.len()
+        );
+    }
+    eprintln!(
+        "{lanes} plug-in lanes, {points} points, {} automation sequences",
+        song.automation.sequences
+    );
+    assert!(lanes > 0, "the project has no plug-in parameter lanes");
+    assert!(points > 0);
 }

@@ -14,7 +14,10 @@
 use crate::drum_kit::{DrumsUse, PadUse};
 use crate::i18n::tr;
 use crate::hosted_plugins::{self, Format};
-use crate::model::{AutoTarget, Note, Project, Region, RegionParams, SamplerUse, Track, TrackKind};
+use crate::model::{
+    AutoPoint, AutoTarget, ImportedFxLane, Note, Project, Region, RegionParams, SamplerUse, Track,
+    TrackKind,
+};
 use crate::sampler_load::SamplerSource;
 use crate::stock_plugin_state::StockState;
 use prowave_engine::drum_machine::{PadKind, PADS};
@@ -170,6 +173,28 @@ impl Imported {
             ));
         }
         groups
+    }
+
+    /// A held automation lane bound to its plug-in's parameter once the plug-in loaded: the
+    /// report line written at import named the plug-in's raw parameter id; this rewrites it to
+    /// name the parameter on the loaded plug-in. The report window reads the same `Imported`,
+    /// so the line is readable the next time it is drawn.
+    pub fn lane_bound(&mut self, bound: &crate::automation::BoundLane) {
+        let start = format!("Track \"{}\": insert {}", bound.track, bound.logic_slot);
+        let id = format!("parameter {}", bound.parameter);
+        for line in &mut self.automation_unplaced {
+            if line.starts_with(&start) && line.contains(&id) {
+                *line = format!(
+                    "Track \"{}\": insert {} \"{}\" automation bound to \"{}\" ({} points)",
+                    bound.track,
+                    bound.logic_slot,
+                    bound.insert,
+                    bound.parameter_name,
+                    bound.points
+                );
+                return;
+            }
+        }
     }
 }
 
@@ -708,6 +733,10 @@ pub fn import_with_catalog(
     // The track each Environment channel belongs to, in `song.tracks` order, so the
     // automation below can find the track a lane names.
     let mut channels: Vec<(u32, usize)> = Vec::new();
+    // The inserts the import put on a strip: (track, the reader's raw slot field, the insert's
+    // index in the track's rack, the hosted plug-in number or 0 for a built-in). A plug-in
+    // automation lane needs it to find the insert Logic wrote the lane for.
+    let mut placed: Vec<(usize, u16, usize, u32)> = Vec::new();
     let mut out = Imported::default();
     for (index, track) in song.tracks.iter().enumerate() {
         let kind = match track.kind {
@@ -844,7 +873,9 @@ pub fn import_with_catalog(
                             };
                             let mut ins = crate::model::Insert::new(kind);
                             ins.params = params;
+                            let at = p.tracks[ti].inserts.len();
                             p.tracks[ti].inserts.push(ins);
+                            placed.push((ti, insert.slot, at, 0));
                             out.plugins_matched += 1;
                             continue;
                         }
@@ -852,16 +883,20 @@ pub fn import_with_catalog(
                 }
                 match match_insert(insert, catalog) {
                     Matched::Builtin(kind) => {
+                        let at = p.tracks[ti].inserts.len();
                         p.tracks[ti].inserts.push(crate::model::Insert::new(kind));
+                        placed.push((ti, insert.slot, at, 0));
                         out.plugins_matched += 1;
                     }
                     Matched::Hosted {
                         plugin,
                         substituted,
                     } => {
+                        let at = p.tracks[ti].inserts.len();
                         p.tracks[ti]
                             .inserts
                             .push(crate::model::Insert::new_hosted(plugin));
+                        placed.push((ti, insert.slot, at, plugin));
                         out.plugins_matched += 1;
                         if let Some(note) = substituted {
                             out.plugins_substituted
@@ -893,7 +928,7 @@ pub fn import_with_catalog(
             ));
         }
     }
-    apply_automation(p, &song, &channels, &mut out);
+    apply_automation(p, &song, &channels, &placed, &mut out);
     if p.tracks.iter().all(|t: &Track| t.regions.is_empty()) {
         return Err(Error::Nothing);
     }
@@ -905,19 +940,24 @@ pub fn import_with_catalog(
 
 /// Carries the project's automation lanes onto the tracks they belong to.
 ///
-/// Logic writes three kinds of lane, and this importer can honour two of them: the strip's
-/// fader (dB) and its pan knob go into the track's [`Automation`](crate::model::Automation)
-/// with their points in beats, and the strip's own value is set to the lane's first point so
-/// the mixer shows and sounds right before playback reaches the lane. A plug-in parameter lane
-/// is *reported*, not dropped: the model addresses an effect parameter by its index, while
-/// Logic stores the plug-in's own parameter id (an Audio Unit's `AudioUnitParameterID`), and
-/// the importer does not read a plug-in's parameter list — putting the id in the index would
-/// move the wrong control. A lane on a channel no arrange track drives (Stereo Out, an Aux) is
-/// reported too, for the same reason.
+/// The strip's fader (dB) and its pan knob go into the track's
+/// [`Automation`](crate::model::Automation) with their points in beats, and the strip's own
+/// value is set to the lane's first point so the mixer shows and sounds right before playback
+/// reaches the lane and in Off mode.
+///
+/// A plug-in parameter lane names the plug-in's own parameter id (an Audio Unit's
+/// `AudioUnitParameterID`), while our lanes address a parameter by its index, and the index is
+/// only known once the plug-in is loaded — which an import must not do (it would freeze the
+/// window). Such a lane is *held* in the track's
+/// [`Automation::imported`](crate::model::Automation::imported) and bound by
+/// [`crate::automation::bind_imported`] on the first frame the loaded instance hands out that
+/// id; the report says what is held, with the id. No index is ever invented for it. A lane on a
+/// channel no arrange track drives (Stereo Out, an Aux) is reported the same way.
 fn apply_automation(
     p: &mut Project,
     song: &Song,
     channels: &[(u32, usize)],
+    placed: &[(usize, u16, usize, u32)],
     out: &mut Imported,
 ) {
     for lane in &song.automation.lanes {
@@ -964,33 +1004,81 @@ fn apply_automation(
             }
             logic_automation::Target::Insert { slot, parameter } => {
                 // A real Logic save numbers the first insert 2 in the raw slot field; the
-                // fixtures the reader was built on number it 0 or 1. Both are tried, so the
-                // line names the plug-in when one of them is its insert.
+                // fixtures the reader was built on number it 0 or 1. The real save's
+                // `slot + 1` is tried first and the bare `slot` second — in that order, so a
+                // neighbouring insert's raw slot cannot steal the lane.
+                let raw = [u16::from(slot) + 1, u16::from(slot)];
                 let insert = strip_of(song, track).and_then(|strip| {
                     strip
                         .inserts
                         .iter()
-                        .find(|insert| insert.slot == u16::from(slot) + 1)
+                        .find(|insert| insert.slot == raw[0])
                         .or_else(|| {
                             strip
                                 .inserts
                                 .iter()
-                                .find(|insert| insert.slot == u16::from(slot))
+                                .find(|insert| insert.slot == raw[1])
                         })
                 });
                 let named = insert
                     .map(|insert| format!(" \"{}\"", insert.name))
                     .unwrap_or_default();
-                out.automation_unplaced.push(format!(
-                    "Track \"{}\": insert {}{} parameter {} ({} points) not imported — \
-                     our lanes address a parameter by its index, and Logic stores the \
-                     plug-in's own parameter id",
-                    track.name,
-                    slot,
-                    named,
-                    parameter,
-                    lane.points.len()
-                ));
+                let points = lane.points.len();
+                // The import's own record of which insert it put on this track for that slot,
+                // and whether it is a hosted plug-in (0 = one of our built-in effects).
+                let put = placed
+                    .iter()
+                    .find(|(track, raw_slot, _, _)| *track == ti && *raw_slot == raw[0])
+                    .or_else(|| {
+                        placed
+                            .iter()
+                            .find(|(track, raw_slot, _, _)| *track == ti && *raw_slot == raw[1])
+                    });
+                let hosted = put.and_then(|&(_, _, at, hosted)| {
+                    (hosted != 0).then_some((at, hosted))
+                });
+                match hosted {
+                    Some((at, plugin)) => {
+                        let Ok(slot_index) = u8::try_from(at) else {
+                            out.automation_unplaced.push(format!(
+                                "Track \"{}\": insert {}{} parameter {} ({} points) not imported — \
+                                 the insert is past the automation rack",
+                                track.name, slot, named, parameter, points
+                            ));
+                            continue;
+                        };
+                        p.tracks[ti].auto.imported.push(ImportedFxLane {
+                            slot: slot_index,
+                            logic_slot: slot,
+                            plugin,
+                            parameter,
+                            points: lane
+                                .points
+                                .iter()
+                                .map(|point| AutoPoint::new(point.beat(), point.value as f32))
+                                .collect(),
+                        });
+                        out.automation_unplaced.push(format!(
+                            "Track \"{}\": insert {}{} parameter {} ({} points) not placed yet — \
+                             binds when the plug-in is loaded",
+                            track.name, slot, named, parameter, points
+                        ));
+                    }
+                    None if put.is_some() => {
+                        out.automation_unplaced.push(format!(
+                            "Track \"{}\": insert {}{} parameter {} ({} points) not imported — \
+                             our built-in effects do not carry Logic's parameter id",
+                            track.name, slot, named, parameter, points
+                        ));
+                    }
+                    None => {
+                        out.automation_unplaced.push(format!(
+                            "Track \"{}\": insert {}{} parameter {} ({} points) not imported — \
+                             the insert was not placed on the strip",
+                            track.name, slot, named, parameter, points
+                        ));
+                    }
+                }
             }
         }
     }
@@ -1387,22 +1475,28 @@ mod tests {
     }
 
     /// The synthetic automation fixture: the one track's fader and pan lanes reach the model,
-    /// and the plug-in parameter lane is reported with its reason instead of being dropped.
+    /// its plug-in parameter lanes are held for binding, and what cannot be placed is reported.
     fn automation_fixture() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_automation.logicx")
     }
 
-    #[test]
-    fn automation_lanes_reach_the_track_and_what_cannot_is_reported() {
+    /// The fixture imported with the catalog that has its hosted Pro-Q 4.
+    fn automation_import() -> (Project, Imported) {
         let mut p = Project::empty();
         let done = import_with_catalog(
             &mut p,
             &automation_fixture(),
             &egui::Context::default(),
-            &[],
+            &catalog(),
         )
         .expect("imports");
+        (p, done)
+    }
+
+    #[test]
+    fn automation_lanes_reach_the_track_and_what_cannot_is_reported() {
+        let (p, done) = automation_import();
         assert_eq!(done.tracks, 1);
         assert_eq!(done.automation_lanes, 2, "the fader and the pan lane");
         assert_eq!(done.automation_points, 5);
@@ -1420,25 +1514,105 @@ mod tests {
         assert_eq!(track.volume_db, 0.0);
         assert_eq!(track.pan, 0.0);
 
-        // A plug-in parameter lane cannot be placed: the model addresses a parameter by its
-        // index and Logic stores the plug-in's own parameter id. It is reported, not dropped.
-        assert_eq!(done.automation_unplaced.len(), 1, "{:?}", done.automation_unplaced);
-        let line = &done.automation_unplaced[0];
-        for want in ["Channel EQ", "insert 1", "parameter 32", "2 points", "not imported"] {
-            assert!(line.contains(want), "{want} missing from {line}");
+        // The built-in Channel EQ lane cannot be addressed: our effects do not carry Logic's
+        // parameter id. It is reported, not dropped.
+        let builtin = done
+            .automation_unplaced
+            .iter()
+            .find(|line| line.contains("Channel EQ"))
+            .unwrap_or_else(|| panic!("{:?}", done.automation_unplaced));
+        for want in ["insert 1", "parameter 32", "2 points", "not imported"] {
+            assert!(builtin.contains(want), "{want} missing from {builtin}");
         }
-        // It travels in the existing group, not a new one: the reader of the report meets it
-        // with the plug-ins that could not be placed.
+        // The hosted Pro-Q 4 lane is held for binding instead: the id is kept and the report
+        // says so, because the index is only known once the plug-in is loaded.
+        let held = done
+            .automation_unplaced
+            .iter()
+            .find(|line| line.contains("Pro-Q 4"))
+            .unwrap_or_else(|| panic!("{:?}", done.automation_unplaced));
+        for want in [
+            "parameter 315",
+            "2 points",
+            "binds when the plug-in is loaded",
+        ] {
+            assert!(held.contains(want), "{want} missing from {held}");
+        }
+        assert_eq!(track.auto.imported.len(), 1);
+        let lane = &track.auto.imported[0];
+        assert_eq!(lane.logic_slot, 2);
+        assert_eq!(lane.parameter, 315);
+        assert_eq!(lane.points.len(), 2);
+        assert_ne!(lane.plugin, 0);
+        assert_eq!(lane.slot, 1, "the Pro-Q is the second insert on the track");
+
+        // Both travel in the existing group, not a new one.
         let group = done
             .sections()
             .into_iter()
             .find(|(title, _)| title == "Could not be placed")
             .expect("the Could not be placed group");
-        assert!(
-            group.1.iter().any(|line| line.contains("Channel EQ")),
-            "{:?}",
-            group.1
+        assert_eq!(group.1.len(), 2, "{:?}", group.1);
+    }
+
+    #[test]
+    fn a_held_plug_in_lane_binds_when_its_parameter_id_is_found() {
+        let (mut p, mut done) = automation_import();
+        // The plug-in's parameter list once it is loaded: index 2 is AU parameter 315.
+        let ids = [5u32, 32, 315];
+        let names = ["Input", "Master Gain", "Output Level"];
+        let bound = crate::automation::bind_imported_with(
+            &mut p,
+            |_| ids.len(),
+            |_, index| ids.get(index).copied(),
+            |_, index| names[index].to_string(),
         );
+        assert_eq!(bound.len(), 1, "{:?}", p.tracks[0].auto.imported);
+        let lane = &bound[0];
+        assert_eq!(lane.track, "Inst 1");
+        assert_eq!(lane.logic_slot, 2);
+        // The mixer names the installed plug-in, not the name the project saved.
+        assert_eq!(lane.insert, "FabFilter Pro-Q 4");
+        assert_eq!(lane.parameter, 315);
+        assert_eq!(lane.parameter_name, "Output Level");
+        assert_eq!(lane.points, 2);
+
+        // The model lane now moves parameter index 2 of the Pro-Q insert, with the points.
+        let target = AutoTarget::Fx { slot: 1, param: 2 };
+        assert_eq!(p.tracks[0].auto.lane(target).len(), 2);
+        assert!((p.tracks[0].auto.lane(target)[1].value - 0.75).abs() < 1e-6);
+        assert!(p.tracks[0].auto.imported.is_empty());
+
+        // The report line names the parameter instead of the raw id.
+        done.lane_bound(lane);
+        let line = done
+            .automation_unplaced
+            .iter()
+            .find(|line| line.contains("automation bound"))
+            .unwrap_or_else(|| panic!("{:?}", done.automation_unplaced));
+        assert!(line.contains("Output Level"), "{line}");
+        assert!(!line.contains("parameter 315"), "{line}");
+    }
+
+    #[test]
+    fn a_held_lane_whose_id_never_appears_stays_reported() {
+        let (mut p, done) = automation_import();
+        // The plug-in's parameter list has no parameter 315.
+        let bound = crate::automation::bind_imported_with(
+            &mut p,
+            |_| 3,
+            |_, index| [Some(5u32), Some(32), Some(9999)].get(index).copied().flatten(),
+            |_, _| "?".to_string(),
+        );
+        assert!(bound.is_empty());
+        assert_eq!(p.tracks[0].auto.imported.len(), 1);
+        assert!(p.tracks[0].auto.fx.is_empty());
+        // It stays in the report, with the id and the reason.
+        assert!(done
+            .automation_unplaced
+            .iter()
+            .any(|line| line.contains("parameter 315")
+                && line.contains("binds when the plug-in is loaded")));
     }
 
     /// The acceptance check on a copy of a real Logic project (never the original). It needs

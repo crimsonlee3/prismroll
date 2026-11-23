@@ -699,8 +699,8 @@ fn main() {
     // The donor's track drives Environment channel 0x58 and strip 37. A Channel EQ goes on
     // that strip at Logic's raw slot field 2 (a real save numbers the first insert 2; the
     // plug-in lane's event type 0x51 is the 1-based slot 1). Points: the fader 0 dB → -3 dB →
-    // 0 dB over bars 1–3, pan centre → hard left, and Channel EQ parameter 32 (Logic's
-    // "Master Gain") 50 % → 75 %.
+    // 0 dB over bars 1–3, pan centre → hard left, Channel EQ parameter 32 (Logic's "Master
+    // Gain") 50 % → 75 %, and Pro-Q 4 parameter 315 (its "Output Level") 50 % → 75 %.
     let mut automation = records.clone();
     automation.push(insert(
         &insert_header,
@@ -711,6 +711,22 @@ fn main() {
         Identity::Native,
         &[],
     ));
+    // A hosted Audio Unit in the next insert, so a plug-in lane has an insert the importer can
+    // hold the lane against until the AU is loaded (the reader and the importer's deferred
+    // binding are tested on it).
+    automation.push(insert(
+        &insert_header,
+        37,
+        3,
+        "",
+        "Pro-Q 4",
+        Identity::AudioUnit {
+            kind: "aufx",
+            subtype: "FQ4p",
+            manufacturer: "FabF",
+        },
+        &[],
+    ));
     let events = [
         strip_automation(0, 0x5a, 7),
         strip_automation(960, 0x4b, 7),
@@ -719,6 +735,8 @@ fn main() {
         strip_automation(1920, 0, 10),
         insert_automation(0, 1, 0.5, 32),
         insert_automation(960, 1, 0.75, 32),
+        insert_automation(0, 2, 0.5, 315),
+        insert_automation(960, 2, 0.75, 315),
     ];
     set_automation(&mut automation, 0x58, &events);
     let auto_fixture = Bundle::new(&root, "SYNTHETIC_automation.logicx");
