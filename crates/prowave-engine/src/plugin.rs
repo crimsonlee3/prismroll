@@ -7,13 +7,23 @@
 //! plug-in's `instantiate` and `cleanup` never run on the audio thread. Only
 //! [`BlockEffect::process`] and [`BlockEffect::set_param`] do.
 //!
-//! Plug-ins work on blocks, the engine on frames. [`PluginSlot`] gathers [`PLUGIN_BLOCK`]
-//! frames, runs the plug-in once, and plays the result one block later. That is
-//! [`PLUGIN_BLOCK`] samples of latency, which the mixer's delay compensation makes up for.
+//! Plug-ins work on blocks, the engine on frames. [`PluginSlot`] gathers a block of frames,
+//! runs the plug-in once, and plays the result one block later. That is one block of latency,
+//! which the mixer's delay compensation makes up for.
+//!
+//! The block is [`PLUGIN_BLOCK`] for a background track and the device callback size for the
+//! **live track** (the one the user is playing through: armed, selected, monitored, or with a
+//! plug-in editor open). The live track is then only one callback late (2.7 ms at 128 frames)
+//! and its plug-in work is spread over every callback instead of bursting once per 1024;
+//! everything else keeps the low per-block overhead of [`PLUGIN_BLOCK`]. This is Logic's
+//! Process Buffer Range trade made per track: the live track at the I/O buffer, the rest at the
+//! larger block. [`PluginSlot::set_block`] switches a loaded slot without allocating: the
+//! buffers are sized for [`PLUGIN_BLOCK`] when the chain is built, off the audio thread.
 
 use std::fmt;
 
-/// Frames a hosted effect processes at a time, and the latency it adds (2.7 ms at 48 kHz).
+/// The largest block a hosted effect processes at a time, and the block a background track's
+/// effects run at (1024: 21.3 ms at 48 kHz of latency, compensated by the mixer's PDC).
 /// 1024, not 128: some plug-ins only take their GPU path when the block they are actually
 /// asked for is large (noshigeSound's own changelog: GPU processing "no longer stays on the
 /// CPU path when the hardware buffer size is not 1024 samples"), and every plug-in pays less
@@ -69,17 +79,31 @@ pub trait BlockInstrument: Send {
 /// The audio thread's side of a hosted effect: the plug-in, and the block it is fed with.
 pub(crate) struct PluginSlot {
     plugin: Option<Box<dyn BlockEffect>>,
+    /// The buffers are always [`PLUGIN_BLOCK`] long so a block-size switch cannot allocate;
+    /// `block` is how much of them one call to the plug-in uses.
     in_l: [f32; PLUGIN_BLOCK],
     in_r: [f32; PLUGIN_BLOCK],
     out_l: [f32; PLUGIN_BLOCK],
     out_r: [f32; PLUGIN_BLOCK],
     pos: usize,
+    block: usize,
+}
+
+/// The block a slot takes: `block` frames, kept inside 1..=[`PLUGIN_BLOCK`].
+#[inline]
+fn clamp_block(block: usize) -> usize {
+    block.clamp(1, PLUGIN_BLOCK)
 }
 
 impl PluginSlot {
-    /// A slot with no plug-in: it passes the sound through, [`PLUGIN_BLOCK`] samples late, so a
-    /// plug-in that could not be loaded does not change the song's timing.
+    /// A slot with no plug-in: it passes the sound through, one ([`PLUGIN_BLOCK`]) block late,
+    /// so a plug-in that could not be loaded does not change the song's timing.
     pub(crate) fn empty() -> Self {
+        Self::with_block(PLUGIN_BLOCK)
+    }
+
+    /// An empty slot that processes `block` frames at a time (clamped to 1..=[`PLUGIN_BLOCK`]).
+    pub(crate) fn with_block(block: usize) -> Self {
         Self {
             plugin: None,
             in_l: [0.0; PLUGIN_BLOCK],
@@ -87,6 +111,25 @@ impl PluginSlot {
             out_l: [0.0; PLUGIN_BLOCK],
             out_r: [0.0; PLUGIN_BLOCK],
             pos: 0,
+            block: clamp_block(block),
+        }
+    }
+
+    /// The block this slot processes: the plug-in's latency contribution, and how many frames
+    /// it is fed per call.
+    pub(crate) fn block(&self) -> usize {
+        self.block
+    }
+
+    /// Changes the block. The in-flight block is dropped (the buffers are cleared), so the
+    /// output may jump by up to one block at the change; that is what the live-track switch
+    /// does when the user arms or selects another track. Allocation free: the buffers were
+    /// sized at chain build.
+    pub(crate) fn set_block(&mut self, block: usize) {
+        let block = clamp_block(block);
+        if block != self.block {
+            self.block = block;
+            self.clear();
         }
     }
 
@@ -119,20 +162,27 @@ impl PluginSlot {
         }
     }
 
-    /// One frame in, one frame out ([`PLUGIN_BLOCK`] frames late).
+    /// One frame in, one frame out (one block late: [`PLUGIN_BLOCK`] unless the slot's block
+    /// was changed, see [`PluginSlot::set_block`]).
     #[inline]
     pub(crate) fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
         let out = (self.out_l[self.pos], self.out_r[self.pos]);
         self.in_l[self.pos] = l;
         self.in_r[self.pos] = r;
         self.pos += 1;
-        if self.pos == PLUGIN_BLOCK {
+        if self.pos == self.block {
             self.pos = 0;
+            let b = self.block;
             match self.plugin.as_mut() {
-                Some(p) => p.process(&self.in_l, &self.in_r, &mut self.out_l, &mut self.out_r),
+                Some(p) => p.process(
+                    &self.in_l[..b],
+                    &self.in_r[..b],
+                    &mut self.out_l[..b],
+                    &mut self.out_r[..b],
+                ),
                 None => {
-                    self.out_l = self.in_l;
-                    self.out_r = self.in_r;
+                    self.out_l[..b].copy_from_slice(&self.in_l[..b]);
+                    self.out_r[..b].copy_from_slice(&self.in_r[..b]);
                 }
             }
         }
@@ -161,6 +211,9 @@ impl Clone for PluginSlot {
     fn clone(&self) -> Self {
         let mut copy = Self::empty();
         copy.plugin = self.plugin.as_ref().and_then(|p| p.boxed_clone());
+        // The copy is fed at the same block as the original (it is installed on a strip the
+        // same way; only the buffers are its own).
+        copy.block = self.block;
         copy
     }
 }
@@ -252,5 +305,67 @@ mod tests {
             }
             slot.reset();
         });
+    }
+
+    #[test]
+    fn a_smaller_block_is_a_shorter_latency_and_the_plugin_sees_that_block() {
+        struct Seen(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl BlockEffect for Seen {
+            fn set_param(&mut self, _index: usize, _norm: f32) {}
+            fn process(
+                &mut self,
+                in_l: &[f32],
+                in_r: &[f32],
+                out_l: &mut [f32],
+                out_r: &mut [f32],
+            ) {
+                self.0
+                    .fetch_add(in_l.len(), std::sync::atomic::Ordering::Relaxed);
+                for i in 0..in_l.len() {
+                    out_l[i] = in_l[i];
+                    out_r[i] = in_r[i];
+                }
+            }
+            fn reset(&mut self) {}
+        }
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut slot = PluginSlot::with_block(64);
+        assert_eq!(slot.block(), 64);
+        slot.set_plugin(Box::new(Seen(seen.clone())));
+        let mut heard = Vec::new();
+        for i in 0..128 {
+            heard.push(slot.tick(i as f32, 0.0).0);
+        }
+        // One block late, not PLUGIN_BLOCK late.
+        assert!(heard[..64].iter().all(|x| *x == 0.0));
+        for i in 0..64 {
+            assert_eq!(heard[64 + i], i as f32);
+        }
+        // Two 64-frame calls in 128 frames: the plug-in is fed exactly the slot's block.
+        assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 128);
+    }
+
+    #[test]
+    fn changing_the_block_keeps_the_buffers_and_does_not_allocate_while_it_runs() {
+        let mut slot = PluginSlot::empty();
+        slot.set_plugin(Box::new(Doubler { param: 1.0 }));
+        // A block that is not a divisor of PLUGIN_BLOCK and one outside the range are both
+        // accepted; the clamp keeps the buffers safe.
+        assert_no_alloc::assert_no_alloc(|| {
+            slot.set_block(333);
+            for i in 0..700 {
+                slot.tick(i as f32 * 0.001, 0.0);
+            }
+            slot.set_block(PLUGIN_BLOCK * 4);
+            for i in 0..PLUGIN_BLOCK {
+                slot.tick(i as f32 * 0.001, 0.0);
+            }
+            slot.set_block(1);
+            for i in 0..10 {
+                slot.tick(i as f32 * 0.001, 0.0);
+            }
+            slot.reset();
+        });
+        assert_eq!(slot.block(), 1);
     }
 }

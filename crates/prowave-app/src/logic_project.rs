@@ -15,6 +15,7 @@ use crate::drum_kit::{DrumsUse, PadUse};
 use crate::hosted_plugins::{self, Format};
 use crate::model::{Note, Project, Region, RegionParams, SamplerUse, Track, TrackKind};
 use crate::sampler_load::SamplerSource;
+use crate::stock_plugin_state::StockState;
 use prowave_engine::drum_machine::{PadKind, PADS};
 use prowave_logicx_import::song::{
     self, PluginInsert, PluginKind, Song, Strip, NATIVE_INSTRUMENT_NAMES,
@@ -45,6 +46,9 @@ pub struct Imported {
     pub plugins_substituted: Vec<String>,
     /// Instrument substitutions, one line per instrument track.
     pub instruments: Vec<String>,
+    /// Logic stock plug-ins whose saved settings were carried into our equivalents, one line
+    /// per decoded insert (`Track "name": ChromaVerb → Colour Verb: decay …`).
+    pub stock_settings: Vec<String>,
     /// Sample files an instrument names that were not found in the bundle.
     pub samples_missing: Vec<String>,
 }
@@ -79,6 +83,12 @@ impl Imported {
         if !self.instruments.is_empty() {
             line.push_str("; instruments: ");
             line.push_str(&self.instruments.join("; "));
+        }
+        if !self.stock_settings.is_empty() {
+            line.push_str(&format!(
+                "; stock plug-in settings: {}",
+                self.stock_settings.len()
+            ));
         }
         if !self.samples_missing.is_empty() {
             line.push_str("; samples missing: ");
@@ -724,6 +734,12 @@ pub fn import_with_catalog(
                 apply_instrument(p, ti, &bundle, track.kind, insert, catalog, &mut out);
             }
             for insert in &strip.inserts {
+                // A stock plug-in's saved settings are decoded before matching: the reader
+                // exposes the raw "GAMETSPP" preset and this side knows what its indices mean.
+                if let Some(state) = StockState::from_insert(insert) {
+                    out.stock_settings
+                        .push(format!("{}: {}", track.name, state.describe()));
+                }
                 match match_insert(insert, catalog) {
                     Matched::Builtin(kind) => {
                         p.tracks[ti].inserts.push(crate::model::Insert::new(kind));
@@ -958,12 +974,40 @@ mod tests {
         assert_eq!(gtr.inserts[0].kind, prowave_engine::FxKind::ChannelEq);
         // A plug-in that is not installed is reported by name and track, never shifted.
         assert_eq!(done.plugins_matched, 3);
-        assert_eq!(done.plugins_unmatched.len(), 1);
-        let unmatched = &done.plugins_unmatched[0];
-        assert!(unmatched.starts_with("GTR: Fairchild 66"), "{unmatched}");
+        assert_eq!(
+            done.plugins_unmatched.len(),
+            2,
+            "{:?}",
+            done.plugins_unmatched
+        );
+        let unmatched = done
+            .plugins_unmatched
+            .iter()
+            .find(|line| line.starts_with("GTR: Fairchild 66"))
+            .expect("the uninstalled UAD effect is reported");
         assert!(
             unmatched.contains("Audio Unit aufx/Fair/UADx"),
             "{unmatched}"
+        );
+        // The Keys strip's stock ChromaVerb has no built-in effect here yet, so it is reported
+        // as unmatched — but its saved settings were decoded on the way (ticket X2).
+        assert!(
+            done.plugins_unmatched
+                .iter()
+                .any(|line| line.starts_with("Keys: ChromaVerb")),
+            "{:?}",
+            done.plugins_unmatched
+        );
+        assert_eq!(done.stock_settings.len(), 1, "{:?}", done.stock_settings);
+        assert!(
+            done.stock_settings[0].contains("decay 2.500 s"),
+            "{:?}",
+            done.stock_settings
+        );
+        assert!(
+            done.summary().contains("stock plug-in settings: 1"),
+            "{}",
+            done.summary()
         );
     }
 
@@ -980,6 +1024,7 @@ mod tests {
             preset: String::new(),
             samples: Vec::new(),
             state: None,
+            native_state: None,
         }
     }
 
@@ -1062,15 +1107,18 @@ mod tests {
             "{:?}",
             done.plugins_substituted
         );
-        // Only the uninstalled Fairchild is still unmatched, and it says why.
+        // Only the uninstalled Fairchild and the not-yet-built ChromaVerb are unmatched, and the
+        // Audio Unit says why.
         assert_eq!(
             done.plugins_unmatched.len(),
-            1,
+            2,
             "{:?}",
             done.plugins_unmatched
         );
         assert!(
-            done.plugins_unmatched[0].contains("not installed"),
+            done.plugins_unmatched
+                .iter()
+                .any(|line| line.contains("not installed")),
             "{:?}",
             done.plugins_unmatched
         );

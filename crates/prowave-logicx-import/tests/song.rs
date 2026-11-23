@@ -197,7 +197,7 @@ fn reads_the_insert_rack_of_each_strip_by_its_identity() {
     );
     assert_eq!(
         names(track_strip(&song, "Keys")),
-        ["Quick Sample", "Compressor"]
+        ["Quick Sample", "Compressor", "ChromaVerb"]
     );
     assert_eq!(
         names(track_strip(&song, "GTR")),
@@ -227,6 +227,23 @@ fn reads_the_insert_rack_of_each_strip_by_its_identity() {
     // The inserted slot is the strip's slot, not the track's position.
     let eq = &track_strip(&song, "GTR").inserts[1];
     assert_eq!((eq.slot, eq.plugin.clone()), (1, PluginKind::Native));
+    // A stock plug-in's "GAMETSPP" state envelope is exposed whole: 24-byte header, then the
+    // parameter floats (the hand-written fixture has decay 2.5 s at index 6 of 81).
+    let chromavern = &track_strip(&song, "Keys").inserts[2];
+    assert_eq!(chromavern.plugin, PluginKind::Native);
+    let state = chromavern.native_state.as_deref().expect("its saved state");
+    assert_eq!(state.len(), 24 + 4 * 81);
+    assert_eq!(&state[0..4], &((24 + 4 * 81) as u32).to_le_bytes());
+    assert_eq!(&state[4..8], &1u32.to_le_bytes());
+    assert_eq!(&state[8..12], &81u32.to_le_bytes());
+    assert_eq!(&state[12..20], b"GAMETSPP");
+    assert_eq!(
+        f32::from_le_bytes(state[24 + 4 * 6..24 + 4 * 7].try_into().unwrap()),
+        2.5
+    );
+    // Only a native insert can carry it; an Audio Unit's state is its `.aupreset`.
+    assert_eq!(proq.native_state, None);
+    assert_eq!(kit.native_state, None);
     // Exactly the three channel strips an arrange track points at are the ones a track gets;
     // the mixer's other strips (Master, Outputs, the metronome's Click) have channels too, but
     // no track names them, so nothing can attach their plug-ins to a track.

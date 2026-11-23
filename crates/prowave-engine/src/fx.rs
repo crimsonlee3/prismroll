@@ -1754,6 +1754,25 @@ impl Fx {
         }
     }
 
+    /// The block a hosted effect ([`FxKind::Plugin`]) is fed, and the block of latency it
+    /// adds; `None` for any other effect. Allocation free.
+    pub fn plugin_block(&self) -> Option<usize> {
+        match &self.state {
+            State::Plugin(s) => Some(s.block()),
+            _ => None,
+        }
+    }
+
+    /// Changes the block of a hosted effect ([`FxKind::Plugin`]): the live track uses the
+    /// device callback size, a background track [`PLUGIN_BLOCK`]. The slot's buffers were sized
+    /// for [`PLUGIN_BLOCK`] when the chain was built, so this allocates nothing even on the
+    /// audio thread. No-op for any other effect.
+    pub fn set_plugin_block(&mut self, block: usize) {
+        if let State::Plugin(s) = &mut self.state {
+            s.set_block(block);
+        }
+    }
+
     /// Whether this is a [`FxKind::Plugin`] effect with its plug-in loaded.
     pub fn has_plugin(&self) -> bool {
         matches!(&self.state, State::Plugin(s) if s.has_plugin())
@@ -1781,7 +1800,7 @@ impl Fx {
             0
         } else {
             match &self.state {
-                State::Plugin(s) => PLUGIN_BLOCK + s.reported_latency(),
+                State::Plugin(s) => s.block() + s.reported_latency(),
                 State::Drive(s) => s.os.latency_samples(),
                 State::Comp(c) => c.os.latency_samples(),
                 State::Eq(s) => s.latency_samples(),
@@ -2582,6 +2601,15 @@ impl Chain {
             fx.set_tempo(bpm);
         }
     }
+
+    /// The block every hosted effect in the chain is fed: the device callback size on the live
+    /// track, [`PLUGIN_BLOCK`] on a background track (see [`Fx::set_plugin_block`]). Allocation
+    /// free, so the engine can call it on the audio thread when the live track changes.
+    pub fn set_plugin_block(&mut self, block: usize) {
+        for fx in &mut self.fx {
+            fx.set_plugin_block(block);
+        }
+    }
 }
 
 /// The compensation delays of one strip (see `EngineCore`): `before` delays the sound
@@ -2801,7 +2829,10 @@ mod tests {
         let solo_low = [(MULTICOMP_SOLO, 1.0)];
         // The compressed low band is turned down a long way...
         let compressed = level(60.0, &[]);
-        assert!(compressed < 0.1, "the low band should compress: {compressed}");
+        assert!(
+            compressed < 0.1,
+            "the low band should compress: {compressed}"
+        );
         // ...but a soloed band plays at unity, whatever its own compressor is doing.
         let soloed = level(60.0, &solo_low);
         assert!(
@@ -2827,8 +2858,13 @@ mod tests {
         let mut fx = Fx::new(FxKind::MultiComp, p, false, SR);
         let input = sine(60.0, 0.5, 0.5);
         let _ = run(&mut fx, &input);
-        let reduction = fx.multicomp_band_reduction().expect("a multiband compressor");
-        assert!(reduction[0] > 10.0, "the low band compresses: {reduction:?}");
+        let reduction = fx
+            .multicomp_band_reduction()
+            .expect("a multiband compressor");
+        assert!(
+            reduction[0] > 10.0,
+            "the low band compresses: {reduction:?}"
+        );
         // Muted (or soloed at unity), it is not turning the summed output down: the GR meter
         // must not claim it is.
         for param in [MULTICOMP_MUTE, MULTICOMP_SOLO] {
@@ -2841,8 +2877,13 @@ mod tests {
             for x in input.iter_mut() {
                 fx.process(*x, *x);
             }
-            let reduction = fx.multicomp_band_reduction().expect("a multiband compressor");
-            assert!(reduction[0] == 0.0, "a silenced band reads 0: {reduction:?}");
+            let reduction = fx
+                .multicomp_band_reduction()
+                .expect("a multiband compressor");
+            assert!(
+                reduction[0] == 0.0,
+                "a silenced band reads 0: {reduction:?}"
+            );
             assert_eq!(fx.reduction_db(), 0.0);
         }
     }
