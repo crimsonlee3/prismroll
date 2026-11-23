@@ -158,8 +158,9 @@ pub struct RegionParams {
     pub velocity: i8,
     /// Region gain in dB (the Smart Tool's top band and the Inspector's Gain). An audio
     /// region's is applied by the engine with its fades; a MIDI, Pattern or Drummer region's
-    /// scales its notes' velocity when the song is built (Logic's Region Inspector Gain is
-    /// audio-only, Studio One's region gain is not).
+    /// is a real gain stage on the track's output over the region's span, so the level moves
+    /// and the notes' velocities do not (an External MIDI track, whose sound is made outside
+    /// the app, scales the velocities it sends instead).
     pub gain_db: f32,
     pub fade_in: f32,
     pub fade_out: f32,
@@ -700,6 +701,12 @@ pub struct AudioRegion {
     /// How many frames of the file the region plays from `start_frame`; `None` plays to the
     /// end of the file (the case of every region that was not split).
     pub len_frames: Option<u64>,
+    /// How many frames of that part a non-destructive start trim hides (Logic/Studio One:
+    /// trimming a region's start hides the beginning of its content instead of moving the
+    /// content along with the region's edge). The content stays where it is on the timeline,
+    /// so dragging the start back reveals it exactly. Appended to the project document with a
+    /// serde default of 0, so files saved before it play exactly as they did.
+    pub content_offset: u64,
 }
 
 impl AudioRegion {
@@ -711,45 +718,116 @@ impl AudioRegion {
             flex: None,
             start_frame: 0,
             len_frames: None,
+            content_offset: 0,
         }
     }
 
-    /// The frames of the file the region plays: where it starts and how many (to the end of the
-    /// file when it is not cut short), kept inside the file.
-    pub fn part(&self) -> (u64, u64) {
+    /// How many frames of the file the region has from `start_frame`: the split part, or the
+    /// rest of the file, kept inside the file.
+    pub fn available(&self) -> u64 {
         let frames = self.file.frames;
         let start = self.start_frame.min(frames);
-        (
-            start,
-            self.len_frames
-                .unwrap_or(frames - start)
-                .min(frames - start),
-        )
+        self.len_frames
+            .unwrap_or(frames - start)
+            .min(frames - start)
     }
 
-    /// Whether the region plays only a piece of its file (as the parts of a split do).
+    /// How many of those frames a start trim hides (never more than the region has).
+    pub fn hidden(&self) -> u64 {
+        self.content_offset.min(self.available())
+    }
+
+    /// The frames of the file the region plays, played forward: where it starts and how many
+    /// (to the end of the file when it is not cut short), kept inside the file. A reversed
+    /// region plays the same frames backwards; [`Region::audio_part`] takes its direction and
+    /// a start trim into account and is what playback uses.
+    pub fn part(&self) -> (u64, u64) {
+        let frames = self.file.frames;
+        let start = (self.start_frame + self.hidden()).min(frames);
+        (start, self.available() - self.hidden())
+    }
+
+    /// Whether the region plays only a piece of its file (as the parts of a split do, or a
+    /// region whose start was trimmed non-destructively).
     pub fn plays_part(&self) -> bool {
         self.part() != (0, self.file.frames)
     }
 
-    /// The part of the file the engine streams for this region.
-    pub fn span(&self) -> prowave_engine::FileSpan {
-        prowave_engine::FileSpan {
-            start: self.start_frame,
-            len: self.len_frames,
-        }
-    }
-
     /// The part of the file's overview (`peaks`, one entry per slice of the whole file) that
-    /// the region plays. The whole overview when the region plays the whole file.
-    pub fn peaks_part<'a>(&self, peaks: &'a [(f32, f32)]) -> &'a [(f32, f32)] {
-        let (start, len) = self.part();
+    /// `start..start+len` of the file covers. The whole overview for the whole file.
+    fn peaks_of<'a>(&self, peaks: &'a [(f32, f32)], start: u64, len: u64) -> &'a [(f32, f32)] {
         let frames = self.file.frames.max(1) as f64;
         let n = peaks.len() as f64;
         let hi = (((start + len) as f64 / frames) * n).ceil() as usize;
         let hi = hi.min(peaks.len());
         let lo = ((start as f64 / frames) * n).floor() as usize;
         &peaks[lo.min(hi)..hi]
+    }
+
+    /// The part of the file's overview that the region plays, played forward. A reversed
+    /// region draws the same frames (flipped; see `draw_peaks`); [`Region::audio_peaks_part`]
+    /// takes its direction into account.
+    pub fn peaks_part<'a>(&self, peaks: &'a [(f32, f32)]) -> &'a [(f32, f32)] {
+        let (start, len) = self.part();
+        self.peaks_of(peaks, start, len)
+    }
+
+    /// The part of the file the engine streams for this region, played forward. Playback uses
+    /// [`Region::audio_span`], which also knows about a reversed region.
+    pub fn span(&self) -> prowave_engine::FileSpan {
+        prowave_engine::FileSpan {
+            start: self.start_frame,
+            len: self.len_frames,
+        }
+    }
+}
+
+impl Region {
+    /// The frames of the file this region plays, as (first frame, how many), with its direction
+    /// and a non-destructive start trim taken into account: a forward region hides the
+    /// beginning of its part, a reversed one the end (its playback starts at the end of the
+    /// part and runs backwards).
+    pub fn audio_part(&self) -> Option<(u64, u64)> {
+        let a = self.audio.as_ref()?;
+        let available = a.available();
+        let len = available - a.hidden();
+        if self.params.reverse {
+            Some((a.start_frame.min(a.file.frames), len))
+        } else {
+            Some(((a.start_frame + a.hidden()).min(a.file.frames), len))
+        }
+    }
+
+    /// The part of the file the engine streams for this region, as [`Region::audio_part`] says.
+    /// A region that plays its whole file keeps `len: None` (the engine reads to the file's end).
+    pub fn audio_span(&self) -> Option<prowave_engine::FileSpan> {
+        let a = self.audio.as_ref()?;
+        let (start, len) = self.audio_part()?;
+        let whole = start == 0 && len == a.file.frames;
+        Some(prowave_engine::FileSpan {
+            start,
+            len: (!whole).then_some(len),
+        })
+    }
+
+    /// Whether the region plays only a piece of its file (as the parts of a split do, or a
+    /// region whose start was trimmed non-destructively).
+    pub fn audio_plays_part(&self) -> bool {
+        self.audio
+            .as_ref()
+            .is_some_and(|a| self.audio_part() != Some((0, a.file.frames)))
+    }
+
+    /// The part of the file's overview that the region plays, with its direction and a
+    /// non-destructive start trim taken into account.
+    pub fn audio_peaks_part<'a>(&self, peaks: &'a [(f32, f32)]) -> &'a [(f32, f32)] {
+        let Some(a) = self.audio.as_ref() else {
+            return &[];
+        };
+        let Some((start, len)) = self.audio_part() else {
+            return &[];
+        };
+        a.peaks_of(peaks, start, len)
     }
 }
 

@@ -691,8 +691,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         }
         y += ROW_H;
 
-        // Region gain (audio: applied with the fades by the engine; MIDI/pattern: the notes'
-        // velocity), then the audio-only fades and reverse (file unchanged).
+        // Region gain (audio: applied with the fades by the engine; MIDI/pattern: a gain stage
+        // on the track's output for the region's span, not a velocity change), then the
+        // audio-only fades and reverse (file unchanged).
         let audio = has && is_audio;
         let (start_beat, len_beats) = sel.map_or((0.0, 0.0), |(t, r)| {
             let reg = &p.tracks[t].regions[r];

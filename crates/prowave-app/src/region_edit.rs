@@ -164,14 +164,63 @@ pub(crate) fn cut_notes(
     (left_notes, left_controls, right_notes, right_controls)
 }
 
+/// Where a non-destructive start trim of an audio region leaves it: its new start (quarter
+/// notes) and the content offset that hides the frames between the old and the new start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AudioStartTrim {
+    pub start_beat: f64,
+    pub content_offset: u64,
+}
+
+/// A start trim of audio region `r` from `from_beat` (its content offset then `offset0`) to
+/// `to_beat`. The content stays where it is on the timeline (Logic/Studio One): moving the
+/// start right hides the frames in between, and moving it back reveals them exactly. The
+/// region cannot reveal audio it does not have, so a trim to the left stops where the hidden
+/// content runs out (the file's first frame reaches the region start), and a trim to the right
+/// stops with one frame left. `to_beat` must already respect the other edge and the smallest
+/// length the UI keeps.
+pub(crate) fn audio_start_trim(
+    p: &Project,
+    r: &Region,
+    from_beat: f64,
+    offset0: u64,
+    to_beat: f64,
+) -> AudioStartTrim {
+    let Some(a) = r.audio.as_ref() else {
+        return AudioStartTrim {
+            start_beat: to_beat,
+            content_offset: offset0,
+        };
+    };
+    let map = p.tempo_map();
+    let rate = f64::from(a.file.sample_rate.max(1));
+    let delta = ((map.seconds_at(to_beat) - map.seconds_at(from_beat)) * rate).round() as i64;
+    let mut start_beat = to_beat;
+    let mut offset = offset0 as i64 + delta;
+    if offset < 0 {
+        // The trim is pulling the start further left than the hidden content can reveal.
+        let earliest = map.beat_at(map.seconds_at(from_beat) - offset0 as f64 / rate);
+        start_beat = earliest.max(0.0);
+        offset = offset0 as i64
+            + ((map.seconds_at(start_beat) - map.seconds_at(from_beat)) * rate).round() as i64;
+    }
+    let available = a.available();
+    let max_offset = available.saturating_sub(1) as i64;
+    AudioStartTrim {
+        start_beat,
+        content_offset: offset.clamp(0, max_offset) as u64,
+    }
+}
+
 /// How many frames of an audio region's part play before the beat `at`. The sound runs in real
 /// time, so the frames follow the tempo map. `None` when either side of the cut would have no
 /// frames.
-fn cut_frames(p: &Project, region: &Region, a: &AudioRegion, at: f64) -> Option<u64> {
+fn cut_frames(p: &Project, region: &Region, at: f64) -> Option<u64> {
     let map = p.tempo_map();
     let secs = map.seconds_at(at) - map.seconds_at(p.region_start_beats(region));
+    let a = region.audio.as_ref()?;
     let before = (secs * f64::from(a.file.sample_rate)).round();
-    let (_, len) = a.part();
+    let (_, len) = region.audio_part()?;
     ((1.0..=(len as f64 - 1.0)).contains(&before)).then_some(before as u64)
 }
 
@@ -184,10 +233,7 @@ fn can_split_at(p: &Project, t: usize, r: usize, at: f64) -> bool {
     editable(region)
         && at > p.region_start_beats(region) + MIN_PIECE
         && at < p.region_end_beats(region) - MIN_PIECE
-        && region
-            .audio
-            .as_ref()
-            .is_none_or(|a| cut_frames(p, region, a, at).is_some())
+        && (region.audio.is_none() || cut_frames(p, region, at).is_some())
 }
 
 /// Whether Split at Playhead does anything to the selection.
@@ -226,8 +272,8 @@ fn split_region(p: &mut Project, t: usize, r: usize, at: f64) -> Option<usize> {
     }
 
     if let Some(a) = &region.audio {
-        let before = cut_frames(p, &region, a, at)?;
-        let (start, total) = a.part();
+        let before = cut_frames(p, &region, at)?;
+        let (start, total) = region.audio_part()?;
         // A forward region plays its part from the start of it; a reversed one from its end, so
         // its left piece holds the later frames of the file and its right piece the earlier.
         let (left_start, right_start) = if region.params.reverse {
@@ -238,11 +284,13 @@ fn split_region(p: &mut Project, t: usize, r: usize, at: f64) -> Option<usize> {
         left.audio = Some(AudioRegion {
             start_frame: left_start,
             len_frames: Some(before),
+            content_offset: 0,
             ..a.clone()
         });
         right.audio = Some(AudioRegion {
             start_frame: right_start,
             len_frames: Some(total - before),
+            content_offset: 0,
             ..a.clone()
         });
         // The cut is not faded: the left piece keeps the fade in and the right one the fade out.
@@ -325,8 +373,10 @@ fn audio_follows(p: &Project, a: &Region, b: &Region) -> bool {
     };
     let (mut ea, mut eb) = (a.params, b.params);
     (ea.fade_in, ea.fade_out, eb.fade_in, eb.fade_out) = (0.0, 0.0, 0.0, 0.0);
-    let (xs, xl) = x.part();
-    let (ys, yl) = y.part();
+    // The frames each piece really plays (a split's part, a trimmed start hidden).
+    let (Some((xs, xl)), Some((ys, yl))) = (a.audio_part(), b.audio_part()) else {
+        return false;
+    };
     let frames_follow = if a.params.reverse {
         ys + yl == xs
     } else {
@@ -429,11 +479,8 @@ fn join_pieces(p: &Project, t: usize, rs: &[usize]) -> Option<Region> {
         // The joined region plays from the earliest frame of the pieces to the latest.
         let (start, stop) = pieces
             .iter()
-            .filter_map(|r| r.audio.as_ref())
-            .map(|x| {
-                let (s, l) = x.part();
-                (s, s + l)
-            })
+            .filter_map(|r| r.audio_part())
+            .map(|(s, l)| (s, s + l))
             .fold((u64::MAX, 0), |(lo, hi), (s, e)| (lo.min(s), hi.max(e)));
         let frames = a.file.frames;
         joined.audio = Some(AudioRegion {
@@ -441,6 +488,9 @@ fn join_pieces(p: &Project, t: usize, rs: &[usize]) -> Option<Region> {
             // The whole file is kept as it is when no part of it is cut off, as an unsplit
             // region keeps it.
             len_frames: (start != 0 || stop != frames).then_some(stop - start),
+            // The joined region starts over from the first frame of the joined parts, so the
+            // pieces' hidden content is no longer hidden.
+            content_offset: 0,
             ..a.clone()
         });
         // The fade in is the first piece's, the fade out the last one's (the cuts are not faded).
@@ -686,6 +736,231 @@ mod tests {
         assert_eq!(left.1 + right.1, total, "together they play the whole file");
         assert!(left.1 > 0 && right.1 > 0);
         assert_eq!(v.selected, Some((0, 1)));
+    }
+
+    /// A 2 s, 44.1 kHz mono WAV whose samples count their own frame, so a part of the file can
+    /// be checked to be the right part. Long enough to trim by half a second.
+    fn long_audio_region(dir: &std::path::Path) -> AudioRegion {
+        let path = dir.join("long.wav");
+        let frames = 88_200u32; // 2 s at 44.1 kHz
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        b.extend_from_slice(&1u16.to_le_bytes()); // mono
+        b.extend_from_slice(&44_100u32.to_le_bytes());
+        b.extend_from_slice(&88_200u32.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(frames * 2).to_le_bytes());
+        for i in 0..frames {
+            let v = i as f32 / frames as f32 * 0.5;
+            b.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(&path, b).unwrap();
+        AudioRegion::whole(
+            prowave_engine::AudioFile::open(&path).unwrap(),
+            Default::default(),
+        )
+    }
+
+    /// Track 0 of the rig as an audio track with one whole-file audio region at bar 1, four
+    /// bars long.
+    fn audio_rig(dir: &std::path::Path) -> Project {
+        let (mut p, _v) = rig();
+        p.tracks[0].kind = TrackKind::Audio;
+        p.tracks[0].regions[0].notes.clear();
+        p.tracks[0].regions[0].controls.clear();
+        p.tracks[0].regions[0].audio = Some(long_audio_region(dir));
+        p.tracks[0].regions[0].len_bars = 4.0;
+        p
+    }
+
+    #[test]
+    fn a_start_trim_hides_the_beginning_and_trimming_back_reveals_it_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_rig(dir.path());
+        p.tempo = 120.0;
+        let file = p.tracks[0].regions[0].audio.as_ref().unwrap().file.clone();
+        assert_eq!(file.frames, 88_200);
+        let before = p.tracks[0].regions[0].audio_span().unwrap();
+        assert_eq!((before.start, before.len), (0, None), "the whole file");
+        // One beat to the right at 120 BPM is half a second: 22 050 frames.
+        let trim = audio_start_trim(&p, &p.tracks[0].regions[0], 0.0, 0, 1.0);
+        assert_eq!(
+            trim,
+            AudioStartTrim {
+                start_beat: 1.0,
+                content_offset: 22_050
+            }
+        );
+        let start_bar = p.beats_to_bar(trim.start_beat) as f32 + 1.0;
+        let region = &mut p.tracks[0].regions[0];
+        region.start_bar = start_bar;
+        region.len_bars = 4.0 - (start_bar - 1.0);
+        region.audio.as_mut().unwrap().content_offset = trim.content_offset;
+        // The region keeps its place in the timeline; its part now starts 22 050 frames in.
+        let trimmed = &p.tracks[0].regions[0];
+        assert_eq!(
+            trimmed.audio_part(),
+            Some((22_050, 88_200 - 22_050)),
+            "the beginning is hidden"
+        );
+        assert_eq!(
+            trimmed.audio_span().unwrap(),
+            prowave_engine::FileSpan {
+                start: 22_050,
+                len: Some(66_150),
+            }
+        );
+        assert!(trimmed.audio_plays_part());
+        // Trimming the start back to bar 1: the offset goes back to 0, so the region plays
+        // exactly the part it played before the trim.
+        let back = audio_start_trim(&p, trimmed, p.region_start_beats(trimmed), 22_050, 0.0);
+        assert_eq!(
+            back,
+            AudioStartTrim {
+                start_beat: 0.0,
+                content_offset: 0
+            }
+        );
+        let region = &mut p.tracks[0].regions[0];
+        region.start_bar = 1.0;
+        region.len_bars = 4.0;
+        region.audio.as_mut().unwrap().content_offset = back.content_offset;
+        assert_eq!(p.tracks[0].regions[0].audio_span(), Some(before));
+        assert_eq!(p.tracks[0].regions[0].audio_part(), Some((0, 88_200)));
+        assert!(!p.tracks[0].regions[0].audio_plays_part());
+    }
+
+    #[test]
+    fn a_start_trim_never_reveals_audio_the_region_does_not_have() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_rig(dir.path());
+        p.tempo = 120.0;
+        // Trim one beat in, then drag the start all the way back and beyond: it stops where
+        // the hidden half second runs out (beat 0), not before.
+        p.tracks[0].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .content_offset = 22_050;
+        p.tracks[0].regions[0].start_bar = p.beats_to_bar(1.0) as f32 + 1.0;
+        p.tracks[0].regions[0].len_bars = 4.0 - p.beats_to_bar(1.0) as f32;
+        let region = &p.tracks[0].regions[0];
+        let trim = audio_start_trim(&p, region, 1.0, 22_050, -3.0);
+        assert!((trim.start_beat - 0.0).abs() < 1e-9, "{}", trim.start_beat);
+        assert_eq!(trim.content_offset, 0, "all the hidden content is revealed");
+        // A fresh region has nothing hidden: its start cannot be pulled left at all.
+        p.tracks[0].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .content_offset = 0;
+        p.tracks[0].regions[0].start_bar = 1.0;
+        let region = &p.tracks[0].regions[0];
+        let trim = audio_start_trim(&p, region, 0.0, 0, -2.0);
+        assert_eq!(
+            trim,
+            AudioStartTrim {
+                start_beat: 0.0,
+                content_offset: 0
+            }
+        );
+    }
+
+    #[test]
+    fn a_trimmed_start_keeps_the_audio_where_it_was_on_the_timeline() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_rig(dir.path());
+        p.tempo = 120.0;
+        let at = 0.5; // 0.25 s into the region = 11 025 frames at 120 BPM
+        let trim = audio_start_trim(&p, &p.tracks[0].regions[0], 0.0, 0, at);
+        assert_eq!(trim.content_offset, 11_025);
+        p.tracks[0].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .content_offset = trim.content_offset;
+        p.tracks[0].regions[0].start_bar = p.beats_to_bar(at) as f32 + 1.0;
+        // The sample that played at beat 1 before the trim is still at beat 1: the region now
+        // starts at beat 0.5 with that frame at its head.
+        let map = p.tempo_map();
+        let hidden_secs = 11_025.0 / 44_100.0;
+        assert!((map.seconds_at(1.0) - map.seconds_at(at) - hidden_secs).abs() < 1e-9);
+        let (start, _) = p.tracks[0].regions[0].audio_part().unwrap();
+        assert_eq!(start, 11_025);
+    }
+
+    #[test]
+    fn a_reversed_region_hides_the_beginning_of_its_playback_from_the_file_s_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_rig(dir.path());
+        p.tracks[0].regions[0].params.reverse = true;
+        let mut a = p.tracks[0].regions[0].audio.as_ref().unwrap().clone();
+        a.content_offset = 11_025;
+        p.tracks[0].regions[0].audio = Some(a);
+        // Reversed playback starts at the end of the part, so hiding 11 025 frames of playback
+        // keeps the part's start and shortens its length: the first frame heard is still the
+        // file's last one.
+        assert_eq!(
+            p.tracks[0].regions[0].audio_part(),
+            Some((0, 88_200 - 11_025))
+        );
+        assert_eq!(
+            p.tracks[0].regions[0].audio_span().unwrap(),
+            prowave_engine::FileSpan {
+                start: 0,
+                len: Some(77_175),
+            }
+        );
+    }
+
+    #[test]
+    fn splitting_a_start_trimmed_region_cuts_the_part_it_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_rig(dir.path());
+        p.tempo = 120.0;
+        // Trim one beat in: the region starts at beat 1 with the first 22 050 frames hidden,
+        // and ends at beat 16 (bar 5).
+        p.tracks[0].regions[0].start_bar = p.beats_to_bar(1.0) as f32 + 1.0;
+        p.tracks[0].regions[0].len_bars = 4.0 - p.beats_to_bar(1.0) as f32;
+        p.tracks[0].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .content_offset = 22_050;
+        let mut v = TracksView::default();
+        v.select_only(0, 0);
+        p.selected_track = 0;
+        // Cut two beats into what the region now plays (one second at 120 BPM).
+        let at = p.region_start_beats(&p.tracks[0].regions[0]) + 2.0;
+        assert!(split_at(&mut p, 0, 0, at).is_some());
+        let regions = &p.tracks[0].regions;
+        assert_eq!(regions.len(), 2);
+        // The left piece plays the visible beginning (from the hidden point on); the right
+        // piece plays on from there. Neither counts the hidden frames twice.
+        assert_eq!(regions[0].audio_part(), Some((22_050, 44_100)));
+        assert_eq!(regions[1].audio_part(), Some((66_150, 22_050)));
+        assert_eq!(
+            regions
+                .iter()
+                .filter_map(|r| r.audio.as_ref())
+                .map(|a| a.content_offset)
+                .collect::<Vec<_>>(),
+            vec![0, 0],
+            "the pieces start over from their own first frame"
+        );
+        // Together they play exactly the rest of the file (1.5 s of the 2 s file).
+        let total: u64 = regions
+            .iter()
+            .filter_map(|r| r.audio_part())
+            .map(|p| p.1)
+            .sum();
+        assert_eq!(total, 88_200 - 22_050);
     }
 
     #[test]
