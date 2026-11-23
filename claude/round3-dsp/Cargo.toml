@@ -1,0 +1,6 @@
+[package]
+name = "round3-dsp"
+version = "0.1.0"
+edition = "2021"
+description = "Reference DSP for Flanger, Arpeggiator, Silk Verb and Colour Verb. Standalone, no deps. Move into prowave-engine when integrating."
+[workspace]
