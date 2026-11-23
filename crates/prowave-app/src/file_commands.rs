@@ -88,7 +88,7 @@ fn dialog() -> FileDialog {
 }
 
 /// Whether `path` is a Logic project: a `.logicx` bundle, or a folder holding exactly one.
-fn is_logic_project(path: &std::path::Path) -> bool {
+pub(crate) fn is_logic_project(path: &std::path::Path) -> bool {
     if path.extension().and_then(|e| e.to_str()) == Some("logicx") {
         return true;
     }
@@ -324,8 +324,11 @@ impl App {
                         done.headline(),
                         path.display()
                     ));
+                    // The window opens when there is something to say: a project that came
+                    // across whole needs no window, and Window > Import Report still has it.
+                    let worth_showing = !done.sections().is_empty();
                     self.ui.last_import = Some(done);
-                    self.ui.show_import_report = true;
+                    self.ui.show_import_report = worth_showing;
                 }
                 Err(e) => {
                     self.ui.status = Some(format!("cannot open {}: {e}", path.display()));
@@ -435,6 +438,28 @@ impl App {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A Logic project is recognised by its bundle name, and by a folder that holds exactly one
+    /// — the same test the File menu and the command line use to decide what to open.
+    #[test]
+    fn a_logic_bundle_is_recognised_by_name_or_by_a_folder_holding_one() {
+        let root = std::env::temp_dir().join(format!("pw-logicx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bundle = root.join("song.logicx");
+        std::fs::create_dir_all(&bundle).expect("a temp folder");
+        let folder = root.join("songs");
+        std::fs::create_dir_all(&folder).expect("a temp folder");
+        std::fs::rename(&bundle, folder.join("song.logicx")).expect("move the bundle");
+        std::fs::create_dir_all(root.join("project.prowave")).expect("a temp folder");
+
+        assert!(is_logic_project(&folder.join("song.logicx")));
+        assert!(is_logic_project(&folder), "a folder holding one bundle");
+        assert!(!is_logic_project(&root), "two candidates is not one project");
+        // Something else with an extension is not a Logic project, whatever it is called.
+        assert!(!is_logic_project(Path::new("song.prowave")));
+        assert!(!is_logic_project(&root.join("song.prowave")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[cfg(target_os = "windows")]
     #[test]

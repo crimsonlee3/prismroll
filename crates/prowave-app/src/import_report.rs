@@ -26,15 +26,26 @@ pub fn show(ctx: &egui::Context, s: &mut UiState) {
     let text = report_text(&done);
     let mut open = true;
     let mut close = false;
+    // Centred and height-capped: a report longer than the screen scrolls inside the window
+    // instead of running off the bottom, and it never opens over the menu bar.
+    let screen = ctx.content_rect();
+    let size = egui::vec2(760.0, (screen.height() * 0.55).min(520.0));
+    // The scroll area takes what the headline and the buttons leave; the window never grows
+    // past `size`, so Copy and Done stay on screen however long the report is.
+    let body = size.y - 96.0;
+    let pos = screen.center() - size * 0.5;
     egui::Window::new(tr("Import Report"))
         .id(egui::Id::unique("import_report_window"))
         .open(&mut open)
-        .default_width(700.0)
-        .default_height(420.0)
+        .default_pos(pos)
+        .default_size(size)
+        .max_height(size.y)
+        .min_width(420.0)
         .show(ctx, |ui| {
             ui.label(egui::RichText::new(done.headline()).strong());
             ui.separator();
             egui::ScrollArea::vertical()
+                .max_height(body)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let mut font = egui::TextStyle::Monospace.resolve(ui.style());

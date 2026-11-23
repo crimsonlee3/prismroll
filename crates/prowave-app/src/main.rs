@@ -3569,15 +3569,30 @@ fn main() -> eframe::Result {
             // file as an audio track (into the opened project, if any).
             // `--play` starts the transport on launch; `--piano` opens the Piano Roll.
             // A benchmark run takes no other arguments.
-            let args: Vec<std::ffi::OsString> = if measuring {
+            // A benchmark or layout run takes no other arguments. A `--screenshot` run does:
+            // naming a project is how a picture of a real project is taken, so the file
+            // arguments are read there too, with the flag and its path left out.
+            let scripted = bench_out.is_some() || shots_dir.is_some();
+            let args: Vec<std::ffi::OsString> = if scripted {
                 Vec::new()
             } else {
-                std::env::args_os().skip(1).collect()
+                std::env::args_os()
+                    .skip(1)
+                    .filter(|a| {
+                        a != bench::SCREENSHOT_ARG
+                            && shot_out.as_deref() != Some(std::path::Path::new(a))
+                    })
+                    .collect()
             };
+            // A Logic project on the command line opens like one of ours: the bundle reader
+            // recognises it (`.logicx`, or a folder holding one), so `prowave song.logicx`
+            // goes through the same `open` the File menu uses instead of being refused as an
+            // audio file.
             let is_project = |a: &std::ffi::OsString| {
-                std::path::Path::new(a)
-                    .extension()
+                let p = std::path::Path::new(a);
+                p.extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case(prowave_project::EXTENSION))
+                    || file_commands::is_logic_project(p)
             };
             if let Some(file) = args.iter().find(|a| is_project(a)) {
                 app.open(std::path::Path::new(file), &cc.egui_ctx);
