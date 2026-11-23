@@ -661,3 +661,31 @@ latency that follows it reported to PDC.
 - **Where:** `fx.rs`/`fx_ui.rs` for the unit parameters, `mixer.rs` for the input menu, `i18n`.
 - **Size:** M.
 
+---
+
+## Q28 — The Stereo Out's own format is switchable too (mono fold on the output)
+
+> "Also on the stereo output, we should still be a toggle — mono or stereo. Things on mono track."
+
+Q14 gave every strip the channel-format symbol but deliberately left **Stereo Out and Master as a fixed
+"Stereo"** (a drawn slot, not a button). He wants the **Stereo Out** to be a real toggle: one click sums
+the whole mix to mono — the classical check of whether a mix survives mono — and back.
+
+Decided:
+- **Stere Out switches; Master stays fixed.** The Master is the final output after the output strip, and
+  a format on both would be two folds in a row with one of them invisible.
+- **The fold is the same one the strips use** — `(L+R) × 0.5` into both channels — applied at the output
+  stage, so the meters show what leaves the app rather than what was summed.
+- **It is saved with the project** and reported like any other format; a project that opens in mono says
+  so on the strip.
+- Toggling during playback must not click: the change happens at a block boundary like the other
+  format changes.
+
+- **Where:** `model::Project` (the output format), `engine_sync` (`Route`/output stage), `core.rs` (the
+  fold at the output), `mixer.rs` (the Stereo Out footer becomes a button), `project_io`, 16 locales if
+  a string is needed.
+- **Accept:** clicking the Stereo Out footer sums the mix to mono and the meters agree; clicking again
+  restores stereo; the state survives save and reopen; the Master stays fixed; a mono *track* keeps its
+  own switch (Q14) and is unaffected by the output's.
+- **Size:** S–M.
+
