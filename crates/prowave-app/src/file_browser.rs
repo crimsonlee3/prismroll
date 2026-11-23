@@ -311,7 +311,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 add = Some(e.path.clone());
             }
             if !e.folder && row.drag_started() {
-                egui::DragAndDrop::set_payload(ui.ctx(), e.path.display().to_string());
+                egui::DragAndDrop::set_payload(
+                    ui.ctx(),
+                    crate::drag_drop::DragFile::new(e.path.clone()),
+                );
             }
             if !e.folder && row.dragged() {
                 // Something must move with the pointer, or the drag looks like a click.

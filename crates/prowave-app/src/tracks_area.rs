@@ -254,6 +254,10 @@ pub struct TracksView {
     /// For the layout pictures only: Option is shown held on the region under `shot_hover`,
     /// so an Option+trim's Flex indicator is drawn.
     pub shot_stretch: bool,
+    /// The track row and bar a file dragged over the lanes would land on, worked out every
+    /// frame (see [`crate::drag_drop`]). The browser's drop, the operating system's drop and
+    /// the drop preview all read it.
+    pub drop_target: Option<crate::drag_drop::DropTarget>,
     /// The region and edge whose Option+trim Flex indicator is drawn this frame, if any.
     pub stretch_indicator: Option<(usize, usize, bool)>,
     /// Logic's View > Show Automation (A): every track shows its automation lane over its
@@ -583,6 +587,7 @@ impl Default for TracksView {
             shot_tools_menu: false,
             shot_menu_command: false,
             shot_stretch: false,
+            drop_target: None,
             stretch_indicator: None,
             fade_drag: None,
             curve_drag: None,
@@ -3779,6 +3784,27 @@ fn master_strip(ui: &mut Ui, p: &mut Project, rect: Rect, meters: &crate::mixer:
     );
 }
 
+/// Imports a file let go over the lanes: MIDI tracks for a `.mid`, an audio track otherwise.
+/// Returns the status line. A sample dropped on a software-instrument track never gets here: it
+/// is asked about first (see [`crate::drop_import`]).
+fn import_dropped(
+    p: &mut Project,
+    file: &std::path::Path,
+    ctx: &egui::Context,
+) -> String {
+    if crate::midi_file::is_midi_path(file) {
+        match crate::midi_file::import_path(p, file) {
+            Ok(n) => format!("added {n} tracks"),
+            Err(e) => format!("cannot import: {e}"),
+        }
+    } else {
+        match crate::import::import_audio(p, file, ctx) {
+            Ok(()) => "imported the audio file".to_string(),
+            Err(e) => format!("cannot import: {e}"),
+        }
+    }
+}
+
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer::Meters) {
     // Regions removed or moved by an undo or a track change are no longer selected.
     s.tracks.prune(p);
@@ -3872,6 +3898,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     v.scroll_x = v.scroll_x.clamp(0.0, 1000.0 * v.bar_w);
 
     let beat_px = v.bar_w / bpb as f32;
+    // ---- what a dragged file would do here: the row and bar under the pointer. This is what
+    // the drop preview paints, and where a drop from the browser or from the desktop lands.
+    v.drop_target = ui.input(|i| i.pointer.hover_pos()).and_then(|pt| {
+        crate::drag_drop::target_at(p, &rows, lanes, vec2(v.scroll_x, v.scroll_y), beat_px, pt)
+    });
     // The timeline's shape, for drawing every audio waveform at its true time scale.
     let tempo = p.tempo_map();
     // Catch: page the view when the playhead leaves it.
@@ -4131,37 +4162,62 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let mut tool_click: Option<ToolClick> = None;
     let mut hover: Option<HoverPaint> = None;
     let mut rename_rect: Option<Rect> = None;
-    // A path dragged in from the file browser or the TrueMIDI dock, let go over the lanes.
-    let dragging = egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
+    // A file dragged in from the browser (a `DragFile`), from the desktop (the browser's drop
+    // sets the same payload), or a MIDI part from the TrueMIDI dock (a `String`), let go over
+    // the lanes.
+    let dragging_file =
+        egui::DragAndDrop::payload::<crate::drag_drop::DragFile>(ui.ctx()).is_some();
+    let dragging_part = egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
     let pointer = ui.ctx().pointer_latest_pos();
-    if dragging {
-        if let Some(pt) = pointer {
-            if lanes.contains(pt) {
-                // Show where it would land.
-                g.rect_stroke(
-                    lanes,
-                    0.0,
-                    Stroke::new(1.5, Color32::from_rgb(0x7e, 0xf0, 0xc0)),
-                    egui::StrokeKind::Inside,
-                );
+    if dragging_file || dragging_part {
+        // Where it would land: the target track lit and the insertion line at its bar. The
+        // ghost with the file's name is added on top of this (see `drop_preview`).
+        if let Some(t) = v.drop_target {
+            if let Some(&(top, row_h)) = rows.get(t.track) {
+                if row_h > 0.0 {
+                    let row = Rect::from_min_size(
+                        pos2(lanes.left(), lanes.top() + top - scroll_y),
+                        vec2(lanes.width(), row_h),
+                    );
+                    g.rect_filled(
+                        row.intersect(lanes),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(0x7e, 0xf0, 0xc0, 22),
+                    );
+                }
             }
+            let x = x_of(t.beat);
+            g.line_segment(
+                [pos2(x, lanes.top()), pos2(x, lanes.bottom())],
+                Stroke::new(1.5, Color32::from_rgb(0x7e, 0xf0, 0xc0)),
+            );
         }
         if ui.input(|i| i.pointer.any_released()) {
-            if let Some(path) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
+            if let Some(file) = egui::DragAndDrop::take_payload::<crate::drag_drop::DragFile>(
+                ui.ctx(),
+            ) {
                 let over = pointer.is_some_and(|pt| lanes.contains(pt));
                 if over {
-                    let file = std::path::Path::new(path.as_str());
-                    if crate::midi_file::is_midi_path(file) {
-                        match crate::midi_file::import_path(p, file) {
-                            Ok(n) => s.status = Some(format!("added {n} tracks")),
-                            Err(e) => s.status = Some(format!("cannot import: {e}")),
+                    match crate::drop_import::plan(p, &file.path, v.drop_target) {
+                        crate::drop_import::Plan::Ask { track } => {
+                            s.quick_sampler_ask = Some(
+                                crate::drop_import::QuickSamplerAsk::new(file.path.clone(), track),
+                            );
                         }
-                    } else {
-                        match crate::import::import_audio(p, file, ui.ctx()) {
-                            Ok(()) => s.status = Some("imported the audio file".to_string()),
-                            Err(e) => s.status = Some(format!("cannot import: {e}")),
+                        crate::drop_import::Plan::Import => {
+                            s.status = Some(import_dropped(p, &file.path, ui.ctx()))
                         }
                     }
+                    moved = true;
+                }
+            } else if let Some(path) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
+                let over = pointer.is_some_and(|pt| lanes.contains(pt));
+                if over {
+                    s.status = Some(import_dropped(
+                        p,
+                        std::path::Path::new(path.as_str()),
+                        ui.ctx(),
+                    ));
                     moved = true;
                 }
             }
@@ -7748,6 +7804,96 @@ mod multiselect_tests {
             p.tracks[2].regions.len(),
             2,
             "the third selected region is cut"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod drop_tests {
+    use super::*;
+    use crate::ui_test::Harness;
+    use egui::PointerButton;
+
+    /// The tracks area's lane top (toolbar 34 + ruler 26) and the first row's middle.
+    const LANE_TOP: f32 = 60.0;
+    const ROW_MID: f32 = 23.0;
+
+    fn rig() -> (Project, UiState) {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Instrument);
+        (p, UiState::new())
+    }
+
+    /// A real 0.1 s stereo 48 kHz WAV, so an audio-track drop really imports.
+    fn wav_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("kick.wav");
+        let frames = 4_800usize;
+        let mut v = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (std::f32::consts::TAU * 220.0 * i as f32 / 48_000.0).sin() * 0.4;
+            v.push(s);
+            v.push(s);
+        }
+        prowave_engine::write_wav(&path, &v, 48_000).expect("write");
+        path
+    }
+
+    /// Drags `file` from the browser and lets go on track `row`.
+    fn drag_file(
+        h: &mut Harness,
+        p: &mut Project,
+        s: &mut UiState,
+        file: &std::path::Path,
+        row: usize,
+    ) {
+        let meters = crate::mixer::Meters::default();
+        let at = pos2(
+            HEADER_W + 2.0 * 62.0 + 5.0,
+            LANE_TOP + row as f32 * 46.0 + ROW_MID,
+        );
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, p, s, &meters));
+        }
+        h.move_to(at, |ui| show(ui, p, s, &meters));
+        egui::DragAndDrop::set_payload(&h.ctx, crate::drag_drop::DragFile::new(file));
+        h.frame(vec![], |ui| show(ui, p, s, &meters));
+        h.release(at, PointerButton::Primary, |ui| show(ui, p, s, &meters));
+    }
+
+    #[test]
+    fn a_sample_dragged_onto_an_instrument_track_asks_before_becoming_its_quick_sampler() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = wav_file(dir.path());
+        let (mut p, mut s) = rig();
+        let mut h = Harness::new(1200.0, 600.0);
+        drag_file(&mut h, &mut p, &mut s, &file, 0);
+        assert_eq!(
+            s.quick_sampler_ask.as_ref().map(|a| (a.track, a.path.clone())),
+            Some((0, file.clone())),
+            "the question is asked, on the track under the pointer"
+        );
+        assert!(
+            p.tracks[0].sampler.is_none(),
+            "the track is untouched until the question is answered"
+        );
+    }
+
+    #[test]
+    fn a_sample_dropped_on_an_audio_track_still_imports_a_region() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = wav_file(dir.path());
+        let (mut p, mut s) = rig();
+        p.tracks[0].kind = TrackKind::Audio;
+        let mut h = Harness::new(1200.0, 600.0);
+        drag_file(&mut h, &mut p, &mut s, &file, 0);
+        assert!(s.quick_sampler_ask.is_none(), "no question on an audio track");
+        assert_eq!(p.tracks.len(), 2, "the audio import added its track");
+        assert!(
+            s.status.as_deref().is_some_and(|t| t.contains("imported")),
+            "the status says so: {:?}",
+            s.status
         );
     }
 }

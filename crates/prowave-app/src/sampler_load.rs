@@ -64,6 +64,66 @@ impl SamplerSource {
     }
 }
 
+/// What Logic's **Optimized** import makes of a sample: the silence at both ends cut off, the
+/// note it sounds as the root, the loop inside the played part, and the level brought up. The
+/// file itself is not rewritten: the cuts, the loop and the normalise travel in the Quick
+/// Sampler settings, so the bytes on disk stay as they were.
+pub struct OptimisedSample {
+    /// The key the sample sounds at its recorded pitch.
+    pub root: u8,
+    /// The Quick Sampler settings that carry the cuts, the loop, the tune and the level.
+    pub quick: crate::model::QuickSampler,
+}
+
+/// Logic's Optimized import: cuts the silence at both ends, finds the fundamental's key and
+/// makes it the root, searches the played part for a loop, and brings the played part to a
+/// fixed peak.
+/// `fallback_root` is the key used when the sample has no clear pitch (a drum hit); `None` only
+/// when the file cannot be read at all.
+pub fn optimise(path: &Path, fallback_root: u8) -> Option<OptimisedSample> {
+    let sample = read_sample(path).ok()?;
+    let n = sample.frames.len();
+    if n == 0 {
+        return None;
+    }
+    let rate = sample.sample_rate.max(1);
+    let mono: Vec<f32> = sample.frames.iter().map(|f| (f[0] + f[1]) * 0.5).collect();
+    let peak = mono.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if peak <= 0.0 {
+        return None;
+    }
+    // Silence at the edges is -60 dBFS of the file's own peak: Logic's "cuts silence".
+    let threshold = peak * 0.001;
+    let first = mono.iter().position(|s| s.abs() > threshold).unwrap_or(0);
+    let last = mono
+        .iter()
+        .rposition(|s| s.abs() > threshold)
+        .map_or(n, |i| i + 1);
+    let first = first.min(n - 1);
+    let last = last.max(first + 1).min(n);
+    let played = &sample.frames[first..last];
+    // The root: the key nearest the fundamental. At that key the sample plays at its own
+    // recorded rate, so it sounds at the pitch it was recorded at. (A refinement of the tuning
+    // around that key would need Logic's own analyser, which the manual does not describe.)
+    let root = prowave_engine::sampler::root_key(played, rate)
+        .unwrap_or_else(|| fallback_root.min(127));
+    let mut quick = crate::model::QuickSampler {
+        start: first as f32 / n as f32,
+        end: last as f32 / n as f32,
+        normalise: true,
+        ..crate::model::QuickSampler::default()
+    };
+    // The loop: searched in the played part only, as the window's own Optimise does.
+    if let Some((ls, le)) = crate::auto_sampler::detect_loop(&mono[first..last], rate) {
+        quick.mode = crate::model::QuickMode::Loop;
+        quick.loop_start = (first + ls) as f32 / n as f32;
+        quick.loop_end = (first + le) as f32 / n as f32;
+        quick.snap_zero = true;
+        quick.xfade_ms = 40.0;
+    }
+    Some(OptimisedSample { root, quick })
+}
+
 /// Reads decoded samples once each, within the memory limit.
 struct Loader {
     cache: HashMap<PathBuf, Option<Arc<SampleData>>>,
@@ -721,6 +781,44 @@ mod tests {
         let mut tail = exs_zone_literal();
         tail.loop_play_to_end_on_release = true;
         assert_eq!(exs_zone(&tail, None, sample).loop_mode, LoopMode::Sustain);
+    }
+
+    #[test]
+    fn optimise_cuts_roots_and_loops_a_sample_and_falls_back_without_a_pitch() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // A steady tone: silence, a 1 s sine, silence.
+        let mut data = Vec::new();
+        let (prefix, tone, suffix, rate) = (9_600usize, 48_000usize, 9_600usize, 48_000u32);
+        for i in 0..prefix + tone + suffix {
+            let v = if i < prefix || i >= prefix + tone {
+                0.0
+            } else {
+                (std::f32::consts::TAU * 220.0 * (i - prefix) as f32 / rate as f32).sin() * 0.4
+            };
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut w = wav(0, 0.0);
+        w.truncate(44);
+        w[4..8].copy_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        w[40..44].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        w.extend_from_slice(&data);
+        let tone_path = dir.path().join("tone.wav");
+        std::fs::write(&tone_path, w).expect("write");
+        let opt = optimise(&tone_path, 60).expect("analysed");
+        assert_eq!(opt.root, 57, "A3, the detected key");
+        assert!(opt.quick.start > 0.1 && opt.quick.start < 0.3, "{}", opt.quick.start);
+        assert!(opt.quick.end > 0.7 && opt.quick.end < 0.9, "{}", opt.quick.end);
+        assert!(opt.quick.normalise);
+        assert_eq!(opt.quick.mode, crate::model::QuickMode::Loop, "a steady tone loops");
+
+        // A hit with no clear pitch keeps the root it was given (a drum's low key).
+        let hit = dir.path().join("hit.wav");
+        std::fs::write(&hit, wav(4_800, 0.5)).expect("write");
+        let drum = optimise(&hit, 36).expect("analysed");
+        assert_eq!(drum.root, 36, "no pitch: the drum's own root");
+
+        // A file that is not audio cannot be analysed at all.
+        assert!(optimise(&dir.path().join("none.wav"), 60).is_none());
     }
 
     #[test]

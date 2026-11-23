@@ -132,7 +132,20 @@ fn key_name(key: u8) -> String {
 
 /// Makes the track play the Sampler with `source`, and not a SoundFont or the Electric Piano.
 pub(crate) fn use_sampler(p: &mut Project, ti: usize, source: crate::sampler_load::SamplerSource) {
-    p.tracks[ti].sampler = Some(crate::model::SamplerUse::new(source));
+    use_sampler_with(p, ti, source, crate::model::QuickSampler::default());
+}
+
+/// As [`use_sampler`], with the Quick Sampler settings Logic's Optimized import worked out: the
+/// cuts, the loop, the root's tuning and the loudness.
+pub(crate) fn use_sampler_with(
+    p: &mut Project,
+    ti: usize,
+    source: crate::sampler_load::SamplerSource,
+    quick: crate::model::QuickSampler,
+) {
+    let mut use_ = crate::model::SamplerUse::new(source);
+    use_.quick = quick;
+    p.tracks[ti].sampler = Some(use_);
     p.tracks[ti].soundfont = None;
     p.tracks[ti].epiano = None;
     p.tracks[ti].drums = None;
