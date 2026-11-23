@@ -1233,3 +1233,6 @@ Compressor = Компресор
 Compressor model = Модель компресора
 Choose the circuit behind the plug-in. = Виберіть схему за плагіном.
 Drag the top edge to resize the Mixer; double-click for the default height. = Перетягніть верхній край, щоб змінити розмір мікшера; двічі клацніть, щоб повернути стандартну висоту.
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = Швидкість слідує за темпом проєкту; Division — це один цикл LFO. Коли Sync вимкнено, ручка Rate задає вільну швидкість.
+Turn Sync on to choose the note value. = Увімкніть Sync, щоб вибрати тривалість ноти.
+Sync the Predelay to the project tempo: the knob then picks a note value. = Синхронізуйте predelay з темпом проєкту: тоді ручка вибиратиме тривалість ноти.

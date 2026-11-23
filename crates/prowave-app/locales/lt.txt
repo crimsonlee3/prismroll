@@ -1233,3 +1233,6 @@ Compressor = Kompresorius
 Compressor model = Kompresoriaus modelis
 Choose the circuit behind the plug-in. = Pasirinkite grandinę, esančią už įskiepio.
 Drag the top edge to resize the Mixer; double-click for the default height. = Vilkite viršutinį kraštą, kad pakeistumėte maišytuvo dydį; dukart spustelėkite, kad grįžtumėte prie numatytojo aukščio.
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = Rate seka projekto tempą; Division yra vienas LFO ciklas. Išjungus Sync, Rate rankenėlė nustato laisvą greitį.
+Turn Sync on to choose the note value. = Įjunkite Sync, kad pasirinktumėte natos reikšmę.
+Sync the Predelay to the project tempo: the knob then picks a note value. = Sinchronizuokite predelay su projekto tempu: tuomet rankenėlė pasirinks natos reikšmę.

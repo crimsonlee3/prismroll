@@ -7,7 +7,7 @@ use crate::fx_ui::Edit;
 use crate::i18n::tr;
 use crate::model::{AutoTarget, Insert, Track};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
-use prowave_engine::{sd, FxKind, IR_NAMES, MAX_FX_PARAMS};
+use prowave_engine::{sd, FxKind, DELAY_DIVISION_NAMES, IR_NAMES, MAX_FX_PARAMS};
 
 const BASE_W: f32 = 760.0;
 const TOP_H: f32 = 44.0;
@@ -169,12 +169,14 @@ fn value_of(insert: &Insert, track: &Track, slot: usize, param: usize, beat: f64
 
 /// Draws the window. Returns the insert as edited, the setting moves (for automation), and
 /// whether the window is still open.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn window(
     ctx: &egui::Context,
     insert: &Insert,
     track: &Track,
     slot: usize,
     beat: f64,
+    bpm: f32,
     id: egui::Id,
     input_level: f32,
 ) -> (Insert, Vec<Edit>, bool) {
@@ -203,7 +205,7 @@ pub(crate) fn window(
                 &mut edited,
                 &mut edits,
                 &mut mem,
-                (track, slot, beat, input_level),
+                (track, slot, beat, input_level, bpm),
                 k,
             );
         });
@@ -230,7 +232,7 @@ fn body(
     edited: &mut Insert,
     edits: &mut Vec<Edit>,
     mem: &mut Memory,
-    (track, slot, beat, input_level): (&Track, usize, f64, f32),
+    (track, slot, beat, input_level, bpm): (&Track, usize, f64, f32, f32),
     k: f32,
 ) {
     let w = BASE_W * k;
@@ -921,12 +923,29 @@ fn body(
         );
     }
 
-    // Predelay: a grey knob with a note symbol above (tempo sync).
+    // Predelay: a grey knob with a note symbol above. The note button is the Predelay's tempo
+    // sync (Logic's Space Designer has the same): on, the Predelay knob chooses a note division
+    // measured against the project tempo instead of a free time; the read-out shows which.
     let sync_rect = Rect::from_center_size(
         pos2(x0 + 146.0 * k, top_y + 22.0 * k),
         vec2(28.0 * k, 22.0 * k),
     );
-    g.rect_filled(sync_rect, 4.0 * k, Color32::from_gray(0xf6));
+    let predelay_sync = edited.params[sd::PREDELAY_SYNC] >= 0.5;
+    let sync_resp = ui.interact(
+        sync_rect,
+        ui.scope_id().with("sd_predelay_sync"),
+        Sense::click(),
+    );
+    let sync_ink = if predelay_sync { INK } else { TEXT_DIM };
+    g.rect_filled(
+        sync_rect,
+        4.0 * k,
+        if predelay_sync {
+            ORANGE
+        } else {
+            Color32::from_gray(0xf6)
+        },
+    );
     g.rect_stroke(
         sync_rect,
         4.0 * k,
@@ -938,8 +957,22 @@ fn body(
         Align2::CENTER_CENTER,
         "♪",
         FontId::proportional(13.0 * k),
-        INK,
+        sync_ink,
     );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique(("sd_predelay_sync_rect", slot)), sync_rect));
+    let sync_resp = sync_resp.on_hover_text(tr(
+        "Sync the Predelay to the project tempo: the knob then picks a note value.",
+    ));
+    if sync_resp.clicked() && editable(sd::PREDELAY_SYNC) {
+        set(
+            edited,
+            edits,
+            sd::PREDELAY_SYNC,
+            if predelay_sync { 0.0 } else { 1.0 },
+            true,
+        );
+    }
 
     let knobs: [(usize, &str, f32, bool); 4] = [
         (sd::PREDELAY, "Predelay", 224.0, false),
@@ -948,7 +981,23 @@ fn body(
         (sd::LO_SPREAD, "Lo Spread", 540.0, true),
     ];
     for (p, label, cx, orange) in knobs {
+        let synced_predelay = p == sd::PREDELAY && predelay_sync;
         let v = shown(edited, p);
+        // The synced Predelay shows and sets the note division: its knob steps through the
+        // fourteen divisions, and its read-out names the one playing.
+        let division = shown(edited, sd::PREDELAY_DIVISION)
+            .round()
+            .clamp(0.0, DELAY_DIVISION_NAMES.len() as f32 - 1.0) as usize;
+        let readout = if synced_predelay {
+            // The note value and what it works out to at the project tempo.
+            format!(
+                "{} · {:.0} ms",
+                DELAY_DIVISION_NAMES[division],
+                prowave_engine::delay_division_ms(division as f32, bpm)
+            )
+        } else {
+            readout_text(p, v)
+        };
         g.text(
             pos2(x0 + cx * k, top_y + 18.0 * k),
             Align2::CENTER_CENTER,
@@ -959,22 +1008,35 @@ fn body(
         g.text(
             pos2(x0 + cx * k, top_y + 36.0 * k),
             Align2::CENTER_CENTER,
-            readout_text(p, v),
+            readout,
             FontId::proportional(12.5 * k),
             ORANGE,
         );
+        let (info, shown_value, enabled) = if synced_predelay {
+            (
+                &params[sd::PREDELAY_DIVISION],
+                division as f32,
+                editable(sd::PREDELAY_DIVISION),
+            )
+        } else {
+            (&params[p], v, editable(p))
+        };
         if let Some(n) = knob(
             ui,
             &g,
             pos2(x0 + cx * k, top_y + 78.0 * k),
             25.0 * k,
             ("sd_knob", p),
-            &params[p],
-            v,
-            editable(p),
+            info,
+            shown_value,
+            enabled,
             orange,
         ) {
-            set(edited, edits, p, n, false);
+            if synced_predelay {
+                set(edited, edits, sd::PREDELAY_DIVISION, n.round(), true);
+            } else {
+                set(edited, edits, p, n, false);
+            }
         }
     }
     // Hi Spread is next to Lo Spread.

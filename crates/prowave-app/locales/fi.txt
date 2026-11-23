@@ -1233,3 +1233,6 @@ Compressor = Kompressori
 Compressor model = Kompressorimalli
 Choose the circuit behind the plug-in. = Valitse liitännäisen takana oleva piiri.
 Drag the top edge to resize the Mixer; double-click for the default height. = Vedä yläreunasta muuttaaksesi mikserin kokoa; kaksoisnapsauta palauttaaksesi oletuskorkeuden.
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = Rate seuraa projektin tempoa; Division on yksi LFO-jakso. Ilman Synciä Rate-nuppi on vapaa nopeus.
+Turn Sync on to choose the note value. = Kytke Sync päälle valitaksesi nuottiarvon.
+Sync the Predelay to the project tempo: the knob then picks a note value. = Synkronoi predelay projektin tempoon: nuppi valitsee silloin nuottiarvon.

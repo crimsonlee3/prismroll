@@ -2465,6 +2465,25 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                     fx.params[3] = 1.0; // Ping-Pong: echoes alternate L / R
                     fx.params[4] = 0.4; // Mix
                 }
+                // `PROWAVE_FX_SHOT_SYNC=1`: the Chorus, the Phaser or Space Designer with its
+                // tempo sync on, for the P1 sync pictures.
+                if std::env::var("PROWAVE_FX_SHOT_SYNC").is_ok() {
+                    match kind {
+                        FxKind::Chorus => {
+                            fx.params[prowave_engine::CHORUS_SYNC] = 1.0;
+                            fx.params[prowave_engine::CHORUS_DIVISION] = 2.0;
+                        }
+                        FxKind::Phaser => {
+                            fx.params[prowave_engine::PHASER_SYNC] = 1.0;
+                            fx.params[prowave_engine::PHASER_DIVISION] = 2.0;
+                        }
+                        FxKind::Reverb => {
+                            fx.params[prowave_engine::sd::PREDELAY_SYNC] = 1.0;
+                            fx.params[prowave_engine::sd::PREDELAY_DIVISION] = 2.0;
+                        }
+                        _ => {}
+                    }
+                }
                 // The analog set's pictures: each faceplate at a setting that shows its dials
                 // where the board draws them, and its meter at a reading (the meter's shot
                 // fixture, `PROWAVE_FX_SHOT_METER`, supplies the number when no audio device

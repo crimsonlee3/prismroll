@@ -1233,3 +1233,6 @@ Compressor = Kompressor
 Compressor model = Kompressormodell
 Choose the circuit behind the plug-in. = Välj kretsen bakom pluginen.
 Drag the top edge to resize the Mixer; double-click for the default height. = Dra i överkanten för att ändra storleken på mixern; dubbelklicka för standardhöjd.
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = Rate följer projektets tempo; Division är en LFO-cykel. Med Sync av är Rate-ratten den fria hastigheten.
+Turn Sync on to choose the note value. = Slå på Sync för att välja notvärde.
+Sync the Predelay to the project tempo: the knob then picks a note value. = Synkronisera predelay till projektets tempo: ratten väljer då ett notvärde.

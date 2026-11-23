@@ -1233,3 +1233,6 @@ Compressor = コンプレッサー
 Compressor model = コンプレッサーモデル
 Choose the circuit behind the plug-in. = プラグインの背後にある回路を選択します。
 Drag the top edge to resize the Mixer; double-click for the default height. = 上端をドラッグしてミキサーのサイズを変更します。ダブルクリックでデフォルトの高さに戻ります。
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = レートはプロジェクトのテンポに従います。ディビジョンはLFO 1周期です。シンクがオフのときは、レートノブが自由なレートになります。
+Turn Sync on to choose the note value. = 音符の値を選ぶにはシンクをオンにしてください。
+Sync the Predelay to the project tempo: the knob then picks a note value. = プリディレイをプロジェクトのテンポに同期します。ノブで音符の値を選びます。

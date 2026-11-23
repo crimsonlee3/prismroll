@@ -1233,3 +1233,6 @@ Compressor = 压缩器
 Compressor model = 压缩器型号
 Choose the circuit behind the plug-in. = 选择插件背后的电路。
 Drag the top edge to resize the Mixer; double-click for the default height. = 拖动上边缘可调整混音器大小；双击恢复默认高度。
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = 速率跟随项目速度；划分是一个 LFO 周期。关闭同步时，速率旋钮即自由速率。
+Turn Sync on to choose the note value. = 开启同步以选择音符时值。
+Sync the Predelay to the project tempo: the knob then picks a note value. = 将预延迟同步到项目速度：旋钮随后选择音符时值。

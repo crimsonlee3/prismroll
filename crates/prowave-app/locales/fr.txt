@@ -1233,3 +1233,6 @@ Compressor = Compresseur
 Compressor model = Modèle de compresseur
 Choose the circuit behind the plug-in. = Choisir le circuit derrière le plug-in.
 Drag the top edge to resize the Mixer; double-click for the default height. = Faites glisser le bord supérieur pour redimensionner la table de mixage ; double-cliquez pour la hauteur par défaut.
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = La vitesse suit le tempo du projet ; la division est un cycle de LFO. Sans Sync, le bouton Rate est la vitesse libre.
+Turn Sync on to choose the note value. = Activez Sync pour choisir la valeur de note.
+Sync the Predelay to the project tempo: the knob then picks a note value. = Synchroniser le predelay au tempo du projet : le bouton choisit alors une valeur de note.

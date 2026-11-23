@@ -1233,3 +1233,6 @@ Compressor = Kompresor
 Compressor model = Model kompresor
 Choose the circuit behind the plug-in. = Pilih sirkuit di balik plug-in.
 Drag the top edge to resize the Mixer; double-click for the default height. = Seret tepi atas untuk mengubah ukuran mixer; klik dua kali untuk tinggi default.
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = Rate mengikuti tempo proyek; Division adalah satu siklus LFO. Saat Sync mati, knob Rate adalah rate bebas.
+Turn Sync on to choose the note value. = Nyalakan Sync untuk memilih nilai not.
+Sync the Predelay to the project tempo: the knob then picks a note value. = Sinkronkan predelay ke tempo proyek: knob lalu memilih nilai not.

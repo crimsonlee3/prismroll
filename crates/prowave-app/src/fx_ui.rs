@@ -168,6 +168,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             meters.fx_input.get(ti).copied().unwrap_or(0.0),
         )
     };
+    let beat = p.position_beats;
+    // The tempo the sync divisions are measured against, taken at the window's beat so a tempo
+    // change re-times the readout the moment it is reached.
+    let bpm = p.tempo_at(beat);
     if insert.kind == FxKind::Reverb {
         #[allow(deprecated)]
         let id = egui::Id::unique(("space_designer", ti, slot));
@@ -177,6 +181,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             track,
             slot,
             p.position_beats,
+            bpm,
             id,
             input_level,
         );
@@ -191,10 +196,6 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         p.tracks[ti].name.clone()
     };
     let title = format!("{} · {}", owner, insert.label());
-    let beat = p.position_beats;
-    // The tempo the delay's sync divisions are measured against, taken at the window's beat so
-    // a tempo change re-times the readout the moment it is reached.
-    let bpm = p.tempo_at(beat);
     // The output's sample rate, for the latency the oversampling selector reports. A measuring
     // run without a device (or with audio off) falls back to the EQ curve's rate.
     let sample_rate = s
@@ -341,7 +342,7 @@ fn compressor_model_name(kind: FxKind) -> &'static str {
 
 /// The id under which the model chip's rect is kept for the UI tests (they click it open).
 fn model_chip_key(ti: usize, slot: usize) -> egui::Id {
-    egui::Id::new(("fx_model_chip", ti, slot))
+    egui::Id::unique(("fx_model_chip", ti, slot))
 }
 
 /// Logic's Compressor has its model menu in the window's header; this is ours: one chip naming
@@ -1254,6 +1255,131 @@ fn bottom_bar(
     );
     x += 52.0;
 
+    // Tempo sync for the modulation effects: the LFO Rate is the free knob, or one whole LFO
+    // cycle per note division of the project tempo. (The Tape Delay's sync lives in its own
+    // display; Space Designer's ♪ button is in its window.) The switches write the appended
+    // Sync and Division parameters through the same Edit path as every other control.
+    if matches!(edited.kind, FxKind::Chorus | FxKind::Phaser) {
+        let (sync_param, division_param) = if edited.kind == FxKind::Chorus {
+            (prowave_engine::CHORUS_SYNC, prowave_engine::CHORUS_DIVISION)
+        } else {
+            (prowave_engine::PHASER_SYNC, prowave_engine::PHASER_DIVISION)
+        };
+        divider(painter, pos2(x, cy), bar.height());
+        x += 12.0;
+        let sync = shown(edited, track, slot, sync_param, beat) >= 0.5;
+        let division_value = shown(edited, track, slot, division_param, beat)
+            .round()
+            .clamp(0.0, DELAY_DIVISION_NAMES.len() as f32 - 1.0) as usize;
+        let mut toggle_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    pos2(x, cy - 12.0),
+                    egui::vec2(260.0, 24.0),
+                ))
+                .layout(Layout::left_to_right(Align::Center))
+                .id_salt(("fx_mod_sync", slot)),
+        );
+        let response = fx_look::toggle(&mut toggle_ui, sync, tr("Sync to tempo"));
+        let toggle_rect = response.rect;
+        let response = fx_look::help_hover(
+            response,
+            ui.ctx(),
+            tr("The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate."),
+        );
+        if response.clicked() {
+            edits.push(Edit {
+                param: sync_param,
+                value: if sync { 0.0 } else { 1.0 },
+                ended: true,
+            });
+        }
+        // Kept for the UI tests that click these two controls (they are painted, not labelled
+        // widgets, like the model chip).
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::unique(("fx_mod_sync_rect", slot)),
+                toggle_rect,
+            )
+        });
+        // The switch's width follows its label, so the division pill never overlaps it.
+        x = toggle_rect.right() + 10.0;
+        // The note value, as a menu button. It only opens while Sync is on; with Sync off it
+        // is drawn quiet and says why, so it is never a dead control.
+        let name = DELAY_DIVISION_NAMES[division_value];
+        let font = FontId::monospace(11.0);
+        let ink = if sync {
+            fx_look::tokens::text()
+        } else {
+            fx_look::tokens::faint()
+        };
+        let galley = painter.layout_no_wrap(name.to_string(), font, ink);
+        let width = galley.size().x + 30.0;
+        let div_rect = Rect::from_min_size(pos2(x, cy - 12.0), egui::vec2(width, 24.0));
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique(("fx_mod_division_rect", slot)), div_rect));
+        let div_resp = ui.interact(
+            div_rect,
+            ui.make_persistent_id(("fx_mod_division", slot)),
+            Sense::click(),
+        );
+        painter.rect_filled(
+            div_rect,
+            CornerRadius::same(6),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 70),
+        );
+        painter.rect_stroke(
+            div_rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 13)),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            pos2(div_rect.left() + 9.0, div_rect.center().y - galley.size().y / 2.0),
+            galley,
+            ink,
+        );
+        chevron(
+            painter,
+            pos2(div_rect.right() - 9.0, div_rect.center().y),
+            1.0,
+            if sync {
+                fx_look::tokens::label()
+            } else {
+                fx_look::tokens::faint()
+            },
+        );
+        if !sync {
+            div_resp
+                .clone()
+                .on_hover_text(tr("Turn Sync on to choose the note value."));
+        } else {
+            if div_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let mut chosen = None;
+            egui::Popup::menu(&div_resp)
+                .style(menu_style(ui))
+                .show(|ui| {
+                    ui.set_min_width(120.0);
+                    for (i, item) in DELAY_DIVISION_NAMES.iter().enumerate() {
+                        if ui.selectable_label(i == division_value, *item).clicked() {
+                            chosen = Some(i);
+                            ui.close();
+                        }
+                    }
+                });
+            if let Some(i) = chosen {
+                edits.push(Edit {
+                    param: division_param,
+                    value: i as f32,
+                    ended: true,
+                });
+            }
+        }
+        x += width + 4.0;
+    }
+
     // Auto Gain on the EQs: they have no knob rack, so the switch lives in the bottom bar (as
     // the design system's common block places it for the EQs), with the make-up it is applying.
     if matches!(edited.kind, FxKind::ChannelEq | FxKind::MultiEq) {
@@ -1743,6 +1869,10 @@ fn drawn_elsewhere(kind: FxKind, param: usize) -> bool {
         // Parameters 0..=4 keep their free-time meaning; Sync and Division are appended at 5
         // and 6, so old five-parameter projects are untouched.
         FxKind::Delay => param >= 5,
+        // The Chorus and the Phaser draw their tempo-sync controls in the bottom bar, after
+        // the free Rate/Depth/Mix knobs.
+        FxKind::Chorus => param >= prowave_engine::CHORUS_SYNC,
+        FxKind::Phaser => param >= prowave_engine::PHASER_SYNC,
         // Auto Gain is a switch with a dB read-out, not a knob: every window that has the
         // parameter draws it itself (the dynamics racks, the multi-band panel, the EQ bar).
         _ => kind
@@ -11519,6 +11649,133 @@ mod tests {
                 "{kind:?}: the power switch did not bring the effect back"
             );
         }
+    }
+
+    /// The modulation effects' tempo sync, in the bottom bar: the Sync switch turns the note
+    /// division on, the division menu picks a note value, and with Sync off the menu stays shut.
+    #[test]
+    fn the_chorus_and_phaser_sync_controls_write_their_parameters() {
+        use crate::ui_test::Harness;
+        for kind in [FxKind::Chorus, FxKind::Phaser] {
+            let (sync_param, division_param) = if kind == FxKind::Chorus {
+                (
+                    prowave_engine::CHORUS_SYNC,
+                    prowave_engine::CHORUS_DIVISION,
+                )
+            } else {
+                (
+                    prowave_engine::PHASER_SYNC,
+                    prowave_engine::PHASER_DIVISION,
+                )
+            };
+            let mut p = Project::empty();
+            p.tracks[0].inserts = vec![Insert::new(kind)];
+            let mut s = UiState::new();
+            s.mixer.fx_window = Some((0, 0));
+            let meters = Meters::default();
+            let mut h = Harness::new(1000.0, 900.0);
+            h.record_widgets();
+            let mut frame = |h: &mut Harness,
+                             p: &mut Project,
+                             s: &mut UiState,
+                             events: Vec<egui::Event>| {
+                h.frame(events, |ui| show(ui.ctx(), p, s, &meters));
+            };
+            for _ in 0..3 {
+                frame(&mut h, &mut p, &mut s, vec![]);
+            }
+            let sync_rect = h
+                .ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::unique(("fx_mod_sync_rect", 0))))
+                .unwrap_or_else(|| panic!("{kind:?}: the bottom bar has no Sync switch"));
+            h.click(sync_rect.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert_eq!(
+                p.tracks[0].inserts[0].params[sync_param], 1.0,
+                "{kind:?}: the Sync switch did not turn sync on"
+            );
+            // The division pill opens the fourteen notes; pick 1/8 (the fourth name).
+            let div_rect = h
+                .ctx
+                .data(|d| d.get_temp::<Rect>(egui::Id::unique(("fx_mod_division_rect", 0))))
+                .expect("no division pill");
+            let eighth = DELAY_DIVISION_NAMES
+                .iter()
+                .position(|d| *d == "1/8")
+                .expect("1/8 is a division");
+            h.click(div_rect.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert!(
+                egui::Popup::is_any_open(&h.ctx),
+                "{kind:?}: clicking the division did not open the note menu"
+            );
+            let row = h
+                .find_label_rect("1/8")
+                .unwrap_or_else(|| panic!("{kind:?}: the menu does not list 1/8"));
+            h.click(row.1.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert_eq!(
+                p.tracks[0].inserts[0].params[division_param], eighth as f32,
+                "{kind:?}: the division was not written"
+            );
+            // Sync off again: the division menu stays shut (nothing dead, it says why on hover).
+            h.click(sync_rect.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert_eq!(
+                p.tracks[0].inserts[0].params[sync_param], 0.0,
+                "{kind:?}: Sync stayed on"
+            );
+            h.click(div_rect.center(), |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            assert!(
+                !egui::Popup::is_any_open(&h.ctx),
+                "{kind:?}: the division menu opened while Sync was off"
+            );
+        }
+    }
+
+    /// Space Designer's ♪ note button is the Predelay's tempo sync (as on Logic's): it switches
+    /// the free knob to the synced note division.
+    #[test]
+    fn the_space_designer_predelay_sync_button_turns_the_parameter_on() {
+        use crate::ui_test::Harness;
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Reverb)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1200.0, 900.0);
+        let mut frame = |h: &mut Harness, p: &mut Project, s: &mut UiState| {
+            h.frame(vec![], |ui| show(ui.ctx(), p, s, &meters));
+        };
+        for _ in 0..3 {
+            frame(&mut h, &mut p, &mut s);
+        }
+        let sync_rect = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::unique(("sd_predelay_sync_rect", 0))))
+            .expect("Space Designer's predelay has no note button");
+        h.click(sync_rect.center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert_eq!(
+            p.tracks[0].inserts[0].params[prowave_engine::sd::PREDELAY_SYNC],
+            1.0,
+            "the note button did not turn the Predelay sync on"
+        );
+        h.click(sync_rect.center(), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        assert_eq!(
+            p.tracks[0].inserts[0].params[prowave_engine::sd::PREDELAY_SYNC],
+            0.0,
+            "the note button did not turn it off"
+        );
     }
 
     #[test]

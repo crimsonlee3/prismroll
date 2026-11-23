@@ -1233,3 +1233,6 @@ Compressor = कंप्रेसर
 Compressor model = कंप्रेसर मॉडल
 Choose the circuit behind the plug-in. = प्लग-इन के पीछे का सर्किट चुनें।
 Drag the top edge to resize the Mixer; double-click for the default height. = मिक्सर का आकार बदलने के लिए ऊपरी किनारे को खींचें; डिफ़ॉल्ट ऊँचाई के लिए डबल-क्लिक करें।
+The Rate follows the project tempo; the Division is one LFO cycle. With Sync off, the Rate knob is the free rate. = रेट प्रोजेक्ट के टेम्पो का अनुसरण करती है; डिवीज़न एक LFO चक्र है। सिंक बंद होने पर रेट नॉब मुक्त रेट होता है।
+Turn Sync on to choose the note value. = नोट मान चुनने के लिए सिंक चालू करें।
+Sync the Predelay to the project tempo: the knob then picks a note value. = प्रीडिले को प्रोजेक्ट टेम्पो से सिंक करें: फिर नॉब नोट मान चुनता है।
