@@ -86,6 +86,31 @@ the plug-in parameter id for an insert lane (confirmed by diffing CAP-L10 agains
 32 for Channel EQ Master Gain, 315 for Pro-Q 3 Output Level). Files with no automation shown
 have none (test 3 has none).
 
+## What the importer does with a plug-in lane (deferred binding)
+
+The reader decodes a plug-in lane completely — insert slot, parameter id, points — but the app's
+model addresses a parameter by its **index** (`AutoTarget::Fx { slot, param }`), and the index
+is only known once the plug-in is loaded. An import must not load an Audio Unit (that is what
+freezes the window for ~20 s), so the lane is kept, not guessed at:
+
+1. Import stores it in `Automation::imported` (`model::ImportedFxLane`): the track, the insert's
+   slot in our rack, the hosted plug-in's number, Logic's 1-based insert slot, the plug-in's
+   parameter id and the points. The Import Report gets a line: `Track "…": insert 2 "Pro-Q 4"
+   parameter 315 (34 points) not placed yet — binds when the plug-in is loaded`. A lane whose
+   insert is one of our built-in effects, or whose insert could not be placed, is reported and
+   not held (there is no id on our built-ins and no plug-in to ask).
+2. Once a frame, `automation::tick` calls `bind_imported`: for each held lane whose insert is
+   still the plug-in it was imported on, it asks the loaded instance for its parameter ids
+   (`hosted_plugins::param_id`, backed by the AU's own `AudioUnitParameterID` list). If an index
+   carries the lane's id, the lane moves onto `AutoTarget::Fx { slot, param }` with its points;
+   if not, it stays held.
+3. The report line is rewritten to name the parameter: `Track "…": insert 2 "FabFilter Pro-Q 4"
+   automation bound to "Output Level" (34 points)`.
+
+No id→index table is invented: the id is the join key the AU itself handed out, and a lane
+whose id never appears stays reported with the id. A plug-in running in its own (sandbox)
+process does not expose parameter ids yet, so its lanes stay held.
+
 ## Hexdump: the synthetic fixture's event list
 
 `qeSM` record at `0x21fd2` (the donor's record; owner patched to `0x58`, Inst 1's channel):
