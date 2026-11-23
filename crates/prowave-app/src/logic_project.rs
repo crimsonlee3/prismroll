@@ -14,10 +14,11 @@
 use crate::drum_kit::{DrumsUse, PadUse};
 use crate::i18n::tr;
 use crate::hosted_plugins::{self, Format};
-use crate::model::{Note, Project, Region, RegionParams, SamplerUse, Track, TrackKind};
+use crate::model::{AutoTarget, Note, Project, Region, RegionParams, SamplerUse, Track, TrackKind};
 use crate::sampler_load::SamplerSource;
 use crate::stock_plugin_state::StockState;
 use prowave_engine::drum_machine::{PadKind, PADS};
+use prowave_logicx_import::automation as logic_automation;
 use prowave_logicx_import::song::{
     self, PluginInsert, PluginKind, Song, Strip, NATIVE_INSTRUMENT_NAMES,
 };
@@ -52,6 +53,14 @@ pub struct Imported {
     pub stock_settings: Vec<String>,
     /// Sample files an instrument names that were not found in the bundle.
     pub samples_missing: Vec<String>,
+    /// Automation lanes carried into the tracks (the strip fader and the pan knob), and how
+    /// many points they hold.
+    pub automation_lanes: usize,
+    pub automation_points: usize,
+    /// Automation the importer could not express, one line per lane with the reason. It is
+    /// reported in the "Could not be placed" group rather than dropped: Logic holds more than
+    /// the fader and the pan, and our model cannot address all of it.
+    pub automation_unplaced: Vec<String>,
 }
 
 impl Imported {
@@ -132,11 +141,12 @@ impl Imported {
     /// with a literal key, so the completeness test sees them (see `i18n`).
     pub fn sections(&self) -> Vec<(String, Vec<String>)> {
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-        if !self.plugins_unmatched.is_empty() {
-            groups.push((
-                tr("Could not be placed").to_string(),
-                self.plugins_unmatched.clone(),
-            ));
+        if !self.plugins_unmatched.is_empty() || !self.automation_unplaced.is_empty() {
+            // Plug-ins and automation that cannot be placed share the group: both are things
+            // the project has that this import could not honour, each with its own reason.
+            let mut lines = self.plugins_unmatched.clone();
+            lines.extend(self.automation_unplaced.iter().cloned());
+            groups.push((tr("Could not be placed").to_string(), lines));
         }
         if !self.plugins_substituted.is_empty() {
             groups.push((
@@ -695,6 +705,9 @@ pub fn import_with_catalog(
         p.tracks.clear();
         p.selected_track = 0;
     }
+    // The track each Environment channel belongs to, in `song.tracks` order, so the
+    // automation below can find the track a lane names.
+    let mut channels: Vec<(u32, usize)> = Vec::new();
     let mut out = Imported::default();
     for (index, track) in song.tracks.iter().enumerate() {
         let kind = match track.kind {
@@ -707,6 +720,7 @@ pub fn import_with_catalog(
         } else {
             track.name.clone()
         };
+        channels.push((track.channel, ti));
         out.tracks += 1;
         for region in &track.midi {
             out.regions += 1;
@@ -879,6 +893,7 @@ pub fn import_with_catalog(
             ));
         }
     }
+    apply_automation(p, &song, &channels, &mut out);
     if p.tracks.iter().all(|t: &Track| t.regions.is_empty()) {
         return Err(Error::Nothing);
     }
@@ -886,6 +901,106 @@ pub fn import_with_catalog(
         p.name = stem.to_string();
     }
     Ok(out)
+}
+
+/// Carries the project's automation lanes onto the tracks they belong to.
+///
+/// Logic writes three kinds of lane, and this importer can honour two of them: the strip's
+/// fader (dB) and its pan knob go into the track's [`Automation`](crate::model::Automation)
+/// with their points in beats, and the strip's own value is set to the lane's first point so
+/// the mixer shows and sounds right before playback reaches the lane. A plug-in parameter lane
+/// is *reported*, not dropped: the model addresses an effect parameter by its index, while
+/// Logic stores the plug-in's own parameter id (an Audio Unit's `AudioUnitParameterID`), and
+/// the importer does not read a plug-in's parameter list — putting the id in the index would
+/// move the wrong control. A lane on a channel no arrange track drives (Stereo Out, an Aux) is
+/// reported too, for the same reason.
+fn apply_automation(
+    p: &mut Project,
+    song: &Song,
+    channels: &[(u32, usize)],
+    out: &mut Imported,
+) {
+    for lane in &song.automation.lanes {
+        let Some(index) = song
+            .tracks
+            .iter()
+            .position(|track| track.channel == lane.channel)
+        else {
+            out.automation_unplaced.push(format!(
+                "channel {}: {} automation points not imported — no arrange track drives that channel",
+                lane.channel,
+                lane.points.len()
+            ));
+            continue;
+        };
+        let (track, ti) = (&song.tracks[index], channels[index].1);
+        if lane.points.is_empty() {
+            continue;
+        }
+        match lane.target {
+            logic_automation::Target::Volume => {
+                for point in &lane.points {
+                    p.tracks[ti]
+                        .auto
+                        .set_point(AutoTarget::Volume, point.beat(), point.value as f32);
+                }
+                if let Some(first) = lane.points.first() {
+                    p.tracks[ti].volume_db = (first.value as f32).clamp(-60.0, 6.0);
+                }
+                out.automation_lanes += 1;
+                out.automation_points += lane.points.len();
+            }
+            logic_automation::Target::Pan => {
+                for point in &lane.points {
+                    p.tracks[ti]
+                        .auto
+                        .set_point(AutoTarget::Pan, point.beat(), point.value as f32);
+                }
+                if let Some(first) = lane.points.first() {
+                    p.tracks[ti].pan = (first.value as f32).clamp(-1.0, 1.0);
+                }
+                out.automation_lanes += 1;
+                out.automation_points += lane.points.len();
+            }
+            logic_automation::Target::Insert { slot, parameter } => {
+                // A real Logic save numbers the first insert 2 in the raw slot field; the
+                // fixtures the reader was built on number it 0 or 1. Both are tried, so the
+                // line names the plug-in when one of them is its insert.
+                let insert = strip_of(song, track).and_then(|strip| {
+                    strip
+                        .inserts
+                        .iter()
+                        .find(|insert| insert.slot == u16::from(slot) + 1)
+                        .or_else(|| {
+                            strip
+                                .inserts
+                                .iter()
+                                .find(|insert| insert.slot == u16::from(slot))
+                        })
+                });
+                let named = insert
+                    .map(|insert| format!(" \"{}\"", insert.name))
+                    .unwrap_or_default();
+                out.automation_unplaced.push(format!(
+                    "Track \"{}\": insert {}{} parameter {} ({} points) not imported — \
+                     our lanes address a parameter by its index, and Logic stores the \
+                     plug-in's own parameter id",
+                    track.name,
+                    slot,
+                    named,
+                    parameter,
+                    lane.points.len()
+                ));
+            }
+        }
+    }
+    if song.automation.unknown_events > 0 {
+        out.automation_unplaced.push(format!(
+            "{} automation events not decoded (an event type or strip control this importer \
+             does not know)",
+            song.automation.unknown_events
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -1268,6 +1383,61 @@ mod tests {
                 .any(|line| line.contains("not installed")),
             "{:?}",
             done.plugins_unmatched
+        );
+    }
+
+    /// The synthetic automation fixture: the one track's fader and pan lanes reach the model,
+    /// and the plug-in parameter lane is reported with its reason instead of being dropped.
+    fn automation_fixture() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_automation.logicx")
+    }
+
+    #[test]
+    fn automation_lanes_reach_the_track_and_what_cannot_is_reported() {
+        let mut p = Project::empty();
+        let done = import_with_catalog(
+            &mut p,
+            &automation_fixture(),
+            &egui::Context::default(),
+            &[],
+        )
+        .expect("imports");
+        assert_eq!(done.tracks, 1);
+        assert_eq!(done.automation_lanes, 2, "the fader and the pan lane");
+        assert_eq!(done.automation_points, 5);
+
+        let track = &p.tracks[0];
+        let db: Vec<f32> = track.auto.volume.iter().map(|point| point.value).collect();
+        assert_eq!(db, vec![0.0, -3.0, 0.0]);
+        let beats: Vec<f64> = track.auto.volume.iter().map(|point| point.beat).collect();
+        assert_eq!(beats, vec![0.0, 1.0, 2.0]);
+        assert_eq!(track.auto.pan.len(), 2);
+        assert_eq!(track.auto.pan[0].value, 0.0);
+        assert_eq!(track.auto.pan[1].value, -1.0);
+        // The strip's own value is the lane's first point, so the mixer reads right before
+        // playback reaches the lane and in Off mode.
+        assert_eq!(track.volume_db, 0.0);
+        assert_eq!(track.pan, 0.0);
+
+        // A plug-in parameter lane cannot be placed: the model addresses a parameter by its
+        // index and Logic stores the plug-in's own parameter id. It is reported, not dropped.
+        assert_eq!(done.automation_unplaced.len(), 1, "{:?}", done.automation_unplaced);
+        let line = &done.automation_unplaced[0];
+        for want in ["Channel EQ", "insert 1", "parameter 32", "2 points", "not imported"] {
+            assert!(line.contains(want), "{want} missing from {line}");
+        }
+        // It travels in the existing group, not a new one: the reader of the report meets it
+        // with the plug-ins that could not be placed.
+        let group = done
+            .sections()
+            .into_iter()
+            .find(|(title, _)| title == "Could not be placed")
+            .expect("the Could not be placed group");
+        assert!(
+            group.1.iter().any(|line| line.contains("Channel EQ")),
+            "{:?}",
+            group.1
         );
     }
 
