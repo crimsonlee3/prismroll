@@ -927,8 +927,14 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
             }
             let ordinal = u32_at(r.raw, 0x0c)? >> 16;
             let name = cstr_at(payload, 0x3c, 16).trim().to_string();
+            // The strip's UUID is the record's **last 16 bytes**, not a fixed offset: Logic
+            // grows the `OCuA` record for a strip that carries inserts (measured on Logic 11
+            // saves: 205 bytes bare, 253 or 257 with an insert rack) and the id stays at the
+            // end, after the `0xff` byte that precedes it. A fixed 0xbd is right only for the
+            // bare 205-byte record, which is why a converted project whose strips each carried
+            // one insert linked no strip at all and read every instrument slot as empty.
             let mut uuid = [0u8; 16];
-            if let Some(bytes) = r.raw.get(0xbd..0xbd + 16) {
+            if let Some(bytes) = r.raw.len().checked_sub(16).and_then(|at| r.raw.get(at..)) {
                 uuid.copy_from_slice(bytes);
             }
             // Match the strip to its Environment object by UUID (the fixture) or by channel
