@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = 释放速度：曲线会立刻跳升到更响的电平，然后按这个速率下降。慢速释放在频谱消失前留出观察时间；快速释放让变化更清楚。
 Release: falls at {} dB per second. = 释放：每秒下降 {} dB。
 Freeze stops the sinking and builds up a maximum over time. = Freeze 停止下降并随时间累积最大值。
+Automated: the lane is playing this control. = 自动化：该参数正由自动化曲线控制。
+The effect is on: click to bypass it. = 效果器已启用：点击可旁通。
+Meter: gain reduction, full range. = 表头：增益衰减，全量程。
+Meter: gain reduction, 8 dB range. = 表头：增益衰减，8 dB 量程。
+Meter: gain reduction, 4 dB range. = 表头：增益衰减，4 dB 量程。
+Meter off. = 表头关闭。
+The reduction ladder's range: 24 dB, then 12 dB. = 衰减指示灯量程：24 dB，然后 12 dB。
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = 幻象电源在插件内没有意义：这是硬件上的开关。

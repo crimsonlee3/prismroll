@@ -11,6 +11,9 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod analysis;
+/// Analog circuit models for the seven faceplate units (the FET, opto, VCA and dbx-style
+/// compressors and the console and graphic equalisers; see `analog.rs`).
+pub mod analog;
 /// Audio → GUI analysis tap for the plug-in windows (spectrum fill, level history, GR trace).
 pub mod analyzer;
 #[cfg(not(target_arch = "wasm32"))]

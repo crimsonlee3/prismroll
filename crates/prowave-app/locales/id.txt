@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = Kecepatan pelepasan: kurva langsung melompat ke level lebih keras dan turun dengan laju ini. Pelepasan lambat memberi waktu memeriksa spektrum sebelum hilang; yang cepat menunjukkan perubahan lebih jelas.
 Release: falls at {} dB per second. = Pelepasan: turun {} dB per detik.
 Freeze stops the sinking and builds up a maximum over time. = Freeze menghentikan penurunan dan mengumpulkan maksimum seiring waktu.
+Automated: the lane is playing this control. = Otomatis: lane memutar kontrol ini.
+The effect is on: click to bypass it. = Efek aktif: klik untuk melewatinya.
+Meter: gain reduction, full range. = Meter: pengurangan gain, rentang penuh.
+Meter: gain reduction, 8 dB range. = Meter: pengurangan gain, rentang 8 dB.
+Meter: gain reduction, 4 dB range. = Meter: pengurangan gain, rentang 4 dB.
+Meter off. = Meter mati.
+The reduction ladder's range: 24 dB, then 12 dB. = Rentang tangga reduksi: 24 dB, lalu 12 dB.
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Phantom power tidak berarti di dalam plug-in: sakelar ini milik perangkat keras.

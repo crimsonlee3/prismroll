@@ -39,8 +39,20 @@ pub enum FxKind {
     /// A hosted LADSPA effect (see [`crate::plugin`]). Its parameters are positions from 0
     /// to 1 along each control port's range; the app names and scales them from the plug-in.
     Plugin,
-    /// Pult EQ: a Pultec-style tube equaliser (see [`crate::pult_eq`]).
+    /// Pult EQ (Tube EQ): a Pultec-style tube equaliser (see [`crate::pult_eq`]).
     PultEq,
+    /// FET 76: the fixed-threshold FET peak limiter circuit (see [`crate::analog`]).
+    Fet76,
+    /// Opto 2A: the two-stage optical leveling amplifier circuit (see [`crate::analog`]).
+    Opto2a,
+    /// Bus VCA: the bus VCA compressor circuit (see [`crate::analog`]).
+    BusVca,
+    /// Classic VCA: the dbx-layout VCA compressor circuit (see [`crate::analog`]).
+    ClassicVca,
+    /// Console 73: the three-band console equaliser (see [`crate::analog`]).
+    ConsoleEq,
+    /// Graphic 560: the ten-band graphic equaliser (see [`crate::analog`]).
+    GraphicEq,
 }
 
 /// One parameter of an effect.
@@ -546,7 +558,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 14] = [
+    pub const ALL: [FxKind; 20] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -561,6 +573,12 @@ impl FxKind {
         FxKind::MultiEq,
         FxKind::Amp,
         FxKind::PultEq,
+        FxKind::Fet76,
+        FxKind::Opto2a,
+        FxKind::BusVca,
+        FxKind::ClassicVca,
+        FxKind::ConsoleEq,
+        FxKind::GraphicEq,
     ];
 
     /// The name the mixer shows in the slot.
@@ -580,7 +598,16 @@ impl FxKind {
             FxKind::MultiEq => "Multi-Band EQ",
             FxKind::Amp => "Amp Designer",
             FxKind::Plugin => "Plug-in",
-            FxKind::PultEq => "Pult EQ",
+            // The register's approved placeholder name for the Pultec-style unit (the faceplate
+            // prints the board's own model name, TUBE EQP). Old projects saved "Pult EQ": see
+            // `from_name`, which keeps that spelling.
+            FxKind::PultEq => "Tube EQ",
+            FxKind::Fet76 => "FET 76",
+            FxKind::Opto2a => "Opto 2A",
+            FxKind::BusVca => "Bus VCA",
+            FxKind::ClassicVca => "Classic VCA",
+            FxKind::ConsoleEq => "Console EQ",
+            FxKind::GraphicEq => "Graphic EQ",
         }
     }
 
@@ -693,7 +720,13 @@ impl FxKind {
             "multi-band eq" | "multiband eq" | "multi band eq" => FxKind::MultiEq,
             "amp designer" | "amp" | "guitar amp" => FxKind::Amp,
             "plug-in" | "plugin" | "ladspa" => FxKind::Plugin,
-            "pult eq" | "pulteq" | "pultec eq" | "tube eq" => FxKind::PultEq,
+            "pult eq" | "pulteq" | "pultec eq" | "tube eq" | "tube eqp" => FxKind::PultEq,
+            "fet 76" | "fet76" | "vintage fet" | "fet" => FxKind::Fet76,
+            "opto 2a" | "opto2a" | "opto" | "vintage opto" => FxKind::Opto2a,
+            "bus vca" | "busvca" | "vintage vca" => FxKind::BusVca,
+            "classic vca" | "classicvca" => FxKind::ClassicVca,
+            "console eq" | "console 73" | "console73" | "vintage console eq" => FxKind::ConsoleEq,
+            "graphic eq" | "graphic 560" | "graphic560" | "vintage graphic eq" => FxKind::GraphicEq,
             _ => return None,
         })
     }
@@ -716,6 +749,12 @@ impl FxKind {
             FxKind::Amp => &AMP_PARAMS,
             FxKind::Plugin => &PLUGIN_PARAMS,
             FxKind::PultEq => &PULT_PARAMS,
+            FxKind::Fet76 => &crate::analog::FET_PARAMS,
+            FxKind::Opto2a => &crate::analog::OPTO_PARAMS,
+            FxKind::BusVca => &crate::analog::BUS_PARAMS,
+            FxKind::ClassicVca => &crate::analog::DBX_PARAMS,
+            FxKind::ConsoleEq => &crate::analog::CONSOLE_PARAMS,
+            FxKind::GraphicEq => &crate::analog::GRAPHIC_PARAMS,
         }
     }
 
@@ -981,6 +1020,20 @@ pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr
         FxKind::ChannelEq | FxKind::MultiEq => crate::eq::response_db(&params, freqs, sr),
         FxKind::PultEq if params[crate::pult_eq::idx::MODE].round() as i32 != 0 => {
             let filters = crate::pult_eq::filters(&params, sr);
+            freqs
+                .iter()
+                .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
+                .collect()
+        }
+        FxKind::ConsoleEq => {
+            let filters = crate::analog::console_filters(&params, sr);
+            freqs
+                .iter()
+                .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
+                .collect()
+        }
+        FxKind::GraphicEq => {
+            let filters = crate::analog::graphic_filters(&params, sr);
             freqs
                 .iter()
                 .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
@@ -1598,6 +1651,8 @@ enum State {
     Amp(Box<AmpState>),
     Plugin(Box<PluginSlot>),
     PultEq(Box<PultState>),
+    /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
+    Analog(Box<crate::analog::AnalogState>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1670,6 +1725,16 @@ impl Fx {
             FxKind::Amp => State::Amp(Box::new(AmpState::new())),
             FxKind::Plugin => State::Plugin(Box::new(PluginSlot::empty())),
             FxKind::PultEq => State::PultEq(Box::new(PultState::new())),
+            FxKind::Fet76
+            | FxKind::Opto2a
+            | FxKind::BusVca
+            | FxKind::ClassicVca
+            | FxKind::ConsoleEq
+            | FxKind::GraphicEq => State::Analog(Box::new(crate::analog::AnalogState::new(
+                kind,
+                &kind.clamp_params(params),
+                sr,
+            ))),
         };
         let mut fx = Self {
             kind,
@@ -1853,6 +1918,7 @@ impl Fx {
             State::Delay(s) => s.set_params(&pr),
             State::Plugin(s) => s.apply_settings(&pr),
             State::PultEq(s) => s.retune(&pr, sr),
+            State::Analog(s) => s.retune(&pr, sr),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1946,6 +2012,7 @@ impl Fx {
             }
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
+            State::Analog(s) if !self.bypass => s.reduction_db(),
             _ => 0.0,
         }
     }
@@ -2324,6 +2391,7 @@ impl Fx {
             State::Filter(f) => (f[0].tick(l), f[1].tick(r)),
             State::Plugin(s) => s.tick(l, r),
             State::PultEq(s) => s.process(&pr, l, r),
+            State::Analog(s) => s.process(&pr, l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -2494,6 +2562,7 @@ impl Fx {
             }
             State::Plugin(s) => s.reset(),
             State::PultEq(s) => s.reset(),
+            State::Analog(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());

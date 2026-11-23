@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = Atleidimo greitis: kreivė iškart šokteli į garsesnį lygį ir leidžiasi šiuo greičiu. Lėtas atleidimas duoda laiko ištirti spektrą, kol jis neišnyks; greitas aiškiau rodo pokyčius.
 Release: falls at {} dB per second. = Atleidimas: leidžiasi {} dB per sekundę.
 Freeze stops the sinking and builds up a maximum over time. = Freeze sustabdo leidimąsi ir laikui bėgant kaupia maksimumą.
+Automated: the lane is playing this control. = Automatizuota: takelis groja šį valdiklį.
+The effect is on: click to bypass it. = Efektas įjungtas: spustelėkite, kad apeitumėte.
+Meter: gain reduction, full range. = Matuoklis: stiprinimo sumažinimas, visas diapazonas.
+Meter: gain reduction, 8 dB range. = Matuoklis: stiprinimo sumažinimas, 8 dB diapazonas.
+Meter: gain reduction, 4 dB range. = Matuoklis: stiprinimo sumažinimas, 4 dB diapazonas.
+Meter off. = Matuoklis išjungtas.
+The reduction ladder's range: 24 dB, then 12 dB. = Sumažinimo indikatoriaus diapazonas: 24 dB, tada 12 dB.
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Fantominis maitinimas plug-ine neturi prasmės: šis jungiklis priklauso aparatūrai.

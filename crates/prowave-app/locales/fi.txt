@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = Vaimenemisnopeus: käyrä hyppää heti kovemmalle tasolle ja laskee tätä vauhtia. Hidas vaimeneminen antaa aikaa tutkia spektriä ennen kuin se katoaa; nopea näyttää muutokset selvemmin.
 Release: falls at {} dB per second. = Vaimeneminen: laskee {} dB sekunnissa.
 Freeze stops the sinking and builds up a maximum over time. = Freeze pysäyttää laskun ja kerää maksimin ajan myötä.
+Automated: the lane is playing this control. = Automatisoitu: raita toistaa tätä säädintä.
+The effect is on: click to bypass it. = Tehoste on päällä: napsauta ohittaaksesi.
+Meter: gain reduction, full range. = Mittari: vaimennus, täysi asteikko.
+Meter: gain reduction, 8 dB range. = Mittari: vaimennus, 8 dB:n asteikko.
+Meter: gain reduction, 4 dB range. = Mittari: vaimennus, 4 dB:n asteikko.
+Meter off. = Mittari pois.
+The reduction ladder's range: 24 dB, then 12 dB. = Vaimennusmittarin asteikko: 24 dB, sitten 12 dB.
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Phantom-virralla ei ole merkitystä plug-inissa: tämä kytkin kuuluu laitteistolle.
