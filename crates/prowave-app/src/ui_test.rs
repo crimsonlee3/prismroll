@@ -46,7 +46,9 @@ impl Harness {
             events,
             ..RawInput::default()
         };
-        let out = self.ctx.run_ui(input, |u| ui(u));
+        let mut out = self.ctx.run_ui(input, |u| ui(u));
+        // Nothing paints these frames, so the texture changes are not needed.
+        out.textures_delta.clear();
         out.shapes
             .into_iter()
             .map(|clipped| clipped.shape)
