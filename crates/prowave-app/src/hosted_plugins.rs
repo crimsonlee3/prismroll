@@ -98,6 +98,8 @@ struct Rack {
     scan: Scan,
     /// Asks for a new picture when the catalog changes, since the scan runs on another thread.
     repaint: Option<egui::Context>,
+    /// The plug-ins whose crash has already been reported, so the app-wide notice says it once.
+    reported_crashes: Vec<u32>,
     /// `--layout-shots` pictures of the plug-in menus list these stand-ins for third-party
     /// plug-ins after the real catalog, so the picture is the same on a machine with none
     /// installed (see [`install_shot_catalog`]). Empty in the app.
@@ -567,6 +569,46 @@ pub fn retry_refused() {
 /// again until someone asks ([`retry_refused`]). Its reason is in [`error`].
 pub fn refused(plugin: u32) -> bool {
     with_slot(plugin, |slot| slot.refused).unwrap_or(false)
+}
+
+/// Whether a start of plug-in `plugin` is still in flight: its thread has not finished, so it is
+/// still running (and may be using a CPU core) although the slot already says it did not start.
+pub fn loading(plugin: u32) -> bool {
+    with_slot(plugin, |slot| slot.loading.is_some()).unwrap_or(false)
+}
+
+/// The plug-ins whose own process has ended, once each, for the notice the app shows: a plug-in
+/// that crashed must be **named** where the user can see it — a session died from one whose
+/// window was never opened (Q19). The slot keeps its place and passes the sound through; it is
+/// reported here, not removed.
+pub fn take_crashed() -> Vec<String> {
+    let mut rack = rack();
+    let fresh = fresh_crashes(&rack.slots, &rack.reported_crashes, |slot| {
+        slot.instance.as_ref().is_some_and(Instance::crashed)
+    });
+    let mut names = Vec::with_capacity(fresh.len());
+    for (number, name) in fresh {
+        rack.reported_crashes.push(number);
+        names.push(name);
+    }
+    names
+}
+
+/// The crashes that have not been reported yet: each slot's number (the rack's number for the
+/// plug-in) and its name. Split out so "reported once" is testable without a plug-in that really
+/// dies.
+fn fresh_crashes(
+    slots: &[Slot],
+    reported: &[u32],
+    crashed: impl Fn(&Slot) -> bool,
+) -> Vec<(u32, String)> {
+    slots
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| (index as u32 + 1, slot))
+        .filter(|(number, slot)| !reported.contains(number) && crashed(slot))
+        .map(|(number, slot)| (number, slot.info.name.clone()))
+        .collect()
 }
 
 /// Counts the slots that became loadable again. The engine compares it with the last value it
@@ -1311,6 +1353,28 @@ mod tests {
             "Purity",
             "and the slot still says which plug-in it is"
         );
+    }
+
+
+    /// A crash is reported once, by name, and only for a plug-in that really ended — the app-wide
+    /// notice must not repeat itself every frame, and must not name a plug-in that is fine.
+    #[test]
+    fn a_crash_is_reported_once_by_name() {
+        let mut dead = slot_for(info("NUW"), None);
+        dead.name = "NUW";
+        let mut alive = slot_for(info("Purity"), None);
+        alive.name = "Purity";
+        let mut reported = Vec::new();
+        let crashed = |slot: &Slot| slot.name == "NUW";
+        let first = fresh_crashes(&[dead, alive], &reported, crashed);
+        assert_eq!(first, [(1, "NUW".to_string())], "the dead plug-in is named");
+        reported.extend(first.iter().map(|(number, _)| *number));
+        let (mut dead, alive) = (slot_for(info("NUW"), None), slot_for(info("Purity"), None));
+        dead.name = "NUW";
+        let mut alive = alive;
+        alive.name = "Purity";
+        let again = fresh_crashes(&[dead, alive], &reported, crashed);
+        assert!(again.is_empty(), "and not named a second time: {again:?}");
     }
 
     /// `lead-performance`, `Unlimited 134`: 1,565 `refused` warnings in 15 s (~104/s) and

@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = nagloko ang audio device: {} xru
 {} · Click to switch this strip between mono and stereo. = {} · I-click para palitan ito sa mono at stereo.
 Show Channel Format as Symbols = Ipakita ang format ng channel bilang mga simbolo
 Plug-in could not start = Hindi masimulan ang plug-in
+Plug-in {} stopped working = Huminto na ang plug-in {}
+Plug-in stopped working = Huminto na ang plug-in
+Still running in the background; it may be using a CPU core. = Tumutakbo pa rin ito sa background; maaaring gumagamit ito ng isang CPU core.

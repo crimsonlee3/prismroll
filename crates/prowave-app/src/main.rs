@@ -1908,6 +1908,11 @@ impl eframe::App for App {
         plugin_manager::show(&ctx, p, s);
         import_report::show(&ctx, s);
         hosted_plugins::idle();
+        // A plug-in's own process ended: name it once, app-wide. A crash is never silent again —
+        // Traven's session was killed by a plug-in he never saw (Q19).
+        for name in hosted_plugins::take_crashed() {
+            s.status = Some(i18n::trf("Plug-in {} stopped working", &[&name]));
+        }
         automation::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 

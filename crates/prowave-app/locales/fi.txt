@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = äänilaite pätki: {} xrunia t�
 {} · Click to switch this strip between mono and stereo. = {} · Napsauta vaihtaaksesi tämän kanavan monon ja stereon välillä.
 Show Channel Format as Symbols = Näytä kanavan formaatti symboleina
 Plug-in could not start = Liitännäistä ei voitu käynnistää
+Plug-in {} stopped working = Liitännäinen {} lakkasi toimimasta
+Plug-in stopped working = Liitännäinen lakkasi toimimasta
+Still running in the background; it may be using a CPU core. = Käy yhä taustalla; saattaa käyttää yhtä suoritinta.

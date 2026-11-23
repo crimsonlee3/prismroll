@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = オーディオデバイスが�
 {} · Click to switch this strip between mono and stereo. = {} · このチャンネルをモノとステレオで切り替えるにはクリックします。
 Show Channel Format as Symbols = チャンネルフォーマットを記号で表示
 Plug-in could not start = プラグインを起動できませんでした
+Plug-in {} stopped working = プラグイン {} が動作を停止しました
+Plug-in stopped working = プラグインが動作を停止しました
+Still running in the background; it may be using a CPU core. = バックグラウンドで実行中のままです。CPU コアを1つ使用している可能性があります。

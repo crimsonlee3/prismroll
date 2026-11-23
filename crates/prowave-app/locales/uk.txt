@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = аудіопристрій зб�
 {} · Click to switch this strip between mono and stereo. = {} · Клацніть, щоб перемкнути цей канал між моно та стерео.
 Show Channel Format as Symbols = Показувати формат каналу як символи
 Plug-in could not start = Не вдалося запустити плагін
+Plug-in {} stopped working = Плагін {} припинив роботу
+Plug-in stopped working = Плагін припинив роботу
+Still running in the background; it may be using a CPU core. = Досі працює у фоні; можливо, використовує одне ядро ЦП.

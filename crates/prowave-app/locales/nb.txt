@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = lydenheten hakket: {} xruns i de
 {} · Click to switch this strip between mono and stereo. = {} · Klikk for å bytte denne kanalen mellom mono og stereo.
 Show Channel Format as Symbols = Vis kanalformat som symboler
 Plug-in could not start = Plug-in-programmet kunne ikke starte
+Plug-in {} stopped working = Plug-in-programmet {} sluttet å virke
+Plug-in stopped working = Plug-in-programmet sluttet å virke
+Still running in the background; it may be using a CPU core. = Kjører fortsatt i bakgrunnen; bruker kanskje én CPU-kjerne.

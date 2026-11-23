@@ -1536,6 +1536,21 @@ fn missing_note(plugin: u32) -> String {
     note
 }
 
+/// What the hover text of a slot whose plug-in's process ended says: that, which plug-in it is,
+/// and that its place (and its state) is kept.
+fn crashed_note(plugin: u32) -> String {
+    let mut note = tr("Plug-in stopped working").to_string();
+    if let Some(info) = crate::hosted_plugins::info(plugin) {
+        let known: Vec<&str> = [info.name.as_str(), info.vendor.as_str(), info.format.name()]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect();
+        note.push('\n');
+        note.push_str(&known.join(" \u{b7} "));
+    }
+    note
+}
+
 /// What the hover text of a slot whose plug-in refused to start says: that, which plug-in it is,
 /// and the reason the host gave. A plug-in that cannot start used to be invisible: the slot kept
 /// its name and passed the sound through, and nothing said it had been tried and refused.
@@ -1552,6 +1567,10 @@ fn refused_note(plugin: u32) -> String {
     if let Some(reason) = crate::hosted_plugins::error(plugin) {
         note.push('\n');
         note.push_str(&reason);
+    }
+    if crate::hosted_plugins::loading(plugin) {
+        note.push('\n');
+        note.push_str(tr("Still running in the background; it may be using a CPU core."));
     }
     note
 }
@@ -1584,6 +1603,8 @@ fn insert_slot(
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
     let refused =
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::refused(fx.hosted));
+    let crashed =
+        have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::crashed(fx.hosted));
     let ink = if off {
         palette::palette().label
     } else {
@@ -1609,7 +1630,7 @@ fn insert_slot(
     let hover = resp.hovered() && v.fx_drag.is_none();
     match have {
         Some(fx) => {
-            slot(g, r, fx.name(), insert_fill(off, missing || refused), ink);
+            slot(g, r, fx.name(), insert_fill(off, missing || refused || crashed), ink);
             if hover || fx.bypass {
                 // The Bypass (power) button.
                 let c = power.center();
@@ -1646,6 +1667,8 @@ fn insert_slot(
     }
     if let (true, Some(fx)) = (missing, have) {
         resp.clone().on_hover_text(missing_note(fx.hosted));
+    } else if let (true, Some(fx)) = (crashed, have) {
+        resp.clone().on_hover_text(crashed_note(fx.hosted));
     } else if let (true, Some(fx)) = (refused, have) {
         resp.clone().on_hover_text(refused_note(fx.hosted));
     }

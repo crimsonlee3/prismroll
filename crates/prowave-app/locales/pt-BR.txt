@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = o dispositivo de áudio falhou: 
 {} · Click to switch this strip between mono and stereo. = {} · Clique para alternar este canal entre mono e estéreo.
 Show Channel Format as Symbols = Mostrar o formato do canal como símbolos
 Plug-in could not start = Não foi possível iniciar o plug-in
+Plug-in {} stopped working = O plug-in {} parou de funcionar
+Plug-in stopped working = O plug-in parou de funcionar
+Still running in the background; it may be using a CPU core. = Ainda em execução em segundo plano; pode estar usando um núcleo da CPU.

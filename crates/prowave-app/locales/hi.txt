@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = ऑडियो डिवाइ�
 {} · Click to switch this strip between mono and stereo. = {} · इस चैनल को मोनो और स्टीरियो के बीच बदलने के लिए क्लिक करें।
 Show Channel Format as Symbols = चैनल फ़ॉर्मैट को प्रतीकों के रूप में दिखाएँ
 Plug-in could not start = प्लग-इन शुरू नहीं हो सका
+Plug-in {} stopped working = प्लग-इन {} काम करना बंद कर चुका है
+Plug-in stopped working = प्लग-इन ने काम करना बंद कर दिया
+Still running in the background; it may be using a CPU core. = यह अभी भी बैकग्राउंड में चल रहा है; हो सकता है कि यह एक CPU कोर ले रहा हो।

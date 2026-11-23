@@ -1385,3 +1385,6 @@ the audio device glitched: {} xruns this play = 音频设备出现故障：本�
 {} · Click to switch this strip between mono and stereo. = {} · 点按以在此通道的单声道与立体声之间切换。
 Show Channel Format as Symbols = 以符号显示通道格式
 Plug-in could not start = 插件无法启动
+Plug-in {} stopped working = 插件 {} 已停止工作
+Plug-in stopped working = 插件已停止工作
+Still running in the background; it may be using a CPU core. = 仍在后台运行；可能占用一个 CPU 核心。
