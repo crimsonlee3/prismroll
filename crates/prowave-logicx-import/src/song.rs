@@ -318,7 +318,7 @@ impl Strip {
     pub fn output_bus(&self) -> Result<u16, String> {
         match self.output {
             0 => Ok(0),
-            0x10..=0x10f => Ok(self.output - 0x10),
+            0x10..=0x110 => Ok(self.output - 0x10),
             0xffff => Err("No Output".to_string()),
             other => Err(format!("unknown output code 0x{other:04x}")),
         }
