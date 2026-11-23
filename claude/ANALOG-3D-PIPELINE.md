@@ -9,6 +9,11 @@ Status: 🟡 one test done (the 1176 chrome knob), not yet approved by Traven.
 - `plugin-design/blender/knob_chrome.py` builds the 1176-style knob (130-tooth knurled chrome skirt, turned cap with concentric finish) and renders it in about 40 s at 768 px (72 samples + denoise).
 - First pass (coarse teeth, grey cap, stray shadow box) was rejected; second pass (finer knurl, brighter studio environment, no shadow plane) is clearly better than the SVG version. Compare: `knob_chrome_compare_svg_vs_3d.png`. Not yet at "best third-party" level (cap lacks fine anisotropic brushing, no wear or fingerprint-level micro detail, pointer is a flat overlay).
 
+## Update 09:50 (v4, checked against the Noshige 76 reference photo)
+- The real 1176 knob is a **black knurled skirt with a brushed silver cap and a white pointer line that runs from the cap out over the skirt**. The first test (all chrome) was wrong. `knob_1176_v4.py` fixes the build: brushed anisotropic aluminium cap (radial sheen, matches the reference well), black satin skirt, fine knurl.
+- **Still wrong:** the skirt renders mid-grey instead of black (the studio environment and the specular on a dielectric lift it). Fix next: lower the skirt's specular level (Principled "Specular IOR Level" about 0.15), dim the world strength for that part or render it with a separate low-reflection environment, and add the faint concentric ring on the skirt face that the reference has. The pointer line (white, from cap edge across the skirt) is a code-drawn overlay.
+- Comparison: `knob_1176_v4_vs_reference.png`. Cap: close. Skirt: not yet. Status stays 🟡, not approved.
+
 ## Sprite rules (so egui can use them)
 - **Static body, lit once**, no pointer baked in. The pointer is a separate overlay rotated in code, so a rotated sprite never carries a rotated highlight.
 - Knobs with strongly directional detail (knurl, brushed rings) are rotationally symmetric; if one is not, export a filmstrip (about 64 frames).
