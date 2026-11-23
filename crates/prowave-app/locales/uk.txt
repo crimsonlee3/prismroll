@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = Швидкість згасання: крива одразу стрибає до гучнішого рівня й опускається з цією швидкістю. Повільне згасання дає час роздивитися спектр, перш ніж він зникне; швидке ясніше показує зміни.
 Release: falls at {} dB per second. = Згасання: падає на {} dB за секунду.
 Freeze stops the sinking and builds up a maximum over time. = Freeze зупиняє спад і накопичує максимум з часом.
+Automated: the lane is playing this control. = Автоматизація: доріжка відтворює цей регулятор.
+The effect is on: click to bypass it. = Ефект увімкнено: натисніть, щоб обійти.
+Meter: gain reduction, full range. = Індикатор: зниження підсилення, повний діапазон.
+Meter: gain reduction, 8 dB range. = Індикатор: зниження підсилення, діапазон 8 дБ.
+Meter: gain reduction, 4 dB range. = Індикатор: зниження підсилення, діапазон 4 дБ.
+Meter off. = Індикатор вимкнено.
+The reduction ladder's range: 24 dB, then 12 dB. = Діапазон індикатора зниження: 24 дБ, потім 12 дБ.
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Фантомне живлення не має сенсу в плагіні: цей перемикач належить апарату.

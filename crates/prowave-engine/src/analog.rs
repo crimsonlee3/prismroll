@@ -1,0 +1,1376 @@
+//! Analog circuit models for the seven faceplate units.
+//!
+//! This module is the audio side of the analog set: the four compressor circuits (the FET peak
+//! limiter, the two-stage opto cell, the bus VCA and the dbx-style VCA) and the two equalisers
+//! (the three-band console EQ and the ten-band graphic). The program equaliser already exists as
+//! [`crate::pult_eq`] and is shared, not duplicated here.
+//!
+//! Logic Pro equivalents (see `claude/ANALOG-LOGIC-CONVERSION.md`, the contract this implements):
+//! * FET 76 — the Vintage FET compressor circuit (fixed-threshold FET peak limiter)
+//! * Opto 2A — the Vintage Opto circuit (T4-style optical leveling amplifier)
+//! * Bus VCA — the Vintage VCA circuit (a bus VCA with stepped ratio/attack/release and a
+//!   100 Hz side-chain high-pass)
+//! * Classic VCA — the Classic VCA circuit (dbx 160 style, over-easy knee, program-dependent
+//!   attack and release)
+//! * Console 73 — the Vintage Console EQ (three bands, stepped frequencies, fixed Q)
+//! * Graphic 560 — the Vintage Graphic EQ (ten fixed bands, ±12 dB)
+//!
+//! The circuits are modelled, not measured copies: the timings follow the published hardware
+//! and the conversion table, and each control is the value the table names. Everything is
+//! allocation free and safe for any parameter value; [`crate::fx::Fx`] calls it one sample at a
+//! time on the audio thread.
+use crate::fx::{Biquad, ParamInfo, Shape, MAX_FX_PARAMS};
+
+const fn p(name: &'static str, min: f32, max: f32, default: f32, unit: &'static str) -> ParamInfo {
+    ParamInfo {
+        name,
+        min,
+        max,
+        default,
+        unit,
+        log: false,
+    }
+}
+
+/// The parameter numbers of every circuit, for the app and the tests.
+pub mod idx {
+    /// FET 76.
+    pub mod fet {
+        pub const INPUT: usize = 0;
+        pub const OUTPUT: usize = 1;
+        pub const ATTACK: usize = 2;
+        pub const RELEASE: usize = 3;
+        pub const RATIO: usize = 4;
+        pub const COUNT: usize = 5;
+    }
+    /// Opto 2A.
+    pub mod opto {
+        pub const PEAK_REDUCTION: usize = 0;
+        pub const GAIN: usize = 1;
+        pub const MODE: usize = 2;
+        pub const COUNT: usize = 3;
+    }
+    /// Bus VCA.
+    pub mod bus {
+        pub const THRESHOLD: usize = 0;
+        pub const RATIO: usize = 1;
+        pub const ATTACK: usize = 2;
+        pub const RELEASE: usize = 3;
+        pub const MAKEUP: usize = 4;
+        pub const SC_HPF: usize = 5;
+        pub const COUNT: usize = 6;
+    }
+    /// Classic VCA (dbx layout).
+    pub mod dbx {
+        pub const THRESHOLD: usize = 0;
+        pub const COMPRESSION: usize = 1;
+        pub const OUTPUT: usize = 2;
+        pub const OVEREASY: usize = 3;
+        pub const STEREO: usize = 4;
+        pub const COUNT: usize = 5;
+    }
+    /// Console 73.
+    pub mod console {
+        pub const INPUT: usize = 0;
+        pub const LOW_FREQ: usize = 1;
+        pub const LOW_GAIN: usize = 2;
+        pub const MID_FREQ: usize = 3;
+        pub const MID_GAIN: usize = 4;
+        pub const HIGH_GAIN: usize = 5;
+        pub const HIGH_PASS: usize = 6;
+        pub const EQ_IN: usize = 7;
+        pub const PHASE: usize = 8;
+        pub const OUTPUT: usize = 9;
+        pub const COUNT: usize = 10;
+    }
+    /// Graphic 560.
+    pub mod graphic {
+        /// The ten band gains are parameters 0 to 9, low to high.
+        pub const BANDS: usize = 10;
+        pub const IN: usize = 10;
+        pub const COUNT: usize = 11;
+    }
+}
+
+/// FET 76: the stepped attack, fastest last, from 0.8 ms to 20 µs (conversion table 1b).
+pub const FET_ATTACK_MS: [f32; 7] = [0.8, 0.44, 0.24, 0.13, 0.07, 0.04, 0.02];
+/// FET 76: the stepped release, slowest first, from 1.1 s to 50 ms (conversion table 1b).
+pub const FET_RELEASE_MS: [f32; 7] = [1_100.0, 560.0, 285.0, 145.0, 74.0, 38.0, 50.0];
+/// FET 76: the stepped ratio positions: 4, 8, 12, 20 and All (all buttons in).
+pub const FET_RATIOS: [f32; 5] = [4.0, 8.0, 12.0, 20.0, 20.0];
+/// FET 76: the ratio names on the five buttons.
+pub const FET_RATIO_NAMES: [&str; 5] = ["4", "8", "12", "20", "ALL"];
+
+/// Opto 2A: the two positions of the COMP/LIMIT switch (conversion table 1c: ratio ≤ 4 is
+/// Compress, above it Limit).
+pub const OPTO_MODES: [&str; 2] = ["Compress", "Limit"];
+/// The ratio the opto cell works at in each mode.
+const OPTO_RATIO: [f32; 2] = [3.0, 10.0];
+/// The opto cell's fixed attack, in ms (conversion table 1c: 10 ms).
+const OPTO_ATTACK_MS: f32 = 10.0;
+/// The opto cell's two release stages, in ms: a fast first stage, then the long tail of the
+/// T4 cell (conversion table 1c: 60 ms then 1–15 s).
+const OPTO_RELEASE_FAST_MS: f32 = 60.0;
+const OPTO_RELEASE_SLOW_MS: f32 = 1_500.0;
+
+/// Bus VCA: the stepped ratios (conversion table 1d: 2 / 4 / 10).
+pub const BUS_RATIOS: [f32; 3] = [2.0, 4.0, 10.0];
+/// Bus VCA: the stepped attacks in ms (0.1 / 0.3 / 1 / 3 / 10 / 30).
+pub const BUS_ATTACK_MS: [f32; 6] = [0.1, 0.3, 1.0, 3.0, 10.0, 30.0];
+/// Bus VCA: the stepped releases. The last position is Auto and has no fixed time.
+pub const BUS_RELEASE_MS: [f32; 4] = [100.0, 300.0, 600.0, 1_200.0];
+/// Bus VCA: the side-chain high-pass corner, in Hz (conversion table 1d: the HP filter is on at
+/// 100 Hz).
+pub const BUS_SC_HPF_HZ: f32 = 100.0;
+
+/// Classic VCA: the compression (ratio) positions. The top of the range is infinity.
+pub const DBX_MAX_RATIO: f32 = 20.0;
+/// Classic VCA: the over-easy knee, in dB, when the switch is on.
+const DBX_OVEREASY_DB: f32 = 9.0;
+/// Classic VCA: the fixed attack, in ms. The 160 has a fast, programme-dependent release.
+const DBX_ATTACK_MS: f32 = 0.3;
+/// Classic VCA: the release at no gain reduction and at the deepest gain reduction, in ms.
+const DBX_RELEASE_MIN_MS: f32 = 60.0;
+const DBX_RELEASE_MAX_MS: f32 = 600.0;
+
+/// Console 73: the stepped low-frequency corners. Position 0 is OFF (conversion table 2a).
+pub const CONSOLE_LOW_HZ: [f32; 5] = [0.0, 35.0, 60.0, 110.0, 220.0];
+/// Console 73: the stepped mid frequencies (0.36 / 0.7 / 1.6 / 3.2 / 4.8 / 7.2 kHz).
+pub const CONSOLE_MID_HZ: [f32; 6] = [360.0, 700.0, 1_600.0, 3_200.0, 4_800.0, 7_200.0];
+/// Console 73: the stepped high-pass corners. Position 0 is OFF.
+pub const CONSOLE_HP_HZ: [f32; 5] = [0.0, 50.0, 80.0, 160.0, 300.0];
+/// Console 73: the high shelf stays at 12 kHz (conversion table 2a).
+pub const CONSOLE_HIGH_HZ: f32 = 12_000.0;
+
+/// Graphic 560: the ten centre frequencies (conversion table 2b).
+pub const GRAPHIC_HZ: [f32; 10] = [
+    31.0, 63.0, 125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0, 16_000.0,
+];
+
+/// FET 76's parameters: INPUT and OUTPUT in dB (the conversion table's Input Gain and Make Up),
+/// the stepped ATTACK and RELEASE, and the five ratio buttons.
+pub const FET_PARAMS: [ParamInfo; idx::fet::COUNT] = [
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 50.0, 0.0, "dB"),
+    p("Attack", 0.0, 6.0, 6.0, ""),
+    p("Release", 0.0, 6.0, 3.0, ""),
+    p("Ratio", 0.0, 4.0, 0.0, ""),
+];
+
+/// Opto 2A's parameters: PEAK REDUCTION drives the threshold, GAIN the make-up (0…+40 dB) and
+/// MODE the COMP/LIMIT ratio (conversion table 1c).
+pub const OPTO_PARAMS: [ParamInfo; idx::opto::COUNT] = [
+    p("Peak Reduction", 0.0, 100.0, 50.0, ""),
+    p("Gain", 0.0, 100.0, 50.0, ""),
+    p("Mode", 0.0, 1.0, 0.0, ""),
+];
+
+/// Bus VCA's parameters: the six faceplate controls of the classic bus compressor
+/// (conversion table 1d).
+pub const BUS_PARAMS: [ParamInfo; idx::bus::COUNT] = [
+    p("Threshold", -20.0, 20.0, 0.0, "dB"),
+    p("Ratio", 0.0, 2.0, 0.0, ""),
+    p("Attack", 0.0, 5.0, 2.0, ""),
+    p("Release", 0.0, 4.0, 2.0, ""),
+    p("Make-up", 0.0, 15.0, 0.0, "dB"),
+    p("SC HPF", 0.0, 1.0, 0.0, ""),
+];
+
+/// Classic VCA's parameters: threshold, compression, output gain, over-easy and stereo
+/// (conversion table 1e).
+pub const DBX_PARAMS: [ParamInfo; idx::dbx::COUNT] = [
+    p("Threshold", -40.0, 20.0, -10.0, "dB"),
+    p("Compression", 1.0, 20.0, 2.0, ":1"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
+    p("OverEasy", 0.0, 1.0, 0.0, ""),
+    p("Stereo", 0.0, 1.0, 1.0, ""),
+];
+
+/// Console 73's parameters: the three-band console EQ with its stepped frequencies
+/// (conversion table 2a).
+pub const CONSOLE_PARAMS: [ParamInfo; idx::console::COUNT] = [
+    p("Input", -20.0, 20.0, 0.0, "dB"),
+    p("Low Freq", 0.0, 4.0, 2.0, ""),
+    p("Low Gain", -16.0, 16.0, 0.0, "dB"),
+    p("Mid Freq", 0.0, 5.0, 2.0, ""),
+    p("Mid Gain", -18.0, 18.0, 0.0, "dB"),
+    p("High Gain", -16.0, 16.0, 0.0, "dB"),
+    p("High Pass", 0.0, 4.0, 0.0, ""),
+    p("EQ In", 0.0, 1.0, 1.0, ""),
+    p("Phase", 0.0, 1.0, 0.0, ""),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
+];
+
+/// Graphic 560's parameters: ten band gains and the IN switch (conversion table 2b).
+pub const GRAPHIC_PARAMS: [ParamInfo; idx::graphic::COUNT] = [
+    p("31 Hz", -12.0, 12.0, 0.0, "dB"),
+    p("63 Hz", -12.0, 12.0, 0.0, "dB"),
+    p("125 Hz", -12.0, 12.0, 0.0, "dB"),
+    p("250 Hz", -12.0, 12.0, 0.0, "dB"),
+    p("500 Hz", -12.0, 12.0, 0.0, "dB"),
+    p("1 kHz", -12.0, 12.0, 0.0, "dB"),
+    p("2 kHz", -12.0, 12.0, 0.0, "dB"),
+    p("4 kHz", -12.0, 12.0, 0.0, "dB"),
+    p("8 kHz", -12.0, 12.0, 0.0, "dB"),
+    p("16 kHz", -12.0, 12.0, 0.0, "dB"),
+    p("In", 0.0, 1.0, 1.0, ""),
+];
+
+fn pick(list: &[f32], v: f32) -> f32 {
+    let i = if v.is_finite() {
+        v.round().max(0.0) as usize
+    } else {
+        0
+    };
+    list[i.min(list.len() - 1)]
+}
+
+/// The FET attack step's time in ms (step 0 is the slowest, 0.8 ms; step 6 is 20 µs).
+pub fn fet_attack_ms(step: f32) -> f32 {
+    pick(&FET_ATTACK_MS, step)
+}
+
+/// The FET release step's time in ms (step 0 is 1.1 s; step 6 is 50 ms).
+pub fn fet_release_ms(step: f32) -> f32 {
+    pick(&FET_RELEASE_MS, step)
+}
+
+/// The FET ratio the selected button works at ("All" is the second 20:1 position).
+pub fn fet_ratio(step: f32) -> f32 {
+    pick(&FET_RATIOS, step)
+}
+
+/// The Bus VCA ratio of the selected position.
+pub fn bus_ratio(step: f32) -> f32 {
+    pick(&BUS_RATIOS, step)
+}
+
+/// The Bus VCA attack of the selected position, in ms.
+pub fn bus_attack_ms(step: f32) -> f32 {
+    pick(&BUS_ATTACK_MS, step)
+}
+
+/// The Bus VCA release of the selected position, in ms, or `None` for Auto.
+pub fn bus_release_ms(step: f32) -> Option<f32> {
+    let i = if step.is_finite() {
+        step.round().max(0.0) as usize
+    } else {
+        0
+    };
+    if i >= BUS_RELEASE_MS.len() {
+        return None;
+    }
+    BUS_RELEASE_MS.get(i).copied()
+}
+
+/// The Console 73 low corner of the selected position, in Hz (0 is OFF).
+pub fn console_low_hz(step: f32) -> f32 {
+    pick(&CONSOLE_LOW_HZ, step)
+}
+
+/// The Console 73 mid frequency of the selected position, in Hz.
+pub fn console_mid_hz(step: f32) -> f32 {
+    pick(&CONSOLE_MID_HZ, step)
+}
+
+/// The Console 73 high-pass corner of the selected position, in Hz (0 is OFF).
+pub fn console_high_pass_hz(step: f32) -> f32 {
+    pick(&CONSOLE_HP_HZ, step)
+}
+
+/// The threshold the Opto 2A's PEAK REDUCTION asks for, in dB (conversion table 1c:
+/// `threshold = -50 × PEAK REDUCTION / 100`).
+pub fn opto_threshold_db(peak_reduction: f32) -> f32 {
+    let pr = if peak_reduction.is_finite() {
+        peak_reduction.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    -(pr / 100.0) * 50.0
+}
+
+/// The make-up the Opto 2A's GAIN asks for, in dB (conversion table 1c: GAIN × 2.5, so 100 is
+/// +40 dB).
+pub fn opto_gain_db(gain: f32) -> f32 {
+    let g = if gain.is_finite() {
+        gain.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    g / 2.5
+}
+
+/// The gain reduction a level asks for, in dB, with a soft knee (the same shape the stock
+/// compressor uses, with the knee in dB as an argument).
+#[inline]
+fn reduction_db(level_db: f32, threshold: f32, ratio: f32, knee_db: f32) -> f32 {
+    let over = level_db - threshold;
+    let slope = 1.0 - 1.0 / ratio.max(1.0);
+    if over <= -knee_db / 2.0 {
+        0.0
+    } else if over >= knee_db / 2.0 {
+        over * slope
+    } else {
+        let x = over + knee_db / 2.0;
+        slope * x * x / (2.0 * knee_db)
+    }
+}
+
+/// The one-pole coefficient for a time in ms at `sr`.
+#[inline]
+fn one_pole(ms: f32, sr: f32) -> f32 {
+    let n = (ms.max(0.01) * 0.001 * sr).max(1.0);
+    1.0 - (-1.0 / n).exp()
+}
+
+/// `db` as a linear gain.
+#[inline]
+fn gain(db: f32) -> f32 {
+    10f32.powf(db.clamp(-120.0, 60.0) / 20.0)
+}
+
+/// The peak of a stereo sample, never zero.
+#[inline]
+fn peak(l: f32, r: f32) -> f32 {
+    l.abs().max(r.abs()).max(1e-6)
+}
+
+// ---------------------------------------------------------------------------------------------
+// FET 76
+// ---------------------------------------------------------------------------------------------
+
+/// The FET peak limiter: a fixed-threshold gain computer with the hardware's fast attack and
+/// programme-dependent release. INPUT drives it into the fixed 0 dBFS threshold and OUTPUT is
+/// the make-up, exactly as the conversion table splits Logic's Input Gain and Make Up.
+#[derive(Clone, Debug)]
+pub(crate) struct Fet {
+    reduction: f32,
+    attack: f32,
+    release: f32,
+    sr: f32,
+}
+
+impl Fet {
+    fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut s = Self {
+            reduction: 0.0,
+            attack: 0.0,
+            release: 0.0,
+            sr,
+        };
+        s.retune(pr);
+        s
+    }
+
+    fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
+        self.attack = one_pole(fet_attack_ms(pr[idx::fet::ATTACK]), self.sr);
+        self.release = one_pole(fet_release_ms(pr[idx::fet::RELEASE]), self.sr);
+    }
+
+    #[inline]
+    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        let in_gain = gain(pr[idx::fet::INPUT]);
+        let (xl, xr) = (l * in_gain, r * in_gain);
+        // The FET's fixed threshold is 0 dBFS: the INPUT knob is what drives the signal over it.
+        let level = peak(xl, xr);
+        let level_db = 20.0 * level.log10();
+        let ratio = fet_ratio(pr[idx::fet::RATIO]);
+        let target = reduction_db(level_db, 0.0, ratio, 6.0);
+        let k = if target > self.reduction {
+            self.attack
+        } else {
+            // Programme-dependent release: a deep reduction releases more slowly, as the
+            // hardware's two-stage release does.
+            self.release / (1.0 + self.reduction * 0.08)
+        };
+        self.reduction += (target - self.reduction) * k;
+        let g = gain(pr[idx::fet::OUTPUT] - self.reduction);
+        (xl * g, xr * g)
+    }
+
+    fn reset(&mut self) {
+        self.reduction = 0.0;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Opto 2A
+// ---------------------------------------------------------------------------------------------
+
+/// The optical leveling amplifier: a fixed 10 ms attack and a two-stage release (a fast first
+/// stage, then the T4 cell's long tail), with PEAK REDUCTION setting the threshold and GAIN the
+/// make-up.
+#[derive(Clone, Debug)]
+pub(crate) struct Opto {
+    reduction: f32,
+    /// The highest recent reduction, so the cell's first release stage can be told from its tail.
+    peak: f32,
+    attack: f32,
+    release_fast: f32,
+    release_slow: f32,
+    sr: f32,
+}
+
+impl Opto {
+    fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut s = Self {
+            reduction: 0.0,
+            peak: 0.0,
+            attack: one_pole(OPTO_ATTACK_MS, sr),
+            release_fast: one_pole(OPTO_RELEASE_FAST_MS, sr),
+            release_slow: one_pole(OPTO_RELEASE_SLOW_MS, sr),
+            sr,
+        };
+        s.retune(pr);
+        s
+    }
+
+    fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
+        self.attack = one_pole(OPTO_ATTACK_MS, self.sr);
+        let _ = pr;
+    }
+
+    #[inline]
+    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        let mode = pr[idx::opto::MODE].round().clamp(0.0, 1.0) as usize;
+        let threshold = opto_threshold_db(pr[idx::opto::PEAK_REDUCTION]);
+        let level = peak(l, r);
+        let target = reduction_db(20.0 * level.log10(), threshold, OPTO_RATIO[mode], 8.0);
+        if target > self.reduction {
+            self.reduction += (target - self.reduction) * self.attack;
+            self.peak = self.reduction;
+        } else {
+            // Two-stage release: most of the reduction leaves at 60 ms, the tail at 1.5 s.
+            let k = if self.reduction > self.peak * 0.5 {
+                self.release_fast
+            } else {
+                self.release_slow
+            };
+            self.reduction += (target - self.reduction) * k;
+            // The peak decays slowly, so a new burst is released at the fast rate again.
+            self.peak = (self.peak - self.reduction * 0.0005 * 0.001 * self.sr).max(self.reduction);
+        }
+        let g = gain(opto_gain_db(pr[idx::opto::GAIN]) - self.reduction);
+        (l * g, r * g)
+    }
+
+    fn reset(&mut self) {
+        self.reduction = 0.0;
+        self.peak = 0.0;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bus VCA
+// ---------------------------------------------------------------------------------------------
+
+/// The bus VCA: fixed 6 dB knee, stepped ratio/attack/release, a 100 Hz side-chain high-pass and
+/// the MAKE-UP. Auto release (the last position of the release switch) is programme dependent.
+#[derive(Clone, Debug)]
+pub(crate) struct Bus {
+    reduction: f32,
+    attack: f32,
+    release: f32,
+    auto_release: bool,
+    sc_hp: [Biquad; 2],
+    sc_on: bool,
+    sr: f32,
+}
+
+impl Bus {
+    fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut s = Self {
+            reduction: 0.0,
+            attack: one_pole(BUS_ATTACK_MS[2], sr),
+            release: one_pole(BUS_RELEASE_MS[2], sr),
+            auto_release: false,
+            sc_hp: [Biquad::unity(); 2],
+            sc_on: false,
+            sr,
+        };
+        s.retune(pr);
+        s
+    }
+
+    fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
+        self.attack = one_pole(bus_attack_ms(pr[idx::bus::ATTACK]), self.sr);
+        match bus_release_ms(pr[idx::bus::RELEASE]) {
+            Some(ms) => {
+                self.release = one_pole(ms, self.sr);
+                self.auto_release = false;
+            }
+            None => {
+                // Auto: the slower probe of the two, chosen per sample from the reduction.
+                self.release = one_pole(600.0, self.sr);
+                self.auto_release = true;
+            }
+        }
+        let sc_on = pr[idx::bus::SC_HPF] >= 0.5;
+        if sc_on != self.sc_on {
+            let hp = Biquad::make(Shape::High, BUS_SC_HPF_HZ, 0.707, 0.0, self.sr);
+            for b in self.sc_hp.iter_mut() {
+                *b = b.retuned(hp);
+            }
+            self.sc_on = sc_on;
+        }
+    }
+
+    /// The side-chain signal of one channel (the detector's high-pass, or the signal as is).
+    #[inline]
+    fn detect(&mut self, l: f32, r: f32) -> f32 {
+        if !self.sc_on {
+            return peak(l, r);
+        }
+        let l = self.sc_hp[0].tick(l);
+        let r = self.sc_hp[1].tick(r);
+        peak(l, r)
+    }
+
+    #[inline]
+    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        let threshold = pr[idx::bus::THRESHOLD];
+        let ratio = bus_ratio(pr[idx::bus::RATIO]);
+        let level = self.detect(l, r);
+        let target = reduction_db(20.0 * level.log10(), threshold, ratio, 6.0);
+        let k = if target > self.reduction {
+            self.attack
+        } else if self.auto_release {
+            // Auto: a deep reduction releases over about a second, a shallow one quickly.
+            if self.reduction > 6.0 {
+                one_pole(1_200.0, self.sr) / 2.0
+            } else {
+                one_pole(200.0, self.sr)
+            }
+        } else {
+            self.release
+        };
+        self.reduction += (target - self.reduction) * k;
+        let g = gain(pr[idx::bus::MAKEUP] - self.reduction);
+        (l * g, r * g)
+    }
+
+    fn reset(&mut self) {
+        self.reduction = 0.0;
+        for b in self.sc_hp.iter_mut() {
+            *b = b.cleared();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Classic VCA (dbx layout)
+// ---------------------------------------------------------------------------------------------
+
+/// The classic VCA: a hard-knee (or over-easy) gain computer with a fast fixed attack and a
+/// programme-dependent release. COMPRESSION is the ratio (infinity at the top of the range),
+/// OUTPUT the make-up, and STEREO links the two channels' detection.
+#[derive(Clone, Debug)]
+pub(crate) struct Dbx {
+    reduction: [f32; 2],
+    attack: f32,
+    release_min: f32,
+    release_max: f32,
+    sr: f32,
+}
+
+impl Dbx {
+    fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut s = Self {
+            reduction: [0.0; 2],
+            attack: one_pole(DBX_ATTACK_MS, sr),
+            release_min: one_pole(DBX_RELEASE_MIN_MS, sr),
+            release_max: one_pole(DBX_RELEASE_MAX_MS, sr),
+            sr,
+        };
+        s.retune(pr);
+        s
+    }
+
+    fn retune(&mut self, _pr: &[f32; MAX_FX_PARAMS]) {
+        self.attack = one_pole(DBX_ATTACK_MS, self.sr);
+    }
+
+    #[inline]
+    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        let threshold = pr[idx::dbx::THRESHOLD];
+        let ratio = {
+            let raw = pr[idx::dbx::COMPRESSION].clamp(1.0, DBX_MAX_RATIO);
+            // The top of the dial is infinity, as the hardware's COMPRESSION control is.
+            if raw >= DBX_MAX_RATIO - 0.5 {
+                1_000.0
+            } else {
+                raw
+            }
+        };
+        let knee = if pr[idx::dbx::OVEREASY] >= 0.5 {
+            DBX_OVEREASY_DB
+        } else {
+            0.0
+        };
+        let linked = pr[idx::dbx::STEREO] >= 0.5;
+        let levels = if linked {
+            let level = peak(l, r);
+            [level, level]
+        } else {
+            [l.abs().max(1e-6), r.abs().max(1e-6)]
+        };
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let target = reduction_db(20.0 * levels[ch].log10(), threshold, ratio, knee);
+            let k = if target > self.reduction[ch] {
+                self.attack
+            } else {
+                // Programme-dependent release: the deeper the reduction, the longer the release.
+                let deep = (self.reduction[ch] / DBX_MAX_RATIO).clamp(0.0, 1.0);
+                self.release_min + (self.release_max - self.release_min) * deep
+            };
+            self.reduction[ch] += (target - self.reduction[ch]) * k;
+            out[ch] = if ch == 0 { l } else { r };
+            out[ch] *= gain(pr[idx::dbx::OUTPUT] - self.reduction[ch]);
+        }
+        (out[0], out[1])
+    }
+
+    fn reset(&mut self) {
+        self.reduction = [0.0; 2];
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Console 73
+// ---------------------------------------------------------------------------------------------
+
+/// The Console 73 equaliser: a low shelf or bell at the stepped low corner, a fixed-Q bell at
+/// the stepped mid frequency, a fixed 12 kHz high shelf and a stepped 12 dB/octave high-pass.
+#[derive(Clone, Debug)]
+pub(crate) struct Console {
+    /// Per channel: low, mid, high, high-pass.
+    f: [[Biquad; 4]; 2],
+    eq_in: bool,
+    phase: bool,
+}
+
+impl Console {
+    fn new(_sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        Self {
+            f: [[Biquad::unity(); 4]; 2],
+            eq_in: pr[idx::console::EQ_IN] >= 0.5,
+            phase: pr[idx::console::PHASE] >= 0.5,
+        }
+    }
+
+    fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS], sr: f32) {
+        let eq_in = pr[idx::console::EQ_IN] >= 0.5;
+        let filters = if eq_in {
+            let low_hz = console_low_hz(pr[idx::console::LOW_FREQ]);
+            // The hardware's low band is a shelf; its gain is the LOW GAIN knob.
+            let low = if low_hz > 0.0 {
+                Biquad::make(
+                    Shape::LowShelf,
+                    low_hz.max(20.0),
+                    0.7,
+                    pr[idx::console::LOW_GAIN],
+                    sr,
+                )
+            } else {
+                Biquad::unity()
+            };
+            let mid = Biquad::make(
+                Shape::Peak,
+                console_mid_hz(pr[idx::console::MID_FREQ]),
+                1.0,
+                pr[idx::console::MID_GAIN],
+                sr,
+            );
+            let high = Biquad::make(
+                Shape::HighShelf,
+                CONSOLE_HIGH_HZ,
+                0.6,
+                pr[idx::console::HIGH_GAIN],
+                sr,
+            );
+            let hp_hz = console_high_pass_hz(pr[idx::console::HIGH_PASS]);
+            let hp = if hp_hz > 0.0 {
+                Biquad::make(Shape::High, hp_hz, 0.707, 0.0, sr)
+            } else {
+                Biquad::unity()
+            };
+            [low, mid, high, hp]
+        } else {
+            [Biquad::unity(); 4]
+        };
+        for ch in self.f.iter_mut() {
+            for (old, n) in ch.iter_mut().zip(filters) {
+                *old = old.retuned(n);
+            }
+        }
+        self.eq_in = eq_in;
+        self.phase = pr[idx::console::PHASE] >= 0.5;
+    }
+
+    #[inline]
+    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        let in_gain = gain(pr[idx::console::INPUT]);
+        let mut out = [l * in_gain, r * in_gain];
+        if self.eq_in {
+            for ch in 0..2 {
+                for f in self.f[ch].iter_mut() {
+                    out[ch] = f.tick(out[ch]);
+                }
+            }
+        }
+        let out_gain = gain(pr[idx::console::OUTPUT]);
+        let sign = if self.phase { -1.0 } else { 1.0 };
+        (out[0] * out_gain * sign, out[1] * out_gain * sign)
+    }
+
+    fn reset(&mut self) {
+        for ch in self.f.iter_mut() {
+            for b in ch.iter_mut() {
+                *b = b.cleared();
+            }
+        }
+    }
+}
+
+/// The Console 73's filters for `pr` at `sr`, for the curve drawing and the response tests.
+pub(crate) fn console_filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 4] {
+    let pr = crate::fx::FxKind::ConsoleEq.clamp_params(*pr);
+    if pr[idx::console::EQ_IN] < 0.5 {
+        return [Biquad::unity(); 4];
+    }
+    let low_hz = console_low_hz(pr[idx::console::LOW_FREQ]);
+    let low = if low_hz > 0.0 {
+        Biquad::make(
+            Shape::LowShelf,
+            low_hz.max(20.0),
+            0.7,
+            pr[idx::console::LOW_GAIN],
+            sr,
+        )
+    } else {
+        Biquad::unity()
+    };
+    let mid = Biquad::make(
+        Shape::Peak,
+        console_mid_hz(pr[idx::console::MID_FREQ]),
+        1.0,
+        pr[idx::console::MID_GAIN],
+        sr,
+    );
+    let high = Biquad::make(
+        Shape::HighShelf,
+        CONSOLE_HIGH_HZ,
+        0.6,
+        pr[idx::console::HIGH_GAIN],
+        sr,
+    );
+    let hp_hz = console_high_pass_hz(pr[idx::console::HIGH_PASS]);
+    let hp = if hp_hz > 0.0 {
+        Biquad::make(Shape::High, hp_hz, 0.707, 0.0, sr)
+    } else {
+        Biquad::unity()
+    };
+    [low, mid, high, hp]
+}
+
+// ---------------------------------------------------------------------------------------------
+// Graphic 560
+// ---------------------------------------------------------------------------------------------
+
+/// The ten-band graphic equaliser: fixed octave centres and ±12 dB per band, with the IN switch.
+#[derive(Clone, Debug)]
+pub(crate) struct Graphic {
+    f: [[Biquad; 10]; 2],
+    on: bool,
+}
+
+impl Graphic {
+    fn new(_sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        Self {
+            f: [[Biquad::unity(); 10]; 2],
+            on: pr[idx::graphic::IN] >= 0.5,
+        }
+    }
+
+    fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS], sr: f32) {
+        self.on = pr[idx::graphic::IN] >= 0.5;
+        let filters: [Biquad; 10] = std::array::from_fn(|b| {
+            if self.on {
+                // A fixed Q of just over one octave's worth: the bands overlap like the
+                // hardware's proportional-Q network, without a dead gap between them.
+                Biquad::make(Shape::Peak, GRAPHIC_HZ[b], 1.3, pr[b], sr)
+            } else {
+                Biquad::unity()
+            }
+        });
+        for ch in self.f.iter_mut() {
+            for (old, n) in ch.iter_mut().zip(filters) {
+                *old = old.retuned(n);
+            }
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        if !self.on {
+            return (l, r);
+        }
+        let mut out = [l, r];
+        for ch in 0..2 {
+            for f in self.f[ch].iter_mut() {
+                out[ch] = f.tick(out[ch]);
+            }
+        }
+        (out[0], out[1])
+    }
+
+    fn reset(&mut self) {
+        for ch in self.f.iter_mut() {
+            for b in ch.iter_mut() {
+                *b = b.cleared();
+            }
+        }
+    }
+}
+
+/// The Graphic 560's filters for `pr` at `sr`, for the curve drawing and the response tests.
+pub(crate) fn graphic_filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 10] {
+    let pr = crate::fx::FxKind::GraphicEq.clamp_params(*pr);
+    let on = pr[idx::graphic::IN] >= 0.5;
+    std::array::from_fn(|b| {
+        if on {
+            Biquad::make(Shape::Peak, GRAPHIC_HZ[b], 1.3, pr[b], sr)
+        } else {
+            Biquad::unity()
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The state behind the new effects
+// ---------------------------------------------------------------------------------------------
+
+/// The audio state of one of the new analog units.
+#[derive(Clone, Debug)]
+pub(crate) enum AnalogState {
+    Fet(Fet),
+    Opto(Opto),
+    Bus(Bus),
+    Dbx(Dbx),
+    Console(Console),
+    Graphic(Graphic),
+}
+
+impl AnalogState {
+    /// The state for a new effect of `kind`.
+    pub(crate) fn new(kind: crate::fx::FxKind, params: &[f32; MAX_FX_PARAMS], sr: f32) -> Self {
+        use crate::fx::FxKind;
+        match kind {
+            FxKind::Fet76 => Self::Fet(Fet::new(sr, params)),
+            FxKind::Opto2a => Self::Opto(Opto::new(sr, params)),
+            FxKind::BusVca => Self::Bus(Bus::new(sr, params)),
+            FxKind::ClassicVca => Self::Dbx(Dbx::new(sr, params)),
+            FxKind::ConsoleEq => Self::Console(Console::new(sr, params)),
+            FxKind::GraphicEq => Self::Graphic(Graphic::new(sr, params)),
+            _ => Self::Fet(Fet::new(sr, params)),
+        }
+    }
+
+    /// New parameters: filters move without a click and the time constants follow.
+    pub(crate) fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS], sr: f32) {
+        match self {
+            Self::Fet(s) => s.retune(pr),
+            Self::Opto(s) => s.retune(pr),
+            Self::Bus(s) => s.retune(pr),
+            Self::Dbx(s) => s.retune(pr),
+            Self::Console(s) => s.retune(pr, sr),
+            Self::Graphic(s) => s.retune(pr, sr),
+        }
+    }
+
+    /// One stereo sample.
+    #[inline]
+    pub(crate) fn process(
+        &mut self,
+        pr: &[f32; MAX_FX_PARAMS],
+        l: f32,
+        r: f32,
+    ) -> (f32, f32) {
+        match self {
+            Self::Fet(s) => s.process(pr, l, r),
+            Self::Opto(s) => s.process(pr, l, r),
+            Self::Bus(s) => s.process(pr, l, r),
+            Self::Dbx(s) => s.process(pr, l, r),
+            Self::Console(s) => s.process(pr, l, r),
+            Self::Graphic(s) => s.process(pr, l, r),
+        }
+    }
+
+    /// Gain reduction in dB (0 or more): the FET, opto, bus and classic VCA show it; the EQs
+    /// take no level down.
+    pub(crate) fn reduction_db(&self) -> f32 {
+        match self {
+            Self::Fet(s) => s.reduction.max(0.0),
+            Self::Opto(s) => s.reduction.max(0.0),
+            Self::Bus(s) => s.reduction.max(0.0),
+            Self::Dbx(s) => s.reduction[0].max(s.reduction[1]).max(0.0),
+            Self::Console(_) | Self::Graphic(_) => 0.0,
+        }
+    }
+
+    /// Clears the filters and the envelope: a stopped effect starts silent, as a new one does.
+    pub(crate) fn reset(&mut self) {
+        match self {
+            Self::Fet(s) => s.reset(),
+            Self::Opto(s) => s.reset(),
+            Self::Bus(s) => s.reset(),
+            Self::Dbx(s) => s.reset(),
+            Self::Console(s) => s.reset(),
+            Self::Graphic(s) => s.reset(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SR: f32 = 48_000.0;
+
+    fn params(kind: crate::fx::FxKind, set: &[(usize, f32)]) -> [f32; MAX_FX_PARAMS] {
+        let mut p = kind.defaults();
+        for (i, v) in set {
+            p[*i] = *v;
+        }
+        kind.clamp_params(p)
+    }
+
+    /// Runs the effect over a sine and returns its RMS gain in dB (after settling).
+    fn tone_gain_db(kind: crate::fx::FxKind, set: &[(usize, f32)], hz: f32, amp: f32) -> f32 {
+        let mut fx = crate::fx::Fx::new(kind, params(kind, set), false, SR);
+        let n = SR as usize;
+        let (mut e_in, mut e_out) = (0f64, 0f64);
+        for i in 0..n {
+            let x = amp * (std::f32::consts::TAU * hz * i as f32 / SR).sin();
+            let (y, _) = fx.process(x, x);
+            if i > n / 2 {
+                e_in += f64::from(x * x);
+                e_out += f64::from(y * y);
+            }
+        }
+        (10.0 * (e_out / e_in.max(1e-30)).log10()) as f32
+    }
+
+    /// Runs the effect over silence and returns the reduction it settles at (dB, positive).
+    fn settled_reduction(kind: crate::fx::FxKind, set: &[(usize, f32)], amp: f32) -> f32 {
+        let mut fx = crate::fx::Fx::new(kind, params(kind, set), false, SR);
+        for i in 0..(SR as usize) {
+            let x = amp * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+            fx.process(x, x);
+        }
+        fx.reduction_db()
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // FET 76
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn fet_defaults_are_flat_below_threshold_and_the_stepped_times_follow_the_table() {
+        // The conversion table's stepped times: 1 = 0.8 ms … 7 = 20 µs, and 1 = 1.1 s … 7 = 50 ms.
+        assert_eq!(fet_attack_ms(0.0), 0.8);
+        assert_eq!(fet_attack_ms(6.0), 0.02);
+        assert!(fet_attack_ms(0.0) > fet_attack_ms(3.0) && fet_attack_ms(3.0) > fet_attack_ms(6.0));
+        assert_eq!(fet_release_ms(0.0), 1_100.0);
+        assert_eq!(fet_release_ms(6.0), 50.0);
+        assert_eq!(fet_ratio(0.0), 4.0);
+        assert_eq!(fet_ratio(4.0), 20.0);
+        // A quiet signal is not touched: the threshold is fixed at 0 dBFS.
+        let quiet = tone_gain_db(crate::fx::FxKind::Fet76, &[], 1_000.0, 0.02);
+        assert!(quiet.abs() < 0.1, "{quiet}");
+    }
+
+    #[test]
+    fn fet_gain_reduction_matches_the_ratio_curve_and_input_output_split_the_make_up() {
+        // The table splits Logic's Input Gain into INPUT and its Make Up into OUTPUT. 20 dB into
+        // the fixed threshold at 12:1 asks for 20 × (1 - 1/12) = 18.33 dB reduction.
+        let red = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::INPUT, 20.0), (idx::fet::RATIO, 2.0)], 1.0);
+        assert!((red - 18.33).abs() < 0.8, "reduction {red:.2} dB");
+        // INPUT +20 and OUTPUT +20: the same reduction, and the level comes back up.
+        let out = tone_gain_db(
+            crate::fx::FxKind::Fet76,
+            &[(idx::fet::INPUT, 20.0), (idx::fet::RATIO, 2.0), (idx::fet::OUTPUT, 20.0)],
+            1_000.0,
+            0.25,
+        );
+        let in_only = tone_gain_db(
+            crate::fx::FxKind::Fet76,
+            &[(idx::fet::INPUT, 20.0), (idx::fet::RATIO, 2.0)],
+            1_000.0,
+            0.25,
+        );
+        assert!((out - in_only - 20.0).abs() < 0.7, "output {out:.1}, input {in_only:.1}");
+        // "All" is the hardest button; 4:1 is the gentlest.
+        let all = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::INPUT, 20.0), (idx::fet::RATIO, 4.0)], 1.0);
+        assert!(all > red, "{all} vs {red}");
+    }
+
+    #[test]
+    fn fet_release_is_programme_dependent_and_faster_at_its_stepped_positions() {
+        // A short burst releases more quickly than a long one at the same setting.
+        let after_burst = |burst: usize| {
+            let mut fx = crate::fx::Fx::new(
+                crate::fx::FxKind::Fet76,
+                params(crate::fx::FxKind::Fet76, &[(idx::fet::INPUT, 24.0)]),
+                false,
+                SR,
+            );
+            for i in 0..SR as usize * 2 {
+                let loud = i < burst;
+                let x = if loud { 0.9 } else { 0.0 };
+                fx.process(x, x);
+            }
+            fx.reduction_db()
+        };
+        let short = after_burst(200);
+        let long = after_burst(24_000);
+        assert!(short < long * 0.5, "short {short:.2} long {long:.2}");
+        // Release 7 (50 ms) has let go much more than release 1 (1.1 s) after the same pause.
+        let release = |step: f32| {
+            let mut p = params(
+                crate::fx::FxKind::Fet76,
+                &[(idx::fet::INPUT, 24.0), (idx::fet::RELEASE, step)],
+            );
+            p[idx::fet::ATTACK] = 6.0;
+            let mut fx = crate::fx::Fx::new(crate::fx::FxKind::Fet76, p, false, SR);
+            for i in 0..24_000 {
+                fx.process(0.9 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin(), 0.0);
+            }
+            for _ in 0..2_400 {
+                fx.process(0.0, 0.0);
+            }
+            fx.reduction_db()
+        };
+        assert!(release(6.0) < release(0.0), "{} vs {}", release(6.0), release(0.0));
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Opto 2A
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn opto_peak_reduction_moves_the_threshold_and_gain_makes_up_the_level() {
+        assert_eq!(opto_threshold_db(0.0), 0.0);
+        assert_eq!(opto_threshold_db(100.0), -50.0);
+        assert_eq!(opto_gain_db(100.0), 40.0);
+        // More PEAK REDUCTION compresses more.
+        let soft = settled_reduction(crate::fx::FxKind::Opto2a, &[(idx::opto::PEAK_REDUCTION, 20.0)], 1.0);
+        let hard = settled_reduction(crate::fx::FxKind::Opto2a, &[(idx::opto::PEAK_REDUCTION, 90.0)], 1.0);
+        assert!(hard > soft + 5.0, "soft {soft:.2} hard {hard:.2}");
+        // GAIN 0 is no make-up, GAIN 100 is +40 dB (measured on a signal below threshold).
+        let g0 = tone_gain_db(crate::fx::FxKind::Opto2a, &[(idx::opto::GAIN, 0.0)], 1_000.0, 0.001);
+        let g100 = tone_gain_db(crate::fx::FxKind::Opto2a, &[(idx::opto::GAIN, 100.0)], 1_000.0, 0.001);
+        assert!(g0.abs() < 0.1, "{g0}");
+        assert!((g100 - 40.0).abs() < 0.2, "{g100}");
+    }
+
+    #[test]
+    fn opto_limit_compresses_harder_than_comp_and_its_release_has_two_stages() {
+        let comp = settled_reduction(crate::fx::FxKind::Opto2a, &[(idx::opto::PEAK_REDUCTION, 80.0), (idx::opto::MODE, 0.0)], 1.0);
+        let limit = settled_reduction(crate::fx::FxKind::Opto2a, &[(idx::opto::PEAK_REDUCTION, 80.0), (idx::opto::MODE, 1.0)], 1.0);
+        assert!(limit > comp + 1.0, "comp {comp:.2} limit {limit:.2}");
+        // Two-stage release: a short burst is released much faster than a sustained one.
+        let released = |burst: usize| {
+            let mut fx = crate::fx::Fx::new(
+                crate::fx::FxKind::Opto2a,
+                params(crate::fx::FxKind::Opto2a, &[(idx::opto::PEAK_REDUCTION, 90.0)]),
+                false,
+                SR,
+            );
+            for i in 0..SR as usize * 3 {
+                let loud = i < burst;
+                fx.process(if loud { 0.9 } else { 0.0 }, 0.0);
+            }
+            fx.reduction_db()
+        };
+        let short = released(1_000);
+        let long = released(48_000);
+        assert!(short < long * 0.6, "short {short:.2} long {long:.2}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Bus VCA
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn bus_vca_ratios_and_make_up_follow_the_table() {
+        let red = |ratio: f32| {
+            settled_reduction(
+                crate::fx::FxKind::BusVca,
+                &[(idx::bus::THRESHOLD, 0.0), (idx::bus::RATIO, ratio), (idx::bus::ATTACK, 2.0), (idx::bus::RELEASE, 0.0)],
+                1.0,
+            )
+        };
+        // At 0 dBFS with a 0 dBFS threshold there is no reduction; drive 0.2 more.
+        // Use the engine's own ratio helpers for the stepped contract.
+        assert_eq!(bus_ratio(0.0), 2.0);
+        assert_eq!(bus_ratio(1.0), 4.0);
+        assert_eq!(bus_ratio(2.0), 10.0);
+        assert_eq!(bus_attack_ms(0.0), 0.1);
+        assert_eq!(bus_attack_ms(5.0), 30.0);
+        assert_eq!(bus_release_ms(0.0), Some(100.0));
+        assert_eq!(bus_release_ms(4.0), None, "Auto has no fixed time");
+        let two = red(0.0);
+        let ten = red(2.0);
+        assert!(ten > two, "2:1 {two:.2}, 10:1 {ten:.2}");
+    }
+
+    #[test]
+    fn bus_vca_threshold_sets_the_knee_and_side_chain_high_pass_ignores_the_lows() {
+        let at = |threshold: f32| {
+            tone_gain_db(
+                crate::fx::FxKind::BusVca,
+                &[(idx::bus::THRESHOLD, threshold), (idx::bus::RATIO, 1.0), (idx::bus::ATTACK, 0.0), (idx::bus::RELEASE, 0.0)],
+                1_000.0,
+                0.3,
+            )
+        };
+        assert!(at(-10.0) < at(10.0) - 0.2, "{} vs {}", at(-10.0), at(10.0));
+        // The side-chain high-pass makes a 60 Hz tone compress much less than a 1 kHz one.
+        let low = tone_gain_db(
+            crate::fx::FxKind::BusVca,
+            &[(idx::bus::THRESHOLD, -20.0), (idx::bus::RATIO, 1.0), (idx::bus::SC_HPF, 1.0)],
+            60.0,
+            0.9,
+        );
+        let mid = tone_gain_db(
+            crate::fx::FxKind::BusVca,
+            &[(idx::bus::THRESHOLD, -20.0), (idx::bus::RATIO, 1.0), (idx::bus::SC_HPF, 1.0)],
+            1_000.0,
+            0.9,
+        );
+        assert!(low > mid + 3.0, "60 Hz {low:.2}, 1 kHz {mid:.2}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Classic VCA
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn classic_vca_is_hard_knee_until_over_easy_and_infinity_at_the_top() {
+        // Over-easy bends the curve around the threshold: a level a little below it is already
+        // being reduced, where the hard knee is still at 0 dB.
+        let near = |overeasy: f32| {
+            settled_reduction(
+                crate::fx::FxKind::ClassicVca,
+                &[(idx::dbx::THRESHOLD, -20.0), (idx::dbx::COMPRESSION, 4.0), (idx::dbx::OVEREASY, overeasy)],
+                0.08,
+            )
+        };
+        assert!(near(1.0) > near(0.0) + 0.2, "overeasy {} hard {}", near(1.0), near(0.0));
+        assert!(near(0.0) < 0.05, "a hard knee is at 0 below the threshold: {}", near(0.0));
+        // COMPRESSION at the top of the dial is infinity: a 6 dB over drives it down hard.
+        let inf = settled_reduction(
+            crate::fx::FxKind::ClassicVca,
+            &[(idx::dbx::THRESHOLD, -20.0), (idx::dbx::COMPRESSION, DBX_MAX_RATIO)],
+            1.0,
+        );
+        assert!(inf > 7.0, "infinity {inf:.2}");
+    }
+
+    #[test]
+    fn classic_vca_stereo_link_ducks_both_channels_and_free_stereo_does_not() {
+        let run = |stereo: f32| {
+            let mut fx = crate::fx::Fx::new(
+                crate::fx::FxKind::ClassicVca,
+                params(
+                    crate::fx::FxKind::ClassicVca,
+                    &[(idx::dbx::THRESHOLD, -24.0), (idx::dbx::COMPRESSION, 8.0), (idx::dbx::STEREO, stereo)],
+                ),
+                false,
+                SR,
+            );
+            let mut right = 0f32;
+            for i in 0..48_000 {
+                let t = std::f32::consts::TAU * 1_000.0 * i as f32 / SR;
+                let (_, r) = fx.process(0.9 * t.sin(), 0.3 * t.sin());
+                if i > 24_000 {
+                    right = right.max(r.abs());
+                }
+            }
+            right
+        };
+        // Linked: the loud left pulls the right down too. Free: the right keeps its level.
+        let linked = run(1.0);
+        let free = run(0.0);
+        assert!(linked < free * 0.8, "linked {linked:.3} free {free:.3}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Console 73
+    // -----------------------------------------------------------------------------------------
+
+    fn eq_response(kind: crate::fx::FxKind, set: &[(usize, f32)], hz: f32) -> f32 {
+        let p = params(kind, set);
+        let filters = match kind {
+            crate::fx::FxKind::ConsoleEq => console_filters(&p, SR).to_vec(),
+            crate::fx::FxKind::GraphicEq => graphic_filters(&p, SR).to_vec(),
+            _ => Vec::new(),
+        };
+        filters.iter().map(|b| b.response_db(hz, SR)).sum()
+    }
+
+    #[test]
+    fn console_73_bands_are_the_stepped_board_frequencies_and_the_gains_are_their_ranges() {
+        assert_eq!(console_low_hz(0.0), 0.0);
+        assert_eq!(console_low_hz(4.0), 220.0);
+        assert_eq!(console_mid_hz(0.0), 360.0);
+        assert_eq!(console_mid_hz(5.0), 7_200.0);
+        assert_eq!(console_high_pass_hz(0.0), 0.0);
+        assert_eq!(console_high_pass_hz(4.0), 300.0);
+        // +16 dB of low shelf at 110 Hz lifts what is below it and leaves the top alone.
+        let low = eq_response(
+            crate::fx::FxKind::ConsoleEq,
+            &[(idx::console::LOW_FREQ, 3.0), (idx::console::LOW_GAIN, 16.0)],
+            40.0,
+        );
+        assert!(low > 12.0 && low < 18.0, "{low}");
+        assert!(eq_response(crate::fx::FxKind::ConsoleEq, &[(idx::console::LOW_GAIN, 16.0), (idx::console::LOW_FREQ, 3.0)], 5_000.0).abs() < 0.5);
+        // The mid bell at 1.6 kHz is +18 dB at its centre, fixed Q.
+        let mid = eq_response(
+            crate::fx::FxKind::ConsoleEq,
+            &[(idx::console::MID_FREQ, 2.0), (idx::console::MID_GAIN, 18.0)],
+            1_600.0,
+        );
+        assert!(mid > 16.0 && mid < 19.0, "{mid}");
+        // The 12 kHz high shelf: +16 dB at the top.
+        let high = eq_response(
+            crate::fx::FxKind::ConsoleEq,
+            &[(idx::console::HIGH_GAIN, 16.0)],
+            16_000.0,
+        );
+        assert!(high > 12.0 && high < 17.0, "{high}");
+        // High-pass 300 Hz cuts 50 Hz by more than 12 dB and leaves 5 kHz alone.
+        let cut = eq_response(
+            crate::fx::FxKind::ConsoleEq,
+            &[(idx::console::HIGH_PASS, 4.0)],
+            50.0,
+        );
+        assert!(cut < -12.0, "{cut}");
+        assert!(eq_response(crate::fx::FxKind::ConsoleEq, &[(idx::console::HIGH_PASS, 4.0)], 5_000.0).abs() < 0.5);
+        // EQ IN off is exactly flat, and PHASE inverts the audio without EQ.
+        for hz in [50.0, 1_600.0, 12_000.0] {
+            assert_eq!(eq_response(crate::fx::FxKind::ConsoleEq, &[(idx::console::EQ_IN, 0.0), (idx::console::LOW_GAIN, 16.0), (idx::console::MID_GAIN, 18.0)], hz), 0.0);
+        }
+    }
+
+    #[test]
+    fn console_73_is_exactly_flat_at_its_defaults_and_the_phase_switch_is_a_polarity_flip() {
+        let mut flat = crate::fx::Fx::new(
+            crate::fx::FxKind::ConsoleEq,
+            params(crate::fx::FxKind::ConsoleEq, &[]),
+            false,
+            SR,
+        );
+        let mut phase = crate::fx::Fx::new(
+            crate::fx::FxKind::ConsoleEq,
+            params(crate::fx::FxKind::ConsoleEq, &[(idx::console::PHASE, 1.0)]),
+            false,
+            SR,
+        );
+        for i in 0..1_000 {
+            let x = if i % 2 == 0 { 0.3 } else { -0.2 };
+            assert!((flat.process(x, -x).0 - x).abs() < 1e-6);
+            assert!((phase.process(x, -x).0 + x).abs() < 1e-6);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Graphic 560
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn graphic_560_ten_bands_hit_their_centres_at_plus_and_minus_12_db() {
+        assert_eq!(GRAPHIC_HZ.len(), idx::graphic::BANDS);
+        for (b, hz) in GRAPHIC_HZ.iter().enumerate() {
+            let boost = eq_response(crate::fx::FxKind::GraphicEq, &[(b, 12.0)], *hz);
+            assert!((boost - 12.0).abs() < 0.7, "band {b} at {hz} Hz: {boost:.2}");
+            let cut = eq_response(crate::fx::FxKind::GraphicEq, &[(b, -12.0)], *hz);
+            assert!((cut + 12.0).abs() < 0.7, "band {b} at {hz} Hz: {cut:.2}");
+        }
+        // In is flat, Out bypasses the filters.
+        for hz in [31.0, 1_000.0, 16_000.0] {
+            assert_eq!(eq_response(crate::fx::FxKind::GraphicEq, &[], hz), 0.0);
+            assert_eq!(eq_response(crate::fx::FxKind::GraphicEq, &[(idx::graphic::IN, 0.0), (4, 12.0)], hz), 0.0);
+        }
+    }
+
+    #[test]
+    fn graphic_560_bands_are_a_fixed_octave_apart_and_neighbours_barely_move() {
+        let boost_1k = eq_response(crate::fx::FxKind::GraphicEq, &[(5, 12.0)], 1_000.0);
+        let at_500 = eq_response(crate::fx::FxKind::GraphicEq, &[(5, 12.0)], 500.0);
+        let at_2k = eq_response(crate::fx::FxKind::GraphicEq, &[(5, 12.0)], 2_000.0);
+        assert!(boost_1k > 11.5);
+        assert!(at_500 < 6.0 && at_2k < 6.0, "{at_500} {at_2k}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Every analog effect: the common contracts
+    // -----------------------------------------------------------------------------------------
+
+    const ANALOG: [crate::fx::FxKind; 6] = [
+        crate::fx::FxKind::Fet76,
+        crate::fx::FxKind::Opto2a,
+        crate::fx::FxKind::BusVca,
+        crate::fx::FxKind::ClassicVca,
+        crate::fx::FxKind::ConsoleEq,
+        crate::fx::FxKind::GraphicEq,
+    ];
+
+    #[test]
+    fn the_analog_units_are_finite_bounded_and_silent_at_rest() {
+        for kind in ANALOG {
+            // NaN becomes the default and out-of-range becomes the range's end (Fx::new clamps).
+            let mut over = kind.defaults();
+            for (slot, info) in over.iter_mut().zip(kind.params()) {
+                *slot = info.max + 1.0;
+            }
+            for values in [[f32::NAN; MAX_FX_PARAMS], [1e30; MAX_FX_PARAMS], over] {
+                let mut fx = crate::fx::Fx::new(kind, values, false, SR);
+                for i in 0..20_000 {
+                    let x = if i % 97 == 0 { 1.0 } else { -0.3 };
+                    let (l, r) = fx.process(x, -x);
+                    assert!(l.is_finite() && r.is_finite() && l.abs() < 1e4, "{kind:?}: {l}");
+                }
+            }
+            // Silence in, silence out, and no reduction at rest.
+            let mut fx = crate::fx::Fx::new(kind, kind.defaults(), false, SR);
+            for _ in 0..48_000 {
+                let (l, r) = fx.process(0.0, 0.0);
+                assert!(l.abs() < 1e-4 && r.abs() < 1e-4, "{kind:?}");
+            }
+            assert_eq!(fx.reduction_db(), 0.0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_bypassed_analog_unit_passes_the_sound_and_has_no_latency() {
+        for kind in ANALOG {
+            let mut fx = crate::fx::Fx::new(kind, kind.defaults(), true, SR);
+            assert_eq!(fx.process(0.3, -0.2), (0.3, -0.2), "{kind:?}");
+            assert_eq!(fx.latency_samples(), 0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn every_analog_unit_has_a_stable_name_and_a_default_parameter_set() {
+        for kind in ANALOG {
+            // Old projects and presets find the kind by its name again.
+            assert_eq!(crate::fx::FxKind::from_name(kind.name()), Some(kind), "{kind:?}");
+            assert!(!kind.params().is_empty());
+            let d = kind.defaults();
+            assert_eq!(kind.clamp_params(d), d);
+        }
+    }
+}

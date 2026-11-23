@@ -51,6 +51,7 @@ fn accent() -> Color32 {
 }
 
 /// A slider the user moved: parameter number, new value, and whether the gesture ended.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Edit {
     pub(crate) param: usize,
     pub(crate) value: f32,
@@ -72,10 +73,16 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
     let (family, name) = match kind {
         // A plug-in has its own window (a LADSPA one `plugin_rack`, a hosted one `plugin_window`).
         FxKind::Plugin => (Family::Filter, "Plug-in"),
-        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq => (Family::Eq, "EQ"),
-        FxKind::Compressor | FxKind::MultiComp | FxKind::Gate | FxKind::Limiter => {
-            (Family::Dynamics, "Dynamics")
-        }
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::ConsoleEq
+        | FxKind::GraphicEq => (Family::Eq, "EQ"),
+        FxKind::Compressor
+        | FxKind::MultiComp
+        | FxKind::Gate
+        | FxKind::Limiter
+        | FxKind::Fet76
+        | FxKind::Opto2a
+        | FxKind::BusVca
+        | FxKind::ClassicVca => (Family::Dynamics, "Dynamics"),
         FxKind::Reverb => (Family::Space, "Space"),
         FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time"),
         FxKind::Overdrive | FxKind::Amp => (Family::Drive, "Drive"),
@@ -100,6 +107,14 @@ fn shot_size_index(value: &str) -> Option<usize> {
 /// The window size of a stock plug-in, from the design mockups: 820×520 for the dynamics
 /// windows, 920×560 for the EQ, filter, delay and multi-band windows.
 fn window_size(kind: FxKind) -> egui::Vec2 {
+    // The analog faceplates are drawn on the board's own 1180-wide rack space, at 1:1 at the
+    // medium size: the body height is the board's plate plus the two bars' padding.
+    if crate::analog_ui::is_analog(kind) {
+        return egui::vec2(
+            1180.0 + 2.0 * crate::analog_ui::SIDE,
+            crate::analog_ui::plate_height(kind) + fx_look::TOP_BAR_H + fx_look::BOTTOM_BAR_H + 14.0,
+        );
+    }
     match kind {
         FxKind::Compressor | FxKind::Gate | FxKind::Limiter => egui::vec2(820.0, 520.0),
         _ => egui::vec2(920.0, 560.0),
@@ -223,21 +238,38 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     ui.layer_id(),
                     egui::emath::TSTransform::new(translation, scale),
                 );
-                display(
-                    ui,
-                    win,
-                    &edited,
-                    track,
-                    slot,
-                    beat,
-                    bpm,
-                    reduction,
-                    input_level,
-                    accent,
-                    &mut view,
-                    &live,
-                    &mut edits,
-                );
+                if crate::analog_ui::is_analog(edited.kind) {
+                    // The analog set's window: the board's hardware faceplate, whose controls
+                    // are the effect's parameters (the design system's chrome stays above and
+                    // below it). There is no knob rack: the faceplate is the rack.
+                    crate::analog_ui::faceplate(
+                        ui,
+                        win,
+                        &mut edited,
+                        track,
+                        ti,
+                        slot,
+                        beat,
+                        reduction,
+                        &mut edits,
+                    );
+                } else {
+                    display(
+                        ui,
+                        win,
+                        &edited,
+                        track,
+                        slot,
+                        beat,
+                        bpm,
+                        reduction,
+                        input_level,
+                        accent,
+                        &mut view,
+                        &live,
+                        &mut edits,
+                    );
+                }
                 top_bar(
                     ui,
                     win,
@@ -249,7 +281,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     &mut view,
                     &mut close,
                 );
-                if edited.kind != FxKind::Amp {
+                if edited.kind != FxKind::Amp && !crate::analog_ui::is_analog(edited.kind) {
                     control_panel(
                         ui,
                         win,
@@ -6179,7 +6211,14 @@ fn visual(
         | FxKind::MultiComp
         | FxKind::Amp
         | FxKind::Reverb
-        | FxKind::Plugin => {}
+        | FxKind::Plugin
+        // The analog set's faceplates are drawn by `crate::analog_ui` in `show`, not here.
+        | FxKind::Fet76
+        | FxKind::Opto2a
+        | FxKind::BusVca
+        | FxKind::ClassicVca
+        | FxKind::ConsoleEq
+        | FxKind::GraphicEq => {}
     }
 }
 
@@ -9509,12 +9548,19 @@ mod tests {
         assert_eq!(pult_text("High Freq", 6.0).as_deref(), Some("16 kHz"));
         assert_eq!(pult_text("Low Boost", 6.0).as_deref(), Some("6.0"));
         assert_eq!(pult_text("Output", 1.0), None);
-        // It is saved by name and opens again with the same settings.
+        // It is saved by name and opens again with the same settings. The unit's shipped name
+        // is the register's "Tube EQ" (the faceplate prints the board's model name, TUBE EQP).
         let (doc, _) = crate::project_io::to_doc(&p);
-        assert_eq!(doc.tracks[0].fx[0].kind, "Pult EQ");
+        assert_eq!(doc.tracks[0].fx[0].kind, "Tube EQ");
         let (back, _) =
             crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
         assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
+        // A project written before the rename still loads as the same unit and setting.
+        let mut old = doc.clone();
+        old.tracks[0].fx[0].kind = "Pult EQ".into();
+        let (old_back, _) =
+            crate::project_io::from_doc(&old, std::path::Path::new("."), &egui::Context::default());
+        assert_eq!(old_back.tracks[0].inserts, p.tracks[0].inserts);
     }
 
     #[test]

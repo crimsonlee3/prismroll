@@ -1221,3 +1221,11 @@ Tilts the spectrum about 1 kHz, the way loudness is perceived: it lifts the high
 The release speed: the curve jumps to a louder level at once and sinks at this rate. A slow release gives you time to examine the spectrum before it disappears; a fast one shows the changes more clearly. = Utklingningshastigheten: kurvan hoppar direkt till en starkare nivå och sjunker i den här takten. En långsam utklingning ger tid att undersöka spektrumet innan det försvinner; en snabb visar ändringarna tydligare.
 Release: falls at {} dB per second. = Utklingning: sjunker {} dB per sekund.
 Freeze stops the sinking and builds up a maximum over time. = Freeze stoppar fallet och bygger upp ett maximum över tid.
+Automated: the lane is playing this control. = Automatiserat: spåret spelar den här kontrollen.
+The effect is on: click to bypass it. = Effekten är på: klicka för att kringgå den.
+Meter: gain reduction, full range. = Mätare: reduktion, full skala.
+Meter: gain reduction, 8 dB range. = Mätare: reduktion, 8 dB-skala.
+Meter: gain reduction, 4 dB range. = Mätare: reduktion, 4 dB-skala.
+Meter off. = Mätare av.
+The reduction ladder's range: 24 dB, then 12 dB. = Reduktionsindikatorns skala: 24 dB, sedan 12 dB.
+Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Fantommatning har ingen betydelse i en plug-in: den här brytaren tillhör hårdvaran.

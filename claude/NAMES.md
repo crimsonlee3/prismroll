@@ -75,7 +75,25 @@ Click · External Instrument.
 Stereo Delay · Echo · Sample Delay · Tap Designer · Prism Verb · Simple Verb · Shape Verb ·
 Convolution Room · Glow · (existing) Channel EQ · Multi-Band EQ · Compressor · Multi-Band
 Compressor · Noise Gate · Limiter · Space D · Tape Delay · Chorus · Phaser · Overdrive · Filter ·
-Amp Designer · Pult EQ.
+Amp Designer.
+
+**Analog set (built 2026-11-23 from the Traven-approved faceplate board,
+`claude/plugin-design/round2/Analog-Faceplates.dc.html`):**
+
+| Shipped name (window, menu, presets) | Faceplate model print | Logic unit it loads from |
+|---|---|---|
+| **FET 76** | FET 76 | Vintage FET compressor circuit |
+| **Opto 2A** | Opto 2A | Vintage Opto compressor circuit |
+| **Bus VCA** | BUS VCA | Vintage VCA compressor circuit |
+| **Classic VCA** | CLASSIC VCA | Classic VCA compressor circuit |
+| **Console EQ** | CONSOLE 73 | Vintage Console EQ |
+| **Graphic EQ** | GRAPHIC 560 | Vintage Graphic EQ |
+| **Tube EQ** | TUBE EQP | Vintage Tube EQ (the old "Pult EQ" — same circuit, renamed; projects
+saved as "Pult EQ" still load) |
+
+The faceplates keep the board's own model prints (Traven's approved artwork); those are our own
+coinage and never a manufacturer's name. `TUBE MEQ` is on the board as the Tube EQP's second
+section and is not built yet.
 
 Renaming one later touches: UI strings, the locale files, `ParamInfo` names, the preset folder and
 the tests that name it. Do it in one commit, and move the entry here in the same commit.
