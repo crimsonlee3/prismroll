@@ -2020,6 +2020,43 @@ mod tests {
         (core, tx, trash)
     }
 
+    /// A stopped transport leaves nothing sounding: the same engine path a dropped sample's
+    /// note goes through. A note held when Pause arrives must be gone, not decaying into the
+    /// next thing the user does.
+    #[test]
+    fn stopping_the_transport_silences_what_is_sounding() {
+        let (mut core, mut tx, mut trash) = offline_engine();
+        let mut out = vec![0.0f32; 1024];
+        tx.push(Command::SetSong(Box::new(prowave_engine::Song::new(
+            vec![prowave_engine::NoteEvent {
+                start_beat: 0.0,
+                end_beat: 32.0,
+                pitch: 60,
+                vel: 100,
+                track: 0,
+            }],
+            vec![prowave_engine::TrackMix::default()],
+        ))))
+        .unwrap();
+        tx.push(Command::SetPosition { beat: 0.0 }).unwrap();
+        tx.push(Command::Play).unwrap();
+        let mut heard = 0.0f32;
+        for _ in 0..40 {
+            core.process(&mut out);
+            heard = heard.max(out.iter().fold(0.0f32, |m, x| m.max(x.abs())));
+            while trash.pop().is_ok() {}
+        }
+        assert!(heard > 0.0, "the note sounds before the stop");
+        tx.push(Command::Pause).unwrap();
+        let mut after = 0.0f32;
+        for _ in 0..20 {
+            core.process(&mut out);
+            after = after.max(out.iter().fold(0.0f32, |m, x| m.max(x.abs())));
+            while trash.pop().is_ok() {}
+        }
+        assert!(after < 1e-6, "silence after Pause, heard {after}");
+    }
+
     /// A sound must not outlive the track that makes it. A dropped sample (or any instrument)
     /// is a player on the engine's strip; when the track is deleted — or the whole project is
     /// replaced — the sync has to give that strip up, or the player keeps its samples loaded
