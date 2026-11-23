@@ -51,6 +51,131 @@ pub enum QuickChoice {
     Original,
 }
 
+/// The two independent answers of the import question (Q21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportOptions {
+    /// Time-stretch the audio to the project's tempo.
+    pub stretch: bool,
+    /// Convert the audio to the project's sample rate.
+    pub convert: bool,
+}
+
+/// The import question, kept in [`UiState`] while its dialog is open (Q21): the files of one
+/// drop, where they will land, and what the question found out about them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportAsk {
+    pub paths: Vec<PathBuf>,
+    pub target: Option<DropTarget>,
+    pub session_rate: u32,
+    pub project_bpm: f64,
+    /// Whether the drop contains a file each choice would change.
+    pub stretch_applies: bool,
+    pub convert_applies: bool,
+    /// The answers the dialog starts from (the remembered ones).
+    pub options: ImportOptions,
+    /// The first audio file's numbers, for the dialog's line.
+    pub file_rate: u32,
+    pub file_bpm: Option<f64>,
+}
+
+/// The remembered answers, used when the question is turned off ("Don't Ask Again").
+pub fn remembered_options() -> ImportOptions {
+    ImportOptions {
+        stretch: crate::view_prefs::import_stretch(),
+        convert: crate::view_prefs::import_convert(),
+    }
+}
+
+/// The question a drop of audio files raises, or `None` when nothing would change or the user
+/// asked not to be asked again. Inspects the audio files of `paths`; a file that cannot be
+/// opened is left to [`import`] to name.
+pub fn begin(
+    p: &Project,
+    paths: &[PathBuf],
+    target: Option<DropTarget>,
+    session_rate: u32,
+) -> Option<ImportAsk> {
+    if paths.is_empty() || !crate::view_prefs::import_ask() {
+        return None;
+    }
+    let project_bpm = f64::from(p.tempo);
+    let mut stretch_applies = false;
+    let mut convert_applies = false;
+    let mut first: Option<(u32, Option<f64>)> = None;
+    for path in paths.iter().filter(|p| crate::import::is_audio_path(p)) {
+        let Ok(ins) = crate::import_convert::inspect(path, session_rate, project_bpm) else {
+            continue;
+        };
+        first.get_or_insert((ins.file_rate, ins.file_bpm));
+        stretch_applies |= ins.stretch_applies();
+        convert_applies |= ins.convert_applies();
+    }
+    if !(stretch_applies || convert_applies) {
+        return None;
+    }
+    let (file_rate, file_bpm) = first?;
+    Some(ImportAsk {
+        paths: paths.to_vec(),
+        target,
+        session_rate,
+        project_bpm,
+        stretch_applies,
+        convert_applies,
+        options: remembered_options(),
+        file_rate,
+        file_bpm,
+    })
+}
+
+/// Carries out the import with the chosen answers: a file that is converted or stretched is
+/// read through a copy at the project's sample rate (see [`crate::import_convert`]); a file that
+/// cannot be prepared is named and left out, and the others still land.
+pub fn import_with(
+    p: &mut Project,
+    paths: &[PathBuf],
+    target: Option<DropTarget>,
+    session_rate: u32,
+    options: ImportOptions,
+    ctx: &egui::Context,
+) -> (String, Vec<(usize, usize)>) {
+    let project_bpm = f64::from(p.tempo);
+    let Some(cache) = crate::import_convert::cache_root() else {
+        return import(p, paths, target, ctx);
+    };
+    let mut prepared = Vec::with_capacity(paths.len());
+    let mut failed = Vec::new();
+    for path in paths {
+        if !crate::import::is_audio_path(path) {
+            prepared.push(path.clone());
+            continue;
+        }
+        match crate::import_convert::prepare(
+            path,
+            session_rate,
+            project_bpm,
+            options.stretch,
+            options.convert,
+            &cache,
+        ) {
+            Ok(out) => prepared.push(out),
+            Err(e) => failed.push(format!(
+                "{}: {e}",
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("a file")
+            )),
+        }
+    }
+    let (mut status, select) = import(p, &prepared, target, ctx);
+    if !failed.is_empty() {
+        status = format!(
+            "{status}; {}",
+            trf("could not read {}", &[&failed.join(", ")])
+        );
+    }
+    (status, select)
+}
+
 /// What the drop should do, given where it landed.
 ///
 /// The Quick Sampler question is asked only for **one** audio file on a software-instrument
@@ -220,6 +345,113 @@ fn import_many(
         parts.join("; ")
     };
     (status, select)
+}
+
+/// Draws the import question while it is open and carries out the answer. Returns whether the
+/// project changed (so the caller records one undo step). The two answers are independent: a
+/// file can be stretched without being converted, or converted without being stretched.
+pub fn show_import_ask(ctx: &egui::Context, p: &mut Project, s: &mut UiState) -> bool {
+    let Some(ask) = s.import_ask.clone() else {
+        return false;
+    };
+    let mut options = ask.options;
+    let mut dont_ask = false;
+    let mut act = None;
+    let cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let name = match ask.paths.as_slice() {
+        [one] => one
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("the file")
+            .to_string(),
+        many => trf("{} files", &[&many.len()]),
+    };
+    let width = 460.0;
+    egui::Window::new(tr("Import Audio"))
+        .id(egui::Id::unique("import_audio_ask"))
+        .title_bar(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .frame(
+            egui::Frame::new()
+                .fill(Color32::from_rgb(32, 35, 38))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(70, 70, 72)))
+                .corner_radius(10)
+                .inner_margin(Margin::same(16)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(width - 32.0);
+            ui.label(
+                RichText::new(tr("Import Audio"))
+                    .strong()
+                    .size(15.0)
+                    .color(Color32::WHITE),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new(name.clone()).color(Color32::from_rgb(200, 204, 210)));
+            ui.add_space(10.0);
+            if ask.convert_applies {
+                ui.label(
+                    RichText::new(format!(
+                        "{} Hz → {} Hz",
+                        ask.file_rate, ask.session_rate
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(160, 166, 174)),
+                );
+                ui.checkbox(&mut options.convert, tr("Convert to Project Sample Rate"));
+            }
+            if ask.stretch_applies {
+                ui.label(
+                    RichText::new(format!(
+                        "{:.1} BPM → {:.1} BPM",
+                        ask.file_bpm.unwrap_or(0.0),
+                        ask.project_bpm
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(160, 166, 174)),
+                );
+                ui.checkbox(&mut options.stretch, tr("Stretch to Project Tempo"));
+            }
+            ui.add_space(6.0);
+            ui.checkbox(&mut dont_ask, tr("Don't Ask Again"));
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let import = egui::Button::new(RichText::new(tr("Import")).color(Color32::WHITE))
+                    .fill(Color32::from_rgb(20, 100, 220))
+                    .corner_radius(5)
+                    .min_size(vec2(90.0, 26.0));
+                if ui.add(import).clicked() {
+                    act = Some(true);
+                }
+                let cancel = egui::Button::new(
+                    RichText::new(tr("Cancel")).color(Color32::WHITE),
+                )
+                .fill(Color32::from_rgb(84, 86, 90))
+                .corner_radius(5)
+                .min_size(vec2(90.0, 26.0));
+                if ui.add(cancel).clicked() {
+                    act = Some(false);
+                }
+            });
+        });
+    if act == Some(true) {
+        if dont_ask {
+            crate::view_prefs::remember_import(options.stretch, options.convert);
+        }
+        let (status, select) = import_with(p, &ask.paths, ask.target, ask.session_rate, options, ctx);
+        s.status = Some(status);
+        if !select.is_empty() {
+            s.tracks.select_many(&select);
+        }
+        s.import_ask = None;
+        return true;
+    }
+    if act == Some(false) || cancel {
+        s.import_ask = None;
+        s.status = Some(tr("Nothing was changed.").to_string());
+    }
+    false
 }
 
 /// The Quick Sampler source for a file, at `root`, looping when `looped`.
@@ -596,6 +828,116 @@ mod tests {
         let sampler = p.tracks[0].sampler.as_ref().expect("Optimized loaded it");
         assert!(sampler.quick.normalise);
         assert!(s.quick_sampler_ask.is_none(), "the question closed");
+    }
+
+    #[test]
+    fn a_44_1_file_into_a_48_project_asks_and_converting_lands_a_sample_accurate_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("loop.wav");
+        // One second at 44.1 kHz (tone_wav writes 48 kHz, so this file is written here).
+        let frames = 44_100usize;
+        let mut v = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (std::f32::consts::TAU * 220.0 * i as f32 / 44_100.0).sin() * 0.2;
+            v.push(s);
+            v.push(s);
+        }
+        prowave_engine::write_wav(&src, &v, 44_100).unwrap();
+        let before = std::fs::read(&src).unwrap();
+        let ctx = egui::Context::default();
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Audio);
+        let target = DropTarget {
+            track: 0,
+            bar: 5,
+            beat: p.bar_to_beats(4.0),
+        };
+        let ask = begin(&p, &[src.clone()], Some(target), 48_000).expect("the question is asked");
+        assert!(ask.convert_applies, "44.1 into 48 asks to convert");
+        let (status, select) = import_with(
+            &mut p,
+            &[src.clone()],
+            Some(target),
+            48_000,
+            ImportOptions {
+                stretch: false,
+                convert: true,
+            },
+            &ctx,
+        );
+        assert_eq!(select.len(), 1, "{status}");
+        let (ti, ri) = select[0];
+        let audio = p.tracks[ti].regions[ri].audio.as_ref().expect("an audio region");
+        assert_eq!(audio.file.sample_rate, 48_000, "the region plays the converted copy");
+        assert_eq!(audio.file.frames, 48_000, "one second at the project rate");
+        assert_eq!(p.tracks[ti].regions[ri].start_bar, 5.0, "still at the drop bar");
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            before,
+            "the user's file is untouched"
+        );
+    }
+
+    #[test]
+    fn keeping_original_imports_the_source_file_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("loop.wav");
+        let frames = 44_100usize;
+        let v: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let s = (std::f32::consts::TAU * 220.0 * i as f32 / 44_100.0).sin() * 0.2;
+                [s, s]
+            })
+            .collect();
+        prowave_engine::write_wav(&src, &v, 44_100).unwrap();
+        let before = std::fs::read(&src).unwrap();
+        let ctx = egui::Context::default();
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let (status, select) = import_with(
+            &mut p,
+            &[src.clone()],
+            None,
+            48_000,
+            ImportOptions {
+                stretch: false,
+                convert: false,
+            },
+            &ctx,
+        );
+        assert_eq!(select.len(), 1, "{status}");
+        let audio = p.tracks[select[0].0].regions[select[0].1]
+            .audio
+            .as_ref()
+            .expect("an audio region");
+        assert_eq!(audio.file.path, src, "the region points at the original");
+        assert_eq!(std::fs::read(&src).unwrap(), before);
+    }
+
+    #[test]
+    fn dont_ask_again_is_remembered_and_the_setting_turns_it_back_on() {
+        crate::view_prefs::remember_import(false, true);
+        assert!(!crate::view_prefs::import_ask());
+        let (p, target) = rig();
+        let path = PathBuf::from("/tmp/a.wav");
+        assert!(
+            begin(&p, &[path], Some(target), 48_000).is_none(),
+            "the question is not asked again"
+        );
+        assert_eq!(
+            remembered_options(),
+            ImportOptions {
+                stretch: false,
+                convert: true
+            },
+            "the remembered answers are kept"
+        );
+        crate::view_prefs::set_import_ask(true);
+        assert!(crate::view_prefs::import_ask(), "the setting turns it back on");
+        // Leave the shared test state as the other tests expect it.
+        crate::view_prefs::remember_import(true, true);
+        crate::view_prefs::set_import_ask(true);
     }
 
     #[test]

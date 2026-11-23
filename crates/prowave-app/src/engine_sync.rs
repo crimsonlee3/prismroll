@@ -53,6 +53,8 @@ pub struct EngineSync {
     tuning: Option<f32>,
     cycle: (bool, f64, f64),
     master: Option<f32>,
+    /// The Stereo Out's Mono / Stereo format last sent (Q28).
+    master_format: Option<prowave_engine::ChannelFormat>,
     position: Option<f64>,
     mixes: Vec<Mix>,
     /// Last synth patch sent for each track (re-sent whenever the Library changes it).
@@ -950,6 +952,7 @@ impl EngineSync {
             tuning: None,
             cycle: (false, 0.0, 0.0),
             master: None,
+            master_format: None,
             position: None,
             mixes: Vec::new(),
             patches: Vec::new(),
@@ -1164,6 +1167,16 @@ impl EngineSync {
             })
         {
             self.master = Some(p.master_vol);
+        }
+        // Q28: the Stereo Out's Mono / Stereo format; the engine folds the whole mix at the
+        // output stage, at the next block boundary.
+        let master_format = p.master_format();
+        if self.master_format != Some(master_format)
+            && self.send(Command::SetMasterFormat {
+                format: master_format,
+            })
+        {
+            self.master_format = Some(master_format);
         }
         // Library patches: send each track's synth patch whenever it changes. Stop at the
         // first rejection so `patches` stays indexed by track; the rest go next frame.

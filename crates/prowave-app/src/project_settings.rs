@@ -214,6 +214,18 @@ fn appearance(ui: &mut egui::Ui) {
             ui.ctx().request_repaint();
         }
     });
+    // Q21: whether the stretch / sample-rate question is asked on import; checking it again is
+    // the reset after "Don't Ask Again".
+    ui.horizontal(|ui| {
+        let mut ask = crate::view_prefs::import_ask();
+        if ui
+            .checkbox(&mut ask, tr("Ask When Importing Audio"))
+            .changed()
+        {
+            crate::view_prefs::set_import_ask(ask);
+            ui.ctx().request_repaint();
+        }
+    });
     ui.horizontal(|ui| {
         ui.label(tr("Language"));
         let current = crate::i18n::current();
@@ -480,6 +492,31 @@ mod tests {
         for _ in 0..3 {
             h.frame(vec![], |ui| show(ui.ctx(), p, s));
         }
+    }
+
+    /// Q21: "Don't Ask Again" turns the import question off; this setting turns it back on.
+    #[test]
+    fn the_import_question_preference_toggles() {
+        let mut p = Project::demo();
+        let mut s = crate::UiState::new();
+        s.settings_tab = Some(SettingsTab::General);
+        crate::view_prefs::set_import_ask(true);
+        let mut h = crate::ui_test::Harness::new(900.0, 700.0);
+        h.record_widgets();
+        h.settle(|ui| show(ui.ctx(), &mut p, &mut s));
+        let (_, rect) = h
+            .find_label_rect("Ask When Importing Audio")
+            .expect("the preference is beside the other view preferences");
+        h.click(rect.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert!(
+            !crate::view_prefs::import_ask(),
+            "unchecking stops the question"
+        );
+        h.click(rect.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert!(
+            crate::view_prefs::import_ask(),
+            "checking asks again: the reset"
+        );
     }
 
     /// Q14: the preference beside the other view preferences switches the footer's face from

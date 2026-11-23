@@ -838,6 +838,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
         count_in: p.count_in,
         notes: p.notes.clone(),
         master_vol: p.master_vol,
+        master_format: p.output_format.map(|f| f.name().to_string()),
         master_fx: p
             .master_inserts
             .iter()
@@ -1212,6 +1213,10 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
         .take(crate::side_panes::MAX_NOTES)
         .collect();
     p.master_vol = doc.master_vol.clamp(0.0, 2.0);
+    p.output_format = doc
+        .master_format
+        .as_deref()
+        .and_then(crate::channel_format::ChannelFormat::from_name);
     p.master_inserts = inserts_from_fx_docs(&doc.master_fx, version);
     p.groups = doc
         .groups
@@ -3976,5 +3981,26 @@ mod stack_io_tests {
         let lane4 = t4.auto.lane(target);
         let natural4 = crate::automation::natural(t4, target, lane4[0].value);
         assert!((natural4 - 15.0).abs() < 1e-3, "{natural4}");
+    }
+}
+
+#[cfg(test)]
+mod output_format_tests {
+    use super::*;
+
+    /// Q28: the Stereo Out's Mono / Stereo choice is saved with the project, not with the
+    /// running output device.
+    #[test]
+    fn the_stereo_out_format_survives_saving_and_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut p = Project::demo();
+        p.output_format = Some(crate::channel_format::ChannelFormat::Mono);
+        let path = save_project(&p, &dir.path().join("format")).unwrap();
+        let (q, _) = open_project(&path, &ctx).unwrap();
+        assert_eq!(
+            q.master_format(),
+            crate::channel_format::ChannelFormat::Mono
+        );
     }
 }

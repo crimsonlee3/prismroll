@@ -1466,6 +1466,9 @@ pub struct Project {
     pub position_beats: f64, // 0-based
     pub selected_track: usize,
     pub master_vol: f32,
+    /// The Stereo Out strip's Mono / Stereo format (Q28); `None` is Stereo. Its own field: a
+    /// track's channel format is independent of the output's.
+    pub output_format: Option<ChannelFormat>,
     /// The effects on the Stereo Out strip, in order (they process the whole mix).
     pub master_inserts: Vec<Insert>,
     /// Mix groups; a track's `group` is an index into this list.
@@ -1706,6 +1709,7 @@ impl Project {
             position_beats: 16.0,
             selected_track: 0,
             master_vol: 0.8,
+            output_format: None,
             master_inserts: Vec::new(),
             groups: Vec::new(),
             song_rev: 0,
@@ -2102,6 +2106,11 @@ impl Project {
 
     /// Appends a new track of `kind` (named "Aux 1", "Inst 3"...), selects it and tells the
     /// engine the song changed. Returns its index.
+    /// The Stereo Out's format: the user's Mono / Stereo choice, Stereo until they choose.
+    pub fn master_format(&self) -> ChannelFormat {
+        self.output_format.unwrap_or(ChannelFormat::Stereo)
+    }
+
     pub fn add_track(&mut self, kind: TrackKind) -> usize {
         let n = self.tracks.iter().filter(|t| t.kind == kind).count() + 1;
         let name = match kind {
@@ -2334,6 +2343,63 @@ impl Project {
             end += 1;
         }
         end
+    }
+
+    /// Moves track `from` so it sits before track `to` (a gap index, `0..=len`): everything
+    /// nested under it moves with it. A child of a stack stays under its parent — a drop
+    /// outside the parent's block is clamped to it — and a parent is never dropped inside
+    /// another stack (that drop goes after the whole stack). Returns the moved track's new
+    /// index, or `None` when nothing moves (the same place, or `from` out of range).
+    pub fn move_track(&mut self, from: usize, to: usize) -> Option<usize> {
+        if from >= self.tracks.len() {
+            return None;
+        }
+        let end = self.folder_end(from);
+        let len = end - from;
+        let mut insert = to.min(self.tracks.len());
+        if self.tracks[from].indent > 0 {
+            // A child stays under its parent: the drop is clamped to the parent's block.
+            let parent = (0..from)
+                .rev()
+                .find(|&j| self.tracks[j].indent < self.tracks[from].indent)?;
+            let parent_end = self.folder_end(parent);
+            insert = insert.clamp(parent + 1, parent_end);
+        } else {
+            // A parent is never dropped inside another stack: the drop goes after that stack.
+            let mut j = 0;
+            while j < self.tracks.len() {
+                let block_end = self.folder_end(j);
+                if j < insert && insert < block_end {
+                    insert = block_end;
+                    break;
+                }
+                j = block_end.max(j + 1);
+            }
+        }
+        // Dropping the block where it already is (or inside itself) changes nothing.
+        if insert >= from && insert <= end {
+            return None;
+        }
+        let new_from = if insert > end { insert - len } else { insert };
+        if new_from == from {
+            return None;
+        }
+        let selected = self.selected_track;
+        let block: Vec<Track> = self.tracks.drain(from..end).collect();
+        self.tracks.splice(new_from..new_from, block);
+        // The selection follows the track: a selected track inside the block keeps its place
+        // relative to the moved track; one outside keeps its identity through the shift.
+        self.selected_track = if selected >= from && selected < end {
+            new_from + (selected - from)
+        } else {
+            let mut s = if selected >= end { selected - len } else { selected };
+            if s >= new_from {
+                s += len;
+            }
+            s
+        };
+        self.song_rev = self.song_rev.wrapping_add(1);
+        Some(new_from)
     }
 
     /// Whether track `i` is hidden because a folder around it is folded.
@@ -3909,6 +3975,46 @@ mod tests {
             .map(|g| g.source.clone());
         assert_eq!(got, Some(Generator::Pattern(PatternParams::melodic())));
     }
+
+    #[test]
+    fn a_track_drag_moves_a_stack_with_its_children_and_keeps_a_child_inside_it() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let names = |p: &Project| p.tracks.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+        let f = p.add_track(TrackKind::Folder);
+        p.tracks[f].name = "Folder".into();
+        for n in ["a", "b"] {
+            let i = p.add_track(TrackKind::Audio);
+            p.tracks[i].name = n.into();
+            p.tracks[i].indent = 1;
+        }
+        let c = p.add_track(TrackKind::Audio);
+        p.tracks[c].name = "c".into();
+        assert_eq!(names(&p), ["Folder", "a", "b", "c"]);
+        // The stack, with both children, moves as one block to the end.
+        assert_eq!(p.move_track(f, 4), Some(1));
+        assert_eq!(names(&p), ["c", "Folder", "a", "b"]);
+        // A child dropped past the stack stays under its parent, after its sibling.
+        p.selected_track = 2;
+        assert_eq!(p.move_track(2, 4), Some(3));
+        assert_eq!(names(&p), ["c", "Folder", "b", "a"]);
+        assert_eq!(p.selected_track, 3, "the selection follows the track");
+        // A parent is never dropped inside another stack: the drop goes after the stack.
+        let g = p.add_track(TrackKind::Folder);
+        p.tracks[g].name = "G".into();
+        let d = p.add_track(TrackKind::Audio);
+        p.tracks[d].name = "d".into();
+        p.tracks[d].indent = 1;
+        let x = p.add_track(TrackKind::Audio);
+        p.tracks[x].name = "x".into();
+        assert_eq!(names(&p), ["c", "Folder", "b", "a", "G", "d", "x"]);
+        // x dropped between G and its child d: the whole G stack is kept together.
+        assert_eq!(p.move_track(x, 2), Some(4));
+        assert_eq!(names(&p), ["c", "Folder", "b", "a", "x", "G", "d"]);
+        // A block dropped where it is changes nothing.
+        assert_eq!(p.move_track(4, 4), None);
+        assert_eq!(p.move_track(4, 5), None);
+    }
 }
 
 #[cfg(test)]
@@ -4243,5 +4349,29 @@ mod stack_tests {
         let mut multi = Insert::new(FxKind::MultiComp);
         assert!(!multi.switch_compressor(FxKind::Fet76));
         assert_eq!(multi.kind, FxKind::MultiComp);
+    }
+}
+
+#[cfg(test)]
+mod output_format_tests {
+    use super::*;
+
+    /// Q28: the Stereo Out's format is the output's own switch, independent of any track's.
+    #[test]
+    fn the_stereo_out_format_is_its_own_mono_switch() {
+        let mut p = Project::empty();
+        assert_eq!(
+            p.master_format(),
+            ChannelFormat::Stereo,
+            "Stereo until the user chooses"
+        );
+        p.output_format = Some(ChannelFormat::Mono);
+        let ti = p.add_track(TrackKind::Audio);
+        assert_eq!(p.master_format(), ChannelFormat::Mono);
+        assert_eq!(
+            p.tracks[ti].channel_format(),
+            Some(ChannelFormat::Stereo),
+            "a track's own format is independent of the output's"
+        );
     }
 }

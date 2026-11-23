@@ -3443,6 +3443,7 @@ dependencies = [
  "prowave-plugin-host",
  "prowave-project",
  "prowave-sfz",
+ "prowave-stretch",
  "rfd",
  "rhai",
  "rtrb",

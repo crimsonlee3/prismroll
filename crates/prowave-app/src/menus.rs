@@ -256,6 +256,7 @@ const VIEW: &[&str] = &[
     "Show Project Notes",
     "Show Movie",
     "Show Media Browser",
+    "Show TrueMIDI",
     "-",
     "Show Toolbar",
     "Customize Toolbar…",
@@ -359,6 +360,7 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Show Quick Help",
     "Show Project Notes",
     "Show Media Browser",
+    "Show TrueMIDI",
     "Check for Updates Automatically",
     "Show Toolbar",
     "Show Track Header",
@@ -530,7 +532,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Rename Track" | "Assign Track Color…" | "Assign Track Icon…" => {
             p.tracks.get(p.selected_track).is_some()
         }
-        "Configure Track Header…" | "Show Master Track" => true,
+        "Configure Track Header…" | "Show Master Track" | "Show TrueMIDI" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
@@ -702,6 +704,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Show Toolbar" => s.show_toolbar,
         "Show Project Notes" => s.show_notes,
         "Show Media Browser" => s.browser.open == Some(crate::file_browser::Tab::Files),
+        "Show TrueMIDI" => s.show_truemidi_window,
         "Check for Updates Automatically" => s.update_auto,
         "Show Tempo Track" => s.tracks.show_tempo,
         "Show Marker Track" => s.tracks.show_markers,
@@ -739,6 +742,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             s.track_dialog = track_dialogs::open_for(label, p);
         }
         "Show Master Track" => p.show_master_track = !p.show_master_track,
+        "Show TrueMIDI" => s.show_truemidi_window = !s.show_truemidi_window,
         "Edit Groups…" => s.show_groups = true,
         // Window > Show Musical Typing (Cmd+K): the computer keyboard plays the selected
         // instrument; closing it lets go of every key.
@@ -1362,7 +1366,8 @@ mod tests {
                     s.show_quick_help,
                     s.show_toolbar,
                     s.show_notes,
-                    s.browser.open
+                    s.browser.open,
+                    s.show_truemidi_window
                 ),
                 s.bottom == Bottom::Mixer,
                 (
@@ -1577,6 +1582,20 @@ mod tests {
             apply(label, &mut p, &mut s);
             assert_eq!(s.window_cmd, Some(cmd), "{label}");
         }
+    }
+
+    /// Q25: TrueMIDI opens outside the piano roll, from the View menu, and closes again.
+    #[test]
+    fn show_truemidi_toggles_its_window() {
+        let (mut p, mut s) = (Project::demo(), crate::UiState::new());
+        assert!(is_checkable("Show TrueMIDI"));
+        assert!(enabled("Show TrueMIDI", &p, &s), "it is always available");
+        apply("Show TrueMIDI", &mut p, &mut s);
+        assert!(s.show_truemidi_window);
+        assert!(checked("Show TrueMIDI", &p, &s));
+        apply("Show TrueMIDI", &mut p, &mut s);
+        assert!(!s.show_truemidi_window);
+        assert!(!checked("Show TrueMIDI", &p, &s));
     }
 
     #[test]

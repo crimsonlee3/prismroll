@@ -25,6 +25,13 @@ pub struct ViewPrefs {
     /// Logic's channel-format symbol (one circle for mono, two linked circles for stereo)
     /// instead of the words. On by default.
     pub format_as_symbols: bool,
+    /// Ask the import question (stretch / sample-rate conversion) on every audio import.
+    /// On by default; "Don't Ask Again" turns it off, the settings window turns it back on.
+    pub import_ask: bool,
+    /// The remembered answer: stretch to the project tempo. On by default.
+    pub import_stretch: bool,
+    /// The remembered answer: convert to the project sample rate. On by default.
+    pub import_convert: bool,
 }
 
 impl Default for ViewPrefs {
@@ -32,6 +39,9 @@ impl Default for ViewPrefs {
         Self {
             browser_width: None,
             format_as_symbols: true,
+            import_ask: true,
+            import_stretch: true,
+            import_convert: true,
         }
     }
 }
@@ -61,6 +71,15 @@ impl ViewPrefs {
                         _ => prefs.format_as_symbols,
                     };
                 }
+                "import_ask" => {
+                    prefs.import_ask = !matches!(value, "off" | "false" | "0");
+                }
+                "import_stretch" => {
+                    prefs.import_stretch = !matches!(value, "off" | "false" | "0");
+                }
+                "import_convert" => {
+                    prefs.import_convert = !matches!(value, "off" | "false" | "0");
+                }
                 _ => {}
             }
         }
@@ -76,6 +95,12 @@ impl ViewPrefs {
         out.push_str(&format!(
             "format_as_symbols = {}\n",
             if self.format_as_symbols { "on" } else { "off" }
+        ));
+        out.push_str(&format!(
+            "import_ask = {}\nimport_stretch = {}\nimport_convert = {}\n",
+            if self.import_ask { "on" } else { "off" },
+            if self.import_stretch { "on" } else { "off" },
+            if self.import_convert { "on" } else { "off" },
         ));
         out
     }
@@ -93,7 +118,16 @@ impl ViewPrefs {
         let mut out = self.to_text();
         for line in existing.lines() {
             let key = line.split('=').next().unwrap_or("").trim();
-            if key.is_empty() || key == "browser_width" || key == "format_as_symbols" {
+            if key.is_empty()
+                || matches!(
+                    key,
+                    "browser_width"
+                        | "format_as_symbols"
+                        | "import_ask"
+                        | "import_stretch"
+                        | "import_convert"
+                )
+            {
                 continue;
             }
             out.push_str(line);
@@ -178,6 +212,41 @@ pub fn set_format_as_symbols(on: bool) {
     prefs.save();
 }
 
+/// Whether the import question is asked (the settings window turns it back on).
+pub fn import_ask() -> bool {
+    global().import_ask
+}
+
+/// The remembered stretch answer, used when the question is not asked.
+pub fn import_stretch() -> bool {
+    global().import_stretch
+}
+
+/// The remembered sample-rate-conversion answer, used when the question is not asked.
+pub fn import_convert() -> bool {
+    global().import_convert
+}
+
+/// "Don't Ask Again": stop asking and keep these two answers for the next import.
+pub fn remember_import(stretch: bool, convert: bool) {
+    let mut prefs = global();
+    prefs.import_ask = false;
+    prefs.import_stretch = stretch;
+    prefs.import_convert = convert;
+    prefs.save();
+}
+
+/// The settings window's "Ask When Importing Audio": turning it back on asks again with the
+/// remembered answers as the starting point.
+pub fn set_import_ask(ask: bool) {
+    let mut prefs = global();
+    if prefs.import_ask == ask {
+        return;
+    }
+    prefs.import_ask = ask;
+    prefs.save();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +256,10 @@ mod tests {
         let prefs = ViewPrefs::default();
         assert_eq!(prefs.browser_width, None, "the pane takes its default width");
         assert!(prefs.format_as_symbols, "Logic's symbol is the default");
+        assert!(
+            prefs.import_ask && prefs.import_stretch && prefs.import_convert,
+            "the import question asks, with both choices on"
+        );
         assert_eq!(ViewPrefs::parse(""), ViewPrefs::default());
     }
 
@@ -195,6 +268,9 @@ mod tests {
         let prefs = ViewPrefs {
             browser_width: Some(321.5),
             format_as_symbols: false,
+            import_ask: false,
+            import_stretch: false,
+            import_convert: true,
         };
         let text = prefs.to_text();
         assert!(text.contains("browser_width = 321.5"), "{text:?}");
@@ -214,6 +290,9 @@ mod tests {
         ViewPrefs {
             browser_width: Some(300.0),
             format_as_symbols: false,
+            import_ask: false,
+            import_stretch: false,
+            import_convert: true,
         }
         .save_to(&path)
         .unwrap();
@@ -228,6 +307,9 @@ mod tests {
             ViewPrefs {
                 browser_width: Some(300.0),
                 format_as_symbols: false,
+                import_ask: false,
+                import_stretch: false,
+                import_convert: true,
             }
         );
     }
