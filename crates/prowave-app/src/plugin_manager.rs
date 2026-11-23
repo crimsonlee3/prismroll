@@ -17,6 +17,11 @@ use crate::plugins;
 use crate::UiState;
 
 const ROW: f32 = 18.0;
+
+/// A `--screenshot` scene opens the LADSPA section, so the picture shows its content and not
+/// only its heading. Never set by the app.
+pub static SHOT_OPEN_LADSPA: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 /// The widths of the Type, Manufacturer and Latency columns; Name takes the rest.
 const COLUMNS: [f32; 3] = [78.0, 150.0, 64.0];
 
@@ -188,6 +193,26 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     });
                 });
             });
+            // The LADSPA section has a strip of its own above the buttons, and the strip is
+            // always drawn. Below the table it was not "under a fold": the table's list fills
+            // the window at the size the window opens at on Traven's machine (640×435 points,
+            // saved zoom 1.10), so the section fell outside the window and could not be reached
+            // at all (QC, build 45). A strip that is part of the layout keeps it on screen at
+            // any size, and its body scrolls so the table keeps its room.
+            egui::Panel::bottom("plugin_manager_ladspa_strip")
+                .resizable(false)
+                .show(ui, |ui| {
+                    egui::CollapsingHeader::new(tr("LADSPA scan"))
+                        .id_salt("plugin_manager_ladspa")
+                        .default_open(SHOT_OPEN_LADSPA.load(std::sync::atomic::Ordering::Relaxed))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("plugin_manager_ladspa_body")
+                                .max_height(160.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| ladspa_problems(ui, &ladspa));
+                        });
+                });
             // The catalog is sorted by manufacturer, so one pass names each once.
             let mut vendors: Vec<&str> = catalog.iter().map(|i| i.vendor.as_str()).collect();
             vendors.sort_by_key(|v| v.to_lowercase());
@@ -271,10 +296,6 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                             );
                         }
                     });
-                ui.add_space(6.0);
-                egui::CollapsingHeader::new(tr("LADSPA scan"))
-                    .id_salt("plugin_manager_ladspa")
-                    .show(ui, |ui| ladspa_problems(ui, &ladspa));
             });
         });
     if !open || done {
@@ -287,8 +308,46 @@ mod tests {
     use super::*;
 
     /// Issue #163's release note: a LADSPA library that could not be read is listed at the
-    /// bottom of the Plugin Manager with the scan folders. "At the bottom" must still be on
-    /// screen: the table above it fills the window, so the section needs to be reachable.
+    /// bottom of the Plugin Manager with the scan folders.
+    ///
+    /// QC, build 45: it could not be reached. The section was drawn below the table, and the
+    /// table's list took the window's room, so at the size the window opens at on Traven's
+    /// machine — 640×435 egui points, saved zoom 1.10 — the heading was under the list and a
+    /// click never got to it (on the installed build QC saw no section in the window at all).
+    /// The old proof ran at 900×600, a size the app never shows him, and it passed while the
+    /// app did not. The section now has a strip of its own above the buttons, and this test
+    /// proves it at **that** size: on screen, and it opens when it is clicked.
+    #[test]
+    fn the_ladspa_scan_section_is_on_screen_at_the_shipped_window_size() {
+        const WIDTH: f32 = 640.0;
+        const HEIGHT: f32 = 435.0;
+        let p = crate::model::Project::demo();
+        let mut s = UiState::new();
+        s.show_plugin_manager = true;
+        let mut h = crate::ui_test::Harness::new(WIDTH, HEIGHT);
+        h.record_widgets();
+        h.settle(|ui| show(ui.ctx(), &p, &mut s));
+        let (_, rect) = h
+            .find_label_rect("LADSPA scan")
+            .expect("the bottom section is drawn");
+        assert!(
+            rect.top() >= 0.0 && rect.bottom() <= HEIGHT + 1.0 && rect.right() <= WIDTH + 1.0,
+            "the LADSPA scan section is outside the {WIDTH}×{HEIGHT} window the app opens at: \
+             {rect:?}"
+        );
+        // Not just painted: opening it shows its content, still inside the window.
+        h.click(rect.center(), |ui| show(ui.ctx(), &p, &mut s));
+        h.settle(|ui| show(ui.ctx(), &p, &mut s));
+        let (_, folders) = h
+            .find_label_rect("Plug-in folders")
+            .expect("the section opened and shows where plug-ins are looked for");
+        assert!(
+            folders.top() >= 0.0 && folders.bottom() <= HEIGHT + 1.0,
+            "the open section is inside the window: {folders:?}"
+        );
+    }
+
+    /// The old, wider proof is kept: the section is on screen at a comfortable size too.
     #[test]
     fn the_ladspa_scan_section_at_the_bottom_is_on_screen() {
         let p = crate::model::Project::demo();
