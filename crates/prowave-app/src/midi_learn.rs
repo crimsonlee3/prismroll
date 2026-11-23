@@ -172,23 +172,23 @@ fn publish(global: &mut Global) {
 /// Asks for the next controller message on `track` to become the mapping of `param` in the
 /// track's effect `slot`. One Learn at a time; beginning another replaces it.
 pub fn begin_learn(track: usize, slot: u8, param: u8) {
-    global().table.begin(track, slot, param);
+    ordered(|| global().table.begin(track, slot, param));
 }
 
 /// Whether a Learn is waiting for its first controller message.
 pub fn pending() -> bool {
-    global().table.pending.is_some()
+    ordered(|| global().table.pending.is_some())
 }
 
 /// The track, effect slot and parameter a pending Learn is waiting for, for the window's
 /// "waiting for a controller" text.
 pub fn pending_target() -> Option<(usize, u8, u8)> {
-    global().table.pending_target()
+    ordered(|| global().table.pending_target())
 }
 
 /// Stops a pending Learn without making a mapping.
 pub fn cancel_learn() {
-    global().table.pending = None;
+    ordered(|| global().table.pending = None);
 }
 
 /// The app's call for every incoming controller message: the mapping of `(track, cc, channel)`
@@ -196,60 +196,130 @@ pub fn cancel_learn() {
 /// the message becomes its mapping first. The caller applies the position to
 /// `AutoTarget::Fx { slot, param }` through the automation path, so Touch/Latch/Write record it.
 pub fn apply(track: usize, cc: u8, channel: u8, value: u8) -> Option<(u8, u8, f32)> {
-    let mut global = global();
-    let result = global.table.apply(track, cc, channel, value);
-    publish(&mut global);
-    result
+    ordered(|| {
+        let mut global = global();
+        let result = global.table.apply(track, cc, channel, value);
+        publish(&mut global);
+        result
+    })
 }
 
 /// Removes the mapping of `param` in `track`'s effect `slot`; true when there was one.
 pub fn clear(track: usize, slot: u8, param: u8) -> bool {
-    let mut global = global();
-    let removed = global.table.clear(track, slot, param);
-    publish(&mut global);
-    removed
+    ordered(|| {
+        let mut global = global();
+        let removed = global.table.clear(track, slot, param);
+        publish(&mut global);
+        removed
+    })
 }
 
 /// Removes every mapping of `track` (when its effects or the track itself go away); returns how
 /// many were removed.
 pub fn clear_track(track: usize) -> usize {
-    let mut global = global();
-    let removed = global.table.clear_track(track);
-    publish(&mut global);
-    removed
+    ordered(|| {
+        let mut global = global();
+        let removed = global.table.clear_track(track);
+        publish(&mut global);
+        removed
+    })
 }
 
 /// Removes every mapping (a new project, or before restoring another project's).
 pub fn clear_all() {
-    let mut global = global();
-    global.table.mappings.clear();
-    global.table.pending = None;
-    publish(&mut global);
+    ordered(|| {
+        let mut global = global();
+        global.table.mappings.clear();
+        global.table.pending = None;
+        publish(&mut global);
+    });
 }
 
 /// Every mapping, in a stable order (by track, then effect, then parameter).
 pub fn mappings() -> &'static [Mapping] {
-    global().published
+    ordered(|| global().published)
 }
 
 /// Replaces the whole table (the project loader). Invalid controllers (a CC above 127 or a
 /// channel above 15) are dropped, duplicates of a `(track, cc, channel)` keep the first, and a
 /// pending Learn is cancelled.
 pub fn replace(mappings: impl IntoIterator<Item = Mapping>) {
-    let mut global = global();
-    global.table.set_mappings(mappings);
-    publish(&mut global);
+    ordered(|| {
+        let mut global = global();
+        global.table.set_mappings(mappings);
+        publish(&mut global);
+    });
+}
+
+/// Runs `f` under the table's test lock unless the current test already holds it. Every entry
+/// point above uses this, so another test's project load (`replace`) or File > New
+/// (`clear_all`) in a parallel run waits for a test that is exercising the table instead of
+/// changing it underneath — the order-dependent failures this seam used to have.
+#[cfg(test)]
+#[inline]
+fn ordered<R>(f: impl FnOnce() -> R) -> R {
+    test_lock_support::serial(f)
+}
+
+/// A normal build has no test lock: the table's own mutex is the only serialisation.
+#[cfg(not(test))]
+#[inline]
+fn ordered<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
+/// The test-only lock behind [`test_lock`]. It is re-entrant for the thread that holds it, so a
+/// test can hold it for a whole save/reopen sequence and still call the table's API.
+#[cfg(test)]
+pub(crate) mod test_lock_support {
+    use std::cell::Cell;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    thread_local! {
+        /// Whether this thread already holds the lock (so [`serial`] must not take it again).
+        static HELD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The lock [`test_lock`] returns: dropping it releases the lock and clears the flag.
+    pub(crate) struct TestGuard(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+    impl Drop for TestGuard {
+        fn drop(&mut self) {
+            HELD.with(|held| held.set(false));
+        }
+    }
+
+    fn mutex() -> &'static Mutex<()> {
+        LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    pub(super) fn lock() -> TestGuard {
+        let guard = match mutex().lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        HELD.with(|held| held.set(true));
+        TestGuard(guard)
+    }
+
+    pub(super) fn serial<R>(f: impl FnOnce() -> R) -> R {
+        if HELD.with(|held| held.get()) {
+            return f();
+        }
+        let _guard = lock();
+        f()
+    }
 }
 
 /// Serialises the tests that touch the process-wide table (the other tests use a local
-/// [`Table`]). Shared with `project_io`'s save/reopen test.
+/// [`Table`]): every entry point above takes this lock in a test build, so a test holding it
+/// cannot be disturbed by another test's project load or File > New. Shared with `project_io`'s
+/// save/reopen test and the file-command tests.
 #[cfg(test)]
-pub(crate) fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    match LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+pub(crate) fn test_lock() -> test_lock_support::TestGuard {
+    test_lock_support::lock()
 }
 
 #[cfg(test)]
