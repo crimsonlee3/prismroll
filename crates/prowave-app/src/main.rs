@@ -2438,11 +2438,15 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                     use prowave_engine::analog::idx;
                     match kind {
                         FxKind::Fet76 => {
-                            fx.params[idx::fet::INPUT] = 12.0;
-                            fx.params[idx::fet::OUTPUT] = -8.0;
-                            fx.params[idx::fet::ATTACK] = 4.0;
-                            fx.params[idx::fet::RELEASE] = 2.0;
-                            fx.params[idx::fet::RATIO] = 1.0;
+                            // The kit's own reference composite settings: INPUT 0.62 of its
+                            // range, OUTPUT 0.72, ATTACK 0.35, RELEASE 0.5, and the ALL ratio
+                            // button lit, so a picture shows the faceplate exactly as the kit
+                            // designed it (the comparison against reference_composite.png).
+                            fx.params[idx::fet::INPUT] = 7.2;
+                            fx.params[idx::fet::OUTPUT] = 30.4;
+                            fx.params[idx::fet::ATTACK] = 2.1;
+                            fx.params[idx::fet::RELEASE] = 3.0;
+                            fx.params[idx::fet::RATIO] = 4.0;
                         }
                         FxKind::Opto2a => {
                             fx.params[idx::opto::PEAK_REDUCTION] = 65.0;

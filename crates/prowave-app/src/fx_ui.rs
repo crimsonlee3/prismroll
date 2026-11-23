@@ -107,11 +107,12 @@ fn shot_size_index(value: &str) -> Option<usize> {
 /// The window size of a stock plug-in, from the design mockups: 820×520 for the dynamics
 /// windows, 920×560 for the EQ, filter, delay and multi-band windows.
 fn window_size(kind: FxKind) -> egui::Vec2 {
-    // The analog faceplates are drawn on the board's own 1180-wide rack space, at 1:1 at the
-    // medium size: the body height is the board's plate plus the two bars' padding.
+    // The analog faceplates are drawn in their own coordinate space, at 1:1 at the medium
+    // size: the board's 1180-wide rack space for the six vector units, and the FET 76 kit's
+    // 892 x 390 (see `analog_ui::plate_width`), plus the two bars' padding.
     if crate::analog_ui::is_analog(kind) {
         return egui::vec2(
-            1180.0 + 2.0 * crate::analog_ui::SIDE,
+            crate::analog_ui::plate_width(kind) + 2.0 * crate::analog_ui::SIDE,
             crate::analog_ui::plate_height(kind) + fx_look::TOP_BAR_H + fx_look::BOTTOM_BAR_H + 14.0,
         );
     }
