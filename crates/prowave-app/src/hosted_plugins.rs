@@ -1156,7 +1156,7 @@ fn on_disk_files() -> Vec<Found> {
 /// Lists one file's plug-ins in a child process. A crash, a refusal or a file that takes
 /// longer than [`SCAN_TIMEOUT`] gives no plug-ins.
 #[cfg(not(test))]
-fn scan_in_child(format: Format, path: &Path) -> Vec<PluginInfo> {
+fn scan_in_child(format: Format, path: &Path) -> Vec<ScannedPlugin> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let Ok(exe) = std::env::current_exe() else {
