@@ -45,6 +45,13 @@ pub fn show(ctx: &egui::Context, s: &mut UiState) {
         // left of centre (QC, item 7 note).
         .min_width(size.x)
         .show(ctx, |ui| {
+            // egui 0.37 floats scroll bars and paints a dormant one at zero opacity, so
+            // `ScrollBarVisibility::AlwaysVisible` alone put an invisible bar on screen (QC,
+            // phase pass 2). A solid bar allocates its strip and is always opaque.
+            ui.style_mut().spacing.scroll.floating = false;
+            // A solid bar painted in the foreground colour is a white stripe across the
+            // window; the widget fill is the quiet grey the rest of the chrome uses.
+            ui.style_mut().spacing.scroll.foreground_color = false;
             ui.label(egui::RichText::new(done.headline()).strong());
             ui.separator();
             egui::ScrollArea::vertical()

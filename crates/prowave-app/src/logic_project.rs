@@ -73,12 +73,34 @@ pub struct Imported {
     pub automation_unplaced: Vec<String>,
 }
 
+/// What the report says about an insert that was matched by display name only. When the names
+/// are equal a "Pro-Q 4 → Pro-Q 4" line tells the reader nothing (QC, phase pass 2), so it says
+/// what actually happened instead.
+fn name_only_note(saved: &str, installed: &str) -> String {
+    if saved == installed {
+        format!("{saved}: matched by display name only, not by its Audio Unit identity")
+    } else {
+        format!("{saved} → {installed}")
+    }
+}
+
+/// `1 track`, `3 tracks` — a report reads as English, not as `1 tracks`.
+fn plural(n: usize, singular: &str) -> String {
+    if n == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{n} {singular}s")
+    }
+}
+
 impl Imported {
     /// What the status line says: tracks, regions, notes, audio, plug-ins, instruments.
     pub fn summary(&self) -> String {
         let mut line = format!(
-            "{} tracks, {} regions, {} notes",
-            self.tracks, self.regions, self.notes
+            "{}, {}, {}",
+            plural(self.tracks, "track"),
+            plural(self.regions, "region"),
+            plural(self.notes, "note")
         );
         if self.audio_regions > 0 {
             line.push_str(&format!(
@@ -125,8 +147,10 @@ impl Imported {
     /// window (QC build 45, finding B). The detail is [`sections`](Self::sections).
     pub fn headline(&self) -> String {
         let mut line = format!(
-            "{} tracks, {} regions, {} notes",
-            self.tracks, self.regions, self.notes
+            "{}, {}, {}",
+            plural(self.tracks, "track"),
+            plural(self.regions, "region"),
+            plural(self.notes, "note")
         );
         if self.audio_regions > 0 {
             line.push_str(&format!(
@@ -529,8 +553,12 @@ fn match_insert(insert: &PluginInsert, catalog: &[hosted_plugins::PluginInfo]) -
             Some((info, how)) => {
                 // The strip gets the plug-in this project used, with the state the project
                 // saved for it put aside for the engine to restore when it loads it.
+                // The save named this insert by display name only, so it was matched by name
+                // rather than by the Audio Unit's identity. When the names are equal a
+                // "Pro-Q 4 → Pro-Q 4" note tells the reader nothing, so say what actually
+                // happened instead (QC, phase pass 2).
                 let substituted = (how == AuMatch::ByName)
-                    .then(|| format!("{} → {}", insert.name.trim(), info.name));
+                    .then(|| name_only_note(insert.name.trim(), &info.name));
                 Matched::Hosted {
                     plugin: hosted_plugins::add(&info, insert.state.clone()),
                     substituted,
@@ -1463,6 +1491,17 @@ fn apply_automation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A save that names its Audio Unit by display name only, matching an installed AU of the
+    /// same name, used to report `Pro-Q 4 → Pro-Q 4` — a line that says nothing.
+    #[test]
+    fn a_name_only_match_with_equal_names_says_what_happened() {
+        assert_eq!(
+            name_only_note("Pro-Q 4", "Pro-Q 4"),
+            "Pro-Q 4: matched by display name only, not by its Audio Unit identity"
+        );
+        assert_eq!(name_only_note("Vocal Rider 2.1", "Vocal Rider 2.2"), "Vocal Rider 2.1 → Vocal Rider 2.2");
+    }
 
     /// The status bar stays one line even when a project has many reasons to give: counts
     /// only, never the item lists, with the reasons in the Import Report (QC build 45, B).
