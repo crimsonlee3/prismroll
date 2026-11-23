@@ -120,9 +120,30 @@
    0
   ],
   "red_zone_from_db": 0,
-  "needle": "dark, pivots bottom centre, long, drawn in code",
+  "needle": "1.5 logical px, #14100e, length 1.12*face_height from pivot, soft 2 px shadow offset right/down, ballistics 300 ms",
   "bezel": "black rounded rect, 6px, with inner shadow",
-  "screw": "small cross-head screw at bottom centre"
+  "screw": "small cross-head screw at bottom centre",
+  "pivot": "face centre x, 0.16*face_height BELOW the face bottom edge (needle base is hidden by the bezel)",
+  "scale_radius_outer": 1.0,
+  "scale_radius_inner": 0.9,
+  "number_radius": 0.76,
+  "radius_unit": "face_height",
+  "db_to_angle_deg_from_vertical": {
+   "-20": -45,
+   "-10": -28,
+   "-7": -17,
+   "-5": -8,
+   "-3": 6,
+   "-1": 24,
+   "0": 36
+  },
+  "red_zone": "arc band from 0 dB (36 deg) to +3 (46 deg), colour #b8392b, 3px",
+  "clip": "everything (ticks, numbers, needle) is clipped to the face rect",
+  "text": [
+   "'dB' centred under the arc at x=face centre, y=face_top+0.78*h",
+   "'VU' at right, x=face right-26, y=face_top+0.3*h"
+  ],
+  "minor_ticks": "2 small ticks between each pair of major ticks"
  },
  "silkscreen": {
   "drawn_in_code": true,

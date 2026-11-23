@@ -33,9 +33,28 @@ for i, lab in enumerate(b['labels']):
     text(lab, b['labels_x'], y+h/2, 10)
 x, y, w, h = M['vu']['rect']
 d.rounded_rectangle([x*S-6*S, y*S-6*S, (x+w)*S+6*S, (y+h)*S+6*S], radius=6*S, fill=(10,10,11,255))
-d.rounded_rectangle([x*S, y*S, (x+w)*S, (y+h)*S], radius=3*S, fill=(222,205,150,255))
-cx, cy = x+w/2, y+h*1.05
-for db, ang in zip([-20,-10,-7,-5,-3,-1,0], [-52,-40,-28,-18,-6,10,20]):
-    a = math.radians(ang-90); d.line([(cx*S+math.cos(a)*(h*0.8)*S, cy*S+math.sin(a)*(h*0.8)*S),(cx*S+math.cos(a)*(h*0.9)*S, cy*S+math.sin(a)*(h*0.9)*S)], fill=(40,30,20,255), width=2*S)
-a = math.radians(-12-90); d.line([(cx*S, cy*S),(cx*S+math.cos(a)*h*0.95*S, cy*S+math.sin(a)*h*0.95*S)], fill=(20,16,14,255), width=2*S)
+face = Image.new('RGBA', (w*S, h*S), (0,0,0,0)); fd = ImageDraw.Draw(face)
+for yy in range(h*S):
+    t = yy/(h*S); c = (int(232-(232-205)*t), int(217-(217-184)*t), int(168-(168-122)*t), 255); fd.line([(0,yy),(w*S,yy)], fill=c)
+vu = M['vu']; px, py = w/2, h*1.16
+def pt(ang, r): a = math.radians(ang-90); return ((px+math.cos(a)*r*h)*S, (py+math.sin(a)*r*h)*S)
+mp = {int(k):v for k,v in vu['db_to_angle_deg_from_vertical'].items()}
+fd.arc([ (px-h)*S, (py-h)*S, (px+h)*S, (py+h)*S ], start=-90-45+0, end=-90+36, fill=(40,30,20,255), width=2)
+for a0 in range(36, 47):
+    fd.line([pt(a0,1.0), pt(a0,0.96)], fill=(184,57,43,255), width=3*S)
+ft = font(10)
+for db, ang in mp.items():
+    fd.line([pt(ang,1.0), pt(ang,0.88)], fill=(40,30,20,255), width=2*S)
+    q = pt(ang, 0.76); lab = str(db); tw = fd.textlength(lab, font=ft); fd.text((q[0]-tw/2, q[1]-5*S), lab, font=ft, fill=(40,30,20,255))
+ks = sorted(mp)
+for i in range(len(ks)-1):
+    for f in (1/3, 2/3):
+        ang = mp[ks[i]] + (mp[ks[i+1]]-mp[ks[i]])*f; fd.line([pt(ang,1.0), pt(ang,0.94)], fill=(40,30,20,255), width=1*S)
+tw = fd.textlength('dB', font=ft); fd.text((px*S-tw/2, h*0.62*S), 'dB', font=ft, fill=(40,30,20,255))
+fd.text(((w-34)*S, h*0.2*S), 'VU', font=ft, fill=(40,30,20,255))
+fd.line([pt(-22, 0.0)[0]+3*S, pt(-22,0.0)[1]+3*S, pt(-22,1.12)[0]+3*S, pt(-22,1.12)[1]+3*S], fill=(0,0,0,70), width=2*S)
+fd.line([pt(-22,0.0), pt(-22,1.12)], fill=(20,16,14,255), width=int(1.5*S))
+im.alpha_composite(face, (x*S, y*S))
+d = ImageDraw.Draw(im, 'RGBA')
+d.ellipse([(x+w/2)*S-4*S, (y+h-14)*S, (x+w/2)*S+4*S, (y+h-6)*S], fill=(60,60,64,255))
 im.convert('RGB').save('reference_composite.png'); print('ok')
