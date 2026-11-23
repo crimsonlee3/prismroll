@@ -158,8 +158,9 @@ pub struct RegionParams {
     pub velocity: i8,
     /// Region gain in dB (the Smart Tool's top band and the Inspector's Gain). An audio
     /// region's is applied by the engine with its fades; a MIDI, Pattern or Drummer region's
-    /// scales its notes' velocity when the song is built (Logic's Region Inspector Gain is
-    /// audio-only, Studio One's region gain is not).
+    /// is a real gain stage on the track's output over the region's span, so the level moves
+    /// and the notes' velocities do not (an External MIDI track, whose sound is made outside
+    /// the app, scales the velocities it sends instead).
     pub gain_db: f32,
     pub fade_in: f32,
     pub fade_out: f32,

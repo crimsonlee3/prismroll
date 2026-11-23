@@ -73,6 +73,8 @@ pub struct EngineSync {
     externals: Vec<bool>,
     /// The controller changes the engine has.
     controls: Vec<ControlEvent>,
+    /// The MIDI/instrument region gain stages the engine has.
+    region_gains: Vec<prowave_engine::RegionGain>,
     /// MIDI Time Code as the engine was last told: on, frame rate, project start in frames.
     mtc: Option<(bool, prowave_engine::SmpteRate, i64)>,
     song_rev: Option<u64>,
@@ -384,15 +386,18 @@ fn mixes(p: &Project) -> Vec<Mix> {
 }
 
 /// Notes of one MIDI region as the engine should play them, with the Region Inspector
-/// (quantize, transpose, velocity, gain) and Track Inspector (transpose, velocity, key and
-/// velocity limits) applied non-destructively, as Logic does on playback.
+/// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and velocity
+/// limits) applied non-destructively, as Logic does on playback.
 ///
-/// A MIDI region has no audio to gain stage on its own, so its region gain (the Smart Tool's
-/// gain band, the Inspector's Gain) scales the velocity of its notes; a note scaled to
-/// nothing is left out, as a silent one.
+/// The region's gain is NOT here: it is a real gain stage on the track's output for the
+/// region's span (see [`region_gains`]), so the velocities the instrument receives are the
+/// ones written, and the level changes without re-voicing the notes. An External MIDI track is
+/// the one exception: the sound is made outside the app, so there is no track output to gain
+/// stage, and its region gain still scales the velocities sent to the external instrument.
 pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Vec<NoteEvent> {
     let (rp, tp) = (r.params, t.params);
-    let gain = if rp.gain_db.is_finite() {
+    let external_gain = t.kind == TrackKind::ExternalMidi;
+    let gain = if external_gain && rp.gain_db.is_finite() {
         10f32.powf(rp.gain_db.clamp(MIN_REGION_GAIN, MAX_REGION_GAIN) / 20.0)
     } else {
         1.0
@@ -423,6 +428,79 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
             })
         })
         .collect()
+}
+
+/// The MIDI/instrument region gain stages the engine applies, sorted by track and start and
+/// not overlapping on a track: a region's gain multiplies its track's output for the region's
+/// span (a real gain stage, see `prowave_engine::RegionGain`), so −6.02 dB halves the level and
+/// the notes' velocities stay as written. Audio regions keep their gain in the clip edits, and
+/// an External MIDI track has no track output to gain stage (its region gain scales the
+/// velocities sent out instead; see [`region_notes`]). Regions with no gain, and muted ones,
+/// are left out. Overlapping regions on one track multiply their gains.
+fn region_gains(p: &Project) -> Vec<prowave_engine::RegionGain> {
+    let mut out = Vec::new();
+    for (ti, t) in p.tracks.iter().enumerate() {
+        let Some(track) = track_index(ti) else {
+            continue;
+        };
+        if !matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer) {
+            continue;
+        }
+        let spans: Vec<prowave_engine::RegionGain> = t
+            .regions
+            .iter()
+            .filter(|r| !r.params.mute && r.audio.is_none())
+            .filter_map(|r| {
+                let gain = region_gain_linear(r.params.gain_db);
+                (gain != 1.0).then(|| prowave_engine::RegionGain {
+                    track,
+                    start_beat: p.region_start_beats(r),
+                    end_beat: p.region_end_beats(r),
+                    gain,
+                })
+            })
+            .collect();
+        if spans.is_empty() {
+            continue;
+        }
+        // Overlaps multiply: split the span at every region edge and multiply the regions that
+        // cover each piece, so the engine gets non-overlapping stretches per track.
+        let mut edges: Vec<f64> = spans
+            .iter()
+            .flat_map(|g| [g.start_beat, g.end_beat])
+            .collect();
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        for w in edges.windows(2) {
+            let (start, end) = (w[0], w[1]);
+            let mut gain = 1.0f32;
+            let mut covered = false;
+            for g in &spans {
+                if g.start_beat <= start && g.end_beat >= end {
+                    gain *= g.gain;
+                    covered = true;
+                }
+            }
+            if covered && gain != 1.0 && end > start {
+                out.push(prowave_engine::RegionGain {
+                    track,
+                    start_beat: start,
+                    end_beat: end,
+                    gain,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The linear gain of a region gain in dB, clamped to the Region Inspector's range.
+fn region_gain_linear(gain_db: f32) -> f32 {
+    if gain_db.is_finite() {
+        10f32.powf(gain_db.clamp(MIN_REGION_GAIN, MAX_REGION_GAIN) / 20.0)
+    } else {
+        1.0
+    }
 }
 
 /// Every unmuted region on an engine track, with its engine track number and start beat
@@ -582,13 +660,15 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
         .collect();
     let notes = song_notes(p);
     let tracks = track_mixes(p);
-    Song::new(notes, tracks).with_clips(clips)
+    Song::new(notes, tracks)
+        .with_clips(clips)
+        .with_region_gains(region_gains(p))
 }
 
 /// The project's MIDI as an engine song, without audio regions (which need a running
 /// `Engine` to stream). Used by the offline benchmark.
 pub fn offline_song(p: &Project) -> Song {
-    Song::new(song_notes(p), track_mixes(p))
+    Song::new(song_notes(p), track_mixes(p)).with_region_gains(region_gains(p))
 }
 
 /// The project's Tempo track and time signature as an engine tempo map.
@@ -666,6 +746,7 @@ impl EngineSync {
             plugin_instruments: Vec::new(),
             externals: Vec::new(),
             controls: Vec::new(),
+            region_gains: Vec::new(),
             mtc: None,
             song_rev: None,
             layout: None,
@@ -732,6 +813,12 @@ impl EngineSync {
             && self.send(Command::set_controls(controls.clone()))
         {
             self.controls = controls;
+        }
+        // A MIDI/instrument region's gain is a stage on the track's output: sent whenever it
+        // changes (the Smart Tool's gain band, the Inspector), with the notes untouched.
+        let gains = region_gains(p);
+        if gains != self.region_gains && self.send(Command::set_region_gains(gains.clone())) {
+            self.region_gains = gains;
         }
         // The user moved the playhead (ruler drag, rewind buttons, menu).
         let seek_done = match self.position {
@@ -1840,6 +1927,133 @@ mod tests {
         let out = region_notes(&t, &t.regions[0], 0.0, 0);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].pitch, out[0].vel), (72, 127));
+    }
+
+    /// A project with one instrument track whose one-bar region has `notes`.
+    fn midi_region_project(notes: Vec<Note>) -> Project {
+        let mut p = Project::empty();
+        p.tempo = 120.0;
+        p.tracks[0].regions = vec![Region {
+            name: "r".into(),
+            start_bar: 1.0,
+            len_bars: 1.0,
+            notes,
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+        }];
+        p
+    }
+
+    #[test]
+    fn a_midi_region_gain_halves_the_track_level_without_touching_velocities() {
+        let mut p = midi_region_project(vec![
+            Note {
+                start: 0.0,
+                len: 1.0,
+                pitch: 60,
+                vel: 100,
+                muted: false,
+            },
+            Note {
+                start: 1.0,
+                len: 1.0,
+                pitch: 64,
+                vel: 90,
+                muted: false,
+            },
+        ]);
+        let dry = crate::bench::render(&p, 1.0);
+        assert!(dry.peak > 0.01, "the notes sound");
+        let velocities = |p: &Project| -> Vec<u8> {
+            region_notes(&p.tracks[0], &p.tracks[0].regions[0], 0.0, 0)
+                .iter()
+                .map(|n| n.vel)
+                .collect()
+        };
+        let dry_velocities = velocities(&p);
+        assert_eq!(dry_velocities, vec![100, 90]);
+        // -6.0206 dB is exactly half (10^(-6.0206/20) is 0.5 exactly in f32): the level
+        // halves, the velocities do not move.
+        p.tracks[0].regions[0].params.gain_db = -6.0206;
+        let gained = crate::bench::render(&p, 1.0);
+        assert_eq!(
+            velocities(&p),
+            dry_velocities,
+            "the instrument gets the same velocities"
+        );
+        assert_eq!(
+            gained.peak,
+            dry.peak * 0.5,
+            "peak {} is not half of {}",
+            gained.peak,
+            dry.peak
+        );
+        // The engine gets one gain stage for the region's own span.
+        let gains = region_gains(&p);
+        assert_eq!(gains.len(), 1);
+        assert_eq!(gains[0].track, 0);
+        assert_eq!(gains[0].gain, 0.5, "the stage's linear gain");
+        assert_eq!(
+            (gains[0].start_beat, gains[0].end_beat),
+            (0.0, 4.0),
+            "the region's span"
+        );
+    }
+
+    #[test]
+    fn region_gain_stages_are_absent_at_unity_and_for_old_projects() {
+        let mut p = midi_region_project(vec![note(0.0, 60, 100)]);
+        // A project saved before the gain field (or one at 0 dB) has no region gain stages, so
+        // its sound is exactly what it always was.
+        assert!(region_gains(&p).is_empty());
+        assert!(offline_song(&p).region_gains.is_empty());
+        assert_eq!(
+            region_notes(&p.tracks[0], &p.tracks[0].regions[0], 0.0, 0)[0].vel,
+            100
+        );
+        // A muted region gets no stage, and its span does not leak onto the rest of the track.
+        p.tracks[0].regions[0].params.mute = true;
+        p.tracks[0].regions[0].params.gain_db = -12.0;
+        assert!(region_gains(&p).is_empty());
+        // An audio region keeps its gain in the clip edit (the existing linear stage), not in
+        // the MIDI region gain stages.
+        let mut q = midi_region_project(vec![]);
+        q.tracks[0].kind = TrackKind::Audio;
+        let file = prowave_engine::AudioFile {
+            path: "loop.wav".into(),
+            sample_rate: 44_100,
+            frames: 88_200,
+            channels: 2,
+        };
+        q.tracks[0].regions[0].audio =
+            Some(crate::model::AudioRegion::whole(file, Default::default()));
+        q.tracks[0].regions[0].params.gain_db = -6.0;
+        assert!(region_gains(&q).is_empty());
+        assert_eq!(q.clip_edit_of(0, 0).gain_db, -6.0);
+    }
+
+    #[test]
+    fn overlapping_region_gains_multiply_for_the_stretch_they_share() {
+        let mut p = midi_region_project(vec![note(0.0, 60, 100)]);
+        p.tracks[0].regions[0].params.gain_db = -6.0206; // 0.5
+        let mut second = p.tracks[0].regions[0].clone();
+        second.start_bar = 1.5; // half a bar later: four beats of overlap
+        second.len_bars = 1.0;
+        second.params.gain_db = -12.0412; // 0.25
+        p.tracks[0].regions.push(second);
+        let gains = region_gains(&p);
+        // 0..2 beats: 0.5; 2..4 beats: 0.5 * 0.25; 4..6 beats: 0.25.
+        assert_eq!(gains.len(), 3, "{gains:?}");
+        assert_eq!((gains[0].start_beat, gains[0].end_beat), (0.0, 2.0));
+        assert_eq!((gains[1].start_beat, gains[1].end_beat), (2.0, 4.0));
+        assert_eq!((gains[2].start_beat, gains[2].end_beat), (4.0, 6.0));
+        assert!((gains[1].gain - 0.125).abs() < 1e-6, "{}", gains[1].gain);
+        // The engine's own list stays sorted by track and start, as it requires.
+        assert!(gains.windows(2).all(|w| w[0].track <= w[1].track
+            && (w[0].track != w[1].track || w[0].start_beat < w[1].start_beat)));
     }
 
     #[test]
