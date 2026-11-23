@@ -2722,6 +2722,21 @@ impl EngineCore {
         }
     }
 
+    /// How many effects strip `track` has, as the audio thread built them: 0 when the strip
+    /// takes the no-chain path (a strip with nothing to run). For tests and diagnostics.
+    pub fn strip_fx_len(&self, track: usize) -> usize {
+        self.chains
+            .get(track)
+            .and_then(|c| c.as_ref())
+            .map_or(0, |c| c.fx.len())
+    }
+
+    /// Whether strip `track` has an instrument player (SoundFont, hosted plug-in, Electric
+    /// Piano, Sampler...): what the audio thread actually built. For tests and diagnostics.
+    pub fn strip_has_player(&self, track: usize) -> bool {
+        self.sf.get(track).is_some_and(|p| p.is_some())
+    }
+
     /// Render interleaved stereo (`out.len() == frames * 2`).
     pub fn process(&mut self, out: &mut [f32]) {
         flush_denormals();
