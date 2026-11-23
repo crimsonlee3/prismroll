@@ -81,13 +81,20 @@ One message, five parts, every time:
 
 ## Board
 
+Merged into `team/logicimport2` on 2026-11-23 (`b3fd2c5`, `5ee4a95`, `987b85a`): `stockmap`,
+`arrangement`, `routing`, `automation`. Suites after the merges: `prowave-engine` and
+`prowave-logicx-import` all green; `prowave-app` **1042 passed, 3 failed** — the three
+`flex_edit` failures that build 45 already had (item 6).
+
 | Item | Owner | State | Evidence |
 |---|---|---|---|
-| 7. Import report readable | lead | **done** | `import_report.rs`, 6 tests, shot `shots/logicimport/import-report.png` |
-| 1. Stock settings (X2B) | Traven → lead-stockmap | capture owed | `claude/round3-dsp/tools/CAPTURE-X2B.md` |
-| 3. Remaining stock-unit mapping | lead-stockmap | started | Channel EQ indices in the reference converter |
-| 2. Automation lanes | lead-automation | started | — |
-| 4. Arrangement fidelity | lead-arrangement | started | tempo and signatures already read |
-| 5. Routing | lead-routing | started | — |
-| 6. Flex / time-stretch | lead-arrangement | later | 3 failing tests are the starting point |
-| 7b. AU load blocks ~20 s | lead | next | measured: 21 s on `test 3.logicx` |
+| 7. Import report readable | lead | **merged** | `import_report.rs`, 6 tests, shot `shots/logicimport/import-report.png` |
+| 3. Remaining stock-unit mapping | lead-stockmap | **merged** | Channel EQ decoded from 3 real inserts; mapping table for Channel EQ + 7 Compressor types + 3 vintage EQs; `x2b_map.py` (15 tests) |
+| 2. Automation lanes | lead-automation | **merged** | volume/pan imported; plug-in lanes bound by AU parameter id; format note; 8 reader tests |
+| 4. Arrangement fidelity | lead-arrangement | **merged** | every tempo point, markers, cycle, region colour indices; real-copy cross-check |
+| 5. Routing | lead-routing | **merged** | graph lands in the mixer; `Route::sanitized` range-only; aux dependency order; loops cleared and named |
+| 1. Stock settings (X2B) | **Traven** → lead-stockmap | capture owed | `claude/round3-dsp/tools/CAPTURE-X2B.md`; the tool that consumes it is ready and tested |
+| 6. Flex / time-stretch | — | not started | the three failing tests are the entry point |
+| 7b. AU load blocks | lead | measuring | import measures 172 ms; the freeze is at first playback, not import |
+| Q2/Q3/Q1 | lead-workflow | in flight | Quick Sampler drop, browser favourites, drag ghost |
+| Q5 | lead-routing | next order | mixer signal-flow order + click-through to the bus |
