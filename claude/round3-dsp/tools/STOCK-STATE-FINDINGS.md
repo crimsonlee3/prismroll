@@ -277,6 +277,17 @@ Decoder: `crates/prowave-app/src/stock_plugin_state.rs` (`channel_eq` module and
 `StockPlugin::ChannelEq` arm). The contract table with the same indices:
 `crates/prowave-app/src/stock_plugin_map.rs`.
 
+## Space Designer's `.pst` is not the version-1 float vector (2026-11-23)
+
+The only stock-unit preset already on the machine is Space Designer's factory
+`/Library/Application Support/Logic/Plug-In Settings/Space Designer/#default.pst`: 10,368 bytes,
+**envelope version 5**, flags 0xe7, `dataSize` 108. The payload is `(10368 - 24) / 4 = 2,586`
+floats for 108 declared parameters, and the first values are 5.69, 2.2e-9, 1.75e19, 1.14e24 —
+the impulse response and its metadata, not a parameter vector. So the Tier 0 `X2B 00 default`
+for Space Designer will not be decodable by the `GAMETSPP` float rules; `x2b_map.py` refuses it
+by name (envelope version 5) instead of diffing garbage. The other five "defaults only" units
+still have no `.pst` on the machine, so their parameter counts remain unknown.
+
 ## Out of scope
 
 - Klopfgeist: instrument `GAME` insert (metronome) — its envelope declares more parameters than

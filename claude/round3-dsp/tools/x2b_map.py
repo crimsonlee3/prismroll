@@ -57,7 +57,11 @@ control a row fills in.
 
 The decoding rules are `decode_stock_state.py`'s, imported rather than copied: a `.pst` is the
 fixed 24-byte `GAMETSPP` header followed by `dataSize` little-endian float32 values (clamped to
-the bytes the envelope actually holds), and its `fileSize` field is authoritative.
+the bytes the envelope actually holds), and its `fileSize` field is authoritative. Only
+**version-1** envelopes are the float parameter vector: Space Designer's factory default is
+envelope version 5 (a 10,368-byte payload for 108 declared parameters — it carries the IR), so
+it is listed as undecodable rather than diffed as garbage. That limitation is worth knowing
+before asking for Space Designer presets.
 
 Stdlib only. Tests: `python3 -m unittest test_x2b_map -v` from this directory.
 """
@@ -169,6 +173,16 @@ class Preset:
             )
         except (OSError, ValueError, struct.error) as exc:  # a bad save, not a crash
             self.error = str(exc)
+            return
+        # Only the version-1 envelope is the `dataSize` float parameter vector the capture
+        # diffing needs. Space Designer's factory default is version 5 (a 10,368-byte payload
+        # for 108 declared parameters: it carries the IR, not a float vector), so decoding it
+        # as floats would report nonsense moves. Name it instead of guessing.
+        if self.version != 1:
+            self.error = (
+                f"envelope version {self.version}, not the version-1 float parameter vector"
+            )
+            self.values = []
 
     def __repr__(self) -> str:  # for the tests' failure messages
         return f"Preset({self.stem!r}, {len(self.values)} values)"

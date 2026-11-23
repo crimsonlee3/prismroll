@@ -248,6 +248,20 @@ class X2bMapTests(unittest.TestCase):
                 )
         self.assertEqual(table, ["| SilverVerb | size | 1 |"])
 
+    def test_a_non_parameter_envelope_is_reported(self) -> None:
+        """Space Designer's factory default is GAMETSPP version 5, not the float vector."""
+        unit = self.unit_dir("Space Designer")
+        write_pst(unit / "X2B 00 default.pst", [1.0, 2.0], flags=0xE7, version=5)
+        analysed = x2b_map.analyze(unit)["units"][0]
+        self.assertEqual(len(analysed["bad_presets"]), 1)
+        self.assertIn("version 5", analysed["bad_presets"][0]["error"])
+        # A version-1 unit next to it is unaffected.
+        other = self.unit_dir("Chorus")
+        write_pst(other / "X2B 00 default.pst", [1.0, 2.0])
+        write_pst(other / "X2B 01 rate.pst", [1.0, 9.0])
+        analysed = x2b_map.analyze(other)["units"][0]
+        self.assertEqual(analysed["controls"][0]["indices"], [1])
+
     def test_a_single_pst_path_is_accepted(self) -> None:
         unit = self.unit_dir()
         write_pst(unit / "X2B 00 default.pst", [0.0, 1.0])
