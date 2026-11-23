@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = मीटर: गेन रिडक्श�
 Meter off. = मीटर बंद।
 The reduction ladder's range: 24 dB, then 12 dB. = रिडक्शन लैडर की रेंज: 24 dB, फिर 12 dB।
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = प्लग-इन में फ़ैंटम पावर का कोई अर्थ नहीं: यह स्विच हार्डवेयर का है।
+{} regions selected — edits apply to all of them = {} क्षेत्र चुने गए — बदलाव सभी पर लागू होते हैं
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = क्लिक: चुनें · ⌘-क्लिक: जोड़ें/हटाएँ · Shift-क्लिक: बढ़ाएँ · खाली जगह में खींचें: मार्की चयन · Esc: साफ़ करें · ⌘A: सभी चुनें
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = ट्रैक क्षेत्र: किसी क्षेत्र पर क्लिक उसे चुनता है, ⌘-क्लिक उसे जोड़ता या हटाता है, Shift-क्लिक चयन बढ़ाता है, और खाली जगह में खींचने से वह हर क्षेत्र चुना जाता है जिसे पट्टी छूती है।
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = कई क्षेत्र चुने होने पर गेन, फ़ेड, म्यूट, खिसकाना और काटना हर चुने गए क्षेत्र को बदलते हैं। Esc चयन साफ़ करता है और ⌘A ट्रैक क्षेत्र के हर क्षेत्र को चुनता है।

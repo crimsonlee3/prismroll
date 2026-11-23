@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Miernik: redukcja wzmocnienia, zakres 4 dB.
 Meter off. = Miernik wyłączony.
 The reduction ladder's range: 24 dB, then 12 dB. = Zakres wskaźnika redukcji: 24 dB, potem 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Zasilanie fantomowe nie ma znaczenia w wtyczce: ten przełącznik należy do sprzętu.
+{} regions selected — edits apply to all of them = {} regionów zaznaczono — zmiany dotyczą wszystkich
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Kliknięcie: zaznacz · ⌘-kliknięcie: dodaj/usuń · Shift-kliknięcie: rozszerz · Przeciąganie w pustym miejscu: zaznaczanie ramką · Esc: wyczyść · ⌘A: zaznacz wszystko
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Obszar ścieżek: kliknięcie zaznacza region, ⌘-kliknięcie dodaje go lub usuwa, Shift-kliknięcie rozszerza zaznaczenie, a przeciąganie w pustym miejscu zaznacza każdy region, którego dotknie ramka.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Gdy zaznaczono kilka regionów, wzmocnienie, fade'y, wyciszenie, przesuwanie i cięcie zmieniają każdy zaznaczony region. Esc czyści zaznaczenie, a ⌘A zaznacza każdy region w obszarze ścieżek.

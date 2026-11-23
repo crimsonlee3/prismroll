@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Meter: pengurangan gain, rentang 4 dB.
 Meter off. = Meter mati.
 The reduction ladder's range: 24 dB, then 12 dB. = Rentang tangga reduksi: 24 dB, lalu 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Phantom power tidak berarti di dalam plug-in: sakelar ini milik perangkat keras.
+{} regions selected — edits apply to all of them = {} region dipilih — perubahan berlaku untuk semuanya
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Klik: pilih · ⌘-klik: tambah/hapus · Shift-klik: perluas · Seret di ruang kosong: seleksi marquee · Esc: kosongkan · ⌘A: pilih semua
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Area track: klik memilih region, ⌘-klik menambah atau menghapusnya, Shift-klik memperluas pilihan, dan menyeret di ruang kosong memilih setiap region yang disentuh pita.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Saat beberapa region dipilih, gain, fade, mute, pemindahan dan pemotongan mengubah setiap region yang dipilih. Esc mengosongkan pilihan dan ⌘A memilih setiap region di area track.

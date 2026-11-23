@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Medidor: redução de ganho, escala de 4 dB
 Meter off. = Medidor desligado.
 The reduction ladder's range: 24 dB, then 12 dB. = Escala da redução: 24 dB, depois 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = A alimentação fantasma não faz sentido dentro de um plug-in: este interruptor é do hardware.
+{} regions selected — edits apply to all of them = {} regiões selecionadas — as alterações aplicam-se a todas
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Clique: selecionar · ⌘-clique: adicionar/remover · Shift-clique: estender · Arrastar em espaço vazio: moldura de seleção · Esc: limpar · ⌘A: selecionar tudo
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Área de pistas: um clique seleciona uma região, ⌘-clique adiciona-a ou remove-a, Shift-clique estende a seleção, e arrastar em espaço vazio seleciona todas as regiões que a moldura tocar.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Com várias regiões selecionadas, o ganho, os fades, o silêncio, o movimento e o corte alteram todas as regiões selecionadas. Esc limpa a seleção e ⌘A seleciona todas as regiões da área de pistas.

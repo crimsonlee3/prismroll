@@ -18,6 +18,8 @@ use egui::{
 };
 
 const TOOLBAR_H: f32 = 34.0;
+/// Height of the Tracks area's contextual hint line under the lanes (the selection gestures).
+const HINT_H: f32 = 17.0;
 const RULER_H: f32 = 26.0;
 const HEADER_W: f32 = 264.0;
 const NUM_W: f32 = 18.0;
@@ -3650,11 +3652,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         0.0
     };
     let tracks_y = ruler_y + RULER_H + marker_h + signature_h + tempo_h;
+    let hint_rect = Rect::from_min_max(
+        pos2(area.left(), area.bottom() - HINT_H),
+        pos2(area.right(), area.bottom()),
+    );
     let headers = Rect::from_min_max(
         pos2(area.left(), tracks_y),
-        pos2(area.left() + HEADER_W, area.bottom()),
+        pos2(area.left() + HEADER_W, hint_rect.top()),
     );
-    let lanes = Rect::from_min_max(pos2(area.left() + HEADER_W, tracks_y), area.max);
+    let lanes = Rect::from_min_max(
+        pos2(area.left() + HEADER_W, tracks_y),
+        pos2(area.right(), hint_rect.top()),
+    );
     let ruler = Rect::from_min_max(
         pos2(lanes.left(), ruler_y),
         pos2(area.right(), ruler_y + RULER_H),
@@ -5340,9 +5349,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     }
     if visible {
         let (line_c, head_c, edge_c) = playhead_colors(p.recording);
-        let gp = ui.painter_at(Rect::from_min_max(ruler.min, area.max));
+        let gp = ui.painter_at(Rect::from_min_max(
+            ruler.min,
+            pos2(area.right(), lanes.bottom()),
+        ));
         gp.line_segment(
-            [pos2(px, ruler.top() + 6.0), pos2(px, area.bottom())],
+            [pos2(px, ruler.top() + 6.0), pos2(px, lanes.bottom())],
             Stroke::new(1.0, line_c),
         );
         let head = vec![
@@ -5357,6 +5369,45 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             head_c,
             Stroke::new(1.0, edge_c),
         ));
+    }
+    selection_hint(ui, &s.tracks, hint_rect);
+}
+
+/// The Tracks area's contextual hint line under the lanes: the selection gestures on the left,
+/// and how many regions are selected (and that every edit reaches all of them) on the right.
+/// Quick Help has the same list in full; this line is where the user meets it while working.
+fn selection_hint(ui: &Ui, v: &TracksView, rect: Rect) {
+    let g = ui.painter_at(rect);
+    g.rect_filled(rect, 0.0, palette::palette().panel);
+    g.line_segment(
+        [rect.left_top(), rect.right_top()],
+        Stroke::new(1.0, palette::palette().hair),
+    );
+    let font = FontId::proportional(10.5);
+    let count = v.selection().len();
+    let mut right = rect.right() - 8.0;
+    if count > 1 {
+        let count_text = trf(
+            "{} regions selected — edits apply to all of them",
+            &[&count],
+        );
+        let galley = g.layout_no_wrap(count_text, font.clone(), palette::palette().text);
+        right -= galley.size().x;
+        g.galley(
+            pos2(right, rect.center().y - galley.size().y / 2.0),
+            galley,
+            palette::palette().text,
+        );
+        right -= 12.0;
+    }
+    let text = tr(
+        "Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all",
+    );
+    let galley = g.layout_no_wrap(text.to_owned(), font, palette::palette().dim);
+    let at = pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0);
+    // A narrow window drops the line rather than drawing it over the count; Quick Help has it.
+    if at.x + galley.size().x < right {
+        g.galley(at, galley, palette::palette().dim);
     }
 }
 

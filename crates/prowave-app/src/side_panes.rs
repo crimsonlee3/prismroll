@@ -71,6 +71,8 @@ pub fn quick_help(ctx: &egui::Context, s: &mut crate::UiState) {
                 tr("The I button lets you hear an audio track's input. Use headphones to avoid feedback."),
                 tr("With Count-in on, recording starts after one bar of clicks."),
                 tr("Capture Recording turns what you just played on a MIDI keyboard into a region."),
+                tr("Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches."),
+                tr("With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area."),
             ] {
                 ui.label(line);
                 ui.add_space(4.0);

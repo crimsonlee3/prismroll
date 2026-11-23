@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Metro: pagbawas ng gain, 4 dB na saklaw.
 Meter off. = Patay ang metro.
 The reduction ladder's range: 24 dB, then 12 dB. = Saklaw ng reduction ladder: 24 dB, pagkatapos 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Walang kahulugan ang phantom power sa loob ng plug-in: switch ito ng hardware.
+{} regions selected — edits apply to all of them = {} rehiyon ang napili — lahat sila ay mababago
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Klik: piliin · ⌘-klik: idagdag/tanggalin · Shift-klik: palawigin · Hilahin sa walang laman: marquee na pagpili · Esc: i-clear · ⌘A: piliin lahat
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Tracks area: ang isang klik ay pumipili ng rehiyon, ang ⌘-klik ay nagdadagdag o nagtatanggal nito, ang Shift-klik ay nagpapalawig ng seleksyon, at ang paghila sa walang laman ay pumipili sa bawat rehiyong nahahawakan ng banda.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Kapag maraming rehiyon ang napili, binabago ng gain, fades, mute, paglipat at paghiwa ang bawat napiling rehiyon. Kiniklear ng Esc ang seleksyon at pinipili ng ⌘A ang bawat rehiyon sa tracks area.

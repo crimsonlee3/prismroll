@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Mittari: vaimennus, 4 dB:n asteikko.
 Meter off. = Mittari pois.
 The reduction ladder's range: 24 dB, then 12 dB. = Vaimennusmittarin asteikko: 24 dB, sitten 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Phantom-virralla ei ole merkitystä plug-inissa: tämä kytkin kuuluu laitteistolle.
+{} regions selected — edits apply to all of them = {} aluetta valittu — muutokset koskevat kaikkia
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Klikkaus: valitse · ⌘-klikkaus: lisää/poista · Vaihto-klikkaus: laajenna · Vedä tyhjästä: valintakehys · Esc: tyhjennä · ⌘A: valitse kaikki
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Raita-alue: klikkaus valitsee alueen, ⌘-klikkaus lisää tai poistaa sen, Vaihto-klikkaus laajentaa valintaa, ja tyhjästä vetäminen valitsee jokaisen alueen, jota kehys koskettaa.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = Kun useita alueita on valittu, vahvistus, häivytykset, mykistys, siirto ja leikkaus muuttavat jokaista valittua aluetta. Esc tyhjentää valinnan ja ⌘A valitsee jokaisen raita-alueen alueen.

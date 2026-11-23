@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Mätare: reduktion, 4 dB-skala.
 Meter off. = Mätare av.
 The reduction ladder's range: 24 dB, then 12 dB. = Reduktionsindikatorns skala: 24 dB, sedan 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Fantommatning har ingen betydelse i en plug-in: den här brytaren tillhör hårdvaran.
+{} regions selected — edits apply to all of them = {} regioner markerade — ändringarna gäller alla
+Click: select · ⌘-click: add/remove · Shift-click: extend · Drag empty space: marquee · Esc: clear · ⌘A: select all = Klick: välj · ⌘-klick: lägg till/ta bort · Skift-klick: utöka · Dra i tom yta: markeringsram · Esc: rensa · ⌘A: välj alla
+Tracks area: click a region to select it, Command-click to add or remove one, Shift-click to extend the selection, and drag in empty space to select every region the band touches. = Spårområdet: ett klick markerar en region, ⌘-klick lägger till eller tar bort den, Skift-klick utökar markeringen, och att dra i en tom yta markerar varje region som ramen rör.
+With several regions selected, gain, fades, mute, moving and slicing change every selected region. Escape clears the selection and Command-A selects every region in the track area. = När flera regioner är markerade ändrar förstärkning, toningar, tysta, flytt och klippning varje markerad region. Esc rensar markeringen och ⌘A markerar varje region i spårområdet.
