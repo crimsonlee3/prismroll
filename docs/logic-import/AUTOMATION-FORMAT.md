@@ -178,3 +178,35 @@ are in the repo, and the automated projects are not the phase's test project.
   (`Automation::unknown_events`) and reported, never guessed.
 - **Event statuses other than 0x50 and 0x51..=0x5f.** The real projects show occasional
   `0x00`-status 16-byte events next to the points; they are counted, not interpreted.
+
+## Tickets left for the next session
+
+Both are known gaps in the deferred binding, written down instead of worked around. Neither was
+extended in this phase: the sandbox protocol and the engine's lane target are other crates.
+
+1. **AU parameter index above 255 cannot bind.** The model's target is
+   `AutoTarget::Fx { slot: u8, param: u8 }` (in `prowave-engine`), so a plug-in whose parameter
+   sits past index 255 has no room for it. "Past index" is our index in the loaded AU's
+   parameter list, not Logic's id: Logic's id is a `u32` and is kept whole. The binder refuses
+   such a lane (`u8::try_from`), leaves it held and keeps it in the report — no truncation.
+   Fixing it widens the engine's `param` to `u16` (mixer-agent's crate) or maps large indices
+   onto a session table; it is a ticket, not an import workaround.
+2. **A sandboxed Audio Unit exposes no parameter id.** `Instance::param_id` returns `None` for
+   `Kind::Remote` (the process of its own), so that plug-in's lanes stay held and reported even
+   after it loads. Fixing it adds the id to the sandbox protocol (`plugin-agent`'s crate): a
+   message for "parameter id at index" and `RemoteInstance::param_id`. In-process AUs — the
+   default — are unaffected.
+
+A bound lane stays in the Import Report under "Could not be placed": that group records what
+the import had to resolve as well as what it could not place, and the bound line names the
+parameter (`… automation bound to "Output Level" (2 points)`). A quieter default would be a
+filter on the report window, not a change to what the import recorded.
+
+## Acceptance case, deferred
+
+`All Angels C#min.logicx` is the mixed vector for the day Traven asks us to open that project
+for real: 633 points, one fader lane plus two Audio Unit lanes on insert 1, parameter ids 5
+(71 points) and 1073741829 (561 points), on the `Sum 1` strip. It is **not** an installed-AU
+acceptance check to run on our own: the Mac's plug-in set is Traven's and the project is his,
+and the fake-id tests already prove the join. Run it only with his say-so and his plug-ins
+installed.
