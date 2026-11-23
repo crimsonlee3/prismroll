@@ -1362,3 +1362,4 @@ imported the audio file = Zaimportowano plik audio
 Post Fader = Post-fader
 Click to show the bus this send feeds; Option-click or right-click to change it. = Kliknij, aby pokazać szynę, do której trafia ten send; zmień ją przez Option-klik lub kliknięcie prawym przyciskiem.
 Click to show the strip this output runs into; Option-click or right-click to change it. = Kliknij, aby pokazać pasek, do którego trafia to wyjście; zmień go przez Option-klik lub kliknięcie prawym przyciskiem.
+{} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} jest stereo; ta ścieżka mono odtwarza go zmiksowanego. Przełącz pasek na stereo, aby zachować oba kanały.

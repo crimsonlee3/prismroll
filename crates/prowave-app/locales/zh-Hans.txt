@@ -1362,3 +1362,4 @@ imported the audio file = 已导入音频文件
 Post Fader = 推子后
 Click to show the bus this send feeds; Option-click or right-click to change it. = 点击可显示此发送所连接的 Bus；按住 Option 点击或右键点击可更改。
 Click to show the strip this output runs into; Option-click or right-click to change it. = 点击可显示此输出所连接的通道条；按住 Option 点击或右键点击可更改。
+{} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} 是立体声；此单声道轨道会将其合并播放。将通道条切换为立体声可保留两个声道。

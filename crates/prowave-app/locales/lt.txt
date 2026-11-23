@@ -1362,3 +1362,4 @@ imported the audio file = Garso failas importuotas
 Post Fader = Po faderio
 Click to show the bus this send feeds; Option-click or right-click to change it. = Spustelėkite, kad parodytumėte magistralę, į kurią siunčiama; pakeisti – Option spustelėjimas arba dešinys spustelėjimas.
 Click to show the strip this output runs into; Option-click or right-click to change it. = Spustelėkite, kad parodytumėte kanalą, į kurį eina ši išvestis; pakeisti – Option spustelėjimas arba dešinys spustelėjimas.
+{} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} yra stereo; šis mono takelis groja jį sumaišytą. Perjunkite kanalą į stereo, kad išliktų abu kanalai.

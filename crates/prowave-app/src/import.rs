@@ -99,6 +99,12 @@ pub fn place_audio_region(
     let at = regions.partition_point(|r| r.start_bar < region.start_bar);
     regions.insert(at, region);
     p.selected_track = track;
+    // A track with nothing on it yet takes the file's format; a track that already has one
+    // keeps it — a drop does not rewrite the strip (a stereo file on a mono track is summed
+    // and reported instead, see `drop_import::import`).
+    if p.tracks[track].format.is_none() && p.tracks[track].source_format.is_none() {
+        crate::channel_format::set_source_format(&mut p.tracks[track]);
+    }
     p.song_rev += 1;
     Ok(at)
 }
@@ -110,6 +116,8 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
     p.tracks.push(Track {
         name: region_name(path),
         kind: TrackKind::Audio,
+        format: None,
+        source_format: None,
         color: egui::Color32::from_rgb(0x3f, 0x5f, 0xc0),
         mute: false,
         solo: false,
@@ -145,7 +153,10 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         midi_fx: Vec::new(),
         summing_stack: false,
     });
-    p.selected_track = p.tracks.len() - 1;
+    let ti = p.tracks.len() - 1;
+    p.selected_track = ti;
+    // A new track takes its channel format from the file it was made from.
+    crate::channel_format::set_source_format(&mut p.tracks[ti]);
     p.song_rev += 1;
     Ok(())
 }

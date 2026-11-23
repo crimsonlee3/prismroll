@@ -2,6 +2,7 @@
 //! this is the UI-side view model until `prowave-engine` lands.
 // Some fields (pan, instrument, Bus/Output kinds) are reserved for upcoming mixer/instrument work.
 #![allow(dead_code)]
+use crate::channel_format::ChannelFormat;
 use crate::pattern::{drummer_notes, BarSpec, DrumStyle, DrummerParams, PatternParams};
 use egui::Color32;
 use prowave_engine::AudioFile;
@@ -933,6 +934,12 @@ impl Region {
 pub struct Track {
     pub name: String,
     pub kind: TrackKind,
+    /// The channel format the user chose (Logic's Mono/Stereo button at the foot of the strip).
+    /// `None` means the strip takes its format from what is on it ([`Track::source_format`]).
+    pub format: Option<ChannelFormat>,
+    /// What the content says the format is: an audio file's channels, an instrument's samples.
+    /// Derived when content loads; not saved. `None` when there is nothing to read yet.
+    pub source_format: Option<ChannelFormat>,
     pub color: Color32,
     pub mute: bool,
     pub solo: bool,
@@ -1181,6 +1188,20 @@ pub struct SoundFontUse {
 }
 
 impl Track {
+    /// The format this strip plays at: the user's saved choice, else what is on it, else
+    /// Stereo. `None` for a kind with no channel strip (a folder, a VCA, an External MIDI
+    /// track). A kind with nothing to read is stereo and ignores any stale derived value.
+    pub fn channel_format(&self) -> Option<ChannelFormat> {
+        match crate::channel_format::format_source(self) {
+            crate::channel_format::FormatFrom::NoStrip => None,
+            crate::channel_format::FormatFrom::Stereo => Some(self.format.unwrap_or_default()),
+            _ => Some(crate::channel_format::strip_format(
+                self.format,
+                self.source_format,
+            )),
+        }
+    }
+
     /// Smallest and largest individual height factor.
     pub const MIN_HEIGHT: f32 = 0.5;
     pub const MAX_HEIGHT: f32 = 6.0;
@@ -1201,6 +1222,8 @@ impl Track {
         Self {
             name: name.into(),
             kind,
+            format: None,
+            source_format: None,
             color,
             mute: false,
             solo: false,
@@ -1430,6 +1453,8 @@ impl Project {
         p.tracks = vec![Track {
             name: "Inst 1".into(),
             kind: TrackKind::Instrument,
+            format: None,
+            source_format: None,
             color: Color32::from_rgb(0x4e, 0xb0, 0x4a),
             mute: false,
             solo: false,
@@ -1485,6 +1510,8 @@ impl Project {
                   vol| Track {
             name: name.into(),
             kind,
+            format: None,
+            source_format: None,
             color,
             mute: false,
             solo: false,

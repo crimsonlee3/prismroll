@@ -149,6 +149,11 @@ pub(crate) fn use_sampler_with(
     p.tracks[ti].soundfont = None;
     p.tracks[ti].epiano = None;
     p.tracks[ti].drums = None;
+    // The strip takes the sample's channel format unless the user chose one. A Quick Sampler
+    // reads its file here; a mapped Sampler reports its samples from the background loader.
+    if p.tracks[ti].format.is_none() {
+        crate::channel_format::set_source_format(&mut p.tracks[ti]);
+    }
 }
 
 /// The Sampler's rows under the instrument row: its three dials, and for a single audio file its

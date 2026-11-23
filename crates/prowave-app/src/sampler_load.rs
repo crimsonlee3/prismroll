@@ -14,7 +14,7 @@ use prowave_engine::sampler::{
     apply_fades, crossfade_loop, normalise, reverse, snap_loop_to_zero, zero_crossing_near,
     FilterMode, LoopMode, Zone, ZoneFilter,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -129,6 +129,11 @@ struct Loader {
     cache: HashMap<PathBuf, Option<Arc<SampleData>>>,
     frames: usize,
     missing: usize,
+    /// The channel count of every sample read, once each: the strip's channel format comes
+    /// from its instrument's samples (a mono sample on an all-mono instrument makes it mono).
+    channels: Vec<usize>,
+    /// The files `channels` already holds, so one sample used by two zones counts once.
+    seen: HashSet<PathBuf>,
 }
 
 impl Loader {
@@ -137,6 +142,8 @@ impl Loader {
             cache: HashMap::new(),
             frames: 0,
             missing: 0,
+            channels: Vec::new(),
+            seen: HashSet::new(),
         }
     }
 
@@ -163,6 +170,13 @@ impl Loader {
         if loaded.is_none() {
             self.missing += 1;
         }
+        // `SampleData` is always stereo pairs (a mono file is duplicated), so the source's own
+        // channel count is read from the header for the strip's format. Once per file.
+        if loaded.is_some() && self.seen.insert(path.to_path_buf()) {
+            if let Ok(file) = prowave_engine::AudioFile::open(path) {
+                self.channels.push(file.channels);
+            }
+        }
         self.cache.insert(path.to_path_buf(), loaded.clone());
         loaded
     }
@@ -179,13 +193,30 @@ pub fn build_zones_with(
     source: &SamplerSource,
     quick: Option<crate::model::QuickSampler>,
 ) -> Result<Vec<Zone>, String> {
-    let result = match source {
+    build_zones_with_channels(source, quick).0
+}
+
+/// As [`build_zones_with`], also reporting the channel count of every sample the instrument
+/// names (once each), for the track's channel format. A Quick Sampler reports its one file's
+/// header count even when the decode fails, so the strip can still be mono or stereo.
+pub fn build_zones_with_channels(
+    source: &SamplerSource,
+    quick: Option<crate::model::QuickSampler>,
+) -> (Result<Vec<Zone>, String>, Vec<usize>) {
+    let (result, channels) = match source {
         SamplerSource::Sfz(path) => zones_from_sfz(path),
         SamplerSource::Exs(path) => zones_from_exs(path),
-        SamplerSource::Audio { path, root, looped } => zone_from_audio(path, *root, *looped, quick),
+        SamplerSource::Audio { path, root, looped } => {
+            let channels = prowave_engine::AudioFile::open(path)
+                .ok()
+                .map(|file| file.channels)
+                .into_iter()
+                .collect();
+            (zone_from_audio(path, *root, *looped, quick), channels)
+        }
     };
     set_error(source.path(), result.as_ref().err().cloned());
-    result
+    (result, channels)
 }
 
 fn zone_from_audio(
@@ -312,8 +343,11 @@ fn zone_from_audio(
     Ok(vec![zone])
 }
 
-fn zones_from_sfz(path: &Path) -> Result<Vec<Zone>, String> {
-    let instrument = prowave_sfz::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn zones_from_sfz(path: &Path) -> (Result<Vec<Zone>, String>, Vec<usize>) {
+    let instrument = match prowave_sfz::load(path) {
+        Ok(instrument) => instrument,
+        Err(e) => return (Err(format!("{}: {e}", path.display())), Vec::new()),
+    };
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
     let mut loader = Loader::new();
     let mut zones = Vec::new();
@@ -357,11 +391,14 @@ fn zones_from_sfz(path: &Path) -> Result<Vec<Zone>, String> {
         z.off_by = r.off_by;
         zones.push(z);
     }
-    finish(zones, &loader, path)
+    (finish(zones, &loader, path), loader.channels)
 }
 
-fn zones_from_exs(path: &Path) -> Result<Vec<Zone>, String> {
-    let instrument = prowave_exs::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn zones_from_exs(path: &Path) -> (Result<Vec<Zone>, String>, Vec<usize>) {
+    let instrument = match prowave_exs::load(path) {
+        Ok(instrument) => instrument,
+        Err(e) => return (Err(format!("{}: {e}", path.display())), Vec::new()),
+    };
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
     let mut loader = Loader::new();
     let mut zones = Vec::new();
@@ -387,7 +424,7 @@ fn zones_from_exs(path: &Path) -> Result<Vec<Zone>, String> {
         let group = z.group.and_then(|g| instrument.groups.get(g));
         zones.push(exs_zone(z, group, data));
     }
-    finish(zones, &loader, path)
+    (finish(zones, &loader, path), loader.channels)
 }
 
 /// One EXS zone as a Sampler zone (the sample is already loaded).
@@ -819,6 +856,36 @@ mod tests {
 
         // A file that is not audio cannot be analysed at all.
         assert!(optimise(&dir.path().join("none.wav"), 60).is_none());
+    }
+
+    #[test]
+    fn a_mapped_sampler_reports_every_samples_channels_for_the_strip() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("mono.wav"), wav(4_800, 0.5)).expect("write");
+        let frames = 4_800usize;
+        let mut stereo = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (std::f32::consts::TAU * 220.0 * i as f32 / 48_000.0).sin() * 0.3;
+            stereo.push(s);
+            stereo.push(-s);
+        }
+        prowave_engine::write_wav(&dir.path().join("stereo.wav"), &stereo, 48_000).expect("write");
+        let kit = dir.path().join("kit.sfz");
+        std::fs::write(
+            &kit,
+            "<region> sample=mono.wav key=60\n<region> sample=stereo.wav key=62\n",
+        )
+        .expect("write");
+        let (zones, channels) = build_zones_with_channels(&SamplerSource::Sfz(kit), None);
+        assert!(zones.is_ok(), "{:?}", zones.err());
+        assert_eq!(channels.len(), 2, "one count per sample: {channels:?}");
+        assert!(channels.contains(&1) && channels.contains(&2));
+        // An all-mono instrument gives a mono strip; the rule is the caller's (see
+        // `channel_format::format_from_channels`).
+        let mono = dir.path().join("mono.sfz");
+        std::fs::write(&mono, "<region> sample=mono.wav key=60\n").expect("write");
+        let (_, channels) = build_zones_with_channels(&SamplerSource::Sfz(mono), None);
+        assert_eq!(channels, vec![1]);
     }
 
     #[test]

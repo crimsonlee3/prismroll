@@ -62,6 +62,9 @@ pub struct EngineSync {
     drum_jobs: std::collections::HashMap<usize, DrumJob>,
     /// The Sampler each track was last given, by track (`None`: none).
     samplers: Vec<Option<SamplerUse>>,
+    /// The channel format a just-loaded Sampler's samples gave, waiting to be applied to the
+    /// track (`sync` writes it, where the project is available).
+    sampler_formats: Vec<Option<prowave_engine::ChannelFormat>>,
     /// Samplers being loaded off the UI thread, by track.
     sampler_jobs: std::collections::HashMap<usize, SamplerJob>,
     /// The Electric Piano dials each track was last given (`None`: no Electric Piano), by track.
@@ -141,7 +144,12 @@ struct SamplerJob {
     params: [f32; prowave_engine::sampler::PARAMS],
     /// The Quick Sampler settings it was built with (single-file sources).
     quick: crate::model::QuickSampler,
-    rx: Option<std::sync::mpsc::Receiver<Result<prowave_engine::sampler::Sampler, String>>>,
+    rx: Option<
+        std::sync::mpsc::Receiver<(
+            Result<prowave_engine::sampler::Sampler, String>,
+            Vec<usize>,
+        )>,
+    >,
     ready: Option<prowave_engine::sampler::Sampler>,
     /// It could not be loaded: not tried again until the source changes.
     failed: bool,
@@ -203,6 +211,7 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
     let mut route = Route {
         bus_in: p.aux_bus_of(i),
         output: t.output,
+        format: t.channel_format().unwrap_or_default(),
         ..Route::default()
     };
     // An Aux strip does not send (a loop through the buses would never end).
@@ -839,6 +848,7 @@ impl EngineSync {
             drum_kits: Vec::new(),
             drum_jobs: std::collections::HashMap::new(),
             samplers: Vec::new(),
+            sampler_formats: Vec::new(),
             sampler_jobs: std::collections::HashMap::new(),
             pianos: Vec::new(),
             plugin_instruments: Vec::new(),
@@ -906,6 +916,15 @@ impl EngineSync {
         self.push_live_tracks(p);
         let counted = !self.playing && p.playing && p.recording && p.count_in;
         let seek_done = self.push(p);
+        // A Sampler that just loaded reported its samples' channel counts: the strip takes that
+        // format unless the user saved one. The route follows on the next frame's comparison.
+        for i in 0..self.sampler_formats.len() {
+            if let Some(format) = self.sampler_formats[i].take() {
+                if let Some(track) = p.tracks.get_mut(i) {
+                    track.source_format = Some(format);
+                }
+            }
+        }
         if counted && self.playing {
             p.counting_in = true;
         } else if p.counting_in && (!p.playing || self.engine.state().playing) {
@@ -1512,9 +1531,13 @@ impl EngineSync {
             let spawned = std::thread::Builder::new()
                 .name("sampler-load".into())
                 .spawn(move || {
-                    let loaded = crate::sampler_load::build_zones_with(&source, Some(quick))
+                    // The samples' channel counts come back with the zones, for the strip's
+                    // format; a Sampler whose samples are all mono makes its track mono.
+                    let (zones, channels) =
+                        crate::sampler_load::build_zones_with_channels(&source, Some(quick));
+                    let loaded = zones
                         .map(|zones| prowave_engine::sampler::Sampler::new(zones, sr, params));
-                    let _ = tx.send(loaded);
+                    let _ = tx.send((loaded, channels));
                 });
             self.sampler_jobs.insert(
                 i,
@@ -1535,16 +1558,20 @@ impl EngineSync {
             // Not tried again until the source changes (the old instrument keeps playing).
             return true;
         }
+        let mut loaded_format = None;
         if let Some(rx) = &job.rx {
             match rx.try_recv() {
-                Ok(Ok(sampler)) => {
+                Ok((Ok(sampler), channels)) => {
                     job.ready = Some(sampler);
                     job.rx = None;
+                    loaded_format = crate::channel_format::format_from_channels(&channels);
                 }
-                Ok(Err(e)) => {
+                Ok((Err(e), channels)) => {
                     tracing::warn!("Sampler of track {}: {e}", i + 1);
                     job.rx = None;
                     job.failed = true;
+                    // The files were there even if the instrument was not: keep their format.
+                    loaded_format = crate::channel_format::format_from_channels(&channels);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => self.retry = true,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1552,6 +1579,12 @@ impl EngineSync {
                     job.failed = true;
                 }
             }
+        }
+        if let Some(format) = loaded_format {
+            if self.sampler_formats.len() <= i {
+                self.sampler_formats.resize(i + 1, None);
+            }
+            self.sampler_formats[i] = Some(format);
         }
         let Some(job) = self.sampler_jobs.get_mut(&i) else {
             return true;
@@ -1777,6 +1810,8 @@ mod tests {
         Track {
             name: "t".into(),
             kind: TrackKind::Instrument,
+            format: None,
+            source_format: None,
             color: egui::Color32::GREEN,
             mute: false,
             solo: false,
@@ -2453,6 +2488,24 @@ mod tests {
                 channel: 2,
                 stereo: true
             }]
+        );
+    }
+
+    #[test]
+    fn the_route_carries_the_tracks_channel_format() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.tracks.push(Track::new("Vox", TrackKind::Audio));
+        assert_eq!(
+            route_of(&p, 0).format,
+            prowave_engine::ChannelFormat::Stereo,
+            "a track with no format is stereo"
+        );
+        p.tracks[0].format = Some(prowave_engine::ChannelFormat::Mono);
+        assert_eq!(
+            route_of(&p, 0).format,
+            prowave_engine::ChannelFormat::Mono,
+            "the route follows the strip"
         );
     }
 

@@ -108,11 +108,25 @@ pub fn import(
             .is_some_and(|tr| tr.kind == TrackKind::Audio)
     });
     if let Some(t) = audio_target {
+        // A stereo file on a mono strip is summed, and the status says so. The strip is not
+        // rewritten on a drop: the route stays where the user put it (the button can change it).
+        let mono_strip = p.tracks[t.track].channel_format()
+            == Some(crate::channel_format::ChannelFormat::Mono);
+        let stereo_file = prowave_engine::AudioFile::open(path)
+            .ok()
+            .is_some_and(|file| file.channels > 1);
         return match crate::import::place_audio_region(p, path, t.track, t.bar, ctx) {
-            Ok(ri) => (
-                trf("added {} at bar {}", &[&name, &t.bar]),
-                Some((t.track, ri)),
-            ),
+            Ok(ri) => {
+                let status = if mono_strip && stereo_file {
+                    trf(
+                        "{} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels.",
+                        &[&name],
+                    )
+                } else {
+                    trf("added {} at bar {}", &[&name, &t.bar])
+                };
+                (status, Some((t.track, ri)))
+            }
             Err(e) => (trf("cannot import {}: {}", &[&name, &e]), None),
         };
     }

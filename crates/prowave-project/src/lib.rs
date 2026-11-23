@@ -245,6 +245,9 @@ impl Default for DrummerDoc {
 pub struct TrackDoc {
     pub name: String,
     pub kind: TrackKindDoc,
+    /// The channel strip's Mono / Stereo format the user chose ("mono" / "stereo"); absent
+    /// means it is taken from the content (an audio file's channels, the instrument's samples).
+    pub format: Option<String>,
     pub color: [u8; 3],
     pub mute: bool,
     pub solo: bool,
@@ -568,6 +571,7 @@ impl Default for TrackDoc {
         Self {
             name: String::new(),
             kind: TrackKindDoc::Instrument,
+            format: None,
             color: [0x4e, 0xb0, 0x4a],
             mute: false,
             solo: false,

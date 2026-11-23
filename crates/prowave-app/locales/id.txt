@@ -1362,3 +1362,4 @@ imported the audio file = File audio diimpor
 Post Fader = Post-fader
 Click to show the bus this send feeds; Option-click or right-click to change it. = Klik untuk menampilkan bus yang diterima send ini; Option-click atau klik kanan untuk mengubahnya.
 Click to show the strip this output runs into; Option-click or right-click to change it. = Klik untuk menampilkan strip tujuan output ini; Option-click atau klik kanan untuk mengubahnya.
+{} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} adalah stereo; track mono ini memutarnya sebagai hasil gabungan. Ubah strip ke Stereo untuk mempertahankan kedua kanal.

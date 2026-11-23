@@ -315,6 +315,9 @@ impl App {
             let mut project = Project::empty();
             match crate::logic_project::import(&mut project, path, ctx) {
                 Ok(done) => {
+                    // The imported tracks have no saved channel format: take it from their audio
+                    // and samples (a mono Quick Sampler makes a mono strip).
+                    crate::channel_format::derive_missing_formats(&mut project);
                     self.replace(project, None);
                     // The status bar says the counts, in one line; the Import Report window
                     // opens with it and carries what did not load and why (QC build 45: the

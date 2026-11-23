@@ -586,6 +586,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
         .map(|(ti, t)| TrackDoc {
             name: t.name.clone(),
             kind: kind_to_doc(t.kind),
+            format: t.format.map(|f| f.name().to_string()),
             color: [t.color.r(), t.color.g(), t.color.b()],
             mute: t.mute,
             solo: t.solo,
@@ -1041,6 +1042,11 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
         tracks.push(Track {
             name: t.name.clone(),
             kind: kind_from_doc(t.kind),
+            format: t
+                .format
+                .as_deref()
+                .and_then(crate::channel_format::ChannelFormat::from_name),
+            source_format: None,
             color: Color32::from_rgb(t.color[0], t.color[1], t.color[2]),
             mute: t.mute,
             solo: t.solo,
@@ -1217,6 +1223,9 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
     p.recording = false;
     // The notes of Pattern and Drummer regions are the ones the file holds.
     p.stamp_generated();
+    // A track with no saved format takes it from what is on it (its audio files; an SFZ/EXS
+    // Sampler reports its samples when the instrument finishes loading).
+    crate::channel_format::derive_missing_formats(&mut p);
     (p, warnings)
 }
 
