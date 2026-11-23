@@ -4,7 +4,11 @@ His words are quoted; where I describe Logic's behaviour it is from the manual a
 reference photos, and anything I have not verified is marked **verify**.
 
 **Traven's order, 2026-11-23:** Q2 → Q3 → Q5 → Q1. Q4 is folded into the import phase now. Q6 is
-tracked but not picked, so it waits. **Q7 (piano roll lane contrast) is done** — see the bottom.
+tracked but not picked, so it waits.
+
+**Done:** Q7 (piano roll lane contrast), Q2 (Quick Sampler Optimized/Original), Q3 (favourite
+folders), Q1 (drag ghost). **Next:** Q5 (mixer signal-flow order + click-through to the bus), then
+Q6.
 
 ---
 
@@ -17,8 +21,10 @@ Logic shows a translucent ghost of the region under the pointer, the track it wi
 up, and a vertical insertion line at the bar where it will start; the ghost carries the file name
 and length. Dropping inserts at that bar, at that track.
 
-- **Where:** `crates/prowave-app/src/{tracks_area,file_browser}.rs` — the egui drag payload and
-  the preview painting.
+- **Where:** `tracks_area.rs` + `drop_import.rs` + `drag_drop.rs` — `9c0a7c7`/`e2c8e65`/`e7a907a`.
+  **Met for browser drags** (screenshot `docs/logic-import/shots/drop-preview.png`). A macOS Finder
+  drag shows no live ghost: winit 0.30 reports only the drop, not the hover, so a Finder drop lands
+  at the right bar without a preview. A platform hover hook is a separate ticket.
 - **Accept:** a dragged file paints a ghost with name and target bar, lights the target track, and
   the region lands exactly where the ghost showed; a screenshot test (`--screenshot`) plus a click
   test for the drop bar.
@@ -30,14 +36,18 @@ and length. Dropping inserts at that bar, at that track.
 > give you that optimized or original the same way logic kind of does and ask you how you want it"
 
 A drop on a software-instrument track should ask, the way Logic does, whether the sample comes in
-optimised (trim, detect root note and tempo, set the loop) or as-is.
+optimised or as-is. **What Optimized is, per Apple's own description of Quick Sampler** (not my
+paraphrase): it analyses the content, optimises its tuning and loudness, searches for loop points
+and cuts silence. Quick Sampler has no tempo parameter, so **no tempo detection is part of this** —
+that would be a Smart Tempo feature.
 
 - **Where:** `quick_sampler_ui.rs`, `main.rs` (`quick_sampler_for`), `inspector::use_sampler`,
   `sampler_load.rs`.
 - **Verify:** Logic's exact wording and options before building — do not invent a dialog.
-- **Accept:** dropping a file on a Quick Sampler track asks; Optimized trims/roots/loops and the
-  sampler plays at the detected pitch; Original is byte-for-byte the same sample, unchanged;
-  cancelling leaves the track alone.
+- **Accept, met** (`9c0a7c7`): dropping a file on a software-instrument track asks; Optimized cuts
+  edge silence, roots at the detected fundamental without resampling, loops the played part,
+  normalises it, and the sampler plays at the detected pitch; Original leaves the file and the zone
+  untouched; cancelling leaves the track alone; the file is never rewritten.
 - **Size:** M–L (the analysis is the work). Depends on Q1 for the drop itself.
 
 ## Q3 — Favourite folders in the file browser
