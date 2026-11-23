@@ -29,16 +29,28 @@ const ROW: f32 = 18.0;
 pub static SHOT_OPEN_LADSPA: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// The width of the Menus column: the "Hidden from menus" mark and the "Menus" mark.
-const MENUS_COLUMN: f32 = 118.0;
+/// The width of the Menus column: the "Hidden" mark and the "Menus" mark.
+const MENUS_COLUMN: f32 = 92.0;
 /// The widths of the Type, Manufacturer, Latency and Menus columns; Name takes the rest.
 const COLUMNS: [f32; 4] = [78.0, 150.0, 64.0, MENUS_COLUMN];
 
+/// The narrowest a column may become when the window is narrow.
+const MIN_COLUMN: f32 = 46.0;
+
 /// The width of each of the table's five cells: Name first (as wide as what is left), then the
 /// four fixed columns.
+///
+/// A narrow window shrinks the four fixed columns together instead of pushing the last one out of
+/// the window: the Menus column carries the mark that says a format is left out of the plug-in
+/// menus, and that mark (with the way back in) must be on screen at the size the window opens at
+/// on any machine, not only on a wide one.
 fn column_widths(available: f32) -> [f32; 5] {
-    let name = (available - COLUMNS.iter().sum::<f32>() - 24.0).max(80.0);
-    [name, COLUMNS[0], COLUMNS[1], COLUMNS[2], COLUMNS[3]]
+    let fixed = COLUMNS.iter().sum::<f32>();
+    let room = (available - 120.0 - 24.0).max(200.0);
+    let scale = (room / fixed).clamp(0.55, 1.0);
+    let columns = COLUMNS.map(|width| (width * scale).max(MIN_COLUMN));
+    let name = (available - columns.iter().sum::<f32>() - 24.0).max(80.0);
+    [name, columns[0], columns[1], columns[2], columns[3]]
 }
 
 /// One cell of a fixed width, its content in a left-to-right row.
@@ -187,16 +199,16 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry) -> bool {
         cell(ui, widths[4], |ui| match entry.menus {
             // The format the menus load. It is marked so the choice is visible, not guessed at.
             Menus::Offered => {
-                ui.selectable_label(true, egui::RichText::new(tr("Menus")).size(11.0))
+                ui.selectable_label(true, egui::RichText::new(tr("Menus")).size(9.5))
                     .on_hover_text(tr("The Audio FX and Instrument menus list this format."));
             }
             // Left out of the menus, and saying so; the click is the way back in.
             Menus::Hidden => {
+                // Short enough to stay readable in the column at a narrow window; the whole
+                // sentence is on hover, and the click is the way back into the menus.
                 asked = ui
-                    .selectable_label(false, egui::RichText::new(tr("Hidden from menus")).size(11.0))
-                    .on_hover_text(tr(
-                        "Another format of this plug-in is the one the menus list. Click to list this one instead.",
-                    ))
+                    .selectable_label(false, egui::RichText::new(tr("Hidden")).size(9.5))
+                    .on_hover_text(tr("Hidden from the plug-in menus. Click to list this one instead."))
                     .clicked();
             }
             Menus::Only => {}
@@ -450,6 +462,21 @@ mod tests {
             folders.top() >= 0.0 && folders.bottom() <= HEIGHT + 1.0,
             "the open section is inside the window: {folders:?}"
         );
+        // Q10's Menus column is the way back from a format the menus leave out: it must be in
+        // the window at the size the window opens at too, not only on a wide one.
+        let (_, menus) = h
+            .find_label_rect("Menus")
+            .expect("the Menus column is drawn");
+        assert!(
+            menus.left() >= 0.0 && menus.right() <= WIDTH + 1.0,
+            "the Menus column is outside the {WIDTH}×{HEIGHT} window: {menus:?}"
+        );
+        if let Some((_, hidden)) = h.find_label_rect("Hidden") {
+            assert!(
+                hidden.left() >= 0.0 && hidden.right() <= WIDTH + 1.0,
+                "the mark that says a format is left out is outside the window: {hidden:?}"
+            );
+        }
     }
 
     /// Issue #163's release note: a LADSPA library that could not be read is listed at the
@@ -604,7 +631,7 @@ mod tests {
             "the switch is drawn in the window"
         );
         assert!(
-            h.find_label_rect("Hidden from menus").is_some(),
+            h.find_label_rect("Hidden").is_some(),
             "the format the menus leave out is marked"
         );
         assert!(
