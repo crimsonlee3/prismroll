@@ -220,3 +220,35 @@ drag":
   status line and does not stop the other three; a single file on an instrument track still
   asks Optimized or Original.
 - **Size:** M. Independent of the install; lands in the next build.
+
+---
+
+## Q9 — Track stacks, with the summing options
+
+> "track stacks as well with the summing options"
+
+**Traven, 2026-11-23**, said in the same breath as Q8 (multi-drag). What already exists, so the
+ticket is about the gap and not the whole feature:
+
+- `model::create_track_stack(picked, summing)` builds **folder** and **summing** stacks, with a
+  new bus for summing (`free_bus`, skipping buses in use), children re-parented, a parent that
+  cannot be deleted by deleting one child, and release putting the children back on Stereo Out.
+  Covered by `a_folder_stack_gathers_the_picked_tracks_under_a_parent`,
+  `a_summing_stack_is_an_aux_strip_that_its_children_send_to`,
+  `the_summing_bus_skips_buses_in_use`, `releasing_a_summing_stack_sends_its_children_back_to_stereo_out`,
+  `folding_a_folder_stack_hides_its_children_only`, `a_track_stack_wraps_the_track_and_can_be_released_again`.
+- `stack_dialog.rs` is Logic's own dialog: folder or summing, with Apple's two descriptions, opened
+  by **Track ▸ Create Track Stack…** when two or more tracks are selected.
+
+**Two readings, and which one is true decides the work:**
+
+1. **It should be reachable from the multi-drop** (Q8): drop six stems, and be offered "make a
+   summing stack of these" — one bus, one fader for the group. That is not built.
+2. **The existing stacks are missing something** — for example the mixer does not group the
+   children, the summing Aux does not appear where it should, folding does not work in the
+   tracks area, or the dialog is not reachable from where he is looking.
+
+**Decided (phase lead):** build (1) only after Traven says it is what he meant; if (2), the
+first job is to reproduce it — the six tests above are the contract, so a bug will be in what
+they do not cover. Either way this lands after Q8, on the same base.
+
