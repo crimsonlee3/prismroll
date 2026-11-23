@@ -1338,3 +1338,8 @@ Logic parity. Apple names these controls (Width, Mono Maker + frequency, Quality
 Impulse Response = 脉冲响应
 Comb Response = 梳状响应
 Advanced (ours · neutral defaults on import) = 高级（我们的 · 导入时中性默认）
+Import Report = 导入报告
+Could not be placed = 无法放置
+Different version = 其他版本
+Instruments = 乐器
+Settings carried = 设置已转移

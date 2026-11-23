@@ -1338,3 +1338,8 @@ Logic parity. Apple names these controls (Width, Mono Maker + frequency, Quality
 Impulse Response = Impulssivaste
 Comb Response = Kampasuodatinvaste
 Advanced (ours · neutral defaults on import) = Lisäasetukset (omamme · neutraalit oletukset tuonnissa)
+Import Report = Tuontiraportti
+Could not be placed = Ei voitu sijoittaa
+Different version = Eri versio
+Instruments = Instrumentit
+Settings carried = Asetukset siirretty

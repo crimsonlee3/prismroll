@@ -36,6 +36,7 @@ mod groups;
 mod hosted_plugins;
 mod i18n;
 mod import;
+mod import_report;
 mod inspector;
 mod ir_files;
 mod library;
@@ -266,6 +267,10 @@ pub struct UiState {
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
     pub show_plugin_manager: bool,
+    /// The last Logic project import in full, and whether its report window is open. The status
+    /// bar shows the counts; the window shows what did not load and why.
+    pub last_import: Option<logic_project::Imported>,
+    pub show_import_report: bool,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
@@ -371,6 +376,8 @@ impl UiState {
             show_groups: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
+            last_import: None,
+            show_import_report: false,
             show_drum_machine: None,
             drum_pad: 0,
             drum_held: None,
@@ -1792,6 +1799,7 @@ impl eframe::App for App {
             }
         }
         plugin_manager::show(&ctx, p, s);
+        import_report::show(&ctx, s);
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);

@@ -316,13 +316,16 @@ impl App {
             match crate::logic_project::import(&mut project, path, ctx) {
                 Ok(done) => {
                     self.replace(project, None);
-                    // A real project says what the import did: counts, the plug-ins it could
-                    // and could not put on a strip, the instruments it substituted.
+                    // The status bar says the counts, in one line; the Import Report window
+                    // opens with it and carries what did not load and why (QC build 45: the
+                    // report was one clipped line, so the reasons could not be read).
                     self.ui.status = Some(format!(
                         "imported {} from {}",
-                        done.summary(),
+                        done.headline(),
                         path.display()
                     ));
+                    self.ui.last_import = Some(done);
+                    self.ui.show_import_report = true;
                 }
                 Err(e) => {
                     self.ui.status = Some(format!("cannot open {}: {e}", path.display()));

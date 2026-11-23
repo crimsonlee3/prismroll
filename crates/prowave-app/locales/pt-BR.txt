@@ -1338,3 +1338,8 @@ Logic parity. Apple names these controls (Width, Mono Maker + frequency, Quality
 Impulse Response = Resposta ao impulso
 Comb Response = Resposta de pente
 Advanced (ours · neutral defaults on import) = Avançado (nossos · padrões neutros na importação)
+Import Report = Relatório de importação
+Could not be placed = Não foi possível colocar
+Different version = Versão diferente
+Instruments = Instrumentos
+Settings carried = Configurações transferidas

@@ -1338,3 +1338,8 @@ Logic parity. Apple names these controls (Width, Mono Maker + frequency, Quality
 Impulse Response = Impulsinis atsakas
 Comb Response = Šukinė charakteristika
 Advanced (ours · neutral defaults on import) = Išplėstiniai (mūsų · neutralūs numatytieji importuojant)
+Import Report = Importavimo ataskaita
+Could not be placed = Nepavyko įdėti
+Different version = Kita versija
+Instruments = Instrumentai
+Settings carried = Nustatymai perkelti

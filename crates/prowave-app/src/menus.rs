@@ -282,6 +282,7 @@ const WINDOW: &[&str] = &[
     "Mixer",
     "Show Musical Typing",
     "Plugin Manager",
+    "Import Report",
     "Video",
     "-",
     "Bring All to Front",
@@ -518,6 +519,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
         "Plugin Manager" => true,
+        // Window > Import Report: there is a report only after a Logic project import.
+        "Import Report" => s.last_import.is_some(),
         // Window: the update loop applies these, so they always work.
         "Minimize" | "Zoom" | "Bring All to Front" => true,
         // View > Show Markers: the marker lane of the Tracks area.
@@ -719,6 +722,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             }
         }
         "Plugin Manager" => s.show_plugin_manager = true,
+        // Window > Import Report: what the last Logic project import did, in full.
+        "Import Report" => s.show_import_report = true,
         "Select All" => s.tracks.select_all(p),
         "Join" => crate::region_edit::join_selected(p, &mut s.tracks),
         "Show Mixer" | "Mixer" => {

@@ -177,13 +177,17 @@ def print_pst(path: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    args = [a for a in argv[1:] if a != "--json"]
-    as_json = "--json" in argv[1:]
+    rest = argv[1:]
+    as_json = "--json" in rest
+    as_pst = "--pst" in rest
+    # Both switches consume no value: drop them before taking the path, or `--pst file.pst`
+    # looks for a file called "--pst".
+    args = [a for a in rest if a not in ("--json", "--pst")]
     if not args:
         print(__doc__)
         return 2
     target = Path(args[0])
-    if "--pst" in args:
+    if as_pst or target.suffix.lower() == ".pst":
         print_pst(target)
         return 0
     if as_json:

@@ -12,6 +12,7 @@
 //! them as missing rather than silently dropping them.
 
 use crate::drum_kit::{DrumsUse, PadUse};
+use crate::i18n::tr;
 use crate::hosted_plugins::{self, Format};
 use crate::model::{Note, Project, Region, RegionParams, SamplerUse, Track, TrackKind};
 use crate::sampler_load::SamplerSource;
@@ -98,6 +99,67 @@ impl Imported {
             line.push_str(&format!("; {} audio files not found", self.missing.len()));
         }
         line
+    }
+
+    /// The status bar's one line: the counts only, never the item lists, so a project with
+    /// twenty unmatched plug-ins still reads on one line instead of being clipped off the
+    /// window (QC build 45, finding B). The detail is [`sections`](Self::sections).
+    pub fn headline(&self) -> String {
+        let mut line = format!(
+            "{} tracks, {} regions, {} notes",
+            self.tracks, self.regions, self.notes
+        );
+        if self.audio_regions > 0 {
+            line.push_str(&format!(
+                ", audio {}/{}",
+                self.audio_loaded, self.audio_regions
+            ));
+        }
+        line.push_str(&format!(
+            ", plug-ins {} matched, {} unmatched",
+            self.plugins_matched,
+            self.plugins_unmatched.len()
+        ));
+        if !self.stock_settings.is_empty() {
+            line.push_str(&format!(", settings carried {}", self.stock_settings.len()));
+        }
+        line
+    }
+
+    /// The Import Report's groups in the order a reader cares about: what did not come across,
+    /// what came across differently, then what came across whole. Empty groups are left out, so
+    /// an import with no trouble has nothing to report. The titles are translated here, each
+    /// with a literal key, so the completeness test sees them (see `i18n`).
+    pub fn sections(&self) -> Vec<(String, Vec<String>)> {
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        if !self.plugins_unmatched.is_empty() {
+            groups.push((
+                tr("Could not be placed").to_string(),
+                self.plugins_unmatched.clone(),
+            ));
+        }
+        if !self.plugins_substituted.is_empty() {
+            groups.push((
+                tr("Different version").to_string(),
+                self.plugins_substituted.clone(),
+            ));
+        }
+        if !self.instruments.is_empty() {
+            groups.push((tr("Instruments").to_string(), self.instruments.clone()));
+        }
+        if !self.missing.is_empty() {
+            groups.push((tr("Audio").to_string(), self.missing.clone()));
+        }
+        if !self.samples_missing.is_empty() {
+            groups.push((tr("Samples").to_string(), self.samples_missing.clone()));
+        }
+        if !self.stock_settings.is_empty() {
+            groups.push((
+                tr("Settings carried").to_string(),
+                self.stock_settings.clone(),
+            ));
+        }
+        groups
     }
 }
 
@@ -829,6 +891,39 @@ pub fn import_with_catalog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The status bar stays one line even when a project has many reasons to give: counts
+    /// only, never the item lists, with the reasons in the Import Report (QC build 45, B).
+    #[test]
+    fn the_headline_counts_and_the_sections_carry_the_reasons() {
+        let done = Imported {
+            tracks: 11,
+            regions: 19,
+            notes: 138,
+            plugins_matched: 11,
+            plugins_unmatched: (0..7)
+                .map(|i| format!("Track \"T{i}\", insert 1: X (abcd)"))
+                .collect(),
+            stock_settings: vec!["Track \"Pad\": ChromaVerb → Colour Verb: decay 2.500 s".into()],
+            ..Default::default()
+        };
+        let head = done.headline();
+        assert!(head.contains("11 tracks, 19 regions, 138 notes"), "{head}");
+        assert!(head.contains("11 matched, 7 unmatched"), "{head}");
+        assert!(
+            !head.contains("Track \"T0\""),
+            "the status line lists no items: {head}"
+        );
+        assert!(head.len() < 120, "one line fits a 1024-wide window: {head}");
+
+        let sections = done.sections();
+        assert_eq!(sections[0].0, "Could not be placed");
+        assert_eq!(sections[0].1.len(), 7);
+        assert_eq!(sections[1].0, "Settings carried");
+        assert_eq!(sections.len(), 2, "no empty group is shown");
+        // The old summary keeps the whole line, for callers that print it to a log.
+        assert!(done.summary().contains("Track \"T0\""), "{}", done.summary());
+    }
 
     /// The reader's own fixture: one instrument track, one bar, three notes.
     fn fixture() -> PathBuf {
