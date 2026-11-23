@@ -1740,6 +1740,18 @@ impl EngineSync {
         self.retry
     }
 
+    /// Clears the streaming-underrun count. The count is how many blocks the audio callback
+    /// asked the disk for and did not get; it is cumulative for the session, so it is cleared
+    /// when the transport starts — otherwise a single hiccup follows the user from project to
+    /// project as a permanent "disk too slow" message (Traven, 2026-11-23: every project showed
+    /// the same 71).
+    pub fn reset_underruns(&mut self) {
+        self.engine
+            .shared()
+            .underruns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn underruns(&self) -> u32 {
         self.engine
             .shared()

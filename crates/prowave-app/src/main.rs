@@ -276,6 +276,11 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// The last Logic project import in full, and whether its report window is open. The status
     /// bar shows the counts; the window shows what did not load and why.
+    /// The streaming-underrun count already reported, so the status line says it once per
+    /// episode instead of being rewritten every frame.
+    pub underruns_seen: u32,
+    /// Whether the transport was playing last frame, so a start can be detected.
+    pub was_playing: bool,
     pub last_import: Option<logic_project::Imported>,
     pub show_import_report: bool,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
@@ -384,6 +389,8 @@ impl UiState {
             show_groups: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
+            underruns_seen: 0,
+            was_playing: false,
             last_import: None,
             show_import_report: false,
             show_drum_machine: None,
@@ -1668,10 +1675,21 @@ impl eframe::App for App {
             self.ui.cpu_load = load.max(self.ui.cpu_load - dt as f32 * 0.8);
             // The HD meter holds its peak for about a second, like the CPU meter.
             self.ui.hd_load = sync.disk_load().max(self.ui.hd_load - dt as f32 * 0.8);
-            if sync.underruns() > 0 {
+            // The streaming counter is cumulative since the last start, so it is cleared when
+            // playback starts and the status line only speaks when the count grows. Before
+            // this, one starved block in a session left "disk too slow: N" on screen for every
+            // project afterwards, with N climbing (Traven saw the same 71 on every import).
+            if !self.ui.was_playing && self.project.playing {
+                sync.reset_underruns();
+                self.ui.underruns_seen = 0;
+            }
+            self.ui.was_playing = self.project.playing;
+            let underruns = sync.underruns();
+            if underruns > self.ui.underruns_seen {
+                self.ui.underruns_seen = underruns;
                 self.ui.status = Some(i18n::trf(
                     "disk too slow: {} underruns",
-                    &[&sync.underruns()],
+                    &[&underruns],
                 ));
             }
         } else if self.project.playing {
