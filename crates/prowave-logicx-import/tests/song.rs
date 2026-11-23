@@ -323,3 +323,152 @@ fn reads_a_three_four_project() {
     assert_eq!(midi[1].length, 2880);
     assert_eq!(midi[1].notes.len(), 3);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Routing: the strip's output, its sends, and the Aux strips that listen to a bus. The bytes are
+// the Logic 11 shape measured in the `fl2logic-ref` captures (`CAP-L2`/`CAP-L3` have one send,
+// destination 0x23 = Bus 2, level 0x00 then 0x5a; `routing-donors.bin` has the same record) and
+// written by `examples/make_synthetic_fixtures.rs`; no Logic project bytes are committed.
+
+#[test]
+fn reads_a_tracks_output_and_its_two_sends_with_their_levels() {
+    let song = synthetic_song("SYNTHETIC_routing.logicx");
+    let strip = |ordinal: u32| {
+        song.strips
+            .iter()
+            .find(|strip| strip.ordinal == ordinal)
+            .unwrap_or_else(|| panic!("no strip {ordinal}"))
+    };
+    // Track 0 (Inst 1, strip 37): Stereo Out, two sends at different levels.
+    let inst1 = strip(37);
+    assert_eq!(inst1.output, 0);
+    assert_eq!(
+        inst1.sends,
+        vec![
+            prowave_logicx_import::song::Send {
+                slot: 0,
+                bus: 1,
+                level_byte: 0x5a,
+                pre: None
+            },
+            prowave_logicx_import::song::Send {
+                slot: 1,
+                bus: 2,
+                level_byte: 0x3f,
+                pre: None
+            },
+        ]
+    );
+    assert_eq!(inst1.sends[0].level_db(), 0.0);
+    assert_eq!(inst1.sends[1].level_db(), -6.0);
+    // The calibration points, and -inf at byte 0.
+    let db = |byte| {
+        prowave_logicx_import::song::Send {
+            slot: 0,
+            bus: 1,
+            level_byte: byte,
+            pre: None,
+        }
+        .level_db()
+    };
+    assert!(db(0).is_infinite() && db(0) < 0.0, "byte 0 is -inf");
+    assert_eq!(db(0x1b), -20.5);
+    assert_eq!(db(0x4b), -3.0);
+    assert_eq!(db(0x7f), 6.0);
+    // Track 1 (Keys, strip 38) plays into Bus 1.
+    let keys = strip(38);
+    assert_eq!((keys.output, keys.output_bus()), (0x11, Ok(1)));
+}
+
+#[test]
+fn reads_an_aux_strip_fed_by_a_bus_that_two_tracks_feed() {
+    let song = synthetic_song("SYNTHETIC_routing.logicx");
+    let aux = |ordinal: u32| {
+        song.strips
+            .iter()
+            .find(|strip| strip.ordinal == ordinal)
+            .unwrap_or_else(|| panic!("no strip {ordinal}"))
+    };
+    // Aux 1 listens to Bus 1 and outputs to Bus 3; track 0 sends to Bus 1 and track 1 outputs
+    // to it, so both tracks reach the same Aux.
+    let reverb = aux(35);
+    assert_eq!(reverb.kind, prowave_logicx_import::song::StripKind::Aux);
+    assert!(reverb.active);
+    assert_eq!(reverb.aux_bus, Some(1));
+    assert_eq!((reverb.output, reverb.output_bus()), (0x13, Ok(3)));
+    let feeds: Vec<u32> = song
+        .strips
+        .iter()
+        .filter(|strip| strip.ordinal == 37 || strip.ordinal == 38)
+        .filter(|strip| strip.output_bus() == Ok(1) || strip.sends.iter().any(|s| s.bus == 1))
+        .map(|strip| strip.ordinal)
+        .collect();
+    assert_eq!(feeds.len(), 2, "both tracks feed Bus 1");
+    // Aux 2 listens to Bus 2 and has no arrange track: the importer creates it from the strip.
+    let delay = aux(36);
+    assert_eq!(
+        (delay.kind, delay.aux_bus),
+        (prowave_logicx_import::song::StripKind::Aux, Some(2))
+    );
+    // Track 2 (GTR) has a send to Bus 7 at 0 dB with no Aux listening: a side-chain-only feed.
+    let gtr = aux(0);
+    assert!(gtr
+        .sends
+        .iter()
+        .any(|send| send.bus == 7 && send.level_db() == 0.0));
+    // A Bus object is not a mixer channel: Logic's "No Output" code.
+    let bus = song
+        .strips
+        .iter()
+        .find(|strip| strip.kind == prowave_logicx_import::song::StripKind::Bus)
+        .expect("a Bus strip");
+    assert_eq!(bus.output, 0xffff);
+    assert_eq!(bus.output_bus(), Err("No Output".to_string()));
+    // Three sends in the whole project: two on Inst 1 and one on GTR.
+    let sends: usize = song.strips.iter().map(|strip| strip.sends.len()).sum();
+    assert_eq!(sends, 3);
+}
+
+/// The real project, measured on a copy (never the original), confirms the empty case: the
+/// project uses no buses, no sends and no active Aux. The copy is not committed, so this runs
+/// only when asked: `PW_REAL_LOGICX=/tmp/test3-routing.logicx cargo test
+/// -p prowave-logicx-import --offline real_copy -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn a_real_copy_of_test_3_uses_no_routing() {
+    let Ok(bundle) = std::env::var("PW_REAL_LOGICX") else {
+        return;
+    };
+    let path = PathBuf::from(bundle).join("Alternatives/000/ProjectData");
+    let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let song = read_song(&data).expect("the copy decodes");
+    let strips = song.strips.len();
+    let sends: usize = song.strips.iter().map(|strip| strip.sends.len()).sum();
+    let active_auxes = song
+        .strips
+        .iter()
+        .filter(|strip| strip.kind == prowave_logicx_import::song::StripKind::Aux && strip.active)
+        .count();
+    let routed = song
+        .strips
+        .iter()
+        .filter(|strip| strip.output != 0 && strip.output != 0xffff)
+        .count();
+    eprintln!(
+        "test 3 (copy): {strips} strips, {sends} sends, {active_auxes} active aux, \
+         {routed} strips with an output of their own"
+    );
+    assert_eq!(strips, 281);
+    assert_eq!(sends, 0);
+    assert_eq!(active_auxes, 0);
+    // Every Audio/Instrument/Aux strip is on Stereo Out; Bus and Input strips say No Output.
+    for strip in &song.strips {
+        match strip.kind {
+            prowave_logicx_import::song::StripKind::Bus
+            | prowave_logicx_import::song::StripKind::Input => {
+                assert_eq!(strip.output_bus(), Err("No Output".to_string()));
+            }
+            _ => assert_eq!(strip.output_bus(), Ok(0), "strip {}", strip.ordinal),
+        }
+    }
+}
