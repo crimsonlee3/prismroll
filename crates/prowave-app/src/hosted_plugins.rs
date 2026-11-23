@@ -25,6 +25,11 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// The command-line flag of the scanning child process: `--scan-plugin <format> <path>`.
 pub const SCAN_ARG: &str = "--scan-plugin";
+/// How long a plug-in's start may take before its slot says it did not start. The load keeps
+/// going in its thread (a stuck plug-in cannot be killed safely); the project is open and the
+/// slot says which plug-in it is instead of the frame waiting for it.
+const LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The longest one file may take to list its plug-ins.
 #[cfg(not(test))]
 const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -38,6 +43,10 @@ struct Slot {
     instance: Option<Instance>,
     /// The sample rate `instance` was loaded at.
     rate: f32,
+    /// When the load in flight started. The load runs on its own thread: a plug-in whose start
+    /// blocks (Purity scans 2,134 patches and then hangs on a user-file path) must not hold the
+    /// frame that asked for it. `None` when nothing is being loaded.
+    loading: Option<std::time::Instant>,
     /// The state from a project file, until the plug-in is loaded (and for good if it is not
     /// installed here, so saving the project keeps it).
     saved: Option<Vec<u8>>,
@@ -212,6 +221,7 @@ pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
         name: Box::leak(info.name.clone().into_boxed_str()),
         instance: None,
         rate: 0.0,
+        loading: None,
         saved,
         error: None,
         refused: false,
@@ -330,50 +340,135 @@ impl prowave_engine::BlockInstrument for HostedInstrument {
 
 /// The plug-in in rack slot `plugin`, loaded at `sample_rate` if it is not yet, for the audio
 /// thread; `None` if it cannot be loaded.
+/// What a call to [`processor`] found its slot needs.
+enum Load {
+    /// The plug-in is loaded: its processor.
+    Ready(host::Processor),
+    /// Nothing to do: no plug-in, or one that is refused or still starting.
+    Nothing,
+    /// Start it: the rack slot, what to start, whether in process, and the state the project
+    /// gave it.
+    Start(usize, PluginInfo, bool, Option<Vec<u8>>),
+}
+
 fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
-    let mut rack = rack();
-    let index = (plugin as usize).checked_sub(1)?;
-    let generation = rack.generation;
-    let slot = rack.slots.get_mut(index)?;
-    // Refused once, and asked for again by a frame that is building its chain: no second
-    // attempt. There is nothing to load, and trying again here is what made the storm.
-    if slot.refused && slot.instance.is_none() {
-        return None;
-    }
-    if slot.instance.is_none() || slot.rate != sample_rate {
-        slot.attempts = slot.attempts.saturating_add(1);
-        let state = match &slot.instance {
-            Some(old) => old.save_state(),
-            None => slot.saved.clone(),
-        };
-        let in_process = slot.in_process;
-        match load_as(&slot.info, sample_rate, in_process) {
-            Ok(instance) => {
-                if let Some(state) = &state {
-                    instance.load_state(state);
-                }
-                slot.instance = Some(instance);
-                slot.error = None;
-                slot.refused = false;
-            }
-            Err(error) => {
-                // Logged once per activation: the frame that builds a chain asks for a
-                // refused plug-in every time it is built, and the log was part of the cost.
-                if !slot.refused {
-                    tracing::warn!(plugin = %slot.info.name, %error, "plug-in not loaded");
-                }
-                slot.instance = None;
-                slot.saved = state;
-                slot.error = Some(error.to_string());
+    let next = {
+        let mut rack = rack();
+        let index = (plugin as usize).checked_sub(1)?;
+        let generation = rack.generation;
+        let slot = rack.slots.get_mut(index)?;
+        // Refused once, and asked for again by a frame that is building its chain: no second
+        // attempt. There is nothing to load, and trying again here is what made the storm.
+        if slot.refused && slot.instance.is_none() {
+            return None;
+        }
+        // A plug-in is loaded at one sample rate only: a new rate starts it again.
+        if slot.instance.is_some() && slot.rate != sample_rate {
+            slot.instance = None;
+            slot.loading = None;
+        }
+        if let Some(instance) = &slot.instance {
+            Some(Load::Ready(instance.processor()))
+        } else if let Some(started) = slot.loading {
+            // Its start is in flight. Waiting for it here is what hung the first frame of
+            // `All Angels C#min` (Purity scans its library, then hangs on a user-file path):
+            // the frame gets a slot that passes the sound through, and after `LOAD_TIMEOUT`
+            // the slot says the plug-in did not start. The thread is left to finish or not.
+            if started.elapsed() > LOAD_TIMEOUT && !slot.refused {
+                tracing::warn!(
+                    plugin = %slot.info.name,
+                    "plug-in did not start in {} s",
+                    LOAD_TIMEOUT.as_secs()
+                );
+                slot.error = Some(format!("did not start in {} s", LOAD_TIMEOUT.as_secs()));
                 slot.refused = true;
-                // Not tried again until the catalog changes (a scan) or someone asks
-                // ([`retry_refused`]).
                 slot.checked = Some(generation);
             }
+            Some(Load::Nothing)
+        } else {
+            slot.attempts = slot.attempts.saturating_add(1);
+            slot.loading = Some(std::time::Instant::now());
+            Some(Load::Start(
+                index,
+                slot.info.clone(),
+                slot.in_process,
+                slot.saved.clone(),
+            ))
         }
-        slot.rate = sample_rate;
+    };
+    match next? {
+        Load::Ready(processor) => Some(processor),
+        Load::Nothing => None,
+        Load::Start(index, info, in_process, saved) => {
+            // Tests have no frames to keep drawing and no second process to start a plug-in
+            // in: they load here and get the result at once, so a test can assert what a load
+            // does. The app loads on its own thread and picks the plug-in up when it is ready
+            // (see [`finish_load`]).
+            #[cfg(test)]
+            {
+                let outcome = load_as(&info, sample_rate, in_process);
+                finish_load(index, &info, sample_rate, saved, outcome);
+                let mut rack = rack();
+                rack.slots
+                    .get_mut(index)
+                    .and_then(|slot| slot.instance.as_ref().map(Instance::processor))
+            }
+            #[cfg(not(test))]
+            {
+                std::thread::spawn(move || {
+                    let outcome = load_as(&info, sample_rate, in_process);
+                    finish_load(index, &info, sample_rate, saved, outcome);
+                });
+                None
+            }
+        }
     }
-    slot.instance.as_ref().map(Instance::processor)
+}
+
+/// Puts the result of a load in `index` of the rack (from the loading thread), and asks for a
+/// new picture and a chain rebuild when the plug-in is loaded at last. A slot that was replaced
+/// while its last load ran keeps its own.
+fn finish_load(
+    index: usize,
+    info: &PluginInfo,
+    sample_rate: f32,
+    state: Option<Vec<u8>>,
+    outcome: Result<Instance, host::Error>,
+) {
+    let mut rack = rack();
+    let generation = rack.generation;
+    let Some(slot) = rack.slots.get_mut(index) else {
+        return;
+    };
+    if slot.info != *info || slot.loading.is_none() {
+        return;
+    }
+    slot.loading = None;
+    slot.rate = sample_rate;
+    match outcome {
+        Ok(instance) => {
+            if let Some(state) = &state {
+                instance.load_state(state);
+            }
+            slot.instance = Some(instance);
+            slot.error = None;
+            slot.refused = false;
+            rack.revision += 1;
+            rack.wake();
+        }
+        Err(error) => {
+            // Logged once per activation: the frame that builds a chain asks for a refused
+            // plug-in every time it is built, and the log was part of the cost.
+            if !slot.refused {
+                tracing::warn!(plugin = %slot.info.name, %error, "plug-in not loaded");
+            }
+            slot.instance = None;
+            slot.saved = state;
+            slot.error = Some(error.to_string());
+            slot.refused = true;
+            slot.checked = Some(generation);
+        }
+    }
 }
 
 /// Loads a plug-in in a process of its own, started from this program (`main` hands such a
@@ -1176,6 +1271,7 @@ mod tests {
             name: "Test",
             instance: None,
             rate: 0.0,
+            loading: None,
             saved: Some(vec![9]),
             error: error.map(str::to_string),
             refused: error.is_some(),
@@ -1185,6 +1281,37 @@ mod tests {
         }
     }
 
+
+
+    /// A plug-in whose start never finishes (`All Angels C#min`, Purity) must not hold the
+    /// frame: the slot passes the sound through while it starts, and after the timeout it says
+    /// the plug-in did not start, with the plug-in's name on the slot.
+    #[test]
+    fn a_start_that_never_finishes_is_reported_instead_of_waited_for() {
+        let _slot_tests = slot_tests();
+        let mut slow = info("Purity");
+        slow.path = PathBuf::from("/nonexistent/purity.component");
+        let plugin = add(&slow, None);
+        // As if its start had been in flight since before the timeout.
+        with_slot(plugin, |slot| {
+            slot.loading = Some(std::time::Instant::now() - LOAD_TIMEOUT - std::time::Duration::from_secs(1));
+        });
+        let mut fx = fx(plugin, false, 48_000.0);
+        // Passes the sound through, one block late, like an unloaded plug-in.
+        let last = (0..=PLUGIN_BLOCK).map(|_| fx.process(0.25, -0.25)).last();
+        assert_eq!(last, Some((0.25, -0.25)));
+        assert!(refused(plugin), "the slot says the plug-in did not start");
+        let reason = error(plugin).unwrap_or_default();
+        assert!(
+            reason.contains("did not start"),
+            "the reason names the timeout: {reason:?}"
+        );
+        assert_eq!(
+            name(plugin),
+            "Purity",
+            "and the slot still says which plug-in it is"
+        );
+    }
 
     /// `lead-performance`, `Unlimited 134`: 1,565 `refused` warnings in 15 s (~104/s) and
     /// `disk_load` pinned at 1.0000. A chain is built every frame while the engine cannot take
