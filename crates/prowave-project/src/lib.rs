@@ -641,6 +641,8 @@ pub struct ProjectDoc {
     /// The Note Pad's text.
     pub notes: String,
     pub master_vol: f32,
+    /// The Stereo Out strip's Mono / Stereo format ("mono" / "stereo"); absent is Stereo.
+    pub master_format: Option<String>,
     /// The effects on the Stereo Out strip (the master bus), in order.
     pub master_fx: Vec<InsertDoc>,
     pub selected_track: usize,
@@ -745,6 +747,7 @@ impl Default for ProjectDoc {
             count_in: true,
             notes: String::new(),
             master_vol: 0.8,
+            master_format: None,
             master_fx: Vec::new(),
             selected_track: 0,
             tracks: Vec::new(),

@@ -499,6 +499,12 @@ pub enum Command {
     SetMasterGain {
         linear: f32,
     },
+    /// The Stereo Out strip's Mono / Stereo format (Q28): Mono folds the whole mix to the
+    /// centre, `(L+R)*0.5` into both channels, at the output stage so the meters and the
+    /// bounce carry what leaves the app. Takes effect at the next block boundary.
+    SetMasterFormat {
+        format: ChannelFormat,
+    },
     /// Logic's cycle locators, in quarter-note beats. The end is exclusive; wrapping
     /// preserves fractional-sample elapsed time. Invalid or non-finite bounds disable cycle.
     SetCycle {
@@ -1120,6 +1126,8 @@ pub struct EngineCore {
     metronome: bool,
     cycle: Option<(f64, f64)>,
     master: GainRamp,
+    /// The Stereo Out's Mono / Stereo format (Q28); the fold is in the output stage.
+    master_format: ChannelFormat,
     voices: [Voice; MAX_VOICES],
     click_remaining: u32,
     click_phase: f32,
@@ -1353,6 +1361,7 @@ impl EngineCore {
             metronome: false,
             cycle: None,
             master: GainRamp::new(0.8),
+            master_format: ChannelFormat::Stereo,
             voices: [Voice::default(); MAX_VOICES],
             click_remaining: 0,
             click_phase: 0.0,
@@ -2234,6 +2243,9 @@ impl EngineCore {
                         self.master.set(linear.clamp(0.0, 2.0), samples);
                     }
                 }
+                // Q28: the Stereo Out's format, at the next block boundary like the other
+                // format changes (the whole block uses the new value).
+                Command::SetMasterFormat { format } => self.master_format = format,
                 Command::SetCapture(sink) => {
                     if let Some(old) = std::mem::replace(&mut self.capture, sink) {
                         let _ = self.trash.push(Garbage::Capture(Box::new(old)));
@@ -3007,9 +3019,12 @@ impl EngineCore {
                 (l, r) = (f64::from(cl), f64::from(cr));
             }
             let master = self.master.next() as f64;
+            // The Stereo Out's format (Q28) folds the whole mix here, before the meters and the
+            // bounce, so both carry what leaves the app; a track's own format is independent.
+            let (l, r) = fold_mono(self.master_format, l * master, r * master);
             // `clamp` lets NaN through, so a non-finite sum becomes silence first.
-            let l = finite_or_zero((l * master) as f32).clamp(-1.0, 1.0);
-            let r = finite_or_zero((r * master) as f32).clamp(-1.0, 1.0);
+            let l = finite_or_zero(l as f32).clamp(-1.0, 1.0);
+            let r = finite_or_zero(r as f32).clamp(-1.0, 1.0);
             pk_l = pk_l.max(l.abs());
             pk_r = pk_r.max(r.abs());
             frame[0] = l;
@@ -6403,5 +6418,35 @@ mod tests {
         let fixed = wild.sanitized();
         assert_eq!(fixed.format, ChannelFormat::Mono);
         assert_eq!((fixed.bus_in, fixed.output), (0, 0));
+    }
+
+    /// Q28: the Stereo Out's Mono fold sums the whole mix at the output stage, so a hard-left
+    /// signal leaves both channels equal (the meters and bounce see the folded output).
+    #[test]
+    fn the_stereo_out_mono_fold_sums_the_whole_mix_to_both_channels() {
+        let (mut e, mut tx, _s) = rig();
+        let mut mix = TrackMix::default();
+        mix.pan = -1.0;
+        let song = Song::new(vec![note(0.0, 4.0)], vec![mix]);
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        assert!(tx.push(Command::SetMasterGain { linear: 1.0 }).is_ok());
+        assert!(tx.push(Command::SetMasterFormat {
+            format: ChannelFormat::Mono
+        })
+        .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let buf = render(&mut e, 0.2);
+        // The commands land in the first block; skip it and the gain ramp.
+        let skip = 4096 * 2;
+        let mut heard = false;
+        for frame in buf[skip..].chunks_exact(2) {
+            assert!(
+                (frame[0] - frame[1]).abs() < 1e-6,
+                "left and right are equal after the fold: {:?}",
+                frame
+            );
+            heard |= frame[0].abs() > 1e-4;
+        }
+        assert!(heard, "there is sound");
     }
 }

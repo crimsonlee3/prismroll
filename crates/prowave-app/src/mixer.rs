@@ -2770,7 +2770,41 @@ pub fn channel_strip(
             // empty, like the other slots of those strips.
             None => slot(g, f_r, "", slot_empty(), palette::palette().text),
         },
-        // Stereo Out and the Master are stereo strips and do not change.
+        // Q28: the Stereo Out switches Mono / Stereo — one click folds the whole mix (the
+        // engine's output stage does the fold, so the meters carry what leaves the app).
+        StripKey::StereoOut => {
+            let format = p.master_format();
+            let mono = format == ChannelFormat::Mono;
+            let resp = ui.interact(f_r, id(ns, (key, "format")), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let base = if mono {
+                palette::palette().accent.gamma_multiply(0.45)
+            } else {
+                slot_gray()
+            };
+            g.rect_filled(
+                f_r,
+                3.0,
+                if resp.hovered() {
+                    base.gamma_multiply(1.25)
+                } else {
+                    base
+                },
+            );
+            draw_format_face(g, f_r, format, v.format_symbols, palette::palette().text);
+            let clicked = resp.clicked();
+            resp.on_hover_text(format_tooltip(format));
+            if clicked {
+                p.output_format = Some(match format {
+                    ChannelFormat::Mono => ChannelFormat::Stereo,
+                    ChannelFormat::Stereo => ChannelFormat::Mono,
+                });
+            }
+        }
+        // The Master sits after the Stereo Out and does not fold again (that would be two
+        // folds in a row with one invisible).
         _ => {
             slot(g, f_r, "", slot_gray(), palette::palette().label);
             draw_format_face(

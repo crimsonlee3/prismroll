@@ -1408,6 +1408,9 @@ pub struct Project {
     pub position_beats: f64, // 0-based
     pub selected_track: usize,
     pub master_vol: f32,
+    /// The Stereo Out strip's Mono / Stereo format (Q28); `None` is Stereo. Its own field: a
+    /// track's channel format is independent of the output's.
+    pub output_format: Option<ChannelFormat>,
     /// The effects on the Stereo Out strip, in order (they process the whole mix).
     pub master_inserts: Vec<Insert>,
     /// Mix groups; a track's `group` is an index into this list.
@@ -1646,6 +1649,7 @@ impl Project {
             position_beats: 16.0,
             selected_track: 0,
             master_vol: 0.8,
+            output_format: None,
             master_inserts: Vec::new(),
             groups: Vec::new(),
             song_rev: 0,
@@ -2042,6 +2046,11 @@ impl Project {
 
     /// Appends a new track of `kind` (named "Aux 1", "Inst 3"...), selects it and tells the
     /// engine the song changed. Returns its index.
+    /// The Stereo Out's format: the user's Mono / Stereo choice, Stereo until they choose.
+    pub fn master_format(&self) -> ChannelFormat {
+        self.output_format.unwrap_or(ChannelFormat::Stereo)
+    }
+
     pub fn add_track(&mut self, kind: TrackKind) -> usize {
         let n = self.tracks.iter().filter(|t| t.kind == kind).count() + 1;
         let name = match kind {
@@ -4280,5 +4289,29 @@ mod stack_tests {
         let mut multi = Insert::new(FxKind::MultiComp);
         assert!(!multi.switch_compressor(FxKind::Fet76));
         assert_eq!(multi.kind, FxKind::MultiComp);
+    }
+}
+
+#[cfg(test)]
+mod output_format_tests {
+    use super::*;
+
+    /// Q28: the Stereo Out's format is the output's own switch, independent of any track's.
+    #[test]
+    fn the_stereo_out_format_is_its_own_mono_switch() {
+        let mut p = Project::empty();
+        assert_eq!(
+            p.master_format(),
+            ChannelFormat::Stereo,
+            "Stereo until the user chooses"
+        );
+        p.output_format = Some(ChannelFormat::Mono);
+        let ti = p.add_track(TrackKind::Audio);
+        assert_eq!(p.master_format(), ChannelFormat::Mono);
+        assert_eq!(
+            p.tracks[ti].channel_format(),
+            Some(ChannelFormat::Stereo),
+            "a track's own format is independent of the output's"
+        );
     }
 }
