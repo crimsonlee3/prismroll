@@ -1,0 +1,32 @@
+# Analog plug-ins: the 3D-render pipeline (decision 2026-11-23)
+
+**Goal (Traven):** the analog plug-ins (1176, LA-2A, then the rest of the analog set) must reach the quality of the best third-party plug-ins. Own artwork only, no vendor art. Do not go back and forth; build it, hand it over, DeepSeek assembles it.
+**Decision:** photoreal parts are **3D-rendered in Blender** (the `bpy` Python module, scripted, no GPU needed) and delivered as image sprites. egui draws the sprites and only the moving parts in code. Skia is the last-resort fallback for something egui cannot draw. A full toolkit rebuild is not planned.
+Status: 🟡 one test done (the 1176 chrome knob), not yet approved by Traven.
+
+## What was proven
+- `pip install bpy --break-system-packages` works in the workspace (about 430 MB, Blender 5.3). Cycles on CPU, no GPU.
+- `plugin-design/blender/knob_chrome.py` builds the 1176-style knob (130-tooth knurled chrome skirt, turned cap with concentric finish) and renders it in about 40 s at 768 px (72 samples + denoise).
+- First pass (coarse teeth, grey cap, stray shadow box) was rejected; second pass (finer knurl, brighter studio environment, no shadow plane) is clearly better than the SVG version. Compare: `knob_chrome_compare_svg_vs_3d.png`. Not yet at "best third-party" level (cap lacks fine anisotropic brushing, no wear or fingerprint-level micro detail, pointer is a flat overlay).
+
+## Sprite rules (so egui can use them)
+- **Static body, lit once**, no pointer baked in. The pointer is a separate overlay rotated in code, so a rotated sprite never carries a rotated highlight.
+- Knobs with strongly directional detail (knurl, brushed rings) are rotationally symmetric; if one is not, export a filmstrip (about 64 frames).
+- Contact shadow is its own soft sprite (not a shadow-catcher plane, which leaves a box).
+- Switch, button and lamp **states** are separate sprites (button in/out, lamp on/off, toggle up/down). The lamp glow is a pre-blurred sprite.
+- VU: static glass + dial plate as sprites, the needle drawn in code.
+- Export 1×, 2×, 3×. Layout positions come from the same generator as the boards (manifest JSON per unit).
+- **Text:** stock plug-ins carry no baked text (labels go through `tr()`, 16 languages). Analog faceplates keep their silkscreen lettering baked, like real hardware (hardware labels are fixed English by design); any label that varies with Logic parity (for example the Advanced drawer) stays in code.
+
+## Next session, in order
+1. **1176 (FET 76):** model and render the chrome knob set (input, output, small attack/release), the four vertical ratio buttons (in/out), the meter-select buttons, the toggle, the lamp (on/off), the VU glass with bezel, the brushed black faceplate texture with silkscreen, rack ears and screws. Export sprites plus manifest. Layout = `generators/gen4_analog.py` `fet76()` (positions are in that function).
+2. **LA-2A (Opto 2A):** black Bakelite-style knobs with white markings, the maroon silkscreen on grey hammertone, the big VU, the limit/comp toggle.
+3. Show Traven both side by side with the SVG versions for approval before doing the rest of the analog set (Bus VCA, Classic VCA, Console 73, Graphic 560, Tube EQP, Tube MEQ).
+4. Write the painting guide for DeepSeek: sprite atlas format, manifest, the code-drawn parts (pointer, VU needle, value arcs, glow by 2–3 widening strokes), the overlay check (DeepSeek screenshot at the PNG's size, diffed against the master render).
+5. Stock family kit (flat glassy look) stays on the SVG generator.
+6. Flanger as the first stock-family proof screen.
+
+## Notes
+- Knob and faceplate generator sites (for example KnobMan-style tools) can be used for quick references only; check any licence before using their parts, and never copy other makers' artwork.
+- Render times: knob 40 s. A full unit (about 15 parts) is estimated at 10–20 min of CPU render; do it in the background.
+- Reference photos for the look stay out of the repo and the build (look-only), as before.
