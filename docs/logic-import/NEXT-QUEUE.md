@@ -390,3 +390,33 @@ Tooltip keeps the words either way, so the symbol is never the only explanation.
   switches to the words and back; the tooltip always names the format; the choice survives a restart.
 - **Size:** S.
 
+---
+
+## Q15 — The plug-in menus: denser, and the submenu stays put
+
+> "look at the plugin menus … I feel like I have to immediately scroll too far, maybe there's too many
+> spaces between those manufacturers … and that plugin menu just needs to stay off to the right — you go
+> to a manufacturer and then inside the manufacturer's folder should be all the plugs, that needs to hang
+> to the right and not get in the way of just other stuff. I feel like right now it's able to move around."
+
+**Traven, 2026-11-23.** Three symptoms, one shape — Logic's:
+
+1. **Denser manufacturer list.** The rows are spaced so loosely that only a few manufacturers fit before
+   he must scroll. Reduce the row height/padding so the first menu shows as many as a menu of its height
+   can, without making it cramped: Logic fits roughly 20+ names in the same space.
+2. **The submenu hangs to the right of its parent and stays there.** Opening a manufacturer must put that
+   manufacturer's plug-ins in a panel attached to the parent's right edge, anchored, and it must not
+   drift, jump to the pointer, or sit over the parent list. He describes it as "able to move around",
+   which means it is following the cursor or re-anchoring per frame.
+3. **Manufacturer → its plug-ins**, as a two-level structure: the first menu is manufacturers only, the
+   second is that manufacturer's products. If a product is findable in both, the search field is the
+   place for it, not a flat list.
+
+- **Where:** `plugin_picker.rs` (`MENU_CHROME`, the menu and submenu construction, `scrollable_list`),
+  and the mixer's Audio FX menu which embeds it (`mixer.rs:1606`). Same file family as Q10.
+- **Accept:** the manufacturer menu fits noticeably more names before scrolling; opening a manufacturer
+  shows its plug-ins in a panel attached to the right edge that does not move while the pointer travels
+  into it; the parent list stays visible and unobstructed; choosing a plug-in still inserts it; the
+  search field still narrows the list and keeps the menu open.
+- **Size:** S–M. Goes to the plug-in lead with Q10, same files.
+
