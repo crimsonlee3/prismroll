@@ -718,3 +718,39 @@ A pair of buttons in the mixer's toolbar, beside the view and **Sends on Faders*
   read as on while they are.
 - **Size:** S–M.
 
+---
+
+## Q30 — Crash safety: survive, report, and offer to reopen
+
+> "my pro wave looks like it just frozen crash … we definitely got to build some type of crash safety
+> thing. Logic just stops the program and says do you want to reopen … mine kind of just froze."
+
+Two failures in one night, both from hosted plug-ins, both fatal:
+
+- `prowave-2026-11-23-215022.ips` — SIGSEGV in **`NUW x64`** (`juce::Timer::TimerThread`).
+- `prowave-2026-11-24-001145.ips` — SIGSEGV in **`bx_crispytuner`** (`pthread_mutex_lock`).
+
+Both are third-party plug-ins dying on their own threads and taking the app with them, because those
+plug-ins run **in our process**. The crash notice added in Q19/1 names a plug-in *after* the fact, which
+is useless when the process is gone.
+
+What he asked for, and what it means here:
+1. **A plug-in must not be able to end the session.** Out-of-process hosting for Audio Units (the
+   sandbox already supports them, including their editor windows), with an in-process escape hatch per
+   plug-in for the ones that need the GPU path.
+2. **When the app itself does die**, it should offer what Logic offers: reopen with the work recovered.
+   That means a **recovery snapshot** — the project as edited, written on a timer and on structural
+   changes (not every keystroke) — and on the next start after an unclean exit, "Pro Wave quit
+   unexpectedly. Reopen *project*?" with the recovered copy beside the last saved one.
+3. **A frozen window must say so**: if the main thread has not drawn a frame in N seconds, a watchdog
+   notice ("not responding — a plug-in may be blocking") rather than an app that silently stops
+   repainting. The plug-in start already has a ten-second report; the frame loop needs the same honesty.
+
+- **Where:** `prowave-plugin-host` (AU backend, sandbox policy), `hosted_plugins.rs` (per-plug-in
+  in-process flag), `main.rs` (recovery snapshot + the reopen prompt + the frame watchdog),
+  `project_io` (a recovery file beside the saved project), `i18n`.
+- **Accept:** a crashing AU fixture does not end the app and is named on the strip; after a deliberate
+  `SIGKILL` the next launch offers the recovered project and reopening restores the edits; a window that
+  stops drawing for N seconds says so.
+- **Size:** L. The most important L on this list: two plug-ins killed the app in one evening.
+
