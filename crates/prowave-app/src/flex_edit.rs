@@ -741,7 +741,13 @@ fn midi_track_from(
 /// temporary folder could be prepared by another user), the temporary one when that folder
 /// cannot be written in.
 fn cache_dir() -> PathBuf {
-    cache_dir_in(crate::recent_files::config_dir().map(|d| d.join("flex-cache")))
+    app_cache_dir("flex-cache")
+}
+
+/// The app's cache folder for `name`: the user's config folder when it can be written, the
+/// user's temporary one otherwise (see [`cache_dir_in`]). Shared with the freeze renders.
+pub(crate) fn app_cache_dir(name: &str) -> PathBuf {
+    cache_dir_in(crate::recent_files::config_dir().map(|d| d.join(name)))
 }
 
 /// The folder the sounds go in: `preferred` when a sound can be written there, the user's

@@ -27,6 +27,7 @@ mod file_browser;
 mod file_commands;
 mod fl_tools_ui;
 mod flex_edit;
+mod freeze;
 mod fonts;
 mod fx_blocks;
 mod fx_look;

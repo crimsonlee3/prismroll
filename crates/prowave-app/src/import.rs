@@ -165,6 +165,7 @@ pub fn import_audio_at(
         midi_bank: None,
         midi_fx: Vec::new(),
         summing_stack: false,
+        freeze: None,
     });
     let ti = p.tracks.len() - 1;
     p.selected_track = ti;

@@ -14,7 +14,10 @@ use prowave_engine::{
 
 /// The player for a track's SoundFont preset. The file's first preset plays if it has none
 /// with the saved bank and program.
-fn soundfont_player(sf: &SoundFontUse, sample_rate: f32) -> Result<Box<SfPlayer>, String> {
+pub(crate) fn soundfont_player(
+    sf: &SoundFontUse,
+    sample_rate: f32,
+) -> Result<Box<SfPlayer>, String> {
     let bank = crate::soundfonts::load(&sf.path)?;
     let preset = bank
         .presets()
@@ -74,6 +77,9 @@ pub struct EngineSync {
     plugin_instruments: Vec<Option<(u32, u64)>>,
     /// Which tracks the engine was told are external, by track.
     externals: Vec<bool>,
+    /// Which tracks' instruments were cleared because the track is frozen (so thawing sends
+    /// the instrument again: the engine no longer has it).
+    silenced: Vec<bool>,
     /// The controller changes the engine has.
     controls: Vec<ControlEvent>,
     /// The MIDI/instrument region gain stages the engine has.
@@ -81,6 +87,11 @@ pub struct EngineSync {
     /// MIDI Time Code as the engine was last told: on, frame rate, project start in frames.
     mtc: Option<(bool, prowave_engine::SmpteRate, i64)>,
     song_rev: Option<u64>,
+    /// For each track, the freeze it is playing now (its fingerprint and mode), or `None` when
+    /// it runs its live instrument and effects. Kept with the song: a frozen track's render
+    /// only changes when the project does (freezing, thawing, editing), and a stale one is not
+    /// played at all.
+    frozen: Vec<Option<(u64, crate::model::FreezeMode)>>,
     /// Audio layout of the song last sent with `SetSong`.
     layout: Option<AudioLayout>,
     /// The effects, routes and automation the engine has, by track.
@@ -230,7 +241,7 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
 }
 
 /// The effects as a chain the audio thread can run (made here, off that thread).
-fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
+pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
     Box::new(Chain::new(
         inserts
             .iter()
@@ -327,7 +338,7 @@ fn latency_of(t: &Track, sample_rate: f32) -> usize {
 
 /// [`latency_of`] with the block a hosted plug-in of this strip is fed: the device callback
 /// size on a live track, [`PLUGIN_BLOCK`] on a background one.
-fn latency_of_with(t: &Track, sample_rate: f32, hosted_block: usize) -> usize {
+pub(crate) fn latency_of_with(t: &Track, sample_rate: f32, hosted_block: usize) -> usize {
     t.inserts
         .iter()
         .filter(|i| !i.bypass)
@@ -379,12 +390,35 @@ fn pdc_plan_with(
     live: &[u64; LIVE_TRACK_WORDS],
     live_block: usize,
 ) -> Vec<(usize, usize)> {
+    pdc_plan_frozen(p, sample_rate, live, live_block, &[])
+}
+
+/// [`pdc_plan_with`] with the frozen tracks known: a full freeze plays a file, so its effects
+/// are not running and it looks ahead by nothing (the other strips must not wait for it). A
+/// source-only freeze keeps its effects, so its delay is its own as before.
+fn pdc_plan_frozen(
+    p: &Project,
+    sample_rate: f32,
+    live: &[u64; LIVE_TRACK_WORDS],
+    live_block: usize,
+    frozen: &[Option<(u64, crate::model::FreezeMode)>],
+) -> Vec<(usize, usize)> {
     let sounds = |t: &Track| !matches!(t.kind, TrackKind::Vca | TrackKind::Folder);
+    let full = |i: usize| {
+        frozen
+            .get(i)
+            .copied()
+            .flatten()
+            .is_some_and(|(_, mode)| mode == crate::model::FreezeMode::Full)
+    };
     let lat: Vec<usize> = p
         .tracks
         .iter()
         .enumerate()
         .map(|(i, t)| {
+            if full(i) {
+                return 0;
+            }
             let block = if is_live(live, i) {
                 live_block
             } else {
@@ -435,7 +469,7 @@ fn mix_of(p: &Project, i: usize) -> Mix {
 }
 
 /// Every track's mix as an engine song carries it.
-fn track_mixes(p: &Project) -> Vec<TrackMix> {
+pub(crate) fn track_mixes(p: &Project) -> Vec<TrackMix> {
     mixes(p)
         .into_iter()
         .map(|m| TrackMix {
@@ -505,7 +539,7 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
 /// an External MIDI track has no track output to gain stage (its region gain scales the
 /// velocities sent out instead; see [`region_notes`]). Regions with no gain, and muted ones,
 /// are left out. Overlapping regions on one track multiply their gains.
-fn region_gains(p: &Project) -> Vec<prowave_engine::RegionGain> {
+pub(crate) fn region_gains(p: &Project) -> Vec<prowave_engine::RegionGain> {
     let mut out = Vec::new();
     for (ti, t) in p.tracks.iter().enumerate() {
         let Some(track) = track_index(ti) else {
@@ -513,6 +547,9 @@ fn region_gains(p: &Project) -> Vec<prowave_engine::RegionGain> {
         };
         if !matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer) {
             continue;
+        }
+        if crate::freeze::playing_mode_id(p, ti).is_some() {
+            continue; // the region's gain is part of the frozen render
         }
         let spans: Vec<prowave_engine::RegionGain> = t
             .regions
@@ -629,7 +666,7 @@ pub(crate) fn song_notes_for_test(p: &Project) -> Vec<NoteEvent> {
     song_notes(p)
 }
 
-fn song_notes(p: &Project) -> Vec<NoteEvent> {
+pub(crate) fn song_notes(p: &Project) -> Vec<NoteEvent> {
     // The Groove Track's timing, for the tracks that follow it.
     let groove = p
         .tracks
@@ -640,6 +677,8 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
     p.tracks
         .iter()
         .enumerate()
+        // A frozen track plays its rendered file (see `build_song`), not its notes.
+        .filter(|(ti, _)| crate::freeze::playing_mode_id(p, *ti).is_none())
         .filter_map(|(ti, t)| Some((track_index(ti)?, t)))
         .flat_map(|(track, t)| {
             let mut notes: Vec<NoteEvent> = t
@@ -747,12 +786,25 @@ fn audio_layout(p: &Project) -> AudioLayout {
 }
 
 fn build_song(engine: &Engine, p: &Project) -> Song {
+    // Every track playing a frozen render: the file covers its content, from the first region
+    // on, so the clip starts where the render started.
+    let frozen: Vec<(u16, &crate::model::Freeze)> = p
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i < MAX_TRACKS)
+        .filter_map(|(i, t)| {
+            let f = t.freeze.as_ref()?;
+            (crate::freeze::playing_mode_id(p, i).is_some()).then_some((i as u16, f))
+        })
+        .collect();
     // Every clip reads ahead as much as the whole song's prefetch memory allows.
     let streamed = playing_regions(p)
         .filter(|(_, _, r, _)| r.audio.is_some())
-        .count();
+        .count()
+        + frozen.len();
     let map = p.tempo_map();
-    let clips = playing_regions(p)
+    let mut clips: Vec<prowave_engine::AudioClip> = playing_regions(p)
         .filter_map(|(track, t, r, origin)| {
             let a = r.audio.as_ref()?;
             Some(engine.stream_span_in(
@@ -765,6 +817,22 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
             ))
         })
         .collect();
+    for (track, f) in &frozen {
+        // The whole file, at the beat the render started at: no gain, fades or reverse (the
+        // render already has them), and the track's fader, pan, sends and automation still
+        // follow it in the strip.
+        clips.push(engine.stream_span_in(
+            &f.file,
+            *track,
+            f.start_beat,
+            prowave_engine::ClipEdit::default(),
+            streamed,
+            prowave_engine::FileSpan {
+                start: 0,
+                len: None,
+            },
+        ));
+    }
     let notes = song_notes(p);
     let tracks = track_mixes(p);
     Song::new(notes, tracks)
@@ -853,10 +921,12 @@ impl EngineSync {
             pianos: Vec::new(),
             plugin_instruments: Vec::new(),
             externals: Vec::new(),
+            silenced: Vec::new(),
             controls: Vec::new(),
             region_gains: Vec::new(),
             mtc: None,
             song_rev: None,
+            frozen: Vec::new(),
             layout: None,
             fx: Vec::new(),
             master_fx: Vec::new(),
@@ -947,6 +1017,9 @@ impl EngineSync {
         // Tracks or regions changed. Re-streaming audio reopens every file and briefly drops
         // it out, so swap only the notes unless the audio layout itself changed.
         if self.song_rev != Some(p.song_rev) {
+            self.frozen = (0..p.tracks.len())
+                .map(|i| crate::freeze::playing_mode_id(p, i))
+                .collect();
             let layout = audio_layout(p);
             let sent = if self.layout.as_ref() == Some(&layout) {
                 self.send(Command::set_notes(song_notes(p)))
@@ -1075,6 +1148,42 @@ impl EngineSync {
             if self.plugin_instruments.len() <= i {
                 self.plugin_instruments.resize(i + 1, None);
             }
+            if self.silenced.len() <= i {
+                self.silenced.resize(i + 1, false);
+            }
+            // A frozen track plays its rendered file: no instrument of its own runs. Its
+            // player is given up once; the caches forget what the track plays, so thawing
+            // sends that instrument again (the engine no longer has it).
+            if self.frozen.get(i).copied().flatten().is_some() {
+                if !self.silenced[i] {
+                    if !self.send(Command::SetTrackSoundFont {
+                        track: i as u16,
+                        player: None,
+                    }) {
+                        break;
+                    }
+                    self.silenced[i] = true;
+                    for slot in self.soundfonts.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.pianos.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.samplers.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.drum_kits.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.plugin_instruments.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    self.sampler_jobs.remove(&i);
+                    self.drum_jobs.remove(&i);
+                }
+                continue;
+            }
+            self.silenced[i] = false;
             // Our DAW: an instrument plug-in wins over every built-in instrument. It is given
             // again when the rack changes (found again, restarted after a crash).
             if let Some(plugin) = t.plugin_instrument.filter(|_| !external) {
@@ -1264,11 +1373,14 @@ impl EngineSync {
             return;
         }
         for i in 0..n {
-            let want: &[Insert] = p
-                .tracks
-                .get(i)
-                .filter(|_| i < MAX_TRACKS)
-                .map_or(&[], |t| &t.inserts);
+            let want: &[Insert] = if i < MAX_TRACKS {
+                // While a track is frozen the strip runs what `freeze::running_inserts` says:
+                // nothing for a full freeze (the chain is in the file), its own effects for a
+                // source-only one.
+                crate::freeze::running_inserts(p, i)
+            } else {
+                &[]
+            };
             let rebuild = relinked && want.iter().any(|x| x.hosted != 0);
             let same_kinds = !rebuild
                 && self.fx[i].len() == want.len()
@@ -1326,7 +1438,7 @@ impl EngineSync {
         }
         // Delay compensation follows the effects (a limiter looks ahead, a live strip's
         // hosted plug-ins are only one callback late).
-        let plan = pdc_plan_with(p, sr, &self.live, self.live_block.max(1));
+        let plan = pdc_plan_frozen(p, sr, &self.live, self.live_block.max(1), &self.frozen);
         self.pdc.resize(n, (0, 0));
         for (i, want) in plan.iter().copied().enumerate().take(n) {
             if self.pdc[i] != want {
@@ -1931,6 +2043,7 @@ mod tests {
             plugin_instrument: None,
             drums: None,
             summing_stack: false,
+            freeze: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,

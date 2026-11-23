@@ -240,6 +240,27 @@ impl Default for DrummerDoc {
     }
 }
 
+/// A track's frozen render (Logic Pro: Track > Freeze): the mode it was made in, the file it
+/// plays, and the fingerprint of the track at that moment (so a track edited since then is
+/// stale and plays its live chain instead). Additive: files from before Freeze have none, and
+/// every track loads unfrozen.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct FreezeDoc {
+    /// "source-only" or "full".
+    pub mode: String,
+    /// The rendered file's path.
+    pub file: String,
+    /// The track's fingerprint when it was rendered.
+    pub fingerprint: u64,
+    /// The beat the file's first frame sits at.
+    pub start_beat: f64,
+    /// The file's length in beats at the tempo it was rendered at.
+    pub len_beats: f64,
+    /// The chain latency, in frames, the render removed so that it lines up with the timeline.
+    pub latency_frames: u64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct TrackDoc {
@@ -329,6 +350,9 @@ pub struct TrackDoc {
     pub groove: bool,
     pub follow_groove: bool,
     pub regions: Vec<RegionDoc>,
+    /// The frozen render, when the track is frozen. Files from before Freeze have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freeze: Option<FreezeDoc>,
 }
 
 /// One effect of a channel strip: its kind ("Channel EQ", "Compressor", "Space D", "Tape Delay",
@@ -599,6 +623,7 @@ impl Default for TrackDoc {
             indent: 0,
             folded: false,
             summing_stack: false,
+            freeze: None,
             vca: None,
             midi_port: None,
             midi_channel: 1,
