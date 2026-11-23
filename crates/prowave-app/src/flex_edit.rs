@@ -738,14 +738,42 @@ fn midi_track_from(
 }
 
 /// The folder the sounds of Flex edits are written to: the user's own config folder (a shared
-/// temporary folder could be prepared by another user), the temporary one only when there is
-/// none.
+/// temporary folder could be prepared by another user), the temporary one when that folder
+/// cannot be written in.
 fn cache_dir() -> PathBuf {
-    crate::recent_files::config_dir()
-        .map(|d| d.join("flex-cache"))
-        .unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("prowave-flex-{}", std::process::id()))
-        })
+    cache_dir_in(crate::recent_files::config_dir().map(|d| d.join("flex-cache")))
+}
+
+/// The folder the sounds go in: `preferred` when a sound can be written there, the user's
+/// temporary folder otherwise.
+///
+/// Having a config folder is not the same as being able to write in it. A managed Mac, a full
+/// disk, a read-only home and a sandboxed run all report one and refuse writes, and the fallback
+/// used to be reached only when there was no config folder at all: there, every render failed
+/// and the region kept playing the recording, so a Flex edit looked like it did nothing. The
+/// temporary folder is per-user on macOS and carries the process id elsewhere.
+fn cache_dir_in(preferred: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = preferred {
+        if dir_is_writable(&dir) {
+            return dir;
+        }
+    }
+    std::env::temp_dir().join(format!("prowave-flex-{}", std::process::id()))
+}
+
+/// Whether a folder exists (or can be made) and a file can be written in it.
+fn dir_is_writable(dir: &std::path::Path) -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    // A name of its own, so two threads checking at once do not remove each other's file.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!("probe-{}-{n}.tmp", std::process::id()));
+    let ok = std::fs::write(&probe, b"x").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 /// How long a made sound is kept after it was last made, in days.
@@ -880,9 +908,14 @@ fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 let Some(a) = region.audio.as_mut() else {
                     continue;
                 };
-                let Some(mut f) = a.flex.take().filter(|f| f.fingerprint() == fp) else {
+                // A sound made for another edit — or for this one before a marker moved — is
+                // not this region's: it keeps its edit and gets its own sound. Taking the edit
+                // out before the check threw it away, and the region played the recording again
+                // with nothing on screen to say why.
+                if !a.flex.as_ref().is_some_and(|f| f.fingerprint() == fp) {
                     continue;
-                };
+                }
+                let Some(mut f) = a.flex.take() else { continue };
                 f.rendered = fp;
                 *a = crate::import::audio_region(file.clone(), ctx);
                 a.flex = Some(f);
@@ -1246,6 +1279,138 @@ mod tests {
             p.tracks[t].regions[0].len_bars < 4.6,
             "{}",
             p.tracks[t].regions[0].len_bars
+        );
+    }
+
+    #[test]
+    fn a_cache_folder_that_cannot_be_written_falls_back_to_the_temporary_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let preferred = dir.path().join("flex-cache");
+        // A folder that can be made and written is used as it is.
+        assert!(dir_is_writable(&preferred));
+        assert_eq!(cache_dir_in(Some(preferred.clone())), preferred);
+        assert_eq!(
+            std::fs::read_dir(&preferred).unwrap().count(),
+            0,
+            "the check leaves nothing behind"
+        );
+        // Without one, the temporary folder.
+        let temporary = std::env::temp_dir().join(format!("prowave-flex-{}", std::process::id()));
+        assert_eq!(cache_dir_in(None), temporary);
+        // A folder that exists and refuses writes is not usable: the settings folder of a
+        // managed Mac, a full disk and a sandboxed run all look like this.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let read_only = dir.path().join("read-only");
+            std::fs::create_dir(&read_only).unwrap();
+            std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o500)).unwrap();
+            assert!(!dir_is_writable(&read_only));
+            assert_eq!(cache_dir_in(Some(read_only.clone())), temporary);
+            // So the test's own folder can be removed.
+            std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_folder_the_sounds_go_in_can_actually_be_written() {
+        let dir = cache_dir();
+        assert!(
+            dir_is_writable(&dir),
+            "sounds are written to {}",
+            dir.display()
+        );
+    }
+
+    /// The Flex edit on the first region of the first audio track of `p`.
+    fn flex_of(p: &Project, t: usize) -> FlexEdit {
+        p.tracks[t].regions[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .flex
+            .clone()
+            .unwrap()
+    }
+
+    /// Delivers a made sound (or a failure) to the region as [`poll_renders`] would see it.
+    fn deliver(
+        p: &mut Project,
+        s: &mut UiState,
+        fingerprint: u64,
+        result: Result<AudioFile, String>,
+    ) {
+        let (tx, rx) = channel();
+        tx.send(result).unwrap();
+        s.flex.renders.push(Render {
+            fingerprint,
+            result: rx,
+        });
+        poll_renders(&egui::Context::default(), p, s);
+    }
+
+    #[test]
+    fn a_sound_for_another_edit_does_not_throw_the_edit_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        write_clicks(&wav, &[0.5, 1.0], 2.0);
+        let (mut p, t) = project_with(&wav);
+        set_mode(&mut p, t, 0, FlexMode::Slicing);
+        p.tracks[t].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap()
+            .markers = markers_from([(0.5, 0.6), (1.0, 1.2)]);
+        let now = flex_of(&p, t);
+        // A sound made for another edit of another region comes back while this one waits: a
+        // marker dragged during a render, two regions sharing a recording.
+        let other = dir.path().join("b.wav");
+        write_clicks(&other, &[], 1.0);
+        let mut s = UiState::new();
+        deliver(
+            &mut p,
+            &mut s,
+            now.fingerprint().wrapping_add(1),
+            Ok(AudioFile::open(&other).unwrap()),
+        );
+        let a = p.tracks[t].regions[0].audio.as_ref().unwrap();
+        let f = a.flex.as_ref().expect("the edit is still there");
+        assert_eq!(f.markers.len(), 2, "and still has its markers");
+        assert_eq!(f.rendered, 0, "its own sound has not been made yet");
+        assert_eq!(a.file.path, wav, "it plays what it played before");
+        assert!(s.flex.renders.is_empty(), "the finished sound is taken");
+    }
+
+    #[test]
+    fn a_sound_that_cannot_be_made_keeps_the_edit_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        write_clicks(&wav, &[0.5, 1.0], 2.0);
+        let (mut p, t) = project_with(&wav);
+        set_mode(&mut p, t, 0, FlexMode::Slicing);
+        p.tracks[t].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap()
+            .markers = markers_from([(0.5, 0.6)]);
+        let fp = flex_of(&p, t).fingerprint();
+        let mut s = UiState::new();
+        deliver(&mut p, &mut s, fp, Err("the disk is full".to_string()));
+        let a = p.tracks[t].regions[0].audio.as_ref().unwrap();
+        assert_eq!(a.flex.as_ref().unwrap().markers.len(), 1);
+        assert_eq!(a.file.path, wav);
+        assert!(
+            s.status
+                .as_deref()
+                .is_some_and(|m| m.contains("the disk is full")),
+            "{:?}",
+            s.status
         );
     }
 
