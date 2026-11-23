@@ -17,8 +17,8 @@ use std::f32::consts::{PI, TAU};
 /// after its 120 band parameters (see [`crate::eq`]), so the cap has room for 133 of them; the
 /// spare slots leave room for the next appended feature without a format change.
 pub const MAX_FX_PARAMS: usize = 160;
-/// Most effects in one channel strip.
-pub const MAX_INSERTS: usize = 15;
+/// Most effects in one channel strip (Logic's inserts; Traven asked for 50).
+pub const MAX_INSERTS: usize = 50;
 
 /// The kinds of effect, in the order the mixer's menu lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -3945,7 +3945,12 @@ mod tests {
             }
         }
         assert!(peak < 0.5 && chain.reduction_db() > 5.0, "{peak}");
-        let many = Chain::new((0..20).map(|_| with(FxKind::Chorus, &[])).collect());
+        // Q12 raised MAX_INSERTS to 50: a chain longer than that is still cut to the cap.
+        let many = Chain::new(
+            (0..MAX_INSERTS + 5)
+                .map(|_| with(FxKind::Chorus, &[]))
+                .collect(),
+        );
         assert_eq!(many.fx.len(), MAX_INSERTS);
     }
 
