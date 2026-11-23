@@ -113,13 +113,33 @@ my guesses. It is the mixer laid out the way Logic lays it out, plus navigation:
 Logic gives every strip a channel format, mono or stereo, chosen from what is on it — the audio
 file's channel count, the instrument's samples — and shows it at the bottom of the strip.
 
-- **Where:** `model.rs` (a format per track, next to `TrackKind`), `engine_sync.rs` (`Route`… the
-  engine route already carries `stereo`), the audio import path (`import.rs` knows the file's
-  channels) and the instrument paths (`quick_sampler`, `instrument`).
-- **Accept:** a mono file imports to a mono track and plays its one channel down the middle; a
-  stereo file to a stereo track; a stereo file dropped on a mono track is reported, not silently
-  summed; the format is visible and changeable, and changing it is not a no-op.
-- **Size:** M. Pairs with Q5 (the format indicator sits on the same strip).
+**Sharpened 2026-11-23 after `lead-workflow` read it against the code. Two corrections to my own
+ticket:**
+
+- The engine's `Route` does **not** carry a strip format (`routing.rs:35` is
+  `{ bus_in, output, sends }`); the only `stereo` nearby is `MonitorTrack::stereo`, which is about
+  input monitoring, not playback. So this needs a real engine change — a format on `Route` (or a
+  `SetFormat` command), its `PartialEq`/`sanitized`, and the fold in `mix_strips`. **Size is M–L,
+  not M**, and `crates/prowave-engine` is in scope.
+- The format must be derived from the **file header** (`AudioFile::channels`), not from a decoded
+  sample: mono is lost at decode today (`SampleData` is `Vec<[f32;2]>`, mono is duplicated to
+  `[s, s]`). Detection is cheap; only playback needs the engine.
+
+**Decided (phase lead, 2026-11-23):**
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Derivation per kind | Audio from `AudioFile::channels`; Quick Sampler from its source file; Sampler/SFZ/EXS stereo if any loaded sample is stereo; synth/SoundFont/AU/Drummer stereo; Aux/Bus/Stereo Out stereo; External MIDI/VCA/Folder none |
+| 2 | Derived vs chosen | The user's choice persists and wins; derive only when the project has no saved value. A later sample load never flips a format the user set |
+| 3 | Stereo file dropped on a mono track | Summed to mono **and reported** in the status line and Import Report. Not silently, not by rewriting the route, not by refusing the drop |
+| 4 | Downmix | `(L+R) × 0.5` into both channels at unity; a stereo strip passes L/R untouched. The test is `L == R` |
+| 5 | Control | A two-state `Mono`/`Stereo` button in the channel strip's footer beside M/S (Mixer and Inspector), click cycles, hover says it. No new row, so Q5's height maths is untouched |
+| 6 | Persistence | `TrackDoc.format: Option<String>` ("mono"/"stereo"), serde default = derive; round-trips through `project_io::{to_doc,from_doc}` |
+| 7 | Recording | Out of scope. The format is playback of what is on the track; `input_stereo` keeps controlling recording |
+| 8 | Evidence | Engine tests: mono file on a mono track renders `L == R`; switching a stereo track to mono changes the render and switching back restores it; the format round-trips through save+load. Plus a `--screenshot` of the strip button |
+
+**The no-change case is part of acceptance:** a project that has no saved format must render exactly
+as it does today (stereo), or the change is not done.
 
 ---
 
