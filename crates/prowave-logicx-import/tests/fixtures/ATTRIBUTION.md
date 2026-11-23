@@ -6,6 +6,14 @@
 `Alternatives/000/MetaData.plist` are copied here: they are the smallest project that carries
 MIDI notes (C1/C3/C5 at velocity 32/64/100 on beats 1/2/3), which `tests/song.rs` asserts against.
 
+`SYNTHETIC_arrangement.logicx` is generated from `SYNTHETIC_strips.logicx` by the same
+example. It adds the arrangement a project opens with: a tempo track of three points (120 at
+bar 1, 60 at bar 2, 90 at bar 3) so the importer keeps every point after the first; two
+markers ("Intro" at bar 1 as a plain text record, "Chorus" at bar 3 as the RTF document a
+Logic rename writes); Cycle on with the locators at bars 2 and 6 (not the donor's 1–5
+default); and the bar-1 region carrying the palette colour index 36 (24 + the Color window's
+swatch 12).
+
 `SYNTHETIC_strips.logicx`, `SYNTHETIC_34.logicx` and `SYNTHETIC_logic11.logicx` are generated
 from that donor by `examples/make_synthetic_fixtures.rs` (`cargo run -p
 prowave-logicx-import --example make_synthetic_fixtures`). They add records the donor does not

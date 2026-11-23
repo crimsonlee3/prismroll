@@ -333,7 +333,6 @@ fn reads_a_three_four_project() {
     assert_eq!(midi[1].notes.len(), 3);
 }
 
-
 // ---------------------------------------------------------------------------------------------
 // The synthetic arrangement project: a tempo point run, two markers, the cycle locators and a
 // region colour. Every one is read whole, not just the first item of its list.
@@ -349,7 +348,10 @@ fn reads_every_tempo_point_of_a_curve_not_only_the_first() {
         .iter()
         .map(|t| (t.tick, t.bpm, t.ramp))
         .collect();
-    assert_eq!(points, vec![(0, 120.0, false), (3840, 60.0, false), (7680, 90.0, false)]);
+    assert_eq!(
+        points,
+        vec![(0, 120.0, false), (3840, 60.0, false), (7680, 90.0, false)]
+    );
 }
 
 /// The marker track: the sequence right after the one whose events are type 0x11. "Intro" is
@@ -373,8 +375,8 @@ fn reads_the_cycle_locators_and_the_cycle_switch() {
     assert_eq!(
         song.cycle,
         Some(prowave_logicx_import::song::Cycle {
-            left: 42_240,
-            right: 57_600,
+            left: 3_840,
+            right: 19_200,
             on: true,
         })
     );
@@ -384,8 +386,8 @@ fn reads_the_cycle_locators_and_the_cycle_switch() {
     assert_eq!(
         donor.cycle,
         Some(prowave_logicx_import::song::Cycle {
-            left: 38_400,
-            right: 53_760,
+            left: 0,
+            right: 15_360,
             on: false,
         })
     );

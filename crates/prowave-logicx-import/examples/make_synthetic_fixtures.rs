@@ -369,7 +369,6 @@ impl Bundle {
     }
 }
 
-
 /// A marker event (48 bytes): a `0x12` head with its tick, one `0x88` data line (text slot at
 /// +0, kind at +8, length at +12) and a second all-zero `0x88` line.
 fn marker_event(tick: u32, slot: u32, length: u32, flags: u8) -> Vec<u8> {
@@ -649,20 +648,17 @@ fn main() {
         let pos = arrangement
             .iter()
             .position(|r| {
-                tag(r) == b"qSvE"
-                    && u32_at(r, 0x08) == 0x40000
-                    && u16_at(r, 0x06) == 0x16
+                tag(r) == b"qSvE" && u32_at(r, 0x08) == 0x40000 && u16_at(r, 0x06) == 0x16
             })
             .expect("marker sequence");
         let old = arrangement[pos].clone();
         let mut pay = Vec::new();
-        for (tick, slot, length, flags) in [
-            (38_400u32, 4u16, 0u32, 0u8),
-            (46_080, 8, 1, 0x80),
-        ] {
+        for (tick, slot, length, flags) in [(38_400u32, 4u16, 0u32, 0u8), (46_080, 8, 1, 0x80)] {
             pay.extend_from_slice(&marker_event(tick, u32::from(slot), length, flags));
         }
-        pay.extend_from_slice(&[0xf1, 0, 0, 0, 0xff, 0xff, 0xff, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0]);
+        pay.extend_from_slice(&[
+            0xf1, 0, 0, 0, 0xff, 0xff, 0xff, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]);
         let mut raw = old[0..36].to_vec();
         put_u32(&mut raw, 0x1c, pay.len() as u32);
         raw.extend(pay);

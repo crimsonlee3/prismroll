@@ -793,7 +793,9 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
             // Match the strip to its Environment object by UUID (the fixture) or by channel
             // number (real Logic 11), whichever the file actually uses.
             let linked = if by_uuid {
-                links.iter().find(|link| link.uuid != [0u8; 16] && link.uuid == uuid)
+                links
+                    .iter()
+                    .find(|link| link.uuid != [0u8; 16] && link.uuid == uuid)
             } else {
                 links.iter().find(|link| {
                     link.channel != 0
@@ -921,9 +923,8 @@ fn read_signatures(recs: &[Record<'_>]) -> Vec<(u32, u8, u8)> {
         .filter_map(|e| {
             let exp = *e.head.get(0x0b)?;
             let num = *e.head.get(0x0c)?;
-            (exp <= 6 && (1..=64).contains(&num)).then(|| {
-                (e.tick.saturating_sub(EVENT_ORIGIN), num, 1u8 << exp)
-            })
+            (exp <= 6 && (1..=64).contains(&num))
+                .then(|| (e.tick.saturating_sub(EVENT_ORIGIN), num, 1u8 << exp))
         })
         .collect();
     out.sort_by_key(|s| s.0);
@@ -950,9 +951,7 @@ fn read_markers(recs: &[Record<'_>]) -> Vec<Marker> {
             _ => {}
         }
     }
-    let first_kind = |pair: &(usize, usize)| -> Option<u16> {
-        u16_at(recs[pair.1].payload(), 0)
-    };
+    let first_kind = |pair: &(usize, usize)| -> Option<u16> { u16_at(recs[pair.1].payload(), 0) };
     let marker = pairs
         .iter()
         .position(|pair| first_kind(pair) == Some(0x11))
@@ -963,8 +962,7 @@ fn read_markers(recs: &[Record<'_>]) -> Vec<Marker> {
     let mut names: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
     for r in recs.iter().filter(|r| &r.tag == b"qSxT") {
         let slot = u32::from(u16_at(r.raw, 0x0a).unwrap_or(0));
-        let text = cstr_at(r.payload(), 98, 4096);
-        names.insert(slot, rtf_text(&text));
+        names.insert(slot, rtf_text(&marker_text(r.payload())));
     }
     let mut out: Vec<Marker> = sequence_events(recs[seq].payload())
         .into_iter()
@@ -980,6 +978,21 @@ fn read_markers(recs: &[Record<'_>]) -> Vec<Marker> {
         .collect();
     out.sort_by_key(|m| m.tick);
     out
+}
+
+/// A marker's text record: the NUL-terminated text at payload +98, decoded as UTF-8 when it
+/// is valid and as Latin-1 (the RTF's `ansicpg1252` range) when it is not.
+fn marker_text(payload: &[u8]) -> String {
+    let bytes = payload
+        .get(98..)
+        .unwrap_or(&[])
+        .split(|c| *c == 0)
+        .next()
+        .unwrap_or(&[]);
+    std::str::from_utf8(bytes).map_or_else(
+        |_| bytes.iter().map(|b| char::from(*b)).collect(),
+        str::to_string,
+    )
 }
 
 /// Logic's text for a `qSxT` record: the plain string, or the visible text of the RTF document
@@ -1028,9 +1041,11 @@ fn rtf_text(text: &str) -> String {
                             rest.get(1).and_then(|b| hex(*b)),
                             rest.get(2).and_then(|b| hex(*b)),
                         ) {
+                            // 'hh is one byte of the document's code page (Logic writes
+                            // ansicpg1252); the Latin-1 range it shares covers the accents.
                             let byte = (h * 16 + l) as u8;
                             if !skip.contains(&true) {
-                                out.push_str(&String::from_utf8_lossy(&[byte]));
+                                out.push(char::from(byte));
                             }
                             i += 4;
                             continue;
@@ -1039,11 +1054,8 @@ fn rtf_text(text: &str) -> String {
                     }
                     Some(b'u') => {
                         // \uNNNN? — a signed 16-bit code unit, then an ignorable character.
-                        let mut j = 2;
                         let neg = rest.get(1) == Some(&b'-');
-                        if neg {
-                            j += 1;
-                        }
+                        let mut j = if neg { 2 } else { 1 };
                         let mut value: i32 = 0;
                         while let Some(d) = rest.get(j).and_then(|b| (*b as char).to_digit(10)) {
                             value = value * 10 + d as i32;
@@ -1111,7 +1123,8 @@ fn rtf_text(text: &str) -> String {
 }
 
 /// The cycle locators and the Cycle switch, from the song record (`gnoS`). The locators are
-/// ticks from bar 1 at payload +400/+408 (Logic mirrors them at +1100/+1108); the Cycle switch
+/// stored as absolute ticks at payload +400/+408 (Logic mirrors them at +1100/+1108) and are
+/// returned as ticks from bar 1 (38400 subtracted); the Cycle switch
 /// is byte +194 (mirrored at +894); +416/+424 are the punch in/out locators, +432 the project
 /// start. Those are the measured Logic 12 positions (the same in Logic 11 saves).
 fn read_cycle(recs: &[Record<'_>]) -> Option<Cycle> {
@@ -1119,7 +1132,7 @@ fn read_cycle(recs: &[Record<'_>]) -> Option<Cycle> {
         .iter()
         .find(|r| &r.tag == b"gnoS")
         .map(Record::payload)?;
-    if pay.len() < 409 {
+    if pay.len() < 416 {
         return None;
     }
     let left = u64_at(pay, 400)?;
@@ -1127,12 +1140,16 @@ fn read_cycle(recs: &[Record<'_>]) -> Option<Cycle> {
     // A project that never had a cycle range stores zeros; a real locator is an absolute tick
     // (bar 1 is 38400), so anything past a day of ticks is not one.
     let limit = 960u64 * 60 * 60 * 24 * 4;
-    if left == 0 && right == 0 || left > limit || right > limit {
+    if (left == 0 && right == 0) || left > limit || right > limit {
         return None;
     }
+    let from_bar_one = |tick: u64| {
+        tick.saturating_sub(u64::from(EVENT_ORIGIN))
+            .min(u64::from(u32::MAX)) as u32
+    };
     Some(Cycle {
-        left: left.min(u64::from(u32::MAX)) as u32,
-        right: right.min(u64::from(u32::MAX)) as u32,
+        left: from_bar_one(left),
+        right: from_bar_one(right),
         on: pay[194] != 0,
     })
 }
@@ -1390,5 +1407,83 @@ mod tests {
         let mut short = payload.clone();
         short[0xAC..0xB0].copy_from_slice(&28u32.to_le_bytes()); // 24 + one float
         assert_eq!(native_pst(&short), None);
+    }
+
+    /// A sequence whose tempo points carry Logic's generated-for-a-ramp flag (head byte 15,
+    /// 0x40) and a drawn curve's `0xb4` line: both points are read, the flag with them.
+    #[test]
+    fn a_tempo_ramp_point_and_a_curve_line_are_read() {
+        let mut payload = Vec::new();
+        for (tick, bpm, flags) in [(38_400u32, 1_200_000u32, 0u8), (42_240, 1_300_000, 0x40)] {
+            let mut head = vec![0u8; 16];
+            head[0..2].copy_from_slice(&0x60u16.to_le_bytes());
+            head[4..8].copy_from_slice(&tick.to_le_bytes());
+            head[15] = flags;
+            let mut data = vec![0u8; 16];
+            data[0..4].copy_from_slice(&bpm.to_le_bytes());
+            data[7] = 0x88;
+            payload.extend_from_slice(&head);
+            payload.extend_from_slice(&data);
+        }
+        // A `0xb4` line (a drawn curve's four undecoded fields) is a continuation, not an event.
+        let mut curve = vec![0u8; 16];
+        curve[7] = 0xb4;
+        payload.extend_from_slice(&curve);
+        let mut raw = vec![0u8; 36];
+        raw[0x1c..0x20].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        raw.extend_from_slice(&payload);
+        let record = Record {
+            tag: *b"qSvE",
+            raw: &raw,
+        };
+        let tempos = read_tempos(&[record]);
+        assert_eq!(tempos.len(), 2, "the curve line is not a third point");
+        assert_eq!(tempos[0].tick, 0);
+        assert!(!tempos[0].ramp);
+        assert_eq!(tempos[1].tick, 3840);
+        assert!((tempos[1].bpm - 130.0).abs() < 1e-9);
+        assert!(tempos[1].ramp, "head byte 15 bit 0x40");
+    }
+
+    /// A marker's name is a `qSxT` text record: plain, or the RTF document a Logic rename
+    /// writes. Only the RTF's visible text is the name.
+    #[test]
+    fn an_rtf_marker_name_is_read_as_its_text() {
+        assert_eq!(rtf_text("Intro"), "Intro");
+        assert_eq!(
+            rtf_text(
+                r"{\rtf1\ansi{\fonttbl\f0\fnil HelveticaNeue;}{\colortbl;\red255\green255\blue255;}\pard\f0\fs24 Marker 1}"
+            ),
+            "Marker 1"
+        );
+        // A hex escape is one byte of UTF-8 (é here), and a Unicode escape is a code unit.
+        assert_eq!(rtf_text(r"{\rtf1 caf\'e9}"), "café");
+        assert_eq!(rtf_text(r"{\rtf1 \u8232?two}"), "two");
+    }
+
+    /// The cycle locators are ticks from bar 1 at the song record's +400/+408, and Skip Cycle
+    /// stores the pair swapped rather than a flag: the reader keeps the order as stored.
+    #[test]
+    fn a_swapped_cycle_pair_is_kept_as_stored() {
+        let mut pay = vec![0u8; 1200];
+        pay[194] = 1;
+        pay[400..408].copy_from_slice(&57_600u64.to_le_bytes());
+        pay[408..416].copy_from_slice(&42_240u64.to_le_bytes());
+        let mut raw = vec![0u8; 36];
+        raw[0x1c..0x20].copy_from_slice(&(pay.len() as u32).to_le_bytes());
+        raw.extend_from_slice(&pay);
+        let record = Record {
+            tag: *b"gnoS",
+            raw: &raw,
+        };
+        // Bar 1 is 38400 ticks: the pair comes back as ticks from bar 1, order as stored.
+        assert_eq!(
+            read_cycle(&[record]),
+            Some(Cycle {
+                left: 19_200,
+                right: 3_840,
+                on: true,
+            })
+        );
     }
 }
