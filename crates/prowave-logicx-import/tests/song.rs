@@ -353,7 +353,7 @@ fn reads_a_tracks_output_and_its_two_sends_with_their_levels() {
             },
             prowave_logicx_import::song::Send {
                 slot: 1,
-                bus: 2,
+                bus: 3,
                 level_byte: 0x3f,
                 pre: None
             },
@@ -404,11 +404,12 @@ fn reads_an_aux_strip_fed_by_a_bus_that_two_tracks_feed() {
         .map(|strip| strip.ordinal)
         .collect();
     assert_eq!(feeds.len(), 2, "both tracks feed Bus 1");
-    // Aux 2 listens to Bus 2 and has no arrange track: the importer creates it from the strip.
+    // Aux 2 listens to Bus 3 (Aux 1's output) and has no arrange track: the importer creates
+    // it from the strip.
     let delay = aux(36);
     assert_eq!(
         (delay.kind, delay.aux_bus),
-        (prowave_logicx_import::song::StripKind::Aux, Some(2))
+        (prowave_logicx_import::song::StripKind::Aux, Some(3))
     );
     // Track 2 (GTR) has a send to Bus 7 at 0 dB with no Aux listening: a side-chain-only feed.
     let gtr = aux(0);

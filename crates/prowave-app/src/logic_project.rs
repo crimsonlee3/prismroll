@@ -716,11 +716,8 @@ fn apply_routing(
     let aux = p.tracks[ti].kind == TrackKind::Aux;
     match strip.output_bus() {
         Ok(0) => {}
-        // An Aux's output is not a bus route in Pro Wave: the engine clears it (see the design
-        // note), so the chain is flattened into Stereo Out and said so.
-        Ok(bus) if aux => notes.push(format!(
-            "{track_name}: Logic plays this Aux into Bus {bus}; Pro Wave plays an Aux into Stereo Out, so the chain is flattened"
-        )),
+        // An Aux may play into another bus, as a track may: the engine orders the Aux strips by
+        // that dependency and adds the post-fader signal to the output bus.
         Ok(bus) => p.tracks[ti].output = bus,
         Err(why) => notes.push(format!(
             "{track_name}: Logic's output is {why}; Pro Wave has no such output, so the strip plays into Stereo Out"
@@ -756,6 +753,54 @@ fn apply_routing(
             pre: send.pre.unwrap_or(false),
         });
         sidechain_feeds.push((track_name.to_string(), send.bus));
+    }
+}
+
+/// Logic lets an Aux play into a bus another Aux listens to (a nested bus, a stem bus), but a
+/// chain that leads back to the bus it started from has no end. The engine breaks such a loop
+/// when it orders the strips (`prowave-engine/src/core.rs`, `sort_strips`); the import clears the
+/// looped strips' output as well, so the mixer does not show a route that plays nowhere, and
+/// names every strip in the loop in the report.
+fn clear_aux_loops(p: &mut Project, notes: &mut Vec<String>) {
+    let auxes: Vec<(usize, u16)> = p
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| track.kind == TrackKind::Aux && track.aux_bus > 0)
+        .map(|(i, track)| (i, track.aux_bus))
+        .collect();
+    let mut loops: Vec<usize> = Vec::new();
+    for &(start, _) in &auxes {
+        let mut seen: Vec<usize> = Vec::new();
+        let mut current = start;
+        loop {
+            if let Some(at) = seen.iter().position(|i| *i == current) {
+                for &i in &seen[at..] {
+                    if !loops.contains(&i) {
+                        loops.push(i);
+                    }
+                }
+                break;
+            }
+            seen.push(current);
+            let output = p.tracks[current].output;
+            if output == 0 {
+                break;
+            }
+            let Some(&(next, _)) = auxes.iter().find(|(_, bus)| *bus == output) else {
+                break;
+            };
+            current = next;
+        }
+    }
+    for i in loops {
+        let name = p.tracks[i].name.clone();
+        let input = p.tracks[i].aux_bus;
+        let output = p.tracks[i].output;
+        p.tracks[i].output = 0;
+        notes.push(format!(
+            "{name}: its bus chain loops (Bus {output} leads back to Bus {input}); the loop is silenced"
+        ));
     }
 }
 
@@ -1026,6 +1071,7 @@ pub fn import_with_catalog(
             apply_effect_insert(p, ti, &name, insert, catalog, &mut out);
         }
     }
+    clear_aux_loops(p, &mut routing_notes);
     // A send to a bus no Aux listens for is audio Logic can only use as a plug-in side chain:
     // Pro Wave routes it to the bus and nothing hears it, and no model field can point an
     // insert at it.
@@ -1086,7 +1132,11 @@ mod tests {
         assert_eq!(sections[1].0, "Settings carried");
         assert_eq!(sections.len(), 2, "no empty group is shown");
         // The old summary keeps the whole line, for callers that print it to a log.
-        assert!(done.summary().contains("Track \"T0\""), "{}", done.summary());
+        assert!(
+            done.summary().contains("Track \"T0\""),
+            "{}",
+            done.summary()
+        );
     }
 
     /// The reader's own fixture: one instrument track, one bar, three notes.
@@ -1135,22 +1185,22 @@ mod tests {
     #[test]
     fn the_routing_graph_lands_in_the_mixer() {
         let mut p = Project::empty();
-        let done = import_with_catalog(
-            &mut p,
-            &routing_fixture(),
-            &egui::Context::default(),
-            &[],
-        )
-        .expect("imports");
+        let done = import_with_catalog(&mut p, &routing_fixture(), &egui::Context::default(), &[])
+            .expect("imports");
         // Three arrange tracks plus the two Aux channels: one had an arrange row, one did not.
         assert_eq!(done.tracks, 5, "{:?}", done.routing_notes);
         let pos = |name: &str| {
             p.tracks
                 .iter()
                 .position(|t| t.name == name)
-                .unwrap_or_else(|| panic!("no track {name}: {:?}", p.tracks.iter().map(|t| &t.name).collect::<Vec<_>>()))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no track {name}: {:?}",
+                        p.tracks.iter().map(|t| &t.name).collect::<Vec<_>>()
+                    )
+                })
         };
-        // Track 0: two sends, Bus 1 at 0 dB and Bus 2 at -6 dB, post-fader (the save's
+        // Track 0: two sends, Bus 1 at 0 dB and Bus 3 at -6 dB, post-fader (the save's
         // pre/post flag is not decoded).
         let inst1 = pos("Inst 1");
         assert_eq!(p.tracks[inst1].sends.len(), 2);
@@ -1160,7 +1210,7 @@ mod tests {
             "0 dB is the unity point of the engine's knob: {:?}",
             p.tracks[inst1].sends[0].level
         );
-        assert_eq!(p.tracks[inst1].sends[1].bus, Some(2));
+        assert_eq!(p.tracks[inst1].sends[1].bus, Some(3));
         assert!(
             (p.tracks[inst1].sends[1].level - 0.5).abs() < 0.01,
             "-6 dB is half the knob's gain range: {:?}",
@@ -1179,17 +1229,17 @@ mod tests {
             .inserts
             .iter()
             .any(|insert| insert.kind == prowave_engine::FxKind::ChannelEq));
-        // The engine routes a normal track's output to the bus...
+        // The engine keeps a normal track's output on its bus, and an Aux's onward output too:
+        // Aux 1 plays into Bus 3, where Aux 2 listens (a nested bus).
         assert_eq!(crate::engine_sync::route_of(&p, keys).output, 1);
         assert_eq!(crate::engine_sync::route_of(&p, reverb).bus_in, 1);
-        // ...and clears an Aux's output, which is why the Aux->Bus 3 chain is reported and the
-        // Aux is left on Stereo Out instead of showing a dead output.
-        assert_eq!(p.tracks[reverb].output, 0);
-        assert_eq!(crate::engine_sync::route_of(&p, reverb).output, 0);
-        // Aux 2 ("Delay") had no arrange track; the importer created it from its strip.
+        assert_eq!(p.tracks[reverb].output, 3);
+        assert_eq!(crate::engine_sync::route_of(&p, reverb).output, 3);
+        // Aux 2 ("Delay") had no arrange track; the importer created it from its strip, on the
+        // bus Aux 1 outputs to.
         let delay = pos("Delay");
         assert_eq!(p.tracks[delay].kind, TrackKind::Aux);
-        assert_eq!(p.tracks[delay].aux_bus, 2);
+        assert_eq!(p.tracks[delay].aux_bus, 3);
         // The side-chain feed to Bus 7 (no Aux listens) is named, not silently routed nowhere.
         assert!(
             done.routing_notes
@@ -1198,9 +1248,10 @@ mod tests {
             "{:?}",
             done.routing_notes
         );
-        // The Aux that Logic plays into Bus 3 says so.
+        // The Aux->Bus 3 chain is carried, so it is not reported as a loss.
         assert!(
-            done.routing_notes
+            !done
+                .routing_notes
                 .iter()
                 .any(|note| note.contains("Reverb") && note.contains("Bus 3")),
             "{:?}",
@@ -1218,18 +1269,42 @@ mod tests {
         );
     }
 
-    /// An Aux strip has no sends and no bus output in Pro Wave; this is the engine fact the
-    /// report's Aux lines rest on. If the engine changes, those lines go away with this test.
+    /// An Aux may play into another bus; the engine's route keeps it (the strips' dependency
+    /// order is proved by the engine's own chain test). An Aux still does not *send*.
     #[test]
-    fn an_aux_output_is_cleared_by_the_engine_route() {
+    fn an_aux_output_reaches_the_next_bus() {
         let mut p = Project::empty();
         let audio = p.add_track(TrackKind::Audio);
         let aux = p.add_track(TrackKind::Aux);
         p.tracks[aux].aux_bus = 1;
         p.tracks[aux].output = 3;
-        assert_eq!(crate::engine_sync::route_of(&p, aux).output, 0);
+        let route = crate::engine_sync::route_of(&p, aux);
+        assert_eq!((route.bus_in, route.output), (1, 3));
+        assert!(!route.has_sends(), "an Aux still does not send");
         p.tracks[audio].output = 5;
         assert_eq!(crate::engine_sync::route_of(&p, audio).output, 5);
+    }
+
+    /// A bus loop has no end: the import clears the looped Aux outputs, so the mixer does not
+    /// show a route that plays nowhere, and names every strip in it.
+    #[test]
+    fn an_aux_bus_loop_is_cleared_and_named() {
+        let mut p = Project::empty();
+        let a = p.add_track(TrackKind::Aux);
+        let b = p.add_track(TrackKind::Aux);
+        p.tracks[a].name = "A".to_string();
+        p.tracks[a].aux_bus = 1;
+        p.tracks[a].output = 3;
+        p.tracks[b].name = "B".to_string();
+        p.tracks[b].aux_bus = 3;
+        p.tracks[b].output = 1;
+        let mut notes = Vec::new();
+        clear_aux_loops(&mut p, &mut notes);
+        assert_eq!(p.tracks[a].output, 0);
+        assert_eq!(p.tracks[b].output, 0);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes.iter().any(|note| note.starts_with("A:")));
+        assert!(notes.iter().any(|note| note.starts_with("B:")));
     }
 
     #[test]

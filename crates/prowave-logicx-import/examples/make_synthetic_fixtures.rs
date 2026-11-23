@@ -700,14 +700,14 @@ fn main() {
 
     // ---- SYNTHETIC_routing: outputs, sends, an Aux fed by two tracks, a side-chain feed ----
     // The donor's own plug-ins are dropped so the routing stands alone. Track 0 (Inst 1) has
-    // two sends at different levels (Bus 1 at 0 dB, Bus 2 at -6 dB); track 1 (Keys) outputs to
-    // Bus 1, so Aux 1 (fed by Bus 1) is fed by both tracks. Aux 1 outputs to Bus 3 (a chain the
-    // reader reports and the importer cannot hold), and Aux 2 (fed by Bus 2) has no arrange
-    // row, so the importer has to create it from its strip. Track 2 (GTR) sends to Bus 7 at
-    // 0 dB with no Aux listening: a side-chain-only feed, which Pro Wave cannot connect to a
-    // plug-in side-chain input. The strip bytes are the Logic 11 shape measured in the
-    // `fl2logic-ref` captures (see `docs/logic-import/ROUTING-FORMAT.md`); the file itself is
-    // written here, no Logic project bytes are committed.
+    // two sends at different levels (Bus 1 at 0 dB, Bus 3 at -6 dB); track 1 (Keys) outputs to
+    // Bus 1, so Aux 1 (fed by Bus 1) is fed by both tracks. Aux 1 outputs to Bus 3, where Aux 2
+    // listens: a nested bus. Aux 2 has no arrange row, so the importer has to create it from its
+    // strip. Track 2 (GTR) sends to Bus 7 at 0 dB with no Aux listening: a side-chain-only feed,
+    // which Pro Wave cannot connect to a plug-in side-chain input. The strip bytes are the
+    // Logic 11 shape measured in the `fl2logic-ref` captures (see
+    // `docs/logic-import/ROUTING-FORMAT.md`); the file itself is written here, no Logic project
+    // bytes are committed.
     let mut routing: Vec<Vec<u8>> = records
         .iter()
         .filter(|r| tag(r) != b"UCuA")
@@ -734,19 +734,19 @@ fn main() {
     // Track 2: Stereo Out, one side-chain feed to Bus 7 (0 dB, no Aux on Bus 7).
     let gtr = strip_index(&routing, 0);
     route_strip(&mut routing[gtr], 0, None, true);
-    // Aux 1: listens to Bus 1 and outputs to Bus 3. Aux 2: listens to Bus 2, Stereo Out.
+    // Aux 1: listens to Bus 1 and outputs to Bus 3. Aux 2: listens to Bus 3, Stereo Out.
     let aux1 = strip_index(&routing, 35);
     routing[aux1][..4].copy_from_slice(b"OCuA");
     route_strip(&mut routing[aux1], 0x10 + 3, Some(1), true);
     routing[aux1][0xbd..0xbd + 16].copy_from_slice(&aux1_uuid);
     let aux2 = strip_index(&routing, 36);
-    route_strip(&mut routing[aux2], 0, Some(2), true);
+    route_strip(&mut routing[aux2], 0, Some(3), true);
     routing[aux2][0xbd..0xbd + 16].copy_from_slice(&aux2_uuid);
     routing.push(send_record(37, 0, 1, 0x5a)); // track 0 -> Bus 1, 0 dB
-    routing.push(send_record(37, 1, 2, 0x3f)); // track 0 -> Bus 2, -6 dB
+    routing.push(send_record(37, 1, 3, 0x3f)); // track 0 -> Bus 3, -6 dB
     routing.push(send_record(0, 1, 7, 0x5a)); // track 2 -> Bus 7, side-chain feed
-                                              // One native effect on the Aux so the importer puts an insert on a strip that is not an
-                                              // arrange track, and one on GTR.
+    // One native effect on the Aux so the importer puts an insert on a strip that is not an
+    // arrange track, and one on GTR.
     routing.push(native_insert(&insert_header, 35, 0, "Channel EQ"));
     routing.push(native_insert(&insert_header, 0, 0, "Channel EQ"));
     let rt = Bundle::new(&root, "SYNTHETIC_routing.logicx");

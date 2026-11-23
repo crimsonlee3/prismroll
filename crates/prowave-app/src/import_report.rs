@@ -113,11 +113,7 @@ mod tests {
             stock_settings: vec!["Track \"Pad\": ChromaVerb → Colour Verb: decay 2.500 s".into()],
             samples_missing: vec!["Track \"Vox\": vox take 01.wav".into()],
             missing: vec!["kick 2.wav: No such file or directory".into()],
-        }
-    }
-
-    /// The status bar must stay one line: no item lists, counts only (QC finding B).
-    #[test]
+            routing_notes: vec![],
     fn the_headline_is_counts_only() {
         let done = a_real_import();
         let head = done.headline();
