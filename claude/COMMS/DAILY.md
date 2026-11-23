@@ -102,3 +102,31 @@ DECISIONS NEEDED
   delay taps animated, chorus/phaser moving, all four palettes legible, Inter/JetBrains Mono bundled,
   Auto Gain on six plug-ins, multiband understandable, sampler viewer, Auto Sampler meter, spectrum speed.
 - Evidence: `claude/QC-AUDIT.md` (commit `cb42493`), 94 pictures in `claude/shots/qc/`.
+
+## 2026-11-23T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS** (all merged on `pro-wave`, HEAD `cdc3e39`; app suite **926 tests green**)
+- **Logic import, the QC blocker, fixed twice over.** `b8a9d68` taught the reader that real Logic 11 links tracks to strips by a **1-based channel number** (our fixture used a UUID link) and that Quick Sampler is coded `MELC`, not `GAME`. `3b897fb` then restored what actually loads: sample paths now resolve Logic's four spellings (TBOS name, bare name, absolute path, percent-encoded `gfile://`) — **0 missing on a copy of `test 3.logicx`, all four Quick Samplers load**; and plug-ins are matched by AU triple with their **saved `.aupreset` handed to the host** — **7 matched with their settings** (Spawn, Analog Lab V ×2, Augmented BRASS), 4 unmatched with reasons. Verified on `/tmp` copies only.
+- **EQ lag was not DSP.** Measured settle 0.2 ms; the sound was **one UI frame late** because knobs were pushed to the engine at the next frame (`2cca0d1` now pushes right after the windows draw → 0 extra frames).
+- **Smart Tool rebuilt to seven zones** (`7331961`, `fb62b65`, `c8952ae`, `bd8d9c4`): latch on mouse-down (the reported "trim moves the whole region" bug), snapped slice reusing the existing splitter, per-region gain in dB (−6.02 dB → exactly 0.5 measured), and a **pre-existing trim bug fixed** (1-based `start_bar` treated as 0-based pushed the end a bar out).
+- **Analyzer fills and holds** (`176f84b`, `a23c901`): FabFilter's documented settings — Range **90 dB default**, tilt **4.5 dB/oct at 1 kHz**, Speed is **release-only** (3 dB/s default), Freeze accumulates a maximum; measured a −6 dB step falling 3.0 dB/s and a **300 ms silence holding at 98.5 % of peak**. Multi-Band Compressor now draws its bands over that same spectrum (it was a 16 % fill before).
+- **TrueMIDI is no longer dead** (`f1d79e3`, `0596cfe`, `5a4c3b0`): Start/Stop the installed engine from the dock with the program's own failure text, no dead ends while it is down (files queue, Record offers Start), auto-start after first manual start.
+- **Band solo/mute real** (`42c3b29`) and **power switches on all 14 stock windows** (`23b8b8b`).
+- **QC round:** `qc2` said DO NOT SHIP on the import fault; `qc3` re-ran on the fixed line and said **SHIP (0 A findings)**. **Build 43 installed** (hash `b9d467a9`, commit `ec47498`).
+
+**ISSUES**
+- **Not in the installed build 43:** everything above except the import fix. Unverified until the next install.
+- **`analysis::tests::the_work_is_bounded`** is wall-clock bounded and fails under load (62.6 s vs 40 s; passes alone at 19.6 s) — same class as the flex test we just converted. Unfixed.
+- **Logic's own plug-ins** (SilverVerb, ChromaVerb, Flanger, Arpeggiator on his project) carry opaque state and have no Pro Wave equivalent — named in the import report, not restored.
+- **AU state round-trip is unconfirmed by ear**: the aupreset is handed to the host, but no test instantiates third-party AUs (sandbox risk). Needs one real project open.
+- **Import reports plug-in automation lanes not at all** (only the whole state blob).
+- **Open from QC:** import report line clipped at 1024×700; picker search inherits a scroll offset; elided slot labels without tooltips; TrueMIDI dock scrolls at 1024; ~10 s blind stall importing 4 hosted AUs.
+- **Performance untouched:** single-threaded DSP graph is why one vocal chain can peg a core; live-track buffer and multi-core graph are still tickets, not work.
+- **Analog faceplates: designed, never built** — the queue item was parked at his instruction, which he now expects to be built.
+- **Two teams in `fx_ui.rs`** (smarttool, quickfixes) merged cleanly by keeping each side's functions; no collision lost work.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. Analog faceplates: build the seven units now (1176, LA-2A, VCA bus, dbx, Neve 73, API 560, Pultec EQP) — **recommend yes, it's the biggest gap between "designed" and "in the app"** — or keep them parked?
+2. Smart Tool trim: should trimming an audio start **hide content** (Logic/Studio One non-destructive trim) rather than re-anchor it? Needs a model field. Recommend yes.
+3. MIDI region gain is **velocity scaling** today; want a true per-region gain stage for instrument tracks? Recommend yes, small engine work.
+4. Perf: start the **live-track buffer + multi-core graph** programme (biggest feel win left), or keep finishing plug-ins first? Recommend the perf programme next.
