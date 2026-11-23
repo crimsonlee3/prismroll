@@ -1,0 +1,187 @@
+{
+ "kit": "1176-style analog compressor (working name Peak Limiter 76)",
+ "logical_size": [
+  892,
+  390
+ ],
+ "assets": {
+  "panel": {
+   "file": "panel@2x.png",
+   "draw": "stretch to full 892x390 logical (file is 1784x780, i.e. 2x)",
+   "note": "no controls, no text. Brushed black anodized plate with rack ears; background of the whole plug-in window."
+  },
+  "knob_body": {
+   "file": "knob_body@3x.png",
+   "size_px": [
+    640,
+    640
+   ],
+   "skirt_diameter_px": 612,
+   "center_px": [
+    320,
+    320
+   ],
+   "note": "static lit body, NO pointer baked in. Draw it unrotated; rotating the sprite would rotate the lighting. Pointer is drawn in code on top."
+  }
+ },
+ "knobs": [
+  {
+   "id": "input",
+   "center": [
+    99,
+    226
+   ],
+   "skirt_diameter": 62,
+   "param": "input_gain",
+   "dial": "ticks+numbers drawn in code, labels 0 6 12 18 24 30 36 48 and infinity"
+  },
+  {
+   "id": "output",
+   "center": [
+    247,
+    226
+   ],
+   "skirt_diameter": 62,
+   "param": "output_gain",
+   "dial": "same as input"
+  },
+  {
+   "id": "attack",
+   "center": [
+    383,
+    163
+   ],
+   "skirt_diameter": 46,
+   "param": "attack",
+   "dial": "numbers 1..7 around, drawn in code"
+  },
+  {
+   "id": "release",
+   "center": [
+    383,
+    290
+   ],
+   "skirt_diameter": 46,
+   "param": "release",
+   "dial": "numbers 1..7 around, drawn in code"
+  }
+ ],
+ "pointer": {
+  "drawn_in_code": true,
+  "from_skirt_radius": 0.53,
+  "to_skirt_radius": 0.95,
+  "width_fraction_of_skirt_diameter": 0.045,
+  "color": "#f4f4f2",
+  "caps": "round",
+  "sweep_degrees": [
+   -135,
+   135
+  ]
+ },
+ "ratio_buttons": {
+  "drawn_in_code": true,
+  "x": 508,
+  "y_first": 115,
+  "pitch": 41,
+  "count": 5,
+  "size": [
+   26,
+   38
+  ],
+  "labels": [
+   "ALL",
+   "20",
+   "12",
+   "8",
+   "4"
+  ],
+  "labels_x": 470,
+  "lit_color": "#e0522d",
+  "body": "#101012",
+  "note": "labels top to bottom as listed; one lit at a time (radio). Lit: orange-red face + soft 2-3 stroke glow. Pressed face slightly inset.",
+  "lit_index": 0
+ },
+ "vu": {
+  "drawn_in_code": true,
+  "rect": [
+   555,
+   128,
+   303,
+   180
+  ],
+  "face": "cream gradient #e8d9a8 to #cdb87a",
+  "arc_scale_db": [
+   -20,
+   -10,
+   -7,
+   -5,
+   -3,
+   -1,
+   0
+  ],
+  "red_zone_from_db": 0,
+  "needle": "1.5 logical px, #14100e, length 1.12*face_height from pivot, soft 2 px shadow offset right/down, ballistics 300 ms",
+  "bezel": "black rounded rect, 6px, with inner shadow",
+  "screw": "small cross-head screw at bottom centre",
+  "pivot": "face centre x, 0.16*face_height BELOW the face bottom edge (needle base is hidden by the bezel)",
+  "scale_radius_outer": 1.0,
+  "scale_radius_inner": 0.9,
+  "number_radius": 0.76,
+  "radius_unit": "face_height",
+  "db_to_angle_deg_from_vertical": {
+   "-20": -45,
+   "-10": -28,
+   "-7": -17,
+   "-5": -8,
+   "-3": 6,
+   "-1": 24,
+   "0": 36
+  },
+  "red_zone": "arc band from 0 dB (36 deg) to +3 (46 deg), colour #b8392b, 3px",
+  "clip": "everything (ticks, numbers, needle) is clipped to the face rect",
+  "text": [
+   "'dB' centred under the arc at x=face centre, y=face_top+0.78*h",
+   "'VU' at right, x=face right-26, y=face_top+0.3*h"
+  ],
+  "minor_ticks": "2 small ticks between each pair of major ticks"
+ },
+ "silkscreen": {
+  "drawn_in_code": true,
+  "font": "Inter Medium (own font, not Apple/FabFilter)",
+  "color": "#d8d8d8",
+  "labels": [
+   [
+    "INPUT",
+    99,
+    314
+   ],
+   [
+    "OUTPUT",
+    247,
+    314
+   ],
+   [
+    "ATTACK",
+    383,
+    104
+   ],
+   [
+    "RELEASE",
+    383,
+    350
+   ],
+   [
+    "RATIO",
+    508,
+    95
+   ],
+   [
+    "PEAK LIMITER",
+    705,
+    335
+   ]
+  ],
+  "brand_text": "our brand name, 16px, white"
+ },
+ "header_bar": "draw in code, 36px: Save, preset menu, Delete, A/B, Copy, power; follow existing stock plug-in header"
+}

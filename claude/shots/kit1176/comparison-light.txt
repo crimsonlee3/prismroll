@@ -1,0 +1,47 @@
+shot: /tmp/shot_light/layout-1600x1000.png
+panel origin in the screenshot: (60, 134) px, faceplate 1784x780 px
+window content top-left in the app: (16.0, 16.0) points; faceplate inside it at (14, 51) points
+
+whole faceplate mean |RGB difference|: (2.57, 2.03, 2.00), mean 2.20 / 255
+
+region                          mean dR   mean dG   mean dB   mean
+panel, empty upper plate            0.00     0.00     0.00    0.00
+panel, empty lower left             0.00     0.00     0.00    0.00
+INPUT knob and dial                 5.47     5.45     5.33    5.42
+OUTPUT knob and dial                5.49     5.47     5.34    5.43
+ATTACK knob and dial                2.77     2.76     2.71    2.75
+RELEASE knob and dial               2.62     2.61     2.55    2.59
+silkscreen INPUT                    8.62     8.61     8.46    8.56
+silkscreen OUTPUT                  10.68    10.67    10.46   10.60
+silkscreen ATTACK                  13.09    13.08    12.86   13.01
+silkscreen RELEASE                 12.68    12.67    12.40   12.58
+silkscreen RATIO                    6.87     6.87     6.75    6.83
+ratio buttons                       6.53     2.94     2.58    4.02
+ratio labels                        2.82     2.32     2.22    2.46
+VU meter                            3.86     3.95     3.76    3.86
+silkscreen PEAK LIMITER            10.31    10.27    10.07   10.21
+meter switch (kept, not in kit)    39.14    19.29    20.71   26.38
+
+control alignment (logical px; reference -> ours)
+  INPUT    cap centre  ref (98.68, 223.19)  ours (98.90, 223.35)  delta (+0.23, +0.16)
+  INPUT    pointer     ref +31.64 deg  ours +31.58 deg  delta -0.07
+  OUTPUT   cap centre  ref (247.12, 223.90)  ours (247.46, 224.02)  delta (+0.35, +0.13)
+  OUTPUT   pointer     ref +58.95 deg  ours +58.61 deg  delta -0.33
+  ATTACK   cap centre  ref (381.04, 161.02)  ours (381.16, 161.05)  delta (+0.12, +0.02)
+  ATTACK   pointer     ref -40.93 deg  ours -40.57 deg  delta +0.36
+  RELEASE  cap centre  ref (382.01, 288.53)  ours (382.09, 288.51)  delta (+0.07, -0.02)
+  RELEASE  pointer     ref -0.80 deg  ours -0.78 deg  delta +0.01
+  ratio column (ref)  dark bbox (np.float64(495.5), np.float64(156.5), np.float64(520.5), np.float64(316.5))
+  ratio ALL   (ref)  lit bbox  (np.float64(495.5), np.float64(115.5), np.float64(520.5), np.float64(152.5))
+  ratio column (ours)  dark bbox (np.float64(496.0), np.float64(157.0), np.float64(519.5), np.float64(315.5))
+  ratio ALL   (ours)  lit bbox  (np.float64(496.0), np.float64(116.0), np.float64(519.5), np.float64(151.5))
+  silk INPUT        ref (97.85, 314.17)  ours (97.21, 313.52)  delta (-0.65, -0.66)
+  silk OUTPUT       ref (246.27, 314.14)  ours (246.01, 313.47)  delta (-0.26, -0.66)
+  silk ATTACK       ref (381.99, 104.36)  ours (383.43, 103.55)  delta (+1.44, -0.81)
+  silk RELEASE      ref (382.67, 350.60)  ours (381.63, 349.84)  delta (-1.04, -0.76)
+  silk RATIO        ref (507.15, 95.30)  ours (506.70, 94.57)  delta (-0.45, -0.73)
+  silk PEAK LIMITER ref (705.00, 335.36)  ours (705.01, 334.67)  delta (+0.01, -0.69)
+  VU       needle      ref -21.70 deg  ours -22.21 deg  delta -0.51
+  VU       red zone    ours radius 0.961..1.000 face heights (target 0.960..1.004)
+
+known, deliberate differences: the kit manifest has no dial numbers and no meter-switch geometry, so ours draws the numbers the guide asks for and keeps the hardware's four meter buttons under the VU; the reference has neither.

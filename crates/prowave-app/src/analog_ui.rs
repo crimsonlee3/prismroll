@@ -46,8 +46,7 @@ const CREAM: Color32 = Color32::from_rgb(0xf3, 0xef, 0xe6);
 const DARK_INK: Color32 = Color32::from_rgb(0x1d, 0x21, 0x26);
 /// The maroon screen print of the Opto 2A.
 const MAROON: Color32 = Color32::from_rgb(0x8a, 0x1c, 0x1c);
-/// The plate colour of each unit (the board's `panel()` colour).
-const FET_PLATE: Color32 = Color32::from_rgb(0x14, 0x15, 0x18);
+/// The plate colour of each vector faceplate (the board's `panel()` colour).
 const OPTO_PLATE: Color32 = Color32::from_rgb(0xc3, 0xc6, 0xca);
 const BUS_PLATE: Color32 = Color32::from_rgb(0x3a, 0x3f, 0x46);
 const DBX_PLATE: Color32 = Color32::from_rgb(0xd6, 0xd9, 0xdd);
@@ -72,10 +71,14 @@ pub(crate) fn is_analog(kind: FxKind) -> bool {
     ANALOG_KINDS.contains(&kind)
 }
 
-/// The height of the board's faceplate for `kind`, in board pixels.
+/// The height of the faceplate for `kind`, in the unit's own coordinate space.
+///
+/// Six of the seven units draw the approved board's vector faceplates, in the board's 1180-wide
+/// rack space. The FET 76 is the first unit on a *kit* instead (artwork sprites and a layout
+/// manifest, see [`kit1176`]), so its surface is the kit's own 892 × 390 logical space.
 pub(crate) fn plate_height(kind: FxKind) -> f32 {
     match kind {
-        FxKind::Fet76 => 230.0,
+        FxKind::Fet76 => kit1176::LOGICAL_H,
         FxKind::Opto2a => 250.0,
         FxKind::BusVca => 180.0,
         FxKind::ClassicVca => 150.0,
@@ -84,6 +87,15 @@ pub(crate) fn plate_height(kind: FxKind) -> f32 {
         // The board's Tube EQP faceplate; the Tube MEQ section is a second unit (still to build).
         FxKind::PultEq => 300.0,
         _ => 230.0,
+    }
+}
+
+/// The width of the faceplate for `kind`, in the unit's own coordinate space: the board's
+/// 1180-wide rack space for the vector faceplates, the kit's 892 for the FET 76.
+pub(crate) fn plate_width(kind: FxKind) -> f32 {
+    match kind {
+        FxKind::Fet76 => kit1176::LOGICAL_W,
+        _ => PLATE_W,
     }
 }
 
@@ -357,37 +369,6 @@ fn lamp(p: &egui::Painter, c: Pos2, r: f32, k: f32, on: bool) {
         c - vec2(r * 0.3, r * 0.4) * k,
         r * k * 0.3,
         Color32::from_white_alpha(160),
-    );
-}
-
-/// A chrome name plate with engraved silk, as on the FET 76 and the Tube EQP.
-fn name_plate(p: &egui::Painter, rect: Rect, text: &str, size: f32, k: f32) {
-    shadow(p, rect, (3.0 * k) as u8, 120);
-    vgradient(
-        p,
-        rect,
-        Color32::from_rgb(0xf5, 0xf7, 0xfa),
-        Color32::from_rgb(0x6d, 0x73, 0x7c),
-    );
-    p.rect_stroke(
-        rect,
-        CornerRadius::same((2.0 * k) as u8),
-        Stroke::new(k.max(0.8), Color32::from_black_alpha(140)),
-        StrokeKind::Inside,
-    );
-    p.text(
-        rect.center() + vec2(0.0, 0.8 * k),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(size * k),
-        Color32::from_black_alpha(90),
-    );
-    p.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(size * k),
-        Color32::from_rgb(0x1b, 0x1d, 0x21),
     );
 }
 
@@ -848,42 +829,6 @@ fn paint_vu(p: &egui::Painter, rect: Rect, label: &str, needle: f32, k: f32) {
     );
 }
 
-/// A 1176-style square push button: white when engaged, dark grey when out.
-fn paint_push_button(p: &egui::Painter, rect: Rect, label: &str, on: bool, ink: Color32, k: f32) {
-    shadow(p, rect, (3.0 * k) as u8, 150);
-    let body_top = if on {
-        Color32::from_rgb(0xfb, 0xfa, 0xf5)
-    } else {
-        Color32::from_rgb(0x3d, 0x41, 0x48)
-    };
-    let body_bottom = if on {
-        Color32::from_rgb(0xcf, 0xcb, 0xbf)
-    } else {
-        Color32::from_rgb(0x1c, 0x1e, 0x22)
-    };
-    vgradient(p, rect, body_top, body_bottom);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same((3.0 * k) as u8),
-        Stroke::new(k.max(0.8), Color32::from_black_alpha(150)),
-        StrokeKind::Inside,
-    );
-    p.line_segment(
-        [
-            pos2(rect.left() + 2.0, rect.top() + 3.0),
-            pos2(rect.right() - 2.0, rect.top() + 3.0),
-        ],
-        Stroke::new(k.max(0.6), Color32::from_white_alpha(if on { 140 } else { 30 })),
-    );
-    p.text(
-        rect.center() + vec2(0.0, 0.5 * k),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(11.0 * k),
-        if on { Color32::from_rgb(0x1a, 0x1a, 0x1a) } else { ink },
-    );
-}
-
 /// A small dark push button with a lit bar, as on the bus VCA and the graphic EQ.
 fn paint_pbtn(p: &egui::Painter, rect: Rect, label: &str, on: bool, lit: Color32, k: f32) {
     shadow(p, rect, (3.0 * k) as u8, 120);
@@ -1228,41 +1173,6 @@ impl<'a> Face<'a> {
         on
     }
 
-    /// One of a row of parameter push buttons: `on` when the parameter is at `value`.
-    fn push_button(
-        &mut self,
-        key: &'static str,
-        param: usize,
-        rect: Rect,
-        label: &str,
-        value: f32,
-        ink: Color32,
-    ) {
-        let on = (self.value(param) - value).abs() < 0.5;
-        paint_push_button(&self.p, rect, label, on, ink, self.k);
-        let locked = !self.editable(param);
-        // Several buttons of one parameter (the ratio column) need their own ids.
-        let id = egui::Id::unique((
-            key,
-            self.ti,
-            self.slot,
-            param,
-            value.to_bits(),
-        ));
-        let resp = self.ui.interact(rect, id, Sense::click());
-        if resp.hovered() {
-            let why = if locked {
-                tr("Automated: the lane is playing this control.").to_string()
-            } else {
-                format!("{}: {label}", tr(self.info(param).name))
-            };
-            resp.clone().on_hover_text(why);
-        }
-        if resp.clicked() && !locked {
-            self.push(param, value, true);
-        }
-    }
-
     /// A small LED push button for a 0/1 parameter (SC HPF, OVEREASY, STEREO, IN, EQ).
     fn pbtn(
         &mut self,
@@ -1306,14 +1216,109 @@ impl<'a> Face<'a> {
         }
     }
 
-    /// A button that only chooses the meter range (a window state, not an engine parameter).
-    fn meter_button(&mut self, index: u8, rect: Rect, label: &str, ink: Color32) {
+    // -- the 1176 kit's controls ------------------------------------------------------------
+
+    /// One kit knob, at the manifest's position and size: the body sprite, the dial and the
+    /// code-drawn pointer, driving `param` through the same `Edit` path as the stock knob rack.
+    /// `stepped` snaps the drag to the dial's printed positions (attack and release).
+    fn knob_kit(&mut self, knob: &kit1176::KitKnob, param: usize, stepped: bool) {
+        let info = self.info(param);
+        let value = self.value(param);
+        let frac = info.to_norm(value);
+        let c = self.pos(knob.cx, knob.cy);
+        let skirt = knob.skirt * self.k;
+        let reach = skirt + 2.0 * KIT_HIT_GAP * self.k;
+        let hit = Rect::from_center_size(c, vec2(reach, reach));
+        let resp = self
+            .ui
+            .interact(hit, self.id(knob.id, param), Sense::click_and_drag());
+        let ctx = self.ui.ctx().clone();
+        paint_kit_knob(&self.p, &ctx, c, skirt, frac, knob.labels, self.k);
+        let locked = !self.editable(param);
+        if resp.hovered() {
+            self.ui
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            let why = if locked {
+                tr("Automated: the lane is playing this control.").to_string()
+            } else {
+                self.param_text(param, value)
+            };
+            resp.clone().on_hover_text(why);
+        }
+        if locked {
+            return;
+        }
+        let mut next: Option<f32> = None;
+        if resp.dragged() {
+            // Vertical drag, the same 0.006/point as the board's knobs, ten times finer with
+            // Shift (the design system's convention).
+            let fine = self.ui.ctx().input(|i| i.modifiers.shift);
+            let speed = if fine { 0.0006 } else { 0.006 };
+            let mut n = (frac - resp.drag_delta().y * speed).clamp(0.0, 1.0);
+            if stepped {
+                let last = knob.labels.len().max(2) as f32 - 1.0;
+                n = (n * last).round() / last;
+            }
+            next = Some(info.from_norm(n));
+        }
+        if resp.double_clicked() {
+            next = Some(info.default);
+        }
+        if let Some(v) = next {
+            self.push(param, v, true);
+        }
+    }
+
+    /// One button of the kit's ratio radio group: a click writes the ratio parameter. `label`
+    /// is the hardware's printed name for the position and is what the tooltip shows.
+    fn ratio_button(&mut self, rect: Rect, value: f32, label: &str) {
+        use prowave_engine::analog::idx;
+        let param = idx::fet::RATIO;
+        let on = (self.value(param) - value).abs() < 0.5;
+        let locked = !self.editable(param);
+        let resp = self.ui.interact(
+            rect,
+            egui::Id::unique(("fet_ratio", self.ti, self.slot, value.to_bits())),
+            Sense::click(),
+        );
+        paint_kit_button(
+            &self.p,
+            rect,
+            None,
+            on,
+            resp.is_pointer_button_down_on(),
+            self.k,
+        );
+        if resp.hovered() {
+            let why = if locked {
+                tr("Automated: the lane is playing this control.").to_string()
+            } else {
+                format!("{}: {label}", tr(self.info(param).name))
+            };
+            resp.clone().on_hover_text(why);
+        }
+        if resp.clicked() && !locked {
+            self.push(param, value, true);
+        }
+    }
+
+    /// A button that only chooses the meter range (a window state, not an engine parameter),
+    /// in the kit's button style.
+    fn meter_button_kit(&mut self, index: u8, rect: Rect, label: &str) {
         let on = self.meter_mode == index;
-        paint_push_button(&self.p, rect, label, on, ink, self.k);
         let resp = self.ui.interact(
             rect,
             egui::Id::unique(("analog_meter", self.ti, self.slot, self.kind.name(), index)),
             Sense::click(),
+        );
+        paint_kit_button(
+            &self.p,
+            rect,
+            Some(label),
+            on,
+            resp.is_pointer_button_down_on(),
+            self.k,
         );
         if resp.hovered() {
             resp.clone().on_hover_text(match index {
@@ -1326,6 +1331,39 @@ impl<'a> Face<'a> {
         if resp.clicked() {
             self.meter_mode = index;
         }
+    }
+
+    /// The VU needle's angle in degrees from straight up for the engine's gain reduction and the
+    /// selected meter range. The kit's finer meter positions put their full deflection on the
+    /// scale's 20 dB, as the hardware's +8 and +4 positions do for an output-level reading. The
+    /// needle settles over the kit's 300 ms ballistics; the first frame starts on the reading,
+    /// so a still picture is deterministic.
+    fn needle_deg(&self) -> f32 {
+        use kit1176::VU;
+        let target = if self.meter_mode == 3 {
+            // Off: the needle parks at the scale's right end, as it did on the board's meters.
+            VU.red_band.1
+        } else {
+            let range = match self.meter_mode {
+                1 => 8.0,
+                2 => 4.0,
+                _ => 20.0,
+            };
+            let db = -(self.gr_db() / range) * 20.0;
+            vu_angle_for_db(db.clamp(VU.majors[0], VU.red_band.1))
+        };
+        let id = egui::Id::unique(("analog_vu_needle", self.ti, self.slot, self.kind.name()));
+        let dt = self.ui.ctx().input(|i| i.stable_dt).clamp(0.0, 0.1);
+        let tau = (VU.ballistics_ms / 1_000.0).max(0.001);
+        self.ui.ctx().data_mut(|d| {
+            let mut shown = d.get_temp::<f32>(id).unwrap_or(target);
+            shown += (target - shown) * (1.0 - (-dt / tau).exp());
+            if (target - shown).abs() < 0.05 {
+                shown = target;
+            }
+            d.insert_temp(id, shown);
+            shown
+        })
     }
 
     /// A vertical fader: `param`'s value is the position between the parameter's ends.
@@ -1402,8 +1440,6 @@ fn shot_meter() -> Option<f32> {
 
 /// The units the board prints on the knobs and buttons, so the pictures and the scale labels
 /// cannot drift apart.
-const FET_GAIN_SCALE: [&str; 9] = ["∞", "48", "36", "30", "24", "18", "12", "6", "0"];
-const FET_STEP_SCALE: [&str; 7] = ["1", "", "", "", "", "", "7"];
 const OPTO_SCALE: [&str; 11] = [
     "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100",
 ];
@@ -1538,54 +1574,509 @@ fn standard_head(f: &Face, ink: Color32) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// FET 76 (1176-style layout)
+// FET 76 — the 1176 kit
+//
+// The first unit on a *kit*: a rendered faceplate, a rendered knob body and a layout manifest
+// instead of the board's vector painting. `build.rs` compiles the manifest into the `kit1176`
+// module below, so position, size, scale and printed label all come from the manifest; the code
+// adds only what cannot be a sprite (the pointer, the VU needle, the button glow, the glass).
+// The other six analog units keep their vector faceplates until their kits exist.
 // ---------------------------------------------------------------------------------------------
 
-fn fet(f: &mut Face) {
-    plate(&f.p, f.o, f.k, 230.0, FET_PLATE, Texture::Brush);
-    standard_head(f, INK);
-    f.knob("fet_in", 0, 320.0, 132.0, 34.0, KnobStyle::Chrome, 300.0, Some(&FET_GAIN_SCALE), INK, None);
-    silk_center(&f.p, f.pos(320.0, 210.0), "INPUT", 9.5, f.k, INK);
-    f.knob("fet_out", 1, 470.0, 132.0, 34.0, KnobStyle::Chrome, 300.0, Some(&FET_GAIN_SCALE), INK, None);
-    silk_center(&f.p, f.pos(470.0, 210.0), "OUTPUT", 9.5, f.k, INK);
-    // Attack and release are the 1–7 stepped dials.
-    f.knob("fet_atk", 2, 590.0, 80.0, 17.0, KnobStyle::Chrome, 300.0, Some(&FET_STEP_SCALE), INK, Some(7));
-    silk_center(&f.p, f.pos(590.0, 122.0), "ATTACK", 8.5, f.k, INK);
-    f.knob("fet_rel", 3, 590.0, 168.0, 17.0, KnobStyle::Chrome, 300.0, Some(&FET_STEP_SCALE), INK, Some(7));
-    silk_center(&f.p, f.pos(590.0, 210.0), "RELEASE", 8.5, f.k, INK);
-    // The ratio column: 20, 12, 8, 4 and ALL (the all-buttons-in position of the hardware).
-    silk_center(&f.p, f.pos(690.0, 34.0), "RATIO", 9.0, f.k, INK);
-    for (i, (label, value)) in [
-        ("20", 3.0),
-        ("12", 2.0),
-        ("8", 1.0),
-        ("4", 0.0),
-        ("ALL", 4.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let rect = f.rect(670.0, 40.0 + i as f32 * 38.0, 40.0, 28.0);
-        f.push_button("fet_ratio", 4, rect, label, value, INK);
+/// The compiled kit manifest: every position, size, scale and printed label of the 1176
+/// faceplate (see `build.rs`). The drawing below reads these numbers; it repeats none of them.
+mod kit1176 {
+    include!(concat!(env!("OUT_DIR"), "/kit1176_layout.rs"));
+}
+
+/// The kit's PNGs live in the crate, so the binary carries its own faceplate and knob art.
+const PANEL_1176_PNG: &[u8] = include_bytes!("../assets/1176/panel@2x.png");
+const KNOB_1176_PNG: &[u8] = include_bytes!("../assets/1176/knob_body@3x.png");
+/// Keeps the kit's provenance and licence note in the build, as the font licences are kept.
+const _KIT_1176_PROVENANCE: &str = include_str!("../assets/1176/PROVENANCE.md");
+
+/// The dials' marks: 11 small dots around every knob, as the kit's composite draws them.
+const KIT_TICKS: usize = 11;
+/// How far outside the skirt the dial's marks sit, in logical points.
+const KIT_TICK_GAP: f32 = 7.0;
+/// How far outside the skirt the dial's numbers sit, in logical points.
+const KIT_NUMBER_GAP: f32 = 15.0;
+/// The knob's hit target: the skirt circle plus this many logical points a side (kit guide).
+const KIT_HIT_GAP: f32 = 6.0;
+/// The ratio buttons' engine values, top to bottom (`layout.json` prints ALL, 20, 12, 8, 4; the
+/// engine's ratio parameter counts 4, 8, 12, 20, ALL).
+const KIT_RATIO_VALUES: [f32; 5] = [4.0, 3.0, 2.0, 1.0, 0.0];
+
+/// The engine parameters the kit manifest names. The manifest is the single source of truth for
+/// the layout; this is the one table that says what a manifest name means to the engine. A test
+/// fails if a kit knob names a parameter this does not know, or if a FET 76 parameter is not on
+/// the kit (so no control can silently disappear).
+fn kit_param(name: &str) -> Option<usize> {
+    use prowave_engine::analog::idx;
+    match name {
+        "input_gain" => Some(idx::fet::INPUT),
+        "output_gain" => Some(idx::fet::OUTPUT),
+        "attack" => Some(idx::fet::ATTACK),
+        "release" => Some(idx::fet::RELEASE),
+        _ => None,
     }
-    paint_vu(
-        &f.p,
-        f.rect(760.0, 48.0, 240.0, 128.0),
-        "GAIN REDUCTION",
-        f.needle(20.0, (8.0, 4.0)),
-        f.k,
+}
+
+/// A manifest colour as an egui colour.
+fn kit_colour((r, g, b): (u8, u8, u8)) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+/// The whole-texture uv rect.
+fn uv_all() -> Rect {
+    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+}
+
+/// The kit's textures, decoded once per egui context and kept there (a `TextureHandle` belongs
+/// to one context, so the tests' own contexts each get their own copy). `key` names the texture
+/// in the texture manager; `png` is the embedded file.
+fn kit_texture(ctx: &egui::Context, key: &'static str, png: &'static [u8]) -> egui::TextureHandle {
+    let id = egui::Id::unique(("analog_kit_texture", key));
+    if let Some(handle) = ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return handle;
+    }
+    let image = image::load_from_memory(png)
+        .unwrap_or_else(|e| panic!("the embedded 1176 kit PNG {key:?} cannot be decoded: {e}"))
+        .into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    let handle = ctx.load_texture(
+        format!("1176-kit-{key}"),
+        pixels,
+        egui::TextureOptions::LINEAR,
     );
-    // The meter switch: full GR, 8 dB, 4 dB, off.
-    silk_center(&f.p, f.pos(1050.0, 34.0), "METER", 9.0, f.k, INK);
-    for (i, label) in ["GR", "+8", "+4", "OFF"].into_iter().enumerate() {
-        let rect = f.rect(1030.0, 40.0 + i as f32 * 40.0, 40.0, 28.0);
-        f.meter_button(i as u8, rect, label, INK);
+    ctx.data_mut(|d| d.insert_temp(id, handle.clone()));
+    handle
+}
+
+/// A point on the VU's scale: `angle` in degrees from straight up, around `pivot`, at `radius`
+/// face heights (the kit's radius unit).
+fn vu_point(pivot: Pos2, radius: f32, angle_deg: f32, h: f32) -> Pos2 {
+    on_circle(pivot, radius * h, angle_deg.to_radians())
+}
+
+/// The angle in degrees from straight up for a dB value on the VU's printed scale, interpolated
+/// between the kit manifest's marks and through the red band's own endpoints.
+fn vu_angle_for_db(db: f32) -> f32 {
+    use kit1176::VU;
+    if db >= 0.0 {
+        // The red band's 0…+3 dB goes from the 0 mark to the end of the scale.
+        let (a0, a1) = VU.red_band;
+        let t = (db / 3.0).clamp(0.0, 1.0);
+        return a0 + (a1 - a0) * t;
     }
-    // The hardware's on/off and its pilot lamp are the insert's bypass, as the top bar's power
-    // switch is: both stay in sync.
-    let on = f.toggle("fet_power", None, 126.0, 160.0, "ON", "OFF", INK);
-    lamp(&f.p, f.pos(126.0, 105.0), 7.0, f.k, on);
-    name_plate(&f.p, f.rect(800.0, 192.0, 160.0, 22.0), "PEAK LIMITER", 10.0, f.k);
+    for i in 0..VU.majors.len().saturating_sub(1) {
+        let (d0, d1) = (VU.majors[i], VU.majors[i + 1]);
+        if db >= d0 && db <= d1 {
+            let t = (db - d0) / (d1 - d0);
+            return VU.angles[i] + (VU.angles[i + 1] - VU.angles[i]) * t;
+        }
+    }
+    VU.angles[0]
+}
+
+/// The printed number for a dB mark (`-20`, `-7`, `0`, …).
+fn vu_mark_text(db: f32) -> String {
+    if (db - db.round()).abs() < 0.05 {
+        format!("{db:.0}")
+    } else {
+        format!("{db:.1}")
+    }
+}
+
+/// The kit's VU meter: a black bezel with an inner shadow, the cream printed face, the dB scale
+/// from the manifest, the red zone as one smooth arc stroke, the screw, the needle with its
+/// shadow, and a faint glass reflection. Everything is clipped to the face rect — the vector
+/// faceplate's stray needle came from drawing it unclipped.
+fn paint_vu_kit(p: &egui::Painter, face: Rect, needle_deg: f32, k: f32) {
+    use kit1176::VU;
+    let h = face.height();
+    let ink = Color32::from_rgb(0x28, 0x1e, 0x14);
+    let bezel = VU.bezel * k;
+    // The black bezel and its contact shadow; the printed face sits inside it.
+    shadow(p, face.expand(bezel), (6.0 * k).max(2.0) as u8, 150);
+    p.rect_filled(
+        face.expand(bezel),
+        CornerRadius::same((6.0 * k).max(2.0) as u8),
+        Color32::from_rgb(0x0a, 0x0a, 0x0b),
+    );
+    // The inner bezel shadow and the glass frame's top highlight.
+    p.rect_stroke(
+        face,
+        CornerRadius::same((3.0 * k).max(1.0) as u8),
+        Stroke::new((2.5 * k).max(1.0), Color32::from_black_alpha(130)),
+        StrokeKind::Inside,
+    );
+    // The printed face: the manifest's cream gradient.
+    vgradient(p, face, kit_colour(VU.face_top), kit_colour(VU.face_bottom));
+
+    // ---- everything below here is printed on or behind the face, so clip it to the face ----
+    let pc = p.with_clip_rect(face);
+    let pivot = pos2(face.center().x, face.bottom() + VU.pivot_below * h);
+
+    // The scale arc: from the -20 mark to the 0 mark, one smooth stroke.
+    let (a_first, a_zero) = (VU.angles[0], *VU.angles.last().unwrap_or(&36.0));
+    let arc_steps = ((a_zero - a_first).abs().max(1.0) * 1.5) as usize;
+    let arc: Vec<Pos2> = (0..=arc_steps)
+        .map(|i| {
+            let t = i as f32 / arc_steps as f32;
+            vu_point(pivot, VU.scale_outer, a_first + (a_zero - a_first) * t, h)
+        })
+        .collect();
+    pc.add(Shape::line(arc, Stroke::new((2.0 * k).max(1.0), ink)));
+
+    // Major marks with their printed numbers, and two minor marks between each pair.
+    for (i, angle) in VU.angles.iter().enumerate() {
+        pc.line_segment(
+            [
+                vu_point(pivot, VU.scale_outer, *angle, h),
+                vu_point(pivot, VU.scale_inner, *angle, h),
+            ],
+            Stroke::new((2.0 * k).max(1.0), ink),
+        );
+        // The kit's number_radius is the mark's printed position, in face heights.
+        let at = vu_point(pivot, VU.number_radius, *angle, h);
+        pc.text(
+            at,
+            Align2::CENTER_CENTER,
+            vu_mark_text(VU.majors[i]),
+            FontId::proportional(10.0 * k),
+            ink,
+        );
+    }
+    for i in 0..VU.majors.len().saturating_sub(1) {
+        let (a0, a1) = (VU.angles[i], VU.angles[i + 1]);
+        for share in [1.0 / 3.0, 2.0 / 3.0] {
+            let angle = a0 + (a1 - a0) * share;
+            pc.line_segment(
+                [
+                    vu_point(pivot, VU.scale_outer, angle, h),
+                    vu_point(pivot, 0.94, angle, h),
+                ],
+                Stroke::new((1.0 * k).max(0.7), ink),
+            );
+        }
+    }
+
+    // The red zone: one smooth arc stroke from 0 dB to +3 dB (the composite shows it as radial
+    // hatch lines; this is the polished version the guide asks for). The band is 0.04 face
+    // heights deep, from the scale's outer edge inwards, as the assembler draws it; the
+    // manifest's 3 pt is the hatch stroke's width, so the depth has to win to match the target.
+    let (r0, r1) = VU.red_band;
+    let band_radius = VU.scale_outer - 0.02;
+    let band_width = (VU.red_width * k).max(0.04 * h);
+    let red_steps = ((r1 - r0).abs().max(1.0) * 3.0) as usize;
+    let red: Vec<Pos2> = (0..=red_steps)
+        .map(|i| {
+            let t = i as f32 / red_steps as f32;
+            vu_point(pivot, band_radius, r0 + (r1 - r0) * t, h)
+        })
+        .collect();
+    pc.add(Shape::line(
+        red,
+        Stroke::new(band_width, kit_colour(VU.red)),
+    ));
+
+    // The two face legends. The kit manifest gives them as fractions; the composite (the kit's
+    // own assembler) draws "dB" at 0.62 and "VU" at 0.2 plus the text's own height, so those are
+    // the centre points used here — see the branch report for the manifest inconsistency.
+    pc.text(
+        pos2(face.center().x, face.top() + 0.653 * h),
+        Align2::CENTER_CENTER,
+        "dB",
+        FontId::proportional(10.0 * k),
+        ink,
+    );
+    pc.text(
+        pos2(face.right() - 27.0 * k, face.top() + 0.235 * h),
+        Align2::CENTER_CENTER,
+        "VU",
+        FontId::proportional(10.0 * k),
+        ink,
+    );
+
+    // The needle: a soft shadow a pixel right and down, then the ink line, both clipped to the
+    // face so the needle base never shows past the glass.
+    let tip = vu_point(pivot, VU.needle_len, needle_deg, h);
+    pc.line_segment(
+        [pivot + vec2(1.5 * k, 1.5 * k), tip + vec2(1.5 * k, 1.5 * k)],
+        Stroke::new(
+            (VU.needle_width * k + 1.0).max(1.5),
+            Color32::from_black_alpha(70),
+        ),
+    );
+    pc.line_segment(
+        [pivot, tip],
+        Stroke::new((VU.needle_width * k).max(1.0), kit_colour(VU.needle_ink)),
+    );
+    // The glass: a faint reflection over the upper half (a flat gradient mesh — egui has no blur).
+    let mut glass = egui::epaint::Mesh::default();
+    glass.colored_vertex(pos2(face.left(), face.top()), Color32::from_white_alpha(26));
+    glass.colored_vertex(pos2(face.right(), face.top()), Color32::from_white_alpha(8));
+    glass.colored_vertex(
+        pos2(face.left(), face.center().y),
+        Color32::from_white_alpha(0),
+    );
+    glass.colored_vertex(
+        pos2(face.right(), face.center().y),
+        Color32::from_white_alpha(0),
+    );
+    glass.add_triangle(0, 1, 2);
+    glass.add_triangle(2, 1, 3);
+    pc.add(Shape::mesh(glass));
+
+    // The screw in the middle of the bottom edge: a dark disc with a cross slot.
+    let screw = pos2(face.center().x, face.bottom() - 10.0 * k);
+    pc.circle_filled(screw, 4.0 * k, Color32::from_rgb(0x3c, 0x3c, 0x40));
+    pc.circle_stroke(
+        screw,
+        4.0 * k,
+        Stroke::new((0.6 * k).max(0.5), Color32::from_black_alpha(140)),
+    );
+    for (dx, dy) in [(1.0, 1.0), (1.0, -1.0)] {
+        pc.line_segment(
+            [
+                screw - vec2(2.0 * k * dx, 2.0 * k * dy),
+                screw + vec2(2.0 * k * dx, 2.0 * k * dy),
+            ],
+            Stroke::new((1.0 * k).max(0.6), Color32::from_black_alpha(150)),
+        );
+    }
+}
+
+/// A kit push button: the manifest's dark body, the lit colour as a face with a faked glow
+/// (2–3 wider, fainter strokes behind it — egui has no blur), and a face inset by a point while
+/// it is pressed. `label` is printed on the face for the buttons that carry one.
+fn paint_kit_button(
+    p: &egui::Painter,
+    rect: Rect,
+    label: Option<&str>,
+    on: bool,
+    pressed: bool,
+    k: f32,
+) {
+    use kit1176::RATIO;
+    let rect = if pressed { rect.shrink(1.0 * k) } else { rect };
+    let radius = CornerRadius::same((3.0 * k).max(1.0) as u8);
+    if on {
+        // The glow: three widening rounded strokes behind the face, fading out.
+        for (grow, alpha, width) in [(3.0, 34, 4.0), (2.0, 48, 3.0), (1.0, 70, 2.0)] {
+            p.rect_stroke(
+                rect.expand(grow * k),
+                CornerRadius::same(((3.0 + grow) * k) as u8),
+                Stroke::new(
+                    (width * k).max(1.0),
+                    Color32::from_rgba_unmultiplied(RATIO.lit.0, RATIO.lit.1, RATIO.lit.2, alpha),
+                ),
+                StrokeKind::Outside,
+            );
+        }
+        p.rect_filled(rect, radius, kit_colour(RATIO.lit));
+        p.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(k.max(0.8), Color32::from_black_alpha(90)),
+            StrokeKind::Inside,
+        );
+        // A small top highlight, so the lit face is not a flat colour.
+        p.line_segment(
+            [
+                pos2(rect.left() + 2.0 * k, rect.top() + 2.0 * k),
+                pos2(rect.right() - 2.0 * k, rect.top() + 2.0 * k),
+            ],
+            Stroke::new((1.0 * k).max(0.6), Color32::from_white_alpha(60)),
+        );
+    } else {
+        p.rect_filled(rect, radius, kit_colour(RATIO.body));
+        p.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(k.max(0.8), Color32::from_rgb(0x3c, 0x3c, 0x40)),
+            StrokeKind::Inside,
+        );
+        // A 1 px top light, like the composite's unlit buttons.
+        p.line_segment(
+            [
+                pos2(rect.left() + 2.0 * k, rect.top() + 1.0 * k),
+                pos2(rect.right() - 2.0 * k, rect.top() + 1.0 * k),
+            ],
+            Stroke::new((0.8 * k).max(0.5), Color32::from_white_alpha(28)),
+        );
+    }
+    if let Some(label) = label {
+        let ink = if on {
+            Color32::from_rgb(0x1a, 0x10, 0x0c)
+        } else {
+            kit_colour(kit1176::SILK_INK)
+        };
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(9.0 * k),
+            ink,
+        );
+    }
+}
+
+/// The kit's knob: the unrotated body sprite, the dial's dots and numbers, and the code-drawn
+/// pointer over them. The sprite is never rotated (its lighting is baked in); only the pointer
+/// turns. The hit target is the skirt plus [`KIT_HIT_GAP`], as the guide specifies.
+fn paint_kit_knob(
+    p: &egui::Painter,
+    ctx: &egui::Context,
+    c: Pos2,
+    skirt: f32,
+    frac: f32,
+    labels: &[&str],
+    k: f32,
+) {
+    use kit1176::{KNOB_SPRITE_PX, KNOB_SPRITE_SKIRT_PX, POINTER};
+    let radius = skirt * 0.5;
+    // The body sprite: scaled so its skirt is `skirt` points wide, unrotated.
+    let texture = kit_texture(ctx, "knob_body", KNOB_1176_PNG);
+    let side = skirt * KNOB_SPRITE_PX / KNOB_SPRITE_SKIRT_PX;
+    p.image(
+        texture.id(),
+        Rect::from_center_size(c, vec2(side, side)),
+        uv_all(),
+        Color32::WHITE,
+    );
+    // The dial's dots, evenly over the pointer's sweep.
+    let (sweep_from, sweep_to) = POINTER.sweep;
+    let span = sweep_to - sweep_from;
+    let dot = Color32::from_rgb(0xc8, 0xc8, 0xc8);
+    for i in 0..KIT_TICKS {
+        let f = if KIT_TICKS <= 1 {
+            0.0
+        } else {
+            i as f32 / (KIT_TICKS - 1) as f32
+        };
+        let at = on_circle(
+            c,
+            radius + KIT_TICK_GAP * k,
+            (sweep_from + span * f).to_radians(),
+        );
+        p.circle_filled(at, 1.25 * k, dot);
+    }
+    // The dial's numbers, evenly spaced from the wheel's minimum to its maximum.
+    let n = labels.len();
+    for (i, label) in labels.iter().enumerate() {
+        let f = if n <= 1 {
+            0.0
+        } else {
+            i as f32 / (n - 1) as f32
+        };
+        let at = on_circle(
+            c,
+            radius + KIT_NUMBER_GAP * k,
+            (sweep_from + span * f).to_radians(),
+        );
+        p.text(
+            at,
+            Align2::CENTER_CENTER,
+            *label,
+            crate::fonts::medium(9.0 * k),
+            dot,
+        );
+    }
+    // The pointer: white, from 0.53 to 0.95 of the skirt radius, 4.5 % of the skirt diameter
+    // wide, round caps, a soft 1 px shadow under it.
+    let angle = (sweep_from + span * frac.clamp(0.0, 1.0)).to_radians();
+    let from = on_circle(c, radius * POINTER.from, angle);
+    let to = on_circle(c, radius * POINTER.to, angle);
+    let width = (POINTER.width_fraction * skirt).max(1.2 * k);
+    let ink = kit_colour(POINTER.ink);
+    p.line_segment(
+        [from + vec2(1.0 * k, 1.5 * k), to + vec2(1.0 * k, 1.5 * k)],
+        Stroke::new(width, Color32::from_black_alpha(80)),
+    );
+    p.line_segment([from, to], Stroke::new(width, ink));
+    p.circle_filled(from, width * 0.5, ink);
+    p.circle_filled(to, width * 0.5, ink);
+}
+
+fn fet(f: &mut Face) {
+    use kit1176::{KNOBS, LOGICAL_H, LOGICAL_W, RATIO, SILK, VU};
+    // 1. The panel, stretched over the whole logical surface (the kit draws it first).
+    let panel = kit_texture(f.ui.ctx(), "panel", PANEL_1176_PNG);
+    f.p.image(
+        panel.id(),
+        f.rect(0.0, 0.0, LOGICAL_W, LOGICAL_H),
+        uv_all(),
+        Color32::WHITE,
+    );
+    // 2. The VU meter (all code, geometry from the manifest).
+    paint_vu_kit(&f.p, f.rect(VU.x, VU.y, VU.w, VU.h), f.needle_deg(), f.k);
+    // 3. The four knobs: sprite, dial and pointer; they parametrise through the same Edit path.
+    for knob in KNOBS.iter() {
+        let Some(param) = kit_param(knob.param) else {
+            debug_assert!(
+                false,
+                "the kit knob {:?} names an unknown parameter",
+                knob.id
+            );
+            continue;
+        };
+        // The stepped dials snap to their printed positions; the level knobs are continuous.
+        let stepped = matches!(knob.param, "attack" | "release");
+        f.knob_kit(knob, param, stepped);
+    }
+    // 4. The ratio column: five radio buttons, labels to their left as on the hardware.
+    for (i, label) in RATIO.labels.iter().enumerate() {
+        let value = KIT_RATIO_VALUES.get(i).copied().unwrap_or(4.0);
+        let rect = f.rect(
+            RATIO.x - RATIO.w * 0.5,
+            RATIO.y_first + RATIO.pitch * i as f32,
+            RATIO.w,
+            RATIO.h,
+        );
+        f.ratio_button(rect, value, label);
+        // The printed labels sit left of the column, centred on each button.
+        f.p.text(
+            f.pos(
+                RATIO.labels_x,
+                RATIO.y_first + RATIO.pitch * i as f32 + RATIO.h * 0.5,
+            ),
+            Align2::CENTER_CENTER,
+            *label,
+            crate::fonts::medium(10.0 * f.k),
+            kit_colour(kit1176::SILK_INK),
+        );
+    }
+    // 5. The meter range: the hardware's four meter buttons. The kit's manifest has no geometry
+    // for them (it is a gap in the kit — see the report), so they are drawn under the VU meter,
+    // where the hardware puts its switch, in the ratio column's own style.
+    let meter_w = 46.0;
+    let meter_h = 22.0;
+    let meter_gap = 6.0;
+    let total = 4.0 * meter_w + 3.0 * meter_gap;
+    let meter_x = VU.x + VU.w * 0.5 - total * 0.5;
+    let meter_y = 348.0;
+    for (index, label) in ["GR", "+8", "+4", "OFF"].into_iter().enumerate() {
+        let rect = f.rect(
+            meter_x + index as f32 * (meter_w + meter_gap),
+            meter_y,
+            meter_w,
+            meter_h,
+        );
+        f.meter_button_kit(index as u8, rect, label);
+    }
+    // 6. The fixed hardware silkscreen: drawn in code (the panel art has no text).
+    for (text, x, y) in SILK {
+        f.p.text(
+            f.pos(x, y),
+            Align2::CENTER_CENTER,
+            text,
+            crate::fonts::medium(10.0 * f.k),
+            kit_colour(kit1176::SILK_INK),
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2067,12 +2558,14 @@ pub(crate) fn faceplate(
         pos2(win.left(), win.top() + fx_look::TOP_BAR_H),
         pos2(win.right(), win.bottom() - fx_look::BOTTOM_BAR_H),
     );
+    // The unit's own surface: the board's 1180-wide rack space for the vector faceplates, the
+    // kit's 892 × 390 for the FET 76. Fit it into the body, keeping its proportions.
+    let w = plate_width(kind);
     let h = plate_height(kind);
-    // Fit the board's 1180 × h plate into the body, keeping its proportions.
-    let k = ((area.width() - 2.0 * SIDE) / PLATE_W)
+    let k = ((area.width() - 2.0 * SIDE) / w)
         .min((area.height() - 2.0 * PAD) / h)
         .clamp(0.2, 2.0);
-    let size = vec2(PLATE_W * k, h * k);
+    let size = vec2(w * k, h * k);
     let o = area.center() - size / 2.0;
     let meter_id = egui::Id::unique(("analog_meter_mode", ti, slot, kind.name()));
     let mut meter_mode = ui.ctx().data_mut(|d| d.get_temp::<u8>(meter_id).unwrap_or(0));
@@ -2120,10 +2613,22 @@ mod tests {
         let track = project.tracks[0].clone();
         let mut edits: Vec<Edit> = Vec::new();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, 322.0));
+            let win = base_window(kind);
             faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 9.0, &mut edits);
         });
         out.textures_delta.clear();
+    }
+
+    /// The plug-in window at its base (M) size for `kind`: the unit's own surface plus the two
+    /// bars' padding, as `fx_ui::window_size` lays it out.
+    fn base_window(kind: FxKind) -> Rect {
+        Rect::from_min_size(
+            pos2(0.0, 0.0),
+            vec2(
+                plate_width(kind) + 2.0 * SIDE,
+                plate_height(kind) + fx_look::TOP_BAR_H + fx_look::BOTTOM_BAR_H + 14.0,
+            ),
+        )
     }
 
     #[test]
@@ -2148,10 +2653,17 @@ mod tests {
             let mut seen = drawn.to_vec();
             seen.sort_unstable();
             seen.dedup();
-            assert_eq!(seen.len(), drawn.len(), "{kind:?}: a parameter is drawn twice");
+            assert_eq!(
+                seen.len(),
+                drawn.len(),
+                "{kind:?}: a parameter is drawn twice"
+            );
             // Every drawn index is a real parameter.
             for p in drawn {
-                assert!(*p < kind.params().len(), "{kind:?}: drawn param {p} does not exist");
+                assert!(
+                    *p < kind.params().len(),
+                    "{kind:?}: drawn param {p} does not exist"
+                );
             }
             // The only parameters a faceplate may leave out are the board's Advanced-drawer
             // controls (the Pultec output stage) — nothing else may become a dead control.
@@ -2164,13 +2676,21 @@ mod tests {
             expected.extend_from_slice(drawn);
             expected.sort_unstable();
             expected.dedup();
-            assert_eq!(expected, all, "{kind:?}: parameters missing from the faceplate and the drawer list");
+            assert_eq!(
+                expected, all,
+                "{kind:?}: parameters missing from the faceplate and the drawer list"
+            );
         }
     }
 
     #[test]
-    fn the_faceplate_sizes_are_the_boards() {
-        assert_eq!(plate_height(FxKind::Fet76), 230.0);
+    fn the_faceplate_sizes_are_the_boards_and_the_kits() {
+        // The six vector faceplates still use the approved board's 1180-wide rack space.
+        for kind in ANALOG_KINDS.into_iter().filter(|k| *k != FxKind::Fet76) {
+            assert_eq!(plate_width(kind), 1180.0, "{kind:?}");
+        }
+        assert_eq!(plate_width(FxKind::Fet76), 892.0);
+        assert_eq!(plate_height(FxKind::Fet76), 390.0);
         assert_eq!(plate_height(FxKind::Opto2a), 250.0);
         assert_eq!(plate_height(FxKind::BusVca), 180.0);
         assert_eq!(plate_height(FxKind::ClassicVca), 150.0);
@@ -2179,64 +2699,328 @@ mod tests {
         assert_eq!(plate_height(FxKind::PultEq), 300.0);
         for kind in ANALOG_KINDS {
             assert!(is_analog(kind));
-            assert!(!model_name(kind).is_empty() && !model_sub(kind).is_empty(), "{kind:?}");
+            assert!(
+                !model_name(kind).is_empty() && !model_sub(kind).is_empty(),
+                "{kind:?}"
+            );
         }
         assert!(!is_analog(FxKind::Compressor));
         assert!(!is_analog(FxKind::ChannelEq));
     }
 
-    /// The screen point of a board coordinate for a faceplate at the base window size: the
-    /// 1180-wide plate is centred in the 1208-wide window, and its top sits (44 + 7) points
-    /// below the window's top bar.
+    /// The screen point of a faceplate coordinate at the base window size: both the board's
+    /// 1180-wide plates and the kit's 892-wide plate are centred with `SIDE` padding, and their
+    /// top sits `PAD` below the 44-point top bar, so their origin is (14, 51) either way.
     fn at(x: f32, y: f32) -> egui::Pos2 {
-        pos2(14.0 + x, 51.0 + y)
+        pos2(SIDE + x, fx_look::TOP_BAR_H + PAD + y)
     }
 
-    /// The faceplate controls are real: a click on a ratio button sets the ratio parameter, a
-    /// drag on a knob moves it, and the hardware power switch bypasses the insert. The test
-    /// drives the window with the app's own test harness (frames with real pointer events), so
-    /// it exercises the same `Edit`/automation path the running window uses.
+    // -- the FET 76 kit ---------------------------------------------------------------------
+
+    /// The kit's layout table is generated from `assets/1176/layout.json` at build time. This
+    /// test parses the manifest again, at test time, and checks the compiled table against it,
+    /// so a generator change that drops or moves something fails here instead of on screen.
     #[test]
-    fn the_faceplate_controls_write_their_parameters() {
+    fn the_kit_layout_manifest_is_what_the_code_draws() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/1176/layout.json"))
+                .expect("the kit manifest is valid JSON");
+        let num = |v: &serde_json::Value| v.as_f64().expect("a number") as f32;
+        let pair = |v: &serde_json::Value| {
+            let a = v.as_array().expect("a pair");
+            (num(&a[0]), num(&a[1]))
+        };
+        // The logical surface.
+        let (w, h) = pair(&manifest["logical_size"]);
+        assert_eq!((w, h), (kit1176::LOGICAL_W, kit1176::LOGICAL_H));
+        assert_eq!((w, h), (892.0, 390.0));
+        // The knob sprite metrics: the skirt in the file is the packing unit of the scaling.
+        let body = &manifest["assets"]["knob_body"];
+        let (sprite_w, sprite_h) = pair(&body["size_px"]);
+        assert_eq!(sprite_w, sprite_h);
+        assert_eq!(sprite_w, kit1176::KNOB_SPRITE_PX);
+        assert_eq!(
+            num(&body["skirt_diameter_px"]),
+            kit1176::KNOB_SPRITE_SKIRT_PX
+        );
+        // The pointer.
+        let p = &manifest["pointer"];
+        assert_eq!(num(&p["from_skirt_radius"]), kit1176::POINTER.from);
+        assert_eq!(num(&p["to_skirt_radius"]), kit1176::POINTER.to);
+        assert_eq!(
+            num(&p["width_fraction_of_skirt_diameter"]),
+            kit1176::POINTER.width_fraction
+        );
+        assert_eq!(pair(&p["sweep_degrees"]), kit1176::POINTER.sweep);
+        let colour = |v: &serde_json::Value| {
+            let s = v.as_str().expect("a colour").trim_start_matches('#');
+            (
+                u8::from_str_radix(&s[0..2], 16).expect("hex"),
+                u8::from_str_radix(&s[2..4], 16).expect("hex"),
+                u8::from_str_radix(&s[4..6], 16).expect("hex"),
+            )
+        };
+        assert_eq!(colour(&p["color"]), kit1176::POINTER.ink);
+        // The four knobs: count, ids, centres, skirts and the parameters they name.
+        let knobs = manifest["knobs"].as_array().expect("knobs");
+        assert_eq!(knobs.len(), kit1176::KNOBS.len());
+        for (i, k) in knobs.iter().enumerate() {
+            let want = kit1176::KNOBS[i];
+            assert_eq!(k["id"].as_str(), Some(want.id));
+            assert_eq!(pair(&k["center"]), (want.cx, want.cy), "knob {:?}", want.id);
+            assert_eq!(num(&k["skirt_diameter"]), want.skirt, "knob {:?}", want.id);
+            assert_eq!(k["param"].as_str(), Some(want.param));
+            // Every dial label in the table is a label (the kit prints no blank marks).
+            assert!(!want.labels.is_empty(), "knob {:?}", want.id);
+            assert!(want.labels.iter().all(|l| !l.is_empty()));
+        }
+        // The ratio radio group.
+        let b = &manifest["ratio_buttons"];
+        assert_eq!(num(&b["x"]), kit1176::RATIO.x);
+        assert_eq!(num(&b["y_first"]), kit1176::RATIO.y_first);
+        assert_eq!(num(&b["pitch"]), kit1176::RATIO.pitch);
+        assert_eq!(
+            b["count"].as_u64().expect("count") as usize,
+            kit1176::RATIO.count
+        );
+        assert_eq!(pair(&b["size"]), (kit1176::RATIO.w, kit1176::RATIO.h));
+        assert_eq!(num(&b["labels_x"]), kit1176::RATIO.labels_x);
+        let labels: Vec<&str> = b["labels"]
+            .as_array()
+            .expect("labels")
+            .iter()
+            .map(|v| v.as_str().expect("label"))
+            .collect();
+        assert_eq!(labels, kit1176::RATIO.labels);
+        assert_eq!(colour(&b["lit_color"]), kit1176::RATIO.lit);
+        assert_eq!(colour(&b["body"]), kit1176::RATIO.body);
+        // The VU: rect, printed marks and their angles, radii, red zone and needle.
+        let v = &manifest["vu"];
+        let rect = v["rect"].as_array().expect("rect");
+        assert_eq!(
+            (num(&rect[0]), num(&rect[1]), num(&rect[2]), num(&rect[3])),
+            (kit1176::VU.x, kit1176::VU.y, kit1176::VU.w, kit1176::VU.h)
+        );
+        let majors: Vec<f32> = v["arc_scale_db"]
+            .as_array()
+            .expect("arc_scale_db")
+            .iter()
+            .map(|x| num(x))
+            .collect();
+        assert_eq!(majors, kit1176::VU.majors);
+        let angles = v["db_to_angle_deg_from_vertical"]
+            .as_object()
+            .expect("angles");
+        let table_angles: Vec<f32> = kit1176::VU
+            .majors
+            .iter()
+            .map(|db| {
+                let key = if db.fract() == 0.0 {
+                    format!("{db:.0}")
+                } else {
+                    format!("{db}")
+                };
+                num(&angles[&key])
+            })
+            .collect();
+        assert_eq!(table_angles, kit1176::VU.angles);
+        assert_eq!(num(&v["scale_radius_outer"]), kit1176::VU.scale_outer);
+        assert_eq!(num(&v["scale_radius_inner"]), kit1176::VU.scale_inner);
+        assert_eq!(num(&v["number_radius"]), kit1176::VU.number_radius);
+        // The silkscreen is fixed hardware lettering and matches one for one.
+        let silk: Vec<(&str, f32, f32)> = manifest["silkscreen"]["labels"]
+            .as_array()
+            .expect("silkscreen")
+            .iter()
+            .map(|v| {
+                let a = v.as_array().expect("silk tuple");
+                (a[0].as_str().expect("text"), num(&a[1]), num(&a[2]))
+            })
+            .collect();
+        assert_eq!(silk, kit1176::SILK);
+        // And the ink of the silk is the manifest's.
+        let s = manifest["silkscreen"]["color"]
+            .as_str()
+            .expect("silk colour");
+        let s = s.trim_start_matches('#');
+        assert_eq!(
+            kit1176::SILK_INK,
+            (
+                u8::from_str_radix(&s[0..2], 16).expect("hex"),
+                u8::from_str_radix(&s[2..4], 16).expect("hex"),
+                u8::from_str_radix(&s[4..6], 16).expect("hex"),
+            )
+        );
+    }
+
+    /// Every FET 76 parameter is on the kit and every kit knob names a real parameter: no
+    /// control is missing and no manifest entry is a dead end.
+    #[test]
+    fn every_kit_control_maps_to_a_fet_parameter() {
+        let mut mapped: Vec<usize> = Vec::new();
+        for knob in kit1176::KNOBS {
+            let param = kit_param(knob.param).unwrap_or_else(|| {
+                panic!("the manifest knob {:?} names no engine parameter", knob.id)
+            });
+            assert!(
+                param < FxKind::Fet76.params().len(),
+                "knob {:?} maps past the FET parameters",
+                knob.id
+            );
+            mapped.push(param);
+        }
+        // The ratio buttons drive the ratio parameter together; the manifest's labels are the
+        // engine's ratio names in the hardware's top-to-bottom order.
+        assert_eq!(
+            kit1176::RATIO.labels.len(),
+            prowave_engine::analog::FET_RATIO_NAMES.len()
+        );
+        assert_eq!(kit1176::RATIO.labels, ["ALL", "20", "12", "8", "4"]);
+        assert_eq!(KIT_RATIO_VALUES, [4.0, 3.0, 2.0, 1.0, 0.0]);
+        assert!(kit_param("ratio_like_the_buttons").is_none());
+        mapped.push(prowave_engine::analog::idx::fet::RATIO);
+        let mut drawn = mapped.clone();
+        drawn.sort_unstable();
+        drawn.dedup();
+        assert_eq!(
+            drawn.len(),
+            mapped.len(),
+            "a kit control drives a parameter twice"
+        );
+        let mut expected = drawn_params(FxKind::Fet76).to_vec();
+        expected.sort_unstable();
+        assert_eq!(
+            drawn, expected,
+            "the kit's controls are not exactly the FET 76's drawn parameters"
+        );
+    }
+
+    /// Nothing the kit draws hangs off the plate: every knob's skirt, dial numbers and sprite,
+    /// every ratio button, the VU and the silkscreen are inside the 892 × 390 surface.
+    #[test]
+    fn the_kit_controls_are_inside_the_panel() {
+        let (w, h) = (kit1176::LOGICAL_W, kit1176::LOGICAL_H);
+        let inside = |x: f32, y: f32, what: &str| {
+            assert!(
+                (0.0..=w).contains(&x) && (0.0..=h).contains(&y),
+                "{what} at ({x}, {y}) is off the {w}×{h} panel"
+            );
+        };
+        for knob in kit1176::KNOBS {
+            let reach = knob.skirt * 0.5 + KIT_NUMBER_GAP + 9.0;
+            inside(knob.cx - reach, knob.cy - reach, "a knob's dial");
+            inside(knob.cx + reach, knob.cy + reach, "a knob's dial");
+            // The sprite itself (its square extends past the skirt by 640/612).
+            let side = knob.skirt * kit1176::KNOB_SPRITE_PX / kit1176::KNOB_SPRITE_SKIRT_PX;
+            inside(knob.cx - side * 0.5, knob.cy - side * 0.5, "a knob sprite");
+            inside(knob.cx + side * 0.5, knob.cy + side * 0.5, "a knob sprite");
+            // The hit target the pointer uses.
+            let hit = knob.skirt * 0.5 + KIT_HIT_GAP;
+            inside(knob.cx - hit, knob.cy - hit, "a knob's hit target");
+            inside(knob.cx + hit, knob.cy + hit, "a knob's hit target");
+        }
+        for i in 0..kit1176::RATIO.count {
+            let x = kit1176::RATIO.x - kit1176::RATIO.w * 0.5;
+            let y = kit1176::RATIO.y_first + kit1176::RATIO.pitch * i as f32;
+            inside(x, y, "a ratio button's top-left");
+            inside(
+                x + kit1176::RATIO.w,
+                y + kit1176::RATIO.h,
+                "a ratio button's bottom-right",
+            );
+        }
+        let (vx, vy, vw, vh) = (kit1176::VU.x, kit1176::VU.y, kit1176::VU.w, kit1176::VU.h);
+        inside(
+            vx - kit1176::VU.bezel,
+            vy - kit1176::VU.bezel,
+            "the VU bezel's top-left",
+        );
+        inside(
+            vx + vw + kit1176::VU.bezel,
+            vy + vh + kit1176::VU.bezel,
+            "the VU bezel's bottom-right",
+        );
+        for (text, x, y) in kit1176::SILK {
+            let half = text.chars().count() as f32 * 5.0;
+            inside(x - half, y - 5.0, "silkscreen");
+            inside(x + half, y + 5.0, "silkscreen");
+        }
+    }
+
+    /// The kit controls are real: every knob's drag writes its parameter and every ratio button
+    /// writes the ratio through the window's own pointer events and `Edit` path. (The power
+    /// switch lives in the top bar, not the faceplate; `fx_ui`'s test drives it for every unit.)
+    #[test]
+    fn the_kit_controls_write_their_parameters() {
         use crate::ui_test::Harness;
         let project = Project::empty();
         let track = project.tracks[0].clone();
         let mut insert = Insert::new(FxKind::Fet76);
-        let mut h = Harness::new(1208.0, 322.0);
+        let win = base_window(FxKind::Fet76);
+        let mut h = Harness::new(win.width(), win.height());
         let mut edits: Vec<Edit> = Vec::new();
-        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, 322.0));
-        // Two frames with no input: the window must be drawn before it can be clicked.
+        // The window must be drawn once before pointer events can hit it.
         for _ in 0..2 {
             h.frame(vec![], |ui| {
                 faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
             });
         }
-        // The "8" angle of the ratio column: board (690, 130).
-        h.click(at(690.0, 130.0), |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
-        });
-        let ratio = edits.iter().find(|e| e.param == 4).copied();
-        assert!(ratio.is_some(), "the 8:1 button wrote no edit: {edits:?}");
-        assert_eq!(ratio.unwrap().value, 1.0);
-        // A drag from INPUT (board 320,132) upwards writes the input parameter.
-        edits.clear();
-        let start = at(320.0, 132.0);
-        let path: Vec<egui::Pos2> = (1..=8).map(|i| start - vec2(0.0, i as f32 * 6.0)).collect();
-        h.drag(&path, egui::PointerButton::Primary, |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
-        });
-        let input = edits.iter().find(|e| e.param == 0).copied();
-        assert!(input.is_some(), "dragging INPUT wrote no edit: {edits:?}");
-        assert!(
-            input.unwrap().value > 0.0,
-            "the input did not move up: {input:?}"
-        );
-        // The hardware ON/OFF switch (board 126,160) is the insert's bypass.
-        edits.clear();
-        h.click(at(126.0, 160.0), |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
-        });
-        assert!(insert.bypass, "the hardware switch did not bypass the insert");
+
+        // Every ratio button, clicked at its manifest centre, writes its own ratio value.
+        for (i, value) in KIT_RATIO_VALUES.iter().enumerate() {
+            let pos = at(
+                kit1176::RATIO.x,
+                kit1176::RATIO.y_first + kit1176::RATIO.pitch * i as f32 + kit1176::RATIO.h * 0.5,
+            );
+            edits.clear();
+            h.click(pos, |ui| {
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
+            });
+            let ratio = edits
+                .iter()
+                .filter(|e| e.param == prowave_engine::analog::idx::fet::RATIO)
+                .last()
+                .copied();
+            assert!(
+                ratio.is_some(),
+                "the {} ratio button wrote no edit: {edits:?}",
+                kit1176::RATIO.labels[i]
+            );
+            assert_eq!(ratio.unwrap().value, *value);
+        }
+
+        // Every knob: a drag from its manifest centre writes its parameter. A knob near its top
+        // is dragged down, the others up, so the expected direction is unambiguous.
+        for knob in kit1176::KNOBS {
+            let param = kit_param(knob.param).expect("the kit knob's parameter");
+            let before = insert.params[param];
+            let frac = FxKind::Fet76.params()[param].to_norm(before);
+            let up = frac < 0.5;
+            let start = at(knob.cx, knob.cy);
+            // A step'd dial snaps inside one frame, so each drag frame has to move past half a
+            // step (≈14 px at the dial's 0.006/point) for the drag to leave the end stop.
+            let step = if up { -20.0 } else { 20.0 };
+            let path: Vec<egui::Pos2> = (1..=4)
+                .map(|i| start + vec2(0.0, step * i as f32))
+                .collect();
+            edits.clear();
+            h.drag(&path, egui::PointerButton::Primary, |ui| {
+                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, &mut edits);
+            });
+            // The last edit is the drag's final value (a drag writes one per frame).
+            let moved = edits.iter().filter(|e| e.param == param).last().copied();
+            assert!(
+                moved.is_some(),
+                "dragging the {:?} knob wrote no edit for parameter {param}: {edits:?}",
+                knob.id
+            );
+            let value = moved.unwrap().value;
+            assert!(
+                if up { value > before } else { value < before },
+                "the {:?} knob moved the wrong way: {value} from {before}",
+                knob.id
+            );
+        }
     }
 
     #[test]
@@ -2244,7 +3028,9 @@ mod tests {
         // The board's subtitles named the hardware; the shipped faceplates use our own words.
         for kind in ANALOG_KINDS {
             let text = format!("{}{}", model_name(kind), model_sub(kind)).to_ascii_lowercase();
-            for banned in ["1176", "la-2a", "la2a", "ssl", "dbx", "neve", "api", "pultec", "1073", "160"] {
+            for banned in [
+                "1176", "la-2a", "la2a", "ssl", "dbx", "neve", "api", "pultec", "1073", "160",
+            ] {
                 assert!(!text.contains(banned), "{kind:?} prints {banned}: {text}");
             }
         }
