@@ -1415,6 +1415,59 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_that_lands_on_one_region_does_not_take_another_regions_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_wav = dir.path().join("a.wav");
+        write_clicks(&a_wav, &[0.5, 1.0], 2.0);
+        let (mut p, ta) = project_with(&a_wav);
+        let b_wav = dir.path().join("b.wav");
+        write_clicks(&b_wav, &[0.5, 1.0], 2.0);
+        crate::import::import_audio(&mut p, &b_wav, &egui::Context::default()).unwrap();
+        let tb = p.tracks.len() - 1;
+        p.tracks[tb].regions[0].start_bar = 1.0;
+        for t in [ta, tb] {
+            set_mode(&mut p, t, 0, FlexMode::Slicing);
+        }
+        p.tracks[ta].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap()
+            .markers = markers_from([(0.5, 0.6)]);
+        p.tracks[tb].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap()
+            .markers = markers_from([(0.5, 0.7), (1.0, 1.1)]);
+        let fp_a = flex_of(&p, ta).fingerprint();
+        assert_ne!(fp_a, flex_of(&p, tb).fingerprint());
+        let made = dir.path().join("made.wav");
+        write_clicks(&made, &[], 1.0);
+        let mut s = UiState::new();
+        deliver(&mut p, &mut s, fp_a, Ok(AudioFile::open(&made).unwrap()));
+        // The region the sound was made for now plays it.
+        let a = p.tracks[ta].regions[0].audio.as_ref().unwrap();
+        assert_eq!(a.file.path, made);
+        assert_eq!(a.flex.as_ref().unwrap().rendered, fp_a);
+        // The other region keeps its own edit and its own sound.
+        let b = p.tracks[tb].regions[0].audio.as_ref().unwrap();
+        assert_eq!(b.file.path, b_wav);
+        assert_eq!(
+            b.flex
+                .as_ref()
+                .expect("its edit is still there")
+                .markers
+                .len(),
+            2
+        );
+    }
+
+    #[test]
     fn a_region_without_audio_and_a_gone_region_change_nothing() {
         let mut p = Project::demo();
         let mut s = UiState::new();
