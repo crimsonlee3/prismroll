@@ -296,6 +296,10 @@ pub struct TracksView {
     pub extra: Vec<(usize, usize)>,
     /// Selected tracks besides `Project::selected_track` (Shift- and Command-click on headers).
     pub track_extra: Vec<usize>,
+    /// The track whose header is being dragged to reorder the list (Q22), and the gap
+    /// (`0..=len`, before track `i`) it would go into: the insertion line is drawn there.
+    pub track_drag: Option<usize>,
+    pub track_drop: Option<usize>,
     /// Width of the lanes at the last frame (for Navigate > Zoom to Fit).
     pub lanes_w: f32,
     grab_beats: f64,
@@ -631,6 +635,8 @@ impl Default for TracksView {
             selected: None,
             extra: Vec::new(),
             track_extra: Vec::new(),
+            track_drag: None,
+            track_drop: None,
             grab_beats: 0.0,
             group_drag: Vec::new(),
             select_base: Vec::new(),
@@ -718,6 +724,26 @@ fn row_layout(p: &Project, row_h: f32, show_auto: bool) -> Vec<(f32, f32)> {
 }
 
 /// Index of the track row containing `y` (same origin as [`row_layout`]).
+/// The gap (0..=len) a header drag at `y` would drop into: before the first row whose middle
+/// is below the pointer, else after the last.
+fn drop_gap(rows: &[(f32, f32)], headers: Rect, scroll_y: f32, y: f32) -> usize {
+    for (i, &(top, h)) in rows.iter().enumerate() {
+        if h > 0.0 && y < headers.top() + top - scroll_y + h * 0.5 {
+            return i;
+        }
+    }
+    rows.len()
+}
+
+/// Where gap `insert`'s line is drawn in the headers.
+fn gap_y(rows: &[(f32, f32)], headers: Rect, scroll_y: f32, insert: usize) -> f32 {
+    let y = match rows.get(insert) {
+        Some(&(top, _)) => headers.top() + top - scroll_y,
+        None => headers.top() + rows.last().map_or(0.0, |&(top, h)| top + h) - scroll_y,
+    };
+    y.clamp(headers.top(), headers.bottom())
+}
+
 fn row_at(rows: &[(f32, f32)], y: f32) -> Option<usize> {
     rows.iter().position(|&(top, h)| y >= top && y < top + h)
 }
@@ -3584,7 +3610,7 @@ fn header(
         );
     }
     // The click that selects the track is handled by the caller, which knows the modifier keys.
-    let resp = ui.interact(hdr, id(("hdr", i)), Sense::click());
+    let resp = ui.interact(hdr, id(("hdr", i)), Sense::click_and_drag());
 
     let h = hdr.height();
     let icon_size = 30.0f32.min(h - 8.0);
@@ -4259,11 +4285,24 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         }
                     }
                     crate::drop_import::Plan::Import => {
-                        let (status, select) =
-                            crate::drop_import::import(p, &file.paths, v.drop_target, ui.ctx());
-                        s.status = Some(status);
-                        if !select.is_empty() {
-                            v.select_many(&select);
+                        let rate = s.audio_info.as_ref().map_or(48_000, |i| i.sample_rate);
+                        if let Some(ask) =
+                            crate::drop_import::begin(p, &file.paths, v.drop_target, rate)
+                        {
+                            s.import_ask = Some(ask);
+                        } else {
+                            let (status, select) = crate::drop_import::import_with(
+                                p,
+                                &file.paths,
+                                v.drop_target,
+                                rate,
+                                crate::drop_import::remembered_options(),
+                                ui.ctx(),
+                            );
+                            s.status = Some(status);
+                            if !select.is_empty() {
+                                v.select_many(&select);
+                            }
                         }
                     }
                 }
@@ -5397,6 +5436,17 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         if v.show_auto && !p.tracks[i].is_stack_parent() {
             sub_lane_headers(ui, &gh, p, i, hdr, sub_h);
         }
+        // Q22: dragging a header reorders the list. The gap under the pointer is where the
+        // track (with its children) would go; the model clamps a child inside its stack.
+        if resp.drag_started() {
+            v.track_drag = Some(i);
+        }
+        if v.track_drag.is_some() {
+            if let Some(pt) = ui.ctx().pointer_latest_pos() {
+                v.track_drop = Some(drop_gap(&rows, headers, scroll_y, pt.y));
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
         // Shift and Command keep the other selected tracks; a right-click on an unselected
         // track selects it alone, as Logic does.
         if resp.clicked() && !crate::widgets::context_click(&resp) {
@@ -5423,10 +5473,36 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         let shown = v.shot_menu == Some((i, None));
         crate::widgets::context_menu_shown(&resp, shown, |ui| track_items(ui, &info, &mut picked));
     }
+    // Q22: the line where the dragged track would go, across the headers and the lanes.
+    let drag = (v.track_drag, v.track_drop);
+    if let (Some(_), Some(insert)) = drag {
+        let y = gap_y(&rows, headers, scroll_y, insert);
+        let accent = Color32::from_rgb(0x7e, 0xf0, 0xc0);
+        ui.painter_at(Rect::from_min_max(
+            pos2(headers.left(), headers.top()),
+            pos2(lanes.right(), lanes.bottom()),
+        ))
+        .line_segment(
+            [pos2(headers.left(), y), pos2(lanes.right(), y)],
+            Stroke::new(2.0, accent),
+        );
+    }
     if let Some(action) = picked {
         apply_ctx(action, p, s, lanes.width());
     }
     let v = &mut s.tracks;
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        v.track_drag = None;
+        v.track_drop = None;
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        if let (Some(from), Some(insert)) = (v.track_drag.take(), v.track_drop.take()) {
+            if let Some(new_from) = p.move_track(from, insert) {
+                p.selected_track = new_from;
+                v.track_extra.clear();
+            }
+        }
+    }
 
     // ---- individual track height: drag the lower edge of a track (header or lane), as in
     // Logic. Registered after headers and regions so the edge wins over them.
@@ -7295,6 +7371,57 @@ mod smart_tool_tests {
                 "the cut notes would be made again from the settings"
             );
         }
+    }
+
+    #[test]
+    fn dragging_a_header_reorders_the_tracks_and_the_selection_follows() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for n in ["A", "B", "C"] {
+            let i = p.add_track(TrackKind::Audio);
+            p.tracks[i].name = n.into();
+        }
+        let mut s = UiState::new();
+        let meters = crate::mixer::Meters::default();
+        let mut h = Harness::new(1200.0, 700.0);
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let center = |h: &Harness, i: usize| {
+            h.ctx
+                .read_response(id(("hdr", i)))
+                .expect("the header is drawn")
+                .rect
+                .center()
+        };
+        let a = center(&h, 0);
+        let c = center(&h, 2);
+        let drop = pos2(a.x, c.y + 30.0);
+        h.press(a, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        let shapes = h.frame_shapes(vec![egui::Event::PointerMoved(drop)], |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        assert!(
+            has_drop_line(&shapes),
+            "the insertion line is drawn while the header is dragged"
+        );
+        h.release(drop, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["B", "C", "A"], "the dragged track moved to the end");
+        assert_eq!(p.selected_track, 2, "the selection follows the track");
+    }
+
+    /// The insertion line of Q22: a 2-point line across the area.
+    fn has_drop_line(shapes: &[egui::Shape]) -> bool {
+        shapes.iter().any(|shape| match shape {
+            egui::Shape::LineSegment { stroke, .. } => stroke.width >= 1.8,
+            egui::Shape::Vec(v) => has_drop_line(v),
+            _ => false,
+        })
     }
 
     #[test]

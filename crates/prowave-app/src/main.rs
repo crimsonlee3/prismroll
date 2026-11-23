@@ -40,6 +40,7 @@ mod groups;
 mod hosted_plugins;
 mod i18n;
 mod import;
+mod import_convert;
 mod import_report;
 mod inspector;
 mod ir_files;
@@ -202,6 +203,10 @@ pub struct UiState {
     /// An audio file dropped on a software-instrument track: Logic's Optimized or Original
     /// question, while it is open. The track is untouched until it is answered.
     pub quick_sampler_ask: Option<drop_import::QuickSamplerAsk>,
+    /// The import question (stretch / sample-rate conversion, Q21) while its dialog is open.
+    pub import_ask: Option<drop_import::ImportAsk>,
+    /// The TrueMIDI dock in a window of its own (Q25), for any strip, outside the piano roll.
+    pub show_truemidi_window: bool,
     /// The audio output the engine plays on, for Project Settings > Audio.
     pub audio_info: Option<engine_sync::AudioInfo>,
     /// The output device and buffer size the user chose (remembered in `audio.txt`).
@@ -360,6 +365,8 @@ impl UiState {
             new_track: Default::default(),
             stack_dialog: Default::default(),
             quick_sampler_ask: None,
+            import_ask: None,
+            show_truemidi_window: false,
             audio_info: None,
             audio_prefs: audio_prefs::AudioPrefs::default(),
             audio_request: None,
@@ -652,11 +659,27 @@ impl App {
                     Some(drop_import::QuickSamplerAsk::new(paths[0].clone(), track));
             }
             drop_import::Plan::Import => {
-                let (status, select) = drop_import::import(&mut self.project, paths, target, ctx);
-                if !select.is_empty() {
-                    self.ui.tracks.select_many(&select);
+                let rate = self
+                    .ui
+                    .audio_info
+                    .as_ref()
+                    .map_or(48_000, |i| i.sample_rate);
+                if let Some(ask) = drop_import::begin(&self.project, paths, target, rate) {
+                    self.ui.import_ask = Some(ask);
+                } else {
+                    let (status, select) = drop_import::import_with(
+                        &mut self.project,
+                        paths,
+                        target,
+                        rate,
+                        drop_import::remembered_options(),
+                        ctx,
+                    );
+                    if !select.is_empty() {
+                        self.ui.tracks.select_many(&select);
+                    }
+                    self.ui.status = Some(status);
                 }
-                self.ui.status = Some(status);
             }
         }
     }
@@ -687,9 +710,28 @@ impl App {
             ));
             return;
         }
-        if let Err(e) = import::import_audio(&mut self.project, path, ctx) {
-            self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]));
+        let rate = self
+            .ui
+            .audio_info
+            .as_ref()
+            .map_or(48_000, |i| i.sample_rate);
+        let paths = [path.to_path_buf()];
+        if let Some(ask) = drop_import::begin(&self.project, &paths, None, rate) {
+            self.ui.import_ask = Some(ask);
+            return;
         }
+        let (status, select) = drop_import::import_with(
+            &mut self.project,
+            &paths,
+            None,
+            rate,
+            drop_import::remembered_options(),
+            ctx,
+        );
+        if !select.is_empty() {
+            self.ui.tracks.select_many(&select);
+        }
+        self.ui.status = Some(status);
     }
 
     /// File > Export > Score as MusicXML…: asks where to write and exports every track's notes.
@@ -2022,6 +2064,12 @@ impl eframe::App for App {
         if drop_import::show(&ctx, &mut self.project, &mut self.ui) {
             self.history.record(&self.project);
         }
+        // The import question (stretch / sample-rate conversion, Q21).
+        if drop_import::show_import_ask(&ctx, &mut self.project, &mut self.ui) {
+            self.history.record(&self.project);
+        }
+        // TrueMIDI outside the piano roll (Q25): a dock any strip can open and use.
+        piano_roll::truemidi_window(&ctx, &mut self.project, &mut self.ui);
         midi_fx_ui::show(&ctx, &mut self.project, &mut self.ui);
         arp_ui::show(&ctx, &mut self.project, &mut self.ui);
         transform_ui::show(&ctx, &mut self.project, &mut self.ui);

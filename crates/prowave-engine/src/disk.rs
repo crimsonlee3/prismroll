@@ -176,6 +176,21 @@ impl AudioFile {
         self.frames as f64 / self.sample_rate.max(1) as f64
     }
 
+    /// Decodes the whole file to interleaved stereo f32 at its own sample rate, for the
+    /// import-time sample-rate conversion and time stretch. Run off the audio thread; a very
+    /// long file needs memory for all of it.
+    pub fn decode_stereo(&self) -> Result<(Vec<f32>, u32), AudioError> {
+        let mut src = Source::open(&self.path)?;
+        let frames = usize::try_from(self.frames).unwrap_or(0);
+        let mut out = Vec::with_capacity(frames.saturating_mul(2));
+        let mut buf = Vec::new();
+        while src.next_stereo(&mut buf)? {
+            out.extend_from_slice(&buf);
+            buf.clear();
+        }
+        Ok((out, self.sample_rate))
+    }
+
     /// Decodes the file off the audio thread and returns its maximum absolute channel sample.
     /// Non-finite samples count as silence, matching streamed playback.
     pub fn peak(&self) -> Result<f32, AudioError> {

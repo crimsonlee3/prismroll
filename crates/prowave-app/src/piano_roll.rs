@@ -3559,6 +3559,28 @@ fn dock_header_button(
     }
 }
 
+/// The TrueMIDI dock outside the piano roll (Q25): a window of its own, so the Stereo Out, a
+/// bus or any audio track can use it without a MIDI region on show. The dock is the same one
+/// the piano roll shows; its own header and close are drawn inside.
+pub fn truemidi_window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+    if !s.show_truemidi_window {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new(tr("TrueMIDI"))
+        .id(egui::Id::unique("truemidi_window"))
+        .open(&mut open)
+        .resizable(true)
+        .default_size(vec2(320.0, 560.0))
+        .min_size(vec2(220.0, 320.0))
+        .show(ctx, |ui| {
+            let dock = ui.max_rect();
+            let lk = Look::new();
+            truemidi_dock(ui, p, s, dock, &lk);
+        });
+    s.show_truemidi_window = open;
+}
+
 /// TrueMIDI: the side dock (design v4). The header starts and stops the engine; Choose audio,
 /// drop and Record always do something, queueing the file while the engine is down.
 fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: &Look) {
@@ -3624,6 +3646,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
     let close_resp = close_resp.on_hover_text(tr("Hide"));
     if close_resp.clicked() {
         s.piano.show_truemidi = false;
+        s.show_truemidi_window = false;
     }
     // Health chip: the engine's state in words, with the reason on hover when a start failed.
     let engine_state = s.piano.truemidi_engine.state().clone();
@@ -3875,6 +3898,17 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
     if over {
         if let Some(path) = dropped.into_iter().next() {
             submit_or_queue(s, &path, now);
+        }
+    }
+    // A file dragged from the browser's Files pane (Q25) carries a `DragFile`; the dock takes
+    // it exactly like a desktop drop. A dragged stack of files hands over the first one.
+    if over && ui.input(|i| i.pointer.any_released()) {
+        if let Some(taken) =
+            egui::DragAndDrop::take_payload::<crate::drag_drop::DragFile>(ui.ctx())
+        {
+            if let Some(path) = taken.paths.first() {
+                submit_or_queue(s, path, now);
+            }
         }
     }
 
@@ -4899,6 +4933,75 @@ mod tests {
         for _ in 0..2 {
             h.frame(vec![], |ui| truemidi_dock(ui, &mut p2, &mut s2, dock, &lk));
         }
+    }
+
+    /// Q25: a file dragged from the browser's Files pane (a `DragFile` payload) is accepted by
+    /// the dock exactly like a desktop drop.
+    #[test]
+    fn a_browser_drag_from_the_files_pane_is_accepted_by_the_dock() {
+        use crate::ui_test::Harness;
+        let dock = Rect::from_min_size(pos2(0.0, 0.0), vec2(TRUEMIDI_MIN_W, 460.0));
+        let lk = Look::new();
+        let mut s = crate::UiState::new();
+        s.piano.show_truemidi = true;
+        s.piano.truemidi_engine =
+            crate::truemidi_engine::Lifecycle::frozen(crate::truemidi_engine::State::Down {
+                why: None,
+            });
+        let mut p = crate::model::Project::demo();
+        let mut h = Harness::new(TRUEMIDI_MIN_W, 460.0);
+        let draw = |ui: &mut Ui, p: &mut crate::model::Project, s: &mut crate::UiState| {
+            truemidi_dock(ui, p, s, dock, &lk)
+        };
+        for _ in 0..2 {
+            h.frame(vec![], |ui| draw(ui, &mut p, &mut s));
+        }
+        let file = std::path::PathBuf::from("/tmp/prowave-shots/browser drop.wav");
+        egui::DragAndDrop::set_payload(
+            &h.ctx,
+            crate::drag_drop::DragFile::files(vec![file.clone()]),
+        );
+        h.frame(vec![egui::Event::PointerMoved(dock.center())], |ui| {
+            draw(ui, &mut p, &mut s)
+        });
+        h.frame(
+            vec![egui::Event::PointerButton {
+                pos: dock.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            |ui| draw(ui, &mut p, &mut s),
+        );
+        assert_eq!(
+            s.piano.truemidi_pending.as_deref(),
+            Some(file.as_path()),
+            "the browser's drag reached the dock"
+        );
+    }
+
+    /// Q25: the dock is reachable outside the piano roll, and does not depend on the selected
+    /// strip: a bus can have it open while no MIDI track is selected.
+    #[test]
+    fn the_truemidi_window_draws_on_any_strip_without_the_piano_roll() {
+        use crate::model::TrackKind;
+        use crate::ui_test::Harness;
+        let mut p = crate::model::Project::demo();
+        let bus = p.add_track(TrackKind::Aux);
+        p.selected_track = bus;
+        let mut s = crate::UiState::new();
+        s.show_truemidi_window = true;
+        let mut h = Harness::new(900.0, 700.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| truemidi_window(ui.ctx(), &mut p, &mut s));
+        }
+        assert!(
+            h.ctx
+                .read_response(egui::Id::unique("truemidi_choose"))
+                .is_some(),
+            "the dock is drawn in its own window"
+        );
+        assert!(s.show_truemidi_window, "the window stays open");
     }
 
     /// A file dropped on the dock while the engine is down is kept and queued: the drop is
