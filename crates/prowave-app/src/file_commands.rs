@@ -241,7 +241,14 @@ impl App {
         self.ui.ask_save = None;
         let proceed = match answer {
             Answer::Save => self.save(),
-            Answer::DontSave => true,
+            Answer::DontSave => {
+                // He chose to lose the changes: the recovery copy of them goes too, or the next
+                // start would offer work he already said no to.
+                if let Some(path) = self.path.clone() {
+                    crate::recovery::discard(&path);
+                }
+                true
+            }
             Answer::Cancel => false,
         };
         if proceed {
@@ -355,6 +362,29 @@ impl App {
         }
     }
 
+    /// Opens a recovery copy (Q30) as an **untitled** project: the saved project is never
+    /// overwritten by a recovery, so the next Save asks for a file.
+    pub fn open_recovered(&mut self, pending: &crate::recovery::Pending, ctx: &egui::Context) {
+        match project_io::open_project(&pending.copy, ctx) {
+            Ok((p, warnings)) => {
+                self.replace(p, None);
+                self.ui.status = Some(trf(
+                    "Opened the recovered copy of {}",
+                    &[&pending.name()],
+                ));
+                if !warnings.is_empty() {
+                    self.ui.status = Some(trf("missing media: {}", &[&warnings.join(", ")]));
+                }
+            }
+            Err(e) => {
+                self.ui.status = Some(trf(
+                    "cannot open {}: {}",
+                    &[&pending.copy.display(), &e],
+                ));
+            }
+        }
+    }
+
     /// Save to the current file, or ask for one. Returns false if cancelled or failed.
     fn save(&mut self) -> bool {
         match self.path.clone() {
@@ -410,8 +440,10 @@ impl App {
                     self.project.name = stem.to_string();
                 }
                 self.ui.recent.add(&path);
-                self.path = Some(path);
+                self.path = Some(path.clone());
                 self.saved = content(&self.project);
+                // The work is in the saved file now: the recovery copy is nothing to offer.
+                crate::recovery::discard(&path);
                 self.ui.status = None;
                 true
             }
@@ -507,6 +539,8 @@ mod tests {
     fn app() -> App {
         let project = Project::demo();
         App {
+            watchdog: crate::recovery::Watchdog::default(),
+            snapshots: crate::recovery::Snapshots::default(),
             saved: content(&project),
             history: crate::undo::History::new(&project),
             project,

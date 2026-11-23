@@ -74,6 +74,7 @@ mod project_settings;
 mod quick_sampler_ui;
 mod recent_files;
 mod recorder;
+mod recovery;
 mod region_edit;
 mod region_params;
 mod sampler_load;
@@ -298,6 +299,9 @@ pub struct UiState {
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
     pub show_plugin_manager: bool,
+    /// A recovery copy waiting for his answer after an unclean exit (Q30), and nothing while the
+    /// last session ended cleanly.
+    pub recovery: Option<recovery::Pending>,
     /// The last Logic project import in full, and whether its report window is open. The status
     /// bar shows the counts; the window shows what did not load and why.
     pub last_import: Option<logic_project::Imported>,
@@ -317,6 +321,7 @@ pub struct UiState {
 impl UiState {
     fn new() -> Self {
         Self {
+            recovery: None,
             show_mixer: true,
             show_library: true,
             show_inspector: true,
@@ -465,6 +470,9 @@ struct App {
     path: Option<std::path::PathBuf>,
     /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
     saved: prowave_project::ProjectDoc,
+    /// Q30: the frame watchdog (a window that stops drawing says so) and the recovery-copy timer.
+    watchdog: recovery::Watchdog,
+    snapshots: recovery::Snapshots,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
     native_menu: Option<native_menu::NativeMenu>,
     /// `--bench <file>`: measuring startup, memory and DSP load, then closing.
@@ -1784,6 +1792,32 @@ impl eframe::App for App {
         self.ui
             .audio_rec
             .show_levels(&self.project, &mut meters.tracks);
+        // Q30, before anything is drawn: a frame that began long after the last one ended means
+        // the window had stopped drawing, and the app says so instead of quietly resuming.
+        if let Some(notice) = self.watchdog.tick(std::time::Instant::now()) {
+            self.ui.status = Some(notice);
+        }
+        // The recovery copy follows the edit: on its timer, and at once when the arrangement
+        // changed (not on every keystroke), and only when there is something unsaved.
+        if let Some(path) = self.path.clone() {
+            let dirty = file_commands::content(&self.project) != self.saved;
+            if self
+                .snapshots
+                .due(std::time::Instant::now(), self.project.song_rev, dirty)
+            {
+                recovery::snapshot(&self.project, &path);
+            }
+        }
+        // The prompt after an unclean exit: he chooses, and neither choice touches the saved
+        // project (the recovered copy opens as an untitled project).
+        if let Some(choice) = recovery::show(&ctx, self.ui.recovery.as_ref()) {
+            if let Some(pending) = self.ui.recovery.take() {
+                match choice {
+                    recovery::Choice::Reopen => self.open_recovered(&pending, &ctx),
+                    recovery::Choice::Discard => recovery::discard(&pending.saved),
+                }
+            }
+        }
         let p = &mut self.project;
         let s = &mut self.ui;
 
@@ -3224,6 +3258,8 @@ fn main() -> eframe::Result {
             ui.mixer.height = mixer_prefs.height;
             let mut app = App {
                 saved: file_commands::content(&project),
+                watchdog: recovery::Watchdog::default(),
+                snapshots: recovery::Snapshots::default(),
                 history: undo::History::new(&project),
                 project,
                 ui,
