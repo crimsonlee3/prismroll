@@ -101,6 +101,8 @@ pub struct BrowserView {
     pub open: Option<Tab>,
     /// The folder each pane was last in, so closing and reopening the browser comes back to it.
     dirs: [Option<PathBuf>; 2],
+    /// The folders starred in the pane, shown above it and kept between launches.
+    pub favourites: FolderFavourites,
     /// What `entries` lists.
     listed: Option<(Tab, PathBuf)>,
     entries: Vec<Entry>,
@@ -111,6 +113,12 @@ pub struct BrowserView {
 }
 
 impl BrowserView {
+    /// Opens `tab` at `dir`, for the picture scenes and the tests.
+    pub fn open_at(&mut self, tab: Tab, dir: impl Into<PathBuf>) {
+        self.open = Some(tab);
+        self.dirs[tab.index()] = Some(dir.into());
+    }
+
     /// A control bar button: opens its pane, or closes it when it is the one on show.
     pub fn toggle(&mut self, tab: Tab) {
         // The folder is remembered: reopening the pane does not send you back to the start.
@@ -149,6 +157,145 @@ fn start_dir(tab: Tab) -> PathBuf {
 
 fn wanted(tab: Tab, path: &Path) -> bool {
     crate::import::is_audio_path(path) || tab == Tab::Files && crate::midi_file::is_midi_path(path)
+}
+
+/// File in the config folder that keeps the browser's favourite folders, one path per line, in
+/// the order they were starred. Named apart from `fx_presets.rs`'s `favourites.txt`, which keeps
+/// the preset stars.
+const FAVOURITES_FILE: &str = "folder-favourites.txt";
+
+/// `<config folder>/prowave/folder-favourites.txt`.
+fn favourites_file() -> Option<PathBuf> {
+    crate::recent_files::config_dir().map(|d| d.join(FAVOURITES_FILE))
+}
+
+/// The browser's favourite folders: starred from the pane and kept between launches.
+///
+/// A favourite whose folder has gone stays in the list and is drawn as unavailable, instead of
+/// being dropped silently, so the star is not lost to a moved or unmounted disk.
+#[derive(Default)]
+pub struct FolderFavourites {
+    paths: Vec<PathBuf>,
+    /// `None` for an in-memory list that never touches disk (tests).
+    file: Option<PathBuf>,
+}
+
+impl FolderFavourites {
+    /// Reads the saved list.
+    pub fn load() -> Self {
+        Self::from_file(favourites_file())
+    }
+
+    fn from_file(file: Option<PathBuf>) -> Self {
+        let text = file
+            .as_deref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .unwrap_or_default();
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for line in text.lines() {
+            let path = PathBuf::from(line.trim());
+            if !line.trim().is_empty() && !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        Self { paths, file }
+    }
+
+    /// The starred folders, in the order they were starred.
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    pub fn contains(&self, path: &Path) -> bool {
+        self.paths.iter().any(|p| p == path)
+    }
+
+    /// Whether the folder is still there. A false one is shown as unavailable.
+    pub fn is_available(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    /// Stars `path`, or takes its star off. Returns the new state (true: starred).
+    pub fn toggle(&mut self, path: &Path) -> bool {
+        let starred = match self.paths.iter().position(|p| p == path) {
+            Some(at) => {
+                self.paths.remove(at);
+                false
+            }
+            None => {
+                self.paths.push(path.to_path_buf());
+                true
+            }
+        };
+        self.save();
+        starred
+    }
+
+    /// Best effort: a list that cannot be saved is not worth interrupting the user for.
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let text: String = self
+            .paths
+            .iter()
+            .filter_map(|p| p.to_str())
+            .map(|p| format!("{p}\n"))
+            .collect();
+        let result = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(file, text));
+        if let Err(e) = result {
+            tracing::warn!("could not save the favourite folders: {e}");
+        }
+    }
+}
+
+/// The line a favourite folder is drawn as: its name, and "unavailable" when it is gone.
+fn favourite_label(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map_or_else(|| path.display().to_string(), str::to_string);
+    if path.is_dir() {
+        name
+    } else {
+        format!("{name} ({})", tr("unavailable"))
+    }
+}
+
+/// Width of a folder row's star, at its right; the row's click area stops before it.
+const STAR_W: f32 = 24.0;
+
+/// The star's rect inside a browser row.
+fn star_at(row: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(
+        pos2(row.right() - STAR_W + 2.0, row.top() + 1.0),
+        pos2(row.right() - 2.0, row.bottom() - 1.0),
+    )
+}
+
+/// A star in `rect` that toggles a folder's favourite state: filled when starred. Returns
+/// whether it was clicked.
+fn folder_star(ui: &mut egui::Ui, rect: egui::Rect, path: &Path, starred: bool) -> bool {
+    let (glyph, hint) = if starred {
+        ("★", tr("Remove this folder from Favourites"))
+    } else {
+        ("☆", tr("Favourite this folder"))
+    };
+    let color = if starred {
+        egui::Color32::from_rgb(0x7e, 0xf0, 0xc0)
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    ui.push_id(("folder_star", path), |ui| {
+        ui.put(
+            rect,
+            egui::Button::new(egui::RichText::new(glyph).size(13.0).color(color)).frame(false),
+        )
+    })
+    .inner
+    .on_hover_text(hint)
+    .clicked()
 }
 
 /// The folders and the files `tab` can add, folders first, each sorted by name. Hidden entries
@@ -268,11 +415,65 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
         ui.add_space(8.0);
         let full = dir.display().to_string();
         ui.small(short_path(&dir)).on_hover_text(full);
+        // Star the folder on show too, so a folder can be favourited without going back up.
+        let (star_rect, _) = ui.allocate_exact_size(vec2(18.0, 16.0), Sense::hover());
+        if folder_star(ui, star_rect, &dir, v.favourites.contains(&dir)) {
+            v.favourites.toggle(&dir);
+        }
     });
     ui.separator();
     let mut enter = None;
     let mut add = None;
+    let mut star_toggle = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
+        // Favourites: starred folders above the folder on show, so they are one click from anywhere.
+        let favourites: Vec<PathBuf> = v.favourites.paths().to_vec();
+        if !favourites.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.small(egui::RichText::new(tr("Favourites")).strong());
+            });
+            for path in favourites {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+                let available = v.favourites.is_available(&path);
+                let row = ui.interact(
+                    rect,
+                    egui::Id::unique(("browser_favorite", &path)),
+                    Sense::click(),
+                );
+                if row.hovered() && available {
+                    ui.painter().rect_filled(
+                        rect,
+                        2.0,
+                        ui.visuals().widgets.hovered.bg_fill.gamma_multiply(0.6),
+                    );
+                }
+                let starred = folder_star(ui, star_at(rect), &path, true);
+                let color = if available {
+                    ui.visuals().text_color()
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                ui.painter().text(
+                    pos2(rect.left() + 4.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    favourite_label(&path),
+                    egui::FontId::proportional(12.5),
+                    color,
+                );
+                if starred {
+                    star_toggle = Some(path.clone());
+                } else if available && row.clicked() {
+                    enter = Some(path.clone());
+                }
+                if available {
+                    row.on_hover_text(path.display().to_string());
+                } else {
+                    row.on_hover_text(tr("This folder is no longer there."));
+                }
+            }
+            ui.separator();
+        }
         for e in v.entries.iter().filter(|e| {
             let tags = v.tags.get(&e.path).and_then(Option::as_ref);
             entry_matches(&e.name, tags, &v.search)
@@ -283,11 +484,17 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 e.name.clone()
             };
             // One interactive row: a widget plus a second overlapping interact swallowed the
-            // drag, so nothing could be dragged out of the browser.
+            // drag, so nothing could be dragged out of the browser. A folder's star is its own
+            // widget at the right, outside the row's click area.
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+            let row_rect = if e.folder {
+                egui::Rect::from_min_max(rect.min, pos2(rect.right() - STAR_W, rect.bottom()))
+            } else {
+                rect
+            };
             let row = ui.interact(
-                rect,
+                row_rect,
                 egui::Id::unique(("browser_row", &e.path)),
                 Sense::click_and_drag(),
             );
@@ -311,7 +518,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 add = Some(e.path.clone());
             }
             if !e.folder && row.drag_started() {
-                egui::DragAndDrop::set_payload(ui.ctx(), e.path.display().to_string());
+                egui::DragAndDrop::set_payload(
+                    ui.ctx(),
+                    crate::drag_drop::DragFile::new(e.path.clone()),
+                );
             }
             if !e.folder && row.dragged() {
                 // Something must move with the pointer, or the drag looks like a click.
@@ -324,6 +534,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                         egui::Color32::from_rgb(0x7e, 0xf0, 0xc0),
                     );
                 }
+            }
+            if e.folder
+                && folder_star(ui, star_at(rect), &e.path, v.favourites.contains(&e.path))
+            {
+                star_toggle = Some(e.path.clone());
             }
             if !e.folder && row.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -345,6 +560,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     if enter.is_some() {
         v.dirs[tab.index()] = enter;
         v.search.clear();
+    }
+    if let Some(path) = star_toggle {
+        v.favourites.toggle(&path);
     }
     s.open_paths.extend(add);
 }
@@ -502,5 +720,129 @@ mod tests {
             .map(|e| e.name.as_str())
             .collect();
         assert_eq!(drums, ["Hits.caf"], "found by its category, not its name");
+    }
+
+    /// Every text the frame painted, including inside grouped shapes.
+    fn drawn_texts(shapes: &[egui::Shape]) -> Vec<String> {
+        let mut out = Vec::new();
+        for shape in shapes {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => out.extend(drawn_texts(v)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_favourite_survives_a_restart_and_a_missing_one_stays_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let samples = dir.path().join("Samples");
+        std::fs::create_dir(&samples).unwrap();
+        let file = dir.path().join(FAVOURITES_FILE);
+        let mut fav = FolderFavourites::from_file(Some(file.clone()));
+        assert!(fav.toggle(&samples), "starring it returns the new state");
+        assert!(fav.contains(&samples));
+        assert!(fav.is_available(&samples));
+        // A new launch reads the same file.
+        let reloaded = FolderFavourites::from_file(Some(file.clone()));
+        assert!(reloaded.contains(&samples), "the star survives a restart");
+
+        // The folder is gone: the star is kept, and the favourite says it is unavailable.
+        std::fs::remove_dir(&samples).unwrap();
+        let reloaded = FolderFavourites::from_file(Some(file));
+        assert_eq!(
+            reloaded.paths(),
+            &[samples.clone()],
+            "not dropped silently"
+        );
+        assert!(!reloaded.is_available(&samples));
+        assert_eq!(favourite_label(&samples), "Samples (unavailable)");
+    }
+
+    #[test]
+    fn the_pane_shows_a_starred_folder_and_says_when_a_favourite_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Loop.wav"), b"x").unwrap();
+        let mut s = crate::UiState::new();
+        s.browser.open = Some(Tab::Files);
+        s.browser.dirs[Tab::Files.index()] = Some(dir.path().to_path_buf());
+        let gone = dir.path().join("Moved Away");
+        s.browser.favourites.toggle(&dir.path().join("not-there"));
+        s.browser.favourites.toggle(&gone);
+        let mut h = crate::ui_test::Harness::new(300.0, 600.0);
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            shapes = h.frame_shapes(vec![], |ui| show(ui, &mut s));
+        }
+        let texts = drawn_texts(&shapes);
+        assert!(
+            texts.iter().any(|t| t == "Favourites"),
+            "the section is above the list: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("not-there")),
+            "an existing favourite is listed: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "Moved Away (unavailable)"),
+            "a missing favourite is shown as unavailable: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_folder_row_star_stars_it_without_entering_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let samples = dir.path().join("Samples");
+        std::fs::create_dir(&samples).unwrap();
+        let mut s = crate::UiState::new();
+        s.browser.open = Some(Tab::Files);
+        s.browser.dirs[Tab::Files.index()] = Some(dir.path().to_path_buf());
+        // The folder on show is already starred, so the only empty star is the Samples row's.
+        s.browser.favourites.toggle(dir.path());
+        let mut h = crate::ui_test::Harness::new(300.0, 600.0);
+        h.record_widgets();
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut s));
+        }
+        let (_, star) = h.find_label_rect("☆").expect("the Samples row's star");
+        h.click(star.center(), |ui| show(ui, &mut s));
+        assert!(
+            s.browser.favourites.contains(&samples),
+            "the row's star starred the folder"
+        );
+        assert_eq!(
+            s.browser.dirs[Tab::Files.index()].as_deref(),
+            Some(dir.path()),
+            "clicking the star did not enter the folder"
+        );
+    }
+
+    #[test]
+    fn clicking_the_star_stars_the_folder_on_show() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Loop.wav"), b"x").unwrap();
+        let mut s = crate::UiState::new();
+        s.browser.open = Some(Tab::Files);
+        s.browser.dirs[Tab::Files.index()] = Some(dir.path().to_path_buf());
+        let mut h = crate::ui_test::Harness::new(300.0, 600.0);
+        h.record_widgets();
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut s));
+        }
+        let (_, star) = h
+            .find_label_rect("☆")
+            .expect("the folder on show has an empty star");
+        h.click(star.center(), |ui| show(ui, &mut s));
+        assert!(
+            s.browser.favourites.contains(dir.path()),
+            "the star starred the folder on show"
+        );
+        assert_eq!(
+            s.browser.dirs[Tab::Files.index()].as_deref(),
+            Some(dir.path()),
+            "and did not navigate anywhere"
+        );
     }
 }

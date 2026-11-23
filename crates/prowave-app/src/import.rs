@@ -43,23 +43,72 @@ pub fn audio_region(file: AudioFile, ctx: &egui::Context) -> AudioRegion {
     AudioRegion::whole(file, peaks)
 }
 
-/// Adds a new audio track with one region starting at the bar under the playhead.
-pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<(), AudioError> {
+/// The name a file's region takes: its stem.
+fn region_name(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Audio")
+        .to_string()
+}
+
+/// The region an audio file makes when it starts at `start_bar` (1-based): its name is the
+/// file's stem and its length follows the Tempo track from that bar.
+fn region_at(
+    p: &Project,
+    path: &Path,
+    start_bar: f64,
+    ctx: &egui::Context,
+) -> Result<Region, AudioError> {
     let file = AudioFile::open(path)?;
-    let start_bar = p.beats_to_bar(p.position_beats).floor() + 1.0;
-    // The region's length follows the Tempo track from where it starts.
     let map = p.tempo_map();
     let start = p.bar_to_beats(start_bar - 1.0);
     let end = map.advance(start, file.duration_secs());
     let len_bars = p.beats_to_bar(end) - (start_bar - 1.0);
-    let name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Audio")
-        .to_string();
+    Ok(Region {
+        name: region_name(path),
+        start_bar: start_bar as f32,
+        len_bars: len_bars as f32,
+        notes: vec![],
+        controls: Vec::new(),
+        folder: None,
+        generated: None,
+        audio: Some(audio_region(file, ctx)),
+        params: RegionParams::default(),
+    })
+}
 
+/// Inserts the audio file as a region on the existing audio `track`, at `start_bar` (1-based):
+/// exactly where a drop preview showed it. Returns the new region's index in the track.
+pub fn place_audio_region(
+    p: &mut Project,
+    path: &Path,
+    track: usize,
+    start_bar: u32,
+    ctx: &egui::Context,
+) -> Result<usize, String> {
+    if !p
+        .tracks
+        .get(track)
+        .is_some_and(|t| t.kind == TrackKind::Audio)
+    {
+        return Err("not an audio track".to_string());
+    }
+    let region = region_at(p, path, f64::from(start_bar.max(1)), ctx).map_err(|e| e.to_string())?;
+    let regions = &mut p.tracks[track].regions;
+    // Keep the track's regions in start order, so the drawn order matches the timeline.
+    let at = regions.partition_point(|r| r.start_bar < region.start_bar);
+    regions.insert(at, region);
+    p.selected_track = track;
+    p.song_rev += 1;
+    Ok(at)
+}
+
+/// Adds a new audio track with one region starting at the bar under the playhead.
+pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<(), AudioError> {
+    let start_bar = p.beats_to_bar(p.position_beats).floor() + 1.0;
+    let region = region_at(p, path, start_bar, ctx)?;
     p.tracks.push(Track {
-        name: name.clone(),
+        name: region_name(path),
         kind: TrackKind::Audio,
         color: egui::Color32::from_rgb(0x3f, 0x5f, 0xc0),
         mute: false,
@@ -73,17 +122,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         pan: 0.0,
         inserts: vec![],
         instrument: None,
-        regions: vec![Region {
-            name,
-            start_bar: start_bar as f32,
-            len_bars: len_bars as f32,
-            notes: vec![],
-            controls: Vec::new(),
-            folder: None,
-            generated: None,
-            audio: Some(audio_region(file, ctx)),
-            params: RegionParams::default(),
-        }],
+        regions: vec![region],
         params: TrackParams::default(),
         category: None,
         sends: Vec::new(),

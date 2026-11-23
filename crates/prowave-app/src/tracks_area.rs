@@ -254,6 +254,15 @@ pub struct TracksView {
     /// For the layout pictures only: Option is shown held on the region under `shot_hover`,
     /// so an Option+trim's Flex indicator is drawn.
     pub shot_stretch: bool,
+    /// The track row and bar a file dragged over the lanes would land on, worked out every
+    /// frame (see [`crate::drag_drop`]). The browser's drop, the operating system's drop and
+    /// the drop preview all read it.
+    pub drop_target: Option<crate::drag_drop::DropTarget>,
+    /// For pictures only: a drag frozen over this track and bar, of this file, so a single
+    /// `--screenshot` can show the ghost without a pointer (`PROWAVE_SHOT_SCENE=drop`).
+    pub shot_drag: Option<(usize, u32, std::path::PathBuf)>,
+    /// The dragged file's name and length in bars, measured once per file for the ghost.
+    drop_ghost: Option<(std::path::PathBuf, String, f64)>,
     /// The region and edge whose Option+trim Flex indicator is drawn this frame, if any.
     pub stretch_indicator: Option<(usize, usize, bool)>,
     /// Logic's View > Show Automation (A): every track shows its automation lane over its
@@ -326,6 +335,24 @@ pub struct TracksView {
 }
 
 impl TracksView {
+    /// The dragged file's name and length in bars: measured once per file, so the ghost does
+    /// not reopen the file on every frame of the drag.
+    fn ghost_for(&mut self, p: &Project, path: &std::path::Path) -> (String, f64) {
+        if self.drop_ghost.as_ref().map(|g| g.0.as_path()) != Some(path) {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Audio")
+                .to_string();
+            let len = crate::drag_drop::length_bars(p, path)
+                .unwrap_or(1.0)
+                .max(0.05);
+            self.drop_ghost = Some((path.to_path_buf(), name, len));
+        }
+        let ghost = self.drop_ghost.as_ref().expect("just set");
+        (ghost.1.clone(), ghost.2)
+    }
+
     /// Whether region `r` of track `t` is selected.
     pub fn is_selected(&self, t: usize, r: usize) -> bool {
         self.selected == Some((t, r)) || self.extra.contains(&(t, r))
@@ -583,6 +610,9 @@ impl Default for TracksView {
             shot_tools_menu: false,
             shot_menu_command: false,
             shot_stretch: false,
+            drop_target: None,
+            shot_drag: None,
+            drop_ghost: None,
             stretch_indicator: None,
             fade_drag: None,
             curve_drag: None,
@@ -3872,6 +3902,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     v.scroll_x = v.scroll_x.clamp(0.0, 1000.0 * v.bar_w);
 
     let beat_px = v.bar_w / bpb as f32;
+    // ---- what a dragged file would do here: the row and bar under the pointer. This is what
+    // the drop preview paints, and where a drop from the browser or from the desktop lands.
+    v.drop_target = ui.input(|i| i.pointer.hover_pos()).and_then(|pt| {
+        crate::drag_drop::target_at(p, &rows, lanes, vec2(v.scroll_x, v.scroll_y), beat_px, pt)
+    });
     // The timeline's shape, for drawing every audio waveform at its true time scale.
     let tempo = p.tempo_map();
     // Catch: page the view when the playhead leaves it.
@@ -4131,39 +4166,102 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let mut tool_click: Option<ToolClick> = None;
     let mut hover: Option<HoverPaint> = None;
     let mut rename_rect: Option<Rect> = None;
-    // A path dragged in from the file browser or the TrueMIDI dock, let go over the lanes.
-    let dragging = egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
+    // A file dragged in from the browser (a `DragFile`), from the desktop (the same kind of
+    // drag arrives as a hovered file), or a MIDI part from the TrueMIDI dock (a `String`).
+    let dragged_file = egui::DragAndDrop::payload::<crate::drag_drop::DragFile>(ui.ctx())
+        .map(|f| f.path.clone())
+        .or_else(|| {
+            ui.ctx()
+                .input(|i| i.raw.hovered_files.iter().find_map(|f| f.path.clone()))
+        });
+    let dragging_part = egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
     let pointer = ui.ctx().pointer_latest_pos();
-    if dragging {
-        if let Some(pt) = pointer {
-            if lanes.contains(pt) {
-                // Show where it would land.
-                g.rect_stroke(
-                    lanes,
-                    0.0,
-                    Stroke::new(1.5, Color32::from_rgb(0x7e, 0xf0, 0xc0)),
-                    egui::StrokeKind::Inside,
-                );
+    // For a picture (`PROWAVE_SHOT_SCENE=drop`): a drag frozen over the lanes, so one
+    // `--screenshot` shows the animation without a pointer.
+    let shot = v.shot_drag.clone();
+    let preview = shot
+        .as_ref()
+        .map(|(track, bar, _)| crate::drag_drop::DropTarget {
+            track: *track,
+            bar: *bar,
+            beat: p.bar_to_beats(f64::from(*bar) - 1.0),
+        })
+        .or(v.drop_target);
+    let preview_file = shot
+        .as_ref()
+        .map(|(_, _, path)| path.clone())
+        .or_else(|| dragged_file.clone());
+    if let Some(file) = &preview_file {
+        if let Some(t) = preview {
+            let accent = Color32::from_rgb(0x7e, 0xf0, 0xc0);
+            // The track it will land on is lit up ...
+            if let Some(&(top, row_h)) = rows.get(t.track) {
+                if row_h > 0.0 {
+                    let row = Rect::from_min_size(
+                        pos2(lanes.left(), lanes.top() + top - scroll_y),
+                        vec2(lanes.width(), row_h),
+                    )
+                    .intersect(lanes);
+                    g.rect_filled(
+                        row,
+                        0.0,
+                        Color32::from_rgba_unmultiplied(0x7e, 0xf0, 0xc0, 30),
+                    );
+                    g.rect_stroke(row, 0.0, Stroke::new(1.0, accent), StrokeKind::Inside);
+                }
             }
+            // ... the insertion line shows the bar it will start on ...
+            let x = x_of(t.beat);
+            g.line_segment(
+                [pos2(x, lanes.top()), pos2(x, lanes.bottom())],
+                Stroke::new(2.0, accent),
+            );
+            // ... and the ghost of the region, with the file's name and the bar.
+            drop_preview::ghost(&g, p, v, t, file, &rows, lanes, scroll_y, &x_of);
         }
-        if ui.input(|i| i.pointer.any_released()) {
-            if let Some(path) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
-                let over = pointer.is_some_and(|pt| lanes.contains(pt));
-                if over {
-                    let file = std::path::Path::new(path.as_str());
-                    if crate::midi_file::is_midi_path(file) {
-                        match crate::midi_file::import_path(p, file) {
-                            Ok(n) => s.status = Some(format!("added {n} tracks")),
-                            Err(e) => s.status = Some(format!("cannot import: {e}")),
-                        }
-                    } else {
-                        match crate::import::import_audio(p, file, ui.ctx()) {
-                            Ok(()) => s.status = Some("imported the audio file".to_string()),
-                            Err(e) => s.status = Some(format!("cannot import: {e}")),
+    } else if dragging_part && pointer.is_some_and(|pt| lanes.contains(pt)) {
+        // A MIDI part from the dock makes tracks, so there is no bar to show: only the area.
+        g.rect_stroke(
+            lanes,
+            0.0,
+            Stroke::new(1.5, Color32::from_rgb(0x7e, 0xf0, 0xc0)),
+            StrokeKind::Inside,
+        );
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        if let Some(file) =
+            egui::DragAndDrop::take_payload::<crate::drag_drop::DragFile>(ui.ctx())
+        {
+            let over = pointer.is_some_and(|pt| lanes.contains(pt));
+            if over {
+                match crate::drop_import::plan(p, &file.path, v.drop_target) {
+                    crate::drop_import::Plan::Ask { track } => {
+                        s.quick_sampler_ask = Some(crate::drop_import::QuickSamplerAsk::new(
+                            file.path.clone(),
+                            track,
+                        ));
+                    }
+                    crate::drop_import::Plan::Import => {
+                        let (status, select) =
+                            crate::drop_import::import(p, &file.path, v.drop_target, ui.ctx());
+                        s.status = Some(status);
+                        if let Some((t, r)) = select {
+                            v.select_only(t, r);
                         }
                     }
-                    moved = true;
                 }
+                moved = true;
+            }
+        } else if let Some(path) = egui::DragAndDrop::take_payload::<String>(ui.ctx()) {
+            let over = pointer.is_some_and(|pt| lanes.contains(pt));
+            if over {
+                let file = std::path::Path::new(path.as_str());
+                let (status, select) = crate::drop_import::import(p, file, None, ui.ctx());
+                s.status = Some(status);
+                if let Some((t, r)) = select {
+                    v.select_only(t, r);
+                }
+                moved = true;
             }
         }
     }
@@ -7748,6 +7846,240 @@ mod multiselect_tests {
             p.tracks[2].regions.len(),
             2,
             "the third selected region is cut"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod drop_tests {
+    use super::*;
+    use crate::ui_test::Harness;
+    use egui::PointerButton;
+
+    /// The tracks area's lane top (toolbar 34 + ruler 26) and the first row's middle.
+    const LANE_TOP: f32 = 60.0;
+    const ROW_MID: f32 = 23.0;
+
+    fn rig() -> (Project, UiState) {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Instrument);
+        (p, UiState::new())
+    }
+
+    /// A real 0.1 s stereo 48 kHz WAV, so an audio-track drop really imports.
+    fn wav_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("kick.wav");
+        let frames = 4_800usize;
+        let mut v = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (std::f32::consts::TAU * 220.0 * i as f32 / 48_000.0).sin() * 0.4;
+            v.push(s);
+            v.push(s);
+        }
+        prowave_engine::write_wav(&path, &v, 48_000).expect("write");
+        path
+    }
+
+    /// Drags `file` from the browser and lets go on track `row`.
+    fn drag_file(
+        h: &mut Harness,
+        p: &mut Project,
+        s: &mut UiState,
+        file: &std::path::Path,
+        row: usize,
+    ) {
+        let meters = crate::mixer::Meters::default();
+        let at = pos2(
+            HEADER_W + 2.0 * 62.0 + 5.0,
+            LANE_TOP + row as f32 * 46.0 + ROW_MID,
+        );
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, p, s, &meters));
+        }
+        h.move_to(at, |ui| show(ui, p, s, &meters));
+        egui::DragAndDrop::set_payload(&h.ctx, crate::drag_drop::DragFile::new(file));
+        h.frame(vec![], |ui| show(ui, p, s, &meters));
+        h.release(at, PointerButton::Primary, |ui| show(ui, p, s, &meters));
+    }
+
+    #[test]
+    fn a_sample_dragged_onto_an_instrument_track_asks_before_becoming_its_quick_sampler() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = wav_file(dir.path());
+        let (mut p, mut s) = rig();
+        let mut h = Harness::new(1200.0, 600.0);
+        drag_file(&mut h, &mut p, &mut s, &file, 0);
+        assert_eq!(
+            s.quick_sampler_ask.as_ref().map(|a| (a.track, a.path.clone())),
+            Some((0, file.clone())),
+            "the question is asked, on the track under the pointer"
+        );
+        assert!(
+            p.tracks[0].sampler.is_none(),
+            "the track is untouched until the question is answered"
+        );
+    }
+
+    #[test]
+    fn a_sample_dropped_on_an_audio_track_lands_at_the_bar_it_was_dropped_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = wav_file(dir.path());
+        let (mut p, mut s) = rig();
+        p.tracks[0].kind = TrackKind::Audio;
+        p.tempo = 120.0;
+        let mut h = Harness::new(1200.0, 600.0);
+        drag_file(&mut h, &mut p, &mut s, &file, 0);
+        assert!(s.quick_sampler_ask.is_none(), "no question on an audio track");
+        assert_eq!(p.tracks.len(), 1, "it landed on the track, not a new one");
+        let region = p.tracks[0].regions.first().expect("a region was placed");
+        assert_eq!(region.start_bar, 3.0, "dropped at bar 3");
+        assert_eq!(
+            s.tracks.selected,
+            Some((0, 0)),
+            "the new region is selected, as a drop does"
+        );
+        assert!(
+            s.status.as_deref().is_some_and(|t| t.contains("bar 3")),
+            "the status names the bar: {:?}",
+            s.status
+        );
+    }
+
+    /// Every text a frame painted, including inside grouped shapes.
+    fn drawn_texts(shapes: &[egui::Shape]) -> Vec<String> {
+        let mut out = Vec::new();
+        for shape in shapes {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => out.extend(drawn_texts(v)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// A 4-second stereo 48 kHz tone: two bars at 120 BPM, for the ghost's width.
+    fn long_wav_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("tone.wav");
+        let frames = 4 * 48_000usize;
+        let mut v = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s = (std::f32::consts::TAU * 220.0 * i as f32 / 48_000.0).sin() * 0.4;
+            v.push(s);
+            v.push(s);
+        }
+        prowave_engine::write_wav(&path, &v, 48_000).expect("write");
+        path
+    }
+
+    #[test]
+    fn a_drag_shows_the_ghost_with_the_file_name_and_the_bar_it_will_land_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = long_wav_file(dir.path());
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Audio);
+        p.tempo = 120.0;
+        let mut s = UiState::new();
+        s.tracks.shot_drag = Some((0, 3, file));
+        let meters = crate::mixer::Meters::default();
+        let mut h = Harness::new(1200.0, 600.0);
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let texts = drawn_texts(&shapes);
+        assert!(
+            texts.iter().any(|t| t == "tone.wav · Bar 3"),
+            "the ghost carries the name and the bar: {texts:?}"
+        );
+        // The ghost is the region's shape: two bars long, starting on bar 3's line.
+        let ghost_fill = egui::Color32::from_rgba_unmultiplied(0x7e, 0xf0, 0xc0, 44);
+        let ghost = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(r) if r.fill == ghost_fill => Some(r.rect),
+                egui::Shape::Vec(v) => v.iter().find_map(|shape| match shape {
+                    egui::Shape::Rect(r) if r.fill == ghost_fill => Some(r.rect),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the ghost's rectangle");
+        assert!(
+            (ghost.left() - (HEADER_W + 2.0 * 62.0)).abs() < 1.5,
+            "the ghost starts on bar 3: {}",
+            ghost.left()
+        );
+        assert!(
+            (ghost.width() - 2.0 * 62.0).abs() < 2.0,
+            "the ghost is the file's two bars long: {}",
+            ghost.width()
+        );
+    }
+}
+
+/// Logic's drag-and-drop ghost: a translucent copy of the region under the pointer, carrying its
+/// name and the bar it will start on, drawn where it will land on the track it will land on.
+mod drop_preview {
+    use super::*;
+
+    /// Draws the ghost of `file` in `target`. The file's length is measured once per drag by
+    /// [`TracksView::ghost_for`].
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ghost(
+        g: &Painter,
+        p: &Project,
+        v: &mut TracksView,
+        target: crate::drag_drop::DropTarget,
+        file: &std::path::Path,
+        rows: &[(f32, f32)],
+        lanes: Rect,
+        scroll_y: f32,
+        x_of: &impl Fn(f64) -> f32,
+    ) {
+        let Some(&(top, row_h)) = rows.get(target.track) else {
+            return;
+        };
+        let Some(track) = p.tracks.get(target.track) else {
+            return;
+        };
+        if row_h <= 0.0 {
+            return;
+        }
+        let (name, len_bars) = v.ghost_for(p, file);
+        let base_h = row_h - extra_height(track, v.show_auto);
+        let y = lanes.top() + top - scroll_y;
+        // The length is in bars; the timeline is in quarter notes, and bars can change length.
+        let bar0 = (target.bar.saturating_sub(1)) as f64;
+        let len_beats = p.bar_to_beats(bar0 + len_bars) - p.bar_to_beats(bar0);
+        let x0 = x_of(target.beat);
+        let x1 = x_of(target.beat + len_beats).max(x0 + 2.0);
+        let rect =
+            Rect::from_min_max(pos2(x0, y + 1.0), pos2(x1, y + base_h - 1.0)).intersect(lanes);
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let accent = Color32::from_rgb(0x7e, 0xf0, 0xc0);
+        g.rect_filled(
+            rect,
+            3.0,
+            Color32::from_rgba_unmultiplied(0x7e, 0xf0, 0xc0, 44),
+        );
+        g.rect_stroke(rect, 3.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+        // The file's name and the bar. Clipped to the lit track, not to the ghost: a short
+        // region would cut off the very bar the drop is about.
+        let label = format!("{name} · {} {}", tr("Bar"), target.bar);
+        let row_rect = Rect::from_min_size(pos2(lanes.left(), y), vec2(lanes.width(), base_h))
+            .intersect(lanes);
+        g.with_clip_rect(row_rect).text(
+            pos2(rect.left() + 6.0, rect.top() + 3.0),
+            Align2::LEFT_TOP,
+            label,
+            FontId::proportional(11.5),
+            Color32::WHITE,
         );
     }
 }

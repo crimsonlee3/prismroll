@@ -15,6 +15,8 @@ mod bench;
 mod bounce;
 mod clock_follow;
 mod clock_in;
+mod drag_drop;
+mod drop_import;
 mod drum_kit;
 mod drum_machine_ui;
 mod engine_sync;
@@ -175,6 +177,9 @@ pub struct UiState {
     pub new_track: new_track_dialog::NewTrackDialog,
     /// Track > Create Track Stack…: the dialog choosing the kind of stack.
     pub stack_dialog: stack_dialog::StackDialog,
+    /// An audio file dropped on a software-instrument track: Logic's Optimized or Original
+    /// question, while it is open. The track is untouched until it is answered.
+    pub quick_sampler_ask: Option<drop_import::QuickSamplerAsk>,
     /// The audio output the engine plays on, for Project Settings > Audio.
     pub audio_info: Option<engine_sync::AudioInfo>,
     /// The output device and buffer size the user chose (remembered in `audio.txt`).
@@ -329,6 +334,7 @@ impl UiState {
             track_dialog: None,
             new_track: Default::default(),
             stack_dialog: Default::default(),
+            quick_sampler_ask: None,
             audio_info: None,
             audio_prefs: audio_prefs::AudioPrefs::default(),
             audio_request: None,
@@ -466,27 +472,6 @@ struct App {
     watched_analyzer: Option<(usize, usize)>,
 }
 
-/// A sample dropped on a software-instrument track becomes its Quick Sampler, played from one
-/// root key; `None` for any other track, where the drop means "add an audio region" instead.
-pub(crate) fn quick_sampler_for(
-    p: &Project,
-    ti: usize,
-    path: &std::path::Path,
-) -> Option<sampler_load::SamplerSource> {
-    let track = p.tracks.get(ti)?;
-    let root = match track.kind {
-        // A drum kit's hits sit low on the keyboard; a melodic sample plays from middle C.
-        crate::model::TrackKind::Drummer => 36,
-        crate::model::TrackKind::Instrument => 60,
-        _ => return None,
-    };
-    Some(sampler_load::SamplerSource::Audio {
-        path: path.to_path_buf(),
-        root,
-        looped: false,
-    })
-}
-
 impl App {
     /// The window a click on the CPU meter opens: how the machine's cores are being used.
     fn cores_window(&mut self, ctx: &egui::Context) {
@@ -622,6 +607,26 @@ impl App {
         }
     }
 
+    /// A file dropped on the window (from Finder or Explorer). Where it lands decides what it
+    /// does: an audio file on a software-instrument track asks Optimized or Original, and the
+    /// track is left alone until the question is answered (see [`drop_import`]).
+    fn drop_file(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+        let target = self.ui.tracks.drop_target;
+        match drop_import::plan(&self.project, path, target) {
+            drop_import::Plan::Ask { track } => {
+                self.ui.quick_sampler_ask =
+                    Some(drop_import::QuickSamplerAsk::new(path.to_path_buf(), track));
+            }
+            drop_import::Plan::Import => {
+                let (status, select) = drop_import::import(&mut self.project, path, target, ctx);
+                if let Some((t, r)) = select {
+                    self.ui.tracks.select_only(t, r);
+                }
+                self.ui.status = Some(status);
+            }
+        }
+    }
+
     fn import(&mut self, path: &std::path::Path, ctx: &egui::Context) {
         if midi_file::is_midi_path(path) {
             self.ui.status = Some(match midi_file::import_path(&mut self.project, path) {
@@ -637,7 +642,7 @@ impl App {
         // A sample dropped on a software-instrument track becomes its Quick Sampler: that is the
         // workflow for a drum hit or a one-shot, instead of growing another audio track beside it.
         let ti = self.project.selected_track;
-        if let Some(source) = quick_sampler_for(&self.project, ti, path) {
+        if let Some(source) = drop_import::quick_sampler_for(&self.project, ti, path) {
             inspector::use_sampler(&mut self.project, ti, source);
             self.history.record(&self.project);
             self.ui.status = Some(format!(
@@ -1625,7 +1630,7 @@ impl eframe::App for App {
                 .collect()
         });
         for path in dropped {
-            self.import(&path, &ctx);
+            self.drop_file(&path, &ctx);
         }
         let panic = std::mem::take(&mut self.ui.midi_panic);
         if let Some(out) = self.midi_out.as_mut() {
@@ -1907,6 +1912,10 @@ impl eframe::App for App {
         track_dialogs::show(&ctx, &mut self.project, &mut self.ui);
         new_track_dialog::show(&ctx, &mut self.project, &mut self.ui);
         stack_dialog::show(&ctx, &mut self.project, &mut self.ui);
+        // The Optimized / Original question for a sample dropped on an instrument track.
+        if drop_import::show(&ctx, &mut self.project, &mut self.ui) {
+            self.history.record(&self.project);
+        }
         midi_fx_ui::show(&ctx, &mut self.project, &mut self.ui);
         arp_ui::show(&ctx, &mut self.project, &mut self.ui);
         transform_ui::show(&ctx, &mut self.project, &mut self.ui);
@@ -3562,8 +3571,46 @@ fn main() -> eframe::Result {
                 app.saved = file_commands::content(&app.project);
                 app.history.reset(&app.project);
             }
+            // `--screenshot` takes one picture of the app; `PROWAVE_SHOT_SCENE=drop` freezes a
+            // drag over the Tracks area in it, for the picture of the ghost, the lit track and
+            // the insertion line. The browser shows a folder made up in the temp folder, never
+            // one of the user's, and a shot run loads none of his settings.
+            if app.shot.is_some() && std::env::var("PROWAVE_SHOT_SCENE").as_deref() == Ok("drop")
+            {
+                let dir = std::env::temp_dir().join("prowave-shots").join("browser");
+                let _ = std::fs::create_dir_all(&dir);
+                let rate = 48_000u32;
+                let frames = (4.0 * f64::from(rate)) as usize;
+                let mut v = Vec::with_capacity(frames * 2);
+                for i in 0..frames {
+                    let t = i as f32 / rate as f32;
+                    let env = (t * 40.0).min(1.0) * (-(t % 0.5) * 6.0).exp() * 0.5;
+                    let s = env * (std::f32::consts::TAU * 82.41 * t).sin();
+                    v.push(s);
+                    v.push(s * 0.96);
+                }
+                let wav = dir.join("Bass Loop 4.wav");
+                let written = prowave_engine::write_wav(&wav, &v, rate).is_ok();
+                for name in ["Kick 01.wav", "Snare 02.wav", "Vox Take 3.wav"] {
+                    let _ = std::fs::write(dir.join(name), b"");
+                }
+                app.ui
+                    .browser
+                    .open_at(crate::file_browser::Tab::Files, dir);
+                if written {
+                    let track = app
+                        .project
+                        .tracks
+                        .iter()
+                        .position(|t| t.kind == crate::model::TrackKind::Audio)
+                        .unwrap_or(0);
+                    app.ui.tracks.shot_drag = Some((track, 5, wav));
+                }
+                app.ui.show_mixer = false;
+            }
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();
+                app.ui.browser.favourites = file_browser::FolderFavourites::load();
                 app.ui.ui_scale = ui_scale::load();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
@@ -3739,7 +3786,7 @@ mod tests {
 
 #[cfg(test)]
 mod quick_sampler_tests {
-    use super::quick_sampler_for as probe;
+    use crate::drop_import::quick_sampler_for as probe;
     use crate::model::{Project, TrackKind};
 
     #[test]
