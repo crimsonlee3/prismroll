@@ -1341,5 +1341,6 @@ Advanced (ours · neutral defaults on import) = एडवांस्ड (हम
 Import Report = आयात रिपोर्ट
 Could not be placed = रखा नहीं जा सका
 Different version = अलग संस्करण
+Routing = रूटिंग
 Instruments = वाद्ययंत्र
 Settings carried = सेटिंग्स स्थानांतरित

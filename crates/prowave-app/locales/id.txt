@@ -1341,5 +1341,6 @@ Advanced (ours · neutral defaults on import) = Lanjutan (milik kami · default 
 Import Report = Laporan Impor
 Could not be placed = Tidak dapat ditempatkan
 Different version = Versi berbeda
+Routing = Routing
 Instruments = Instrumen
 Settings carried = Pengaturan dipindahkan

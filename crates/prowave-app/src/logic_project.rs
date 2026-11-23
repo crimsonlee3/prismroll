@@ -148,6 +148,9 @@ impl Imported {
                 self.plugins_substituted.clone(),
             ));
         }
+        if !self.routing_notes.is_empty() {
+            groups.push((tr("Routing").to_string(), self.routing_notes.clone()));
+        }
         if !self.instruments.is_empty() {
             groups.push((tr("Instruments").to_string(), self.instruments.clone()));
         }

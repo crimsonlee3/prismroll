@@ -113,7 +113,14 @@ mod tests {
             stock_settings: vec!["Track \"Pad\": ChromaVerb → Colour Verb: decay 2.500 s".into()],
             samples_missing: vec!["Track \"Vox\": vox take 01.wav".into()],
             missing: vec!["kick 2.wav: No such file or directory".into()],
-            routing_notes: vec![],
+            routing_notes: vec![
+                "Aux \"Reverb\": send to Bus 7, which no Aux listens for — a plug-in side-chain feed; Pro Wave has no side-chain input, so nothing hears it".into(),
+            ],
+        }
+    }
+
+    /// The status bar must stay one line: no item lists, counts only (QC finding B).
+    #[test]
     fn the_headline_is_counts_only() {
         let done = a_real_import();
         let head = done.headline();
@@ -135,6 +142,7 @@ mod tests {
             "decay 2.500 s",
             "vox take 01.wav",
             "kick 2.wav",
+            "side-chain feed",
         ] {
             assert!(text.contains(want), "{want} missing from:\n{text}");
         }
@@ -166,6 +174,7 @@ mod tests {
             vec![
                 "Could not be placed",
                 "Different version",
+                "Routing",
                 "Instruments",
                 "Audio",
                 "Samples",

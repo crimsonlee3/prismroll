@@ -1341,5 +1341,6 @@ Advanced (ours · neutral defaults on import) = Avansert (våre · nøytrale sta
 Import Report = Importrapport
 Could not be placed = Kunne ikke plasseres
 Different version = Annen versjon
+Routing = Ruting
 Instruments = Instrumenter
 Settings carried = Innstillinger overført
