@@ -362,6 +362,33 @@ impl<'a> Plate<'a> {
         }
     }
 
+    /// A short 0/1 switch with its own label (the board's small "Sync" switches above the
+    /// synced knobs): the switch and label centred on `x`, with the parameter's full name on
+    /// hover.
+    fn switch(&mut self, param: usize, x: f32, y: f32, label: &str) {
+        let info = self.info(param);
+        let value = self.value(param);
+        let on = value >= 0.5;
+        let locked = !self.editable(param);
+        let width = 26.0 + label.chars().count() as f32 * 6.2;
+        let rect = Rect::from_center_size(self.pos(x, y), vec2(width, 18.0));
+        let mut response = None;
+        self.ui.scope_builder(
+            egui::UiBuilder::new().max_rect(rect),
+            |ui| {
+                response = Some(fx_look::toggle(ui, on, label));
+            },
+        );
+        if let Some(resp) = response {
+            if locked {
+                resp.on_hover_text(tr("Automated: the lane is playing this control."));
+            } else if resp.clicked() {
+                self.push(param, if on { 0.0 } else { 1.0 }, true);
+            }
+            let _ = info;
+        }
+    }
+
     /// A horizontal slider at a board row: label top-left, value top-right, thin track below.
     fn slider(&mut self, param: usize, x: f32, y: f32, w: f32) {
         let info = self.info(param);
@@ -499,20 +526,21 @@ impl<'a> Plate<'a> {
             } else {
                 format!("{hz:.0}")
             };
-            painter.text(
-                pos2(x, axis_y),
-                egui::Align2::CENTER_TOP,
-                label,
-                FontId::monospace(9.0),
-                fx_look::tokens::faint(),
-            );
+            let align = if hz <= 20.0 {
+                egui::Align2::LEFT_TOP
+            } else if hz >= 20_000.0 {
+                egui::Align2::RIGHT_TOP
+            } else {
+                egui::Align2::CENTER_TOP
+            };
+            painter.text(pos2(x, axis_y), align, label, FontId::monospace(9.0), fx_look::tokens::faint());
         }
     }
 
     /// The insert's measured output spectrum as the board's soft fill, when the engine tap has
     /// published one.
     fn spectrum(&self, rect: Rect, max_db: f32, min_db: f32) {
-        let Some(spectrum) = self.live.post.as_ref() else {
+        let Some(spectrum) = self.live.post.as_ref().or(self.live.pre.as_ref()) else {
             return;
         };
         let mut pts = Vec::with_capacity(160);
@@ -994,34 +1022,53 @@ fn colour_main(plate: &mut Plate<'_>) {
     if let Some(i) = plate.segmented("colour_page", plate.rect(30.0, 446.0, 120.0, 26.0), &[tr("Main"), tr("Details")], 0) {
         set_colour_page(plate.ui, i == 1);
     }
-    // Knobs: Attack, Size, Density, Distance, Predelay (+Sync), Decay (+Sync).
+    // Knobs: Attack, Size, Density, Distance, Predelay (+Sync), Decay (+Sync), at the board's
+    // own x positions (measured from `ColourVerb.png`).
     let knob_y = 452.0;
     for (i, param) in [colour_idx::ATTACK, colour_idx::SIZE, colour_idx::DENSITY, colour_idx::DISTANCE]
         .into_iter()
         .enumerate()
     {
-        plate.knob(param, 268.0 + 76.0 * i as f32, knob_y, 52.0);
+        plate.knob(param, 208.0 + 86.0 * i as f32, knob_y, 52.0);
     }
-    plate.toggle(colour_idx::PREDELAY_SYNC, 546.0, 420.0);
-    plate.knob(colour_idx::PREDELAY, 546.0, knob_y, 52.0);
-    plate.toggle(colour_idx::DECAY_SYNC, 630.0, 420.0);
-    plate.knob(colour_idx::DECAY, 630.0, knob_y, 62.0);
-    // When Sync is on the division is the setting; the knob under it shows the synced time.
-    let _ = sync_rate_text;
+    plate.switch(colour_idx::PREDELAY_SYNC, 556.0, 402.0, tr("Sync"));
+    plate.knob(colour_idx::PREDELAY, 556.0, knob_y, 52.0);
+    plate.switch(colour_idx::DECAY_SYNC, 668.0, 402.0, tr("Sync"));
+    plate.knob(colour_idx::DECAY, 668.0, knob_y, 62.0);
+    // The synced division is shown under the knob when Sync is on (the note name is its value).
+    for (sync, div, x) in [
+        (colour_idx::PREDELAY_SYNC, colour_idx::PREDELAY_DIV, 556.0),
+        (colour_idx::DECAY_SYNC, colour_idx::DECAY_DIV, 668.0),
+    ] {
+        if plate.value(sync) >= 0.5 {
+            let i = plate.value(div).round().max(0.0) as usize;
+            let name = prowave_engine::DELAY_DIVISION_NAMES
+                .get(i)
+                .copied()
+                .unwrap_or("");
+            painter.text(
+                plate.pos(x, knob_y + 42.0),
+                egui::Align2::CENTER_TOP,
+                name,
+                FontId::monospace(10.0),
+                fx_look::tokens::accent(),
+            );
+        }
+    }
     painter.line_segment(
-        [plate.pos(676.0, 400.0), plate.pos(676.0, 512.0)],
+        [plate.pos(722.0, 396.0), plate.pos(722.0, 522.0)],
         Stroke::new(1.0, Color32::from_white_alpha(18)),
     );
-    plate.toggle(colour_idx::FREEZE, 712.0, 408.0);
-    plate.slider(colour_idx::DRY, 694.0, 438.0, 150.0);
-    plate.slider(colour_idx::WET, 694.0, 480.0, 150.0);
-    // The two division dropdowns are the Sync settings; they only show while Sync is on, and
-    // the param still lives in the panel so no control is a dead end.
+    plate.toggle(colour_idx::FREEZE, 790.0, 408.0);
+    plate.slider(colour_idx::DRY, 764.0, 440.0, 108.0);
+    plate.slider(colour_idx::WET, 764.0, 488.0, 108.0);
+    // While Sync is on the two note divisions are the settings: a dropdown under each synced
+    // knob. Off, they are not shown but keep their value, so the switch loses nothing.
     if plate.value(colour_idx::PREDELAY_SYNC) >= 0.5 {
         let div = plate.value(colour_idx::PREDELAY_DIV).round() as usize;
         if let Some(i) = plate.dropdown(
             "colour_prediv",
-            plate.rect(508.0, 496.0, 76.0, 20.0),
+            plate.rect(518.0, 500.0, 76.0, 20.0),
             &prowave_engine::DELAY_DIVISION_NAMES,
             div,
         ) {
@@ -1032,7 +1079,7 @@ fn colour_main(plate: &mut Plate<'_>) {
         let div = plate.value(colour_idx::DECAY_DIV).round() as usize;
         if let Some(i) = plate.dropdown(
             "colour_decdiv",
-            plate.rect(594.0, 508.0, 76.0, 20.0),
+            plate.rect(630.0, 500.0, 76.0, 20.0),
             &prowave_engine::DELAY_DIVISION_NAMES,
             div,
         ) {
@@ -1114,6 +1161,23 @@ fn colour_details(plate: &mut Plate<'_>) {
             Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
         );
     }
+    // The band frequencies, under the plot, as the board labels its axis.
+    for band in 0..vb::COLOUR_EQ_BANDS {
+        let hz = vb::COLOUR_EQ_HZ[band];
+        let x = eq_rect.left() + eq_rect.width() * log_pos(hz);
+        let label = if hz >= 1_000.0 {
+            format!("{}k", hz / 1_000.0)
+        } else {
+            format!("{hz:.0}")
+        };
+        painter.text(
+            pos2(x, eq_rect.bottom() + 3.0),
+            egui::Align2::CENTER_TOP,
+            label,
+            FontId::monospace(9.0),
+            fx_look::tokens::faint(),
+        );
+    }
     // -- the Details controls -------------------------------------------------------------
     let p = plate.rect(14.0, TOP + 280.0, w - 28.0, 120.0);
     glass_panel(&painter, p, 16);
@@ -1130,16 +1194,16 @@ fn colour_details(plate: &mut Plate<'_>) {
         plate.push(colour_idx::QUALITY, i as f32, true);
     }
     caps(&painter, plate.pos(30.0, TOP + 336.0), tr("Quality"), egui::Align2::LEFT_BOTTOM, fx_look::tokens::label());
-    plate.knob(colour_idx::WIDTH, 214.0, TOP + 350.0, 56.0);
-    plate.knob(colour_idx::EARLY_LATE, 270.0, TOP + 350.0, 56.0);
-    plate.toggle(colour_idx::MONO_MAKER, 402.0, TOP + 304.0);
-    plate.slider(colour_idx::MONO_FREQ, 354.0, TOP + 330.0, 150.0);
+    plate.knob(colour_idx::WIDTH, 230.0, TOP + 350.0, 56.0);
+    plate.knob(colour_idx::EARLY_LATE, 316.0, TOP + 350.0, 56.0);
+    plate.toggle(colour_idx::MONO_MAKER, 432.0, TOP + 304.0);
+    plate.slider(colour_idx::MONO_FREQ, 386.0, TOP + 332.0, 140.0);
     painter.line_segment(
-        [plate.pos(538.0, TOP + 292.0), plate.pos(538.0, TOP + 388.0)],
+        [plate.pos(566.0, TOP + 292.0), plate.pos(566.0, TOP + 388.0)],
         Stroke::new(1.0, Color32::from_white_alpha(18)),
     );
-    plate.slider(colour_idx::MOD_RATE, 556.0, TOP + 300.0, 130.0);
-    plate.slider(colour_idx::MOD_DEPTH, 556.0, TOP + 352.0, 130.0);
+    plate.slider(colour_idx::MOD_RATE, 584.0, TOP + 300.0, 130.0);
+    plate.slider(colour_idx::MOD_DEPTH, 584.0, TOP + 352.0, 130.0);
     // The board's parity note: what the manual does not say, and what remains unverified.
     let note = tr("Logic parity. Apple names these controls (Width, Mono Maker + frequency, Quality, Early/Late, modulation, six-band Output EQ) but the manual page gives no ranges or band types. The band layout is our proposal; confirm ranges, Quality steps and the six band types in Logic\'s own Details window before the import mapping is final.");
     let note_rect = plate.rect(20.0, TOP + 412.0, w - 40.0, 60.0);
@@ -1252,9 +1316,9 @@ fn silk_verb(plate: &mut Plate<'_>) {
     let p2 = plate.rect(14.0, 354.0, 832.0, 66.0);
     glass_panel(&painter, p2, 16);
     plate.toggle(silk_idx::MODULATION, 62.0, 387.0);
-    plate.knob(silk_idx::MOD_RATE, 168.0, 381.0, 36.0);
-    plate.knob(silk_idx::MOD_PHASE, 234.0, 381.0, 36.0);
-    plate.slider(silk_idx::MOD_INTENSITY, 300.0, 372.0, 120.0);
+    plate.knob(silk_idx::MOD_RATE, 172.0, 381.0, 36.0);
+    plate.knob(silk_idx::MOD_PHASE, 248.0, 381.0, 36.0);
+    plate.slider(silk_idx::MOD_INTENSITY, 320.0, 372.0, 120.0);
     plate.slider(silk_idx::DRY, 560.0, 372.0, 110.0);
     plate.slider(silk_idx::WET, 690.0, 372.0, 110.0);
 }
@@ -1394,7 +1458,7 @@ fn flanger(plate: &mut Plate<'_>) {
     plate.knob(fl::idx::DELAY, 622.0, ly0 + 132.0, 34.0);
     plate.knob(fl::idx::STEREO, 676.0, ly0 + 132.0, 34.0);
     plate.knob(fl::idx::LOW_CUT, 730.0, ly0 + 132.0, 34.0);
-    plate.toggle(fl::idx::THRU_ZERO, 796.0, ly0 + 148.0);
+    plate.toggle(fl::idx::THRU_ZERO, 812.0, ly0 + 148.0);
     // The Sync division: the Rate knob reads Hz when Sync is off; the division is the setting
     // when it is on (a dropdown under the Rate knob).
     if params[fl::idx::SYNC] >= 0.5 {

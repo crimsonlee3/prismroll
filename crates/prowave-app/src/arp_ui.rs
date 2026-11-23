@@ -133,7 +133,10 @@ fn knob(
     size: f32,
     text: &dyn Fn(f32) -> String,
 ) -> bool {
-    let cell = Rect::from_center_size(at, vec2(size.max(64.0), size + 27.0));
+    // The label is painted (and clipped) inside the cell, so the cell is as wide as the
+    // translated label needs: a long one ("Length Rnd", "Vel Range") must not be cut.
+    let width = (12.0 + label.chars().count() as f32 * 6.2).max(size).max(64.0);
+    let cell = Rect::from_center_size(at, vec2(width, size + 27.0));
     let mut v = *value;
     let response = ui
         .scope_builder(egui::UiBuilder::new().max_rect(cell), |ui| {
@@ -142,7 +145,7 @@ fn knob(
                     ui,
                     fx_look::KnobSpec::new(label, &mut v, min, max, default)
                         .size(size)
-                        .width(size.max(64.0))
+                        .width(width)
                         .text(text),
                 )
             })
@@ -264,7 +267,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 painter.text(
                     close_rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "✕",
+                    "×",
                     FontId::proportional(12.0),
                     fx_look::tokens::label(),
                 );
@@ -520,7 +523,7 @@ fn draw_board(
     glass_panel(painter, ctl, 16);
     let x0 = ctl.left() + 16.0;
     let y0 = ctl.top() + 10.0;
-    // Direction.
+    // Row 1: Direction, Lock, Latch.
     caps(
         painter,
         pos2(x0, y0),
@@ -555,81 +558,153 @@ fn draw_board(
                 fx_look::tokens::label()
             },
         );
-        let resp = ui.interact(rect, ui.make_persistent_id(("arp_dir", ti, slot, pattern as u8)), Sense::click());
+        let resp = ui.interact(
+            rect,
+            ui.make_persistent_id(("arp_dir", ti, slot, pattern as u8)),
+            Sense::click(),
+        );
         if resp.clicked() {
             settings.pattern = pattern;
             edited = true;
         }
         dx += width + 4.0;
     }
-    // Lock and Latch.
-    if toggle_at(ui, painter, pos2(dx + 12.0, y0 + 10.0), tr("Lock"), settings.lock) {
+    if toggle_at(ui, painter, pos2(560.0, y0 + 10.0), tr("Lock"), settings.lock) {
         settings.lock = !settings.lock;
         edited = true;
     }
-    if toggle_at(ui, painter, pos2(ctl.right() - 78.0, y0 + 10.0), tr("Latch"), settings.latch) {
+    if toggle_at(ui, painter, pos2(812.0, y0 + 10.0), tr("Latch"), settings.latch) {
         settings.latch = !settings.latch;
         edited = true;
     }
-    // Rate, feel, octave range / inversions, position.
+    // Row 2: Rate and its feel, then Live/Grid, Capture and Clear.
     let ry = y0 + 54.0;
     let mut rate = settings.rate;
-    if let Some(i) = rate_dropdown(ui, painter, Rect::from_min_size(pos2(x0, ry), vec2(90.0, 26.0)), rate) {
+    if let Some(i) = rate_dropdown(
+        ui,
+        painter,
+        Rect::from_min_size(pos2(x0, ry), vec2(90.0, 26.0)),
+        rate,
+    ) {
         rate = StepRate::ALL[i];
         settings.rate = rate;
         edited = true;
     }
     let feels = ["Straight", "Triplet", "Dotted"].map(|f| tr(f));
-    if let Some(i) = fx_look::segmented(
-        ui,
-        ui.make_persistent_id(("arp_feel", ti, slot)),
-        &feels,
-        settings.feel.index() as usize,
-    ) {
+    let feels_rect = Rect::from_min_size(pos2(x0, ry + 36.0), vec2(200.0, 24.0));
+    let mut feel_pick = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(feels_rect), |ui| {
+        feel_pick = fx_look::segmented(
+            ui,
+            ui.make_persistent_id(("arp_feel", ti, slot)),
+            &feels,
+            settings.feel.index() as usize,
+        );
+    });
+    if let Some(i) = feel_pick {
         settings.feel = crate::midi_fx::RateFeel::from_index(i as u8);
         edited = true;
     }
-    // Oct Range / Inversions and the four positions.
+    let grid_rect = Rect::from_min_size(pos2(600.0, ry), vec2(104.0, 24.0));
+    let mut grid_pick = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(grid_rect), |ui| {
+        grid_pick = fx_look::segmented(
+            ui,
+            ui.make_persistent_id(("arp_grid", ti, slot)),
+            &[tr("Live"), tr("Grid")],
+            usize::from(settings.live_grid),
+        );
+    });
+    if let Some(i) = grid_pick {
+        settings.live_grid = i == 1;
+        edited = true;
+    }
+    let breathe = Rect::from_min_size(pos2(712.0, ry), vec2(70.0, 24.0));
+    painter.rect_filled(breathe, CornerRadius::same(6), Color32::from_white_alpha(10));
+    painter.text(
+        breathe.center(),
+        egui::Align2::CENTER_CENTER,
+        tr("Capture"),
+        FontId::proportional(11.0),
+        fx_look::tokens::faint(),
+    );
+    ui.interact(
+        breathe,
+        ui.make_persistent_id(("arp_capture", ti, slot)),
+        Sense::hover(),
+    )
+    .on_hover_text(tr("Region capture is a later ticket (A2): the arpeggio is played live from the MIDI FX chain, not written to a region yet."));
+    if button_at(
+        ui,
+        painter,
+        Rect::from_min_size(pos2(788.0, ry), vec2(56.0, 24.0)),
+        tr("Clear"),
+    ) {
+        settings.steps = (0..settings.steps.len().max(1))
+            .map(|_| ArpStep::default())
+            .collect();
+        edited = true;
+    }
+    // Row 3: Oct Range / Inversions and the four positions.
     caps(
         painter,
-        pos2(x0 + 168.0, ry + 2.0),
+        pos2(150.0, ry + 10.0),
         tr("Oct Range · Inversions"),
-        egui::Align2::LEFT_TOP,
+        egui::Align2::LEFT_BOTTOM,
         fx_look::tokens::label(),
     );
-    if let Some(i) = fx_look::segmented(
-        ui,
-        ui.make_persistent_id(("arp_octmode", ti, slot)),
-        &[tr("Oct Range"), tr("Inversions")],
-        usize::from(settings.inversion_mode),
-    ) {
+    let oct_rect = Rect::from_min_size(pos2(150.0, ry + 14.0), vec2(160.0, 24.0));
+    let mut oct_pick = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(oct_rect), |ui| {
+        oct_pick = fx_look::segmented(
+            ui,
+            ui.make_persistent_id(("arp_octmode", ti, slot)),
+            &[tr("Oct Range"), tr("Inversions")],
+            usize::from(settings.inversion_mode),
+        );
+    });
+    if let Some(i) = oct_pick {
         settings.inversion_mode = i == 1;
         edited = true;
     }
-    if let Some(i) = fx_look::segmented(
-        ui,
-        ui.make_persistent_id(("arp_position", ti, slot)),
-        &["1", "2", "3", "4"],
-        (settings.position.clamp(1, 4) - 1) as usize,
-    ) {
+    caps(
+        painter,
+        pos2(330.0, ry + 10.0),
+        tr("Position"),
+        egui::Align2::LEFT_BOTTOM,
+        fx_look::tokens::label(),
+    );
+    let pos_rect = Rect::from_min_size(pos2(330.0, ry + 14.0), vec2(110.0, 24.0));
+    let mut pos_pick = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(pos_rect), |ui| {
+        pos_pick = fx_look::segmented(
+            ui,
+            ui.make_persistent_id(("arp_position", ti, slot)),
+            &["1", "2", "3", "4"],
+            (settings.position.clamp(1, 4) - 1) as usize,
+        );
+    });
+    if let Some(i) = pos_pick {
         settings.position = i as u8 + 1;
         if !settings.inversion_mode {
             settings.octaves = settings.position;
         }
         edited = true;
     }
-    // The knobs: Variation, Note Length, Length Rnd, Vel Base, Vel Range, Swing.
-    let ky = ry + 40.0;
+    // Row 4: the six knobs, one row (Variation, Note Length [shown as Gate], Length Rnd,
+    // Vel Base, Vel Range, Swing).
+    let ky = ry + 46.0;
+    let knob_x = |i: usize| 470.0 + 76.0 * i as f32;
     let mut variation = f32::from(settings.variation + 1);
     if knob(
         ui,
-        pos2(x0 + 420.0, ky),
+        pos2(knob_x(0), ky),
         tr("Variation"),
         &mut variation,
         1.0,
         4.0,
         1.0,
-        44.0,
+        34.0,
         &|v| format!("{}", v.round() as i32),
     ) {
         settings.variation = (variation.round().clamp(1.0, 4.0) as u8) - 1;
@@ -638,13 +713,13 @@ fn draw_board(
     let mut note_length = f32::from(settings.note_length);
     if knob(
         ui,
-        pos2(x0 + 480.0, ky),
-        tr("Note Length"),
+        pos2(knob_x(1), ky),
+        tr("Gate"),
         &mut note_length,
         5.0,
         100.0,
         80.0,
-        44.0,
+        34.0,
         &|v| format!("{v:.0} %"),
     ) {
         settings.note_length = note_length.round().clamp(5.0, 100.0) as u8;
@@ -653,13 +728,13 @@ fn draw_board(
     let mut length_rnd = f32::from(settings.length_rnd);
     if knob(
         ui,
-        pos2(x0 + 540.0, ky),
+        pos2(knob_x(2), ky),
         tr("Length Rnd"),
         &mut length_rnd,
         0.0,
         100.0,
         0.0,
-        40.0,
+        34.0,
         &|v| format!("{v:.0} %"),
     ) {
         settings.length_rnd = length_rnd.round().clamp(0.0, 100.0) as u8;
@@ -668,13 +743,13 @@ fn draw_board(
     let mut vel_base = f32::from(settings.velocity_base);
     if knob(
         ui,
-        pos2(x0 + 600.0, ky),
+        pos2(knob_x(3), ky),
         tr("Vel Base"),
         &mut vel_base,
         1.0,
         127.0,
         127.0,
-        40.0,
+        34.0,
         &|v| format!("{}", v.round() as i32),
     ) {
         settings.velocity_base = vel_base.round().clamp(1.0, 127.0) as u8;
@@ -683,13 +758,13 @@ fn draw_board(
     let mut vel_range = f32::from(settings.velocity_range);
     if knob(
         ui,
-        pos2(x0 + 660.0, ky),
+        pos2(knob_x(4), ky),
         tr("Vel Range"),
         &mut vel_range,
         0.0,
         127.0,
         0.0,
-        40.0,
+        34.0,
         &|v| format!("{}", v.round() as i32),
     ) {
         settings.velocity_range = vel_range.round().clamp(0.0, 127.0) as u8;
@@ -698,47 +773,20 @@ fn draw_board(
     let mut swing = f32::from(settings.swing);
     if knob(
         ui,
-        pos2(x0 + 724.0, ky),
+        pos2(knob_x(5), ky),
         tr("Swing"),
         &mut swing,
         0.0,
         50.0,
         12.0,
-        44.0,
+        34.0,
         &|v| format!("{v:.0} %"),
     ) {
         settings.swing = swing.round().clamp(0.0, 50.0) as u8;
         edited = true;
     }
-    // Live / Grid, Capture, Clear.
-    if let Some(i) = fx_look::segmented(
-        ui,
-        ui.make_persistent_id(("arp_grid", ti, slot)),
-        &[tr("Live"), tr("Grid")],
-        usize::from(settings.live_grid),
-    ) {
-        settings.live_grid = i == 1;
-        edited = true;
-    }
-    let capture = Rect::from_min_size(pos2(x0 + 700.0, ky - 8.0), vec2(76.0, 22.0));
-    let _ = capture;
-    let capture_label = tr("Capture");
-    let breathe = Rect::from_min_size(pos2(ctl.right() - 188.0, ctl.bottom() - 30.0), vec2(84.0, 22.0));
-    painter.rect_filled(breathe, CornerRadius::same(6), Color32::from_white_alpha(10));
-    painter.text(
-        breathe.center(),
-        egui::Align2::CENTER_CENTER,
-        capture_label,
-        FontId::proportional(11.0),
-        fx_look::tokens::faint(),
-    );
-    let cresp = ui.interact(breathe, ui.make_persistent_id(("arp_capture", ti, slot)), Sense::hover());
-    cresp.on_hover_text(tr("Region capture is a later ticket (A2): the arpeggio is played live from the MIDI FX chain, not written to a region yet."));
-    if button_at(ui, painter, Rect::from_min_size(pos2(ctl.right() - 96.0, ctl.bottom() - 30.0), vec2(60.0, 22.0)), tr("Clear")) {
-        settings.steps = (0..settings.steps.len().max(1)).map(|_| ArpStep::default()).collect();
-        edited = true;
-    }
-    if let Some(mut len) = steps_selector(ui, painter, pos2(ctl.right() - 300.0, ctl.top() + 108.0), settings.steps.len()) {
+    // The grid's length: 16 or 32 steps, at the panel's bottom left.
+    if let Some(mut len) = steps_selector(ui, painter, pos2(x0, ctl.bottom() - 30.0), settings.steps.len()) {
         if len != settings.steps.len() {
             len = len.clamp(1, MAX_ARP_STEPS);
             settings.steps.resize(len, ArpStep::default());
@@ -908,16 +956,16 @@ fn steps_selector(ui: &mut Ui, painter: &egui::Painter, at: Pos2, len: usize) ->
     );
     let seg = Rect::from_min_size(pos2(rect.left() + 34.0, rect.top()), vec2(46.0, 20.0));
     let lit = usize::from(len > 16);
-    if let Some(i) = fx_look::segmented(
-        ui,
-        ui.make_persistent_id(("arp_steps", rect.min.x as i32)),
-        &["16", "32"],
-        lit,
-    ) {
-        return Some(if i == 0 { 16 } else { 32 });
-    }
-    let _ = seg;
-    None
+    let mut picked = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(seg), |ui| {
+        picked = fx_look::segmented(
+            ui,
+            ui.make_persistent_id(("arp_steps", rect.min.x as i32)),
+            &["16", "32"],
+            lit,
+        );
+    });
+    picked.map(|i| if i == 0 { 16 } else { 32 })
 }
 
 /// The held-notes keyboard: blue = held by the track's regions, green = the notes the arp makes
@@ -981,7 +1029,7 @@ fn draw_keyboard(
     // The legend dots, as the board draws them.
     painter.circle_filled(pos2(rect.left() + 96.0, rect.top() + 9.0), 4.0, fx_look::tokens::accent());
     painter.circle_filled(
-        pos2(rect.left() + 226.0, rect.top() + 9.0),
+        pos2(rect.left() + 262.0, rect.top() + 9.0),
         4.0,
         Color32::from_rgb(0x3a, 0xc8, 0x8a),
     );
