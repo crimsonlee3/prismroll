@@ -74,6 +74,10 @@ pub struct EngineSync {
     plugin_instruments: Vec<Option<(u32, u64)>>,
     /// Which tracks the engine was told are external, by track.
     externals: Vec<bool>,
+    /// How many strips the engine has been told about. A track that is deleted (or a project
+    /// that is replaced) leaves its strip behind in the engine unless it is given up
+    /// explicitly; this is the high-water mark, so the release knows which indices to clear.
+    strips: usize,
     /// The controller changes the engine has.
     controls: Vec<ControlEvent>,
     /// The MIDI/instrument region gain stages the engine has.
@@ -227,6 +231,43 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
         }
     }
     route.sanitized()
+}
+
+/// What gives up a strip the project no longer has: its instrument player, its effects, its
+/// route, its mix, its delay and its "external" flag. The player is the one that matters — a
+/// SoundFont, Sampler or hosted instrument left on a strip the engine never hears about again
+/// keeps its samples loaded and any note sounding, which is a sound the user cannot stop
+/// because the track that owns it is gone.
+pub(crate) fn release_commands(track: u16, sample_rate: f32) -> Vec<Command> {
+    vec![
+        Command::SetTrackSoundFont {
+            track,
+            player: None,
+        },
+        Command::SetInserts {
+            track,
+            chain: chain_of(&[], sample_rate),
+        },
+        Command::SetRoute {
+            track,
+            route: Route::default(),
+        },
+        Command::SetTrackMix {
+            track,
+            mix: TrackMix {
+                mute: true,
+                ..TrackMix::default()
+            },
+        },
+        Command::SetPdc {
+            track,
+            pdc: Box::new(Pdc::default()),
+        },
+        Command::SetTrackExternal {
+            track,
+            external: false,
+        },
+    ]
 }
 
 /// The effects as a chain the audio thread can run (made here, off that thread).
@@ -853,6 +894,7 @@ impl EngineSync {
             pianos: Vec::new(),
             plugin_instruments: Vec::new(),
             externals: Vec::new(),
+            strips: 0,
             controls: Vec::new(),
             region_gains: Vec::new(),
             mtc: None,
@@ -1251,7 +1293,82 @@ impl EngineSync {
 
     /// Effects, sends and automation. Each is sent only when it differs from what the engine
     /// has; a rejected command is tried again next frame.
+    /// Gives up the strips the project no longer has.
+    ///
+    /// A track that is deleted — or every track, when the project is replaced — leaves its
+    /// strip behind unless it is released: the engine would keep the track's instrument player
+    /// (with its samples loaded and any note still sounding), its effects, its route and its
+    /// delay, and never hear about that index again. That is a sound the user cannot stop,
+    /// because the track that owns it is gone.
+    ///
+    /// Runs every frame; it does nothing (one comparison) unless the track count fell.
+    fn release_gone_strips(&mut self, p: &Project) {
+        let now = p.tracks.len().min(MAX_TRACKS);
+        if now >= self.strips {
+            self.strips = now;
+            return;
+        }
+        let sr = self.engine.sample_rate() as f32;
+        for i in (now..self.strips).rev() {
+            for cmd in release_commands(i as u16, sr) {
+                if !self.send(cmd) {
+                    // The queue was full: the rest go next frame (the count stays high).
+                    return;
+                }
+            }
+            self.forget_strip(i);
+        }
+        self.strips = now;
+    }
+
+    /// Forgets what the engine had for strip `i`, so a track that appears at that index again
+    /// is given everything fresh rather than nothing (the caches would say "already sent").
+    fn forget_strip(&mut self, i: usize) {
+        if i < self.fx.len() {
+            self.fx[i] = Vec::new();
+        }
+        if i < self.routes.len() {
+            self.routes[i] = Route::default();
+        }
+        if i < self.pdc.len() {
+            self.pdc[i] = (0, 0);
+        }
+        if i < self.mixes.len() {
+            self.mixes[i] = Mix {
+                gain_db: 0.0,
+                mute: false,
+                solo: false,
+                pan: 0.0,
+            };
+        }
+        if i < self.patches.len() {
+            self.patches[i] = SynthPatch::default();
+        }
+        if i < self.soundfonts.len() {
+            self.soundfonts[i] = None;
+        }
+        if i < self.pianos.len() {
+            self.pianos[i] = None;
+        }
+        if i < self.samplers.len() {
+            self.samplers[i] = None;
+        }
+        if i < self.drum_kits.len() {
+            self.drum_kits[i] = None;
+        }
+        if i < self.plugin_instruments.len() {
+            self.plugin_instruments[i] = None;
+        }
+        if i < self.externals.len() {
+            self.externals[i] = false;
+        }
+        self.irs.retain(|(t, _), _| *t != i);
+        self.sampler_jobs.remove(&i);
+        self.drum_jobs.remove(&i);
+    }
+
     fn sync_strips(&mut self, p: &Project) {
+        self.release_gone_strips(p);
         let sr = self.engine.sample_rate() as f32;
         let n = p.tracks.len().min(MAX_TRACKS).max(self.fx.len());
         self.fx.resize_with(n, Vec::new);
@@ -1884,6 +2001,76 @@ mod tests {
     use super::*;
     use crate::model::{Note, RegionParams, TrackKind, TrackParams};
     use prowave_engine::TempoMap;
+
+    /// A fresh engine with no sound card, and the queue to it: the same loop the offline
+    /// renderer runs.
+    fn offline_engine() -> (
+        prowave_engine::EngineCore,
+        rtrb::Producer<Command>,
+        rtrb::Consumer<prowave_engine::Garbage>,
+    ) {
+        let (tx, rx) = rtrb::RingBuffer::<Command>::new(1024);
+        let (trash_tx, trash) = rtrb::RingBuffer::<prowave_engine::Garbage>::new(1024);
+        let core = prowave_engine::EngineCore::new(
+            48_000,
+            rx,
+            trash_tx,
+            std::sync::Arc::new(prowave_engine::Shared::new()),
+        );
+        (core, tx, trash)
+    }
+
+    /// A sound must not outlive the track that makes it. A dropped sample (or any instrument)
+    /// is a player on the engine's strip; when the track is deleted — or the whole project is
+    /// replaced — the sync has to give that strip up, or the player keeps its samples loaded
+    /// and its notes sounding and the engine never hears about that index again.
+    #[test]
+    fn a_track_that_is_gone_takes_its_player_and_its_chain_with_it() {
+        use crate::model::Insert;
+        use prowave_engine::FxKind;
+        let sr = 48_000u32;
+        let (mut core, mut tx, mut trash) = offline_engine();
+        let mut run = |core: &mut prowave_engine::EngineCore| {
+            let mut out = vec![0.0f32; 512];
+            core.process(&mut out);
+            while trash.pop().is_ok() {}
+        };
+        // The engine as a one-track project left it: an instrument player and two effects.
+        tx.push(Command::SetTrackSoundFont {
+            track: 0,
+            player: Some(Box::new(prowave_engine::SfPlayer::electric_piano(
+                [0.0; prowave_engine::epiano::PARAMS],
+                sr as f32,
+            ))),
+        })
+        .unwrap();
+        tx.push(Command::SetInserts {
+            track: 0,
+            chain: chain_of(
+                &[
+                    Insert::new(FxKind::Compressor),
+                    Insert::new(FxKind::Limiter),
+                ],
+                sr as f32,
+            ),
+        })
+        .unwrap();
+        run(&mut core);
+        assert!(
+            core.strip_has_player(0),
+            "the player is there before the delete"
+        );
+        assert_eq!(core.strip_fx_len(0), 2);
+
+        // The track is deleted (or the project replaced): what the sync sends for a strip the
+        // project no longer has.
+        for cmd in release_commands(0, sr as f32) {
+            tx.push(cmd).unwrap();
+        }
+        run(&mut core);
+        assert!(!core.strip_has_player(0), "the instrument player is gone");
+        assert_eq!(core.strip_fx_len(0), 0, "the chain is gone");
+    }
 
     fn track(notes: Vec<Note>) -> Track {
         Track {
