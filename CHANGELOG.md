@@ -3,6 +3,49 @@
 What changed in each Pro Wave release. The release workflow copies the section of the version
 being released into the GitHub Release notes, so keep one `## <version>` heading per release.
 
+## 0.4.1
+
+### Fixed
+
+✅ **Converted projects load their instruments.** A strip's identity was read from a fixed position
+inside its record instead of from the record's end, so a project written by a converter (which fills
+that field and grows the record for its inserts) linked no strip to its track: Quick Samplers fell
+back to the default synth and the report said `0 matched, 0 unmatched`. Both now behave, and a
+project with no inserts says so in words.
+
+✅ **A refused plug-in no longer retries in a loop.** A plug-in that cannot load was retried every
+frame — measured at ~104 attempts a second on one project — which starved the disk thread. It is
+attempted once, reported once, and retried only when you ask.
+
+✅ **The audio report names the failure.** `disk too slow: N audio gaps this play, worst X ms`,
+`system overload: …` or `the audio device glitched: N xruns`, counted per playback and cleared
+afterwards. Before, one starved block followed every project opening as "disk too slow: 71".
+
+✅ **Seeking and cycle wraps no longer tear the audio.** Moving the playhead threw away the
+read-ahead of every streamed clip at once (median worst gap 149 ms); each clip now gets its block in
+one sweep (21 ms, one buffer).
+
+### Added
+
+✅ **The plug-in list, denser and steadier:** one row per product with the format it loads tagged,
+Audio Unit preferred on a Mac; the manufacturer menu fits half again as many names; the submenu
+hangs off the parent's right edge instead of moving with the pointer.
+
+✅ **Routing you can actually set:** clicking a track's Output opens a menu of Stereo Out and the
+buses, Aux strips listen to one bus and feed another, and a send reaches every bus. **50 inserts per
+strip**, **200 buses**, both lists scroll.
+
+✅ **The file browser resizes**, remembers its width, and a deep path is reachable on hover at any
+width.
+
+✅ **The channel format is Logic's symbol** — one circle for mono, two linked for stereo — with the
+words kept as a preference in Project Settings.
+
+✅ **Multi-file drag:** pick several files in the browser with Shift/Cmd, drag once, and they land as
+aligned tracks at the bar you dropped on, with a ghost counting them.
+
+✅ **The Plugin Manager's LADSPA section is reachable** at the window size the app actually opens.
+
 ## 0.4.0
 
 ### Logic projects open and work
