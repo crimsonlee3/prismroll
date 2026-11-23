@@ -7,6 +7,12 @@
 //! engine's parameter arrays for Colour Verb, Silk Verb and Flanger, and into the app's
 //! Arpeggiator MIDI-FX settings.
 //!
+//! The insert's **slot number never enters this decode**: the name and the native state are all
+//! that is read. That matters because a real save's slot field (`UCuA +0x12`) is the 1-based
+//! insert number plus one (the first insert reads 2 — a cross-team finding from
+//! `lead-automation`), while the synthetic fixtures write 0; placing a unit on the strip is the
+//! reader's job, not this module's.
+//!
 //! ## The envelope
 //!
 //! Fixed 24-byte header, then little-endian float32 values:
@@ -48,6 +54,201 @@ use prowave_engine::verb::{colour_idx, silk_idx};
 use prowave_engine::{FxKind, MAX_FX_PARAMS};
 use prowave_logicx_import::song::PluginInsert;
 
+/// Logic's Channel EQ state layout (the `GAMETSPP` preset with flags `0xec`), decoded into our
+/// twelve-band Channel EQ.
+///
+/// ## The layout, and what proves it
+///
+/// Logic's Channel EQ has **eight** colour-coded bands — a low cut, a low shelf, four parametric
+/// bands, a high shelf and a high cut ([Apple: Channel EQ parameters](https://support.apple.com/guide/logicpro/lgcef1edc1d7/mac))
+/// — and the preset stores four floats per band, starting at index 2:
+///
+/// | band | state index | type | default |
+/// |---|---|---|---|
+/// | 1 | 2–5 | Low Cut | 20 Hz, slope 2, Q 0.71, on |
+/// | 2 | 6–9 | Low Shelf | 75 Hz, 0 dB, Q 1, on |
+/// | 3 | 10–13 | Parametric | 100 Hz, 0 dB, Q 0.6, on |
+/// | 4 | 14–17 | Parametric | 250 Hz, 0 dB, Q 0.3, on |
+/// | 5 | 18–21 | Parametric | 1040 Hz, 0 dB, Q 0.41, on |
+/// | 6 | 22–25 | Parametric | 2500 Hz, 0 dB, Q 0.2, on |
+/// | 7 | 26–29 | High Shelf | 7500 Hz, 0 dB, Q 1, **off** |
+/// | 8 | 30–32 | High Cut | 20000 Hz, slope 4, Q 0.71, on/off **not located** |
+///
+/// The four floats are `frequency`, then `gain` (shelves and bells) or `slope` (the two cuts),
+/// then `Q`, then `on/off`. Evidence, all real Logic writes: the untouched Channel EQ in two
+/// channel-strip presets of the reference converter and in `test 3.logicx` carries exactly the
+/// frequency sequence above; the reference capture that raised the ~100 Hz band by +6 dB moved
+/// only index 11; the two other states in `test 3.logicx` move the frequency/gain/Q of bands 2–6
+/// in exactly this grouping (e.g. index 14 = 226 Hz, 15 = −2.0 dB, 18 = 2620 Hz, 19 = +1.9 dB).
+///
+/// [`MASTER_GAIN`] is index 33, proven by the reference's CAP-L10 capture: automating Logic's
+/// **Master Gain** to +4.3 dB wrote exactly that float (`docs/KNOWN-BUGS.md` §36). Band 8's
+/// own fourth float would be 33, so it is *not* the high cut's on/off — that index is not
+/// located yet (the candidate is 34), and the high cut is therefore decoded but left off and
+/// reported, never guessed.
+///
+/// Not proven, and reported rather than applied: the high cut's on/off (30–32 are the frequency,
+/// slope and Q), the master gain (our Channel EQ has no output gain), state slots 0–1 and
+/// 34–50 (a save is 51 floats; the 52-float channel-strip presets add one), and the exact slope
+/// unit (`2` is stored for the 12 dB/oct default, so `value × 6` is the reading used).
+pub mod channel_eq {
+    use prowave_engine::eq;
+    use prowave_engine::{FxKind, MAX_FX_PARAMS};
+
+    /// The state index of the first band's first float.
+    pub const FIRST_BAND: usize = 2;
+    /// Floats per band: frequency, gain/slope, Q, on/off.
+    pub const BAND_STRIDE: usize = 4;
+    /// Logic's Channel EQ has eight bands.
+    pub const BANDS: usize = 8;
+    /// The output **Master Gain** in dB. Proven by the CAP-L10 automation capture.
+    pub const MASTER_GAIN: usize = 33;
+    /// The candidate on/off float of the high cut (band 8). **Unproven** — not applied.
+    pub const HIGH_CUT_ON_CANDIDATE: usize = 34;
+
+    /// The state index of `band`'s (0-based) frequency float.
+    pub const fn band_at(band: usize) -> usize {
+        FIRST_BAND + band * BAND_STRIDE
+    }
+
+    /// The state index of `band`'s frequency.
+    pub const fn freq(band: usize) -> usize {
+        band_at(band)
+    }
+
+    /// The state index of `band`'s gain (shelves/bells) or slope (the cuts).
+    pub const fn gain_or_slope(band: usize) -> usize {
+        band_at(band) + 1
+    }
+
+    /// The state index of `band`'s Q.
+    pub const fn q(band: usize) -> usize {
+        band_at(band) + 2
+    }
+
+    /// The state index of `band`'s on/off, for the seven bands where it is proven. The high cut
+    /// (band 7, 0-based) has no proven on/off slot: its fourth float would be [`MASTER_GAIN`],
+    /// which the automation capture proved is the master gain.
+    pub const fn on(band: usize) -> Option<usize> {
+        if band + 1 < BANDS {
+            Some(band_at(band) + 3)
+        } else {
+            None
+        }
+    }
+
+    /// The Pro Wave band type for `band`: 0 bell, 1 low shelf, 2 high shelf, 3 low cut, 4 high
+    /// cut (the values of [`eq::field::TYPE`]).
+    pub const fn kind(band: usize) -> f32 {
+        match band {
+            0 => 3.0, // Low Cut
+            1 => 1.0, // Low Shelf
+            6 => 2.0, // High Shelf
+            7 => 4.0, // High Cut
+            _ => 0.0, // Parametric bell
+        }
+    }
+
+    /// The slope in dB/octave Logic stores for a cut band. `2` is the default 12 dB/oct and the
+    /// captures use `3` and `8`, so the float is in 6 dB/octave steps; the exact menu is
+    /// unproven but this is the only reading that fits `8` (= 48 dB/oct).
+    pub fn slope_db(stored: f32) -> f32 {
+        (stored.clamp(1.0, 8.0) * 6.0).clamp(6.0, 48.0)
+    }
+
+    /// A decoded Channel EQ: our parameter array plus what could not be carried.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Decoded {
+        /// The parameters for [`FxKind::ChannelEq`]: Logic's eight bands on our first eight,
+        /// our four spare bands off.
+        pub params: [f32; MAX_FX_PARAMS],
+        /// Logic's Master Gain, if the state held it (dB). Not expressible by our unit.
+        pub master_gain_db: Option<f32>,
+        /// How many of Logic's eight bands are on in this state.
+        pub bands_on: usize,
+        /// What was found but not carried, with the reason (for the Import Report).
+        pub notes: Vec<String>,
+    }
+
+    /// Decode a Channel EQ `GAMETSPP` parameter vector. `None` when it is too short to hold the
+    /// first band (the caller then keeps our default Channel EQ and the importer reports the
+    /// unit by name).
+    pub fn decode(values: &[f32]) -> Option<Decoded> {
+        values.get(FIRST_BAND).copied().filter(|v| v.is_finite())?;
+        let mut params = FxKind::ChannelEq.defaults();
+        // Logic has eight bands; ours has twelve. The four spare bands stay off so the window
+        // shows the four Logic never had, and nothing is filtered twice.
+        for band in BANDS..eq::BANDS {
+            params[eq::index(band, eq::field::ON)] = 0.0;
+        }
+        let mut notes = Vec::new();
+        let mut on_count = 0usize;
+        for band in 0..BANDS {
+            let Some(&frequency) = values.get(freq(band)) else {
+                notes.push(format!("band {} missing from the state", band + 1));
+                continue;
+            };
+            if !frequency.is_finite() || frequency <= 0.0 {
+                notes.push(format!("band {} has no usable frequency", band + 1));
+                continue;
+            }
+            params[eq::index(band, eq::field::FREQ)] = frequency.clamp(20.0, 20_000.0);
+            params[eq::index(band, eq::field::TYPE)] = kind(band);
+            if let Some(&second) = values.get(gain_or_slope(band)) {
+                if band == 0 || band + 1 == BANDS {
+                    // The two cuts: the second float is the slope, not a gain.
+                    params[eq::index(band, eq::field::SLOPE)] = eq::slope_of(slope_db(second));
+                } else if second.is_finite() {
+                    params[eq::index(band, eq::field::GAIN)] =
+                        second.clamp(eq::GAIN_MIN_DB, eq::GAIN_MAX_DB);
+                }
+            }
+            if let Some(&value) = values.get(q(band)) {
+                if value.is_finite() {
+                    params[eq::index(band, eq::field::Q)] = value.clamp(0.1, 40.0);
+                }
+            }
+            match on(band) {
+                Some(index) => {
+                    let enabled = values.get(index).copied().unwrap_or(1.0) >= 0.5;
+                    params[eq::index(band, eq::field::ON)] = if enabled { 1.0 } else { 0.0 };
+                    if enabled {
+                        on_count += 1;
+                    }
+                }
+                None => {
+                    // The high cut: frequency, slope and Q are known (30/31/32) but the on/off
+                    // float is not. Leaving it off cannot invent a filter Logic did not have;
+                    // a high cut that *was* on is named instead of dropped silently.
+                    params[eq::index(band, eq::field::ON)] = 0.0;
+                    if frequency < 19_999.0 {
+                        notes.push(format!(
+                            "high cut at {frequency:.0} Hz found (state 30-32; on/off index \
+                             unproven, candidate {HIGH_CUT_ON_CANDIDATE}) - not applied"
+                        ));
+                    }
+                }
+            }
+        }
+        let master_gain_db = values
+            .get(MASTER_GAIN)
+            .copied()
+            .filter(|value| value.is_finite());
+        if let Some(gain) = master_gain_db.filter(|gain| gain.abs() > 1e-6) {
+            notes.push(format!(
+                "master gain {gain:+.2} dB is not expressible (our Channel EQ has no output gain)"
+            ));
+        }
+        Some(Decoded {
+            params,
+            master_gain_db,
+            bands_on: on_count,
+            notes,
+        })
+    }
+}
+
+
 /// A stock plug-in whose saved state was decoded into our equivalent.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StockPlugin {
@@ -57,6 +258,9 @@ pub enum StockPlugin {
     SilkVerb([f32; MAX_FX_PARAMS]),
     /// Logic Flanger → our Flanger.
     Flanger([f32; MAX_FX_PARAMS]),
+    /// Logic Channel EQ → our twelve-band Channel EQ: Logic's eight bands on our first eight,
+    /// our four spare bands off, and everything that did not fit in [`channel_eq::Decoded`].
+    ChannelEq(channel_eq::Decoded),
     /// Logic Arpeggiator → our Arpeggiator MIDI effect (the state is read; no index is proven,
     /// so the settings stay at our defaults).
     Arpeggiator(Box<crate::midi_fx::ArpSettings>),
@@ -70,6 +274,7 @@ impl StockPlugin {
             Self::ColourVerb(_) => Some(FxKind::ColourVerb),
             Self::SilkVerb(_) => Some(FxKind::SilkVerb),
             Self::Flanger(_) => Some(FxKind::Flanger),
+            Self::ChannelEq(_) => Some(FxKind::ChannelEq),
             Self::Arpeggiator(_) => None,
         }
     }
@@ -78,6 +283,7 @@ impl StockPlugin {
     pub fn params(&self) -> Option<[f32; MAX_FX_PARAMS]> {
         match self {
             Self::ColourVerb(p) | Self::SilkVerb(p) | Self::Flanger(p) => Some(*p),
+            Self::ChannelEq(state) => Some(state.params),
             Self::Arpeggiator(_) => None,
         }
     }
@@ -133,6 +339,9 @@ impl StockState {
                 params[fl::idx::SYNC] = 0.0;
                 StockPlugin::Flanger(params)
             }
+            // Logic's Channel EQ: eight bands, four floats each from index 2; the master gain
+            // is index 33 (see [`channel_eq`] for the evidence).
+            "channel eq" | "eq" => StockPlugin::ChannelEq(channel_eq::decode(&values)?),
             // The saved Arpeggiator state equals the factory default in all 65 floats, so no
             // index is proven. The state is still read and the unit is carried into the track's
             // MIDI FX chain with our default settings.
@@ -165,6 +374,17 @@ impl StockState {
                  default (index map unproven)",
                 p[fl::idx::RATE]
             ),
+            StockPlugin::ChannelEq(state) => {
+                let mut line = format!(
+                    "Channel EQ → Channel EQ: {} of 8 bands on; our 4 spare bands off",
+                    state.bands_on
+                );
+                for note in &state.notes {
+                    line.push_str("; ");
+                    line.push_str(note);
+                }
+                line
+            }
             StockPlugin::Arpeggiator(_) => format!(
                 "Arpeggiator → Arpeggiator (MIDI effect): {} parameters read but the index map \
                  is unproven (saved rate/direction equal the factory defaults); settings at \
@@ -334,7 +554,144 @@ mod tests {
         );
     }
 
+    /// An untouched Logic Channel EQ state, 51 floats: the shape `test 3.logicx` and the
+    /// reference converter's channel-strip presets carry (band 1 = low cut 20 Hz, band 2 = low
+    /// shelf 75 Hz, four bells, high shelf 7500 Hz off, high cut 20000 Hz).
+    fn channel_eq_default_state() -> Vec<f32> {
+        vec![
+            0.0, 0.0, // 0-1: not decoded
+            20.0, 2.0, 0.71, 1.0, // band 1 low cut
+            75.0, 0.0, 1.0, 1.0, // band 2 low shelf
+            100.0, 0.0, 0.6, 1.0, // band 3 bell
+            250.0, 0.0, 0.3, 1.0, // band 4 bell
+            1040.0, 0.0, 0.41, 1.0, // band 5 bell
+            2500.0, 0.0, 0.2, 1.0, // band 6 bell
+            7500.0, 0.0, 1.0, 0.0, // band 7 high shelf, off
+            20000.0, 4.0, 0.71, 0.0, // band 8 high cut (on/off not located)
+            1.0, 12.2, 0.0, 2.0, 0.0, 2.0, 0.0, 10.0, // 34-41: unproven tail
+            1.0, -1.0, 0.0, 1.0, 0.0, 1.0, 30.0, 0.0, 60.0, // 42-50: unproven tail
+        ]
+    }
+
+    /// The eight Logic bands land on our first eight in the layout the real states show: band 1
+    /// low cut, band 2 low shelf, bands 3-6 bells, band 7 high shelf (off), band 8 high cut. Our
+    /// four spare bands are left off.
     #[test]
+    fn channel_eq_eight_bands_are_carried_into_our_eq() {
+        use prowave_engine::eq;
+        let state = StockState::decode("Channel EQ", &preset(&channel_eq_default_state()))
+            .expect("decoded");
+        let StockPlugin::ChannelEq(decoded) = &state.plugin else {
+            panic!("not a Channel EQ: {:?}", state.plugin);
+        };
+        let p = decoded.params;
+        let at = |band: usize, field: usize| p[eq::index(band, field)];
+        // Band 1: low cut 20 Hz, 12 dB/oct (stored 2 x 6), Q 0.71, on.
+        assert_eq!(at(0, eq::field::TYPE), 3.0);
+        assert_eq!(at(0, eq::field::FREQ), 20.0);
+        assert_eq!(at(0, eq::field::SLOPE), 12.0);
+        assert_eq!(at(0, eq::field::Q), 0.71);
+        assert_eq!(at(0, eq::field::ON), 1.0);
+        // Band 2: low shelf 75 Hz on.
+        assert_eq!(at(1, eq::field::TYPE), 1.0);
+        assert_eq!(at(1, eq::field::FREQ), 75.0);
+        assert_eq!(at(1, eq::field::ON), 1.0);
+        // Bands 3-6: bells at 100 / 250 / 1040 / 2500 Hz.
+        for (band, frequency) in [(2, 100.0), (3, 250.0), (4, 1040.0), (5, 2500.0)] {
+            assert_eq!(at(band, eq::field::TYPE), 0.0, "band {}", band + 1);
+            assert_eq!(at(band, eq::field::FREQ), frequency, "band {}", band + 1);
+            assert_eq!(at(band, eq::field::ON), 1.0, "band {}", band + 1);
+        }
+        // Band 7: high shelf 7500 Hz, off in Logic's default.
+        assert_eq!(at(6, eq::field::TYPE), 2.0);
+        assert_eq!(at(6, eq::field::FREQ), 7500.0);
+        assert_eq!(at(6, eq::field::ON), 0.0);
+        // Band 8: high cut found (20000 Hz), but not applied: its on/off index is unproven.
+        assert_eq!(at(7, eq::field::TYPE), 4.0);
+        assert_eq!(at(7, eq::field::FREQ), 20_000.0);
+        assert_eq!(at(7, eq::field::ON), 0.0);
+        // Our four spare bands are off, not hidden defaults.
+        for band in 8..eq::BANDS {
+            assert_eq!(at(band, eq::field::ON), 0.0, "spare band {}", band + 1);
+        }
+        assert_eq!(decoded.bands_on, 6);
+        assert_eq!(state.plugin.kind(), Some(FxKind::ChannelEq));
+        assert_eq!(state.parameter_count, 51);
+        assert!(state.describe().contains("Channel EQ → Channel EQ"), "{}", state.describe());
+    }
+
+    /// A real moved band from `test 3.logicx` (insert 3): 226 Hz / -2.0 dB on band 4 and
+    /// 2620 Hz / +1.9 dB on band 5, with the low cut at 68.5 Hz. The decoded EQ must carry them
+    /// and must not shift them into another band.
+    #[test]
+    fn channel_eq_a_saved_move_lands_on_the_same_band() {
+        use prowave_engine::eq;
+        let mut values = channel_eq_default_state();
+        values[2] = 68.5;
+        values[3] = 2.0;
+        values[4] = 0.71;
+        values[14] = 226.0;
+        values[15] = -2.0;
+        values[18] = 2620.0;
+        values[19] = 1.9;
+        let decoded = channel_eq::decode(&values).expect("decoded");
+        assert_eq!(decoded.params[eq::index(0, eq::field::FREQ)], 68.5);
+        assert_eq!(decoded.params[eq::index(3, eq::field::FREQ)], 226.0);
+        assert_eq!(decoded.params[eq::index(3, eq::field::GAIN)], -2.0);
+        assert_eq!(decoded.params[eq::index(4, eq::field::FREQ)], 2620.0);
+        assert_eq!(decoded.params[eq::index(4, eq::field::GAIN)], 1.9);
+    }
+
+    /// The two things our unit cannot carry are named, not dropped: Logic's Master Gain (no
+    /// output-gain parameter in our Channel EQ) and a high cut at a real frequency (on/off slot
+    /// unproven). Index 33 is the master gain, proven by the CAP-L10 automation capture.
+    #[test]
+    fn channel_eq_master_gain_and_high_cut_are_reported() {
+        use prowave_engine::eq;
+        let mut values = channel_eq_default_state();
+        values[33] = 4.3; // Master Gain +4.3 dB (the CAP-L10 capture)
+        values[30] = 605.0; // a real high cut at 605 Hz
+        let decoded = channel_eq::decode(&values).expect("decoded");
+        assert_eq!(decoded.master_gain_db, Some(4.3));
+        assert_eq!(decoded.params[eq::index(7, eq::field::FREQ)], 605.0);
+        assert_eq!(decoded.params[eq::index(7, eq::field::ON)], 0.0);
+        assert!(
+            decoded.notes.iter().any(|n| n.contains("master gain")),
+            "{:?}",
+            decoded.notes
+        );
+        assert!(
+            decoded
+                .notes
+                .iter()
+                .any(|n| n.contains("high cut at 605 Hz")),
+            "{:?}",
+            decoded.notes
+        );
+    }
+
+    /// Through the insert path the importer actually takes: a Channel EQ insert arrives as our
+    /// Channel EQ with the saved band frequencies, not a default unit.
+    #[test]
+    fn channel_eq_is_applied_through_the_insert_path() {
+        use prowave_engine::eq;
+        let state = StockState::from_insert(&insert(
+            "Channel EQ",
+            Some(preset(&channel_eq_default_state())),
+        ))
+        .expect("decoded");
+        let params = state.plugin.params().expect("an audio effect");
+        assert_eq!(params[eq::index(1, eq::field::FREQ)], 75.0);
+        assert_eq!(state.plugin.kind(), Some(FxKind::ChannelEq));
+    }
+
+    /// A state too short to hold the first band is refused, so the importer keeps the default
+    /// Channel EQ by name instead of pretending to have settings.
+    #[test]
+    fn channel_eq_a_truncated_state_is_refused() {
+        assert_eq!(StockState::decode("Channel EQ", &preset(&[0.0, 0.0])), None);
+        assert_eq!(StockState::decode("Channel EQ", b"not a preset"), None);
+    }    #[test]
     fn another_plug_in_or_a_broken_envelope_is_ignored() {
         assert_eq!(StockState::decode("Compressor", &preset(&[1.0; 10])), None);
         assert_eq!(StockState::decode("ChromaVerb", b"not a preset"), None);

@@ -203,6 +203,91 @@ toggle on) removes all ambiguity.
   `prowave-engine` — it is not on `delivery/main` yet, so the four inserts still report
   unmatched, but now with their settings decoded alongside.
 
+## Channel EQ — decoded (stockmap team, 2026-11-23)
+
+Data: the **three Channel EQ inserts** in a copy of `test 3.logicx` (`GAMETSPP` at 71142,
+201474, 341536 in `Alternatives/000/ProjectData`), the untouched Channel EQ in two channel-strip
+presets of the reference converter (`4 Midi FX plus 2 Audio FX.cst`, `Session Player Track.cst`),
+its `fixtures/channel_eq/ucua_464.bin` (+6 dB on the ~100 Hz band), and the CAP-L9/L10 routing
+captures. Only the copy is read; nothing from the project is committed.
+
+Envelope: flags **0xec**, version 1. The Logic 11 saves declare **51** parameters; the older CST
+presets declare 52 (one appended at the end). `fileSize` is `24 + 4*dataSize + 8`: the last 8
+bytes are a chunk trailer `78 38 50 4c 08 00 00 00` (`x8PL`), so a decoder must clamp to
+`dataSize`, not to the file size (the 52-param fixture is 240 bytes for 208 bytes of floats plus
+the 8-byte trailer).
+
+Layout: **8 bands, four floats each, from index 2** (`freq`, `gain` or `slope`, `Q`, `on`), then
+the **Master Gain at 33**:
+
+| band | type | indices | untouched default |
+|---|---|---|---|
+| 1 | Low Cut | 2–5 | 20 Hz, slope 2, Q 0.71, on |
+| 2 | Low Shelf | 6–9 | 75 Hz, 0 dB, Q 1, on |
+| 3 | Parametric | 10–13 | 100 Hz, 0 dB, Q 0.6, on |
+| 4 | Parametric | 14–17 | 250 Hz, 0 dB, Q 0.3, on |
+| 5 | Parametric | 18–21 | 1040 Hz, 0 dB, Q 0.41, on |
+| 6 | Parametric | 22–25 | 2500 Hz, 0 dB, Q 0.2, on |
+| 7 | High Shelf | 26–29 | 7500 Hz, 0 dB, Q 1, **off** |
+| 8 | High Cut | 30–32 (+on?) | 20000 Hz, slope 4, Q 0.71 |
+
+The three saves decoded side by side (the values that moved are in bold in prose below):
+
+| state | band 1 low cut | band 4 (freq/gain/Q) | band 5 (freq/gain/Q) | band 7 on | band 8 high cut |
+|---|---|---|---|---|---|
+| @71142 | **31.8 Hz** / **slope 8** / **Q 0.57** | 250 / 0 / 0.3 | 1040 / 0 / 0.41 | off | 20000 Hz |
+| @201474 | **216 Hz** / 2 / **2.8** | 250 / 0 / 0.3 | 1040 / 0 / 0.41 | **on** | **605 Hz** |
+| @341536 | **68.5 Hz** / 2 / 0.71 | **226 / -2.0** / 0.3 | **2620 / +1.9** / 0.41 | off | 20000 Hz |
+
+Evidence for the layout: the untouched state (CST defaults and `test 3.logicx`) has exactly the
+frequency sequence 20/75/100/250/1040/2500/7500/20000 Hz at 2/6/10/14/18/22/26/30; the +6 dB
+reference capture moved only index 11 (band 3's gain); the Session Player preset moves 11, 15, 16,
+18, 19, 20, 22, 23, 24 and 27 — the gain/Q/freq of bands 3–7 — and no other band field; the
+`test 3.logicx` moves above land on the same slots. **Master Gain = index 33** is proven by the
+CAP-L10 automation capture: automating Logic's Master Gain to +4.3 dB moved exactly that float
+(`docs/KNOWN-BUGS.md` §36, AU parameter id 32), and it is independently confirmed by three of
+Traven's real projects that carry Channel EQ automation on AU parameter id 32 (cross-team finding
+from `lead-automation`; the state has one leading non-AU float at index 0, so AU id 32 ↔ float
+index 33). Because 33 is the master gain, band 8's own fourth float is *not* its on/off; that slot
+is not located (candidate 34, which is 1 in every save seen). Our decoder therefore leaves the
+high cut off and reports a non-default one.
+
+Copy of the +6 dB capture for band 1: the control is the *~100 Hz* band, and index 10 = 100 Hz /
+index 11 = +6.0 dB, so index 11 is band 3's gain, not band 2's.
+
+> **Discrepancy in the reference converter.** `fl-logic-tests/daw2logic/daw2logic/eq_logic.py`
+> (read-only) says its `PST_BAND_FIELDS` is RE-verified, but it is **misaligned for bands 2–6**:
+> it reads band 2 freq at 18, band 3 at 22, band 4 at 26, band 5 at 30 and band 6 at 35. The
+> real states put band 2 at 6, band 3 at 10, band 4 at 14, band 5 at 18, band 6 at 22, band 7 at
+> 26 and band 8 at 30. Band 1 (`10/11/12/13`) is right. Its own `PST_DEFAULT_FREQS`
+> (`100/250/1040/2500/7500/20000`) lands on 10/14/18/22/26/30, never on its table's slots, so
+> its *write* path would overwrite the wrong band (e.g. writing a 250 Hz band at index 18
+> overwrites band 5's 1040 Hz). Measured on the CST default (52 floats): its slots
+> 18/22/26/30/35 hold 1040/2500/7500/20000/12.2 while its own defaults for those bands are
+> 250/1040/2500/7500/20000 — every one is the *next* band's value again; band 1's slot 10 is the
+> only match. Our decoder uses the measured layout; the phase file's note that the map is
+> "RE-verified" should be read as band 1 only.
+
+Still unproven, and marked so in `crates/prowave-app/src/stock_plugin_map.rs`: band 8's on/off
+(candidate 34), the exact slope unit (value × 6; 2 = 12 dB/oct is the only reading that fits the
+observed 8 = 48 dB/oct), state slots 0–1 and 35–50, and whether the high cut is enabled at all.
+The Tier C capture (`X2B 02 low-cut`, `X2B 03 high-cut`, `X2B 04 output-gain`) pins the rest.
+
+Decoder: `crates/prowave-app/src/stock_plugin_state.rs` (`channel_eq` module and the
+`StockPlugin::ChannelEq` arm). The contract table with the same indices:
+`crates/prowave-app/src/stock_plugin_map.rs`.
+
+## Space Designer's `.pst` is not the version-1 float vector (2026-11-23)
+
+The only stock-unit preset already on the machine is Space Designer's factory
+`/Library/Application Support/Logic/Plug-In Settings/Space Designer/#default.pst`: 10,368 bytes,
+**envelope version 5**, flags 0xe7, `dataSize` 108. The payload is `(10368 - 24) / 4 = 2,586`
+floats for 108 declared parameters, and the first values are 5.69, 2.2e-9, 1.75e19, 1.14e24 —
+the impulse response and its metadata, not a parameter vector. So the Tier 0 `X2B 00 default`
+for Space Designer will not be decodable by the `GAMETSPP` float rules; `x2b_map.py` refuses it
+by name (envelope version 5) instead of diffing garbage. The other five "defaults only" units
+still have no `.pst` on the machine, so their parameter counts remain unknown.
+
 ## Out of scope
 
 - Klopfgeist: instrument `GAME` insert (metronome) — its envelope declares more parameters than
