@@ -123,6 +123,9 @@ pub struct MixerView {
     pub filters: [bool; 8],
     pub wide: bool,
     pub scroll_x: f32,
+    /// The strip a send or an output slot click asked for: selected and scrolled into view by
+    /// the next `show` (see [`destination`]). Taken once.
+    pub scroll_to: Option<StripKey>,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
     /// The effect whose window is open: (track, slot).
@@ -196,6 +199,7 @@ impl Default for MixerView {
             filters: [true; 8],
             wide: false,
             scroll_x: 0.0,
+            scroll_to: None,
             peak_hold: HashMap::new(),
             fx_window: None,
             auto_editor: Default::default(),
@@ -948,20 +952,44 @@ pub fn send_rows_for(p: &Project, keys: &[StripKey]) -> usize {
         + 1
 }
 
-/// The strips the mixer shows, in order: the tracks (or only the selected one), then the
-/// Stereo Out and the Master when their filter buttons are on.
+/// The strips the mixer shows, in Logic's signal-flow order: the tracks in arrange order, then
+/// the Aux strips by bus (one strip per bus — an Aux strip is the strip that plays its bus, so a
+/// bus is never shown twice), then Stereo Out, then the Master. A track's destination is the
+/// strip to its right. `Single` shows only the selected strip.
 fn strip_keys(p: &Project, v: &MixerView) -> Vec<StripKey> {
-    let mut keys: Vec<StripKey> = if p.tracks.is_empty() {
-        Vec::new()
-    } else {
+    let mut keys: Vec<StripKey> = Vec::new();
+    if !p.tracks.is_empty() {
         match v.mode {
-            MixerMode::Single => vec![StripKey::Track(p.selected_track.min(p.tracks.len() - 1))],
-            MixerMode::Tracks | MixerMode::All => (0..p.tracks.len())
-                .filter(|i| strip_visible(p.tracks[*i].kind, &v.filters))
-                .map(StripKey::Track)
-                .collect(),
+            MixerMode::Single => keys.push(StripKey::Track(p.selected_track.min(p.tracks.len() - 1))),
+            MixerMode::Tracks | MixerMode::All => {
+                for i in 0..p.tracks.len() {
+                    let kind = p.tracks[i].kind;
+                    if kind != TrackKind::Aux && strip_visible(kind, &v.filters) {
+                        keys.push(StripKey::Track(i));
+                    }
+                }
+                // The buses, by bus number; the first Aux that listens to a bus is its strip,
+                // and a second Aux on the same bus is not drawn beside it.
+                if v.filters[2] {
+                    let mut aux: Vec<usize> = (0..p.tracks.len())
+                        .filter(|&i| p.tracks[i].kind == TrackKind::Aux)
+                        .collect();
+                    aux.sort_by_key(|&i| (p.aux_bus_of(i), i));
+                    let mut seen: Vec<u16> = Vec::new();
+                    for i in aux {
+                        let bus = p.aux_bus_of(i);
+                        if bus != 0 {
+                            if seen.contains(&bus) {
+                                continue;
+                            }
+                            seen.push(bus);
+                        }
+                        keys.push(StripKey::Track(i));
+                    }
+                }
+            }
         }
-    };
+    }
     if v.filters[5] {
         keys.push(StripKey::StereoOut);
     }
@@ -969,6 +997,18 @@ fn strip_keys(p: &Project, v: &MixerView) -> Vec<StripKey> {
         keys.push(StripKey::Master);
     }
     keys
+}
+
+/// The strip a click on a routing slot goes to: Stereo Out for bus 0, else the Aux strip that
+/// listens to that bus. `None` when no strip listens to it (the click then opens the menu, so
+/// the slot is never dead).
+fn destination(p: &Project, bus: u16) -> Option<StripKey> {
+    if bus == 0 {
+        return Some(StripKey::StereoOut);
+    }
+    (0..p.tracks.len())
+        .find(|&i| p.tracks[i].kind == TrackKind::Aux && p.aux_bus_of(i) == bus)
+        .map(StripKey::Track)
 }
 
 /// How tall the Mixer's bottom panel must be for its channel strips to be whole: the toolbar,
@@ -1119,6 +1159,7 @@ pub mod panel_prefs {
 /// The strip's send slots, one per row: the sends it has, then one empty slot to add another.
 /// `x`, `w` and `top` place the rows (see [`Rows`]).
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn send_slots(
     ui: &Ui,
     g: &Painter,
@@ -1128,6 +1169,8 @@ fn send_slots(
     sends: &mut Vec<SendSlot>,
     uid: egui::Id,
     inactive: bool,
+    aux_buses: &[u16],
+    nav: &mut Option<u16>,
 ) {
     let mut remove = None;
     for k in 0..rows {
@@ -1136,7 +1179,7 @@ fn send_slots(
             vec2(area.width(), 16.0),
         );
         if k < sends.len() {
-            if !send_slot(ui, g, r, &mut sends[k], uid.with(k), inactive) {
+            if !send_slot(ui, g, r, &mut sends[k], uid.with(k), inactive, aux_buses, nav) {
                 remove = Some(k);
             }
         } else if k == sends.len() && sends.len() < MAX_SENDS {
@@ -1167,10 +1210,12 @@ fn send_slots(
     }
 }
 
-/// Logic's send slot: a blue "Bus N" button with a round level knob beside it. Click the slot
-/// to pick a bus; the eye marks a pre-fader send. The engine copies the strip's signal to the
-/// bus, where the Aux strip that listens to it plays it. Returns false when the user chose
-/// "No Send".
+/// Logic's send slot: a blue "Bus N" button with a round level knob beside it, and the eye that
+/// marks a pre-fader send. A plain click on the name takes you to the Aux strip that plays the
+/// bus; the eye is its own click (pre/post) and the knob stays a drag, so the send is still
+/// edited here. Option-click or right-click opens the menu that changes its destination, which
+/// the hover text says. The engine copies the strip's signal to the bus, where the Aux strip
+/// that listens to it plays it. Returns false when the user chose "No Send".
 fn send_slot(
     ui: &Ui,
     g: &Painter,
@@ -1178,6 +1223,8 @@ fn send_slot(
     send: &mut crate::model::SendSlot,
     uid: egui::Id,
     inactive: bool,
+    aux_buses: &[u16],
+    nav: &mut Option<u16>,
 ) -> bool {
     let Some(bus) = send.bus else {
         return false;
@@ -1185,7 +1232,11 @@ fn send_slot(
     let mut keep = true;
     let knob_c = pos2(r.right() - 8.0, r.center().y);
     let slot_r = Rect::from_min_max(r.min, pos2(r.right() - 19.0, r.bottom()));
-    let resp = ui.interact(slot_r, uid, Sense::click());
+    // The eye is its own hit area on the left of the slot; the rest of the name navigates.
+    let eye_r = Rect::from_min_size(slot_r.min, vec2(18.0, slot_r.height()));
+    let label_r = Rect::from_min_max(pos2(slot_r.left() + 18.0, slot_r.top()), slot_r.max);
+    let eye = ui.interact(eye_r, uid.with("pre"), Sense::click());
+    let resp = ui.interact(label_r, uid, Sense::click());
     slot(
         g,
         slot_r,
@@ -1197,14 +1248,54 @@ fn send_slot(
             slot_ink()
         },
     );
+    // Logic's eye marks a pre-fader send; drawn dim when the send is post-fader so the control
+    // is visible in both states (and can be switched in both).
+    let eye_c = eye_r.center();
+    g.circle_stroke(
+        eye_c,
+        4.5,
+        Stroke::new(
+            1.0,
+            if send.pre {
+                slot_ink()
+            } else {
+                palette::palette().label
+            },
+        ),
+    );
     if send.pre {
-        // The eye icon Logic shows on pre-fader sends.
-        let c = pos2(slot_r.left() + 9.0, slot_r.center().y);
-        g.circle_stroke(c, 4.5, Stroke::new(1.0, slot_ink()));
-        g.circle_filled(c, 1.6, slot_ink());
+        g.circle_filled(eye_c, 1.6, slot_ink());
     }
-    hover_wash(ui, slot_r, &resp);
-    egui::Popup::menu(&resp).show(|ui| {
+    hover_wash(ui, label_r, &resp);
+    if eye.clicked() {
+        send.pre = !send.pre;
+    }
+    if eye.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    // A plain click on the name takes you to the bus; the menu is the modifier path, or the
+    // only way when no Aux strip listens to the bus (so the click is never dead).
+    let has_strip = aux_buses.contains(&bus);
+    let alt = ui.input(|i| i.modifiers.alt);
+    if resp.clicked() && !alt && has_strip {
+        *nav = Some(bus);
+    }
+    let want_menu = resp.secondary_clicked()
+        || eye.secondary_clicked()
+        || (resp.clicked() && (alt || !has_strip));
+    let pre_hint = if send.pre {
+        tr("Pre Fader")
+    } else {
+        tr("Post Fader")
+    };
+    eye.on_hover_text(pre_hint);
+    let mut popup = egui::Popup::menu(&resp);
+    if want_menu {
+        popup = popup.open_memory(Some(egui::SetOpenCommand::Toggle));
+    } else if resp.clicked() {
+        popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(false)));
+    }
+    popup.show(|ui| {
         ui.set_min_width(130.0);
         for b in 1..=8u16 {
             if ui
@@ -1225,6 +1316,9 @@ fn send_slot(
             ui.close();
         }
     });
+    resp.on_hover_text(tr(
+        "Click to show the bus this send feeds; Option-click or right-click to change it.",
+    ));
     // Level knob: drag vertically; the indicator sweeps like a pan knob.
     let kresp = ui.interact(
         Rect::from_center_size(knob_c, vec2(16.0, 16.0)),
@@ -2135,6 +2229,13 @@ pub fn channel_strip(
             let half = Rect::from_min_size(empty.min, vec2(empty.width(), empty.height() / 2.0));
             caption(g, half, tr("Audio FX"));
         }
+        // A send or output slot click asks for the strip it feeds (a bus, or Stereo Out). The
+        // buses that have an Aux strip are read first, before the send list is borrowed.
+        let mut nav_bus: Option<u16> = None;
+        let aux_buses: Vec<u16> = (0..p.tracks.len())
+            .filter(|&j| p.tracks[j].kind == TrackKind::Aux)
+            .map(|j| p.aux_bus_of(j))
+            .collect();
         match key {
             // An Aux strip takes its signal from a bus: it has no sends of its own.
             StripKey::Track(i) if p.tracks[i].kind != TrackKind::Aux => {
@@ -2148,6 +2249,8 @@ pub fn channel_strip(
                     &mut p.tracks[i].sends,
                     id(ns, (key, "send")),
                     inactive,
+                    &aux_buses,
+                    &mut nav_bus,
                 );
             }
             StripKey::StereoOut => slot(
@@ -2197,6 +2300,7 @@ pub fn channel_strip(
                     i,
                     out,
                     id(ns, (key, "output")),
+                    &mut nav_bus,
                 );
                 group_slot(ui, g, row(r.group, 16.0), p, i, id(ns, (key, "vca")));
                 let grouped =
@@ -2204,6 +2308,11 @@ pub fn channel_strip(
                 if name_style == NameStyle::Plain && !grouped {
                     caption(g, row(r.group, 16.0), tr("Group"));
                 }
+            }
+        }
+        if let Some(bus) = nav_bus {
+            if let Some(target) = destination(p, bus) {
+                v.scroll_to = Some(target);
             }
         }
         if matches!(key, StripKey::StereoOut | StripKey::Master) {
@@ -2571,7 +2680,10 @@ fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, 
 }
 
 /// A strip's Output slot: Stereo Out or a bus (an Aux strip plays that bus). An Aux strip
-/// always goes to Stereo Out.
+/// always goes to Stereo Out. A plain click takes you to the strip this output runs into (the
+/// bus's Aux strip, or Stereo Out); Option-click or right-click opens the menu that changes it,
+/// which the hover text says. With no strip listening to the bus the click opens that menu, so
+/// the slot is never dead.
 fn output_slot(
     ui: &Ui,
     g: &Painter,
@@ -2580,6 +2692,7 @@ fn output_slot(
     i: usize,
     stereo_out: &str,
     id: egui::Id,
+    nav: &mut Option<u16>,
 ) {
     let current = p.tracks[i].output;
     let text = if current == 0 {
@@ -2593,7 +2706,19 @@ fn output_slot(
     }
     let resp = ui.interact(r, id, Sense::click());
     hover_wash(ui, r, &resp);
-    egui::Popup::menu(&resp).show(|ui| {
+    let dest = destination(p, current);
+    let alt = ui.input(|i| i.modifiers.alt);
+    if resp.clicked() && !alt && dest.is_some() {
+        *nav = Some(current);
+    }
+    let want_menu = resp.secondary_clicked() || (resp.clicked() && (alt || dest.is_none()));
+    let mut popup = egui::Popup::menu(&resp);
+    if want_menu {
+        popup = popup.open_memory(Some(egui::SetOpenCommand::Toggle));
+    } else if resp.clicked() {
+        popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(false)));
+    }
+    popup.show(|ui| {
         ui.set_min_width(120.0);
         if ui
             .selectable_label(current == 0, tr("Stereo Out"))
@@ -2613,6 +2738,9 @@ fn output_slot(
             }
         }
     });
+    resp.on_hover_text(tr(
+        "Click to show the strip this output runs into; Option-click or right-click to change it.",
+    ));
 }
 
 /// An audio strip's Input slot: which inputs the track records, and from which device.
@@ -3334,6 +3462,25 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     v.scroll_x = v
         .scroll_x
         .clamp(0.0, (total_w - strips_area.width() + 8.0).max(0.0));
+    // A send or output slot click asked for a strip: select it and bring it into view. In
+    // `Single` the selection alone is the navigation: that pane shows the selected strip.
+    if let Some(target) = v.scroll_to.take() {
+        if let StripKey::Track(i) = target {
+            if i < p.tracks.len() {
+                p.selected_track = i;
+            }
+        }
+        if let Some(n) = keys.iter().position(|k| *k == target) {
+            let x = 4.0 + n as f32 * (strip_w + GAP);
+            let view = strips_area.width();
+            if x - v.scroll_x < 0.0 || x + strip_w - v.scroll_x > view {
+                v.scroll_x = (x - (view - strip_w) / 2.0).max(0.0);
+            }
+        }
+        v.scroll_x = v
+            .scroll_x
+            .clamp(0.0, (total_w - strips_area.width() + 8.0).max(0.0));
+    }
     let r = rows(body.top(), fx_rows_for(p, &keys), send_rows_for(p, &keys));
 
     // Row labels.
@@ -4322,5 +4469,277 @@ fn reduction_parameter_names_are_matched() {
     }
     for name in ["Gain", "Threshold", "Ratio"] {
         assert!(!is_reduction_param(name), "{name:?} is not a candidate");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod signal_flow_tests {
+    use super::*;
+    use egui::PointerButton;
+
+    /// Track 0 → Bus 3; tracks 1 and 2 send to Bus 3; a second Aux on Bus 3 (never shown) and
+    /// one on Bus 4. Exactly the acceptance shape.
+    fn acceptance_project() -> Project {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for _ in 0..3 {
+            p.add_track(TrackKind::Audio);
+        }
+        let bus3 = p.add_track(TrackKind::Aux);
+        p.tracks[bus3].aux_bus = 3;
+        let dup = p.add_track(TrackKind::Aux);
+        p.tracks[dup].aux_bus = 3;
+        let bus4 = p.add_track(TrackKind::Aux);
+        p.tracks[bus4].aux_bus = 4;
+        p.tracks[0].output = 3;
+        p.tracks[1].sends = vec![SendSlot {
+            bus: Some(3),
+            level: 0.5,
+            pre: false,
+        }];
+        p.tracks[2].sends = vec![SendSlot {
+            bus: Some(3),
+            level: 0.5,
+            pre: true,
+        }];
+        p
+    }
+
+    /// `n` audio tracks and one Aux for Bus 3 at the end, so the bus starts off screen.
+    fn long_project(n: usize) -> Project {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for _ in 0..n {
+            p.add_track(TrackKind::Audio);
+        }
+        let aux = p.add_track(TrackKind::Aux);
+        p.tracks[aux].aux_bus = 3;
+        p.tracks[0].sends = vec![SendSlot {
+            bus: Some(3),
+            level: 0.5,
+            pre: false,
+        }];
+        p
+    }
+
+    fn run(h: &mut crate::ui_test::Harness, p: &mut Project, s: &mut UiState, n: usize) {
+        for _ in 0..n {
+            h.frame(vec![], |ui| show(ui, p, s, &Meters::default()));
+        }
+    }
+
+    /// Rows of the mixer at `TOOLBAR_H`, from the keys on show.
+    fn rows_now(p: &Project, s: &UiState) -> Rows {
+        let keys = strip_keys(p, &s.mixer);
+        rows(TOOLBAR_H, fx_rows_for(p, &keys), send_rows_for(p, &keys))
+    }
+
+    /// The left of strip `n`, as `show` places it.
+    fn strip_left(s: &UiState, n: usize) -> f32 {
+        LABEL_W + 4.0 + n as f32 * (72.0 + GAP) - s.mixer.scroll_x
+    }
+
+    #[test]
+    fn strips_run_in_signal_flow_order_and_a_bus_is_shown_once() {
+        let p = acceptance_project();
+        let s = UiState::new();
+        let keys = strip_keys(&p, &s.mixer);
+        assert_eq!(
+            keys,
+            vec![
+                StripKey::Track(0),
+                StripKey::Track(1),
+                StripKey::Track(2),
+                StripKey::Track(3),
+                StripKey::Track(5),
+                StripKey::StereoOut,
+                StripKey::Master,
+            ],
+            "tracks in arrange order, then the buses by number: the first Aux on Bus 3 wins, \
+             the second is not shown, Bus 4 follows"
+        );
+        assert_eq!(
+            keys.iter()
+                .filter(|k| **k == StripKey::Track(3) || **k == StripKey::Track(4))
+                .count(),
+            1,
+            "one strip per bus"
+        );
+    }
+
+    #[test]
+    fn a_project_with_no_aux_shows_tracks_then_stereo_out_and_invents_nothing() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Audio);
+        p.add_track(TrackKind::Instrument);
+        let s = UiState::new();
+        let keys = strip_keys(&p, &s.mixer);
+        assert_eq!(
+            keys,
+            vec![
+                StripKey::Track(0),
+                StripKey::Track(1),
+                StripKey::StereoOut,
+                StripKey::Master,
+            ],
+            "no bus strip is invented"
+        );
+        assert!(destination(&p, 3).is_none(), "nothing listens to Bus 3");
+        assert_eq!(destination(&p, 0), Some(StripKey::StereoOut));
+    }
+
+    #[test]
+    fn single_still_shows_only_the_selected_strip() {
+        let mut p = acceptance_project();
+        let mut s = UiState::new();
+        s.mixer.mode = MixerMode::Single;
+        p.selected_track = 2;
+        // Single keeps its existing shape: the selected strip and Stereo Out, no bus column.
+        assert_eq!(
+            strip_keys(&p, &s.mixer),
+            vec![StripKey::Track(2), StripKey::StereoOut]
+        );
+    }
+
+    #[test]
+    fn clicking_a_send_takes_you_to_the_bus_strip_and_scrolls_it_into_view() {
+        let mut p = long_project(20);
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows_now(&p, &s);
+        // Track 0's send slot: the name part, past the 18-point eye, 8 in from the strip's left.
+        let send = pos2(strip_left(&s, 0) + 4.0 + 24.0, r.sends + 8.0);
+        h.click(send, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 2);
+        assert_eq!(p.selected_track, 20, "Bus 3's Aux strip is selected");
+        assert!(s.mixer.scroll_x > 0.0, "the strip was scrolled into view");
+        let left = strip_left(&s, 20);
+        assert!(
+            left >= LABEL_W - 1.0 && left + 72.0 <= 1400.0 + 1.0,
+            "the bus strip is on screen: {left}"
+        );
+    }
+
+    #[test]
+    fn clicking_an_output_takes_you_to_its_bus_or_to_stereo_out() {
+        let mut p = long_project(20);
+        p.tracks[0].output = 3;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows_now(&p, &s);
+        let out = pos2(strip_left(&s, 0) + 20.0, r.output + 8.0);
+        h.click(out, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 2);
+        assert_eq!(p.selected_track, 20, "the bus it runs into is selected");
+        assert!(s.mixer.scroll_x > 0.0, "and scrolled into view");
+
+        // The same slot with the output on Stereo Out brings Stereo Out into view; the
+        // selection does not jump to a track.
+        p.tracks[0].output = 0;
+        p.selected_track = 0;
+        s.mixer.scroll_x = 0.0;
+        let r = rows_now(&p, &s);
+        let out = pos2(strip_left(&s, 0) + 20.0, r.output + 8.0);
+        h.click(out, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 2);
+        assert_eq!(p.selected_track, 0, "no track was selected");
+        assert!(s.mixer.scroll_x > 0.0, "Stereo Out was scrolled into view");
+    }
+
+    #[test]
+    fn a_slot_whose_bus_has_no_strip_opens_its_menu_instead_of_doing_nothing() {
+        let mut p = acceptance_project();
+        // Bus 7 has no Aux strip: a plain click on the send's name must still do something.
+        p.tracks[0].sends = vec![SendSlot {
+            bus: Some(7),
+            level: 0.5,
+            pre: false,
+        }];
+        p.tracks[0].output = 5;
+        let before = p.selected_track;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows_now(&p, &s);
+        let strip = strip_left(&s, 0);
+        h.click(
+            pos2(strip + 4.0 + 24.0, r.sends + 8.0),
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the send menu opened for a bus with no strip"
+        );
+        assert_eq!(p.selected_track, before, "and nothing was selected");
+        // Close it, then the Output slot: same fallback.
+        h.click(
+            pos2(20.0, 20.0),
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        let r = rows_now(&p, &s);
+        h.click(
+            pos2(strip + 4.0 + 20.0, r.output + 8.0),
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the output menu opened for a bus with no strip"
+        );
+    }
+
+    #[test]
+    fn the_send_is_still_edited_in_place_after_the_click() {
+        let mut p = acceptance_project();
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows_now(&p, &s);
+        let strip = strip_left(&s, 1);
+        // The eye toggles the send pre/post where it sits.
+        h.click(
+            pos2(strip + 4.0 + 8.0, r.sends + 8.0),
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(p.tracks[1].sends[0].pre, "the eye switched it to pre-fader");
+        // The level knob is still a drag: up 30 points raises the send, and the click on the
+        // name (which takes you to the bus) does not take the knob away.
+        let knob = pos2(strip + 4.0 + 64.0 - 8.0, r.sends + 8.0);
+        let before = p.tracks[1].sends[0].level;
+        h.drag(
+            &[knob, knob - vec2(0.0, 30.0)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            p.tracks[1].sends[0].level > before,
+            "the level knob still drags: {}",
+            p.tracks[1].sends[0].level
+        );
+        // A plain click on the name navigates; the menu is on Option-click.
+        h.click(
+            pos2(strip + 4.0 + 24.0, r.sends + 8.0),
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert_eq!(p.selected_track, 3, "the name click went to Bus 3");
+        assert!(
+            !egui::Popup::is_any_open(&h.ctx),
+            "a plain click does not open the send menu"
+        );
+        h.click_with(
+            pos2(strip + 4.0 + 24.0, r.sends + 8.0),
+            egui::Modifiers {
+                alt: true,
+                ..egui::Modifiers::NONE
+            },
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "Option-click opens the menu that changes the send"
+        );
     }
 }

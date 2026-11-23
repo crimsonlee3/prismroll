@@ -1359,3 +1359,6 @@ Favourite this folder = Lisää tämä kansio suosikkeihin
 This folder is no longer there. = Tätä kansiota ei ole enää olemassa.
 added {} at bar {} = {} lisätty tahtiin {}
 imported the audio file = Äänitiedosto tuotu
+Post Fader = Faderin jälkeen
+Click to show the bus this send feeds; Option-click or right-click to change it. = Napsauta näyttääksesi bussin, johon tämä lähetys menee; muuta Option-napsautuksella tai oikealla napsautuksella.
+Click to show the strip this output runs into; Option-click or right-click to change it. = Napsauta näyttääksesi kanavan, johon tämä lähtö menee; muuta Option-napsautuksella tai oikealla napsautuksella.

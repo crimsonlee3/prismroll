@@ -1359,3 +1359,6 @@ Favourite this folder = Idagdag ang folder na ito sa Mga Paborito
 This folder is no longer there. = Wala na ang folder na ito.
 added {} at bar {} = Idinagdag ang {} sa bar {}
 imported the audio file = Na-import na ang audio file
+Post Fader = Post-fader
+Click to show the bus this send feeds; Option-click or right-click to change it. = I-click para ipakita ang bus na pinapakain ng send na ito; Option-click o right-click para baguhin.
+Click to show the strip this output runs into; Option-click or right-click to change it. = I-click para ipakita ang strip na pinapasok ng output na ito; Option-click o right-click para baguhin.

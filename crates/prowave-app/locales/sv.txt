@@ -1359,3 +1359,6 @@ Favourite this folder = Lägg till den här mappen i favoriter
 This folder is no longer there. = Den här mappen finns inte längre.
 added {} at bar {} = {} tillagd i takt {}
 imported the audio file = Ljudfilen importerades
+Post Fader = Efter fader
+Click to show the bus this send feeds; Option-click or right-click to change it. = Klicka för att visa bussen som den här senden går till; Option-klicka eller högerklicka för att ändra.
+Click to show the strip this output runs into; Option-click or right-click to change it. = Klicka för att visa kanalremsan som den här utgången går till; Option-klicka eller högerklicka för att ändra.

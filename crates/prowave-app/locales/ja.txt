@@ -1359,3 +1359,6 @@ Favourite this folder = このフォルダをお気に入りに追加
 This folder is no longer there. = このフォルダはもう存在しません。
 added {} at bar {} = {} を {} 小節に追加しました
 imported the audio file = オーディオファイルを読み込みました
+Post Fader = ポストフェーダー
+Click to show the bus this send feeds; Option-click or right-click to change it. = クリックでこの送信が送られるバスを表示します。変更するには Option クリックまたは右クリックします。
+Click to show the strip this output runs into; Option-click or right-click to change it. = クリックでこの出力が接続されるチャンネルストリップを表示します。変更するには Option クリックまたは右クリックします。

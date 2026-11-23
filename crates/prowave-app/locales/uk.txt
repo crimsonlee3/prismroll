@@ -1359,3 +1359,6 @@ Favourite this folder = Додати цю теку до улюблених
 This folder is no longer there. = Цієї теки більше немає.
 added {} at bar {} = {} додано на такт {}
 imported the audio file = Аудіофайл імпортовано
+Post Fader = Після фейдера
+Click to show the bus this send feeds; Option-click or right-click to change it. = Натисніть, щоб показати шину, до якої йде цей надсил; щоб змінити — Option-клік або правий клік.
+Click to show the strip this output runs into; Option-click or right-click to change it. = Натисніть, щоб показати канал, до якого йде цей вихід; щоб змінити — Option-клік або правий клік.

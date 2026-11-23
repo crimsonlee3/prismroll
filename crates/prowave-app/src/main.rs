@@ -3608,6 +3608,36 @@ fn main() -> eframe::Result {
                 }
                 app.ui.show_mixer = false;
             }
+            // `--screenshot` picture of the mixer's signal-flow order
+            // (`PROWAVE_SHOT_SCENE=mixflow`): track 1 runs into Bus 3, tracks 2 and 3 send to
+            // it, and the Bus 3 strip sits to the right of the tracks, selected.
+            if app.shot.is_some()
+                && std::env::var("PROWAVE_SHOT_SCENE").as_deref() == Ok("mixflow")
+            {
+                use crate::model::{SendSlot, TrackKind};
+                let aux = app.project.add_track(TrackKind::Aux);
+                app.project.tracks[aux].aux_bus = 3;
+                app.project.tracks[aux].name = "Bus 3".into();
+                app.project.tracks[aux].color = egui::Color32::from_rgb(0x2a, 0xa8, 0xa8);
+                if app.project.tracks.len() > 2 {
+                    app.project.tracks[0].output = 3;
+                    app.project.tracks[1].sends = vec![SendSlot {
+                        bus: Some(3),
+                        level: 0.55,
+                        pre: false,
+                    }];
+                    app.project.tracks[2].sends = vec![SendSlot {
+                        bus: Some(3),
+                        level: 0.35,
+                        pre: true,
+                    }];
+                }
+                app.project.selected_track = aux;
+                app.ui.mixer.mode = crate::mixer::MixerMode::Tracks;
+                app.ui.mixer.scroll_x = 0.0;
+                app.ui.show_mixer = true;
+                app.ui.bottom = Bottom::Mixer;
+            }
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();
                 app.ui.browser.favourites = file_browser::FolderFavourites::load();

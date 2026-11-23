@@ -1359,3 +1359,6 @@ Favourite this folder = Ajouter ce dossier aux favoris
 This folder is no longer there. = Ce dossier n'existe plus.
 added {} at bar {} = {} ajouté à la mesure {}
 imported the audio file = Fichier audio importé
+Post Fader = Post-fader
+Click to show the bus this send feeds; Option-click or right-click to change it. = Cliquez pour afficher le bus alimenté par cet envoi ; Option-cliquez ou faites un clic droit pour le modifier.
+Click to show the strip this output runs into; Option-click or right-click to change it. = Cliquez pour afficher la tranche vers laquelle cette sortie va ; Option-cliquez ou faites un clic droit pour la modifier.
