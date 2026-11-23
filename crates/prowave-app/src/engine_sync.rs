@@ -662,7 +662,8 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
 struct AudioLayout {
     tracks: usize,
     /// File, track, start, edits, and the part of the file played (start frame, length; a
-    /// non-destructive start trim moves the start and shortens the length).
+    /// non-destructive start trim moves the start and shortens the length, and an end trim
+    /// shortens the length: the region's end cuts its playback without changing the recording).
     clips: Vec<(std::path::PathBuf, u16, u64, String, u64, Option<u64>)>,
 }
 
@@ -677,13 +678,50 @@ fn clip_edit(p: &Project, t: &Track, r: &Region) -> prowave_engine::ClipEdit {
     }
 }
 
+/// The part of its file region `r` streams, with the region's length on the timeline applied:
+/// trimming the end in hides the rest of the file *without changing the recording*, so the
+/// stream must stop at the region's new end (and dragging the end back out plays the rest
+/// again). A reversed region plays its part backwards, so it is the part's first frames that
+/// a shortened end hides.
+///
+/// [`Region::audio_span`] alone cannot say this: it knows the part of the file the region
+/// holds, not how far the region runs, so a stream built from it plays on after the region
+/// ends — the "cut-out audio is still heard" bug.
+pub(crate) fn audio_span_in(
+    map: &prowave_engine::TempoMap,
+    p: &Project,
+    r: &Region,
+) -> Option<prowave_engine::FileSpan> {
+    let a = r.audio.as_ref()?;
+    let mut span = r.audio_span()?;
+    let start = p.region_start_beats(r);
+    let end = p.region_end_beats(r);
+    let secs = (map.seconds_at(end) - map.seconds_at(start)).max(0.0);
+    let rate = f64::from(a.file.sample_rate.max(1));
+    let region_frames = (secs * rate).round() as u64;
+    let part_len = span.len.unwrap_or(a.file.frames.saturating_sub(span.start));
+    let played = part_len.min(region_frames);
+    if played == part_len {
+        return Some(span);
+    }
+    // The region is shorter than its part (its end was trimmed in): stop the stream there.
+    if r.params.reverse {
+        // Reversed playback starts at the part's last frame and runs back to its first, so the
+        // frames an end trim hides are the part's first ones.
+        span.start = span.start.saturating_add(part_len - played);
+    }
+    span.len = (span.start != 0 || played != a.file.frames).then_some(played);
+    Some(span)
+}
+
 fn audio_layout(p: &Project) -> AudioLayout {
+    let map = p.tempo_map();
     AudioLayout {
         tracks: p.tracks.len(),
         clips: playing_regions(p)
             .filter_map(|(track, t, r, origin)| {
                 let a = r.audio.as_ref()?;
-                let span = r.audio_span()?;
+                let span = audio_span_in(&map, p, r)?;
                 // Gain, fades and reverse are set when a clip starts streaming.
                 let edit = format!("{:?}", clip_edit(p, t, r));
                 Some((
@@ -704,6 +742,7 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
     let streamed = playing_regions(p)
         .filter(|(_, _, r, _)| r.audio.is_some())
         .count();
+    let map = p.tempo_map();
     let clips = playing_regions(p)
         .filter_map(|(track, t, r, origin)| {
             let a = r.audio.as_ref()?;
@@ -713,7 +752,7 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
                 origin,
                 clip_edit(p, t, r),
                 streamed,
-                r.audio_span()?,
+                audio_span_in(&map, p, r)?,
             ))
         })
         .collect();
@@ -2543,6 +2582,7 @@ mod tests {
     fn render_audio(p: &Project, secs: f64) -> Vec<f32> {
         use prowave_engine::{DiskThread, EngineCore, Shared, RING_BLOCKS_MAX};
         let disk = DiskThread::spawn();
+        let map = p.tempo_map();
         let clips: Vec<prowave_engine::AudioClip> = playing_regions(p)
             .filter_map(|(track, t, r, origin)| {
                 let file = &r.audio.as_ref()?.file;
@@ -2553,7 +2593,7 @@ mod tests {
                     origin,
                     clip_edit(p, t, r),
                     RING_BLOCKS_MAX,
-                    r.audio_span()?,
+                    audio_span_in(&map, p, r)?,
                 ))
             })
             .collect();
@@ -2641,6 +2681,150 @@ mod tests {
         );
         let after = render_audio(&p, 0.6);
         assert_eq!(before, after, "trimming out and back is null");
+    }
+
+    /// Ends region 0 of track 0 at `end_beat` the way the Smart Tool's end trim does: the region
+    /// is shorter, the recording is untouched (so dragging the end back out reveals it again).
+    fn trim_end_to(p: &mut Project, end_beat: f64) {
+        let start_bar = p.tracks[0].regions[0].start_bar;
+        let end_bar = p.beats_to_bar(end_beat) as f32;
+        p.tracks[0].regions[0].len_bars = (end_bar - (start_bar - 1.0)).max(1.0 / 64.0);
+        p.song_rev += 1;
+    }
+
+    /// Renders 1.5 s of the project plus a whole-region reference, cuts the region's end, and
+    /// checks three things: the kept audio is the same samples as before the cut, the removed
+    /// audio is silent, and dragging the end back out restores the original rendering.
+    #[test]
+    fn a_trimmed_end_audio_region_goes_silent_where_it_was_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_project(dir.path());
+        // A one-bar region at 120 BPM is two seconds, as long as the file: it plays it all.
+        p.tracks[0].regions[0].len_bars = 1.0;
+        let whole = render_audio(&p, 1.5);
+        let edge = OUT_RATE as usize; // the cut will be one second in
+        assert!(
+            whole[..(1.4 * f64::from(OUT_RATE)) as usize]
+                .iter()
+                .any(|x| x.abs() > 0.1),
+            "the whole region sounds"
+        );
+        // Cut the end in to half a bar: one second at 120 BPM. The second second is removed.
+        trim_end_to(&mut p, 2.0);
+        let trimmed = render_audio(&p, 1.5);
+        let keep = (0.05 * f64::from(OUT_RATE)) as usize..edge - 2400; // 50 ms..0.95 s
+        for i in keep {
+            assert!(
+                (trimmed[i] - whole[i]).abs() < 1e-4,
+                "kept frame {i}: {} vs {}",
+                trimmed[i],
+                whole[i]
+            );
+        }
+        assert!(
+            trimmed[..edge / 2].iter().any(|x| x.abs() > 0.1),
+            "the kept audio still sounds"
+        );
+        let after = edge + 2400..(1.4 * f64::from(OUT_RATE)) as usize; // 1.05..1.4 s
+        assert!(
+            trimmed[after.clone()].iter().all(|x| *x == 0.0),
+            "the removed audio must be silent, heard {}",
+            trimmed[after].iter().filter(|x| **x != 0.0).count()
+        );
+        // Dragging the end back out is non-destructive: exactly the samples as before the cut.
+        trim_end_to(&mut p, 4.0);
+        assert_eq!(
+            whole,
+            render_audio(&p, 1.5),
+            "the end trim is undone by dragging it back"
+        );
+    }
+
+    /// The part of its file an audio region streams follows the region's own length: an end
+    /// trim shortens the stream (and reversing runs the same part backwards, so an end trim
+    /// hides the part's first frames), and a region longer than its file streams the file.
+    #[test]
+    fn the_streamed_span_follows_the_regions_end() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.tempo = 120.0;
+        let t = p.add_track(TrackKind::Audio);
+        let file = prowave_engine::AudioFile {
+            path: "tone.wav".into(),
+            sample_rate: 44_100,
+            frames: 88_200, // 2 s: one bar at 120 BPM
+            channels: 2,
+        };
+        p.tracks[t].regions.push(Region {
+            name: "tone".into(),
+            start_bar: 1.0,
+            len_bars: 1.0,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            audio: Some(crate::model::AudioRegion::whole(file, Default::default())),
+            params: crate::model::RegionParams::default(),
+            generated: None,
+        });
+        let span = |p: &Project| audio_span_in(&p.tempo_map(), p, &p.tracks[t].regions[0]);
+        assert_eq!(span(&p), Some(prowave_engine::FileSpan::default()));
+        // Half a bar: one second of the two-second file streams, and the end trim can be undone.
+        p.tracks[t].regions[0].len_bars = 0.5;
+        assert_eq!(
+            span(&p),
+            Some(prowave_engine::FileSpan {
+                start: 0,
+                len: Some(44_100)
+            })
+        );
+        p.tracks[t].regions[0].len_bars = 1.0;
+        assert_eq!(span(&p), Some(prowave_engine::FileSpan::default()));
+        // A region longer than its file plays the file (the region's silent tail is not audio).
+        p.tracks[t].regions[0].len_bars = 2.0;
+        assert_eq!(span(&p), Some(prowave_engine::FileSpan::default()));
+        // Reversed, the same part runs backwards: a shortened end hides the part's first frames,
+        // so its playback still begins at the file's last frame.
+        p.tracks[t].regions[0].len_bars = 0.5;
+        p.tracks[t].regions[0].params.reverse = true;
+        assert_eq!(
+            span(&p),
+            Some(prowave_engine::FileSpan {
+                start: 44_100,
+                len: Some(44_100)
+            })
+        );
+    }
+
+    #[test]
+    fn deleting_a_slice_of_audio_goes_silent_where_it_was_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_project(dir.path());
+        p.tracks[0].regions[0].len_bars = 1.0; // the two-second file fills the region
+        let whole = render_audio(&p, 1.5);
+        // Slice at beat 2 (one second in) and delete the right piece: the Smart Tool's slice
+        // and Delete.
+        let mut v = crate::tracks_area::TracksView::default();
+        p.position_beats = 2.0;
+        let right = crate::region_edit::split_at(&mut p, 0, 0, 2.0).expect("the slice");
+        v.select_only(0, right);
+        crate::tracks_area::delete_selected(&mut p, &mut v);
+        assert_eq!(p.tracks[0].regions.len(), 1, "the piece is gone");
+        let cut = render_audio(&p, 1.5);
+        let edge = OUT_RATE as usize; // the cut is one second in
+        for i in (0.05 * f64::from(OUT_RATE)) as usize..edge - 2400 {
+            assert!(
+                (cut[i] - whole[i]).abs() < 1e-4,
+                "kept frame {i}: {} vs {}",
+                cut[i],
+                whole[i]
+            );
+        }
+        assert!(
+            cut[edge + 2400..(1.4 * f64::from(OUT_RATE)) as usize]
+                .iter()
+                .all(|x| *x == 0.0),
+            "the deleted piece must be silent"
+        );
     }
 
     /// Removes the content offset field from a saved project's JSON, as a project file written

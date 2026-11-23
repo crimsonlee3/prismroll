@@ -91,6 +91,50 @@ impl FlexEdit {
         self.markers.is_empty() && self.pitch.is_empty()
     }
 
+    /// Stretches the sound this edit makes to `target` seconds, keeping its pitch (Logic Pro:
+    /// Option-drag a region's edge time-stretches it with Flex Time instead of hiding content).
+    /// Every moment of the result moves to `moment * factor`; a final marker just before the
+    /// recording's end makes the result exactly `target` seconds long. Moments the edit already
+    /// moved keep their places relative to each other, so an existing Flex edit stays intact.
+    pub fn stretch_to(&mut self, target: f64) {
+        let source = self.original.duration_secs();
+        let current = self.length();
+        if !(source > 1e-4 && current > 1e-4 && target.is_finite() && target > 1e-4) {
+            return;
+        }
+        let factor = (target / current).clamp(1.0 / 32.0, 32.0);
+        for m in &mut self.markers {
+            m.dst *= factor;
+        }
+        for p in &mut self.pitch {
+            p.start *= factor;
+            p.end *= factor;
+        }
+        let target = (current * factor).max(1e-4);
+        // A point just before the recording's end: after the last marker the recording goes on
+        // at its own speed, so the tail lands exactly on the new end.
+        let eps = (source * 1e-3).clamp(0.002, 0.02).min(source * 0.5);
+        let at_src = source - eps;
+        let at_dst = target - eps;
+        if at_src <= 0.002 || at_dst <= 0.002 {
+            return;
+        }
+        let n = self.markers.len();
+        // The marker after the one being placed may not pass it (the map never goes back).
+        let free = n < 2 || self.markers[n - 2].dst < at_dst - 1e-3;
+        if n > 0 && self.markers[n - 1].src >= at_src - 1e-3 {
+            // An existing marker at the end moves to the new end.
+            if free {
+                self.markers[n - 1].dst = at_dst;
+            }
+        } else if free {
+            self.markers.push(WarpPoint {
+                src: at_src,
+                dst: at_dst,
+            });
+        }
+    }
+
     /// Where moment `src` of the recording plays, in seconds from the region's start.
     pub fn place_of(&self, src: f64) -> f64 {
         let mut prev = WarpPoint { src: 0.0, dst: 0.0 };
@@ -181,6 +225,32 @@ fn recording_of(a: &AudioRegion) -> AudioFile {
     a.flex
         .as_ref()
         .map_or_else(|| a.file.clone(), |f| f.original.clone())
+}
+
+/// The length in seconds of the sound region `r` of track `t` plays now, if the Option+trim
+/// time stretch can be applied to it: the region must play its whole recording at its natural
+/// length (the case of a region imported or recorded whole). A piece of a split, a
+/// start-trimmed region and an end-trimmed region play only part of their recording, and their
+/// stretch would have to be rendered for that part alone, which Flex cannot do yet: Option
+/// dragging those trims by hiding content, as a plain drag does.
+pub fn stretchable_len(p: &Project, t: usize, r: usize) -> Option<f64> {
+    let region = p.tracks.get(t)?.regions.get(r)?;
+    let a = region.audio.as_ref()?;
+    if region.audio_plays_part() {
+        return None;
+    }
+    let natural = a
+        .flex
+        .as_ref()
+        .map_or_else(|| a.file.duration_secs(), FlexEdit::length);
+    if natural <= 0.002 {
+        return None;
+    }
+    let map = p.tempo_map();
+    let secs = (map.seconds_at(p.region_end_beats(region))
+        - map.seconds_at(p.region_start_beats(region)))
+    .max(0.0);
+    ((secs - natural).abs() <= 0.002).then_some(natural)
 }
 
 /// The name of a Flex mode, translated.
@@ -1198,5 +1268,82 @@ mod tests {
         settle(&mut q, &mut s);
         assert!(q.tracks[t].regions.is_empty());
         settle(&mut p, &mut s);
+    }
+
+    /// An audio file of `secs` of silence: the stretch tests only need its length and samples.
+    fn audio_file(dir: &std::path::Path, secs: f64) -> AudioFile {
+        let wav = dir.join(format!("tone-{secs}.wav"));
+        write_clicks(&wav, &[], secs);
+        AudioFile::open(&wav).unwrap()
+    }
+
+    #[test]
+    fn stretch_to_makes_the_edit_the_target_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = audio_file(dir.path(), 2.0);
+        let input = file.read_stereo().unwrap();
+        // A two-second recording stretched to one second: the Flex output is half as long.
+        let mut edit = FlexEdit::new(file.clone(), FlexMode::Rhythmic);
+        edit.stretch_to(1.0);
+        assert!(!edit.is_neutral(), "a stretch moves the sound");
+        assert!((edit.length() - 1.0).abs() < 1e-6, "{}", edit.length());
+        let out = prowave_engine::warp(&input, file.sample_rate, &edit.markers, edit.mode);
+        let frames = out.len() / 2;
+        assert!(
+            (frames as i64 - 44_100).abs() < 220,
+            "the engine makes {frames} frames, not one second"
+        );
+        // The same recording stretched to four seconds: twice as long.
+        let mut longer = FlexEdit::new(file.clone(), FlexMode::Rhythmic);
+        longer.stretch_to(4.0);
+        assert!((longer.length() - 4.0).abs() < 1e-6, "{}", longer.length());
+        let out = prowave_engine::warp(&input, file.sample_rate, &longer.markers, longer.mode);
+        let frames = out.len() / 2;
+        assert!(
+            (frames as i64 - 176_400).abs() < 440,
+            "the engine makes {frames} frames, not four seconds"
+        );
+    }
+
+    #[test]
+    fn stretching_again_scales_the_edit_that_is_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = audio_file(dir.path(), 2.0);
+        let mut edit = FlexEdit::new(file, FlexMode::Rhythmic);
+        edit.markers = markers_from([(0.5, 0.5), (1.0, 1.0)]);
+        edit.stretch_to(4.0);
+        // Every moment moved to twice its place, and the result is four seconds long.
+        assert!(
+            (edit.markers[0].dst - 1.0).abs() < 1e-6,
+            "{:?}",
+            edit.markers
+        );
+        assert!(
+            (edit.markers[1].dst - 2.0).abs() < 1e-6,
+            "{:?}",
+            edit.markers
+        );
+        assert!((edit.length() - 4.0).abs() < 1e-6, "{}", edit.length());
+        // And a stretch back halves it again.
+        edit.stretch_to(2.0);
+        assert!((edit.length() - 2.0).abs() < 1e-6, "{}", edit.length());
+        assert!(
+            (edit.markers[0].dst - 0.5).abs() < 1e-6,
+            "{:?}",
+            edit.markers[0]
+        );
+    }
+
+    #[test]
+    fn a_bad_target_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = audio_file(dir.path(), 2.0);
+        let mut edit = FlexEdit::new(file, FlexMode::Rhythmic);
+        let before = edit.length();
+        for target in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            edit.stretch_to(target);
+            assert!((edit.length() - before).abs() < 1e-9, "{target}");
+            assert!(edit.markers.is_empty(), "{target}");
+        }
     }
 }
