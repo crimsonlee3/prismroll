@@ -1356,3 +1356,5 @@ unavailable = nepasiekiamas
 Remove this folder from Favourites = Pašalinti šį aplanką iš mėgstamų
 Favourite this folder = Pridėti šį aplanką prie mėgstamų
 This folder is no longer there. = Šio aplanko nebėra.
+added {} at bar {} = {} pridėta prie takto {}
+imported the audio file = Garso failas importuotas

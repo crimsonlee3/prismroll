@@ -1356,3 +1356,5 @@ unavailable = 利用不可
 Remove this folder from Favourites = このフォルダをお気に入りから削除
 Favourite this folder = このフォルダをお気に入りに追加
 This folder is no longer there. = このフォルダはもう存在しません。
+added {} at bar {} = {} を {} 小節に追加しました
+imported the audio file = オーディオファイルを読み込みました

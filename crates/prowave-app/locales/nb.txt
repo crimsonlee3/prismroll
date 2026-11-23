@@ -1356,3 +1356,5 @@ unavailable = utilgjengelig
 Remove this folder from Favourites = Fjern denne mappen fra favoritter
 Favourite this folder = Legg denne mappen til i favoritter
 This folder is no longer there. = Denne mappen finnes ikke lenger.
+added {} at bar {} = {} lagt til i takt {}
+imported the audio file = Lydfilen er importert

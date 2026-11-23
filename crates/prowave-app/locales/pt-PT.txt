@@ -1356,3 +1356,5 @@ unavailable = indisponível
 Remove this folder from Favourites = Remover esta pasta dos favoritos
 Favourite this folder = Adicionar esta pasta aos favoritos
 This folder is no longer there. = Esta pasta já não existe.
+added {} at bar {} = {} adicionado no compasso {}
+imported the audio file = Ficheiro de áudio importado

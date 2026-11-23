@@ -1356,3 +1356,5 @@ unavailable = недоступно
 Remove this folder from Favourites = Вилучити цю теку з улюблених
 Favourite this folder = Додати цю теку до улюблених
 This folder is no longer there. = Цієї теки більше немає.
+added {} at bar {} = {} додано на такт {}
+imported the audio file = Аудіофайл імпортовано

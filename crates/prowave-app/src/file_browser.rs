@@ -113,6 +113,12 @@ pub struct BrowserView {
 }
 
 impl BrowserView {
+    /// Opens `tab` at `dir`, for the picture scenes and the tests.
+    pub fn open_at(&mut self, tab: Tab, dir: impl Into<PathBuf>) {
+        self.open = Some(tab);
+        self.dirs[tab.index()] = Some(dir.into());
+    }
+
     /// A control bar button: opens its pane, or closes it when it is the one on show.
     pub fn toggle(&mut self, tab: Tab) {
         // The folder is remembered: reopening the pane does not send you back to the start.

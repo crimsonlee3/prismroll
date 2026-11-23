@@ -1356,3 +1356,5 @@ unavailable = niedostępny
 Remove this folder from Favourites = Usuń ten folder z ulubionych
 Favourite this folder = Dodaj ten folder do ulubionych
 This folder is no longer there. = Ten folder już nie istnieje.
+added {} at bar {} = {} dodano w takcie {}
+imported the audio file = Zaimportowano plik audio

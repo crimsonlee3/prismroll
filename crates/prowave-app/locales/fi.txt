@@ -1356,3 +1356,5 @@ unavailable = ei saatavilla
 Remove this folder from Favourites = Poista tämä kansio suosikeista
 Favourite this folder = Lisää tämä kansio suosikkeihin
 This folder is no longer there. = Tätä kansiota ei ole enää olemassa.
+added {} at bar {} = {} lisätty tahtiin {}
+imported the audio file = Äänitiedosto tuotu

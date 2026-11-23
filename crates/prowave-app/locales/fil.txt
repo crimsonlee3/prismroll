@@ -1356,3 +1356,5 @@ unavailable = hindi available
 Remove this folder from Favourites = Alisin ang folder na ito sa Mga Paborito
 Favourite this folder = Idagdag ang folder na ito sa Mga Paborito
 This folder is no longer there. = Wala na ang folder na ito.
+added {} at bar {} = Idinagdag ang {} sa bar {}
+imported the audio file = Na-import na ang audio file

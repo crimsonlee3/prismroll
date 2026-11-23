@@ -63,6 +63,16 @@ pub fn target_at(
     })
 }
 
+/// The dragged audio file's length in bars from the start of the song, for the ghost's width.
+/// `None` when the file cannot be read (a MIDI file, or a missing one).
+pub fn length_bars(p: &Project, path: &std::path::Path) -> Option<f64> {
+    let file = prowave_engine::AudioFile::open(path).ok()?;
+    let end = p
+        .tempo_map()
+        .advance(p.bar_to_beats(0.0), file.duration_secs());
+    Some((p.beats_to_bar(end)).max(0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,11 +133,27 @@ mod tests {
         let (p, rows) = rig();
         let beat_px = 62.0 / 4.0;
         assert!(
-            target_at(&p, &rows, lanes(), Vec2::ZERO, beat_px, Pos2::new(10.0, 100.0)).is_none(),
+            target_at(
+                &p,
+                &rows,
+                lanes(),
+                Vec2::ZERO,
+                beat_px,
+                Pos2::new(10.0, 100.0)
+            )
+            .is_none(),
             "over the track headers"
         );
         assert!(
-            target_at(&p, &rows, lanes(), Vec2::ZERO, beat_px, Pos2::new(400.0, 470.0)).is_none(),
+            target_at(
+                &p,
+                &rows,
+                lanes(),
+                Vec2::ZERO,
+                beat_px,
+                Pos2::new(400.0, 470.0)
+            )
+            .is_none(),
             "below the last track"
         );
     }

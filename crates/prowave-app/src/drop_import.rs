@@ -78,6 +78,53 @@ pub fn quick_sampler_for(p: &Project, ti: usize, path: &Path) -> Option<SamplerS
     Some(source(path, default_root(p, ti)?, false))
 }
 
+/// Carries out a drop that does not ask: a MIDI file becomes tracks; an audio file lands on the
+/// audio track under the pointer at the bar the preview showed, or adds a new track at the
+/// playhead when it was dropped over nothing. Returns the status line and the region to select.
+pub fn import(
+    p: &mut Project,
+    path: &Path,
+    target: Option<DropTarget>,
+    ctx: &egui::Context,
+) -> (String, Option<(usize, usize)>) {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("the file")
+        .to_string();
+    if crate::midi_file::is_midi_path(path) {
+        return (
+            match crate::midi_file::import_path(p, path) {
+                Ok(n) => format!("added {n} tracks"),
+                Err(e) => format!("cannot import: {e}"),
+            },
+            None,
+        );
+    }
+    // Only an audio track takes the region at the bar; anywhere else grows a track, as before.
+    let audio_target = target.filter(|t| {
+        p.tracks
+            .get(t.track)
+            .is_some_and(|tr| tr.kind == TrackKind::Audio)
+    });
+    if let Some(t) = audio_target {
+        return match crate::import::place_audio_region(p, path, t.track, t.bar, ctx) {
+            Ok(ri) => (
+                trf("added {} at bar {}", &[&name, &t.bar]),
+                Some((t.track, ri)),
+            ),
+            Err(e) => (trf("cannot import {}: {}", &[&name, &e]), None),
+        };
+    }
+    match crate::import::import_audio(p, path, ctx) {
+        Ok(()) => (
+            tr("imported the audio file").to_string(),
+            Some((p.tracks.len().saturating_sub(1), 0)),
+        ),
+        Err(e) => (trf("cannot import {}: {}", &[&name, &e]), None),
+    }
+}
+
 /// The Quick Sampler source for a file, at `root`, looping when `looped`.
 fn source(path: &Path, root: u8, looped: bool) -> SamplerSource {
     SamplerSource::Audio {
@@ -106,10 +153,7 @@ pub fn apply(p: &mut Project, ask: &QuickSamplerAsk, choice: QuickChoice) -> Str
                 let looped = matches!(opt.quick.mode, QuickMode::Loop | QuickMode::Sustain);
                 let source = source(&ask.path, opt.root, looped);
                 crate::inspector::use_sampler_with(p, ask.track, source, opt.quick);
-                trf(
-                    "{} is this track's Quick Sampler (Optimized)",
-                    &[&name],
-                )
+                trf("{} is this track's Quick Sampler (Optimized)", &[&name])
             }
             None => trf(
                 "Cannot analyse {}; the track keeps its instrument.",
@@ -297,10 +341,18 @@ mod tests {
         std::fs::write(&file, tone_wav(4_800, 48_000, 4_800, 220.0)).unwrap();
         let (mut p, _) = rig();
         let before = std::fs::read(&file).unwrap();
-        let status = apply(&mut p, &QuickSamplerAsk::new(&file, 0), QuickChoice::Original);
+        let status = apply(
+            &mut p,
+            &QuickSamplerAsk::new(&file, 0),
+            QuickChoice::Original,
+        );
         assert!(status.contains("Original"), "{status}");
         let sampler = p.tracks[0].sampler.as_ref().expect("the track now samples");
-        assert_eq!(sampler.quick, crate::model::QuickSampler::default(), "no shaping");
+        assert_eq!(
+            sampler.quick,
+            crate::model::QuickSampler::default(),
+            "no shaping"
+        );
         assert!(
             matches!(&sampler.source, SamplerSource::Audio { root: 60, .. }),
             "middle C, as before"
@@ -310,7 +362,11 @@ mod tests {
         let zones = crate::sampler_load::build_zones_with(&sampler.source, Some(sampler.quick))
             .expect("zones");
         assert_eq!(zones[0].sample.frames, raw.frames);
-        assert_eq!(std::fs::read(&file).unwrap(), before, "the file is untouched");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the file is untouched"
+        );
     }
 
     #[test]
@@ -329,19 +385,29 @@ mod tests {
         assert!(status.contains("Optimized"), "{status}");
         let sampler = p.tracks[0].sampler.as_ref().expect("the track now samples");
         let q = sampler.quick;
-        assert!(q.start > 0.1 && q.start < 0.3, "the lead silence is cut: {}", q.start);
-        assert!(q.end > 0.7 && q.end < 0.9, "the tail silence is cut: {}", q.end);
+        assert!(
+            q.start > 0.1 && q.start < 0.3,
+            "the lead silence is cut: {}",
+            q.start
+        );
+        assert!(
+            q.end > 0.7 && q.end < 0.9,
+            "the tail silence is cut: {}",
+            q.end
+        );
         assert_eq!(q.mode, QuickMode::Loop, "a steady tone has a loop");
         assert!(q.normalise, "the loudness is optimized");
         let SamplerSource::Audio { root, .. } = &sampler.source else {
             panic!("an audio sample");
         };
         assert_eq!(*root, 57, "the detected root, A3");
-        assert_eq!(q.tune_cents, 0.0, "the root key carries the pitch, nothing is retuned");
+        assert_eq!(
+            q.tune_cents, 0.0,
+            "the root key carries the pitch, nothing is retuned"
+        );
 
         // The sampler really sounds A3 on that key: about 220 cycles a second.
-        let zones =
-            crate::sampler_load::build_zones_with(&sampler.source, Some(q)).expect("zones");
+        let zones = crate::sampler_load::build_zones_with(&sampler.source, Some(q)).expect("zones");
         assert_eq!(zones[0].root_key, 57);
         let mut sampler = Sampler::new(zones, 48_000.0, prowave_engine::sampler::defaults());
         sampler.note_on(57, 100);
@@ -363,18 +429,24 @@ mod tests {
         let mut s = UiState::new();
         s.quick_sampler_ask = Some(QuickSamplerAsk::new(&file, 0));
         let mut h = Harness::new(700.0, 700.0);
-        h.frame(vec![egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        }], |ui| {
-            let ctx = ui.ctx().clone();
-            show(&ctx, &mut p, &mut s);
-        });
+        h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            |ui| {
+                let ctx = ui.ctx().clone();
+                show(&ctx, &mut p, &mut s);
+            },
+        );
         assert!(s.quick_sampler_ask.is_none(), "the question closed");
-        assert!(p.tracks[0].sampler.is_none(), "the track kept its instrument");
+        assert!(
+            p.tracks[0].sampler.is_none(),
+            "the track kept its instrument"
+        );
     }
 
     #[test]
@@ -393,7 +465,9 @@ mod tests {
                 show(&ctx, &mut p, &mut s);
             });
         }
-        let (_, optimised) = h.find_label_rect("Optimized").expect("the Optimized choice");
+        let (_, optimised) = h
+            .find_label_rect("Optimized")
+            .expect("the Optimized choice");
         let _ = h.find_label_rect("Original").expect("the Original choice");
         let _ = h.find_label_rect("Cancel").expect("Cancel");
         let at = optimised.center();

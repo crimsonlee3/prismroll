@@ -1356,3 +1356,5 @@ unavailable = no disponible
 Remove this folder from Favourites = Quitar esta carpeta de Favoritos
 Favourite this folder = Añadir esta carpeta a Favoritos
 This folder is no longer there. = Esta carpeta ya no existe.
+added {} at bar {} = {} añadido en el compás {}
+imported the audio file = Archivo de audio importado

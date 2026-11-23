@@ -616,7 +616,13 @@ impl App {
                 self.ui.quick_sampler_ask =
                     Some(drop_import::QuickSamplerAsk::new(path.to_path_buf(), track));
             }
-            drop_import::Plan::Import => self.import(path, ctx),
+            drop_import::Plan::Import => {
+                let (status, select) = drop_import::import(&mut self.project, path, target, ctx);
+                if let Some((t, r)) = select {
+                    self.ui.tracks.select_only(t, r);
+                }
+                self.ui.status = Some(status);
+            }
         }
     }
 
@@ -3563,6 +3569,43 @@ fn main() -> eframe::Result {
                 }
                 app.saved = file_commands::content(&app.project);
                 app.history.reset(&app.project);
+            }
+            // `--screenshot` takes one picture of the app; `PROWAVE_SHOT_SCENE=drop` freezes a
+            // drag over the Tracks area in it, for the picture of the ghost, the lit track and
+            // the insertion line. The browser shows a folder made up in the temp folder, never
+            // one of the user's, and a shot run loads none of his settings.
+            if app.shot.is_some() && std::env::var("PROWAVE_SHOT_SCENE").as_deref() == Ok("drop")
+            {
+                let dir = std::env::temp_dir().join("prowave-shots").join("browser");
+                let _ = std::fs::create_dir_all(&dir);
+                let rate = 48_000u32;
+                let frames = (4.0 * f64::from(rate)) as usize;
+                let mut v = Vec::with_capacity(frames * 2);
+                for i in 0..frames {
+                    let t = i as f32 / rate as f32;
+                    let env = (t * 40.0).min(1.0) * (-(t % 0.5) * 6.0).exp() * 0.5;
+                    let s = env * (std::f32::consts::TAU * 82.41 * t).sin();
+                    v.push(s);
+                    v.push(s * 0.96);
+                }
+                let wav = dir.join("Bass Loop 4.wav");
+                let written = prowave_engine::write_wav(&wav, &v, rate).is_ok();
+                for name in ["Kick 01.wav", "Snare 02.wav", "Vox Take 3.wav"] {
+                    let _ = std::fs::write(dir.join(name), b"");
+                }
+                app.ui
+                    .browser
+                    .open_at(crate::file_browser::Tab::Files, dir);
+                if written {
+                    let track = app
+                        .project
+                        .tracks
+                        .iter()
+                        .position(|t| t.kind == crate::model::TrackKind::Audio)
+                        .unwrap_or(0);
+                    app.ui.tracks.shot_drag = Some((track, 5, wav));
+                }
+                app.ui.show_mixer = false;
             }
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();

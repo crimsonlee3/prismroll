@@ -1356,3 +1356,5 @@ unavailable = tidak tersedia
 Remove this folder from Favourites = Hapus folder ini dari Favorit
 Favourite this folder = Tambahkan folder ini ke Favorit
 This folder is no longer there. = Folder ini sudah tidak ada.
+added {} at bar {} = {} ditambahkan pada bar {}
+imported the audio file = File audio diimpor

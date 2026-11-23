@@ -1356,3 +1356,5 @@ unavailable = otillgänglig
 Remove this folder from Favourites = Ta bort den här mappen från favoriter
 Favourite this folder = Lägg till den här mappen i favoriter
 This folder is no longer there. = Den här mappen finns inte längre.
+added {} at bar {} = {} tillagd i takt {}
+imported the audio file = Ljudfilen importerades
