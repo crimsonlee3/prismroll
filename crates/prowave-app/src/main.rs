@@ -1690,9 +1690,8 @@ impl eframe::App for App {
                 self.ui.underruns_seen = 0;
             }
             self.ui.was_playing = self.project.playing;
-            let underruns = sync.underruns();
-            if underruns > self.ui.underruns_seen {
-                self.ui.underruns_seen = underruns;
+            if let Some(underruns) = underrun_notice(sync.underruns(), &mut self.ui.underruns_seen)
+            {
                 self.ui.status = Some(i18n::trf(
                     "disk too slow: {} underruns",
                     &[&underruns],
@@ -2973,6 +2972,19 @@ fn print_help() {
     println!("A .prowave path opens that project; other paths are imported as audio files.");
 }
 
+/// The streaming-underrun count to report, or `None` when there is nothing new to say. The
+/// counter is cumulative since playback started (see `EngineSync::reset_underruns`), so the
+/// status line speaks once per episode instead of being rewritten every frame — the defect that
+/// showed Traven the same "71" on every project he opened.
+fn underrun_notice(current: u32, seen: &mut u32) -> Option<u32> {
+    if current > *seen {
+        *seen = current;
+        Some(current)
+    } else {
+        None
+    }
+}
+
 fn main() -> eframe::Result {
     // The Plugin Manager reads each plug-in library in a copy of this program, so a plug-in
     // that crashes or hangs does not take the app with it: print what is in it and go.
@@ -3951,4 +3963,32 @@ fn live_focus(p: &Project, s: &UiState) -> Option<usize> {
     p.tracks
         .iter()
         .position(|t| t.inserts.iter().any(|i| i.hosted == plugin))
+}
+
+#[cfg(test)]
+mod underrun_notice_tests {
+    use super::underrun_notice;
+
+    /// One message per episode: the count grows once, speaks once, and stays quiet until it
+    /// grows again — the old code re-stated it every frame from a session-cumulative counter.
+    #[test]
+    fn the_underrun_line_speaks_once_per_episode() {
+        let mut seen = 0;
+        assert_eq!(underrun_notice(5, &mut seen), Some(5));
+        assert_eq!(seen, 5, "what was reported is remembered");
+        assert_eq!(underrun_notice(5, &mut seen), None, "no growth, nothing to say");
+        assert_eq!(underrun_notice(9, &mut seen), Some(9));
+        assert_eq!(seen, 9);
+        assert_eq!(underrun_notice(0, &mut seen), None, "a reset says nothing either");
+        assert_eq!(seen, 9, "a smaller count does not rewind what we reported");
+    }
+
+    /// Starting playback clears both halves, so a new take starts from zero.
+    #[test]
+    fn a_fresh_start_begins_from_zero() {
+        let mut seen = 0;
+        assert_eq!(underrun_notice(71, &mut seen), Some(71));
+        seen = 0; // what the play transition does, with the counter reset in the engine
+        assert_eq!(underrun_notice(3, &mut seen), Some(3), "the new take reports its own count");
+    }
 }
