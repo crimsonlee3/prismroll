@@ -420,3 +420,76 @@ Tooltip keeps the words either way, so the symbol is never the only explanation.
   search field still narrows the list and keeps the menu open.
 - **Size:** S–M. Goes to the plug-in lead with Q10, same files.
 
+---
+
+## Q16 — Freeze a track
+
+> "I don't know if you have a freeze function in here … similar to Studio One … that's worth thinking
+> about."
+
+**Traven, 2026-11-23**, while chasing crackles on a project with heavy third-party instruments
+(Acoustica TH5/TH8). Logic's Freeze renders a track — instrument and effects — to audio and stops
+running its plug-ins, so a heavy instrument costs nothing while the track plays. Ours has no freeze at
+all.
+
+Decided (phase lead):
+1. **Freeze is per track and reversible**, with the two Logic modes: *source only* (instrument rendered,
+   effects still live) and *full* (instrument and effects rendered). Start with **full**, which is what
+   answers his problem.
+2. **A frozen track keeps its sound, its level, its sends and its automation.** The rendered audio is an
+   ordinary file in the project's cache, so the track plays exactly as it did, minus the CPU.
+3. **The interface must never lie about it**: the strip shows frozen, the plug-ins are dimmed and not
+   clickable while frozen, and unfreezing restores them. Editing a region or a plug-in while frozen
+   either thaws automatically or refuses with a reason — never silently ignores the edit.
+4. **PDC stays correct**: the rendered audio carries the same latency the live chain reported, or the
+   track slides against its neighbours. That check belongs in the acceptance, not in a bug report.
+
+- **Where:** rendering off-line per track (the bounce path already exists), `model::Track` (frozen state
+  and the render's file), `mixer.rs` strip UI, `project_io` (persist frozen + file), `engine_sync`.
+- **Size:** L. The biggest single item on this list; it should be its own programme, not a Friday job.
+
+---
+
+## Q17 — Disable a plug-in so it leaves RAM, not just bypass it
+
+> "we need like a disable plugin version so that it's like not loaded in the RAM … not only can you turn
+> a plugin off you can disable it."
+
+Two states, and we only have the first:
+
+- **Bypass** (we have it on effects: `model::Insert.bypass`): the plug-in stays loaded and still costs
+  its memory; audio passes through it.
+- **Disable / deactivate** (we do not have it): the instance is **unloaded**, its RAM and any background
+  work released, and the slot stays in the rack greyed so it can be enabled again. Studio One's
+  "deactivate" is the model he named; Logic does not really have this, which is why he asked for the
+  Studio One behaviour specifically.
+
+Decided: a third state per insert and per instrument — **off / bypassed / disabled** — where *disabled*
+drops the hosted instance (`hosted_plugins` rack slot) so the memory goes back, and enabling it reloads
+with its saved state. The project file must remember which plug-ins were disabled, so opening a project
+does not re-load everything a user turned off.
+
+- **Where:** `model::Insert` (state, not a bool), `hosted_plugins` (drop the instance, keep the slot),
+  `engine_sync` (skip a disabled insert in the chain), mixer/fx UI (the third state), `project_io`.
+- **Accept:** disabling a heavy AU drops its memory (measured, not asserted by reading a flag), audio
+  still plays through the empty slot, enabling it restores the plug-in with its settings, and the state
+  survives save and reopen.
+- **Size:** M.
+
+---
+
+## Q18 — The Instrument slot has no power switch
+
+> "I don't think I even see a turnoff button for VST instruments, like third party instruments, or even
+> probably instruments in general."
+
+True: effects have a bypass, the **instrument** slot does not have an on/off at all, so a third-party
+instrument cannot be silenced without removing it. That is a gap in the same family as Q17 and much
+smaller: a power control on the Instrument slot that stops the instrument being fed (and, with Q17,
+optionally unloads it), leaving the plug-in and its settings in place.
+
+- **Where:** `mixer.rs` / inspector instrument slot, `model::Track` (the state), `engine_sync`.
+- **Accept:** the control turns a hosted instrument off and back on without losing its settings; a muted
+  instrument produces silence while its track's effects still work; the state survives save.
+- **Size:** S.
+
