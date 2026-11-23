@@ -43,6 +43,15 @@ struct Slot {
     saved: Option<Vec<u8>>,
     /// Why the plug-in could not be loaded.
     error: Option<String>,
+    /// The load was tried and refused: the slot is not tried again on its own. A plug-in that
+    /// cannot start used to be re-loaded on every frame it was asked for, and each attempt
+    /// costs enough (a file open, a sandbox start) that the engine's command queue filled up
+    /// and the disk thread starved: `lead-performance` measured 1,565 `refused` warnings in
+    /// 15 s on `Unlimited 134`. It is now tried once per activation (a new slot, a project open,
+    /// a rescan, or [`retry_refused`]), and logged once.
+    refused: bool,
+    /// How many times a load was attempted, for the tests that hold a refused plug-in to one.
+    attempts: u32,
     /// The catalog generation (see [`Rack::generation`]) at which a missing plug-in was last
     /// found installed and tried: it is not tried again until the catalog changes.
     checked: Option<u64>,
@@ -205,6 +214,8 @@ pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
         rate: 0.0,
         saved,
         error: None,
+        refused: false,
+        attempts: 0,
         checked: None,
     });
     rack.slots.len() as u32
@@ -320,33 +331,49 @@ impl prowave_engine::BlockInstrument for HostedInstrument {
 /// The plug-in in rack slot `plugin`, loaded at `sample_rate` if it is not yet, for the audio
 /// thread; `None` if it cannot be loaded.
 fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
-    with_slot(plugin, |slot| {
-        if slot.instance.is_none() || slot.rate != sample_rate {
-            let state = match &slot.instance {
-                Some(old) => old.save_state(),
-                None => slot.saved.clone(),
-            };
-            let in_process = slot.in_process;
-            match load_as(&slot.info, sample_rate, in_process) {
-                Ok(instance) => {
-                    if let Some(state) = &state {
-                        instance.load_state(state);
-                    }
-                    slot.instance = Some(instance);
-                    slot.error = None;
+    let mut rack = rack();
+    let index = (plugin as usize).checked_sub(1)?;
+    let generation = rack.generation;
+    let slot = rack.slots.get_mut(index)?;
+    // Refused once, and asked for again by a frame that is building its chain: no second
+    // attempt. There is nothing to load, and trying again here is what made the storm.
+    if slot.refused && slot.instance.is_none() {
+        return None;
+    }
+    if slot.instance.is_none() || slot.rate != sample_rate {
+        slot.attempts = slot.attempts.saturating_add(1);
+        let state = match &slot.instance {
+            Some(old) => old.save_state(),
+            None => slot.saved.clone(),
+        };
+        let in_process = slot.in_process;
+        match load_as(&slot.info, sample_rate, in_process) {
+            Ok(instance) => {
+                if let Some(state) = &state {
+                    instance.load_state(state);
                 }
-                Err(error) => {
-                    tracing::warn!(plugin = %slot.info.name, %error, "plug-in not loaded");
-                    slot.instance = None;
-                    slot.saved = state;
-                    slot.error = Some(error.to_string());
-                }
+                slot.instance = Some(instance);
+                slot.error = None;
+                slot.refused = false;
             }
-            slot.rate = sample_rate;
+            Err(error) => {
+                // Logged once per activation: the frame that builds a chain asks for a
+                // refused plug-in every time it is built, and the log was part of the cost.
+                if !slot.refused {
+                    tracing::warn!(plugin = %slot.info.name, %error, "plug-in not loaded");
+                }
+                slot.instance = None;
+                slot.saved = state;
+                slot.error = Some(error.to_string());
+                slot.refused = true;
+                // Not tried again until the catalog changes (a scan) or someone asks
+                // ([`retry_refused`]).
+                slot.checked = Some(generation);
+            }
         }
-        slot.instance.as_ref().map(Instance::processor)
-    })
-    .flatten()
+        slot.rate = sample_rate;
+    }
+    slot.instance.as_ref().map(Instance::processor)
 }
 
 /// Loads a plug-in in a process of its own, started from this program (`main` hands such a
@@ -418,6 +445,33 @@ fn due(last: &Mutex<Option<std::time::Instant>>, every: std::time::Duration) -> 
 /// the engine at its next rebuild (see [`revision`]), with the state the project gave it.
 pub fn retry_missing() {
     rack().retry();
+}
+
+/// Asks the refused plug-ins to try again **once**. A refused plug-in is otherwise left alone:
+/// it passes the sound through and keeps its name, and the reason is on its slot. This is the
+/// "explicit action" the retry waits for — a Rescan in the Plugin Manager, or a project reload
+/// (which opens fresh slots anyway).
+pub fn retry_refused() {
+    let mut rack = rack();
+    let mut again = false;
+    for slot in &mut rack.slots {
+        if slot.refused {
+            slot.refused = false;
+            slot.error = None;
+            slot.attempts = 0;
+            again = true;
+        }
+    }
+    if again {
+        rack.revision += 1;
+        rack.wake();
+    }
+}
+
+/// Whether plug-in `plugin` was tried and refused: it passes the sound through and is not tried
+/// again until someone asks ([`retry_refused`]). Its reason is in [`error`].
+pub fn refused(plugin: u32) -> bool {
+    with_slot(plugin, |slot| slot.refused).unwrap_or(false)
 }
 
 /// Counts the slots that became loadable again. The engine compares it with the last value it
@@ -917,6 +971,11 @@ pub fn scan(again: bool) {
             _ => rack.scan = Scan::Running(0, 0),
         }
     }
+    if again {
+        // The Plugin Manager's Rescan is the explicit ask: a plug-in that was refused gets one
+        // more try (a plug-in installed since, or one that has been fixed).
+        retry_refused();
+    }
     if !again {
         // The cache is small, so reading it here is quick. A file that is gone is left out now.
         let cached: Vec<Scanned> = read_cache()
@@ -993,6 +1052,18 @@ fn run_scan(again: bool) {
 mod tests {
     use super::*;
 
+    /// Serialises the tests that put a refused plug-in in the shared rack: [`retry_refused`] is a
+    /// whole-rack ask, so one test must not clear another's slot.
+    fn slot_tests() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// How many times a load was attempted for `plugin`, wherever its slot is in the shared rack.
+    fn attempts(plugin: u32) -> u32 {
+        with_slot(plugin, |slot| slot.attempts).unwrap_or(0)
+    }
+
     fn info(name: &str) -> PluginInfo {
         PluginInfo {
             format: Format::Clap,
@@ -1041,6 +1112,7 @@ mod tests {
 
     #[test]
     fn a_plugin_that_is_not_installed_passes_the_sound_and_keeps_its_state() {
+        let _slot_tests = slot_tests();
         let mut missing = info("Missing");
         missing.path = PathBuf::from("/nonexistent/missing.clap");
         let plugin = add(&missing, Some(vec![1, 2, 3]));
@@ -1106,9 +1178,92 @@ mod tests {
             rate: 0.0,
             saved: Some(vec![9]),
             error: error.map(str::to_string),
+            refused: error.is_some(),
+            attempts: 0,
             checked: None,
             in_process: true,
         }
+    }
+
+
+    /// `lead-performance`, `Unlimited 134`: 1,565 `refused` warnings in 15 s (~104/s) and
+    /// `disk_load` pinned at 1.0000. A chain is built every frame while the engine cannot take
+    /// it, and every one of those builds tried to load the plug-in again. A refused plug-in is
+    /// now tried **once** per activation: the count does not grow across frames, and it still
+    /// passes the sound through with the state the project gave it.
+    #[test]
+    fn a_refused_plug_in_is_tried_once_and_not_again_across_frames() {
+        let _slot_tests = slot_tests();
+        let mut broken = info("HalfTime");
+        broken.path = PathBuf::from("/nonexistent/halftime.clap");
+        let plugin = add(&broken, Some(vec![7, 8]));
+        for frame in 0..20 {
+            let _ = fx(plugin, false, 48_000.0);
+            let attempts = attempts(plugin);
+            assert_eq!(
+                attempts, 1,
+                "the plug-in was attempted {attempts} times by frame {frame}, not once"
+            );
+        }
+        assert!(refused(plugin), "the slot is marked refused");
+        assert!(error(plugin).is_some(), "and keeps the reason");
+        assert_eq!(
+            state(plugin),
+            Some(vec![7, 8]),
+            "and the state the project gave it"
+        );
+    }
+
+    /// A refused plug-in tries once more on an explicit ask — and only once.
+    #[test]
+    fn an_explicit_ask_tries_a_refused_plug_in_once_more() {
+        let _slot_tests = slot_tests();
+        let mut broken = info("HalfTime");
+        broken.path = PathBuf::from("/nonexistent/halftime.clap");
+        let plugin = add(&broken, None);
+        let _ = fx(plugin, false, 48_000.0);
+        assert_eq!(attempts(plugin), 1);
+        assert!(refused(plugin), "the first attempt refused it");
+
+        retry_refused();
+        assert!(!refused(plugin), "the explicit ask clears the mark");
+        assert!(error(plugin).is_none(), "and the reason");
+        let _ = fx(plugin, false, 48_000.0);
+        assert_eq!(
+            attempts(plugin),
+            1,
+            "one attempt after the ask, then refused again"
+        );
+        assert!(refused(plugin));
+        for _ in 0..5 {
+            let _ = fx(plugin, false, 48_000.0);
+        }
+        assert_eq!(
+            attempts(plugin),
+            1,
+            "the frames after that do not try again"
+        );
+    }
+
+    /// The once-a-second look for missing plug-ins must not resurrect an installed plug-in that
+    /// refused to start: that would be one load attempt a second, forever.
+    #[test]
+    fn a_refused_plug_in_is_not_resurrected_by_the_missing_plug_in_look() {
+        let mut installed = info("HalfTime");
+        installed.path = PathBuf::from("/plug-ins/halftime.clap");
+        let mut slot = slot_for(installed.clone(), Some("not a plug-in that can start"));
+        slot.refused = true;
+        slot.checked = Some(0);
+        let mut test_rack = rack_with(vec![slot], vec![installed]);
+        assert_eq!(test_rack.scan, Scan::Done);
+        test_rack.retry();
+
+        assert_eq!(test_rack.revision, 0, "nothing to rebuild");
+        assert!(
+            test_rack.slots[0].error.is_some() && test_rack.slots[0].refused,
+            "still refused: an installed plug-in that would not start waits for an explicit ask"
+        );
+        assert_eq!(test_rack.slots[0].attempts, 0, "and was not tried again");
     }
 
     #[test]

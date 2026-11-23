@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = प्लग-�
 disk too slow: {} audio gaps this play, worst {:.0} ms = डिस्क बहुत धीमी: इस प्लेबैक में {} अंतराल, सबसे बड़ा {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = सिस्टम ओवरलोड: ऑडियो कॉलबैक को अपने समय का {:.0}% चाहिए था
 the audio device glitched: {} xruns this play = ऑडियो डिवाइस ने दिक्कत दी: इस प्लेबैक में {} xruns
+Plug-in could not start = प्लग-इन शुरू नहीं हो सका

@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = Piilotettu liit
 disk too slow: {} audio gaps this play, worst {:.0} ms = levy liian hidas: {} katkosta tällä toistolla, pisin {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = järjestelmän ylikuormitus: äänen callback tarvitsi {:.0} % ajastaan
 the audio device glitched: {} xruns this play = äänilaite pätki: {} xrunia tällä toistolla
+Plug-in could not start = Liitännäistä ei voitu käynnistää

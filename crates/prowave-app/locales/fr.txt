@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = Masqué dans le
 disk too slow: {} audio gaps this play, worst {:.0} ms = disque trop lent : {} coupures sur cette lecture, la pire de {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = surcharge système : le callback audio a eu besoin de {:.0} % de son temps
 the audio device glitched: {} xruns this play = l'appareil audio a décroché : {} xruns sur cette lecture
+Plug-in could not start = Le plug-in n'a pas pu démarrer

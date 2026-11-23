@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = Disembunyikan d
 disk too slow: {} audio gaps this play, worst {:.0} ms = disk terlalu lambat: {} jeda pada pemutaran ini, terburuk {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = sistem kelebihan beban: callback audio butuh {:.0}% waktunya
 the audio device glitched: {} xruns this play = perangkat audio tersendat: {} xrun pada pemutaran ini
+Plug-in could not start = Plug-in tidak dapat dimulai

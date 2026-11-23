@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = プラグイン
 disk too slow: {} audio gaps this play, worst {:.0} ms = ディスクが遅すぎます：この再生で {} 回の途切れ、最長 {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = システム過負荷：オーディオコールバックが時間の {:.0}% を必要としました
 the audio device glitched: {} xruns this play = オーディオデバイスが途切れました：この再生で {} 回の xrun
+Plug-in could not start = プラグインを起動できませんでした

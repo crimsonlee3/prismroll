@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = Прихова�
 disk too slow: {} audio gaps this play, worst {:.0} ms = диск надто повільний: {} розривів у цьому відтворенні, найдовший {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = перевантаження системи: аудіо-колбеку знадобилося {:.0} % його часу
 the audio device glitched: {} xruns this play = аудіопристрій збився: {} xruns у цьому відтворенні
+Plug-in could not start = Не вдалося запустити плагін

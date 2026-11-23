@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = Paslėpta papil
 disk too slow: {} audio gaps this play, worst {:.0} ms = diskas per lėtas: {} pertraukų šiame atkūrime, ilgiausia {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = sistemos perkrova: garso callback'ui reikėjo {:.0} % jo laiko
 the audio device glitched: {} xruns this play = garso įrenginys sutriko: {} xrun šiame atkūrime
+Plug-in could not start = Papildinio paleisti nepavyko

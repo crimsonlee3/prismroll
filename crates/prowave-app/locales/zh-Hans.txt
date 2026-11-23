@@ -1383,3 +1383,4 @@ Hidden from the plug-in menus. Click to list this one instead. = 已从插件菜
 disk too slow: {} audio gaps this play, worst {:.0} ms = 磁盘太慢：本次播放有 {} 次中断，最长 {:.0} ms
 system overload: the audio callback needed {:.0}% of its time = 系统过载：音频回调需要其时间的 {:.0}%
 the audio device glitched: {} xruns this play = 音频设备出现故障：本次播放有 {} 次 xrun
+Plug-in could not start = 插件无法启动
