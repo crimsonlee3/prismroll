@@ -3,6 +3,61 @@
 What changed in each Pro Wave release. The release workflow copies the section of the version
 being released into the GitHub Release notes, so keep one `## <version>` heading per release.
 
+## 0.4.0
+
+### Logic projects open and work
+
+✅ **Tempo curves keep every point:** a project whose tempo changes after bar 1 used to arrive at a single
+tempo; every point is now read, so a two-point change plays at the times Logic stores.
+
+✅ **Markers and the cycle:** marker names (including the RTF a Logic rename writes) and the cycle
+locators reach the project.
+
+✅ **Routing:** each strip's output, its sends with their levels, the Aux strips that listen to a bus,
+an Aux that outputs onward to another bus, and a side-chain feed (a send to a bus nothing listens to) is
+named in the report instead of dropped.
+
+✅ **Automation:** volume and pan lanes are imported; a plug-in parameter lane binds to the Audio Unit's
+own parameter when the plug-in loads, never to a guessed index. What cannot be placed is listed with the
+reason.
+
+✅ **Stock plug-in settings:** Channel EQ (every band, its cuts reported as not carried), the Compressor's
+seven circuit types, and the Vintage Console, Graphic and Tube EQs, each decoded from the project's saved
+state rather than starting at defaults.
+
+✅ **Window ▸ Import Report:** the counts stay one line in the status bar; the reasons live in a window —
+what did not load, what loaded differently, what came across — wrapped and scrollable, with Copy.
+
+### Mixing
+
+✅ **The mixer shows the signal flow:** tracks, then the Aux strips by bus, then Stereo Out, then Master —
+one strip per bus. Clicking a send or an Output slot takes you to the strip it feeds, and the send stays
+editable where it is.
+
+✅ **Mono or stereo per strip:** the format comes from the source (a file's channels, an instrument's
+samples), the user's choice persists, and the footer button switches it. A stereo file dropped on a mono
+strip is summed **and says so**.
+
+### Workflow
+
+✅ **Quick Sampler asks Optimized or Original** when a file is dropped on a software instrument track,
+and Optimized cuts silence, roots, loops and normalises without ever rewriting the file.
+
+✅ **Favourite folders** in the file browser, kept across restarts, with a vanished folder shown as
+unavailable instead of disappearing.
+
+✅ **Drag feedback:** the target track lights up, an insertion line marks the bar, and a ghost carrying the
+file's name and length lands exactly there.
+
+### Fixes
+
+✅ **Flex could lose an edit:** a render landing after a marker moved left the region with no edit at all,
+and one region's finished render erased the edit on every other Flex-edited region. Both fixed, and the
+rendered sound is now written where it can actually be written instead of failing silently.
+
+✅ **Piano roll in the dark themes:** the alternating rows were 1.04–1.09:1 apart and read as one flat
+field; every dark palette now matches Light's 1.20:1.
+
 ## 0.3.0
 
 ### All systems (Windows, macOS, Linux)
