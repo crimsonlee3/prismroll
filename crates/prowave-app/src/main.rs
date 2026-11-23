@@ -44,6 +44,7 @@ mod marker_track;
 mod menus;
 mod midi_file;
 mod midi_fx;
+mod arp_ui;
 mod midi_fx_ui;
 mod midi_in;
 mod midi_learn;
@@ -81,6 +82,7 @@ mod space_designer_ui;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;
+mod round3_ui;
 mod stock_plugin_state;
 mod sync_menu;
 mod sysex;
@@ -160,6 +162,8 @@ pub struct UiState {
     pub piano: piano_roll::PianoView,
     /// The MIDI FX window of the selected track is open.
     pub show_midi_fx: bool,
+    /// The Arpeggiator window's MIDI FX slot (track, slot), when it is open.
+    pub arp_editor: Option<(usize, usize)>,
     /// The Project Settings window, with the tab it shows.
     pub settings_tab: Option<project_settings::SettingsTab>,
     /// A Track menu window (rename, colour, icon, header), when one is open.
@@ -313,6 +317,7 @@ impl UiState {
             piano: piano_roll::PianoView::default(),
             steps: step_editor::StepView::default(),
             show_midi_fx: false,
+            arp_editor: None,
             settings_tab: None,
             track_dialog: None,
             new_track: Default::default(),
@@ -1858,6 +1863,7 @@ impl eframe::App for App {
         new_track_dialog::show(&ctx, &mut self.project, &mut self.ui);
         stack_dialog::show(&ctx, &mut self.project, &mut self.ui);
         midi_fx_ui::show(&ctx, &mut self.project, &mut self.ui);
+        arp_ui::show(&ctx, &mut self.project, &mut self.ui);
         transform_ui::show(&ctx, &mut self.project, &mut self.ui);
         smart_tempo::show(&ctx, &mut self.project, &mut self.ui);
         group_editor::show(&ctx, &mut self.project, &mut self.ui);
@@ -2416,8 +2422,12 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         // `mixfx:<name>`: any stock effect (FxKind::name, e.g. "Channel EQ") on the bass
         // track, its window open; for screenshots of effect windows (see
         // claude/STOCK-PLUGINS-HANDOFF.md, "Checking your work").
-        k if k.starts_with("fx:") => {
-            let name = &k[3..];
+        k if k.starts_with("fx:") || k.starts_with("fxdetails:") => {
+            let details = k.starts_with("fxdetails:");
+            let name = if details { &k[10..] } else { &k[3..] };
+            if details {
+                crate::round3_ui::show_details_page(ctx);
+            }
             if let Some(kind) = FxKind::ALL.iter().copied().find(|f| f.name() == name) {
                 let mut fx = Insert::new(kind);
                 if kind == FxKind::ChannelEq {
@@ -2479,6 +2489,62 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                             {
                                 fx.params[band] = db;
                             }
+                        }
+                        FxKind::ColourVerb => {
+                            // The board's Large Hall · Velvet settings, so the picture is the
+                            // design's own display and read-outs.
+                            use prowave_engine::verb::colour_idx as i;
+                            fx.params[i::ROOM] = 2.0; // Concert Hall
+                            fx.params[i::ATTACK] = 30.0;
+                            fx.params[i::SIZE] = 70.0;
+                            fx.params[i::DENSITY] = 65.0;
+                            fx.params[i::DISTANCE] = 40.0;
+                            fx.params[i::PREDELAY] = 24.0;
+                            fx.params[i::DECAY] = 2.4;
+                            fx.params[i::DRY] = 100.0;
+                            fx.params[i::WET] = 28.0;
+                            fx.params[i::WIDTH] = 100.0;
+                            fx.params[i::EARLY_LATE] = 50.0;
+                            fx.params[i::MONO_MAKER] = 1.0;
+                            fx.params[i::MONO_FREQ] = 120.0;
+                            fx.params[i::QUALITY] = 2.0;
+                            fx.params[i::MOD_RATE] = 0.6;
+                            fx.params[i::MOD_DEPTH] = 18.0;
+                            let eq = [0.0, 2.0, -2.5, 1.5, -3.0, 0.0];
+                            for (band, gain) in eq.into_iter().enumerate() {
+                                fx.params[i::EQ + band] = gain;
+                            }
+                        }
+                        FxKind::SilkVerb => {
+                            // The board's Smooth Plate settings.
+                            use prowave_engine::verb::silk_idx as i;
+                            fx.params[i::PREDELAY] = 20.0;
+                            fx.params[i::REFLECTIVITY] = 70.0;
+                            fx.params[i::SIZE] = 60.0;
+                            fx.params[i::DENSITY_TIME] = 80.0;
+                            fx.params[i::LOW_CUT] = 80.0;
+                            fx.params[i::HIGH_CUT] = 9000.0;
+                            fx.params[i::MODULATION] = 1.0;
+                            fx.params[i::MOD_RATE] = 0.5;
+                            fx.params[i::MOD_PHASE] = 90.0;
+                            fx.params[i::MOD_INTENSITY] = 30.0;
+                            fx.params[i::DRY] = 100.0;
+                            fx.params[i::WET] = 24.0;
+                        }
+                        FxKind::Flanger => {
+                            // The board's Jet Sweep settings.
+                            use prowave_engine::flanger::idx as i;
+                            fx.params[i::SYNC] = 0.0;
+                            fx.params[i::RATE] = 0.42;
+                            fx.params[i::INTENSITY] = 62.0;
+                            fx.params[i::FEEDBACK] = 55.0;
+                            fx.params[i::MIX] = 50.0;
+                            fx.params[i::SHAPE] = 0.0;
+                            fx.params[i::DELAY] = 1.4;
+                            fx.params[i::STEREO] = 90.0;
+                            fx.params[i::LOW_CUT] = 20.0;
+                            fx.params[i::THRU_ZERO] = 0.0;
+                            fx.params[i::DIVISION] = 4.0;
                         }
                         FxKind::PultEq => {
                             // The Pultec faceplate's dials (see `pult_eq::idx`).
@@ -3096,20 +3162,35 @@ fn main() -> eframe::Result {
                     "settings-midi" => Some(project_settings::SettingsTab::Midi),
                     _ => None,
                 };
-                if scene == "score" || scene == "midifx" {
+                if scene == "score" || scene == "midifx" || scene == "arp" {
                     app.ui.tracks.select_only(0, 0);
                     app.project.selected_track = 0;
                     app.ui.bottom = Bottom::PianoRoll;
                     app.ui.score_tab = true;
-                    app.ui.show_midi_fx = scene == "midifx";
+                    app.ui.show_midi_fx = scene == "midifx" || scene == "arp";
+                    let mut arp = midi_fx::ArpSettings {
+                        rate: pattern::StepRate::Sixteenth,
+                        pattern: midi_fx::ArpPattern::UpDown,
+                        octaves: 2,
+                        swing: 12,
+                        latch: true,
+                        note_length: 80,
+                        velocity_base: 64,
+                        ..midi_fx::ArpSettings::default()
+                    };
+                    // The board's example grid: accents and a couple of ties.
+                    let accents = [100u8, 70, 85, 60, 110, 70, 90, 55, 100, 75, 85, 60, 118, 70, 92, 50];
+                    for (i, a) in accents.into_iter().enumerate() {
+                        if let Some(step) = arp.steps.get_mut(i) {
+                            step.velocity = a;
+                            step.on = ![3, 9, 14].contains(&i);
+                            step.tie = i == 4 || i == 12;
+                            step.pitch = [0i8, 2, 1, 0, 3, 1, 2, 0, 4, 2, 1, 0, 5, 3, 1, 0][i];
+                        }
+                    }
                     app.project.tracks[0].midi_fx = vec![
                         midi_fx::FxSlot {
-                            fx: midi_fx::MidiFx::Arpeggiator {
-                                rate: pattern::StepRate::Eighth,
-                                pattern: midi_fx::ArpPattern::UpDown,
-                                octaves: 2,
-                                gate: 80,
-                            },
+                            fx: midi_fx::MidiFx::Arpeggiator(Box::new(arp)),
                             on: true,
                         },
                         midi_fx::FxSlot {
@@ -3120,6 +3201,11 @@ fn main() -> eframe::Result {
                             on: true,
                         },
                     ];
+                    if scene == "arp" {
+                        app.ui.arp_editor = Some((0, 0));
+                        app.ui.show_midi_fx = false;
+                        app.ui.score_tab = false;
+                    }
                 }
                 if let Some(kind) = scene.strip_prefix("flex") {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);

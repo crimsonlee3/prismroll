@@ -83,8 +83,10 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         | FxKind::Opto2a
         | FxKind::BusVca
         | FxKind::ClassicVca => (Family::Dynamics, "Dynamics"),
-        FxKind::Reverb => (Family::Space, "Space"),
-        FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time"),
+        FxKind::Reverb | FxKind::ColourVerb | FxKind::SilkVerb => (Family::Space, "Space"),
+        FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::Flanger => {
+            (Family::Time, "Time")
+        }
         FxKind::Overdrive | FxKind::Amp => (Family::Drive, "Drive"),
         FxKind::Filter => (Family::Filter, "Filter"),
     };
@@ -107,6 +109,11 @@ fn shot_size_index(value: &str) -> Option<usize> {
 /// The window size of a stock plug-in, from the design mockups: 820×520 for the dynamics
 /// windows, 920×560 for the EQ, filter, delay and multi-band windows.
 fn window_size(kind: FxKind) -> egui::Vec2 {
+    // The round-3 units' boards are drawn at the window's own size (their bars are the two
+    // design-system bars): 900×584, 860×500 and 860×548.
+    if crate::round3_ui::is_round3(kind) {
+        return crate::round3_ui::window_size(kind);
+    }
     // The analog faceplates are drawn on the board's own 1180-wide rack space, at 1:1 at the
     // medium size: the body height is the board's plate plus the two bars' padding.
     if crate::analog_ui::is_analog(kind) {
@@ -216,13 +223,18 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     // selected speed on the GUI copy, once per frame (frame-rate independent via `stable_dt`).
     let dt = ctx.input(|i| i.stable_dt);
     let live = view.smoothed_analyzer(&live, dt);
-    egui::Window::new(title)
+    let mut window = egui::Window::new(title)
         .id(egui::Id::unique("fx_window"))
         .title_bar(false)
         .open(&mut open)
         .resizable(false)
-        .frame(frame)
-        .show(ctx, |ui| {
+        .frame(frame);
+    // Layout pictures (`measure` runs) put the window at a known place so the crop is exact;
+    // the app itself leaves the placement to egui.
+    if let Some(at) = shot_window_pos() {
+        window = window.fixed_pos(at);
+    }
+    window.show(ctx, |ui| {
             let body = fx_look::window_frame(ui);
             body.show(ui, |ui| {
                 // The window is laid out at the mockup's own size, then the whole layer is
@@ -238,7 +250,22 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     ui.layer_id(),
                     egui::emath::TSTransform::new(translation, scale),
                 );
-                if crate::analog_ui::is_analog(edited.kind) {
+                if crate::round3_ui::is_round3(edited.kind) {
+                    // The round-3 set: the board's own displays and controls at the board's
+                    // coordinates; the design system's chrome stays above and below them.
+                    crate::round3_ui::faceplate(
+                        ui,
+                        win,
+                        &mut edited,
+                        track,
+                        ti,
+                        slot,
+                        beat,
+                        bpm,
+                        sample_rate,
+                        &mut edits,
+                    );
+                } else if crate::analog_ui::is_analog(edited.kind) {
                     // The analog set's window: the board's hardware faceplate, whose controls
                     // are the effect's parameters (the design system's chrome stays above and
                     // below it). There is no knob rack: the faceplate is the rack.
@@ -281,7 +308,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     &mut view,
                     &mut close,
                 );
-                if edited.kind != FxKind::Amp && !crate::analog_ui::is_analog(edited.kind) {
+                if edited.kind != FxKind::Amp
+                    && !crate::analog_ui::is_analog(edited.kind)
+                    && !crate::round3_ui::is_round3(edited.kind)
+                {
                     control_panel(
                         ui,
                         win,
@@ -6218,7 +6248,11 @@ fn visual(
         | FxKind::BusVca
         | FxKind::ClassicVca
         | FxKind::ConsoleEq
-        | FxKind::GraphicEq => {}
+        | FxKind::GraphicEq
+        // The round-3 set draws its own boards in `crate::round3_ui` in `show`.
+        | FxKind::ColourVerb
+        | FxKind::SilkVerb
+        | FxKind::Flanger => {}
     }
 }
 
@@ -9155,6 +9189,16 @@ pub fn shot_open_dynamics(ctx: &egui::Context, ti: usize, slot: usize) {
     let mut view = FxView::load(ctx, ti, slot);
     view.band_dyn_open = true;
     view.store(ctx, ti, slot);
+}
+
+/// The window position a layout picture asks for with `PROWAVE_SHOT_FX_POS=x,y` (points).
+fn shot_window_pos() -> Option<egui::Pos2> {
+    if cfg!(test) {
+        return None;
+    }
+    let text = std::env::var("PROWAVE_SHOT_FX_POS").ok()?;
+    let (x, y) = text.split_once(',')?;
+    Some(pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 #[cfg(test)]

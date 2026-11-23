@@ -2453,16 +2453,23 @@ pub(crate) mod tests {
 
     #[test]
     fn midi_fx_are_saved_in_order_and_unknown_ones_are_dropped() {
-        use crate::midi_fx::{ArpPattern, FxSlot, MidiFx};
+        use crate::midi_fx::{ArpPattern, ArpSettings, FxSlot, MidiFx};
         let mut p = Project::demo();
+        let mut arp = ArpSettings {
+            rate: crate::pattern::StepRate::Eighth,
+            pattern: ArpPattern::UpDown,
+            position: 2,
+            octaves: 2,
+            note_length: 60,
+            swing: 18,
+            variation: 2,
+            ..ArpSettings::default()
+        };
+        arp.steps[3].pitch = 5;
+        arp.steps[5].on = false;
         p.tracks[0].midi_fx = vec![
             FxSlot {
-                fx: MidiFx::Arpeggiator {
-                    rate: crate::pattern::StepRate::Eighth,
-                    pattern: ArpPattern::UpDown,
-                    octaves: 2,
-                    gate: 60,
-                },
+                fx: MidiFx::Arpeggiator(Box::new(arp)),
                 on: true,
             },
             FxSlot {
