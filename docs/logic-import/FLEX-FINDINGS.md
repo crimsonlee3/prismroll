@@ -207,6 +207,16 @@ Fix shape: on spawn failure set a status once and record the fingerprint as atte
 `failed: u64` on `Render`, or keep the job with a sentinel result), and retry on a timer rather
 than every frame.
 
+### Not here: the analysis path's counted-work guard
+
+The `prowave-engine` test that made "the suites are green" machine-dependent (`build-45`'s
+`analysis::tests::the_work_is_bounded`, item 6's underlying Smart Tempo/Flex analysis) was fixed
+on branch `team/engine-timing`: it now asserts *growth* — four times the material takes about
+four times as long — so the machine's speed cancels out. The one thing a ratio cannot catch is a
+uniform constant-factor slowdown; the ticket to get that back without a clock (count multiply-adds
+in `estimate_tempo`/`track_beats`, compare against the block count) is
+[`docs/PERF-TICKETS.md`](../PERF-TICKETS.md), PERF-1, unstaffed, for `lead-performance`.
+
 ## Larger scope, still item 6's later order
 
 Importing a Logic flex edit from a converted project is untouched. This order was the three
