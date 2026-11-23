@@ -2876,15 +2876,10 @@ fn instrument_slot(
                 .desired_width(f32::INFINITY),
         );
         let query = search.trim().to_lowercase();
-        let found: Vec<_> = crate::hosted_plugins::catalog()
-            .into_iter()
-            .filter(|info| info.instrument)
-            .filter(|info| {
-                query.is_empty()
-                    || info.name.to_lowercase().contains(&query)
-                    || info.vendor.to_lowercase().contains(&query)
-            })
-            .collect();
+        // One entry per product, with the format the menus load: a maker that installs the same
+        // instrument as an Audio Unit and a VST3 does not list it twice (unless the switch at the
+        // foot of this menu is off).
+        let found = crate::plugin_products::instruments(&query);
         let found_empty = found.is_empty();
         crate::plugin_picker::scrollable_list(ui, "instrument-picker", |ui| {
             if query.is_empty() {
@@ -2917,7 +2912,13 @@ fn instrument_slot(
                     crate::plugin_picker::submenu_row(ui, shown, |ui| {
                         crate::plugin_picker::scrollable_list(ui, "instrument-vendor", |ui| {
                             for info in found.iter().filter(|f| f.vendor == vendor) {
-                                let text = format!("{} ({})", info.name, info.format.name());
+                                // The format is on the row: one entry per product still says
+                                // which format of it this is.
+                                let text = format!(
+                                    "{} ({})",
+                                    info.name,
+                                    crate::plugin_products::tag(info.format)
+                                );
                                 if crate::plugin_picker::row(ui, text).clicked() {
                                     picked = Some(Some(info.clone()));
                                     ui.close();
@@ -2928,7 +2929,12 @@ fn instrument_slot(
                 }
             } else {
                 for info in &found {
-                    let text = format!("{} — {} ({})", info.name, info.vendor, info.format.name());
+                    let text = format!(
+                        "{} — {} ({})",
+                        info.name,
+                        info.vendor,
+                        crate::plugin_products::tag(info.format)
+                    );
                     if crate::plugin_picker::row(ui, text).clicked() {
                         picked = Some(Some(info.clone()));
                         ui.close();
@@ -2936,6 +2942,9 @@ fn instrument_slot(
                 }
             }
         });
+        // The switch is here, at the foot of the Instrument menu, beside the list it changes.
+        ui.separator();
+        crate::plugin_products::toggle(ui);
     });
     if show_window {
         if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
@@ -3970,6 +3979,111 @@ mod tests {
             "the matching instrument was chosen"
         );
         assert_eq!(p.tracks[t].instrument.as_deref(), Some("Zeta Two"));
+    }
+
+    /// Q10: an instrument installed as both an Audio Unit and a VST3 is **one** entry in the
+    /// Instrument slot's menu, tagged with the format the menu will load; the switch at the
+    /// foot of the menu lists every format when it is turned off, and a row loads the format
+    /// its tag names.
+    #[test]
+    fn the_instrument_menu_lists_an_instrument_installed_twice_once() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        use crate::plugin_products::{prefs_for_tests, set_hide_duplicates, Prefs};
+        let _prefs = prefs_for_tests(Prefs::default());
+        let pad = |format: Format, id: &str| PluginInfo {
+            format,
+            id: id.to_string(),
+            name: "Zeta Pad".to_string(),
+            vendor: "Zeta Audio".to_string(),
+            path: "/plug-ins/instruments.clap".into(),
+            instrument: true,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![
+            pad(Format::AudioUnit, "au-zeta-pad"),
+            pad(Format::Vst3, "vst-zeta-pad"),
+        ]);
+        let expected = if cfg!(target_os = "macos") {
+            Format::AudioUnit
+        } else {
+            Format::Vst3
+        };
+        let other = if expected == Format::AudioUnit {
+            Format::Vst3
+        } else {
+            Format::AudioUnit
+        };
+        let label = |format: Format| {
+            format!(
+                "Zeta Pad — Zeta Audio ({})",
+                crate::plugin_products::tag(format)
+            )
+        };
+
+        let mut p = Project::empty();
+        let t = 0;
+        p.selected_track = t;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        let keys = strip_keys(&p, &s.mixer);
+        let r = rows(TOOLBAR_H, fx_rows_for(&p, &keys), send_rows_for(&p, &keys));
+        let slot = Rect::from_min_size(pos2(LABEL_W + 4.0 + 4.0, r.input), vec2(72.0 - 8.0, 16.0));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        h.click(slot.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "the Instrument menu opened"
+        );
+        let field = h
+            .find_hint_rect("Search instruments")
+            .expect("the Instrument menu holds its search field");
+        h.click(field.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for c in ["z", "e", "t", "a"] {
+            h.frame(vec![egui::Event::Text(c.to_string())], |ui| {
+                show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        assert!(
+            h.find_label_rect(&label(expected)).is_some(),
+            "the instrument is listed once, tagged with the format the menu loads"
+        );
+        assert!(
+            h.find_label_rect(&label(other)).is_none(),
+            "and not again in its other format"
+        );
+
+        // The switch at the foot of the Instrument menu is where he meets this list.
+        let switch = h
+            .find_label_rect("Hide duplicate plug-ins")
+            .expect("the switch is in the Instrument menu");
+        h.click(switch.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        let other_row = h
+            .find_label_rect(&label(other))
+            .expect("with the switch off the other format is listed too");
+        h.click(other_row.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let chosen = p.tracks[t].plugin_instrument.expect("the instrument was chosen");
+        assert_eq!(
+            crate::hosted_plugins::info(chosen).map(|i| i.format),
+            Some(other),
+            "the row loaded the format its tag names"
+        );
+        set_hide_duplicates(true);
     }
 
     #[test]

@@ -603,13 +603,37 @@ fn save() {
         return;
     }
     let Some(f) = file() else { return };
+    // `appearance.txt` holds the plug-in menus' preferences as well (see
+    // `crate::plugin_products`), so what palette.rs does not understand is written back as it
+    // was: changing the palette must not drop the other view preferences.
+    let existing = std::fs::read_to_string(&f).unwrap_or_default();
     let written = f
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|_| std::fs::write(&f, to_text(current(), colour_strips_choice())));
+        .and_then(|_| {
+            std::fs::write(
+                &f,
+                keeping(&existing, current(), colour_strips_choice()),
+            )
+        });
     if let Err(e) = written {
         tracing::warn!("cannot save the appearance to {}: {e}", f.display());
     }
+}
+
+/// The text to save: the palette's two lines, then every line of `existing` that is another view
+/// preference's (`appearance.txt` is shared; see `crate::plugin_products`).
+fn keeping(existing: &str, palette: PaletteId, strips: Option<bool>) -> String {
+    let mut out = to_text(palette, strips);
+    for line in existing.lines() {
+        let key = line.split('=').next().unwrap_or("").trim();
+        if key.is_empty() || key == "palette" || key == "colour_strips" || line.trim().is_empty() {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -643,6 +667,32 @@ mod tests {
             to_text(PaletteId::Classic, None),
             "palette = classic\ncolour_strips = auto\n"
         );
+    }
+
+    /// `appearance.txt` is shared with the plug-in menus' preferences (see
+    /// `crate::plugin_products`): saving the palette must write its own two lines and keep the
+    /// rest of the file, or turning on Light would quietly turn the duplicate switch back off.
+    #[test]
+    fn saving_the_palette_keeps_the_other_view_preferences_in_the_file() {
+        let existing = "palette = light\ncolour_strips = on\nhide_duplicate_plugins = off\n\
+                        plugin_menus_format = AU\tFabFilter\tpro-q 3\teffect\n";
+        let text = keeping(existing, PaletteId::Black, Some(true));
+        assert!(
+            text.starts_with(&to_text(PaletteId::Black, Some(true))),
+            "the palette's own lines are written first: {text:?}"
+        );
+        assert_eq!(
+            text.matches("palette").count(),
+            1,
+            "the old palette line is replaced, not kept: {text:?}"
+        );
+        assert_eq!(text.matches("colour_strips").count(), 1, "{text:?}");
+        assert!(text.contains("hide_duplicate_plugins = off"), "{text:?}");
+        assert!(text.contains("plugin_menus_format"), "{text:?}");
+        // And the other preference reads back out of what the palette wrote.
+        let prefs = crate::plugin_products::Prefs::parse(&text);
+        assert!(!prefs.hide_duplicates, "the duplicate switch survived");
+        assert_eq!(prefs.chosen.len(), 1, "the chosen format survived");
     }
 
     #[test]

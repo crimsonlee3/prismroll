@@ -66,6 +66,7 @@ mod pattern;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
+mod plugin_products;
 mod plugins;
 mod project_io;
 mod project_settings;
@@ -3719,6 +3720,19 @@ fn main() -> eframe::Result {
                 app.ui.mixer.mode = crate::mixer::MixerMode::Tracks;
                 app.ui.show_mixer = true;
                 app.ui.bottom = Bottom::Mixer;
+            }
+            // `--screenshot` picture of the Plugin Manager
+            // (`PROWAVE_SHOT_SCENE=pluginmanager`): the window as the app opens it, with the
+            // LADSPA section's strip at its foot — the size at which the section used to fall
+            // outside the window (QC, build 45) — and the section open, so the picture shows
+            // what is in it.
+            if app.shot.is_some()
+                && std::env::var("PROWAVE_SHOT_SCENE").as_deref() == Ok("pluginmanager")
+            {
+                app.ui.show_plugin_manager = true;
+                app.ui.show_mixer = false;
+                crate::plugin_manager::SHOT_OPEN_LADSPA
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();

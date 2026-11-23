@@ -55,9 +55,9 @@ const SEARCH_ID: &str = "prowave.plugin_picker.search";
 /// "Audio Units").
 const FORMATS: [Format; 3] = [Format::AudioUnit, Format::Clap, Format::Vst3];
 
-/// What the menu chrome (frame, the rows above the list, the search field) may take; the rest of
-/// the window is left for the list itself.
-const MENU_CHROME: f32 = 170.0;
+/// What the menu chrome (frame, the rows above the list, the search field and the "Hide duplicate
+/// plug-ins" switch at the foot) may take; the rest of the window is left for the list itself.
+const MENU_CHROME: f32 = 240.0;
 
 /// A `--layout-shots` scene asks the next plug-in lists to be drawn scrolled to their end, so
 /// a picture can show the tail a wheel or the arrow keys reach (see `shot_mixer_scene`). Never
@@ -192,10 +192,13 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
     // The first time a picker opens, the installed plug-ins are listed in the background.
     crate::hosted_plugins::scan(false);
     // Our DAW: instruments go in the Instrument slot, not among effects.
-    let catalog: Vec<_> = crate::hosted_plugins::catalog()
+    let installed: Vec<PluginInfo> = crate::hosted_plugins::catalog()
         .into_iter()
         .filter(|info| !info.instrument)
         .collect();
+    // A product installed in more than one format is listed once, with the format the menus load
+    // (unless the switch below is off, when every format is listed).
+    let catalog = crate::plugin_products::menu_entries(&installed);
     ui.set_min_width(200.0);
     ui.add(
         egui::TextEdit::singleline(search)
@@ -253,7 +256,9 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
                 .filter(|info| info.name.to_lowercase().contains(&query))
             {
                 any = true;
-                let label = format!("{} ({})", info.name, info.format.name());
+                // The format is on the row: a menu that hides a duplicate still says which
+                // format it will load.
+                let label = format!("{} ({})", info.name, crate::plugin_products::tag(info.format));
                 if row(ui, label).clicked() {
                     picked = Some(Pick::Hosted(info.clone()));
                 }
@@ -263,6 +268,10 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
             }
         }
     });
+    // The switch that hides a product's duplicate formats sits at the foot of the menu he picks
+    // from, so the one place he meets the list is the place he can change it.
+    ui.separator();
+    crate::plugin_products::toggle(ui);
     picked
 }
 
@@ -336,13 +345,23 @@ fn vendor_list(ui: &mut Ui, of_format: &[&PluginInfo], picked: &mut Option<Pick>
 
 /// One manufacturer's plug-ins (the manufacturer submenu). Scrolls: a whole bundle under one
 /// maker is longer than a menu can be (upstream v0.3.1 #163, the "manufacturer list").
+///
+/// Each row carries the tag of the format it will load (`AU`, `VST3`, `CLAP`): with the
+/// duplicates hidden a product is listed once, and the row says which of its formats that is.
 fn plugin_list(ui: &mut Ui, group: &[&PluginInfo], picked: &mut Option<Pick>) {
     scrollable_list(ui, "hosted-plugins", |ui| {
+        let mut chosen: Option<&PluginInfo> = None;
         for info in group {
-            if row(ui, &info.name).clicked() {
-                *picked = Some(Pick::Hosted((*info).clone()));
-                ui.close();
-            }
+            ui.horizontal(|ui| {
+                if row(ui, &info.name).clicked() {
+                    chosen = Some(info);
+                }
+                ui.label(crate::plugin_products::tag_text(info.format));
+            });
+        }
+        if let Some(info) = chosen {
+            *picked = Some(Pick::Hosted((*info).clone()));
+            ui.close();
         }
     });
 }
@@ -1120,5 +1139,122 @@ mod tests {
             }
         }
         assert_eq!(picked, Some(Pick::Effect(FxKind::ChannelEq)));
+    }
+
+    /// Q10: a product installed as both an Audio Unit and a VST3 is **one** entry in the Audio
+    /// FX menu, tagged with the format it will load, and the switch at the foot of the menu
+    /// lists every format when it is turned off. The row loads the format its tag names, so a
+    /// merged list never becomes anonymous.
+    #[test]
+    fn a_product_installed_twice_is_listed_once_with_the_format_it_loads() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        use crate::plugin_products::{hide_duplicates, prefs_for_tests, set_hide_duplicates, Prefs};
+        let _prefs = prefs_for_tests(Prefs::default());
+        let installed = |format: Format, id: &str| PluginInfo {
+            format,
+            id: id.to_string(),
+            name: "Pro-Test".to_string(),
+            vendor: "Test Audio".to_string(),
+            path: std::path::PathBuf::from("/plug-ins/test"),
+            instrument: false,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![
+            installed(Format::AudioUnit, "au-pro-test"),
+            installed(Format::Vst3, "vst-pro-test"),
+        ]);
+        // The format the menus load: the Audio Unit on macOS, the VST3 elsewhere.
+        let expected = if cfg!(target_os = "macos") {
+            Format::AudioUnit
+        } else {
+            Format::Vst3
+        };
+        let other = if expected == Format::AudioUnit {
+            Format::Vst3
+        } else {
+            Format::AudioUnit
+        };
+        let label = |format: Format| {
+            format!(
+                "Pro-Test ({})",
+                crate::plugin_products::tag(format)
+            )
+        };
+
+        let mut h = Harness::new(1024.0, 700.0);
+        h.record_widgets();
+        let (mut search, mut picked, mut open) = (String::new(), None, true);
+        for _ in 0..4 {
+            picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
+        }
+        // The keyboard goes into the search field first, as it does for a person.
+        let field = h
+            .find_hint_rect("Search")
+            .expect("the search field is on screen");
+        picker_click(
+            &mut h,
+            field.1.center(),
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        assert_eq!(h.ctx.memory(|m| m.focused()), Some(field.0));
+        // The flat result list tags each row with the format it will load.
+        for c in ["p", "r", "o", "-", "t", "e", "s", "t"] {
+            picker_frame(
+                &mut h,
+                vec![Event::Text(c.to_string())],
+                &mut open,
+                &mut search,
+                &mut picked,
+            );
+        }
+        assert_eq!(search, "pro-test", "the search reached the field");
+        assert!(
+            h.find_label_rect(&label(expected)).is_some(),
+            "the product is listed once, tagged with the format it loads"
+        );
+        assert!(
+            h.find_label_rect(&label(other)).is_none(),
+            "and not again in its other format"
+        );
+
+        // The switch at the foot of the menu is where he meets the list; turning it off lists
+        // every format.
+        let switch = h
+            .find_label_rect("Hide duplicate plug-ins")
+            .expect("the switch is in the picker menu");
+        picker_click(
+            &mut h,
+            switch.1.center(),
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        assert!(
+            !hide_duplicates(),
+            "the switch in the menu turned the hiding off"
+        );
+        for _ in 0..3 {
+            picker_frame(&mut h, vec![], &mut open, &mut search, &mut picked);
+        }
+        assert!(
+            h.find_label_rect(&label(expected)).is_some(),
+            "the format it loads is listed"
+        );
+        let other_row = h
+            .find_label_rect(&label(other))
+            .expect("with the switch off the other format is listed too");
+        picker_click(
+            &mut h,
+            other_row.1.center(),
+            &mut open,
+            &mut search,
+            &mut picked,
+        );
+        assert!(
+            matches!(&picked, Some(Pick::Hosted(info)) if info.format == other),
+            "the row loads the format its tag names, got {picked:?}"
+        );
+        set_hide_duplicates(true);
     }
 }
