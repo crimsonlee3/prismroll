@@ -135,6 +135,9 @@ pub struct MixerView {
     /// How many Audio FX rows of a strip's rack are scrolled off the top. A strip can hold 50
     /// effects but the mixer shows [`MAX_FX_ROWS`]; the wheel over the rack moves this.
     pub fx_scroll: HashMap<StripKey, usize>,
+    /// The routing change the Mixer last refused (a bus loop, or a bus another Aux already
+    /// plays), for the status line: refused rather than built, and said rather than silent.
+    pub notice: Option<String>,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
     /// The effect whose window is open: (track, slot).
@@ -210,6 +213,7 @@ impl Default for MixerView {
             scroll_x: 0.0,
             scroll_to: None,
             fx_scroll: HashMap::new(),
+            notice: None,
             peak_hold: HashMap::new(),
             fx_window: None,
             auto_editor: Default::default(),
@@ -1022,6 +1026,43 @@ fn destination(p: &Project, bus: u16) -> Option<StripKey> {
     (0..p.tracks.len())
         .find(|&i| p.tracks[i].kind == TrackKind::Aux && p.aux_bus_of(i) == bus)
         .map(StripKey::Track)
+}
+
+/// Whether giving Aux `i` the input `bus_in` and the output `output` would close a bus loop:
+/// the signal would come back to a strip it had already left. The engine breaks such a loop by
+/// clearing the onward output **and** the input of the strips in it (`Engine::sort_strips`, so a
+/// looped Aux does not keep playing into Stereo Out); the Mixer refuses the change instead, so
+/// what it shows is what the audio path plays.
+fn closes_aux_loop(p: &Project, i: usize, bus_in: u16, output: u16) -> bool {
+    /// Walks the bus the changing strip feeds: every Aux listening to it, then what each of them
+    /// feeds, until the walk comes back to the strip that changed (a cycle through it).
+    fn reaches(p: &Project, i: usize, bus_in: u16, bus: u16, seen: &mut Vec<usize>) -> bool {
+        if bus == 0 {
+            return false;
+        }
+        for k in 0..p.tracks.len() {
+            if p.tracks[k].kind != TrackKind::Aux {
+                continue;
+            }
+            // Only the strip being changed has a proposed route; the others keep theirs.
+            let listens = if k == i { bus_in } else { p.aux_bus_of(k) };
+            if listens != bus {
+                continue;
+            }
+            if k == i {
+                return true;
+            }
+            if seen.contains(&k) {
+                continue;
+            }
+            seen.push(k);
+            if reaches(p, i, bus_in, p.tracks[k].output, seen) {
+                return true;
+            }
+        }
+        false
+    }
+    reaches(p, i, bus_in, output, &mut vec![i])
 }
 
 /// How tall the Mixer's bottom panel must be for its channel strips to be whole: the toolbar,
@@ -2171,18 +2212,22 @@ pub fn channel_strip(
                 }
             }
             (Some(TrackKind::Drummer), Some(inst)) => slot(g, input_r, inst, plug, plug_text),
-            // An aux strip's input is the bus it listens to: Aux 1 takes Bus 1, and so on.
+            // An Aux strip's input is the bus it listens to: Aux 1 takes Bus 1, and so on. A
+            // plain click changes it (Q12), unless the bus is taken or would close a loop.
             (Some(TrackKind::Aux), _) => {
-                let n = match key {
-                    StripKey::Track(i) => p.aux_bus_of(i),
-                    _ => 1,
-                };
-                let text = if n == 0 {
-                    String::new()
-                } else {
-                    trf("Bus {}", &[&n])
-                };
-                slot(g, input_r, &text, plug, plug_text);
+                if let StripKey::Track(i) = key {
+                    aux_input_slot(
+                        ui,
+                        g,
+                        input_r,
+                        p,
+                        v,
+                        i,
+                        id(ns, (key, "aux_input")),
+                        plug,
+                        plug_text,
+                    );
+                }
             }
             // An external MIDI strip shows where its notes go: the port and the channel.
             (Some(TrackKind::ExternalMidi), _) => {
@@ -2349,6 +2394,7 @@ pub fn channel_strip(
                     g,
                     row(r.output, 16.0),
                     p,
+                    v,
                     i,
                     out,
                     id(ns, (key, "output")),
@@ -2791,16 +2837,34 @@ fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, 
     });
 }
 
-/// A strip's Output slot: Stereo Out or a bus (an Aux strip plays that bus). A plain click opens
-/// the destination menu; Option-click or right-click takes you to the strip this output runs
-/// into (the bus's Aux strip, or Stereo Out), which the hover text says. This is the inverse of
-/// the send slot on purpose (Q12): Traven clicked Output expecting a choice, not a jump. With no
-/// strip listening to the bus a navigation click opens the menu too, so the slot is never dead.
+/// A 200-bus list is taller than the space below a slot in the middle of the panel. Pin the
+/// menu where it fits (its bottom near the window's, still aligned with the slot) instead of
+/// letting egui re-choose a side as its measured size changes: that walk moved the menu up a
+/// row every frame, so the row under the pointer changed under it.
+fn fit_bus_menu<'a>(popup: egui::Popup<'a>, ctx: &egui::Context, left: f32) -> egui::Popup<'a> {
+    let list_h = crate::plugin_picker::list_max_height(ctx);
+    let screen = ctx.content_rect();
+    let y = (screen.bottom() - list_h - 96.0).max(screen.top() + 4.0);
+    popup
+        .at_position(pos2(left, y))
+        .align(egui::RectAlign::BOTTOM_START)
+        .align_alternatives(&[])
+}
+
+/// A strip's Output slot: Stereo Out or a bus (an Aux strip plays that bus, and can feed one).
+/// A plain click opens the destination menu; Option-click or right-click takes you to the strip
+/// this output runs into (the bus's Aux strip, or Stereo Out), which the hover text says. This
+/// is the inverse of the send slot on purpose (Q12): Traven clicked Output expecting a choice,
+/// not a jump. With no strip listening to the bus a navigation click opens the menu too, so the
+/// slot is never dead. An Aux can now feed a bus as well as listen to one; a change that would
+/// close a bus loop is refused and the status line says so, instead of building a loop the
+/// engine would silently clear.
 fn output_slot(
     ui: &Ui,
     g: &Painter,
     r: Rect,
     p: &mut Project,
+    v: &mut MixerView,
     i: usize,
     stereo_out: &str,
     id: egui::Id,
@@ -2813,9 +2877,6 @@ fn output_slot(
         trf("Bus {}", &[&current])
     };
     slot(g, r, &text, slot_gray(), palette::palette().text);
-    if p.tracks[i].kind == TrackKind::Aux {
-        return;
-    }
     let resp = ui.interact(r, id, Sense::click());
     hover_wash(ui, r, &resp);
     let dest = destination(p, current);
@@ -2832,17 +2893,7 @@ fn output_slot(
     } else if resp.clicked() {
         popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(false)));
     }
-    // A 200-bus list is taller than the space below a slot in the middle of the panel. Pin the
-    // menu where it fits (its bottom near the window's, still aligned with the slot) instead of
-    // letting egui re-choose a side as its measured size changes: that walk moved the menu up a
-    // row every frame, so the row under the pointer changed under it.
-    let list_h = crate::plugin_picker::list_max_height(ui.ctx());
-    let screen = ui.ctx().content_rect();
-    let y = (screen.bottom() - list_h - 96.0).max(screen.top() + 4.0);
-    popup = popup
-        .at_position(pos2(r.left(), y))
-        .align(egui::RectAlign::BOTTOM_START)
-        .align_alternatives(&[]);
+    popup = fit_bus_menu(popup, ui.ctx(), r.left());
     let mut picked: Option<u16> = None;
     let mut new_bus = false;
     popup.show(|ui| {
@@ -2884,7 +2935,11 @@ fn output_slot(
             p.selected_track = i;
         }
     } else if let Some(bus) = picked {
-        p.tracks[i].output = bus;
+        if p.tracks[i].kind == TrackKind::Aux && closes_aux_loop(p, i, p.aux_bus_of(i), bus) {
+            v.notice = Some(tr("This would make a bus loop, so it was not changed.").to_string());
+        } else {
+            p.tracks[i].output = bus;
+        }
     }
     resp.on_hover_text(tr(
         "Click to choose where this output goes; Option-click or right-click to show the strip it feeds.",
@@ -3162,6 +3217,59 @@ fn input_slot(
     if let Some(d) = device {
         inputs.pick(d);
     }
+}
+
+/// An Aux strip's Input slot: the bus it listens to. A plain click opens a scrolling list of the
+/// buses (Q12); a bus another Aux already plays is refused, because the Mixer draws one strip per
+/// bus and this strip would vanish, and so is a change that would close a loop. The status line
+/// says which, instead of the routing changing silently.
+fn aux_input_slot(
+    ui: &Ui,
+    g: &Painter,
+    r: Rect,
+    p: &mut Project,
+    v: &mut MixerView,
+    i: usize,
+    id: egui::Id,
+    fill: Color32,
+    text: Color32,
+) {
+    let current = p.aux_bus_of(i);
+    let label = if current == 0 {
+        String::new()
+    } else {
+        trf("Bus {}", &[&current])
+    };
+    slot(g, r, &label, fill, text);
+    let resp = ui.interact(r, id, Sense::click());
+    hover_wash(ui, r, &resp);
+    let mut picked: Option<u16> = None;
+    let popup = fit_bus_menu(egui::Popup::menu(&resp), ui.ctx(), r.left());
+    popup.show(|ui| {
+        ui.set_min_width(120.0);
+        crate::plugin_picker::scrollable_list(ui, "aux-input-buses", |ui| {
+            for bus in 1..=MENU_BUSES {
+                if ui
+                    .selectable_label(current == bus, trf("Bus {}", &[&bus]))
+                    .clicked()
+                {
+                    picked = Some(bus);
+                    ui.close();
+                }
+            }
+        });
+    });
+    if let Some(bus) = picked {
+        let taken = (0..p.tracks.len()).any(|j| j != i && p.aux_bus_of(j) == bus);
+        if taken {
+            v.notice = Some(trf("Bus {} already has an Aux strip.", &[&bus]));
+        } else if closes_aux_loop(p, i, bus, p.tracks[i].output) {
+            v.notice = Some(tr("This would make a bus loop, so it was not changed.").to_string());
+        } else {
+            p.tracks[i].aux_bus = bus;
+        }
+    }
+    resp.on_hover_text(tr("Click to choose the bus this Aux listens to."));
 }
 
 fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui::Id) {
@@ -3702,6 +3810,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
     // The drag handle goes last, so it sits above the toolbar's buttons at the panel's top edge.
     resize_handle(ui, area, &*p, v);
+    // A routing change the Mixer refused is said in the status line, like its other notices.
+    if let Some(note) = s.mixer.notice.take() {
+        s.status = Some(note);
+    }
 }
 
 #[cfg(test)]
@@ -5169,5 +5281,111 @@ mod signal_flow_tests {
             show(ui, &mut p, &mut s, &Meters::default())
         });
         assert_eq!(p.tracks[0].output, 200, "Bus 200 was chosen");
+    }
+
+    /// The loop shape the engine's own test uses: A feeds Bus 3 while B listens to it, and B
+    /// feeds Bus 1 while A listens to that. The Mixer must see the same cycle the engine clears.
+    #[test]
+    fn the_mixer_refuses_the_bus_loop_the_engine_would_clear() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let a = p.add_track(TrackKind::Aux);
+        let b = p.add_track(TrackKind::Aux);
+        p.tracks[a].aux_bus = 1;
+        p.tracks[a].output = 3;
+        p.tracks[b].aux_bus = 3;
+        p.tracks[b].output = 1;
+        assert!(closes_aux_loop(&p, a, 1, 3), "A through 3 and B back to 1");
+        assert!(closes_aux_loop(&p, b, 3, 1), "B through 1 and A back to 3");
+        // An Aux that feeds the bus it listens to blocks itself, too.
+        assert!(closes_aux_loop(&p, a, 3, 3));
+        // A nested bus that ends on Stereo Out is not a loop.
+        p.tracks[b].output = 0;
+        assert!(!closes_aux_loop(&p, a, 1, 3));
+        assert!(!closes_aux_loop(&p, b, 3, 9));
+    }
+
+    /// Q12: an Aux strip's routing is editable in both directions. A is set to listen to Bus 3
+    /// and feed Bus 5; B listens to Bus 5, and B feeding Bus 3 (which would close the loop) is
+    /// refused and said in the status line.
+    #[test]
+    fn an_aux_can_listen_to_one_bus_and_feed_another_and_a_loop_is_refused() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        // Fixed buses keep the strips in a stable order while the test changes them.
+        let a = p.add_track(TrackKind::Aux);
+        p.tracks[a].aux_bus = 10;
+        let b = p.add_track(TrackKind::Aux);
+        p.tracks[b].aux_bus = 20;
+        p.selected_track = a;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        run(&mut h, &mut p, &mut s, 2);
+
+        // A listens to Bus 3 (its Input slot).
+        let r = rows_now(&p, &s);
+        h.click(pos2(strip_left(&s, 0) + 20.0, r.input + 8.0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 2);
+        let bus = h
+            .find_label_rect("Bus 3")
+            .expect("the Aux input menu lists the buses");
+        h.click(bus.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 1);
+        assert_eq!(p.tracks[a].aux_bus, 3, "A listens to Bus 3");
+
+        // A feeds Bus 5 (its Output slot).
+        let r = rows_now(&p, &s);
+        h.click(pos2(strip_left(&s, 0) + 20.0, r.output + 8.0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 2);
+        let bus = h
+            .find_label_rect("Bus 5")
+            .expect("the Aux output menu lists the buses");
+        h.click(bus.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 1);
+        assert_eq!(p.tracks[a].output, 5, "A feeds Bus 5");
+
+        // B listens to Bus 5.
+        let r = rows_now(&p, &s);
+        h.click(pos2(strip_left(&s, 1) + 20.0, r.input + 8.0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 2);
+        let bus = h
+            .find_label_rect("Bus 5")
+            .expect("the Aux input menu lists the buses");
+        h.click(bus.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 1);
+        assert_eq!(p.tracks[b].aux_bus, 5, "B listens to Bus 5");
+
+        // B feeding Bus 3 closes A -> 5 -> B -> 3 -> A. It must be refused, not built.
+        let r = rows_now(&p, &s);
+        h.click(pos2(strip_left(&s, 1) + 20.0, r.output + 8.0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 2);
+        let bus = h
+            .find_label_rect("Bus 3")
+            .expect("the Aux output menu lists the buses");
+        h.click(bus.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 2);
+        assert_eq!(p.tracks[b].output, 0, "the loop was not built");
+        assert!(
+            s.status.as_deref().is_some_and(|t| t.contains("loop")),
+            "the status line says why: {:?}",
+            s.status
+        );
     }
 }
