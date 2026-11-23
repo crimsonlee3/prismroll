@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Vumètre : réduction de gain, échelle 4 d
 Meter off. = Vumètre désactivé.
 The reduction ladder's range: 24 dB, then 12 dB. = Échelle du voyant de réduction : 24 dB, puis 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = L'alimentation fantôme n'a pas de sens dans un plug-in : cet interrupteur est celui du matériel.
+Compressor = Compresseur
+Compressor model = Modèle de compresseur
+Choose the circuit behind the plug-in. = Choisir le circuit derrière le plug-in.
+Drag the top edge to resize the Mixer; double-click for the default height. = Faites glisser le bord supérieur pour redimensionner la table de mixage ; double-cliquez pour la hauteur par défaut.

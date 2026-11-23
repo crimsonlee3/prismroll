@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Індикатор: зниження під
 Meter off. = Індикатор вимкнено.
 The reduction ladder's range: 24 dB, then 12 dB. = Діапазон індикатора зниження: 24 дБ, потім 12 дБ.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Фантомне живлення не має сенсу в плагіні: цей перемикач належить апарату.
+Compressor = Компресор
+Compressor model = Модель компресора
+Choose the circuit behind the plug-in. = Виберіть схему за плагіном.
+Drag the top edge to resize the Mixer; double-click for the default height. = Перетягніть верхній край, щоб змінити розмір мікшера; двічі клацніть, щоб повернути стандартну висоту.

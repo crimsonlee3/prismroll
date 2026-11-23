@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Medidor: redução de ganho, escala de 4 dB
 Meter off. = Medidor desligado.
 The reduction ladder's range: 24 dB, then 12 dB. = Escala da redução: 24 dB, depois 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = A alimentação fantasma não faz sentido dentro de um plug-in: este interruptor é do hardware.
+Compressor = Compressor
+Compressor model = Modelo de compressor
+Choose the circuit behind the plug-in. = Escolha o circuito por trás do plug-in.
+Drag the top edge to resize the Mixer; double-click for the default height. = Arraste a margem superior para redimensionar o mixer; faça duplo clique para a altura predefinida.

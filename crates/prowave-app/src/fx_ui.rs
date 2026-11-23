@@ -324,6 +324,118 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     finish(ctx, p, s, ti, slot, insert, edited, edits, open);
 }
 
+/// What the merged Compressor's model menu calls a circuit. The four analog names are the
+/// model names printed on the faceplates and stay English in every language; "Compressor" is
+/// the plug-in's common name and is translated.
+fn compressor_model_name(kind: FxKind) -> &'static str {
+    match kind {
+        FxKind::Compressor => tr("Compressor"),
+        FxKind::Fet76 => tr("FET 76"),
+        FxKind::Opto2a => tr("Opto 2A"),
+        FxKind::BusVca => tr("Bus VCA"),
+        FxKind::ClassicVca => tr("Classic VCA"),
+        // The menu only lists the family; any other kind keeps its own name.
+        other => other.name(),
+    }
+}
+
+/// The id under which the model chip's rect is kept for the UI tests (they click it open).
+fn model_chip_key(ti: usize, slot: usize) -> egui::Id {
+    egui::Id::new(("fx_model_chip", ti, slot))
+}
+
+/// Logic's Compressor has its model menu in the window's header; this is ours: one chip naming
+/// the circuit in use, clicked open into the five single-band circuits. Choosing one swaps the
+/// circuit and its faceplate in place — the insert does not move — and the settings that mean
+/// the same thing in both circuits come along (see [`crate::model::mapped_compressor_params`]).
+///
+/// `PROWAVE_FX_SHOW_MENU=compressor` holds the menu open for the layout pictures.
+#[allow(clippy::too_many_arguments)]
+fn compressor_model_chip(
+    ui: &Ui,
+    painter: &egui::Painter,
+    bar: Rect,
+    left: f32,
+    edited: &mut Insert,
+    ti: usize,
+    slot: usize,
+    view: &mut FxView,
+    now: f64,
+) -> Rect {
+    let name = compressor_model_name(edited.kind);
+    let font = FontId::proportional(12.5);
+    let text_width = painter
+        .layout_no_wrap(name.to_string(), font.clone(), txt())
+        .size()
+        .x;
+    let width = (text_width + 34.0).max(84.0);
+    let rect = Rect::from_min_size(pos2(left, bar.center().y - 12.0), egui::vec2(width, 24.0));
+    let hovered = ui
+        .interact(
+            rect,
+            ui.make_persistent_id(("fx_model_chip", ti, slot)),
+            Sense::click(),
+        )
+        .on_hover_text(tr("Choose the circuit behind the plug-in."));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(7),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 82),
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(7),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 13)),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        pos2(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        name,
+        font,
+        txt(),
+    );
+    chevron(
+        painter,
+        pos2(rect.right() - 11.0, rect.center().y),
+        1.0,
+        fx_look::tokens::label(),
+    );
+    if hovered.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let forced = std::env::var("PROWAVE_FX_SHOW_MENU").is_ok_and(|menu| menu.trim() == "compressor");
+    let popup = egui::Popup::menu(&hovered).style(menu_style(ui));
+    let popup = if forced {
+        popup.open_memory(Some(egui::SetOpenCommand::Bool(true)))
+    } else {
+        popup
+    };
+    popup.show(|ui| {
+        ui.set_min_width(190.0);
+        ui.label(RichText::new(tr("Compressor model")).size(11.0).color(dim()));
+        for kind in crate::model::COMPRESSOR_VARIANTS {
+            if ui
+                .selectable_label(kind == edited.kind, compressor_model_name(kind))
+                .clicked()
+            {
+                if edited.switch_compressor(kind) {
+                    // The preset field, the A/B/C/D snapshots and the plug-in undo history
+                    // belong to the old circuit; the new one starts unpreset, so they must not
+                    // be read as if they described it.
+                    preset_api::set_preset_name(ti, slot, None);
+                    view.undo.clear();
+                    view.redo.clear();
+                    view.last_edit = now;
+                }
+                ui.close();
+            }
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(model_chip_key(ti, slot), rect));
+    rect
+}
+
 /// The single translucent top bar of the mockups: mark and name on the left, the preset field
 /// in the middle, and the window buttons on the right. Every button here is live: the field
 /// searches the presets, the chevrons step through them, A/B/C/D are four parameter snapshots
@@ -358,32 +470,53 @@ fn top_bar(
         egui::vec2(22.0, 22.0),
     );
     fx_look::logo(painter, logo);
+    // The merged Compressor is one plug-in with a model menu (as in Logic): the header names it
+    // "Compressor" and the chip next to the name names the circuit that is loaded. Every other
+    // effect still shows its own name.
+    let merged_compressor = crate::model::is_compressor(edited.kind);
+    let title: String = if merged_compressor {
+        tr("Compressor").to_string()
+    } else {
+        edited.label()
+    };
     painter.text(
         pos2(logo.right() + 9.0, bar.center().y),
         Align2::LEFT_CENTER,
-        edited.label(),
+        &title,
         FontId::proportional(14.0),
         txt(),
     );
 
     // ------------------------------------------------------------------------------------
     // The preset field: up to 300×28, radius 9, with the usual chevrons and star. It shrinks
-    // to fit between the plug-in name and the window buttons on the narrower windows.
+    // to fit between the plug-in name (and the Compressor's model chip) and the window
+    // buttons on the narrower windows.
     // ------------------------------------------------------------------------------------
     let label_width = painter
-        .layout_no_wrap(
-            edited.label().to_string(),
-            FontId::proportional(14.0),
-            txt(),
-        )
+        .layout_no_wrap(title, FontId::proportional(14.0), txt())
         .size()
         .x;
     let name_right = logo.right() + 9.0 + label_width;
+    let mut left_after = name_right;
+    if merged_compressor {
+        left_after = compressor_model_chip(
+            ui,
+            painter,
+            bar,
+            name_right + 8.0,
+            edited,
+            ti,
+            slot,
+            view,
+            now,
+        )
+        .right();
+    }
     let tools_left = bar.right() - 334.0;
-    let pill_width = (tools_left - 10.0 - (name_right + 8.0)).clamp(160.0, 300.0);
+    let pill_width = (tools_left - 10.0 - (left_after + 8.0)).clamp(160.0, 300.0);
     let pill_left = (bar.center().x - pill_width / 2.0).clamp(
-        name_right + 8.0,
-        (tools_left - 10.0 - pill_width).max(name_right + 8.0),
+        left_after + 8.0,
+        (tools_left - 10.0 - pill_width).max(left_after + 8.0),
     );
     let pill = Rect::from_min_size(
         pos2(pill_left, bar.center().y - 14.0),
@@ -9343,6 +9476,152 @@ mod tests {
         frame(&mut h, &mut p, &mut s, vec![]);
         assert_eq!(p.tracks[0].inserts[0].params[5], 0.0, "sync stayed on");
         assert_eq!(p.tracks[0].inserts[0].params[0], 375.0, "the time moved");
+    }
+
+    /// The merged Compressor's model menu (Logic's Compressor model selector): the digital
+    /// Compressor and the four analog circuits are the one plug-in, and the window's header
+    /// chooses the circuit. Switching swaps the circuit and its faceplate in the same insert
+    /// slot; the settings that mean the same thing in both circuits come along.
+    #[test]
+    fn the_compressor_model_menu_swaps_the_circuit_in_place() {
+        use crate::ui_test::Harness;
+        let _fx = crate::fx_presets::test_lock();
+        crate::fx_presets::clear();
+        let mut p = Project::empty();
+        let mut comp = Insert::new(FxKind::Compressor);
+        comp.params[0] = -31.0; // Threshold, dB: does not exist on the FET
+        comp.params[4] = 7.5; // Make-up, dB: does not exist on the FET either
+        p.tracks[0].inserts = vec![comp];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1200.0, 1000.0);
+        h.record_widgets();
+        let mut frame =
+            |h: &mut Harness, p: &mut Project, s: &mut UiState, events: Vec<egui::Event>| {
+                h.frame(events, |ui| show(ui.ctx(), p, s, &meters));
+            };
+        for _ in 0..3 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let chip = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(model_chip_key(0, 0)))
+            .expect("the Compressor window has a model chip");
+        assert!(
+            chip.width() >= 84.0 && chip.top() > 0.0,
+            "the model chip is not in the top bar: {chip:?}"
+        );
+        // Click the chip: the five single-band circuits are listed.
+        frame(
+            &mut h,
+            &mut p,
+            &mut s,
+            vec![egui::Event::PointerMoved(chip.center())],
+        );
+        frame(&mut h, &mut p, &mut s, vec![press(chip.center(), true)]);
+        frame(&mut h, &mut p, &mut s, vec![press(chip.center(), false)]);
+        for _ in 0..2 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "clicking the model chip did not open the model menu"
+        );
+        for model in ["Compressor", "FET 76", "Opto 2A", "Bus VCA", "Classic VCA"] {
+            assert!(
+                h.find_label_rect(model).is_some(),
+                "the model menu does not list {model}"
+            );
+        }
+        assert!(
+            h.find_label_rect("Multi-Band Compressor").is_none(),
+            "the Multi-Band Compressor is its own plug-in, not a model of this one"
+        );
+        // Choose FET 76: the insert stays put, the circuit changes, and the digital controls
+        // the FET does not have keep the FET's defaults.
+        let row = h.find_label_rect("FET 76").expect("the FET row is in the menu");
+        frame(
+            &mut h,
+            &mut p,
+            &mut s,
+            vec![egui::Event::PointerMoved(row.1.center())],
+        );
+        frame(&mut h, &mut p, &mut s, vec![press(row.1.center(), true)]);
+        frame(&mut h, &mut p, &mut s, vec![press(row.1.center(), false)]);
+        for _ in 0..3 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        assert_eq!(p.tracks[0].inserts.len(), 1, "no second insert appeared");
+        assert_eq!(p.tracks[0].inserts[0].kind, FxKind::Fet76);
+        assert_eq!(
+            p.tracks[0].inserts[0].params,
+            FxKind::Fet76.defaults(),
+            "no FET control corresponds to a digital one by name and unit"
+        );
+        assert_eq!(s.mixer.fx_window, Some((0, 0)), "the window follows the slot");
+        // The FET 76's window is the analog faceplate, not the digital compressor's panel.
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
+            .expect("the new circuit's window laid out");
+        assert!(
+            win.height() < 400.0 && win.width() > 1100.0,
+            "the FET faceplate did not replace the digital panel: {win:?}"
+        );
+        // The stepped Attack/Release/Ratio positions are the same kind of control on the FET
+        // and the bus VCA, so a model switch carries those over.
+        p.tracks[0].inserts[0].params[2] = 4.0; // Attack step
+        p.tracks[0].inserts[0].params[3] = 2.0; // Release step
+        p.tracks[0].inserts[0].params[4] = 1.0; // Ratio step
+        for _ in 0..2 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        let chip = h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(model_chip_key(0, 0)))
+            .expect("the faceplate window has a model chip");
+        frame(
+            &mut h,
+            &mut p,
+            &mut s,
+            vec![egui::Event::PointerMoved(chip.center())],
+        );
+        frame(&mut h, &mut p, &mut s, vec![press(chip.center(), true)]);
+        frame(&mut h, &mut p, &mut s, vec![press(chip.center(), false)]);
+        for _ in 0..2 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        let row = h
+            .find_label_rect("Bus VCA")
+            .expect("the bus VCA row is in the menu");
+        frame(
+            &mut h,
+            &mut p,
+            &mut s,
+            vec![egui::Event::PointerMoved(row.1.center())],
+        );
+        frame(&mut h, &mut p, &mut s, vec![press(row.1.center(), true)]);
+        frame(&mut h, &mut p, &mut s, vec![press(row.1.center(), false)]);
+        for _ in 0..3 {
+            frame(&mut h, &mut p, &mut s, vec![]);
+        }
+        assert_eq!(p.tracks[0].inserts[0].kind, FxKind::BusVca);
+        let bus = p.tracks[0].inserts[0].params;
+        assert_eq!(bus[2], 4.0, "the stepped attack carried over");
+        assert_eq!(bus[3], 2.0, "the stepped release carried over");
+        assert_eq!(bus[1], 1.0, "the stepped ratio carried over");
+        let want = FxKind::BusVca.defaults();
+        assert_eq!(bus[0], want[0], "the bus VCA threshold keeps its default");
+        assert_eq!(bus[4], want[4], "the bus VCA make-up keeps its default");
+        // No preset from the old circuit is left showing in the new one's field.
+        assert_eq!(preset_api::preset_name(0, 0), None);
     }
 
     #[test]

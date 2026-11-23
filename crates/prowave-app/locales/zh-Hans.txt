@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = 表头：增益衰减，4 dB 量程。
 Meter off. = 表头关闭。
 The reduction ladder's range: 24 dB, then 12 dB. = 衰减指示灯量程：24 dB，然后 12 dB。
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = 幻象电源在插件内没有意义：这是硬件上的开关。
+Compressor = 压缩器
+Compressor model = 压缩器型号
+Choose the circuit behind the plug-in. = 选择插件背后的电路。
+Drag the top edge to resize the Mixer; double-click for the default height. = 拖动上边缘可调整混音器大小；双击恢复默认高度。

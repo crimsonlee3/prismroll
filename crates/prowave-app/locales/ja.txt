@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = メーター：ゲインリダクション�
 Meter off. = メーターオフ。
 The reduction ladder's range: 24 dB, then 12 dB. = リダクションラダーの範囲：24 dB、次に 12 dB。
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = ファンタム電源はプラグイン内では意味がありません：これはハードウェアのスイッチです。
+Compressor = コンプレッサー
+Compressor model = コンプレッサーモデル
+Choose the circuit behind the plug-in. = プラグインの背後にある回路を選択します。
+Drag the top edge to resize the Mixer; double-click for the default height. = 上端をドラッグしてミキサーのサイズを変更します。ダブルクリックでデフォルトの高さに戻ります。

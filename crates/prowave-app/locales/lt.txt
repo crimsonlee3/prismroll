@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Matuoklis: stiprinimo sumažinimas, 4 dB di
 Meter off. = Matuoklis išjungtas.
 The reduction ladder's range: 24 dB, then 12 dB. = Sumažinimo indikatoriaus diapazonas: 24 dB, tada 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Fantominis maitinimas plug-ine neturi prasmės: šis jungiklis priklauso aparatūrai.
+Compressor = Kompresorius
+Compressor model = Kompresoriaus modelis
+Choose the circuit behind the plug-in. = Pasirinkite grandinę, esančią už įskiepio.
+Drag the top edge to resize the Mixer; double-click for the default height. = Vilkite viršutinį kraštą, kad pakeistumėte maišytuvo dydį; dukart spustelėkite, kad grįžtumėte prie numatytojo aukščio.

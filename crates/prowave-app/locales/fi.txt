@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Mittari: vaimennus, 4 dB:n asteikko.
 Meter off. = Mittari pois.
 The reduction ladder's range: 24 dB, then 12 dB. = Vaimennusmittarin asteikko: 24 dB, sitten 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Phantom-virralla ei ole merkitystä plug-inissa: tämä kytkin kuuluu laitteistolle.
+Compressor = Kompressori
+Compressor model = Kompressorimalli
+Choose the circuit behind the plug-in. = Valitse liitännäisen takana oleva piiri.
+Drag the top edge to resize the Mixer; double-click for the default height. = Vedä yläreunasta muuttaaksesi mikserin kokoa; kaksoisnapsauta palauttaaksesi oletuskorkeuden.

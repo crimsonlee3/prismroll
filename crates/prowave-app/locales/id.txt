@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Meter: pengurangan gain, rentang 4 dB.
 Meter off. = Meter mati.
 The reduction ladder's range: 24 dB, then 12 dB. = Rentang tangga reduksi: 24 dB, lalu 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Phantom power tidak berarti di dalam plug-in: sakelar ini milik perangkat keras.
+Compressor = Kompresor
+Compressor model = Model kompresor
+Choose the circuit behind the plug-in. = Pilih sirkuit di balik plug-in.
+Drag the top edge to resize the Mixer; double-click for the default height. = Seret tepi atas untuk mengubah ukuran mixer; klik dua kali untuk tinggi default.

@@ -1526,9 +1526,16 @@ fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
 }
 
 /// Logic's channel strip: clicking the EQ slot opens the Channel EQ, inserting the stock one when
-/// the strip has none. Returns nothing; the window is opened through `MixerView::fx_window`.
+/// the strip has none. The Compressor slot opens any single-band compressor the strip has: the
+/// digital Compressor and the analog circuits are the one "Compressor" plug-in with a model menu,
+/// so a strip with, say, a FET 76 does not grow a second compressor. Returns nothing; the window
+/// is opened through `MixerView::fx_window`.
 fn open_or_insert(p: &mut Project, v: &mut MixerView, i: usize, kind: FxKind) {
-    let same = |k: FxKind| k == kind || (kind == FxKind::ChannelEq && k == FxKind::MultiEq);
+    let same = |k: FxKind| {
+        k == kind
+            || (kind == FxKind::ChannelEq && k == FxKind::MultiEq)
+            || (kind == FxKind::Compressor && crate::model::is_compressor(k))
+    };
     let existing = p
         .tracks
         .get(i)
@@ -1858,16 +1865,29 @@ pub fn channel_strip(
             if resp.clicked() {
                 open_or_insert(p, v, i, FxKind::ChannelEq);
             }
-            // The Compressor slot Logic puts under the EQ: same behaviour.
+            // The Compressor slot Logic puts under the EQ: same behaviour. The slot the user
+            // actually clicks is any insert of the merged compressor family (the digital
+            // compressor or the FET/opto/VCA variants behind its model menu), as in Logic,
+            // where every compressor model is the one "Compressor" plug-in.
             let comp_r = row(r.comp, 16.0);
             let comp_name = p
                 .tracks
                 .get(i)
-                .and_then(|t| t.inserts.iter().find(|fx| fx.kind == FxKind::Compressor))
+                .and_then(|t| {
+                    t.inserts
+                        .iter()
+                        .find(|fx| crate::model::is_compressor(fx.kind))
+                })
                 .map(|fx| fx.name().to_string());
             match &comp_name {
                 Some(name) => slot(g, comp_r, name, slot_gray(), palette::palette().text),
-                None => slot(g, comp_r, "", slot_empty(), palette::palette().text),
+                None => {
+                    // An empty slot is blank in Logic, which is why nobody found the
+                    // compressor (Traven, 2026-11-23). Name it in the caption ink the mixer's
+                    // other empty slot labels use ("Audio FX", "Sends").
+                    slot(g, comp_r, "", slot_empty(), palette::palette().text);
+                    caption(g, comp_r, tr("Compressor"));
+                }
             }
             let comp_resp = ui.interact(comp_r, id(ns, (key, "comp")), Sense::click());
             hover_wash(ui, comp_r, &comp_resp);
@@ -3504,6 +3524,12 @@ mod tests {
         assert_eq!(v.fx_window, Some((t, 1)));
         open_or_insert(&mut p, &mut v, t, FxKind::Compressor);
         assert_eq!(p.tracks[t].inserts.len(), 2, "no duplicate compressor");
+        // A strip whose Compressor slot holds one of the merged analog models opens that
+        // model's window instead of stacking a digital Compressor on top of it.
+        p.tracks[t].inserts[1] = Insert::new(FxKind::Fet76);
+        open_or_insert(&mut p, &mut v, t, FxKind::Compressor);
+        assert_eq!(p.tracks[t].inserts.len(), 2, "the FET 76 is the compressor");
+        assert_eq!(v.fx_window, Some((t, 1)));
     }
 
     /// The Instrument slot's menu holds a search field. Clicking the field must not close the
@@ -3777,6 +3803,71 @@ mod tests {
             },
         ];
         assert!(min_panel_height(&p, &s.mixer) > before);
+    }
+
+    /// The caption painted inside the strip's Compressor slot, or `None` when the slot is
+    /// filled. The caption is painted ink, not a widget, so the test reads the shapes.
+    fn painted_text(
+        shapes: &[egui::Shape],
+        text: &str,
+        within: Rect,
+    ) -> Option<egui::Pos2> {
+        for shape in shapes {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text && within.contains(t.pos) => {
+                    return Some(t.pos);
+                }
+                egui::Shape::Vec(inner) => {
+                    if let Some(pos) = painted_text(inner, text, within) {
+                        return Some(pos);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The slot under the EQ used to be blank, so nobody found the compressor there (Traven,
+    /// 2026-11-23). It now says "Compressor" — translated, like the other empty-slot captions.
+    #[test]
+    fn the_empty_compressor_slot_says_compressor_in_the_interface_language() {
+        let mut p = Project::empty();
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 700.0);
+        let keys = strip_keys(&p, &s.mixer);
+        let r = rows(TOOLBAR_H, fx_rows_for(&p, &keys), send_rows_for(&p, &keys));
+        // The first strip: 72 wide, 4 in from the strip column's left edge.
+        let comp_row = Rect::from_min_size(
+            pos2(LABEL_W + 4.0 + 4.0, r.comp),
+            vec2(72.0 - 8.0, 16.0),
+        );
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(
+            painted_text(&shapes, "Compressor", comp_row).is_some(),
+            "the empty Compressor slot has no caption"
+        );
+        // The same caption in the interface's language: German "Kompressor".
+        crate::i18n::set(crate::i18n::Lang::De);
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        crate::i18n::set(crate::i18n::Lang::En);
+        assert!(
+            painted_text(&shapes, "Kompressor", comp_row).is_some(),
+            "the Compressor caption is not translated"
+        );
+        // A strip whose slot is filled shows the plug-in's name instead, and no caption: here
+        // the strip holds the merged Compressor's FET 76 model.
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Fet76)];
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(
+            painted_text(&shapes, "FET 76", comp_row).is_some(),
+            "a filled Compressor slot shows the model"
+        );
+        assert!(
+            painted_text(&shapes, "Compressor", comp_row).is_none(),
+            "the caption must not sit under a filled slot"
+        );
     }
 
     #[test]

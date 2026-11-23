@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = मीटर: गेन रिडक्श�
 Meter off. = मीटर बंद।
 The reduction ladder's range: 24 dB, then 12 dB. = रिडक्शन लैडर की रेंज: 24 dB, फिर 12 dB।
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = प्लग-इन में फ़ैंटम पावर का कोई अर्थ नहीं: यह स्विच हार्डवेयर का है।
+Compressor = कंप्रेसर
+Compressor model = कंप्रेसर मॉडल
+Choose the circuit behind the plug-in. = प्लग-इन के पीछे का सर्किट चुनें।
+Drag the top edge to resize the Mixer; double-click for the default height. = मिक्सर का आकार बदलने के लिए ऊपरी किनारे को खींचें; डिफ़ॉल्ट ऊँचाई के लिए डबल-क्लिक करें।

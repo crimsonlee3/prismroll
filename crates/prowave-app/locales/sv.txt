@@ -1229,3 +1229,7 @@ Meter: gain reduction, 4 dB range. = Mätare: reduktion, 4 dB-skala.
 Meter off. = Mätare av.
 The reduction ladder's range: 24 dB, then 12 dB. = Reduktionsindikatorns skala: 24 dB, sedan 12 dB.
 Phantom power has no meaning inside a plug-in: this switch is the hardware's. = Fantommatning har ingen betydelse i en plug-in: den här brytaren tillhör hårdvaran.
+Compressor = Kompressor
+Compressor model = Kompressormodell
+Choose the circuit behind the plug-in. = Välj kretsen bakom pluginen.
+Drag the top edge to resize the Mixer; double-click for the default height. = Dra i överkanten för att ändra storleken på mixern; dubbelklicka för standardhöjd.
