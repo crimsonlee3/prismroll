@@ -1241,14 +1241,19 @@ fn send_slots(
             slot(g, r, "", slot_empty(), palette::palette().text);
             hover_wash(ui, r, &resp);
             let mut picked = None;
-            egui::Popup::menu(&resp).show(|ui| {
+            // Send destinations are the same 200 buses as the Output menu (Q12): scrolling,
+            // and pinned where the list fits.
+            let popup = fit_bus_menu(egui::Popup::menu(&resp), ui.ctx(), r.left());
+            popup.show(|ui| {
                 ui.set_min_width(110.0);
-                for b in 1..=8u16 {
-                    if ui.button(trf("Bus {}", &[&b])).clicked() {
-                        picked = Some(b);
-                        ui.close();
+                crate::plugin_picker::scrollable_list(ui, "new-send-buses", |ui| {
+                    for b in 1..=MENU_BUSES {
+                        if ui.button(trf("Bus {}", &[&b])).clicked() {
+                            picked = Some(b);
+                            ui.close();
+                        }
                     }
-                }
+                });
             });
             if let Some(bus) = picked {
                 sends.push(SendSlot {
@@ -1349,17 +1354,21 @@ fn send_slot(
     } else if resp.clicked() {
         popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(false)));
     }
+    popup = fit_bus_menu(popup, ui.ctx(), r.left());
     popup.show(|ui| {
         ui.set_min_width(130.0);
-        for b in 1..=8u16 {
-            if ui
-                .selectable_label(send.bus == Some(b), trf("Bus {}", &[&b]))
-                .clicked()
-            {
-                send.bus = Some(b);
-                ui.close();
+        // The same 200 buses as the Output menu (Q12), so a send is not stuck at Bus 8.
+        crate::plugin_picker::scrollable_list(ui, "send-buses", |ui| {
+            for b in 1..=MENU_BUSES {
+                if ui
+                    .selectable_label(send.bus == Some(b), trf("Bus {}", &[&b]))
+                    .clicked()
+                {
+                    send.bus = Some(b);
+                    ui.close();
+                }
             }
-        }
+        });
         ui.separator();
         if ui.selectable_label(send.pre, tr("Pre Fader")).clicked() {
             send.pre = !send.pre;
@@ -3665,20 +3674,24 @@ fn draw_sends_on_faders(ui: &Ui, g: &egui::Painter, x: f32, cy: f32, bus: &mut O
         None => tr("Off").to_string(),
     };
     let resp = popup_button(ui, g, sof, id(NS, "sends_on_faders"), &label);
-    egui::Popup::menu(&resp).show(|ui| {
+    let popup = fit_bus_menu(egui::Popup::menu(&resp), ui.ctx(), sof.left());
+    popup.show(|ui| {
         if ui.selectable_label(bus.is_none(), tr("Off")).clicked() {
             *bus = None;
             ui.close();
         }
-        for b in 1..=8u16 {
-            if ui
-                .selectable_label(*bus == Some(b), trf("Bus {}", &[&b]))
-                .clicked()
-            {
-                *bus = Some(b);
-                ui.close();
+        // A send can feed any of the 200 buses (Q12), so this picker reaches them all too.
+        crate::plugin_picker::scrollable_list(ui, "sends-on-faders-buses", |ui| {
+            for b in 1..=MENU_BUSES {
+                if ui
+                    .selectable_label(*bus == Some(b), trf("Bus {}", &[&b]))
+                    .clicked()
+                {
+                    *bus = Some(b);
+                    ui.close();
+                }
             }
-        }
+        });
     });
 }
 
@@ -5500,6 +5513,97 @@ mod signal_flow_tests {
             s.status.as_deref().is_some_and(|t| t.contains("loop")),
             "the status line says why: {:?}",
             s.status
+        );
+    }
+
+    /// Q12 follow-up: a send reaches the same 200 buses the Output menu does, both when it is
+    /// changed and when it is created, and the list scrolls to the last one.
+    #[test]
+    fn a_send_reaches_bus_200_and_its_list_scrolls() {
+        let mut p = long_project(2);
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        run(&mut h, &mut p, &mut s, 2);
+
+        // Track 0's existing send: Option-click opens its destination menu.
+        let r = rows_now(&p, &s);
+        let send = pos2(strip_left(&s, 0) + 4.0 + 24.0, r.sends + 8.0);
+        h.click_with(
+            send,
+            egui::Modifiers {
+                alt: true,
+                ..egui::Modifiers::NONE
+            },
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        run(&mut h, &mut p, &mut s, 2);
+        let last = h
+            .find_label_rect("Bus 200")
+            .expect("the send menu reaches Bus 200");
+        assert!(
+            last.1.top() > h.size.y,
+            "before scrolling the last bus runs off the screen: {:?}",
+            last.1
+        );
+        let first = h.find_label_rect("Bus 1").expect("the first bus is drawn");
+        h.frame(vec![Event::PointerMoved(first.1.center())], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for _ in 0..60 {
+            h.frame(vec![wheel(-120.0)], |ui| {
+                show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        let last = h
+            .find_label_rect("Bus 200")
+            .expect("Bus 200 is still in the list");
+        assert!(
+            last.1.bottom() <= h.size.y + 1.0 && last.1.top() >= 0.0,
+            "the wheel brought Bus 200 on screen: {:?}",
+            last.1
+        );
+        h.click(last.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 1);
+        assert_eq!(
+            p.tracks[0].sends[0].bus,
+            Some(200),
+            "the send was routed to Bus 200"
+        );
+
+        // A new send from the empty slot reaches the same list.
+        p.tracks[0].sends.clear();
+        run(&mut h, &mut p, &mut s, 2);
+        let r = rows_now(&p, &s);
+        h.click(pos2(strip_left(&s, 0) + 4.0 + 20.0, r.sends + 8.0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 2);
+        let first = h
+            .find_label_rect("Bus 1")
+            .expect("the new-send menu lists the buses");
+        h.frame(vec![Event::PointerMoved(first.1.center())], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for _ in 0..60 {
+            h.frame(vec![wheel(-120.0)], |ui| {
+                show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        let last = h
+            .find_label_rect("Bus 200")
+            .expect("the new-send menu reaches Bus 200");
+        h.click(last.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        run(&mut h, &mut p, &mut s, 1);
+        assert_eq!(
+            p.tracks[0].sends[0].bus,
+            Some(200),
+            "the new send was created on Bus 200"
         );
     }
 }
