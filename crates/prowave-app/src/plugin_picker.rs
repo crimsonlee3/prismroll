@@ -160,8 +160,8 @@ pub fn category(kind: FxKind) -> &'static str {
         | FxKind::ConsoleEq
         | FxKind::GraphicEq => "EQ",
         FxKind::Filter => "Filter",
-        FxKind::Chorus | FxKind::Phaser => "Modulation",
-        FxKind::Reverb => "Reverb",
+        FxKind::Chorus | FxKind::Phaser | FxKind::Flanger => "Modulation",
+        FxKind::Reverb | FxKind::ColourVerb | FxKind::SilkVerb => "Reverb",
         FxKind::Plugin => "Specialized",
     }
 }
