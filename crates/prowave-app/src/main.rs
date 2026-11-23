@@ -13,6 +13,7 @@ mod auto_sampler;
 mod automation;
 mod bench;
 mod bounce;
+mod channel_format;
 mod clock_follow;
 mod clock_in;
 mod drag_drop;
