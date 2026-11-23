@@ -563,7 +563,9 @@ pub enum SmartZone {
     /// The handle on a fade's line: its curve.
     FadeCurveIn,
     FadeCurveOut,
-    /// The left edge band, full height except the corners: the region's start.
+    /// The left edge band, full height except the corners: the region's start. An audio
+    /// region's start trim hides the beginning of its content instead of moving it (Logic):
+    /// the region starts later while the audio stays where it is on the timeline.
     TrimStart,
     /// The right edge band: the region's end.
     TrimEnd,

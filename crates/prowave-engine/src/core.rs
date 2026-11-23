@@ -131,6 +131,37 @@ impl TrackMix {
     }
 }
 
+/// A MIDI/instrument region's gain stage: the track's output is multiplied by `gain` for the
+/// stretch `start_beat..end_beat` of the timeline (Logic Pro: a region's gain on playback).
+/// This is a real gain on the track's sound, not a scaling of the notes' velocities: the
+/// same notes render at half the level with `gain` 0.5 and their velocities unchanged. Audio
+/// regions keep their gain in [`ClipEdit::gain_db`] instead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegionGain {
+    /// The engine track whose output is gained.
+    pub track: u16,
+    /// The stretch's start, in quarter notes from the project start (inclusive).
+    pub start_beat: f64,
+    /// The stretch's end (exclusive).
+    pub end_beat: f64,
+    /// Linear gain: 0.5 is exactly −6.02 dB.
+    pub gain: f32,
+}
+
+impl RegionGain {
+    /// The gain with non-finite values tamed to unity.
+    fn sanitized(self) -> Self {
+        Self {
+            gain: if self.gain.is_finite() && self.gain >= 0.0 {
+                self.gain.min(16.0)
+            } else {
+                1.0
+            },
+            ..self
+        }
+    }
+}
+
 /// Immutable-by-the-audio-thread snapshot of the arrangement.
 #[derive(Default)]
 pub struct Song {
@@ -141,6 +172,9 @@ pub struct Song {
     pub clips: Vec<AudioClip>,
     /// Controller changes for external instruments, sorted by beat (see [`Song::with_controls`]).
     pub controls: Vec<ControlEvent>,
+    /// MIDI/instrument regions' gain stages, sorted by `(track, start_beat)` and not
+    /// overlapping on a track (see [`Song::with_region_gains`]).
+    pub region_gains: Vec<RegionGain>,
 }
 
 impl Song {
@@ -151,6 +185,7 @@ impl Song {
             tracks,
             clips: Vec::new(),
             controls: Vec::new(),
+            region_gains: Vec::new(),
         }
     }
 
@@ -163,6 +198,22 @@ impl Song {
 
     pub fn with_clips(mut self, clips: Vec<AudioClip>) -> Self {
         self.clips = clips;
+        self
+    }
+
+    /// The song with these region gain stages: sorted by track and start, non-overlapping on
+    /// each track (build them with the app's `region_gains`, which merges overlaps by
+    /// multiplying them).
+    pub fn with_region_gains(mut self, mut gains: Vec<RegionGain>) -> Self {
+        for g in &mut gains {
+            *g = g.sanitized();
+        }
+        gains.sort_by(|a, b| {
+            a.track
+                .cmp(&b.track)
+                .then(a.start_beat.total_cmp(&b.start_beat))
+        });
+        self.region_gains = gains;
         self
     }
 }
@@ -414,6 +465,10 @@ pub enum Command {
     /// Replaces the song's controller changes for external instruments (sorted by beat; build
     /// with [`Command::set_controls`]).
     SetControls(Vec<ControlEvent>),
+    /// Replaces the MIDI/instrument region gain stages (sorted by track and start; build with
+    /// [`Command::set_region_gains`]). A gain change while the transport plays ramps over the
+    /// same 5 ms as a fader, so dragging the region's gain does not click.
+    SetRegionGains(Vec<RegionGain>),
     /// Logic Pro "Test Oscillator": a sine on the output, independent of the transport.
     /// `hz <= 0` turns it off.
     SetTestTone {
@@ -539,6 +594,7 @@ impl Command {
             Self::SetSong(_)
                 | Self::SetNotes(_)
                 | Self::SetControls(_)
+                | Self::SetRegionGains(_)
                 | Self::SetTempoMap(_)
                 | Self::SetInserts { .. }
                 | Self::SetConvolver { .. }
@@ -560,6 +616,19 @@ impl Command {
         notes.sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat));
         Command::SetNotes(notes)
     }
+
+    /// [`Command::SetRegionGains`] with `gains` sorted as the engine requires.
+    pub fn set_region_gains(mut gains: Vec<RegionGain>) -> Self {
+        for g in &mut gains {
+            *g = g.sanitized();
+        }
+        gains.sort_by(|a, b| {
+            a.track
+                .cmp(&b.track)
+                .then(a.start_beat.total_cmp(&b.start_beat))
+        });
+        Command::SetRegionGains(gains)
+    }
 }
 
 /// Where a bounce's master frames go: the ring the UI side reads, and how many frames the ring
@@ -573,6 +642,7 @@ pub enum Garbage {
     Song(Box<Song>),
     Notes(Vec<NoteEvent>),
     Controls(Vec<ControlEvent>),
+    RegionGains(Vec<RegionGain>),
     TempoMap(Box<TempoMap>),
     Chain(Box<Chain>),
     Convolver(Box<crate::convolver::Convolver>),
@@ -897,6 +967,13 @@ pub struct EngineCore {
     auto_send: Vec<[Option<f32>; MAX_SENDS]>,
     auto_on: Vec<bool>,
     auto_tracks: Vec<u16>,
+    /// The tracks a MIDI/instrument region gain applies to, and the stretch of
+    /// `song.region_gains` each track's segments occupy (`rgn_lo..rgn_hi`).
+    rgn_tracks: Vec<u16>,
+    rgn_lo: Vec<usize>,
+    rgn_hi: Vec<usize>,
+    /// The smoothed gain each of those tracks' output is multiplied by right now.
+    rgn_ramp: Vec<GainRamp>,
     /// Some lane is played.
     auto_any: bool,
     auto_left: u32,
@@ -1089,6 +1166,10 @@ impl EngineCore {
             auto_send: vec![[None; MAX_SENDS]; MAX_TRACKS],
             auto_on: vec![false; MAX_TRACKS],
             auto_tracks: Vec::with_capacity(MAX_TRACKS),
+            rgn_tracks: Vec::with_capacity(MAX_TRACKS),
+            rgn_lo: vec![0; MAX_TRACKS],
+            rgn_hi: vec![0; MAX_TRACKS],
+            rgn_ramp: vec![GainRamp::new(1.0); MAX_TRACKS],
             auto_left: 0,
             midi_out,
             midi_out_reader: Some(midi_out_reader),
@@ -1322,6 +1403,7 @@ impl EngineCore {
             .partition_point(|n| n.start_beat < self.beat);
         self.next_control = self.song.controls.partition_point(|c| c.beat < self.beat);
         self.reposition_clips();
+        self.settle_region_gains();
         self.mtc_locate();
     }
 
@@ -1336,6 +1418,78 @@ impl EngineCore {
             c.end_beat = map.beat_at(start + c.len_frames as f64 / self.sr as f64);
             let since = now - start;
             c.reposition((since * self.sr as f64).round() as i64);
+        }
+    }
+
+    /// Rebuilds the per-track index of `song.region_gains` after the song or its gains changed.
+    /// The list is sorted by track and start and does not overlap per track (the app merges
+    /// overlaps by multiplying them), so each track's segments are one contiguous run. No
+    /// allocation: the index vectors are as large as a project can be.
+    fn rebuild_region_gains(&mut self) {
+        for &t in &self.rgn_tracks {
+            self.rgn_lo[t as usize] = 0;
+            self.rgn_hi[t as usize] = 0;
+        }
+        self.rgn_tracks.clear();
+        let gains = &self.song.region_gains;
+        let mut i = 0;
+        while i < gains.len() {
+            let track = gains[i].track;
+            let lo = i;
+            while i < gains.len() && gains[i].track == track {
+                i += 1;
+            }
+            let t = track as usize;
+            if t < MAX_TRACKS {
+                self.rgn_tracks.push(track);
+                self.rgn_lo[t] = lo;
+                self.rgn_hi[t] = i;
+            }
+        }
+    }
+
+    /// The region gain a track's output has at `beat`: the gain of the segment that covers it,
+    /// or unity outside every gain region.
+    fn region_gain_at(&self, t: usize, beat: f64) -> f32 {
+        let (lo, hi) = (self.rgn_lo[t], self.rgn_hi[t]);
+        if lo >= hi {
+            return 1.0;
+        }
+        let gains = &self.song.region_gains[lo..hi];
+        let i = gains.partition_point(|g| g.end_beat <= beat);
+        match gains.get(i) {
+            // Validated here as well: a `SetRegionGains` built by hand could hold anything.
+            Some(g) if beat >= g.start_beat && g.gain.is_finite() && g.gain >= 0.0 => {
+                g.gain.min(16.0)
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// Points the region gain ramps at their value for the playhead at once (a seek or a jump):
+    /// nothing ramps that the listener has not heard yet, and playback from inside a region
+    /// starts at its exact gain.
+    fn settle_region_gains(&mut self) {
+        let beat = self.beat;
+        for k in 0..self.rgn_tracks.len() {
+            let t = self.rgn_tracks[k] as usize;
+            let target = self.region_gain_at(t, beat);
+            self.rgn_ramp[t].set(target, 0);
+        }
+    }
+
+    /// Multiplies each gained track's output by its region gain, with the same 5 ms smoothing
+    /// a fader uses when the gain changes (moving the start of a region in real time).
+    fn apply_region_gains(&mut self, beat: f64, ramp_samples: u32) {
+        for k in 0..self.rgn_tracks.len() {
+            let t = self.rgn_tracks[k] as usize;
+            let target = self.region_gain_at(t, beat);
+            self.rgn_ramp[t].set(target, ramp_samples);
+            let gain = self.rgn_ramp[t].next();
+            if gain != 1.0 {
+                self.in_l[t] *= f64::from(gain);
+                self.in_r[t] *= f64::from(gain);
+            }
         }
     }
 
@@ -1947,6 +2101,7 @@ impl EngineCore {
                     let old = std::mem::replace(&mut self.song, new);
                     let _ = self.trash.push(Garbage::Song(old));
                     self.rebuild_mix(false, None);
+                    self.rebuild_region_gains();
                     let b = self.beat;
                     self.seek(b);
                 }
@@ -1962,6 +2117,15 @@ impl EngineCore {
                         .song
                         .notes
                         .partition_point(|n| n.start_beat < self.beat);
+                }
+                Command::SetRegionGains(gains) => {
+                    let old = std::mem::replace(&mut self.song.region_gains, gains);
+                    let _ = self.trash.push(Garbage::RegionGains(old));
+                    self.rebuild_region_gains();
+                    if !self.playing {
+                        // Set while stopped: the next playback starts at the exact gain.
+                        self.settle_region_gains();
+                    }
                 }
             }
         }
@@ -2217,6 +2381,9 @@ impl EngineCore {
             chain.set_tempo(bpm);
         }
         let frame_secs = 1.0 / self.sr as f64;
+        // A region gain that changes (dragging it, or the playhead crossing into a region)
+        // ramps over 5 ms like a fader; a seek settles the ramps instead (see `seek`).
+        let rgn_ramp_samples = (self.sr * 0.005).round().max(1.0) as u32;
         let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
             c.service();
@@ -2443,6 +2610,11 @@ impl EngineCore {
                 }
             }
             self.sf_render();
+            // A MIDI/instrument region's gain is a gain on the track's sound for the region's
+            // span: applied to the summed instrument output, before the inserts and fader.
+            if !self.rgn_tracks.is_empty() {
+                self.apply_region_gains(sample_beat, rgn_ramp_samples);
+            }
             let (ml, mr) = self.mix_strips();
             l += ml;
             r += mr;
@@ -4951,5 +5123,127 @@ mod tests {
             swing(&moving),
             swing(&still)
         );
+    }
+
+    // ---------------------------------------------------------------- MIDI region gain
+
+    /// Renders one held note on track 0 with the given region gain stages, 0.4 s at 48 kHz.
+    fn render_region_gain(gains: Vec<RegionGain>) -> Vec<f32> {
+        let (mut e, mut tx, _s) = rig();
+        let note = NoteEvent {
+            start_beat: 0.0,
+            end_beat: 8.0,
+            pitch: 69,
+            vel: 100,
+            track: 0,
+        };
+        let song = Song::new(vec![note], vec![TrackMix::default()]).with_region_gains(gains);
+        assert_eq!(song.notes[0].vel, 100, "the note's velocity is not touched");
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let mut buf = vec![0.0f32; 4 * 48_000 * 2];
+        e.process(&mut buf);
+        buf
+    }
+
+    #[test]
+    fn a_region_gain_halves_the_track_output_without_rewriting_the_notes() {
+        let dry = render_region_gain(Vec::new());
+        let half = render_region_gain(vec![RegionGain {
+            track: 0,
+            start_beat: 0.0,
+            end_beat: 8.0,
+            gain: 0.5,
+        }]);
+        assert!(dry.iter().any(|x| x.abs() > 0.01), "the note sounds");
+        for (i, (d, h)) in dry.iter().zip(&half).enumerate() {
+            assert_eq!(*h, d * 0.5, "frame {i}: {h} is not half of {d}");
+        }
+    }
+
+    #[test]
+    fn a_region_gain_applies_only_inside_the_region_s_span() {
+        let dry = render_region_gain(Vec::new());
+        // The gain covers beats 2..4 (1 s..2 s at 120 BPM): the note plays before and after.
+        let gated = render_region_gain(vec![RegionGain {
+            track: 0,
+            start_beat: 2.0,
+            end_beat: 4.0,
+            gain: 0.5,
+        }]);
+        // Sample positions are interleaved frames: `frame(secs) * 2` is a sample position.
+        let frame = |secs: f64| (secs * 48_000.0) as usize;
+        let (a, b) = (frame(0.2) * 2, frame(0.8) * 2);
+        let diff = |x: &[f32], y: &[f32], a: usize, b: usize| {
+            (a..b.min(x.len()).min(y.len()))
+                .find(|&i| x[i] != y[i])
+                .map(|i| (i, x[i], y[i]))
+        };
+        assert_eq!(diff(&gated, &dry, a, b), None, "outside the span the same");
+        let (a, b) = (frame(2.2) * 2, frame(4.0) * 2);
+        assert_eq!(diff(&gated, &dry, a, b), None, "past the span the same");
+        // Inside it (past the 5 ms ramp) it is exactly half.
+        let (a, b) = (frame(1.2) * 2, frame(1.8) * 2);
+        let wrong = (a..b).find(|&i| gated[i] != dry[i] * 0.5);
+        assert_eq!(
+            wrong.map(|i| (i, gated[i], dry[i] * 0.5)),
+            None,
+            "inside the span every sample is exactly half"
+        );
+    }
+
+    #[test]
+    fn a_region_gain_can_change_while_the_transport_plays() {
+        // Two identical engines play the same note; one gets the gain change after the first
+        // callback, the other does not. Their instruments are in the same state, so the one
+        // with the gain is exactly half the other once the 5 ms ramp is over.
+        let play = || {
+            let (e, mut tx, _s) = rig();
+            let note = NoteEvent {
+                start_beat: 0.0,
+                end_beat: 64.0,
+                pitch: 69,
+                vel: 100,
+                track: 0,
+            };
+            let song = Song::new(vec![note], vec![TrackMix::default()]);
+            assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            (e, tx)
+        };
+        let (mut plain, mut ptx) = play();
+        let (mut gained, mut gtx) = play();
+        let mut first = vec![0.0f32; 4_800 * 2];
+        plain.process(&mut first);
+        gained.process(&mut first);
+        assert!(ptx.push(Command::set_region_gains(Vec::new())).is_ok());
+        assert!(gtx
+            .push(Command::set_region_gains(vec![RegionGain {
+                track: 0,
+                start_beat: 0.0,
+                end_beat: 64.0,
+                gain: 0.5,
+            }]))
+            .is_ok());
+        let mut dry = vec![0.0f32; 4_800 * 2];
+        let mut half = vec![0.0f32; 4_800 * 2];
+        plain.process(&mut dry);
+        gained.process(&mut half);
+        // The ramp is 5 ms = 240 frames: after that the two are exactly a factor of two apart.
+        for i in (240..4_800).step_by(2) {
+            let (l, r) = (dry[i * 2], dry[i * 2 + 1]);
+            assert_eq!(half[i * 2], l * 0.5, "frame {i}");
+            assert_eq!(half[i * 2 + 1], r * 0.5, "frame {i}");
+        }
+        // Inside the ramp the gain moves smoothly: every sample is between the two levels.
+        for i in (0..240).step_by(2) {
+            let dry = dry[i * 2];
+            let half = half[i * 2];
+            if dry.signum() != half.signum() {
+                assert!(half.abs() <= dry.abs() + 1e-6, "no jump at frame {i}");
+            } else {
+                assert!(half.abs() <= dry.abs() + 1e-6, "no boost at frame {i}");
+            }
+        }
     }
 }

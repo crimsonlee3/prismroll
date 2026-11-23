@@ -73,6 +73,8 @@ pub struct EngineSync {
     externals: Vec<bool>,
     /// The controller changes the engine has.
     controls: Vec<ControlEvent>,
+    /// The MIDI/instrument region gain stages the engine has.
+    region_gains: Vec<prowave_engine::RegionGain>,
     /// MIDI Time Code as the engine was last told: on, frame rate, project start in frames.
     mtc: Option<(bool, prowave_engine::SmpteRate, i64)>,
     song_rev: Option<u64>,
@@ -384,15 +386,18 @@ fn mixes(p: &Project) -> Vec<Mix> {
 }
 
 /// Notes of one MIDI region as the engine should play them, with the Region Inspector
-/// (quantize, transpose, velocity, gain) and Track Inspector (transpose, velocity, key and
-/// velocity limits) applied non-destructively, as Logic does on playback.
+/// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and velocity
+/// limits) applied non-destructively, as Logic does on playback.
 ///
-/// A MIDI region has no audio to gain stage on its own, so its region gain (the Smart Tool's
-/// gain band, the Inspector's Gain) scales the velocity of its notes; a note scaled to
-/// nothing is left out, as a silent one.
+/// The region's gain is NOT here: it is a real gain stage on the track's output for the
+/// region's span (see [`region_gains`]), so the velocities the instrument receives are the
+/// ones written, and the level changes without re-voicing the notes. An External MIDI track is
+/// the one exception: the sound is made outside the app, so there is no track output to gain
+/// stage, and its region gain still scales the velocities sent to the external instrument.
 pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Vec<NoteEvent> {
     let (rp, tp) = (r.params, t.params);
-    let gain = if rp.gain_db.is_finite() {
+    let external_gain = t.kind == TrackKind::ExternalMidi;
+    let gain = if external_gain && rp.gain_db.is_finite() {
         10f32.powf(rp.gain_db.clamp(MIN_REGION_GAIN, MAX_REGION_GAIN) / 20.0)
     } else {
         1.0
@@ -423,6 +428,79 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
             })
         })
         .collect()
+}
+
+/// The MIDI/instrument region gain stages the engine applies, sorted by track and start and
+/// not overlapping on a track: a region's gain multiplies its track's output for the region's
+/// span (a real gain stage, see `prowave_engine::RegionGain`), so −6.02 dB halves the level and
+/// the notes' velocities stay as written. Audio regions keep their gain in the clip edits, and
+/// an External MIDI track has no track output to gain stage (its region gain scales the
+/// velocities sent out instead; see [`region_notes`]). Regions with no gain, and muted ones,
+/// are left out. Overlapping regions on one track multiply their gains.
+fn region_gains(p: &Project) -> Vec<prowave_engine::RegionGain> {
+    let mut out = Vec::new();
+    for (ti, t) in p.tracks.iter().enumerate() {
+        let Some(track) = track_index(ti) else {
+            continue;
+        };
+        if !matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer) {
+            continue;
+        }
+        let spans: Vec<prowave_engine::RegionGain> = t
+            .regions
+            .iter()
+            .filter(|r| !r.params.mute && r.audio.is_none())
+            .filter_map(|r| {
+                let gain = region_gain_linear(r.params.gain_db);
+                (gain != 1.0).then(|| prowave_engine::RegionGain {
+                    track,
+                    start_beat: p.region_start_beats(r),
+                    end_beat: p.region_end_beats(r),
+                    gain,
+                })
+            })
+            .collect();
+        if spans.is_empty() {
+            continue;
+        }
+        // Overlaps multiply: split the span at every region edge and multiply the regions that
+        // cover each piece, so the engine gets non-overlapping stretches per track.
+        let mut edges: Vec<f64> = spans
+            .iter()
+            .flat_map(|g| [g.start_beat, g.end_beat])
+            .collect();
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        for w in edges.windows(2) {
+            let (start, end) = (w[0], w[1]);
+            let mut gain = 1.0f32;
+            let mut covered = false;
+            for g in &spans {
+                if g.start_beat <= start && g.end_beat >= end {
+                    gain *= g.gain;
+                    covered = true;
+                }
+            }
+            if covered && gain != 1.0 && end > start {
+                out.push(prowave_engine::RegionGain {
+                    track,
+                    start_beat: start,
+                    end_beat: end,
+                    gain,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The linear gain of a region gain in dB, clamped to the Region Inspector's range.
+fn region_gain_linear(gain_db: f32) -> f32 {
+    if gain_db.is_finite() {
+        10f32.powf(gain_db.clamp(MIN_REGION_GAIN, MAX_REGION_GAIN) / 20.0)
+    } else {
+        1.0
+    }
 }
 
 /// Every unmuted region on an engine track, with its engine track number and start beat
@@ -524,7 +602,8 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
 #[derive(PartialEq, Default, Debug)]
 struct AudioLayout {
     tracks: usize,
-    /// File, track, start, edits, and the part of the file played (start frame, length).
+    /// File, track, start, edits, and the part of the file played (start frame, length; a
+    /// non-destructive start trim moves the start and shortens the length).
     clips: Vec<(std::path::PathBuf, u16, u64, String, u64, Option<u64>)>,
 }
 
@@ -545,6 +624,7 @@ fn audio_layout(p: &Project) -> AudioLayout {
         clips: playing_regions(p)
             .filter_map(|(track, t, r, origin)| {
                 let a = r.audio.as_ref()?;
+                let span = r.audio_span()?;
                 // Gain, fades and reverse are set when a clip starts streaming.
                 let edit = format!("{:?}", clip_edit(p, t, r));
                 Some((
@@ -552,8 +632,8 @@ fn audio_layout(p: &Project) -> AudioLayout {
                     track,
                     origin.to_bits(),
                     edit,
-                    a.start_frame,
-                    a.len_frames,
+                    span.start,
+                    span.len,
                 ))
             })
             .collect(),
@@ -574,19 +654,21 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
                 origin,
                 clip_edit(p, t, r),
                 streamed,
-                a.span(),
+                r.audio_span()?,
             ))
         })
         .collect();
     let notes = song_notes(p);
     let tracks = track_mixes(p);
-    Song::new(notes, tracks).with_clips(clips)
+    Song::new(notes, tracks)
+        .with_clips(clips)
+        .with_region_gains(region_gains(p))
 }
 
 /// The project's MIDI as an engine song, without audio regions (which need a running
 /// `Engine` to stream). Used by the offline benchmark.
 pub fn offline_song(p: &Project) -> Song {
-    Song::new(song_notes(p), track_mixes(p))
+    Song::new(song_notes(p), track_mixes(p)).with_region_gains(region_gains(p))
 }
 
 /// The project's Tempo track and time signature as an engine tempo map.
@@ -664,6 +746,7 @@ impl EngineSync {
             plugin_instruments: Vec::new(),
             externals: Vec::new(),
             controls: Vec::new(),
+            region_gains: Vec::new(),
             mtc: None,
             song_rev: None,
             layout: None,
@@ -730,6 +813,12 @@ impl EngineSync {
             && self.send(Command::set_controls(controls.clone()))
         {
             self.controls = controls;
+        }
+        // A MIDI/instrument region's gain is a stage on the track's output: sent whenever it
+        // changes (the Smart Tool's gain band, the Inspector), with the notes untouched.
+        let gains = region_gains(p);
+        if gains != self.region_gains && self.send(Command::set_region_gains(gains.clone())) {
+            self.region_gains = gains;
         }
         // The user moved the playhead (ruler drag, rewind buttons, menu).
         let seek_done = match self.position {
@@ -1840,23 +1929,131 @@ mod tests {
         assert_eq!((out[0].pitch, out[0].vel), (72, 127));
     }
 
+    /// A project with one instrument track whose one-bar region has `notes`.
+    fn midi_region_project(notes: Vec<Note>) -> Project {
+        let mut p = Project::empty();
+        p.tempo = 120.0;
+        p.tracks[0].regions = vec![Region {
+            name: "r".into(),
+            start_bar: 1.0,
+            len_bars: 1.0,
+            notes,
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+        }];
+        p
+    }
+
     #[test]
-    fn a_minus_six_db_region_gain_halves_a_midi_region_s_velocity() {
-        let mut t = track(vec![note(0.0, 60, 100)]);
-        // -6.0206 dB is exactly half.
-        t.regions[0].params.gain_db = -6.0206;
-        let out = region_notes(&t, &t.regions[0], 0.0, 0);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].vel, 50, "half of velocity 100");
-        // The same region at 0 dB is untouched, and a gain that scales the note to nothing
-        // leaves it out (a silent region, not a note at velocity 1).
-        t.regions[0].params.gain_db = 0.0;
-        assert_eq!(region_notes(&t, &t.regions[0], 0.0, 0)[0].vel, 100);
-        t.regions[0].params.gain_db = MIN_REGION_GAIN;
-        assert!(region_notes(&t, &t.regions[0], 0.0, 0).is_empty());
-        // A boosted region's velocity stops at 127.
-        t.regions[0].params.gain_db = MAX_REGION_GAIN;
-        assert_eq!(region_notes(&t, &t.regions[0], 0.0, 0)[0].vel, 127);
+    fn a_midi_region_gain_halves_the_track_level_without_touching_velocities() {
+        let mut p = midi_region_project(vec![
+            Note {
+                start: 0.0,
+                len: 1.0,
+                pitch: 60,
+                vel: 100,
+                muted: false,
+            },
+            Note {
+                start: 1.0,
+                len: 1.0,
+                pitch: 64,
+                vel: 90,
+                muted: false,
+            },
+        ]);
+        let dry = crate::bench::render(&p, 1.0);
+        assert!(dry.peak > 0.01, "the notes sound");
+        let velocities = |p: &Project| -> Vec<u8> {
+            region_notes(&p.tracks[0], &p.tracks[0].regions[0], 0.0, 0)
+                .iter()
+                .map(|n| n.vel)
+                .collect()
+        };
+        let dry_velocities = velocities(&p);
+        assert_eq!(dry_velocities, vec![100, 90]);
+        // -6.0206 dB is exactly half (10^(-6.0206/20) is 0.5 exactly in f32): the level
+        // halves, the velocities do not move.
+        p.tracks[0].regions[0].params.gain_db = -6.0206;
+        let gained = crate::bench::render(&p, 1.0);
+        assert_eq!(
+            velocities(&p),
+            dry_velocities,
+            "the instrument gets the same velocities"
+        );
+        assert_eq!(
+            gained.peak,
+            dry.peak * 0.5,
+            "peak {} is not half of {}",
+            gained.peak,
+            dry.peak
+        );
+        // The engine gets one gain stage for the region's own span.
+        let gains = region_gains(&p);
+        assert_eq!(gains.len(), 1);
+        assert_eq!(gains[0].track, 0);
+        assert_eq!(gains[0].gain, 0.5, "the stage's linear gain");
+        assert_eq!(
+            (gains[0].start_beat, gains[0].end_beat),
+            (0.0, 4.0),
+            "the region's span"
+        );
+    }
+
+    #[test]
+    fn region_gain_stages_are_absent_at_unity_and_for_old_projects() {
+        let mut p = midi_region_project(vec![note(0.0, 60, 100)]);
+        // A project saved before the gain field (or one at 0 dB) has no region gain stages, so
+        // its sound is exactly what it always was.
+        assert!(region_gains(&p).is_empty());
+        assert!(offline_song(&p).region_gains.is_empty());
+        assert_eq!(
+            region_notes(&p.tracks[0], &p.tracks[0].regions[0], 0.0, 0)[0].vel,
+            100
+        );
+        // A muted region gets no stage, and its span does not leak onto the rest of the track.
+        p.tracks[0].regions[0].params.mute = true;
+        p.tracks[0].regions[0].params.gain_db = -12.0;
+        assert!(region_gains(&p).is_empty());
+        // An audio region keeps its gain in the clip edit (the existing linear stage), not in
+        // the MIDI region gain stages.
+        let mut q = midi_region_project(vec![]);
+        q.tracks[0].kind = TrackKind::Audio;
+        let file = prowave_engine::AudioFile {
+            path: "loop.wav".into(),
+            sample_rate: 44_100,
+            frames: 88_200,
+            channels: 2,
+        };
+        q.tracks[0].regions[0].audio =
+            Some(crate::model::AudioRegion::whole(file, Default::default()));
+        q.tracks[0].regions[0].params.gain_db = -6.0;
+        assert!(region_gains(&q).is_empty());
+        assert_eq!(q.clip_edit_of(0, 0).gain_db, -6.0);
+    }
+
+    #[test]
+    fn overlapping_region_gains_multiply_for_the_stretch_they_share() {
+        let mut p = midi_region_project(vec![note(0.0, 60, 100)]);
+        p.tracks[0].regions[0].params.gain_db = -6.0206; // 0.5
+        let mut second = p.tracks[0].regions[0].clone();
+        second.start_bar = 1.5; // half a bar later: four beats of overlap
+        second.len_bars = 1.0;
+        second.params.gain_db = -12.0412; // 0.25
+        p.tracks[0].regions.push(second);
+        let gains = region_gains(&p);
+        // 0..2 beats: 0.5; 2..4 beats: 0.5 * 0.25; 4..6 beats: 0.25.
+        assert_eq!(gains.len(), 3, "{gains:?}");
+        assert_eq!((gains[0].start_beat, gains[0].end_beat), (0.0, 2.0));
+        assert_eq!((gains[1].start_beat, gains[1].end_beat), (2.0, 4.0));
+        assert_eq!((gains[2].start_beat, gains[2].end_beat), (4.0, 6.0));
+        assert!((gains[1].gain - 0.125).abs() < 1e-6, "{}", gains[1].gain);
+        // The engine's own list stays sorted by track and start, as it requires.
+        assert!(gains.windows(2).all(|w| w[0].track <= w[1].track
+            && (w[0].track != w[1].track || w[0].start_beat < w[1].start_beat)));
     }
 
     #[test]
@@ -2169,5 +2366,241 @@ mod tests {
         let mut d = a;
         d.params[prowave_engine::sd::WET] = -20.0;
         assert_eq!(ir_key(&a), ir_key(&d));
+    }
+
+    // ---------------------------------------------------------------- non-destructive trim
+
+    /// 2 s of 44.1 kHz mono 440 Hz sine at amplitude 0.5, written as a WAV in `dir`.
+    fn sine_wav(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("tone.wav");
+        let rate = 44_100u32;
+        let frames = rate * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        b.extend_from_slice(&1u16.to_le_bytes()); // mono
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(frames * 2).to_le_bytes());
+        for i in 0..frames {
+            let s = (i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 0.5;
+            b.extend_from_slice(&((s * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(&path, b).unwrap();
+        path
+    }
+
+    /// A project with one audio track whose region plays `dir/tone.wav` from bar 1, two bars
+    /// long (four seconds at 120 BPM, so the two-second file is not cut off by the region).
+    fn audio_project(dir: &std::path::Path) -> Project {
+        use crate::model::{AudioRegion, RegionParams};
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.tempo = 120.0;
+        let t = p.add_track(TrackKind::Audio);
+        let file = prowave_engine::AudioFile::open(sine_wav(dir)).unwrap();
+        p.tracks[t].regions.push(Region {
+            name: "tone".into(),
+            start_bar: 1.0,
+            len_bars: 2.0,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            audio: Some(AudioRegion::whole(file, Default::default())),
+            params: RegionParams::default(),
+            generated: None,
+        });
+        p
+    }
+
+    /// Applies the same non-destructive start trim the Smart Tool makes: the region starts at
+    /// `to_beat` while its content stays on the timeline.
+    fn trim_start_to(p: &mut Project, from_beat: f64, to_beat: f64) {
+        let region = &p.tracks[0].regions[0];
+        let offset0 = region.audio.as_ref().unwrap().content_offset;
+        let trim = crate::region_edit::audio_start_trim(p, region, from_beat, offset0, to_beat);
+        let start_bar = p.beats_to_bar(trim.start_beat) as f32 + 1.0;
+        let end_bar = p.beats_to_bar(p.region_end_beats(&p.tracks[0].regions[0])) as f32;
+        let region = &mut p.tracks[0].regions[0];
+        region.start_bar = start_bar;
+        region.len_bars = end_bar - (start_bar - 1.0);
+        region.audio.as_mut().unwrap().content_offset = trim.content_offset;
+        p.song_rev += 1;
+    }
+
+    const OUT_RATE: u32 = 48_000;
+
+    /// Renders the project's audio regions offline through the real streaming engine (no sound
+    /// card) and returns the left channel, `secs` of it. The command sequence is the app's:
+    /// the song with its streamed clips, the tempo map, and play from the start.
+    fn render_audio(p: &Project, secs: f64) -> Vec<f32> {
+        use prowave_engine::{DiskThread, EngineCore, Shared, RING_BLOCKS_MAX};
+        let disk = DiskThread::spawn();
+        let clips: Vec<prowave_engine::AudioClip> = playing_regions(p)
+            .filter_map(|(track, t, r, origin)| {
+                let file = &r.audio.as_ref()?.file;
+                Some(disk.stream_span_with_ring(
+                    file,
+                    OUT_RATE,
+                    track,
+                    origin,
+                    clip_edit(p, t, r),
+                    RING_BLOCKS_MAX,
+                    r.audio_span()?,
+                ))
+            })
+            .collect();
+        let (mut tx, rx) = rtrb::RingBuffer::<Command>::new(64);
+        let (gtx, _grx) = rtrb::RingBuffer::new(8);
+        let shared = std::sync::Arc::new(Shared::new());
+        let mut core = EngineCore::new(OUT_RATE, rx, gtx, shared.clone());
+        let _ = core.take_state_reader();
+        let song = Song::new(song_notes(p), track_mixes(p)).with_clips(clips);
+        for cmd in [
+            Command::SetSong(Box::new(song)),
+            Command::SetTempoMap(Box::new(p.tempo_map())),
+            Command::SetPosition { beat: 0.0 },
+        ] {
+            assert!(tx.push(cmd).is_ok());
+        }
+        // Let the disk thread fill the rings before the transport starts (as the app's
+        // read-ahead does), then play in real time so it keeps up.
+        let mut buf = [0f32; 512 * 2];
+        for _ in 0..2 {
+            core.process(&mut buf);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut left = Vec::new();
+        let began = std::time::Instant::now();
+        assert!(tx.push(Command::Play).is_ok());
+        for _ in 0..((secs * OUT_RATE as f64) / 512.0).ceil() as usize {
+            core.process(&mut buf);
+            left.extend(buf.iter().step_by(2).copied());
+            let deadline =
+                began + std::time::Duration::from_secs_f64(left.len() as f64 / f64::from(OUT_RATE));
+            std::thread::sleep(deadline.saturating_duration_since(std::time::Instant::now()));
+        }
+        left
+    }
+
+    #[test]
+    fn a_trimmed_audio_region_plays_the_remaining_audio_from_the_right_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_project(dir.path());
+        let whole = render_audio(&p, 0.9);
+        // One beat in at 120 BPM is half a second: 22 050 frames of the 44.1 kHz file.
+        trim_start_to(&mut p, 0.0, 1.0);
+        let trimmed = render_audio(&p, 0.9);
+        let skip = (0.5 * f64::from(OUT_RATE)) as usize; // the region now starts at 0.5 s
+        assert!(
+            trimmed[..skip].iter().all(|x| *x == 0.0),
+            "nothing plays before the new start"
+        );
+        // From the new start on, the region plays exactly what it played at the same place on
+        // the timeline before the trim: the remaining audio, from the right sample.
+        let start = skip + 2400; // 50 ms in, past the exact edge
+        let end = skip + 9600; // 200 ms of audio
+        for i in start..end {
+            assert!(
+                (trimmed[i] - whole[i]).abs() < 1e-4,
+                "frame {i}: {} vs {}",
+                trimmed[i],
+                whole[i]
+            );
+        }
+        assert!(
+            trimmed[start..end].iter().any(|x| x.abs() > 0.1),
+            "the trimmed region is not silent"
+        );
+    }
+
+    #[test]
+    fn a_trim_out_and_back_renders_the_same_audio_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = audio_project(dir.path());
+        let before = render_audio(&p, 0.6);
+        // Trim the start 1/2 beat in, then drag it back: the same audio samples must come out.
+        trim_start_to(&mut p, 0.0, 0.5);
+        let mid = render_audio(&p, 0.6);
+        assert_ne!(before, mid, "the trim changed the sound");
+        trim_start_to(&mut p, 0.5, 0.0);
+        assert_eq!(
+            p.tracks[0].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .content_offset,
+            0
+        );
+        let after = render_audio(&p, 0.6);
+        assert_eq!(before, after, "trimming out and back is null");
+    }
+
+    /// Removes the content offset field from a saved project's JSON, as a project file written
+    /// before the field existed has it.
+    fn strip_audio_offset_field(path: &std::path::Path) {
+        use std::io::{Read, Write};
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).unwrap();
+            let name = entry
+                .enclosed_name()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            entries.push((name, data));
+        }
+        drop(archive);
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, mut data) in entries {
+            if name == prowave_project::PROJECT_JSON {
+                let text = String::from_utf8(data).unwrap();
+                assert!(text.contains("\"audio_offset\": 0"));
+                data = text
+                    .replace(", \"audio_offset\": 0", "")
+                    .replace(",\"audio_offset\": 0", "")
+                    .into_bytes();
+            }
+            writer.start_file(name, options).unwrap();
+            writer.write_all(&data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn a_project_saved_before_the_content_offset_renders_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = audio_project(dir.path());
+        let before = render_audio(&p, 0.5);
+        let path = crate::project_io::save_project(&p, &dir.path().join("song")).unwrap();
+        strip_audio_offset_field(&path);
+        let (old, warnings) =
+            crate::project_io::open_project(&path, &egui::Context::default()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            old.tracks[0].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .content_offset,
+            0,
+            "an old file has no offset: the whole part plays"
+        );
+        assert_eq!(
+            old.tracks[0].regions[0].audio_span(),
+            p.tracks[0].regions[0].audio_span()
+        );
+        let after = render_audio(&old, 0.5);
+        assert_eq!(before, after, "an old project renders the same samples");
     }
 }

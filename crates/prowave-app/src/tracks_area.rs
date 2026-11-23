@@ -178,6 +178,20 @@ struct HoverPaint {
     bubble: Option<(Pos2, String)>,
 }
 
+/// A trim gesture (the Smart Tool's trim start/end zones): which region, its start and end (bars
+/// counted from the song's start) when the drag began, which edge is held, and for a start trim
+/// the audio content offset it had then, so the trim hides the beginning instead of moving the
+/// content with the edge (see `region_edit::audio_start_trim`).
+#[derive(Clone, Copy)]
+struct TrimDrag {
+    track: usize,
+    region: usize,
+    start: f32,
+    end: f32,
+    at_start: bool,
+    content_offset: u64,
+}
+
 pub struct TracksView {
     /// Width of one bar in points (horizontal zoom).
     pub bar_w: f32,
@@ -252,9 +266,8 @@ pub struct TracksView {
     /// A drag of selected regions in progress: each one's (track, region, start in beats) when it
     /// began, so they all move by the same distance.
     group_drag: Vec<(usize, usize, f64)>,
-    /// Studio One's Smart Tool: a drag on a region edge trims it. (region, start bar, end bar
-    /// counted from the song's start, true = the start edge is held).
-    trim_drag: Option<(usize, usize, f32, f32, bool)>,
+    /// Studio One's Smart Tool: a drag on a region edge trims it.
+    trim_drag: Option<TrimDrag>,
     /// A drag of the whole selection began in the body; the other click zones do their own
     /// thing instead of moving the region.
     move_drag: bool,
@@ -703,6 +716,36 @@ pub(crate) fn snap_step(snap: Snap, beat_px: f32, beats_per_bar: f64, beat_unit:
 
 pub(crate) fn snap_to(b: f64, step: f64) -> f64 {
     (b / step).round() * step
+}
+
+/// Where a trim drag's edge lands, in bars counted from the song's start: the pointer's snapped
+/// position, kept one snap step from the other edge. A start trim of an audio region also stops
+/// where its hidden content runs out (see `region_edit::audio_start_trim`), so the edge can sit
+/// to the right of where the pointer is. Also returns the content offset the start edge leaves
+/// (the region's current one for anything that is not an audio start trim).
+fn trim_edge(p: &Project, d: TrimDrag, pointer_beat: f64, step: f64) -> (f32, u64) {
+    let min = p.beats_to_bar(step) as f32;
+    let bar = p.beats_to_bar(pointer_beat.max(0.0)) as f32;
+    if !d.at_start {
+        return (bar.max(d.start + min), 0);
+    }
+    let edge = bar.min(d.end - min).max(0.0);
+    let Some(region) = p.tracks.get(d.track).and_then(|t| t.regions.get(d.region)) else {
+        return (edge, d.content_offset);
+    };
+    if region.audio.is_none() {
+        return (edge, d.content_offset);
+    }
+    // Audio: hide the frames between the old start and the new one, and stop where there is no
+    // more hidden content to reveal.
+    let trim = crate::region_edit::audio_start_trim(
+        p,
+        region,
+        p.bar_to_beats(d.start as f64),
+        d.content_offset,
+        p.bar_to_beats(edge as f64),
+    );
+    (p.beats_to_bar(trim.start_beat) as f32, trim.content_offset)
 }
 
 // ------------------------------------------------------------------ small widgets
@@ -1860,7 +1903,7 @@ fn start_normalize(p: &Project, s: &mut UiState, track: usize, region: usize) {
         return;
     };
     // The loudest sample is looked for in the whole file, which a piece does not play.
-    if audio.plays_part() {
+    if p.tracks[track].regions[region].audio_plays_part() {
         s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
         return;
     }
@@ -2446,19 +2489,15 @@ fn draw_region(
         palette::palette().text.gamma_multiply(0.72)
     };
     let edit = region.audio.is_some() || track.kind == TrackKind::Audio;
-    if let Some((a, peaks)) = region
-        .audio
-        .as_ref()
-        .and_then(|a| Some((a, a.peaks.get()?)))
-    {
+    if let Some(peaks) = region.audio.as_ref().and_then(|a| a.peaks.get()) {
         let gain = 10f32.powf(region.params.gain_db / 20.0);
         let full_x = (full.left(), full.width());
-        // A piece of a split draws only the part of the file it plays.
+        // A piece of a split, and a trimmed start, draw only the part of the file they play.
         draw_peaks(
             g,
             inner,
             full_x,
-            a.peaks_part(peaks),
+            region.audio_peaks_part(peaks),
             gain,
             region.params.reverse,
             ink,
@@ -3891,17 +3930,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 let bubble = if let Some((y0, db0)) = v.gain_drag {
                     let db = crate::track_tools::gain_after_drag(db0, y0, pt.y);
                     Some((pt, crate::track_tools::gain_text(db)))
-                } else if let Some((tt, tr, start0, end0, at_start)) = v.trim_drag {
-                    if (tt, tr) != (ti, ri) {
+                } else if let Some(d) = v.trim_drag {
+                    if (d.track, d.region) != (ti, ri) {
                         None
                     } else {
-                        let bar = p.beats_to_bar(snap_pos(beat_of(pt.x).max(0.0))) as f32;
-                        let min = p.beats_to_bar(step) as f32;
-                        let edge = if at_start {
-                            bar.min(end0 - min).max(0.0)
-                        } else {
-                            bar.max(start0 + min)
-                        };
+                        let (edge, _) = trim_edge(p, d, snap_pos(beat_of(pt.x).max(0.0)), step);
                         Some((
                             pt,
                             crate::track_tools::position_text(p, p.bar_to_beats(f64::from(edge))),
@@ -4147,7 +4180,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     let reg = &p.tracks[ti].regions[ri];
                     // The drag works in bars counted from the song's start (bar 1 = 0), while
                     // `start_bar` is 1-based: keep the region's end where it is when the start
-                    // is trimmed, and its start where it is when the end is.
+                    // is trimmed, and its start where it is when the end is. An audio region's
+                    // start trim also hides the beginning of its content instead of moving it
+                    // (see `region_edit::audio_start_trim`).
                     let span = (reg.start_bar - 1.0, reg.start_bar - 1.0 + reg.len_bars);
                     v.trim_drag = None;
                     v.move_drag = false;
@@ -4157,10 +4192,27 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         Some(SmartZone::FadeCurveIn) => v.curve_drag = Some(true),
                         Some(SmartZone::FadeCurveOut) => v.curve_drag = Some(false),
                         Some(SmartZone::TrimStart) => {
-                            v.trim_drag = Some((ti, ri, span.0, span.1, true))
+                            v.trim_drag = Some(TrimDrag {
+                                track: ti,
+                                region: ri,
+                                start: span.0,
+                                end: span.1,
+                                at_start: true,
+                                content_offset: p.tracks[ti].regions[ri]
+                                    .audio
+                                    .as_ref()
+                                    .map_or(0, |a| a.content_offset),
+                            })
                         }
                         Some(SmartZone::TrimEnd) => {
-                            v.trim_drag = Some((ti, ri, span.0, span.1, false))
+                            v.trim_drag = Some(TrimDrag {
+                                track: ti,
+                                region: ri,
+                                start: span.0,
+                                end: span.1,
+                                at_start: false,
+                                content_offset: 0,
+                            })
                         }
                         Some(SmartZone::Gain) => {
                             // Vertical: up raises the region's gain, down lowers it.
@@ -4210,19 +4262,26 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         p.tracks[ti].regions[ri].params.gain_db =
                             crate::track_tools::gain_after_drag(db0, y0, pt.y);
                         moved = true;
-                    } else if let Some((tt, tr, start0, end0, at_start)) = v.trim_drag {
-                        if (tt, tr) == (ti, ri) {
-                            let bar = p.beats_to_bar(snap_pos(beat_of(pt.x).max(0.0))) as f32;
+                    } else if let Some(d) = v.trim_drag {
+                        if (d.track, d.region) == (ti, ri) {
+                            let (edge, offset) =
+                                trim_edge(p, d, snap_pos(beat_of(pt.x).max(0.0)), step);
                             let min = p.beats_to_bar(step) as f32;
-                            let (start, end) = if at_start {
-                                let s = bar.min(end0 - min).max(0.0);
-                                (s, end0)
+                            let (start, end) = if d.at_start {
+                                (edge, d.end)
                             } else {
-                                (start0, bar.max(start0 + min))
+                                (d.start, edge)
                             };
                             if let Some(reg) = p.tracks[ti].regions.get_mut(ri) {
                                 reg.start_bar = start + 1.0;
                                 reg.len_bars = (end - start).max(min);
+                                if d.at_start {
+                                    // An audio region's start trim hides the beginning; the
+                                    // region starts later while its content stays put.
+                                    if let Some(a) = reg.audio.as_mut() {
+                                        a.content_offset = offset;
+                                    }
+                                }
                             }
                             moved = true;
                         }
@@ -5801,6 +5860,116 @@ mod smart_tool_tests {
             r.start_bar,
             r.len_bars
         );
+    }
+
+    /// Runs a trim drag on region 0 of track 0 from `from` to `to` (screen points) and lets go.
+    fn trim_drag(h: &mut Harness, p: &mut Project, s: &mut UiState, from: Pos2, to: Pos2) {
+        let meters = crate::mixer::Meters::default();
+        h.press(from, PointerButton::Primary, |ui| show(ui, p, s, &meters));
+        h.frame(vec![egui::Event::PointerMoved(to)], |ui| {
+            show(ui, p, s, &meters)
+        });
+        h.release(to, PointerButton::Primary, |ui| show(ui, p, s, &meters));
+        h.frame(vec![], |ui| show(ui, p, s, &meters));
+    }
+
+    #[test]
+    fn a_start_trim_of_an_audio_region_hides_the_beginning_and_reveals_it_again() {
+        let (mut p, mut s) = audio_rig();
+        s.tracks.snap = Snap::Bar;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let before = p.tracks[0].regions[0].audio_span();
+        assert_eq!(before.unwrap().start, 0, "the whole file at first");
+        // Drag the left edge one bar right: the start hides the first two seconds of the file
+        // (one bar at 120 BPM), while the content stays where it was on the timeline.
+        trim_drag(
+            &mut h,
+            &mut p,
+            &mut s,
+            pos2(BAR3_X + 2.0, 84.0),
+            pos2(BAR3_X + 64.0, 84.0),
+        );
+        let region = &p.tracks[0].regions[0];
+        assert!(
+            (region.start_bar - 4.0).abs() < 1e-3,
+            "start moved to bar {}",
+            region.start_bar
+        );
+        assert!(
+            (region.start_bar + region.len_bars - 7.0).abs() < 1e-3,
+            "the end stayed: {} + {}",
+            region.start_bar,
+            region.len_bars
+        );
+        // One bar at 120 BPM is two seconds: 88 200 frames at the rig file's 44.1 kHz.
+        let a = region.audio.as_ref().unwrap();
+        assert_eq!(a.content_offset, 88_200, "the beginning is hidden");
+        assert_eq!(a.file.frames, 176_400);
+        assert_eq!(
+            region.audio_span(),
+            Some(prowave_engine::FileSpan {
+                start: 88_200,
+                len: Some(88_200),
+            })
+        );
+        // Drag the start back to bar 3: the content is revealed exactly, so the region is the
+        // same as before the trim.
+        trim_drag(
+            &mut h,
+            &mut p,
+            &mut s,
+            pos2(BAR3_X + 64.0 + 2.0, 84.0),
+            pos2(BAR3_X + 2.0, 84.0),
+        );
+        let region = &p.tracks[0].regions[0];
+        assert!(
+            (region.start_bar - 3.0).abs() < 1e-3,
+            "{}",
+            region.start_bar
+        );
+        assert!((region.len_bars - 4.0).abs() < 1e-3, "{}", region.len_bars);
+        assert_eq!(region.audio.as_ref().unwrap().content_offset, 0);
+        assert_eq!(region.audio_span(), before, "the same part as before");
+    }
+
+    #[test]
+    fn trimming_an_audio_start_left_stops_where_the_hidden_content_runs_out() {
+        let (mut p, mut s) = audio_rig();
+        s.tracks.snap = Snap::Bar;
+        let mut h = Harness::new(1200.0, 600.0);
+        let meters = crate::mixer::Meters::default();
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let before = p.tracks[0].regions[0].audio_span();
+        // Trim one bar in, then drag the edge far to the left of the region's old start: it
+        // stops at bar 3 (the first frame of the file), it does not run on to bar 1.
+        trim_drag(
+            &mut h,
+            &mut p,
+            &mut s,
+            pos2(BAR3_X + 2.0, 84.0),
+            pos2(BAR3_X + 64.0, 84.0),
+        );
+        trim_drag(
+            &mut h,
+            &mut p,
+            &mut s,
+            pos2(BAR3_X + 64.0 + 2.0, 84.0),
+            pos2(BAR3_X - 100.0, 84.0),
+        );
+        let region = &p.tracks[0].regions[0];
+        assert!(
+            (region.start_bar - 3.0).abs() < 1e-3,
+            "stopped at bar {}",
+            region.start_bar
+        );
+        assert_eq!(region.audio.as_ref().unwrap().content_offset, 0);
+        assert_eq!(region.audio_span(), before, "all of the audio is back");
     }
 
     #[test]

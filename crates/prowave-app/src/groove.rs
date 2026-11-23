@@ -124,7 +124,7 @@ fn audio_key(p: &Project, i: usize) -> u64 {
             }
             mix(map.seconds_at(p.region_start_beats(r)).to_bits());
             mix(u64::from(r.params.mute));
-            let (start, len) = a.part();
+            let (start, len) = r.audio_part().unwrap_or((0, 0));
             mix(start);
             mix(len);
         }
@@ -181,8 +181,8 @@ pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         .filter_map(|r| {
             let a = r.audio.as_ref()?;
             let sr = f64::from(a.file.sample_rate.max(1));
-            let (start, len) = a.part();
-            let span = if a.plays_part() {
+            let (start, len) = r.audio_part()?;
+            let span = if r.audio_plays_part() {
                 (start as f64 / sr, (start + len) as f64 / sr)
             } else {
                 (0.0, f64::INFINITY)

@@ -197,18 +197,16 @@ pub fn mode_label(mode: FlexMode) -> &'static str {
 
 /// Sets the Flex mode of an audio region (turning Flex on for it).
 pub fn set_mode(p: &mut Project, t: usize, r: usize, mode: FlexMode) {
-    let Some(a) = p
-        .tracks
-        .get_mut(t)
-        .and_then(|t| t.regions.get_mut(r))
-        .and_then(|r| r.audio.as_mut())
-    else {
+    let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) else {
         return;
     };
     // A piece of a split cannot take Flex: its edit would be made from the whole recording.
-    if a.plays_part() {
+    if region.audio_plays_part() {
         return;
     }
+    let Some(a) = region.audio.as_mut() else {
+        return;
+    };
     match &mut a.flex {
         Some(f) => f.mode = mode,
         None => a.flex = Some(FlexEdit::new(a.file.clone(), mode)),
@@ -238,7 +236,7 @@ pub fn start(p: &Project, s: &mut UiState, t: usize, r: usize, command: Command)
         return;
     };
     // Flex reads the whole recording, which a piece of a split does not play.
-    if a.plays_part() {
+    if p.tracks[t].regions[r].audio_plays_part() {
         s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
         return;
     }
