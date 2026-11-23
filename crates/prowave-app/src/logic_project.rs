@@ -94,6 +94,24 @@ fn plural(n: usize, singular: &str) -> String {
 }
 
 impl Imported {
+    /// The plug-in half of the status line. A project with no insert records reads
+    /// "plug-ins 0 matched, 0 unmatched" if it is counted like one that did: a pair of zeroes
+    /// that reads as a scan that failed, when the truth is that there was nothing to match.
+    /// (The converted project's own converter had eight plug-ins it could not write, so its
+    /// report's zeros looked like an import fault.) A project that has no inserts says so in
+    /// words; one that had inserts keeps its counts, even when none of them matched.
+    fn plugin_counts(&self) -> String {
+        if self.plugins_matched == 0 && self.plugins_unmatched.is_empty() {
+            "no plug-in inserts in this project".to_string()
+        } else {
+            format!(
+                "plug-ins {} matched, {} unmatched",
+                self.plugins_matched,
+                self.plugins_unmatched.len()
+            )
+        }
+    }
+
     /// What the status line says: tracks, regions, notes, audio, plug-ins, instruments.
     pub fn summary(&self) -> String {
         let mut line = format!(
@@ -108,11 +126,8 @@ impl Imported {
                 self.audio_loaded, self.audio_regions
             ));
         }
-        line.push_str(&format!(
-            ", plug-ins {} matched, {} unmatched",
-            self.plugins_matched,
-            self.plugins_unmatched.len()
-        ));
+        line.push_str(", ");
+        line.push_str(&self.plugin_counts());
         if !self.plugins_unmatched.is_empty() {
             line.push_str(" (");
             line.push_str(&self.plugins_unmatched.join("; "));
@@ -158,11 +173,8 @@ impl Imported {
                 self.audio_loaded, self.audio_regions
             ));
         }
-        line.push_str(&format!(
-            ", plug-ins {} matched, {} unmatched",
-            self.plugins_matched,
-            self.plugins_unmatched.len()
-        ));
+        line.push_str(", ");
+        line.push_str(&self.plugin_counts());
         if !self.stock_settings.is_empty() {
             line.push_str(&format!(", settings carried {}", self.stock_settings.len()));
         }
@@ -1594,6 +1606,13 @@ mod tests {
             .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_strips.logicx")
     }
 
+    /// The fixture whose strip record carries insert bytes (Logic's 253-byte shape) and whose
+    /// environment object links by the strip's UUID, as the converted project's does.
+    fn uuidstrip() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prowave-logicx-import/tests/fixtures/SYNTHETIC_uuidstrip.logicx")
+    }
+
     /// The synthetic arrangement fixture: a tempo point run (120 at bar 1, 60 at bar 2, 90 at
     /// bar 3), two markers ("Intro" at bar 1, "Chorus" at bar 3), Cycle on from bar 2 to bar 6,
     /// and one region carrying Logic's palette colour 36.
@@ -1890,6 +1909,86 @@ mod tests {
         assert!(p.tracks[0].inserts.is_empty());
         assert_eq!(done.plugins_matched, 0);
         assert!(done.plugins_unmatched.is_empty());
+    }
+
+    /// `plug-ins 0 matched, 0 unmatched` reads as a scan that failed. A project with no insert
+    /// records says what was found instead; a project that had inserts keeps its counts, even
+    /// when none of them matched.
+    #[test]
+    fn a_project_with_no_insert_records_says_so_in_words() {
+        let empty = Imported {
+            tracks: 3,
+            regions: 2,
+            notes: 5,
+            ..Default::default()
+        };
+        assert!(
+            empty.headline().contains("no plug-in inserts in this project"),
+            "{}",
+            empty.headline()
+        );
+        assert!(
+            !empty.headline().contains("0 matched"),
+            "{}",
+            empty.headline()
+        );
+        assert!(empty
+            .summary()
+            .contains("no plug-in inserts in this project"));
+        let seen = Imported {
+            plugins_unmatched: vec!["Track \"Bass\", insert 1: Pro-C 2 (not installed)".into()],
+            ..Default::default()
+        };
+        assert!(
+            seen.headline().contains("0 matched, 1 unmatched"),
+            "{}",
+            seen.headline()
+        );
+    }
+
+    /// The converted project's shape at the app level: a Quick Sampler on a strip whose `OCuA`
+    /// record grew for its insert rack (Logic writes 253/257 bytes there, 205 bare), linked to
+    /// its Environment channel by the UUID in the record's last 16 bytes. Reading that UUID at
+    /// a fixed 0xbd used to miss the link, so the strip reached no track and its instrument
+    /// slot read as absent — "no instrument identity readable, kept the default synth" — while
+    /// the project's insert rack was counted as nothing at all.
+    #[test]
+    fn a_quick_sampler_on_a_strip_that_grew_for_its_inserts_becomes_our_quick_sampler() {
+        let mut p = Project::empty();
+        let done = import_with_catalog(&mut p, &uuidstrip(), &egui::Context::default(), &[])
+            .expect("imports");
+        let track = &p.tracks[0];
+        assert_eq!(track.name, "Inst 1");
+        assert_eq!(track.instrument.as_deref(), Some("Quick Sampler"));
+        assert!(track.sampler.is_some(), "our Quick Sampler plays the sample");
+        assert!(
+            done.instruments
+                .iter()
+                .any(|line| line.contains("→ Quick Sampler (hat.wav)")),
+            "{:?}",
+            done.instruments
+        );
+        assert!(
+            !done
+                .instruments
+                .iter()
+                .any(|line| line.contains("no instrument identity readable")),
+            "{:?}",
+            done.instruments
+        );
+        assert!(
+            done.samples_missing.is_empty(),
+            "{:?}",
+            done.samples_missing
+        );
+        // This project has no effect inserts, so the line says that rather than `0 matched,
+        // 0 unmatched`.
+        assert!(done.plugins_unmatched.is_empty());
+        assert!(
+            done.headline().contains("no plug-in inserts in this project"),
+            "{}",
+            done.headline()
+        );
     }
 
     /// The three faults' fixture: every effect lands on the track whose channel strip names it

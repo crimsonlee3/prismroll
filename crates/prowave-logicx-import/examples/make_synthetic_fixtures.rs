@@ -105,11 +105,31 @@ fn payload(raw: &[u8]) -> &[u8] {
     &raw[36..]
 }
 
-/// The 16-byte UUID a full `OCuA` strip carries at raw 0xbd.
+/// The 16-byte UUID a full `OCuA` strip carries as its record's **last 16 bytes**. It sits at
+/// raw 0xbd only while the record is the bare 205-byte shape; Logic grows the record for a strip
+/// that carries inserts (253 or 257 bytes on real Logic 11 saves) and the UUID stays at the end.
 fn strip_uuid(raw: &[u8]) -> [u8; 16] {
     let mut uuid = [0u8; 16];
-    uuid.copy_from_slice(&raw[0xbd..0xcd]);
+    uuid.copy_from_slice(&raw[raw.len() - 16..]);
     uuid
+}
+
+/// Grow a strip record the way Logic's own save does when the strip carries inserts: `extra`
+/// bytes go before the trailing `0xff` + UUID, the record's declared payload size grows with
+/// them, and the UUID stays the record's last 16 bytes.
+fn grow_strip(raw: &mut Vec<u8>, extra: usize) {
+    let at = raw.len() - 17;
+    raw.splice(at..at, std::iter::repeat(0u8).take(extra));
+    let size = u32_at(raw, 0x1c) + extra as u32;
+    put_u32(raw, 0x1c, size);
+}
+
+/// Give a strip record the channel UUID `uuid`, written where Logic keeps it: the record's last
+/// 16 bytes. A save has one UUID per strip, so a fixture that reuses a donor strip as another
+/// channel must change it, or two environment objects would claim the same strip.
+fn set_strip_uuid(raw: &mut [u8], uuid: &[u8; 16]) {
+    let at = raw.len() - 16;
+    raw[at..].copy_from_slice(uuid);
 }
 
 /// A new environment channel-strip object (`ivnE`) for `slot`, named `name`, bound to the
@@ -534,13 +554,6 @@ fn main() {
 
     // ---- the donor's records our fixtures clone -----------------------------------------
     let env_template = find(&records, b"ivnE", |r| u32_at(r, 0x08) >> 16 == 0x58).clone();
-    let inst2_strip = find(&records, b"OCuA", |r| {
-        u16_at(r, 0x24 + 0x0a) == 0x1235 && payload(r)[4] == 0x43 && {
-            let name = &payload(r)[0x3c..0x4c];
-            name.starts_with(b" Inst 2")
-        }
-    })
-    .clone();
     let audio1_strip = find(&records, b"OCuA", |r| {
         u16_at(r, 0x24 + 0x0a) == 0x1235 && payload(r)[4] == 0x40 && {
             let name = &payload(r)[0x3c..0x4c];
@@ -573,10 +586,15 @@ fn main() {
     // Track 0 keeps the donor's `Inst 1` channel (environment 0x58, mixer strip 37).
     // Tracks 1 and 2 get new environment objects bound by UUID to the donor's Inst 2 (38) and
     // Audio 1 (0) strips, so a positional strip list would attach their plug-ins wrongly.
-    let inst2_uuid = strip_uuid(&inst2_strip);
     let audio1_uuid = strip_uuid(&audio1_strip);
     let mut strips_records = records.clone();
-    strips_records.push(environment(&env_template, 0x5c, "Keys", &inst2_uuid));
+    // The donor's `Inst 2` strip is the metronome's channel: its UUID is the Click environment
+    // object's. Give the reused strip its own UUID (as Logic has one per strip), so the new Keys
+    // object is the only one a UUID match can find.
+    let keys_uuid = [0x4bu8; 16];
+    let keys_at = strip_index(&strips_records, 38);
+    set_strip_uuid(&mut strips_records[keys_at], &keys_uuid);
+    strips_records.push(environment(&env_template, 0x5c, "Keys", &keys_uuid));
     strips_records.push(environment(&env_template, 0x60, "GTR", &audio1_uuid));
     strips_records.push(arrange_row(&track_row, 1, 0x5c));
     strips_records.push(arrange_row(&track_row, 2, 0x60));
@@ -898,6 +916,36 @@ fn main() {
     l11.sample("100 clip kick.wav", 60.0);
     l11.done();
 
+    // ---- SYNTHETIC_uuidstrip: the shape the converted project has — a strip record Logic
+    // grew for its insert rack, with the environment object still linking by the strip's UUID.
+    // A real Logic 11 save grows the `OCuA` record for a strip carrying inserts (205 bytes
+    // bare, 253/257 measured) and keeps the channel UUID as the record's last 16 bytes; a
+    // reader that reads it at a fixed 0xbd (right only on the bare record) links no strip, and
+    // every instrument slot on one of these strips then reads as empty. The Q-Sampler is the
+    // Logic 11 shape (`Q-Sampler`, its `MELC` 4CC), and the project has no effect inserts, so
+    // the report says so in words instead of `plug-ins 0 matched, 0 unmatched`.
+    let mut uuidstrip: Vec<Vec<u8>> = records
+        .iter()
+        .filter(|r| tag(r) != b"UCuA")
+        .cloned()
+        .collect();
+    let at = strip_index(&uuidstrip, 37);
+    grow_strip(&mut uuidstrip[at], 48);
+    uuidstrip.push(insert(
+        &insert_header,
+        37,
+        2,
+        "#default.pst",
+        "Q-Sampler",
+        Identity::QuickSampler,
+        &["hat.wav"],
+    ));
+    let us = Bundle::new(&root, "SYNTHETIC_uuidstrip.logicx");
+    us.metadata(&donor);
+    us.project_data(&header, &uuidstrip);
+    us.sample("hat.wav", 60.0);
+    us.done();
+
     // ---- SYNTHETIC_routing: outputs, sends, an Aux fed by two tracks, a side-chain feed ----
     // The donor's own plug-ins are dropped so the routing stands alone. Track 0 (Inst 1) has
     // two sends at different levels (Bus 1 at 0 dB, Bus 3 at -6 dB); track 1 (Keys) outputs to
@@ -915,7 +963,10 @@ fn main() {
         .collect();
     let aux1_uuid = [0x52u8; 16];
     let aux2_uuid = [0x44u8; 16];
-    routing.push(environment(&env_template, 0x5c, "Keys", &inst2_uuid));
+    // The reused `Inst 2` strip gets its own UUID (see SYNTHETIC_strips): the donor's is the
+    // Click object's, so leaving it would let the Click object claim the Keys channel.
+    let keys_uuid = [0x4bu8; 16];
+    routing.push(environment(&env_template, 0x5c, "Keys", &keys_uuid));
     routing.push(environment(&env_template, 0x60, "GTR", &audio1_uuid));
     routing.push(environment(&env_template, 0x64, "Reverb", &aux1_uuid));
     routing.push(environment(&env_template, 0x68, "Delay", &aux2_uuid));
@@ -930,6 +981,7 @@ fn main() {
     route_strip(&mut routing[inst1], 0, None, true);
     // Track 1: plays into Bus 1, so the Bus-1 Aux hears it as well as track 0's send.
     let keys = strip_index(&routing, 38);
+    set_strip_uuid(&mut routing[keys], &keys_uuid);
     route_strip(&mut routing[keys], 0x10 + 1, None, true);
     // Track 2: Stereo Out, one side-chain feed to Bus 7 (0 dB, no Aux on Bus 7).
     let gtr = strip_index(&routing, 0);

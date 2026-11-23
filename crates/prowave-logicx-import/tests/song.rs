@@ -319,6 +319,24 @@ fn reads_the_channel_number_link_and_a_logic_11_quick_sampler() {
     assert_eq!(insert.samples, ["100 clip kick.wav"]);
 }
 
+/// The converted project's shape: the strip record grew for its insert rack while the
+/// environment object links by the strip's UUID. Logic keeps that UUID as the record's last 16
+/// bytes however long the record is (205 bytes bare, 253/257 with inserts on a real Logic 11
+/// save), so reading it at a fixed 0xbd only works on the bare record. When it is misread, the
+/// strip links to no channel, and an instrument slot on it reads as absent — the import's
+/// "no instrument identity readable, kept the default synth".
+#[test]
+fn a_strip_that_grew_for_its_inserts_still_links_by_its_trailing_uuid() {
+    let song = synthetic_song("SYNTHETIC_uuidstrip.logicx");
+    let strip = track_strip(&song, "Inst 1");
+    assert_eq!(strip.ordinal, 37);
+    assert_eq!(strip.channel, Some(song.tracks[0].channel));
+    let insert = &strip.inserts[0];
+    assert_eq!(insert.name, "Q-Sampler");
+    assert_eq!(insert.plugin, PluginKind::Native);
+    assert_eq!(insert.samples, ["hat.wav"]);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The synthetic 3/4 project: the reader reports ticks, and the importer turns them into bars.
 
