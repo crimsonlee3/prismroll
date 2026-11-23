@@ -14,6 +14,10 @@ Status: 🟡 one test done (the 1176 chrome knob), not yet approved by Traven.
 - **Still wrong:** the skirt renders mid-grey instead of black (the studio environment and the specular on a dielectric lift it). Fix next: lower the skirt's specular level (Principled "Specular IOR Level" about 0.15), dim the world strength for that part or render it with a separate low-reflection environment, and add the faint concentric ring on the skirt face that the reference has. The pointer line (white, from cap edge across the skirt) is a code-drawn overlay.
 - Comparison: `knob_1176_v4_vs_reference.png`. Cap: close. Skirt: not yet. Status stays 🟡, not approved.
 
+## Update 10:10 (v5)
+- **Knob v5: direction approved by Traven** ("looks good, more unique"). His note: the silver cap was too big for finger or mouse grip, so the cap radius is now 0.5 of the skirt (was 0.7). Skirt is darker (low specular) but still reads dark grey, not black: lower the world strength for the skirt or render the skirt on its own. Dial ticks and numbers stay drawn in code on the dial plate. File: `knob_1176_v5.py/.png`.
+- **Ratio buttons and lamp: first renders FAILED the quality bar, do not use.** Contact sheet: `parts_v5_contact_sheet.png`. Problems: the recess plate under the buttons renders light grey (too much reflection of the bright world), the lit button is overexposed pale yellow (emission too strong; the reference shows a deep orange-red lit face on a black button), the lamp reads lit even when "off", and `lamp_on` did not finish. Fixes: a dimmer world for dark parts (render them with a separate low-key environment), emission about 0.6 with a deep red-orange colour, black recess with low specular, darker unlit lens. Script: `parts_1176_WIP.py`.
+
 ## Sprite rules (so egui can use them)
 - **Static body, lit once**, no pointer baked in. The pointer is a separate overlay rotated in code, so a rotated sprite never carries a rotated highlight.
 - Knobs with strongly directional detail (knurl, brushed rings) are rotationally symmetric; if one is not, export a filmstrip (about 64 frames).
