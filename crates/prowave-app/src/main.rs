@@ -129,8 +129,15 @@ pub enum Bottom {
 /// while the disk fell behind (mid-stream gap), and a glitch the device itself reported.
 #[derive(Clone, Copy, Default)]
 pub struct AudioWatch {
-    mid_stream_gaps: u32,
-    device_xruns: u32,
+    /// The counters when the current playback started, so the line speaks about this
+    /// playback: a number that follows him from an earlier one is the complaint itself.
+    base_mid_stream_gaps: u32,
+    base_device_xruns: u32,
+    /// What this playback has already been told about.
+    shown_mid_stream_gaps: u32,
+    shown_device_xruns: u32,
+    /// Whether the transport was playing at the last frame, to notice the start.
+    playing: bool,
     /// When the audio message was written, to clear it after the song has been quiet a while.
     status_at: f64,
 }
@@ -1693,35 +1700,51 @@ impl eframe::App for App {
             // music), or the device itself reported a glitch.
             let mid = sync.mid_stream_gaps();
             let xruns = sync.xruns();
-            let watch = self.ui.audio_watch;
             let now = ctx.input(|i| i.time);
+            let playing = self.project.playing;
+            let mut watch = self.ui.audio_watch;
+            if playing && !watch.playing {
+                // A new playback: count from here, not from since the app opened.
+                watch.base_mid_stream_gaps = mid;
+                watch.base_device_xruns = xruns;
+                watch.shown_mid_stream_gaps = 0;
+                watch.shown_device_xruns = 0;
+                watch.status_at = 0.0;
+            }
+            watch.playing = playing;
+            let this_playback_mid = mid.saturating_sub(watch.base_mid_stream_gaps);
+            let this_playback_xruns = xruns.saturating_sub(watch.base_device_xruns);
             let mut trouble = None;
-            if mid > watch.mid_stream_gaps {
+            if this_playback_mid > watch.shown_mid_stream_gaps {
+                watch.shown_mid_stream_gaps = this_playback_mid;
                 trouble = Some(i18n::trf(
-                    "disk too slow: {} audio gaps, worst {:.0} ms",
-                    &[&mid, &sync.worst_gap_ms()],
+                    "disk too slow: {} audio gaps this play, worst {:.0} ms",
+                    &[&this_playback_mid, &sync.worst_gap_ms()],
                 ));
             } else if load > 1.0 {
                 trouble = Some(i18n::trf(
                     "system overload: the audio callback needed {:.0}% of its time",
                     &[&(load * 100.0)],
                 ));
-            } else if xruns > watch.device_xruns {
-                trouble = Some(i18n::trf("the audio device glitched: {} xruns", &[&xruns]));
+            } else if this_playback_xruns > watch.shown_device_xruns {
+                watch.shown_device_xruns = this_playback_xruns;
+                trouble = Some(i18n::trf(
+                    "the audio device glitched: {} xruns this play",
+                    &[&this_playback_xruns],
+                ));
             }
             if let Some(message) = trouble {
                 self.ui.status = Some(message);
-                self.ui.audio_watch.status_at = now;
+                watch.status_at = now;
             } else if watch.status_at > 0.0
                 && now - watch.status_at > 4.0
                 && self.ui.cpu_load < 1.0
             {
                 // The trouble stopped; do not leave the message up as if it were still going.
                 self.ui.status = None;
-                self.ui.audio_watch.status_at = 0.0;
+                watch.status_at = 0.0;
             }
-            self.ui.audio_watch.mid_stream_gaps = mid;
-            self.ui.audio_watch.device_xruns = xruns;
+            self.ui.audio_watch = watch;
         } else if self.project.playing {
             // No audio device: fall back to a UI-driven clock.
             let map = self.project.tempo_map();

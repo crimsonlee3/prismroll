@@ -4732,7 +4732,8 @@ mod tests {
         assert_eq!(worst, 64, "64 frames of silence");
 
         // It has played, so the ring running dry now is the disk thread falling behind.
-        for _ in 0..8 {
+        // The block covers 64..72 and frame 64 has just played.
+        for _ in 0..7 {
             assert!(clip.tick().is_some());
         }
         for _ in 0..10 {
