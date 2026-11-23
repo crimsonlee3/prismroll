@@ -81,7 +81,10 @@ pub mod idx {
         pub const EQ_IN: usize = 7;
         pub const PHASE: usize = 8;
         pub const OUTPUT: usize = 9;
-        pub const COUNT: usize = 10;
+        /// The low band's shape: 0 a shelf (the hardware's), 1 a peak (Logic's "Peak" button).
+        /// Appended after the original ten parameters, so old projects load with the shelf.
+        pub const LOW_SHAPE: usize = 10;
+        pub const COUNT: usize = 11;
     }
     /// Graphic 560.
     pub mod graphic {
@@ -187,7 +190,7 @@ pub const DBX_PARAMS: [ParamInfo; idx::dbx::COUNT] = [
 ];
 
 /// Console 73's parameters: the three-band console EQ with its stepped frequencies
-/// (conversion table 2a).
+/// (conversion table 2a), then the appended low-shape selector.
 pub const CONSOLE_PARAMS: [ParamInfo; idx::console::COUNT] = [
     p("Input", -20.0, 20.0, 0.0, "dB"),
     p("Low Freq", 0.0, 4.0, 2.0, ""),
@@ -199,6 +202,9 @@ pub const CONSOLE_PARAMS: [ParamInfo; idx::console::COUNT] = [
     p("EQ In", 0.0, 1.0, 1.0, ""),
     p("Phase", 0.0, 1.0, 0.0, ""),
     p("Output", -20.0, 20.0, 0.0, "dB"),
+    // Appended: Logic's low-shape selector (shelf or peak). The default is the hardware's
+    // shelf, so every project saved before it loads and sounds exactly as it did.
+    p("Low Shape", 0.0, 1.0, 0.0, ""),
 ];
 
 /// Graphic 560's parameters: ten band gains and the IN switch (conversion table 2b).
@@ -663,15 +669,10 @@ impl Console {
         let eq_in = pr[idx::console::EQ_IN] >= 0.5;
         let filters = if eq_in {
             let low_hz = console_low_hz(pr[idx::console::LOW_FREQ]);
-            // The hardware's low band is a shelf; its gain is the LOW GAIN knob.
+            // The hardware's low band is a shelf; Logic's LOW SHAPE selector can make it a
+            // peak instead (appended parameter, so the shelf is where old projects stay).
             let low = if low_hz > 0.0 {
-                Biquad::make(
-                    Shape::LowShelf,
-                    low_hz.max(20.0),
-                    0.7,
-                    pr[idx::console::LOW_GAIN],
-                    sr,
-                )
+                console_low_band(pr, low_hz, sr)
             } else {
                 Biquad::unity()
             };
@@ -733,6 +734,17 @@ impl Console {
     }
 }
 
+/// The Console 73's low band: a shelf (the hardware's and the default) or, when Logic's LOW
+/// SHAPE selector is on "Peak", a bell at the selected corner with the selected gain.
+pub(crate) fn console_low_band(pr: &[f32; MAX_FX_PARAMS], low_hz: f32, sr: f32) -> Biquad {
+    let gain = pr[idx::console::LOW_GAIN];
+    if pr[idx::console::LOW_SHAPE] >= 0.5 {
+        Biquad::make(Shape::Peak, low_hz.max(20.0), 1.0, gain, sr)
+    } else {
+        Biquad::make(Shape::LowShelf, low_hz.max(20.0), 0.7, gain, sr)
+    }
+}
+
 /// The Console 73's filters for `pr` at `sr`, for the curve drawing and the response tests.
 pub(crate) fn console_filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 4] {
     let pr = crate::fx::FxKind::ConsoleEq.clamp_params(*pr);
@@ -741,13 +753,7 @@ pub(crate) fn console_filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 4]
     }
     let low_hz = console_low_hz(pr[idx::console::LOW_FREQ]);
     let low = if low_hz > 0.0 {
-        Biquad::make(
-            Shape::LowShelf,
-            low_hz.max(20.0),
-            0.7,
-            pr[idx::console::LOW_GAIN],
-            sr,
-        )
+        console_low_band(&pr, low_hz, sr)
     } else {
         Biquad::unity()
     };
@@ -1284,6 +1290,44 @@ mod tests {
             assert!((flat.process(x, -x).0 - x).abs() < 1e-6);
             assert!((phase.process(x, -x).0 + x).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn console_73_low_shape_switches_the_low_band_between_shelf_and_peak() {
+        // The appended LOW SHAPE parameter: 0 is the hardware's shelf (every project saved
+        // before the parameter loads there and sounds the same), 1 is Logic's "Peak".
+        let at = |shape: f32, hz: f32| {
+            eq_response(
+                crate::fx::FxKind::ConsoleEq,
+                &[
+                    (idx::console::LOW_FREQ, 3.0),
+                    (idx::console::LOW_GAIN, 16.0),
+                    (idx::console::LOW_SHAPE, shape),
+                ],
+                hz,
+            )
+        };
+        // Both shapes lift the selected corner by the gain; the shelf lifts everything below
+        // it, the peak only rings around it.
+        assert!(
+            at(1.0, 110.0) > 12.0,
+            "peak at its centre: {}",
+            at(1.0, 110.0)
+        );
+        let below = at(0.0, 40.0) - at(1.0, 40.0);
+        assert!(
+            below > 6.0,
+            "the shelf lifts 40 Hz by the full gain, the peak does not: {below:.1}"
+        );
+        // The default is the shelf, and the parameter is the last one.
+        assert_eq!(
+            crate::fx::FxKind::ConsoleEq.defaults()[idx::console::LOW_SHAPE],
+            0.0
+        );
+        assert_eq!(
+            idx::console::LOW_SHAPE,
+            crate::fx::FxKind::ConsoleEq.params().len() - 1
+        );
     }
 
     // -----------------------------------------------------------------------------------------

@@ -236,7 +236,13 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                 // scaled by S/M/L/XL. Scaling as one picture keeps every display, knob and
                 // label in the mockup's proportions; at M the transform is the identity and
                 // the look is exactly the mockup's.
-                let base = window_size(edited.kind);
+                // The analog set's Advanced drawers grow the fixed window by the board's
+                // drawer height instead of scrolling inside it.
+                let mut base = window_size(edited.kind);
+                if crate::analog_ui::is_analog(edited.kind) {
+                    base.y +=
+                        crate::analog_ui::drawer_window_extra(ui.ctx(), ti, slot, edited.kind);
+                }
                 let scale = view.size_scale();
                 let (win, _) = ui.allocate_exact_size(base, Sense::hover());
                 win_rect = win;

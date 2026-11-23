@@ -127,6 +127,7 @@ pub(crate) fn drawn_params(kind: FxKind) -> &'static [usize] {
             idx::console::EQ_IN,
             idx::console::PHASE,
             idx::console::OUTPUT,
+            // LOW SHAPE is in the Advanced drawer.
         ],
         FxKind::GraphicEq => &[
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, idx::graphic::IN,
@@ -1038,6 +1039,67 @@ fn paint_led_ladder(p: &egui::Painter, rects: &[Rect], lit: usize) {
     }
 }
 
+/// A drawer push button: the board's small cream key when selected, a dark one when not. A
+/// `dim` button is one the engine has no parameter for.
+fn paint_drawer_button(p: &egui::Painter, rect: Rect, label: &str, on: bool, dim: bool, k: f32) {
+    let (top, bottom, ink) = if on {
+        (
+            Color32::from_rgb(0xfb, 0xfa, 0xf5),
+            Color32::from_rgb(0xcf, 0xcb, 0xbf),
+            Color32::from_rgb(0x1a, 0x1a, 0x1a),
+        )
+    } else {
+        (
+            Color32::from_rgb(0x3d, 0x41, 0x48),
+            Color32::from_rgb(0x1c, 0x1e, 0x22),
+            Color32::from_rgb(0xc9, 0xce, 0xd6),
+        )
+    };
+    let dim_to = Color32::from_rgb(0x0c, 0x0d, 0x10);
+    let (top, bottom, ink) = if dim {
+        (
+            mix(top, dim_to, 0.55),
+            mix(bottom, dim_to, 0.55),
+            mix(ink, dim_to, 0.5),
+        )
+    } else {
+        (top, bottom, ink)
+    };
+    shadow(p, rect, (3.0 * k) as u8, 140);
+    vgradient(p, rect, top, bottom);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same((3.0 * k) as u8),
+        Stroke::new(k.max(0.8), Color32::from_black_alpha(150)),
+        StrokeKind::Inside,
+    );
+    if on {
+        p.rect_filled(
+            Rect::from_min_size(
+                rect.min + vec2(2.0 * k, 2.0 * k),
+                vec2(rect.width() - 4.0 * k, 2.0 * k),
+            ),
+            CornerRadius::same(1),
+            Color32::from_white_alpha(150),
+        );
+    }
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(8.5 * k),
+        ink,
+    );
+}
+
+/// The board's drawer button metrics: the longest option sets one width for the whole group (at
+/// least 34 board px, 7 px a character plus 12 px of padding), with 3 px between buttons.
+fn drawer_group_width(labels: &[&str]) -> (f32, f32) {
+    let longest = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
+    let w = (longest * 7.0 + 12.0).max(34.0);
+    (w, labels.len() as f32 * (w + 3.0) - 3.0)
+}
+
 // ---------------------------------------------------------------------------------------------
 // The drawing context: board coordinates in, screen points and interactions out
 // ---------------------------------------------------------------------------------------------
@@ -1370,6 +1432,386 @@ impl<'a> Face<'a> {
         }
     }
 
+    /// The disclosure that opens the unit's Advanced drawers: a small tab on the plate, drawn in
+    /// the hardware's own language. Returns whether it was clicked this frame.
+    fn advanced_chevron(&mut self, open: bool) -> bool {
+        if drawer_rows(self.kind).is_empty() {
+            return false;
+        }
+        let y = plate_height(self.kind) - 34.0;
+        let rect = self.rect(DRAWER_X, y, 96.0, 22.0);
+        shadow(&self.p, rect, (5.0 * self.k) as u8, 150);
+        self.p.rect_filled(
+            rect,
+            CornerRadius::same((5.0 * self.k) as u8),
+            Color32::from_rgba_unmultiplied(0x15, 0x17, 0x1c, 235),
+        );
+        self.p.rect_stroke(
+            rect,
+            CornerRadius::same((5.0 * self.k) as u8),
+            Stroke::new(self.k.max(0.8), Color32::from_white_alpha(34)),
+            StrokeKind::Inside,
+        );
+        // The chevron points down to open and up to close.
+        let c = rect.center();
+        let d = 4.0 * self.k;
+        let pts = if open {
+            vec![
+                pos2(c.x - d, c.y + d * 0.5),
+                pos2(c.x + d, c.y + d * 0.5),
+                pos2(c.x, c.y - d * 0.7),
+            ]
+        } else {
+            vec![
+                pos2(c.x - d, c.y - d * 0.5),
+                pos2(c.x + d, c.y - d * 0.5),
+                pos2(c.x, c.y + d * 0.7),
+            ]
+        };
+        self.p
+            .add(Shape::convex_polygon(pts, DRAWER_INK, Stroke::NONE));
+        silk_left(
+            &self.p,
+            pos2(c.x + 9.0 * self.k, c.y),
+            tr("Advanced"),
+            8.0,
+            self.k,
+            DRAWER_INK,
+        );
+        let resp = self.ui.interact(
+            rect,
+            egui::Id::unique(("analog_advanced", self.ti, self.slot, self.kind.name())),
+            Sense::click(),
+        );
+        if resp.hovered() {
+            resp.clone().on_hover_text(if open {
+                tr("Hide the advanced controls.")
+            } else {
+                tr("Show the advanced controls: the Logic plug-in's own parameters, drawn in the hardware's language.")
+            });
+        }
+        resp.clicked()
+    }
+
+    /// Draws one of the board's Advanced drawer rows under the faceplate: a dark metal drawer
+    /// with the board's note line and its controls.
+    fn drawer(&mut self, row: usize, items: &[DrawerCtl]) {
+        let y0 = plate_height(self.kind) + DRAWER_GAP + row as f32 * (DRAWER_H + DRAWER_GAP);
+        let rect = self.rect(DRAWER_X, y0, DRAWER_W, DRAWER_H);
+        let radius = (6.0 * self.k).max(2.0) as u8;
+        shadow(&self.p, rect, radius, 190);
+        self.p.rect_filled(
+            rect,
+            CornerRadius::same(radius),
+            Color32::from_rgb(0x0c, 0x0d, 0x10),
+        );
+        // The board's recessed top edge and the drawer's hairline ring.
+        self.p.rect_filled(
+            Rect::from_min_size(rect.min, vec2(rect.width(), 8.0 * self.k)),
+            CornerRadius::same(radius),
+            Color32::from_black_alpha(120),
+        );
+        self.p.rect_stroke(
+            rect,
+            CornerRadius::same(radius),
+            Stroke::new(self.k.max(0.8), Color32::from_white_alpha(22)),
+            StrokeKind::Inside,
+        );
+        self.p.text(
+            self.pos(DRAWER_X + 20.0, y0 + 22.0),
+            Align2::LEFT_CENTER,
+            tr(ADVANCED_NOTE),
+            FontId::proportional(8.0 * self.k),
+            Color32::from_rgb(0x9a, 0xa2, 0xae),
+        );
+        let mut x = DRAWER_X + 34.0;
+        let cy = y0 + 58.0;
+        let mut n = 0u32;
+        for ctl in items {
+            match *ctl {
+                DrawerCtl::Knob {
+                    label,
+                    param,
+                    positions,
+                } => {
+                    self.drawer_knob(label, param, positions, x + 14.0, cy - 4.0, n);
+                    x += 62.0;
+                }
+                DrawerCtl::AbsentKnob { label, reason } => {
+                    self.drawer_absent_knob(label, reason, x + 14.0, cy - 4.0, n);
+                    x += 62.0;
+                }
+                DrawerCtl::Choice {
+                    label,
+                    options,
+                    param,
+                    off,
+                } => {
+                    let labels: Vec<&str> = options.iter().map(|(l, _)| *l).collect();
+                    x += self.drawer_choice(label, &labels, param, options, off, x, cy, row) + 18.0;
+                }
+                DrawerCtl::AbsentChoice {
+                    label,
+                    options,
+                    reason,
+                } => {
+                    x += self.drawer_absent_choice(label, options, reason, x, cy, row, n) + 18.0;
+                }
+                DrawerCtl::Sep(name) => {
+                    self.p.line_segment(
+                        [self.pos(x, y0 + 32.0), self.pos(x, y0 + DRAWER_H - 10.0)],
+                        Stroke::new(self.k.max(0.8), Color32::from_white_alpha(26)),
+                    );
+                    self.p.text(
+                        self.pos(x + 8.0, y0 + 40.0),
+                        Align2::LEFT_CENTER,
+                        name,
+                        FontId::proportional(7.5 * self.k),
+                        DRAWER_SECTION_INK,
+                    );
+                    // The label is printed horizontally, as on the board: leave it room before
+                    // the next control starts.
+                    x += 10.0 + name.chars().count() as f32 * 5.0;
+                }
+            }
+            n += 1;
+        }
+    }
+
+    /// A live drawer knob: the same drag as a faceplate knob, on the board's small black dial.
+    fn drawer_knob(
+        &mut self,
+        label: &str,
+        param: usize,
+        positions: Option<usize>,
+        cx: f32,
+        cy: f32,
+        n: u32,
+    ) {
+        let info = self.info(param);
+        let value = self.value(param);
+        let frac = info.to_norm(value);
+        let c = self.pos(cx, cy);
+        let radius = 11.0 * self.k;
+        paint_knob(
+            &self.p,
+            c,
+            radius,
+            frac,
+            KnobStyle::Black,
+            270.0,
+            None,
+            DRAWER_INK,
+            self.k,
+        );
+        silk_center(
+            &self.p,
+            self.pos(cx, cy + 34.0),
+            label,
+            7.5,
+            self.k,
+            DRAWER_INK,
+        );
+        let hit = Rect::from_center_size(c, vec2(radius * 2.5, radius * 2.5));
+        let resp = self.ui.interact(
+            hit,
+            egui::Id::unique((
+                "analog_drawer_knob",
+                self.ti,
+                self.slot,
+                self.kind.name(),
+                n,
+            )),
+            Sense::click_and_drag(),
+        );
+        let locked = !self.editable(param);
+        if resp.hovered() {
+            self.ui
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            let why = if locked {
+                tr("Automated: the lane is playing this control.").to_string()
+            } else {
+                self.param_text(param, value)
+            };
+            resp.clone().on_hover_text(why);
+        }
+        if locked {
+            return;
+        }
+        let mut next: Option<f32> = None;
+        if resp.dragged() {
+            let mut n = (frac - resp.drag_delta().y * 0.006).clamp(0.0, 1.0);
+            if let Some(steps) = positions {
+                let last = steps.max(2) as f32 - 1.0;
+                n = (n * last).round() / last;
+            }
+            next = Some(info.from_norm(n));
+        }
+        if resp.double_clicked() {
+            next = Some(info.default);
+        }
+        if let Some(v) = next {
+            self.push(param, v, true);
+        }
+    }
+
+    /// A drawer knob the engine has no parameter for: drawn dimmed, with its hover reason.
+    fn drawer_absent_knob(&mut self, label: &str, reason: &str, cx: f32, cy: f32, n: u32) {
+        let c = self.pos(cx, cy);
+        let radius = 11.0 * self.k;
+        self.p.set_opacity(0.32);
+        paint_knob(
+            &self.p,
+            c,
+            radius,
+            0.35,
+            KnobStyle::Black,
+            270.0,
+            None,
+            DRAWER_INK,
+            self.k,
+        );
+        self.p.set_opacity(1.0);
+        silk_center(
+            &self.p,
+            self.pos(cx, cy + 34.0),
+            label,
+            7.5,
+            self.k,
+            mix(DRAWER_INK, Color32::BLACK, 0.42),
+        );
+        let hit =
+            Rect::from_center_size(self.pos(cx, cy + 14.0), vec2(62.0 * self.k, 82.0 * self.k));
+        self.ui
+            .interact(
+                hit,
+                egui::Id::unique((
+                    "analog_drawer_absent",
+                    self.ti,
+                    self.slot,
+                    self.kind.name(),
+                    n,
+                )),
+                Sense::hover(),
+            )
+            .on_hover_text(tr(reason));
+    }
+
+    /// A live drawer button row (or the single on/off switch of one option). Returns the row's
+    /// width in board pixels.
+    #[allow(clippy::too_many_arguments)]
+    fn drawer_choice(
+        &mut self,
+        label: &str,
+        labels: &[&str],
+        param: Option<usize>,
+        options: &[(&str, f32)],
+        off: f32,
+        x: f32,
+        cy: f32,
+        row: usize,
+    ) -> f32 {
+        let (w, tw) = drawer_group_width(labels);
+        for (i, (text, value)) in options.iter().enumerate() {
+            let rect = self.rect(x + i as f32 * (w + 3.0), cy - 14.0, w, 20.0);
+            let (on, locked) = match param {
+                Some(p) => ((self.value(p) - value).abs() < 0.5, !self.editable(p)),
+                None => (!self.insert.bypass, false),
+            };
+            paint_drawer_button(&self.p, rect, text, on, false, self.k);
+            let resp = self.ui.interact(
+                rect,
+                egui::Id::unique((
+                    "analog_drawer_choice",
+                    self.ti,
+                    self.slot,
+                    self.kind.name(),
+                    row,
+                    x as u32,
+                    i,
+                )),
+                Sense::click(),
+            );
+            if resp.hovered() {
+                let why = if locked {
+                    tr("Automated: the lane is playing this control.").to_string()
+                } else if let Some(p) = param {
+                    format!("{}: {text}", tr(self.info(p).name))
+                } else if on {
+                    tr("The effect is on: click to bypass it.").to_string()
+                } else {
+                    tr("The effect is bypassed: click to hear it again.").to_string()
+                };
+                resp.clone().on_hover_text(why);
+            }
+            if resp.clicked() && !locked {
+                match param {
+                    Some(p) => {
+                        let next = if options.len() == 1 && on {
+                            off
+                        } else {
+                            *value
+                        };
+                        self.push(p, next, true);
+                    }
+                    None => self.insert.bypass = !self.insert.bypass,
+                }
+            }
+        }
+        silk_center(
+            &self.p,
+            self.pos(x + tw / 2.0, cy + 34.0),
+            label,
+            7.5,
+            self.k,
+            DRAWER_INK,
+        );
+        tw
+    }
+
+    /// A drawer button row the engine has no parameter for: dimmed, with its hover reason.
+    fn drawer_absent_choice(
+        &mut self,
+        label: &str,
+        options: &[&str],
+        reason: &str,
+        x: f32,
+        cy: f32,
+        row: usize,
+        n: u32,
+    ) -> f32 {
+        let (w, tw) = drawer_group_width(options);
+        for (i, text) in options.iter().enumerate() {
+            let rect = self.rect(x + i as f32 * (w + 3.0), cy - 14.0, w, 20.0);
+            paint_drawer_button(&self.p, rect, text, false, true, self.k);
+        }
+        silk_center(
+            &self.p,
+            self.pos(x + tw / 2.0, cy + 34.0),
+            label,
+            7.5,
+            self.k,
+            mix(DRAWER_INK, Color32::BLACK, 0.42),
+        );
+        let hit = self.rect(x, cy - 18.0, tw, 62.0);
+        self.ui
+            .interact(
+                hit,
+                egui::Id::unique((
+                    "analog_drawer_absent_choice",
+                    self.ti,
+                    self.slot,
+                    self.kind.name(),
+                    row,
+                    n,
+                )),
+                Sense::hover(),
+            )
+            .on_hover_text(tr(reason));
+        tw
+    }
+
     /// A vertical fader: `param`'s value is the position between the parameter's ends.
     fn slider(&mut self, key: &'static str, param: usize, rect: Rect) {
         let info = self.info(param);
@@ -1420,6 +1862,7 @@ impl<'a> Face<'a> {
         };
         1.0 - (self.gr_db() / range).clamp(0.0, 1.0)
     }
+
     /// The Opto 2A's VU needle, for the source its switch selected: gain reduction (the meter's
     /// own 20 dB scale), the input level or the output level.
     fn vu_needle(&self) -> f32 {
@@ -1571,6 +2014,13 @@ fn analog_value_text(kind: FxKind, param: usize, v: f32) -> String {
                 }
             }
             idx::console::EQ_IN | idx::console::PHASE => on_off(v),
+            idx::console::LOW_SHAPE => {
+                if v >= 0.5 {
+                    tr("Peak").to_string()
+                } else {
+                    tr("Shelf").to_string()
+                }
+            }
             _ => format!("{v:+.1} dB"),
         },
         FxKind::GraphicEq => format!("{v:+.1} dB"),
@@ -1584,6 +2034,8 @@ fn analog_value_text(kind: FxKind, param: usize, v: f32) -> String {
                 }
             };
             match param {
+                0 => prowave_engine::pult_eq::mode_name(v).to_string(),
+                1 | 11 => format!("{v:+.1} dB"),
                 2 => hz(low_freq_hz(v)),
                 6 => hz(high_freq_hz(v)),
                 9 => hz(atten_freq_hz(v)),
@@ -1608,6 +2060,684 @@ fn standard_head(f: &Face, ink: Color32) {
     silk_left(p, f.pos(EAR + 18.0, 28.0), "PRO WAVE", 11.0, f.k, ink);
     silk_left(p, f.pos(EAR + 18.0, 50.0), model_name(f.kind), 20.0, f.k, ink);
     silk_left(p, f.pos(EAR + 18.0, 66.0), model_sub(f.kind), 9.5, f.k, ink);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Advanced drawers (the board draws them under every faceplate)
+// ---------------------------------------------------------------------------------------------
+
+/// The board's drawer height and the 8 px gap it leaves under a faceplate, in board pixels (the
+/// generator's `DRAWER_H` and `with_drawers`).
+const DRAWER_H: f32 = 104.0;
+const DRAWER_GAP: f32 = 8.0;
+/// The drawer's x and width on the board (the generator's `EAR + 6` and `PW - 2 * EAR - 12`).
+const DRAWER_X: f32 = EAR + 6.0;
+const DRAWER_W: f32 = PLATE_W - 2.0 * EAR - 12.0;
+/// The silk print of a drawer's control names (the board's `#c9ced6`) and its section names.
+const DRAWER_INK: Color32 = Color32::from_rgb(0xc9, 0xce, 0xd6);
+const DRAWER_SECTION_INK: Color32 = Color32::from_rgb(0x7c, 0x88, 0x9c);
+
+/// The board's note line at the top of every Advanced drawer.
+const ADVANCED_NOTE: &str =
+    "Advanced · Logic-matched controls (one-to-one with the Logic plug-in this unit loads from)";
+
+/// Why a drawer control that the engine has no parameter for is disabled. Every one is a real
+/// reason a user can act on: the value is fixed by the circuit, it lives on the faceplate, or
+/// the engine does not implement that stage yet.
+mod why {
+    pub const NO_INPUT: &str = "This unit's engine has no separate input gain.";
+    pub const FET_THRESHOLD: &str =
+        "The FET 76's threshold is fixed at 0 dBFS: INPUT drives the signal into it.";
+    pub const OPTO_THRESHOLD: &str =
+        "PEAK REDUCTION on the faceplate is the threshold: 0 to 100 is 0 to −50 dB.";
+    pub const OPTO_RATIO: &str =
+        "The Opto 2A has two ratios on its faceplate switch: COMPRESS (3:1) and LIMIT (10:1).";
+    pub const FET_KNEE: &str = "This model's knee is fixed at 6 dB.";
+    pub const OPTO_KNEE: &str = "The T4 cell's soft knee is fixed.";
+    pub const OPTO_ATTACK: &str = "The T4 cell's attack is fixed at 10 ms.";
+    pub const OPTO_RELEASE: &str =
+        "The T4 cell's release is a fixed two-stage curve; there is no release control.";
+    pub const PROG_RELEASE: &str =
+        "The release is already programme-dependent in this model; there is no auto-release switch.";
+    pub const CLASSIC_HIDDEN: &str =
+        "Logic hides this control for the Classic VCA circuit; its time constants are fixed.";
+    pub const NO_AUTO_GAIN: &str = "Auto Gain is not in this unit's engine yet.";
+    pub const NO_LIMITER: &str =
+        "Logic's limiter stage is not in this unit's engine: insert a Limiter after the unit.";
+    pub const NO_DISTORTION: &str =
+        "Logic's output distortion stage is not in this unit's engine yet.";
+    pub const NO_MIX: &str = "Mix is not in this unit's engine yet.";
+    pub const NO_SIDECHAIN: &str =
+        "The side-chain filter, detection and source are not in this unit's engine yet.";
+    pub const CONSOLE_LOW_CUT: &str =
+        "The low cut is the HIGH PASS knob on the faceplate; there is no separate on/off button.";
+    pub const CONSOLE_BAND_ON: &str =
+        "The engine has one EQ IN for all three bands: per-band on/off is not in it yet.";
+    pub const CONSOLE_HIGH_SHAPE: &str = "The high band is a fixed 12 kHz shelf in this engine.";
+    pub const NO_DRIVE: &str = "The drive stage is not in this unit's engine yet.";
+    pub const NO_MODEL: &str = "Logic's output model is not in this unit's engine yet.";
+    pub const CONSOLE_PHASE: &str =
+        "Logic's output phase mode is not in the engine; the faceplate PHASE switch is polarity.";
+    pub const NO_PHASE: &str = "Logic's output phase mode is not in this unit's engine yet.";
+    pub const NO_TUNE: &str = "TUNE (shifting all ten bands) is not in this unit's engine yet.";
+    pub const NO_VOLUME: &str = "The output volume is not in this unit's engine yet.";
+    pub const NO_MEQ: &str = "The MEQ section is a second unit (Tube MEQ) that is not built yet.";
+}
+
+/// One control in an Advanced drawer: the board's layout of a knob, a row of push buttons or a
+/// section rule. A control whose engine parameter exists is live through the normal parameter
+/// path; one that does not is drawn dimmed with its hover reason, never dead.
+#[derive(Clone, Copy)]
+enum DrawerCtl {
+    /// A small black knob for `param`, snapping to `positions` steps when stepped.
+    Knob {
+        label: &'static str,
+        param: usize,
+        positions: Option<usize>,
+    },
+    /// A row of push buttons choosing one value of `param` (a single option is an on/off switch
+    /// that writes `off` the second time). `param` is `None` for the insert's bypass.
+    Choice {
+        label: &'static str,
+        options: &'static [(&'static str, f32)],
+        param: Option<usize>,
+        off: f32,
+    },
+    /// A knob the engine has no parameter for.
+    AbsentKnob {
+        label: &'static str,
+        reason: &'static str,
+    },
+    /// A button row the engine has no parameter for.
+    AbsentChoice {
+        label: &'static str,
+        options: &'static [&'static str],
+        reason: &'static str,
+    },
+    /// A rule and its section name (SIDE CHAIN, OUTPUT).
+    Sep(&'static str),
+}
+
+/// FET 76's Advanced row: the conversion table's Input/Make Up/Ratio/Attack/Release are live and
+/// the rest of Logic's compressor controls are drawn but disabled with their reason.
+const FET_ROW: &[DrawerCtl] = &[
+    DrawerCtl::Knob {
+        label: "INPUT",
+        param: prowave_engine::analog::idx::fet::INPUT,
+        positions: None,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "THRESHOLD",
+        reason: why::FET_THRESHOLD,
+    },
+    DrawerCtl::Knob {
+        label: "RATIO",
+        param: prowave_engine::analog::idx::fet::RATIO,
+        positions: Some(5),
+    },
+    DrawerCtl::AbsentKnob {
+        label: "KNEE",
+        reason: why::FET_KNEE,
+    },
+    DrawerCtl::Knob {
+        label: "ATTACK",
+        param: prowave_engine::analog::idx::fet::ATTACK,
+        positions: Some(7),
+    },
+    DrawerCtl::Knob {
+        label: "RELEASE",
+        param: prowave_engine::analog::idx::fet::RELEASE,
+        positions: Some(7),
+    },
+    DrawerCtl::AbsentChoice {
+        label: "AUTO REL",
+        options: &["AUTO"],
+        reason: why::PROG_RELEASE,
+    },
+    DrawerCtl::Knob {
+        label: "MAKE UP",
+        param: prowave_engine::analog::idx::fet::OUTPUT,
+        positions: None,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "AUTO GAIN",
+        options: &["OFF", "0", "−12"],
+        reason: why::NO_AUTO_GAIN,
+    },
+    DrawerCtl::Sep("OUTPUT"),
+    DrawerCtl::AbsentChoice {
+        label: "LIMITER",
+        options: &["ON"],
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "LIM THR",
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "DISTORTION",
+        options: &["OFF", "SOFT", "HARD", "CLIP"],
+        reason: why::NO_DISTORTION,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "MIX",
+        reason: why::NO_MIX,
+    },
+    DrawerCtl::Knob {
+        label: "OUTPUT",
+        param: prowave_engine::analog::idx::fet::OUTPUT,
+        positions: None,
+    },
+];
+
+/// Opto 2A's Advanced row: MAKE UP (GAIN) and OUTPUT are the opto's make-up; its threshold,
+/// ratio and time constants live on the faceplate or in the cell, so those controls say why.
+const OPTO_ROW: &[DrawerCtl] = &[
+    DrawerCtl::AbsentKnob {
+        label: "INPUT",
+        reason: why::NO_INPUT,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "THRESHOLD",
+        reason: why::OPTO_THRESHOLD,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "RATIO",
+        reason: why::OPTO_RATIO,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "KNEE",
+        reason: why::OPTO_KNEE,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "ATTACK",
+        reason: why::OPTO_ATTACK,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "RELEASE",
+        reason: why::OPTO_RELEASE,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "AUTO REL",
+        options: &["AUTO"],
+        reason: why::OPTO_RELEASE,
+    },
+    DrawerCtl::Knob {
+        label: "MAKE UP",
+        param: prowave_engine::analog::idx::opto::GAIN,
+        positions: None,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "AUTO GAIN",
+        options: &["OFF", "0", "−12"],
+        reason: why::NO_AUTO_GAIN,
+    },
+    DrawerCtl::Sep("OUTPUT"),
+    DrawerCtl::AbsentChoice {
+        label: "LIMITER",
+        options: &["ON"],
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "LIM THR",
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "DISTORTION",
+        options: &["OFF", "SOFT", "HARD", "CLIP"],
+        reason: why::NO_DISTORTION,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "MIX",
+        reason: why::NO_MIX,
+    },
+    DrawerCtl::Knob {
+        label: "OUTPUT",
+        param: prowave_engine::analog::idx::opto::GAIN,
+        positions: None,
+    },
+];
+
+/// Bus VCA's Advanced row: every faceplate control is here too, AUTO REL drives the release
+/// switch's last position, and the rest says why it is fixed or missing.
+const BUS_ROW: &[DrawerCtl] = &[
+    DrawerCtl::AbsentKnob {
+        label: "INPUT",
+        reason: why::NO_INPUT,
+    },
+    DrawerCtl::Knob {
+        label: "THRESHOLD",
+        param: prowave_engine::analog::idx::bus::THRESHOLD,
+        positions: None,
+    },
+    DrawerCtl::Knob {
+        label: "RATIO",
+        param: prowave_engine::analog::idx::bus::RATIO,
+        positions: Some(3),
+    },
+    DrawerCtl::AbsentKnob {
+        label: "KNEE",
+        reason: why::FET_KNEE,
+    },
+    DrawerCtl::Knob {
+        label: "ATTACK",
+        param: prowave_engine::analog::idx::bus::ATTACK,
+        positions: Some(6),
+    },
+    DrawerCtl::Knob {
+        label: "RELEASE",
+        param: prowave_engine::analog::idx::bus::RELEASE,
+        positions: Some(5),
+    },
+    // The one live button of the row: Auto Release is the release switch's "A" position.
+    DrawerCtl::Choice {
+        label: "AUTO REL",
+        options: &[("AUTO", 4.0)],
+        param: Some(prowave_engine::analog::idx::bus::RELEASE),
+        off: 2.0,
+    },
+    DrawerCtl::Knob {
+        label: "MAKE UP",
+        param: prowave_engine::analog::idx::bus::MAKEUP,
+        positions: None,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "AUTO GAIN",
+        options: &["OFF", "0", "−12"],
+        reason: why::NO_AUTO_GAIN,
+    },
+    DrawerCtl::Sep("OUTPUT"),
+    DrawerCtl::AbsentChoice {
+        label: "LIMITER",
+        options: &["ON"],
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "LIM THR",
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "DISTORTION",
+        options: &["OFF", "SOFT", "HARD", "CLIP"],
+        reason: why::NO_DISTORTION,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "MIX",
+        reason: why::NO_MIX,
+    },
+    DrawerCtl::Knob {
+        label: "OUTPUT",
+        param: prowave_engine::analog::idx::bus::MAKEUP,
+        positions: None,
+    },
+];
+
+/// Classic VCA's Advanced row: the board greys Knee, Attack, Release and Auto Rel because Logic
+/// hides them for this circuit; the rest is the dbx's threshold, compression and output.
+const DBX_ROW: &[DrawerCtl] = &[
+    DrawerCtl::AbsentKnob {
+        label: "INPUT",
+        reason: why::NO_INPUT,
+    },
+    DrawerCtl::Knob {
+        label: "THRESHOLD",
+        param: prowave_engine::analog::idx::dbx::THRESHOLD,
+        positions: None,
+    },
+    DrawerCtl::Knob {
+        label: "RATIO",
+        param: prowave_engine::analog::idx::dbx::COMPRESSION,
+        positions: None,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "KNEE",
+        reason: why::CLASSIC_HIDDEN,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "ATTACK",
+        reason: why::CLASSIC_HIDDEN,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "RELEASE",
+        reason: why::CLASSIC_HIDDEN,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "AUTO REL",
+        options: &["AUTO"],
+        reason: why::CLASSIC_HIDDEN,
+    },
+    DrawerCtl::Knob {
+        label: "MAKE UP",
+        param: prowave_engine::analog::idx::dbx::OUTPUT,
+        positions: None,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "AUTO GAIN",
+        options: &["OFF", "0", "−12"],
+        reason: why::NO_AUTO_GAIN,
+    },
+    DrawerCtl::Sep("OUTPUT"),
+    DrawerCtl::AbsentChoice {
+        label: "LIMITER",
+        options: &["ON"],
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "LIM THR",
+        reason: why::NO_LIMITER,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "DISTORTION",
+        options: &["OFF", "SOFT", "HARD", "CLIP"],
+        reason: why::NO_DISTORTION,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "MIX",
+        reason: why::NO_MIX,
+    },
+    DrawerCtl::Knob {
+        label: "OUTPUT",
+        param: prowave_engine::analog::idx::dbx::OUTPUT,
+        positions: None,
+    },
+];
+
+/// The side-chain row every compressor unit draws under its Advanced row. The engine has no
+/// variable side-chain filter, detection or source yet, so every control names that.
+const SC_ROW: &[DrawerCtl] = &[
+    DrawerCtl::Sep("SIDE CHAIN"),
+    DrawerCtl::AbsentChoice {
+        label: "DETECT",
+        options: &["MAX", "SUM"],
+        reason: why::NO_SIDECHAIN,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "FILTER",
+        options: &["OFF", "LISTEN", "ON"],
+        reason: why::NO_SIDECHAIN,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "MODE",
+        options: &["LP", "BP", "HP", "PAR", "HS"],
+        reason: why::NO_SIDECHAIN,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "FREQ",
+        reason: why::NO_SIDECHAIN,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "Q",
+        reason: why::NO_SIDECHAIN,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "GAIN",
+        reason: why::NO_SIDECHAIN,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "SOURCE",
+        options: &["INT", "EXT"],
+        reason: why::NO_SIDECHAIN,
+    },
+];
+
+/// Console 73's Advanced row: EQ IN, LOW SHAPE and VOLUME are live (the low shape is the
+/// appended engine parameter); the rest is drawn with its reason.
+const CONSOLE_ROW: &[DrawerCtl] = &[
+    DrawerCtl::Choice {
+        label: "EQ",
+        options: &[("IN", 1.0)],
+        param: Some(prowave_engine::analog::idx::console::EQ_IN),
+        off: 0.0,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "LOW CUT",
+        options: &["ON"],
+        reason: why::CONSOLE_LOW_CUT,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "LOW",
+        options: &["ON"],
+        reason: why::CONSOLE_BAND_ON,
+    },
+    DrawerCtl::Choice {
+        label: "LOW SHAPE",
+        options: &[("SHELF", 0.0), ("PEAK", 1.0)],
+        param: Some(prowave_engine::analog::idx::console::LOW_SHAPE),
+        off: 0.0,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "MID",
+        options: &["ON"],
+        reason: why::CONSOLE_BAND_ON,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "HIGH",
+        options: &["ON"],
+        reason: why::CONSOLE_BAND_ON,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "HIGH SHAPE",
+        options: &["SHELF", "PEAK"],
+        reason: why::CONSOLE_HIGH_SHAPE,
+    },
+    DrawerCtl::Sep("OUTPUT"),
+    DrawerCtl::AbsentKnob {
+        label: "DRIVE",
+        reason: why::NO_DRIVE,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "MODEL",
+        options: &["SILKY", "PUNCHY", "SMOOTH"],
+        reason: why::NO_MODEL,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "PHASE",
+        options: &["NATURAL", "LINEAR"],
+        reason: why::CONSOLE_PHASE,
+    },
+    DrawerCtl::Knob {
+        label: "VOLUME",
+        param: prowave_engine::analog::idx::console::OUTPUT,
+        positions: None,
+    },
+];
+
+/// Graphic 560's Advanced row: the EQ IN switch is the only engine control; Tune and the output
+/// stage are drawn with their reasons.
+const GRAPHIC_ROW: &[DrawerCtl] = &[
+    DrawerCtl::Choice {
+        label: "EQ",
+        options: &[("IN", 1.0)],
+        param: Some(prowave_engine::analog::idx::graphic::IN),
+        off: 0.0,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "TUNE",
+        reason: why::NO_TUNE,
+    },
+    DrawerCtl::Sep("OUTPUT"),
+    DrawerCtl::AbsentKnob {
+        label: "DRIVE",
+        reason: why::NO_DRIVE,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "MODEL",
+        options: &["SILKY", "PUNCHY", "SMOOTH"],
+        reason: why::NO_MODEL,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "PHASE",
+        options: &["NATURAL", "LINEAR"],
+        reason: why::NO_PHASE,
+    },
+    DrawerCtl::AbsentKnob {
+        label: "VOLUME",
+        reason: why::NO_VOLUME,
+    },
+];
+
+/// Tube EQP's Advanced row: the hidden Mode, Input, Drive and Output parameters are live (the
+/// table saw that the faceplate leaves them out), the EQP IN is the insert's bypass and the MEQ
+/// section and the output model/phase say why they cannot move.
+const TUBE_ROW: &[DrawerCtl] = &[
+    DrawerCtl::Choice {
+        label: "EQP",
+        options: &[("IN", 1.0)],
+        param: None,
+        off: 0.0,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "MEQ",
+        options: &["IN"],
+        reason: why::NO_MEQ,
+    },
+    DrawerCtl::Knob {
+        label: "MODE",
+        param: prowave_engine::pult_eq::idx::MODE,
+        positions: Some(4),
+    },
+    DrawerCtl::Knob {
+        label: "INPUT",
+        param: prowave_engine::pult_eq::idx::INPUT,
+        positions: None,
+    },
+    DrawerCtl::Sep("OUTPUT"),
+    DrawerCtl::Knob {
+        label: "DRIVE",
+        param: prowave_engine::pult_eq::idx::DRIVE,
+        positions: None,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "MODEL",
+        options: &["SILKY", "PUNCHY", "SMOOTH"],
+        reason: why::NO_MODEL,
+    },
+    DrawerCtl::AbsentChoice {
+        label: "PHASE",
+        options: &["NATURAL", "LINEAR"],
+        reason: why::NO_PHASE,
+    },
+    DrawerCtl::Knob {
+        label: "VOLUME",
+        param: prowave_engine::pult_eq::idx::OUTPUT,
+        positions: None,
+    },
+];
+
+static FET_ROWS: [&[DrawerCtl]; 2] = [FET_ROW, SC_ROW];
+static OPTO_ROWS: [&[DrawerCtl]; 2] = [OPTO_ROW, SC_ROW];
+static BUS_ROWS: [&[DrawerCtl]; 2] = [BUS_ROW, SC_ROW];
+static DBX_ROWS: [&[DrawerCtl]; 2] = [DBX_ROW, SC_ROW];
+static CONSOLE_ROWS: [&[DrawerCtl]; 1] = [CONSOLE_ROW];
+static GRAPHIC_ROWS: [&[DrawerCtl]; 1] = [GRAPHIC_ROW];
+static TUBE_ROWS: [&[DrawerCtl]; 1] = [TUBE_ROW];
+
+/// The Advanced drawer rows the board draws under `kind` (none for a non-analog effect).
+fn drawer_rows(kind: FxKind) -> &'static [&'static [DrawerCtl]] {
+    match kind {
+        FxKind::Fet76 => &FET_ROWS,
+        FxKind::Opto2a => &OPTO_ROWS,
+        FxKind::BusVca => &BUS_ROWS,
+        FxKind::ClassicVca => &DBX_ROWS,
+        FxKind::ConsoleEq => &CONSOLE_ROWS,
+        FxKind::GraphicEq => &GRAPHIC_ROWS,
+        FxKind::PultEq => &TUBE_ROWS,
+        _ => &[],
+    }
+}
+
+/// The board height the Advanced drawers add under a faceplate at the board's scale.
+pub(crate) fn drawer_height(kind: FxKind) -> f32 {
+    let rows = drawer_rows(kind).len() as f32;
+    if rows == 0.0 {
+        0.0
+    } else {
+        rows * (DRAWER_H + DRAWER_GAP)
+    }
+}
+
+/// The window-state key of a faceplate's drawer (per strip slot and unit).
+fn drawer_id(ti: usize, slot: usize, kind: FxKind) -> egui::Id {
+    egui::Id::unique(("analog_advanced", ti, slot, kind.name()))
+}
+
+/// Whether the unit's Advanced drawers are open (a window state, kept per strip slot).
+pub(crate) fn drawer_is_open(ctx: &egui::Context, ti: usize, slot: usize, kind: FxKind) -> bool {
+    if drawer_rows(kind).is_empty() {
+        return false;
+    }
+    let id = drawer_id(ti, slot, kind);
+    ctx.data_mut(|d| d.get_temp::<bool>(id))
+        .unwrap_or_else(shot_drawer)
+}
+
+/// The extra body height a window needs for the unit's open Advanced drawers, in points (the
+/// board's drawer height at the window's 1:1 medium scale).
+pub(crate) fn drawer_window_extra(
+    ctx: &egui::Context,
+    ti: usize,
+    slot: usize,
+    kind: FxKind,
+) -> f32 {
+    if drawer_is_open(ctx, ti, slot, kind) {
+        drawer_height(kind)
+    } else {
+        0.0
+    }
+}
+
+/// Whether the picture scenes open the Advanced drawers (`PROWAVE_FX_SHOT_DRAWER=1`): a picture
+/// run cannot click a disclosure, so the shot starts with the drawers open. Never read by the
+/// app itself.
+fn shot_drawer() -> bool {
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(not(test))]
+    {
+        use std::sync::OnceLock;
+        static OPEN: OnceLock<bool> = OnceLock::new();
+        *OPEN.get_or_init(|| std::env::var("PROWAVE_FX_SHOT_DRAWER").is_ok_and(|v| v.trim() == "1"))
+    }
+}
+
+/// Every translated text the Advanced drawers show (the hover reasons and the board's note).
+/// The i18n test reads this list: the drawers build their text from a table, so the scanner
+/// cannot see the `tr` calls inside the paint code.
+/// The engine parameters the Advanced drawers drive live, in the order the board draws them.
+#[cfg(test)]
+fn live_drawer_params(kind: FxKind) -> Vec<usize> {
+    let mut out = Vec::new();
+    for row in drawer_rows(kind) {
+        for ctl in *row {
+            match *ctl {
+                DrawerCtl::Knob { param, .. } => out.push(param),
+                DrawerCtl::Choice { param: Some(p), .. } => out.push(p),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn advanced_texts() -> Vec<&'static str> {
+    let mut texts = vec![ADVANCED_NOTE];
+    for kind in ANALOG_KINDS {
+        for row in drawer_rows(kind) {
+            for ctl in *row {
+                match *ctl {
+                    DrawerCtl::AbsentKnob { reason, .. }
+                    | DrawerCtl::AbsentChoice { reason, .. } => {
+                        texts.push(reason);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    texts
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1714,19 +2844,6 @@ fn opto(f: &mut Face) {
         f.vu_needle(),
         f.k,
     );
-    f.knob(
-        "opto_pr",
-        0,
-        870.0,
-        160.0,
-        40.0,
-        KnobStyle::Black,
-        300.0,
-        Some(&OPTO_SCALE),
-        DARK_INK,
-        None,
-    );
-    silk_center(&f.p, f.pos(870.0, 234.0), "PEAK REDUCTION", 9.5, f.k, DARK_INK);
     f.knob(
         "opto_pr",
         0,
@@ -2148,14 +3265,23 @@ pub(crate) fn faceplate(
         pos2(win.right(), win.bottom() - fx_look::BOTTOM_BAR_H),
     );
     let h = plate_height(kind);
-    // Fit the board's 1180 × h plate into the body, keeping its proportions.
+    let rows = drawer_rows(kind);
+    let mut drawer_open = drawer_is_open(ui.ctx(), ti, slot, kind);
+    let drawer_h = if drawer_open {
+        drawer_height(kind)
+    } else {
+        0.0
+    };
+    // Fit the board's 1180 × (h + drawers) rack space into the body, keeping its proportions.
     let k = ((area.width() - 2.0 * SIDE) / PLATE_W)
-        .min((area.height() - 2.0 * PAD) / h)
+        .min((area.height() - 2.0 * PAD) / (h + drawer_h))
         .clamp(0.2, 2.0);
-    let size = vec2(PLATE_W * k, h * k);
+    let size = vec2(PLATE_W * k, (h + drawer_h) * k);
     let o = area.center() - size / 2.0;
     let meter_id = egui::Id::unique(("analog_meter_mode", ti, slot, kind.name()));
-    let mut meter_mode = ui.ctx().data_mut(|d| d.get_temp::<u8>(meter_id).unwrap_or(0));
+    let mut meter_mode = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<u8>(meter_id).unwrap_or(0));
     let mut meter_source = meter_source(ui.ctx(), ti, slot, kind);
     let painter = ui.painter_at(area);
     let mut face = Face {
@@ -2170,9 +3296,21 @@ pub(crate) fn faceplate(
         slot,
         beat,
         edits,
-        gr: if reduction.is_finite() { reduction.max(0.0) } else { 0.0 },
-        in_peak: if in_peak.is_finite() { in_peak.max(0.0) } else { 0.0 },
-        out_peak: if out_peak.is_finite() { out_peak.max(0.0) } else { 0.0 },
+        gr: if reduction.is_finite() {
+            reduction.max(0.0)
+        } else {
+            0.0
+        },
+        in_peak: if in_peak.is_finite() {
+            in_peak.max(0.0)
+        } else {
+            0.0
+        },
+        out_peak: if out_peak.is_finite() {
+            out_peak.max(0.0)
+        } else {
+            0.0
+        },
         meter_mode,
         meter_source,
     };
@@ -2186,13 +3324,27 @@ pub(crate) fn faceplate(
         FxKind::PultEq => tube_eqp(&mut face),
         _ => {}
     }
+    // The disclosure in the fixed window opens the drawers: the window grows by the drawer
+    // height, so the faceplate keeps the board's 1:1 scale. A click takes effect next frame,
+    // when the window has made room.
+    let toggled = face.advanced_chevron(drawer_open);
+    if toggled {
+        drawer_open = !drawer_open;
+    } else if drawer_open {
+        for (row, items) in rows.iter().enumerate() {
+            face.drawer(row, items);
+        }
+    }
     meter_mode = face.meter_mode;
     meter_source = face.meter_source;
     drop(face);
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(meter_id, meter_mode));
+    ui.ctx().data_mut(|d| d.insert_temp(meter_id, meter_mode));
     ui.ctx()
         .data_mut(|d| d.insert_temp(meter_source_id(ti, slot, kind), meter_source));
+    if !rows.is_empty() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(drawer_id(ti, slot, kind), drawer_open));
+    }
 }
 
 /// The window-state key of a faceplate's meter source (the Opto 2A's VU switch).
@@ -2203,9 +3355,30 @@ fn meter_source_id(ti: usize, slot: usize, kind: FxKind) -> egui::Id {
 /// What the faceplate's meter switch selected: 0 gain reduction, 1 input level, 2 output level.
 pub(crate) fn meter_source(ctx: &egui::Context, ti: usize, slot: usize, kind: FxKind) -> u8 {
     let id = meter_source_id(ti, slot, kind);
-    ctx.data_mut(|d| d.get_temp::<u8>(id).unwrap_or(0))
+    ctx.data_mut(|d| d.get_temp::<u8>(id))
+        .unwrap_or_else(shot_meter_source)
 }
 
+/// The VU position the picture scenes start on (`PROWAVE_FX_SHOT_VU=0|1|2`), so a picture can
+/// show the switch's three sources. Never read by the app itself.
+fn shot_meter_source() -> u8 {
+    #[cfg(test)]
+    {
+        0
+    }
+    #[cfg(not(test))]
+    {
+        use std::sync::OnceLock;
+        static SOURCE: OnceLock<u8> = OnceLock::new();
+        *SOURCE.get_or_init(|| {
+            std::env::var("PROWAVE_FX_SHOT_VU")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .filter(|v| *v <= 2)
+                .unwrap_or(0)
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -2221,7 +3394,19 @@ mod tests {
         let mut edits: Vec<Edit> = Vec::new();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, 322.0));
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 9.0, 0.0, 0.0, &mut edits);
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                9.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
         });
         out.textures_delta.clear();
     }
@@ -2253,18 +3438,17 @@ mod tests {
             for p in drawn {
                 assert!(*p < kind.params().len(), "{kind:?}: drawn param {p} does not exist");
             }
-            // The only parameters a faceplate may leave out are the board's Advanced-drawer
-            // controls (the Pultec output stage) — nothing else may become a dead control.
-            let hidden: &[usize] = match kind {
-                FxKind::PultEq => &[0, 1, 10, 11],
-                _ => &[],
-            };
-            let all: Vec<usize> = (0..kind.params().len()).collect();
-            let mut expected: Vec<usize> = hidden.to_vec();
+            // Every parameter a faceplate leaves out must be live in the unit's Advanced
+            // drawer: nothing may become a dead control, nor a parameter no control can reach.
+            let mut expected: Vec<usize> = live_drawer_params(kind);
             expected.extend_from_slice(drawn);
             expected.sort_unstable();
             expected.dedup();
-            assert_eq!(expected, all, "{kind:?}: parameters missing from the faceplate and the drawer list");
+            let all: Vec<usize> = (0..kind.params().len()).collect();
+            assert_eq!(
+                expected, all,
+                "{kind:?}: a parameter is neither on the faceplate nor in the Advanced drawer"
+            );
         }
     }
 
@@ -2308,12 +3492,36 @@ mod tests {
         // Two frames with no input: the window must be drawn before it can be clicked.
         for _ in 0..2 {
             h.frame(vec![], |ui| {
-                faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+                faceplate(
+                    ui,
+                    win,
+                    &mut insert,
+                    &track,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    &mut edits,
+                );
             });
         }
         // The "8" angle of the ratio column: board (690, 130).
         h.click(at(690.0, 130.0), |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
         });
         let ratio = edits.iter().find(|e| e.param == 4).copied();
         assert!(ratio.is_some(), "the 8:1 button wrote no edit: {edits:?}");
@@ -2323,7 +3531,19 @@ mod tests {
         let start = at(320.0, 132.0);
         let path: Vec<egui::Pos2> = (1..=8).map(|i| start - vec2(0.0, i as f32 * 6.0)).collect();
         h.drag(&path, egui::PointerButton::Primary, |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
         });
         let input = edits.iter().find(|e| e.param == 0).copied();
         assert!(input.is_some(), "dragging INPUT wrote no edit: {edits:?}");
@@ -2334,7 +3554,19 @@ mod tests {
         // The hardware ON/OFF switch (board 126,160) is the insert's bypass.
         edits.clear();
         h.click(at(126.0, 160.0), |ui| {
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 0.0, 0.0, 0.0, &mut edits);
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
         });
         assert!(insert.bypass, "the hardware switch did not bypass the insert");
     }
@@ -2525,6 +3757,342 @@ mod tests {
                 "{kind:?}: a meter switch wrote a parameter edit: {edits:?}"
             );
         }
+    }
+
+    /// The screen point of a board coordinate while the drawers are closed in a window already
+    /// tall enough for them: the plate is centred in the extra room, so it sits lower.
+    fn at_closed(kind: FxKind, x: f32, y: f32) -> egui::Pos2 {
+        at(x, y) + vec2(0.0, drawer_height(kind) / 2.0)
+    }
+
+    /// The window height that also fits the unit's open Advanced drawers.
+    fn window_h_with_drawers(kind: FxKind) -> f32 {
+        window_h(kind) + drawer_height(kind)
+    }
+
+    /// Every unit's Advanced drawers open from the disclosure on the plate and close again. The
+    /// window grows by the drawer height, so the faceplate keeps the board's scale.
+    #[test]
+    fn every_unit_opens_its_advanced_drawers_from_the_chevron() {
+        use crate::ui_test::Harness;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        for kind in ANALOG_KINDS {
+            let mut insert = Insert::new(kind);
+            let mut edits: Vec<Edit> = Vec::new();
+            let h_total = window_h_with_drawers(kind);
+            let mut h = Harness::new(1208.0, h_total);
+            let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, h_total));
+            for _ in 0..2 {
+                h.frame(vec![], |ui| {
+                    faceplate(
+                        ui,
+                        win,
+                        &mut insert,
+                        &track,
+                        0,
+                        0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        &mut edits,
+                    );
+                });
+            }
+            assert!(!drawer_is_open(&h.ctx, 0, 0, kind), "{kind:?}: starts open");
+            // The chevron sits on the plate's bottom-left: board (100, plate height - 23).
+            let chevron = at_closed(kind, 100.0, plate_height(kind) - 23.0);
+            h.click(chevron, |ui| {
+                faceplate(
+                    ui,
+                    win,
+                    &mut insert,
+                    &track,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    &mut edits,
+                );
+            });
+            assert!(
+                drawer_is_open(&h.ctx, 0, 0, kind),
+                "{kind:?}: the chevron did not open the drawer"
+            );
+            h.frame(vec![], |ui| {
+                faceplate(
+                    ui,
+                    win,
+                    &mut insert,
+                    &track,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    &mut edits,
+                );
+            });
+            // Clicking the disclosure again closes them.
+            h.click(at(100.0, plate_height(kind) - 23.0), |ui| {
+                faceplate(
+                    ui,
+                    win,
+                    &mut insert,
+                    &track,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    &mut edits,
+                );
+            });
+            assert!(
+                !drawer_is_open(&h.ctx, 0, 0, kind),
+                "{kind:?}: the chevron did not close the drawer"
+            );
+            assert!(edits.is_empty(), "{kind:?}: the chevron wrote an edit");
+        }
+    }
+
+    /// Opens the unit's Advanced drawers in a test harness already tall enough for them.
+    fn open_drawers(
+        kind: FxKind,
+        h: &mut crate::ui_test::Harness,
+        win: Rect,
+        insert: &mut Insert,
+        track: &Track,
+        edits: &mut Vec<Edit>,
+    ) {
+        for _ in 0..2 {
+            h.frame(vec![], |ui| {
+                faceplate(ui, win, insert, track, 0, 0, 0.0, 0.0, 0.0, 0.0, edits);
+            });
+        }
+        h.click(at_closed(kind, 100.0, plate_height(kind) - 23.0), |ui| {
+            faceplate(ui, win, insert, track, 0, 0, 0.0, 0.0, 0.0, 0.0, edits);
+        });
+        h.frame(vec![], |ui| {
+            faceplate(ui, win, insert, track, 0, 0, 0.0, 0.0, 0.0, 0.0, edits);
+        });
+    }
+
+    /// The drawer controls are live through the same parameter path as the faceplate: a drag on
+    /// the FET 76's drawer INPUT writes the input parameter, and the Tube EQP's hidden MODE knob
+    /// writes the pult EQ's mode.
+    #[test]
+    fn the_advanced_drawer_controls_drive_their_parameters() {
+        use crate::ui_test::Harness;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        // FET 76: the board's first drawer item is INPUT, at board (100, plate + 8 + 54).
+        let kind = FxKind::Fet76;
+        let mut insert = Insert::new(kind);
+        let mut edits: Vec<Edit> = Vec::new();
+        let h_total = window_h_with_drawers(kind);
+        let mut h = Harness::new(1208.0, h_total);
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, h_total));
+        open_drawers(kind, &mut h, win, &mut insert, &track, &mut edits);
+        edits.clear();
+        let start = at(
+            DRAWER_X + 34.0 + 14.0,
+            plate_height(kind) + DRAWER_GAP + 54.0,
+        );
+        let path: Vec<egui::Pos2> = (1..=8).map(|i| start - vec2(0.0, i as f32 * 6.0)).collect();
+        h.drag(&path, egui::PointerButton::Primary, |ui| {
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
+        });
+        let input = edits
+            .iter()
+            .find(|e| e.param == prowave_engine::analog::idx::fet::INPUT)
+            .copied();
+        assert!(
+            input.is_some(),
+            "the drawer's INPUT knob wrote nothing: {edits:?}"
+        );
+        assert!(
+            input.unwrap().value > 0.0,
+            "the drawer's INPUT did not move up: {input:?}"
+        );
+        assert!(
+            edits
+                .iter()
+                .all(|e| e.param == prowave_engine::analog::idx::fet::INPUT),
+            "a drag on the drawer's INPUT wrote another parameter: {edits:?}"
+        );
+        // Tube EQP: the drawer's MODE knob is one of the parameters the faceplate hides.
+        let kind = FxKind::PultEq;
+        let mut insert = Insert::new(kind);
+        let mut edits: Vec<Edit> = Vec::new();
+        let h_total = window_h_with_drawers(kind);
+        let mut h = Harness::new(1208.0, h_total);
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, h_total));
+        open_drawers(kind, &mut h, win, &mut insert, &track, &mut edits);
+        edits.clear();
+        let start = at(tube_mode_x() + 14.0, plate_height(kind) + DRAWER_GAP + 54.0);
+        let path: Vec<egui::Pos2> = (1..=8).map(|i| start - vec2(0.0, i as f32 * 6.0)).collect();
+        h.drag(&path, egui::PointerButton::Primary, |ui| {
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
+        });
+        let mode = edits
+            .iter()
+            .find(|e| e.param == prowave_engine::pult_eq::idx::MODE)
+            .copied();
+        assert!(
+            mode.is_some(),
+            "the drawer's MODE knob wrote nothing: {edits:?}"
+        );
+    }
+
+    /// The board x of the Tube EQP drawer's MODE knob: after the two button groups, using the
+    /// same metrics the drawer lays itself out with.
+    fn tube_mode_x() -> f32 {
+        let (_w1, tw1) = drawer_group_width(&["IN"]);
+        let (_w2, tw2) = drawer_group_width(&["IN"]);
+        DRAWER_X + 34.0 + tw1 + 18.0 + tw2 + 18.0
+    }
+
+    /// Every control the engine cannot drive is drawn only when it has a hover reason, and the
+    /// reason is one of the translated texts.
+    #[test]
+    fn every_disabled_advanced_control_has_a_hover_reason() {
+        let texts = advanced_texts();
+        for kind in ANALOG_KINDS {
+            for row in drawer_rows(kind) {
+                for ctl in *row {
+                    let reason = match *ctl {
+                        DrawerCtl::AbsentKnob { reason, .. }
+                        | DrawerCtl::AbsentChoice { reason, .. } => reason,
+                        _ => continue,
+                    };
+                    assert!(
+                        !reason.trim().is_empty(),
+                        "{kind:?}: a disabled control has no reason"
+                    );
+                    assert!(
+                        texts.contains(&reason),
+                        "{kind:?}: the reason \"{reason}\" is not in the translated texts"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A disabled drawer control is not clickable: clicking the FET 76's disabled THRESHOLD
+    /// writes no parameter (it only explains why with its hover text).
+    #[test]
+    fn a_disabled_advanced_control_writes_nothing_when_clicked() {
+        use crate::ui_test::Harness;
+        let kind = FxKind::Fet76;
+        let project = Project::empty();
+        let track = project.tracks[0].clone();
+        let mut insert = Insert::new(kind);
+        let mut edits: Vec<Edit> = Vec::new();
+        let h_total = window_h_with_drawers(kind);
+        let mut h = Harness::new(1208.0, h_total);
+        let win = Rect::from_min_size(pos2(0.0, 0.0), vec2(1208.0, h_total));
+        for _ in 0..2 {
+            h.frame(vec![], |ui| {
+                faceplate(
+                    ui,
+                    win,
+                    &mut insert,
+                    &track,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    &mut edits,
+                );
+            });
+        }
+        h.click(at_closed(kind, 100.0, plate_height(kind) - 23.0), |ui| {
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
+        });
+        h.frame(vec![], |ui| {
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
+        });
+        edits.clear();
+        // FET_ROW's second item is the disabled THRESHOLD knob: board x = DRAWER_X + 34 + 62 + 14.
+        let thr = at(
+            DRAWER_X + 34.0 + 62.0 + 14.0,
+            plate_height(kind) + DRAWER_GAP + 58.0 - 4.0,
+        );
+        h.click(thr, |ui| {
+            faceplate(
+                ui,
+                win,
+                &mut insert,
+                &track,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                &mut edits,
+            );
+        });
+        assert!(
+            edits.is_empty(),
+            "a disabled drawer control wrote an edit: {edits:?}"
+        );
     }
 
     #[test]

@@ -417,6 +417,11 @@ pub(crate) mod tests {
         for t in crate::tooltips::all_texts() {
             add(t);
         }
+        // The analog faceplates' Advanced drawers build their hover texts from a table (their
+        // silk labels are part of the hardware artwork, like the rest of the faceplate).
+        for t in crate::analog_ui::advanced_texts() {
+            add(t);
+        }
         for kind in prowave_engine::drum_machine::PadKind::ALL {
             add(kind.name());
         }
