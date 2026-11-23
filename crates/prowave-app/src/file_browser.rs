@@ -6,7 +6,7 @@
 //! shows them under the file name and lets the search find them. It does not yet stretch a
 //! loop to the project's tempo and key.
 use crate::apple_loops::{self, LoopTags};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use egui::{pos2, vec2, Sense};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -105,7 +105,15 @@ pub struct BrowserView {
     pub favourites: FolderFavourites,
     /// What `entries` lists.
     listed: Option<(Tab, PathBuf)>,
+    /// Whether a folder has been listed before: the first listing does not clear a selection a
+    /// picture preset.
+    listed_was_set: bool,
     entries: Vec<Entry>,
+    /// The files selected in the pane, **in the order they were selected**: a drag from one of
+    /// them carries all of them, and that order is the tracks' order.
+    selected: Vec<PathBuf>,
+    /// The row a Shift-click range starts from.
+    anchor: Option<PathBuf>,
     search: String,
     /// The Apple Loops tags read so far (`None`: the file has none), and the read still running.
     tags: HashMap<PathBuf, Option<LoopTags>>,
@@ -117,6 +125,12 @@ impl BrowserView {
     pub fn open_at(&mut self, tab: Tab, dir: impl Into<PathBuf>) {
         self.open = Some(tab);
         self.dirs[tab.index()] = Some(dir.into());
+    }
+
+    /// Selects `paths` in the pane, in the order given, for the picture scenes and the tests.
+    pub fn select_paths(&mut self, paths: &[PathBuf]) {
+        self.selected = paths.to_vec();
+        self.anchor = paths.first().cloned();
     }
 
     /// A control bar button: opens its pane, or closes it when it is the one on show.
@@ -340,6 +354,13 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     if v.listed.as_ref() != Some(&(tab, dir.clone())) {
         v.entries = list(&dir, tab);
         v.listed = Some((tab, dir.clone()));
+        // The selection belongs to the folder that was on show. The first listing keeps a
+        // selection preset for a picture (there was no folder before it).
+        if v.listed_was_set {
+            v.selected.clear();
+            v.anchor = None;
+        }
+        v.listed_was_set = true;
         // Read the tags of the loops of the new folder in the background.
         v.tags.clear();
         let loops = v
@@ -421,11 +442,35 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
             v.favourites.toggle(&dir);
         }
     });
+    // What the drag will carry (Q8). The row is always there, even empty, so the list does
+    // not move when the first file is selected.
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        if v.selected.is_empty() {
+            ui.small(" ");
+        } else {
+            ui.small(
+                egui::RichText::new(trf("{} selected", &[&v.selected.len()]))
+                    .color(egui::Color32::from_rgb(0x7e, 0xf0, 0xc0)),
+            );
+        }
+    });
     ui.separator();
     let mut enter = None;
     let mut add = None;
     let mut star_toggle = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
+        // The files on show, in order: a Shift-click range is taken over this list.
+        let visible: Vec<PathBuf> = v
+            .entries
+            .iter()
+            .filter(|e| !e.folder)
+            .filter(|e| {
+                let tags = v.tags.get(&e.path).and_then(Option::as_ref);
+                entry_matches(&e.name, tags, &v.search)
+            })
+            .map(|e| e.path.clone())
+            .collect();
         // Favourites: starred folders above the folder on show, so they are one click from anywhere.
         let favourites: Vec<PathBuf> = v.favourites.paths().to_vec();
         if !favourites.is_empty() {
@@ -498,7 +543,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 egui::Id::unique(("browser_row", &e.path)),
                 Sense::click_and_drag(),
             );
-            if row.hovered() {
+            let selected = !e.folder && v.selected.contains(&e.path);
+            if selected {
+                ui.painter()
+                    .rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
+            } else if row.hovered() {
                 ui.painter().rect_filled(
                     rect,
                     2.0,
@@ -514,22 +563,62 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
             );
             if e.folder && row.clicked() {
                 enter = Some(e.path.clone());
-            } else if !e.folder && row.double_clicked() {
-                add = Some(e.path.clone());
-            }
-            if !e.folder && row.drag_started() {
-                egui::DragAndDrop::set_payload(
-                    ui.ctx(),
-                    crate::drag_drop::DragFile::new(e.path.clone()),
-                );
+            } else if !e.folder {
+                if row.clicked() {
+                    // Shift: a range over the files on show; Cmd/Ctrl: add or drop one; a plain
+                    // click: just this one. The selection keeps click order (the tracks' order).
+                    let mods = ui.input(|i| i.modifiers);
+                    if mods.shift {
+                        let anchor = v.anchor.clone().unwrap_or_else(|| e.path.clone());
+                        let a = visible.iter().position(|p| *p == anchor).unwrap_or(0);
+                        let b = visible
+                            .iter()
+                            .position(|p| *p == e.path)
+                            .unwrap_or(a);
+                        let (lo, hi) = (a.min(b), a.max(b));
+                        v.selected = visible[lo..=hi].to_vec();
+                    } else if mods.command {
+                        if let Some(at) = v.selected.iter().position(|p| *p == e.path) {
+                            v.selected.remove(at);
+                        } else {
+                            v.selected.push(e.path.clone());
+                        }
+                        v.anchor = Some(e.path.clone());
+                    } else {
+                        v.selected = vec![e.path.clone()];
+                        v.anchor = Some(e.path.clone());
+                    }
+                }
+                if row.double_clicked() {
+                    add = Some(e.path.clone());
+                }
+                if row.drag_started() {
+                    // A drag from a selected row carries the whole selection; from an
+                    // unselected row it carries just that row.
+                    let paths = if selected && !v.selected.is_empty() {
+                        v.selected.clone()
+                    } else {
+                        vec![e.path.clone()]
+                    };
+                    egui::DragAndDrop::set_payload(
+                        ui.ctx(),
+                        crate::drag_drop::DragFile::files(paths),
+                    );
+                }
             }
             if !e.folder && row.dragged() {
-                // Something must move with the pointer, or the drag looks like a click.
+                // Something must move with the pointer, or the drag looks like a click. A stem
+                // set says how many files the drag caught, before the pointer is released.
                 if let Some(pt) = ui.ctx().pointer_latest_pos() {
+                    let carrying = if selected && v.selected.len() > 1 {
+                        trf("{} files", &[&v.selected.len()])
+                    } else {
+                        e.name.clone()
+                    };
                     ui.painter().text(
                         pt + vec2(14.0, -8.0),
                         egui::Align2::LEFT_TOP,
-                        &e.name,
+                        carrying,
                         egui::FontId::proportional(12.0),
                         egui::Color32::from_rgb(0x7e, 0xf0, 0xc0),
                     );
@@ -560,6 +649,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     if enter.is_some() {
         v.dirs[tab.index()] = enter;
         v.search.clear();
+        // The selection belonged to the folder just left.
+        v.selected.clear();
+        v.anchor = None;
     }
     if let Some(path) = star_toggle {
         v.favourites.toggle(&path);
@@ -844,5 +936,120 @@ mod tests {
             Some(dir.path()),
             "and did not navigate anywhere"
         );
+    }
+
+    /// Q8: Shift picks a range, Cmd/Ctrl adds or drops one, the count is visible, and a drag
+    /// from a selected row carries the whole selection in click order.
+    #[test]
+    fn shift_and_cmd_click_select_files_and_a_drag_carries_the_selection() {
+        use egui::{Event, Modifiers, PointerButton};
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.wav", "b.wav", "c.wav", "d.wav"] {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        let mut s = crate::UiState::new();
+        s.browser.open = Some(Tab::Files);
+        s.browser.dirs[Tab::Files.index()] = Some(dir.path().to_path_buf());
+        let mut h = crate::ui_test::Harness::new(300.0, 700.0);
+        h.settle(|ui| show(ui, &mut s));
+        // Read a row's position after a frame, so the layout is the one the click will hit.
+        let at = |h: &mut crate::ui_test::Harness, s: &mut crate::UiState, name: &str| {
+            h.frame(vec![], |ui| show(ui, s));
+            let path = dir.path().join(name);
+            h.ctx
+                .read_response(egui::Id::unique(("browser_row", &path)))
+                .expect("the row is drawn")
+                .rect
+                .center()
+        };
+        // Re-read a row's position before every click: the selection-count row above the list
+        // appears on the first click and moves the rows down.
+        let names = |paths: &[std::path::PathBuf]| -> Vec<String> {
+            paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+
+        let a = at(&mut h, &mut s, "a.wav");
+        h.click(a, |ui| show(ui, &mut s));
+        assert_eq!(names(&s.browser.selected), ["a.wav"], "a plain click picks one");
+        let c = at(&mut h, &mut s, "c.wav");
+        h.click_with(
+            c,
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            |ui| show(ui, &mut s),
+        );
+        assert_eq!(
+            names(&s.browser.selected),
+            ["a.wav", "b.wav", "c.wav"],
+            "Shift picks the range from the anchor"
+        );
+        let b = at(&mut h, &mut s, "b.wav");
+        h.click_with(
+            b,
+            Modifiers {
+                command: true,
+                ..Default::default()
+            },
+            |ui| show(ui, &mut s),
+        );
+        assert_eq!(
+            names(&s.browser.selected),
+            ["a.wav", "c.wav"],
+            "Cmd drops one"
+        );
+        let d = at(&mut h, &mut s, "d.wav");
+        h.click_with(
+            d,
+            Modifiers {
+                command: true,
+                ..Default::default()
+            },
+            |ui| show(ui, &mut s),
+        );
+        assert_eq!(
+            names(&s.browser.selected),
+            ["a.wav", "c.wav", "d.wav"],
+            "Cmd adds one, in click order"
+        );
+        // The count is visible in the pane (Q8: before releasing, he needs to know).
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut s));
+        assert!(
+            drawn_texts(&shapes).iter().any(|t| t == "3 selected"),
+            "the pane shows how many are selected: {:?}",
+            drawn_texts(&shapes)
+        );
+
+        // A drag from a selected row carries the whole selection, in selection order.
+        let c = at(&mut h, &mut s, "c.wav");
+        h.press(c, PointerButton::Primary, |ui| show(ui, &mut s));
+        h.frame(
+            vec![Event::PointerMoved(c + egui::vec2(40.0, 60.0))],
+            |ui| show(ui, &mut s),
+        );
+        let payload = egui::DragAndDrop::payload::<crate::drag_drop::DragFile>(&h.ctx)
+            .expect("a drag is in flight");
+        assert_eq!(
+            names(&payload.paths),
+            ["a.wav", "c.wav", "d.wav"],
+            "the drag caught the whole selection, in order"
+        );
+
+        // A drag from an unselected row carries just that row.
+        let d = at(&mut h, &mut s, "d.wav");
+        h.click(d, |ui| show(ui, &mut s));
+        let d = at(&mut h, &mut s, "d.wav");
+        h.press(d, PointerButton::Primary, |ui| show(ui, &mut s));
+        h.frame(
+            vec![Event::PointerMoved(d + egui::vec2(40.0, 60.0))],
+            |ui| show(ui, &mut s),
+        );
+        let payload = egui::DragAndDrop::payload::<crate::drag_drop::DragFile>(&h.ctx)
+            .expect("a drag is in flight");
+        assert_eq!(names(&payload.paths), ["d.wav"], "an unselected row drags alone");
     }
 }

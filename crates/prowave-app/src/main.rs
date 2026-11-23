@@ -608,20 +608,25 @@ impl App {
         }
     }
 
-    /// A file dropped on the window (from Finder or Explorer). Where it lands decides what it
-    /// does: an audio file on a software-instrument track asks Optimized or Original, and the
-    /// track is left alone until the question is answered (see [`drop_import`]).
-    fn drop_file(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+    /// Files dropped on the window (from the desktop, or the whole gesture of a browser drag
+    /// that ended outside the lanes). Where they land decides what they do: one audio file on a
+    /// software-instrument track asks Optimized or Original and the track is left alone until
+    /// the question is answered; several files are a stem set and become aligned audio tracks
+    /// with no dialog (see [`drop_import`]).
+    fn drop_files(&mut self, paths: &[std::path::PathBuf], ctx: &egui::Context) {
+        if paths.is_empty() {
+            return;
+        }
         let target = self.ui.tracks.drop_target;
-        match drop_import::plan(&self.project, path, target) {
+        match drop_import::plan(&self.project, paths, target) {
             drop_import::Plan::Ask { track } => {
                 self.ui.quick_sampler_ask =
-                    Some(drop_import::QuickSamplerAsk::new(path.to_path_buf(), track));
+                    Some(drop_import::QuickSamplerAsk::new(paths[0].clone(), track));
             }
             drop_import::Plan::Import => {
-                let (status, select) = drop_import::import(&mut self.project, path, target, ctx);
-                if let Some((t, r)) = select {
-                    self.ui.tracks.select_only(t, r);
+                let (status, select) = drop_import::import(&mut self.project, paths, target, ctx);
+                if !select.is_empty() {
+                    self.ui.tracks.select_many(&select);
                 }
                 self.ui.status = Some(status);
             }
@@ -1630,9 +1635,9 @@ impl eframe::App for App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        for path in dropped {
-            self.drop_file(&path, &ctx);
-        }
+        // One gesture: several files from the desktop land aligned at one bar, like a browser
+        // drag of several files (Q8). A single file keeps its old rules.
+        self.drop_files(&dropped, &ctx);
         let panic = std::mem::take(&mut self.ui.midi_panic);
         if let Some(out) = self.midi_out.as_mut() {
             out.sync(&self.project);
@@ -3605,7 +3610,47 @@ fn main() -> eframe::Result {
                         .iter()
                         .position(|t| t.kind == crate::model::TrackKind::Audio)
                         .unwrap_or(0);
-                    app.ui.tracks.shot_drag = Some((track, 5, wav));
+                    app.ui.tracks.shot_drag = Some((track, 5, vec![wav]));
+                }
+                app.ui.show_mixer = false;
+            }
+            // `--screenshot` picture of a multi-file drag (`PROWAVE_SHOT_SCENE=drops`): three
+            // stems frozen over the lanes, the ghost counting them (Q8).
+            if app.shot.is_some()
+                && std::env::var("PROWAVE_SHOT_SCENE").as_deref() == Ok("drops")
+            {
+                let dir = std::env::temp_dir().join("prowave-shots").join("stems");
+                let _ = std::fs::create_dir_all(&dir);
+                let rate = 48_000u32;
+                let mut paths = Vec::new();
+                for (name, secs) in [("Kick.wav", 1.0f64), ("Snare.wav", 0.6), ("Bass.wav", 2.4)]
+                {
+                    let frames = (secs * f64::from(rate)) as usize;
+                    let mut v = Vec::with_capacity(frames * 2);
+                    for i in 0..frames {
+                        let t = i as f32 / rate as f32;
+                        let env = (t * 40.0).min(1.0) * (-(t % 0.4) * 8.0).exp() * 0.5;
+                        let s = env * (std::f32::consts::TAU * 82.41 * t).sin();
+                        v.push(s);
+                        v.push(s * 0.95);
+                    }
+                    let path = dir.join(name);
+                    if prowave_engine::write_wav(&path, &v, rate).is_ok() {
+                        paths.push(path);
+                    }
+                }
+                app.ui
+                    .browser
+                    .open_at(crate::file_browser::Tab::Files, dir);
+                app.ui.browser.select_paths(&paths);
+                if paths.len() == 3 {
+                    let track = app
+                        .project
+                        .tracks
+                        .iter()
+                        .position(|t| t.kind == crate::model::TrackKind::Audio)
+                        .unwrap_or(0);
+                    app.ui.tracks.shot_drag = Some((track, 5, paths));
                 }
                 app.ui.show_mixer = false;
             }

@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} yra stereo; šis mono takelis groja jį sumaišytą. Perjunkite kanalą į stereo, kad išliktų abu kanalai.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Spustelėkite, kad perjungtumėte šį kanalą tarp mono ir stereo.
+{} files = {} failų
+{} selected = {} pasirinkta
+added {} files at bar {} = {} failų pridėta prie {} takto
+added {} files = {} failų pridėta
+could not read {} = nepavyko perskaityti {}
+Nothing was imported. = Nieko nebuvo importuota.

@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} es estéreo; esta pista mono lo reproduce sumado. Cambia la tira a estéreo para conservar ambos canales.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Haz clic para cambiar esta tira entre mono y estéreo.
+{} files = {} archivos
+{} selected = {} seleccionados
+added {} files at bar {} = {} archivos añadidos en el compás {}
+added {} files = {} archivos añadidos
+could not read {} = no se pudo leer {}
+Nothing was imported. = No se importó nada.

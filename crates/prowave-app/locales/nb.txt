@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} er stereo; dette monosporet spiller det sammenblandet. Bytt stripen til stereo for å beholde begge kanalene.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Klikk for å veksle denne stripen mellom mono og stereo.
+{} files = {} filer
+{} selected = {} valgt
+added {} files at bar {} = {} filer lagt til i takt {}
+added {} files = {} filer lagt til
+could not read {} = kunne ikke lese {}
+Nothing was imported. = Ingenting ble importert.

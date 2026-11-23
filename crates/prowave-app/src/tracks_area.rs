@@ -258,11 +258,12 @@ pub struct TracksView {
     /// frame (see [`crate::drag_drop`]). The browser's drop, the operating system's drop and
     /// the drop preview all read it.
     pub drop_target: Option<crate::drag_drop::DropTarget>,
-    /// For pictures only: a drag frozen over this track and bar, of this file, so a single
-    /// `--screenshot` can show the ghost without a pointer (`PROWAVE_SHOT_SCENE=drop`).
-    pub shot_drag: Option<(usize, u32, std::path::PathBuf)>,
-    /// The dragged file's name and length in bars, measured once per file for the ghost.
-    drop_ghost: Option<(std::path::PathBuf, String, f64)>,
+    /// For pictures only: a drag frozen over this track and bar, of these files, so a single
+    /// `--screenshot` can show the ghost without a pointer (`PROWAVE_SHOT_SCENE=drop`/`drops`).
+    pub shot_drag: Option<(usize, u32, Vec<std::path::PathBuf>)>,
+    /// The dragged files' label and longest length in bars, measured once per drag for the
+    /// ghost.
+    drop_ghost: Option<(Vec<std::path::PathBuf>, String, f64)>,
     /// The region and edge whose Option+trim Flex indicator is drawn this frame, if any.
     pub stretch_indicator: Option<(usize, usize, bool)>,
     /// Logic's View > Show Automation (A): every track shows its automation lane over its
@@ -335,19 +336,25 @@ pub struct TracksView {
 }
 
 impl TracksView {
-    /// The dragged file's name and length in bars: measured once per file, so the ghost does
-    /// not reopen the file on every frame of the drag.
-    fn ghost_for(&mut self, p: &Project, path: &std::path::Path) -> (String, f64) {
-        if self.drop_ghost.as_ref().map(|g| g.0.as_path()) != Some(path) {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Audio")
-                .to_string();
-            let len = crate::drag_drop::length_bars(p, path)
-                .unwrap_or(1.0)
+    /// The dragged files' label and longest length in bars, measured once per drag so the
+    /// ghost does not reopen the files on every frame. One file is labelled with its name;
+    /// several are labelled with the count (one ghost plus a count, the ticket's shape).
+    fn ghost_for(&mut self, p: &Project, paths: &[std::path::PathBuf]) -> (String, f64) {
+        if self.drop_ghost.as_ref().map(|g| g.0.as_slice()) != Some(paths) {
+            let label = match paths {
+                [one] => one
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Audio")
+                    .to_string(),
+                many => crate::i18n::trf("{} files", &[&many.len()]),
+            };
+            let len = paths
+                .iter()
+                .filter_map(|path| crate::drag_drop::length_bars(p, path))
+                .fold(0.0f64, f64::max)
                 .max(0.05);
-            self.drop_ghost = Some((path.to_path_buf(), name, len));
+            self.drop_ghost = Some((paths.to_vec(), label, len));
         }
         let ghost = self.drop_ghost.as_ref().expect("just set");
         (ghost.1.clone(), ghost.2)
@@ -4166,17 +4173,24 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let mut tool_click: Option<ToolClick> = None;
     let mut hover: Option<HoverPaint> = None;
     let mut rename_rect: Option<Rect> = None;
-    // A file dragged in from the browser (a `DragFile`), from the desktop (the same kind of
-    // drag arrives as a hovered file), or a MIDI part from the TrueMIDI dock (a `String`).
-    let dragged_file = egui::DragAndDrop::payload::<crate::drag_drop::DragFile>(ui.ctx())
-        .map(|f| f.path.clone())
+    // Files dragged in from the browser (a `DragFile` payload, one or several), from the
+    // desktop (the same kind of drag arrives as a list of hovered files), or a MIDI part from
+    // the TrueMIDI dock (a `String`).
+    let dragged_files = egui::DragAndDrop::payload::<crate::drag_drop::DragFile>(ui.ctx())
+        .map(|f| f.paths.clone())
         .or_else(|| {
-            ui.ctx()
-                .input(|i| i.raw.hovered_files.iter().find_map(|f| f.path.clone()))
+            let hovered: Vec<std::path::PathBuf> = ui.ctx().input(|i| {
+                i.raw
+                    .hovered_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect()
+            });
+            (!hovered.is_empty()).then_some(hovered)
         });
     let dragging_part = egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
     let pointer = ui.ctx().pointer_latest_pos();
-    // For a picture (`PROWAVE_SHOT_SCENE=drop`): a drag frozen over the lanes, so one
+    // For a picture (`PROWAVE_SHOT_SCENE=drop`/`drops`): a drag frozen over the lanes, so one
     // `--screenshot` shows the animation without a pointer.
     let shot = v.shot_drag.clone();
     let preview = shot
@@ -4187,14 +4201,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             beat: p.bar_to_beats(f64::from(*bar) - 1.0),
         })
         .or(v.drop_target);
-    let preview_file = shot
+    let preview_files = shot
         .as_ref()
-        .map(|(_, _, path)| path.clone())
-        .or_else(|| dragged_file.clone());
-    if let Some(file) = &preview_file {
+        .map(|(_, _, paths)| paths.clone())
+        .or_else(|| dragged_files.clone());
+    if let Some(files) = &preview_files {
         if let Some(t) = preview {
             let accent = Color32::from_rgb(0x7e, 0xf0, 0xc0);
-            // The track it will land on is lit up ...
+            // The track they will land on is lit up ...
             if let Some(&(top, row_h)) = rows.get(t.track) {
                 if row_h > 0.0 {
                     let row = Rect::from_min_size(
@@ -4210,14 +4224,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     g.rect_stroke(row, 0.0, Stroke::new(1.0, accent), StrokeKind::Inside);
                 }
             }
-            // ... the insertion line shows the bar it will start on ...
+            // ... the insertion line shows the bar they will start on ...
             let x = x_of(t.beat);
             g.line_segment(
                 [pos2(x, lanes.top()), pos2(x, lanes.bottom())],
                 Stroke::new(2.0, accent),
             );
-            // ... and the ghost of the region, with the file's name and the bar.
-            drop_preview::ghost(&g, p, v, t, file, &rows, lanes, scroll_y, &x_of);
+            // ... and the ghost: one file's name, or the count of a stem set, and the bar.
+            drop_preview::ghost(&g, p, v, t, files, &rows, lanes, scroll_y, &x_of);
         }
     } else if dragging_part && pointer.is_some_and(|pt| lanes.contains(pt)) {
         // A MIDI part from the dock makes tracks, so there is no bar to show: only the area.
@@ -4234,19 +4248,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         {
             let over = pointer.is_some_and(|pt| lanes.contains(pt));
             if over {
-                match crate::drop_import::plan(p, &file.path, v.drop_target) {
+                match crate::drop_import::plan(p, &file.paths, v.drop_target) {
                     crate::drop_import::Plan::Ask { track } => {
-                        s.quick_sampler_ask = Some(crate::drop_import::QuickSamplerAsk::new(
-                            file.path.clone(),
-                            track,
-                        ));
+                        if let Some(path) = file.single() {
+                            s.quick_sampler_ask =
+                                Some(crate::drop_import::QuickSamplerAsk::new(
+                                    path.to_path_buf(),
+                                    track,
+                                ));
+                        }
                     }
                     crate::drop_import::Plan::Import => {
                         let (status, select) =
-                            crate::drop_import::import(p, &file.path, v.drop_target, ui.ctx());
+                            crate::drop_import::import(p, &file.paths, v.drop_target, ui.ctx());
                         s.status = Some(status);
-                        if let Some((t, r)) = select {
-                            v.select_only(t, r);
+                        if !select.is_empty() {
+                            v.select_many(&select);
                         }
                     }
                 }
@@ -4256,10 +4273,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             let over = pointer.is_some_and(|pt| lanes.contains(pt));
             if over {
                 let file = std::path::Path::new(path.as_str());
-                let (status, select) = crate::drop_import::import(p, file, None, ui.ctx());
+                let paths = [file.to_path_buf()];
+                let (status, select) = crate::drop_import::import(p, &paths, None, ui.ctx());
                 s.status = Some(status);
-                if let Some((t, r)) = select {
-                    v.select_only(t, r);
+                if !select.is_empty() {
+                    v.select_many(&select);
                 }
                 moved = true;
             }
@@ -7983,7 +8001,7 @@ mod drop_tests {
         p.add_track(TrackKind::Audio);
         p.tempo = 120.0;
         let mut s = UiState::new();
-        s.tracks.shot_drag = Some((0, 3, file));
+        s.tracks.shot_drag = Some((0, 3, vec![file]));
         let meters = crate::mixer::Meters::default();
         let mut h = Harness::new(1200.0, 600.0);
         let mut shapes = Vec::new();
@@ -8019,6 +8037,35 @@ mod drop_tests {
             ghost.width()
         );
     }
+
+    #[test]
+    fn a_three_file_drag_shows_one_ghost_counting_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = std::fs::read(long_wav_file(dir.path())).unwrap();
+        let mut files = Vec::new();
+        for name in ["kick.wav", "snare.wav", "bass.wav"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            files.push(path);
+        }
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Audio);
+        p.tempo = 120.0;
+        let mut s = UiState::new();
+        s.tracks.shot_drag = Some((0, 3, files));
+        let meters = crate::mixer::Meters::default();
+        let mut h = Harness::new(1200.0, 600.0);
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let texts = drawn_texts(&shapes);
+        assert!(
+            texts.iter().any(|t| t == "3 files · Bar 3"),
+            "one ghost, counting the stem set before the drop: {texts:?}"
+        );
+    }
 }
 
 /// Logic's drag-and-drop ghost: a translucent copy of the region under the pointer, carrying its
@@ -8034,7 +8081,7 @@ mod drop_preview {
         p: &Project,
         v: &mut TracksView,
         target: crate::drag_drop::DropTarget,
-        file: &std::path::Path,
+        files: &[std::path::PathBuf],
         rows: &[(f32, f32)],
         lanes: Rect,
         scroll_y: f32,
@@ -8049,7 +8096,7 @@ mod drop_preview {
         if row_h <= 0.0 {
             return;
         }
-        let (name, len_bars) = v.ghost_for(p, file);
+        let (name, len_bars) = v.ghost_for(p, files);
         let base_h = row_h - extra_height(track, v.show_auto);
         let y = lanes.top() + top - scroll_y;
         // The length is in bars; the timeline is in quarter notes, and bars can change length.

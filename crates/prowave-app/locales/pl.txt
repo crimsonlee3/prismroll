@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} jest stereo; ta ścieżka mono odtwarza go zmiksowanego. Przełącz pasek na stereo, aby zachować oba kanały.
 Mono = Mono
 Click to switch this strip between mono and stereo. = Kliknij, aby przełączyć ten pasek między mono i stereo.
+{} files = {} plików
+{} selected = {} zaznaczonych
+added {} files at bar {} = dodano {} plików w takcie {}
+added {} files = dodano {} plików
+could not read {} = nie można odczytać {}
+Nothing was imported. = Nic nie zostało zaimportowane.

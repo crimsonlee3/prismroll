@@ -1365,3 +1365,9 @@ Click to show the strip this output runs into; Option-click or right-click to ch
 {} is stereo; this mono track plays it summed. Switch the strip to Stereo to keep both channels. = {} є стерео; ця моно-доріжка відтворює його зведеним. Перемкніть канал на стерео, щоб зберегти обидва канали.
 Mono = Моно
 Click to switch this strip between mono and stereo. = Натисніть, щоб перемкнути цей канал між моно та стерео.
+{} files = {} файлів
+{} selected = {} вибрано
+added {} files at bar {} = додано {} файлів у такт {}
+added {} files = додано {} файлів
+could not read {} = не вдалося прочитати {}
+Nothing was imported. = Нічого не імпортовано.
