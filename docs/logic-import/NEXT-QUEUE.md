@@ -291,3 +291,34 @@ VST3 is rare (2 bundles), so the AU is almost always the one he wants.
   different names is not merged; the Logic import still matches AUs exactly as before.
 - **Size:** M. Independent of Q8 — it touches the plug-in surfaces, not the drag or the browser.
 
+---
+
+## Q11 — The tempo field, and resizing the track lanes
+
+> "that main toolbar menu being jacked up, especially the BPM. I double click there, why is the main BPM
+> still in there, I'm trying to type right — that needs to go away when I double click there. And when
+> you're going through the BPM it shouldn't be going through decimals unless you go in there and type a
+> decimal; dragging up and down should just be doing whole numbers. … for the sequencer playlist view,
+> where you have your tracks, you should be able to make them bigger up and down, and wider/longer left
+> and right … all those things in the menu need to be added."
+
+**Traven, 2026-11-23**, while testing 0.4.0. Three quality-of-life fixes and one menu gap:
+
+1. **Double-clicking the tempo field must clear it** so typing replaces the value instead of appending to
+   it. (Selecting all on focus is not enough for him — he wants the old value gone.)
+2. **Dragging the tempo changes whole BPMs, not decimals.** Fractional tempo only when typed. Today the
+   drag walks through decimals, which he calls out explicitly.
+3. **Track lanes resize**: taller and shorter per track (a drag on the lane's bottom edge, and a global
+   "make all tracks bigger/smaller"), and wider/longer horizontally (the timeline zoom he can already
+   reach, given a menu entry and consistent keys).
+4. **Those actions belong in the menu**, not only on a drag handle: bigger/smaller tracks, zoom in/out,
+   zoom to fit — wherever Logic puts them, so they are findable.
+
+- **Where:** `menus.rs` (entries), `tracks_area.rs` (lane-height drag and the zoom keys),
+  `transport`/`tempo` editing (the BPM field), `i18n` (16 locales for any new string).
+- **Accept:** double-click the tempo → the field is empty and typing sets it; dragging the tempo moves
+  in whole BPMs and never lands on 134.7 unless typed; a lane's bottom edge drags taller and shorter and
+  the change sticks; menu entries exist for bigger/smaller tracks and for zoom in/out/fit, and they do
+  what they say.
+- **Size:** S–M. Independent of the import work; lands in the next build.
+
