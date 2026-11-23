@@ -85,6 +85,7 @@ mod stack_dialog;
 mod start_screen;
 mod step_editor;
 mod round3_ui;
+mod stock_plugin_map;
 mod stock_plugin_state;
 mod sync_menu;
 mod sysex;
