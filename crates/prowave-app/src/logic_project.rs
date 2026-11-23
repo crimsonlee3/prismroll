@@ -2540,15 +2540,22 @@ mod tests {
     }
 
     /// A bundle holding a Quick Sampler sample the way a real Logic 11 project does: the file
-    /// under `Media/Samples/Quick Sampler`, and the saved state naming it.
-    fn sample_bundle() -> (std::path::PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join("pro-wave-logic-sample-test");
-        let _ = std::fs::remove_dir_all(&dir);
-        let folder = dir.join("Media").join("Samples").join("Quick Sampler");
+    /// under `Media/Samples/Quick Sampler`, and the saved state naming it. Each call gets its
+    /// own `TempDir`: with one fixed path, the two sample tests ran `create`/`remove` over each
+    /// other's directory in a parallel run and resolved the stale absolute path instead (or
+    /// found nothing), so each passed alone and failed together.
+    fn sample_bundle() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir
+            .path()
+            .join("Media")
+            .join("Samples")
+            .join("Quick Sampler");
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("100 clip kick.wav");
         std::fs::write(&file, b"x").unwrap();
-        (dir, file)
+        let bundle = dir.path().to_path_buf();
+        (dir, bundle, file)
     }
 
     /// A real Logic 11 save spells one sample four ways: a display name with a `TBOS` marker, a
@@ -2557,7 +2564,7 @@ mod tests {
     /// copy in the bundle (the project is opened on a copy, so the absolute path is stale).
     #[test]
     fn a_saved_sample_reference_decodes_urls_percent_escapes_and_media_folders() {
-        let (bundle, file) = sample_bundle();
+        let (_holder, bundle, file) = sample_bundle();
         for reference in [
             "100 clip kick.wav",
             "Media/Samples/Quick Sampler/100 clip kick.wav",
@@ -2592,7 +2599,7 @@ mod tests {
     /// resolved, and a sample the copy really does not have is named once, without duplicates.
     #[test]
     fn a_sample_is_reported_missing_once_and_not_when_a_sibling_copy_resolved() {
-        let (bundle, file) = sample_bundle();
+        let (_holder, bundle, file) = sample_bundle();
         let references: Vec<String> = [
             "TBOS100 clip kick.wav",
             "100 clip kick.wav",
