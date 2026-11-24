@@ -838,3 +838,29 @@ so Chorus (and its neighbours) have no trims at all:
   the next unit added cannot silently miss them).
 - **Size:** M, and it should land **with** Q31 so there is only one placement change.
 
+---
+
+## Q34 — Fold Input and Output into a menu at the bottom of the plug-in window
+
+> "fold the output and input in to a menu at the bottom"
+
+**This replaces the footer-knob idea in Q31/Q33.** He does not want two more knobs on the face or in a band;
+he wants the trims **folded into a menu at the bottom of the window**:
+
+- A compact **I/O entry in the window's bottom bar** (the same place every unit), which opens a small
+  panel holding **Input** and **Output** — numeric fields you can drag, with their values readable, and the
+  same pair for every unit that has them.
+- **Nothing on the face**: the bottom bar reserves its height as it already does, so no artwork, meter or
+  curve is covered, and the window does not grow a second control band.
+- The entry shows the current trims at a glance (e.g. `IN 0.0  OUT 0.0`) so the fold does not hide the
+  state; opening it is for changing them.
+- Units whose face plate already carries IN/OUT (FET 76, Console 73, Tube EQP, Pult) show the entry too,
+  driving the same parameters rather than a duplicate pair.
+- Coverage is Q33's: every stock unit that processes audio gets both, appended after existing parameters.
+
+- **Accept:** the Compressor, Channel EQ and Chorus each show the entry in the bottom bar, the face
+  unobstructed, and opening it changes Input or Output with a measured effect (+6 dB in = +6.0 dB); a
+  drag on the field works; the values survive save; the `FxKind` enumeration test still asserts every
+  processing unit has both.
+- **Size:** S–M (smaller than Q31's band: fewer pixels, less layout).
+
