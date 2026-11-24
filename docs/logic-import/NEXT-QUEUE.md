@@ -864,3 +864,28 @@ he wants the trims **folded into a menu at the bottom of the window**:
   processing unit has both.
 - **Size:** S–M (smaller than Q31's band: fewer pixels, less layout).
 
+---
+
+## Q35 — Rename and reorder tracks in the mixer
+
+> "I also cannot rename tracks or move them around in the mixer view."
+
+Two gaps, both in the mixer:
+
+1. **Renaming is only reachable through Track ▸ Rename Track… and its dialog** (`track_dialogs`), and the
+   inline rename that exists in the tracks area is for **regions**, not tracks. So in the mixer there is no
+   way to rename a track at all. **Double-click a strip's name to edit it in place**, Enter commits, Escape
+   cancels, and the same double-click works on the arrange header so there is one gesture for one idea.
+2. **Reordering exists on the arrange headers (Q22) but not in the mixer.** **Drag a strip left/right to
+   move its track**, using the same `Project::move_track` the arrange drag uses, so a stack moves as a
+   block and a child cannot be dropped outside its parent, with a visible insertion line between strips.
+   The mixer's own order is read from `p.tracks`, so nothing else needs to change.
+
+- **Where:** `mixer.rs` (strip name hit area and the drag), `tracks_area.rs` (header double-click),
+  `model::move_track` (already exists), `i18n` if a hint string is added.
+- **Accept:** double-click a mixer strip name, type, Enter → the name changes in the mixer, the arrange
+  header and the Inspector; Escape leaves it untouched; drag a strip → the track moves, a stack moves with
+  its children, a child refuses to leave its parent, and the arrange area reflects the new order
+  immediately; the drag is one undo step.
+- **Size:** S–M.
+
