@@ -35,9 +35,10 @@ unsaved work. Quit it and open the installed app.
   CLAP/VST3 already use is not the default for AUs yet. That is the next order (Q30 part 1) and it needs
   a crashing-AU fixture plus a check that Purity and two custom-UI plug-ins still draw their editors
   through the child.
-- **Every plug-in he named is Intel-only** (TH8, Purity, Scorch 2, HalfTime) and refuses to instantiate
-  on an M1. The app now marks those "Intel-only: cannot load on this Mac" in the picker and the Plugin
-  Manager.
+- **The plug-ins that refused to instantiate are not all Intel-only.** TH5/TH8 are Intel (and are now
+  marked "Intel-only: cannot load on this Mac" in the picker and the Plugin Manager); **Purity (SonicCat)
+  is a universal binary** and refuses for its own reason — it scanned 1,322 samples and 2,134 patches and
+  then failed to create `~/.config/120 User 1.usr`. Scorch 2 and HalfTime are Intel.
 - **A cycle wrap is gapless** (0 gaps across 13 wraps); **an arbitrary playhead move still costs one
   buffer, 21.3 ms** and is not claimed otherwise.
 - **Freeze renders on the UI thread**: freezing a heavy instrument pauses the frame for the render.
