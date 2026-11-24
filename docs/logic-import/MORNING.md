@@ -1,7 +1,7 @@
-# Morning handoff — 0.4.2 is installed
+# Morning handoff — 0.4.3 is installed
 
-`/Applications/Pro Wave.app`, **0.4.2**, built from `delivery/main` at `62d6118`, signed, smoke-tested
-(import of a `test 3` copy, Import Report drawn). Suites at that tree: **app 1187 passed, 0 failed,
+`/Applications/Pro Wave.app`, **0.4.3**, built from `delivery/main` at `056266d`, signed, smoke-tested
+(import of a `test 3` copy, Import Report drawn). Suites at that tree: **app 1202 passed, 0 failed,
 5 ignored**, engine 449, project 15. The two order-dependent tests are gone (five consecutive parallel
 runs plus a serial run).
 
@@ -49,3 +49,18 @@ unsaved work. Quit it and open the installed app.
 Q23 several knobs at once · Q24 the stem import screen (identify, bulk rename, colour) · Q26 linear
 phase for the EQs · Q27 output/input gain and "No input" on the stock units · Q30 part 1 (AUs out of
 process, crash notice for AUs, the escape hatch) · the AU arch marking with a measured `plutil` pass.
+
+## Added after the first handoff (0.4.3)
+
+- **Input and Output trims on every stock unit that lacked them** — Channel EQ, Multi-Band EQ, Compressor,
+  Multi-Band Compressor, Gate, Limiter, Opto 2A, Bus VCA, Classic VCA, Graphic 560. Appended after each
+  unit's old parameters and Auto Gain, so **no saved automation index moved**, and the golden test pins
+  them neutral to prove the old sound is byte-identical. Measured: +6 dB of output gain is +6.0 dB on the
+  unit's own output. 50 % of the range is 0 dB by design (−20…+20).
+- **"No Input"** on the Input slot for stem tracks: the strip is not a record target, its meter stays
+  silent, its effects and regions still play, and the choice is saved.
+- **A per-plug-in "In-process" switch** in the Plugin Manager (off by default): untick it on a crashing
+  plug-in and it runs in its own process, where a crash is named instead of ending the session. The
+  window goes through the child; if a plug-in's window needs In-process, the editor says so.
+- **Several strips at once**: Cmd-click to select, drag one fader/pan/send and they move by the same
+  delta, keeping their offsets, clamping individually, in one undo step.
