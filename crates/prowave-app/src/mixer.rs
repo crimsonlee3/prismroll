@@ -2360,6 +2360,10 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
             if let Some(a) = auto.as_mut() {
                 a.insert_replaced(k);
             }
+            // Q32: changing a plug-in opens its window, as adding one does. This is also the
+            // path the hosted picker takes (`Pick` -> `InsertAct::Replace`).
+            v.fx_window = Some((i, k));
+            v.plugin_controls = false;
         }
         InsertAct::Remove if filled => {
             inserts.remove(k);
@@ -5164,6 +5168,7 @@ mod tests {
         assert_eq!(kinds(&p).len(), 3, "moving past an end does nothing");
         apply_insert(&mut p, &mut v, 0, 1, InsertAct::Bypass);
         assert!(p.tracks[0].inserts[1].bypass);
+        v.fx_window = None;
         apply_insert(
             &mut p,
             &mut v,
@@ -5172,6 +5177,11 @@ mod tests {
             InsertAct::Replace(Insert::new(FxKind::Delay)),
         );
         assert_eq!(p.tracks[0].inserts[1], Insert::new(FxKind::Delay));
+        assert_eq!(
+            v.fx_window,
+            Some((0, 1)),
+            "Q32: changing the plug-in in a slot opens its window"
+        );
         apply_insert(&mut p, &mut v, 0, 0, InsertAct::Remove);
         assert_eq!(
             v.fx_window,
@@ -5253,6 +5263,41 @@ mod tests {
             s.mixer.fx_window,
             Some((0, 49)),
             "the last insert was reached and opened"
+        );
+    }
+
+    /// Q32: the hosted picker hands the slot a `Pick`, which becomes an `InsertAct::Replace`
+    /// when the slot already holds a plug-in; that change opens the new plug-in's window too.
+    #[test]
+    fn changing_an_insert_to_a_hosted_pick_opens_its_window() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        let info = PluginInfo {
+            format: Format::Clap,
+            id: "org.test.replacer".into(),
+            name: "Replacer".into(),
+            vendor: "Test Audio".into(),
+            path: "/plug-ins/replacer.clap".into(),
+            instrument: false,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![info.clone()]);
+        let mut p = mixer_project();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::ChannelEq)];
+        let mut v = MixerView::default();
+        apply_insert(
+            &mut p,
+            &mut v,
+            0,
+            0,
+            InsertAct::Replace(pick_insert(crate::plugin_picker::Pick::Hosted(info))),
+        );
+        assert_ne!(
+            p.tracks[0].inserts[0].hosted, 0,
+            "the hosted plug-in is in the slot"
+        );
+        assert_eq!(
+            v.fx_window,
+            Some((0, 0)),
+            "the hosted plug-in's window opens when it replaces the effect"
         );
     }
 
