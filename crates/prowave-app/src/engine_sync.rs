@@ -204,12 +204,16 @@ fn monitors_of(p: &Project) -> Vec<MonitorTrack> {
     p.tracks
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.kind == TrackKind::Audio && t.monitor)
+        .filter(|(_, t)| {
+            t.kind == TrackKind::Audio && t.monitor && t.input != InputSource::None
+        })
         .take(MAX_MONITORS)
         .map(|(i, t)| {
             let (channel, stereo) = match t.input {
                 InputSource::Mono(c) => (c, false),
                 InputSource::Stereo(c) => (c, true),
+                // Filtered out above; a strip with no input is never monitored.
+                InputSource::None => (0, false),
             };
             MonitorTrack {
                 track: i.min(usize::from(u16::MAX)) as u16,
@@ -3446,5 +3450,28 @@ mod tests {
         // live strip waits 896 samples (the block difference) and the background one nothing.
         assert_eq!(plan[live], (PLUGIN_BLOCK - 128, 0));
         assert_eq!(plan[other], (0, 0));
+    }
+}
+
+
+#[cfg(test)]
+mod q27_tests {
+    use super::*;
+
+    /// Q27: "No Input" only takes the interface away; the strip's effects chain is still built
+    /// and still plays.
+    #[test]
+    fn an_inputless_strip_keeps_its_effects_chain() {
+        let mut t = Track::new("Stem", TrackKind::Audio);
+        t.input = InputSource::None;
+        t.inserts = vec![crate::model::Insert::new(prowave_engine::FxKind::ChannelEq)];
+        let (_, out) = prowave_engine::FxKind::ChannelEq.io_gains();
+        t.inserts[0].params[out.unwrap()] = 6.0;
+        let mut chain = chain_of(&t.inserts, 48_000.0);
+        let (l, _) = chain.process(0.1, 0.1);
+        assert!(
+            (l - 0.2).abs() < 0.02,
+            "the inputless strip's EQ still processed the signal: {l}"
+        );
     }
 }

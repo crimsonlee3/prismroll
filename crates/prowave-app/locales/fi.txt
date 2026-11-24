@@ -1409,3 +1409,4 @@ Reopen Recovered Copy = Avaa palautettu kopio
 Discard = Hylkää
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave ei vastannut {} sekuntiin — liitännäinen saattaa estää sen. Työsi on tallessa; siitä tallennettiin palautuskopio.
 Opened the recovered copy of {} = Palautettu kopio {} avattu
+No Input = Ei sisääntuloa

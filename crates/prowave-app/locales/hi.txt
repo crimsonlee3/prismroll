@@ -1409,3 +1409,4 @@ Reopen Recovered Copy = पुनर्प्राप्त प्रति ख
 Discard = छोड़ दें
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave ने {} सेकंड तक प्रतिक्रिया नहीं दी — हो सकता है कोई प्लग-इन रोक रहा हो। आपका काम सुरक्षित है; उसे रिकवरी कॉपी के रूप में सहेजा जा रहा था।
 Opened the recovered copy of {} = {} की पुनर्प्राप्त प्रति खोली गई
+No Input = कोई इनपुट नहीं

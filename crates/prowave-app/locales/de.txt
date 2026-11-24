@@ -1409,3 +1409,4 @@ Reopen Recovered Copy = Wiederhergestellte Kopie öffnen
 Discard = Verwerfen
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave reagierte {} Sekunden lang nicht — möglicherweise blockiert ein Plug-in. Deine Arbeit ist sicher; sie wurde als Wiederherstellungskopie gesichert.
 Opened the recovered copy of {} = Wiederhergestellte Kopie von {} geöffnet
+No Input = Kein Eingang

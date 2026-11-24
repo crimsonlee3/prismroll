@@ -1409,3 +1409,4 @@ Reopen Recovered Copy = Buksan ang Naibalik na Kopya
 Discard = Itapon
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Hindi tumugon ang Pro Wave nang {} segundo — maaaring may plug-in na humaharang. Ligtas ang trabaho mo; nai-save ito bilang naibalik na kopya.
 Opened the recovered copy of {} = Nabuksan ang naibalik na kopya ng {}
+No Input = Walang input

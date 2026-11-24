@@ -1409,3 +1409,4 @@ Reopen Recovered Copy = Відкрити відновлену копію
 Discard = Відхилити
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave не відповідав {} секунд — можливо, блокує плагін. Ваша робота в безпеці; її зберігали як копію відновлення.
 Opened the recovered copy of {} = Відкрито відновлену копію {}
+No Input = Без входу

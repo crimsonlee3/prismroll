@@ -3432,6 +3432,8 @@ pub(crate) fn toggled_format(source: prowave_engine::InputSource) -> prowave_eng
     match source {
         prowave_engine::InputSource::Mono(c) => prowave_engine::InputSource::Stereo(c),
         prowave_engine::InputSource::Stereo(c) => prowave_engine::InputSource::Mono(c),
+        // "No Input" has no other format.
+        prowave_engine::InputSource::None => prowave_engine::InputSource::None,
     }
 }
 
@@ -3454,21 +3456,25 @@ fn input_slot(
         slot_gray(),
         palette::palette().text,
     );
-    // One ring for a mono input, two for a stereo pair.
-    let ring = pos2(r.left() + 8.0, r.center().y);
-    g.circle_stroke(ring, 3.5, stroke(palette::palette().text));
-    if matches!(source, InputSource::Stereo(_)) {
-        g.circle_stroke(ring + vec2(3.0, 0.0), 3.5, stroke(palette::palette().text));
+    // One ring for a mono input, two for a stereo pair; no ring for "No Input".
+    if source != InputSource::None {
+        let ring = pos2(r.left() + 8.0, r.center().y);
+        g.circle_stroke(ring, 3.5, stroke(palette::palette().text));
+        if matches!(source, InputSource::Stereo(_)) {
+            g.circle_stroke(ring + vec2(3.0, 0.0), 3.5, stroke(palette::palette().text));
+        }
     }
     // Logic's format ring: one click switches between mono and stereo on the same channel,
     // instead of digging through the menu for it.
     let ring_r = Rect::from_min_size(r.min, vec2(18.0, r.height()));
     let menu_r = Rect::from_min_max(pos2(r.left() + 18.0, r.top()), r.max);
     let ring_resp = ui.interact(ring_r, id.with("format"), Sense::click());
-    if ring_resp.clicked() {
+    if ring_resp.clicked() && source != InputSource::None {
         p.tracks[i].input = toggled_format(source);
     }
-    ring_resp.on_hover_text("Click to switch between mono and stereo");
+    if source != InputSource::None {
+        ring_resp.on_hover_text("Click to switch between mono and stereo");
+    }
     let resp = ui.interact(menu_r, id, Sense::click());
     hover_wash(ui, menu_r, &resp);
     if resp.clicked() {
@@ -3484,6 +3490,9 @@ fn input_slot(
                 ui.close();
             }
         };
+        // Q27: a stem track that never records is not bound to an interface channel.
+        item(ui, InputSource::None);
+        ui.separator();
         for c in 0..channels {
             item(ui, InputSource::Mono(c));
         }
@@ -4224,6 +4233,7 @@ mod format_toggle_tests {
         assert_eq!(toggled_format(InputSource::Mono(0)), InputSource::Stereo(0));
         assert_eq!(toggled_format(InputSource::Stereo(0)), InputSource::Mono(0));
         assert_eq!(toggled_format(InputSource::Mono(3)), InputSource::Stereo(3));
+        assert_eq!(toggled_format(InputSource::None), InputSource::None);
     }
 }
 

@@ -1409,3 +1409,4 @@ Reopen Recovered Copy = 重新打开恢复的副本
 Discard = 舍弃
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave 已有 {} 秒无响应 — 可能有插件阻塞。你的工作已安全保存为恢复副本。
 Opened the recovered copy of {} = 已打开 {} 的恢复副本
+No Input = 无输入

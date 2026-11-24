@@ -84,6 +84,7 @@ pub fn input_label(source: InputSource) -> String {
     match source {
         InputSource::Mono(c) => trf("Input {}", &[&(c + 1)]),
         InputSource::Stereo(c) => trf("Input {}", &[&format!("{}-{}", c + 1, c + 2)]),
+        InputSource::None => tr("No Input").to_string(),
     }
 }
 
@@ -132,14 +133,16 @@ pub fn targets(p: &Project) -> Vec<usize> {
         .tracks
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.kind == TrackKind::Audio && t.rec)
+        .filter(|(_, t)| {
+            t.kind == TrackKind::Audio && t.rec && t.input != InputSource::None
+        })
         .map(|(i, _)| i)
         .collect();
     if !armed.is_empty() {
         return armed;
     }
     let selected = p.tracks.get(p.selected_track);
-    if selected.is_some_and(|t| t.kind == TrackKind::Audio) {
+    if selected.is_some_and(|t| t.kind == TrackKind::Audio && t.input != InputSource::None) {
         vec![p.selected_track]
     } else {
         Vec::new()
@@ -244,6 +247,7 @@ impl AudioRecorder {
                 *meter = match t.input {
                     InputSource::Mono(c) => (at(c), at(c)),
                     InputSource::Stereo(c) => (at(c), at(c + 1)),
+                    InputSource::None => (0.0, 0.0),
                 };
             }
         }
@@ -541,6 +545,18 @@ mod tests {
     fn input_names() {
         assert_eq!(input_label(InputSource::Mono(0)), "Input 1");
         assert_eq!(input_label(InputSource::Stereo(2)), "Input 3-4");
+        assert_eq!(input_label(InputSource::None), "No Input");
+    }
+
+    /// Q27: a strip set to No Input is not a recording target.
+    #[test]
+    fn a_no_input_track_is_not_recorded() {
+        let mut p = project(&[TrackKind::Audio]);
+        p.tracks[0].rec = true;
+        p.tracks[0].input = InputSource::None;
+        assert!(targets(&p).is_empty(), "nothing would be captured");
+        // The track and its effects are untouched: choosing No Input is not a mute.
+        assert_eq!(p.tracks.len(), 1);
     }
 
     #[test]

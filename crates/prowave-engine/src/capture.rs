@@ -43,6 +43,9 @@ const MAX_DATA_BYTES: u64 = u32::MAX as u64 - 36;
 pub enum InputSource {
     Mono(u16),
     Stereo(u16),
+    /// Q27: the strip takes no input at all. It records nothing; its regions and effects play
+    /// as usual, and it is not bound to an interface channel it never uses.
+    None,
 }
 
 impl InputSource {
@@ -51,6 +54,8 @@ impl InputSource {
         match self {
             Self::Mono(_) => 1,
             Self::Stereo(_) => 2,
+            // Unused: a `None` source never starts a capture.
+            Self::None => 1,
         }
     }
 
@@ -59,6 +64,7 @@ impl InputSource {
         match self {
             Self::Mono(c) => c.saturating_add(1),
             Self::Stereo(c) => c.saturating_add(2),
+            Self::None => 0,
         }
     }
 }
@@ -79,6 +85,8 @@ pub struct InputInfo {
 #[derive(Debug)]
 pub enum CaptureError {
     NoInputDevice,
+    /// The strip is set to "No Input": there is nothing to capture.
+    NoInput,
     /// The system does not let this program use the microphone.
     PermissionDenied,
     Backend(String),
@@ -96,6 +104,7 @@ impl fmt::Display for CaptureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoInputDevice => write!(f, "no audio input device"),
+            Self::NoInput => write!(f, "the strip has no input"),
             Self::PermissionDenied => write!(f, "the system does not allow access to the input"),
             Self::Backend(e) => write!(f, "audio input error: {e}"),
             Self::MissingChannels { needs, has } => {
@@ -319,6 +328,7 @@ impl Rec {
             let pair = match self.source {
                 InputSource::Mono(c) => [frame[usize::from(c)], 0.0],
                 InputSource::Stereo(c) => [frame[usize::from(c)], frame[usize::from(c) + 1]],
+                InputSource::None => [0.0, 0.0],
             };
             let out = &pair[..usize::from(self.source.file_channels())];
             if !self.file.has_room() || self.file.write_frame(out).is_err() {
@@ -713,6 +723,9 @@ impl Capture {
         source: InputSource,
         latency_us: u32,
     ) -> Result<u32, CaptureError> {
+        if matches!(source, InputSource::None) {
+            return Err(CaptureError::NoInput);
+        }
         // Second guard, at the point of use: however the two latencies got there, never skip
         // more than the clamp allows, or the file would be empty.
         let total_us = (u64::from(latency_us)

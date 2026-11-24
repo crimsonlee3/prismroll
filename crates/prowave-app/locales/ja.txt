@@ -1409,3 +1409,4 @@ Reopen Recovered Copy = 復元されたコピーを開く
 Discard = 破棄
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave が {} 秒間応答しませんでした — プラグインがブロックしている可能性があります。作業は安全です。リカバリコピーとして保存されていました。
 Opened the recovered copy of {} = 復元された {} のコピーを開きました
+No Input = 入力なし
