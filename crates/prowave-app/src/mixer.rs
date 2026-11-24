@@ -141,6 +141,17 @@ pub struct MixerView {
     /// The routing change the Mixer last refused (a bus loop, or a bus another Aux already
     /// plays), for the status line: refused rather than built, and said rather than silent.
     pub notice: Option<String>,
+    /// The strips a multi-strip gesture moves (Q23), in track order. `Project::selected_track`
+    /// stays the single strip the Inspector follows.
+    pub selected_strips: Vec<usize>,
+    /// The track strips in the order the Mixer shows them (for Shift-click ranges).
+    pub(crate) strip_order: Vec<usize>,
+    /// The strip a Shift-click extends the selection from.
+    pub(crate) selection_anchor: usize,
+    /// The multi-strip drag in progress, if any.
+    pub(crate) drag: Option<MultiDrag>,
+    /// A send knob's drag, waiting for the strip's send list to stop being borrowed.
+    pub(crate) send_drag: Option<SendDrag>,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
     /// The effect whose window is open: (track, slot).
@@ -297,6 +308,214 @@ impl AllStrips {
     }
 }
 
+/// What a multi-strip drag moves (Q23).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DragKind {
+    Volume,
+    Pan,
+    Send(usize),
+}
+
+/// A drag that moves every selected strip by the same relative amount (Q23). Values are taken
+/// when the press begins; each frame the pointer's travel is applied from those starts, so
+/// strips that began apart keep their offsets and one that reaches an end stops there while the
+/// others continue.
+pub(crate) struct MultiDrag {
+    kind: DragKind,
+    /// The strip whose control the pointer grabbed.
+    from: usize,
+    /// The strips it started on, with their values then (dB, -1..1, or a send level).
+    start: Vec<(usize, f32)>,
+    /// The grabbed strip's value then.
+    from_value: f32,
+    /// Its fader fraction then (the volume fader's travel is not linear in dB).
+    from_frac: f32,
+    /// Pointer travel since the press, in the control's travel unit: a fader *fraction* for the
+    /// volume, the control's own value for pan and a send.
+    travel: f32,
+}
+
+/// A send-level knob drag, waiting until the strip's send list is no longer borrowed before it
+/// becomes (or feeds) a multi-strip drag.
+pub(crate) struct SendDrag {
+    from: usize,
+    slot: usize,
+    travel: f32,
+    started: bool,
+    stopped: bool,
+}
+
+impl MixerView {
+    /// A strip was clicked: plain click selects only it, Cmd/Ctrl-click adds or drops it, Shift
+    /// extends from the anchor. The single `Project::selected_track` (what the Inspector shows)
+    /// follows the click; the multi-selection is what a drag moves.
+    fn click_strip(
+        &mut self,
+        p: &mut Project,
+        i: usize,
+        modifiers: egui::Modifiers,
+        ordered: bool,
+    ) {
+        let command = modifiers.command;
+        let shift = modifiers.shift;
+        if ordered && shift && !self.strip_order.is_empty() {
+            let at = |x: usize| self.strip_order.iter().position(|&j| j == x);
+            let anchor = at(self.selection_anchor)
+                .or_else(|| at(p.selected_track))
+                .unwrap_or(0);
+            let to = at(i).unwrap_or(anchor);
+            let (lo, hi) = if anchor <= to {
+                (anchor, to)
+            } else {
+                (to, anchor)
+            };
+            self.selected_strips = self.strip_order[lo..=hi].to_vec();
+            p.selected_track = i;
+        } else if ordered && command {
+            if let Some(k) = self.selected_strips.iter().position(|&j| j == i) {
+                self.selected_strips.remove(k);
+                // The Inspector keeps following a strip that is still chosen. Dropping the
+                // focused strip moves the focus to the next chosen one, if there is one.
+                if p.selected_track == i {
+                    if let Some(&j) = self.selected_strips.last() {
+                        p.selected_track = j;
+                    }
+                }
+            } else {
+                self.selected_strips.push(i);
+                self.selection_anchor = i;
+                p.selected_track = i;
+            }
+        } else {
+            self.selected_strips = vec![i];
+            self.selection_anchor = i;
+            p.selected_track = i;
+        }
+    }
+
+    /// Whether the strip `i` is leading a multi-drag of `kind`.
+    fn leading(&self, i: usize, kind: DragKind) -> bool {
+        matches!(&self.drag, Some(d) if d.from == i && d.kind == kind)
+    }
+
+    /// Starts a multi-drag on strip `i`'s `kind` control when the selection it belongs to has
+    /// more than one strip with that control. Returns whether one started.
+    fn begin_multi_drag(&mut self, p: &Project, kind: DragKind, i: usize) -> bool {
+        if !self.selected_strips.contains(&i) || !multi_eligible(p, i, kind) {
+            return false;
+        }
+        let start: Vec<(usize, f32)> = self
+            .selected_strips
+            .iter()
+            .copied()
+            .filter(|&j| multi_eligible(p, j, kind))
+            .filter_map(|j| multi_value(p, j, kind).map(|v| (j, v)))
+            .collect();
+        if start.len() < 2 {
+            return false;
+        }
+        let from_value = multi_value(p, i, kind).unwrap_or_default();
+        self.drag = Some(MultiDrag {
+            kind,
+            from: i,
+            start,
+            from_value,
+            from_frac: db_to_frac(from_value),
+            travel: 0.0,
+        });
+        true
+    }
+
+    /// Moves every strip the multi-drag still covers by the same relative amount. Returns true
+    /// when a drag of `kind` was running (the single-strip path must not also move the strip).
+    fn apply_multi_drag(&mut self, p: &mut Project, kind: DragKind, travel: f32) -> bool {
+        let Some(d) = self.drag.as_mut() else {
+            return false;
+        };
+        if d.kind != kind {
+            return false;
+        }
+        d.travel += travel;
+        let total_db = frac_to_db_unclamped(d.from_frac + d.travel) - d.from_value;
+        let chosen = self.selected_strips.clone();
+        for (j, start) in d.start.clone() {
+            // A strip deselected during the gesture is let go: it stops moving from here on.
+            if !chosen.contains(&j) || !multi_eligible(p, j, kind) {
+                continue;
+            }
+            let to = match kind {
+                DragKind::Volume => (start + total_db).clamp(-60.0, 6.0),
+                DragKind::Pan => (start + d.travel).clamp(-1.0, 1.0),
+                DragKind::Send(_) => (start + d.travel).clamp(0.0, 1.0),
+            };
+            crate::automation::moved(&mut p.tracks[j], auto_target(kind), to);
+        }
+        true
+    }
+
+    /// Ends a multi-drag: every strip it moved lets go of its control (Touch returns to its lane).
+    fn stop_multi_drag(&mut self, p: &mut Project, kind: DragKind) -> bool {
+        let Some(d) = self.drag.take_if(|d| d.kind == kind) else {
+            return false;
+        };
+        let (beat, playing) = (p.position_beats, p.playing);
+        for (j, _) in d.start {
+            if let Some(t) = p.tracks.get_mut(j) {
+                crate::automation::released(t, auto_target(kind), beat, playing);
+            }
+        }
+        true
+    }
+}
+
+/// The control `kind` moves on a track.
+fn auto_target(kind: DragKind) -> AutoTarget {
+    match kind {
+        DragKind::Volume => AutoTarget::Volume,
+        DragKind::Pan => AutoTarget::Pan,
+        DragKind::Send(slot) => AutoTarget::Send { slot: slot as u8 },
+    }
+}
+
+/// A strip's value for the control `kind`, before a drag.
+fn multi_value(p: &Project, i: usize, kind: DragKind) -> Option<f32> {
+    let t = p.tracks.get(i)?;
+    match kind {
+        DragKind::Volume => Some(t.volume_db),
+        DragKind::Pan => Some(t.pan),
+        DragKind::Send(slot) => t.sends.get(slot).map(|s| s.level),
+    }
+}
+
+/// Whether a strip takes part in a multi-strip drag of `kind`: a muted, frozen or
+/// automation-controlled strip, or one with no such control, is skipped silently.
+fn multi_eligible(p: &Project, i: usize, kind: DragKind) -> bool {
+    let Some(t) = p.tracks.get(i) else {
+        return false;
+    };
+    if p.is_muted(i) || t.freeze.is_some() {
+        return false;
+    }
+    let target = auto_target(kind);
+    match kind {
+        DragKind::Volume => {
+            !crate::automation::trimming(t, target) && crate::automation::editable(t, target)
+        }
+        // A VCA strip has no pan knob (it is a fader with Mute and Solo).
+        DragKind::Pan => {
+            t.kind != TrackKind::Vca
+                && !crate::automation::trimming(t, target)
+                && crate::automation::editable(t, target)
+        }
+        // An Aux strip and a VCA have no sends of their own.
+        DragKind::Send(slot) => {
+            !matches!(t.kind, TrackKind::Aux | TrackKind::Vca)
+                && t.sends.get(slot).is_some()
+                && crate::automation::editable(t, target)
+        }
+    }
+}
+
 impl Default for MixerView {
     fn default() -> Self {
         Self {
@@ -308,6 +527,11 @@ impl Default for MixerView {
             freeze_cmd: None,
             fx_scroll: HashMap::new(),
             notice: None,
+            selected_strips: Vec::new(),
+            strip_order: Vec::new(),
+            selection_anchor: 0,
+            drag: None,
+            send_drag: None,
             peak_hold: HashMap::new(),
             fx_window: None,
             auto_editor: Default::default(),
@@ -390,6 +614,13 @@ pub(crate) fn db_to_frac(db: f32) -> f32 {
 
 pub(crate) fn frac_to_db(f: f32) -> f32 {
     let t = (1.0 - f.clamp(0.0, 1.0)).powf(1.0 / 0.62);
+    6.0 - 66.0 * t
+}
+
+/// The fader's dB at a fraction that may run past either end. A multi-strip drag uses it so the
+/// other strips keep moving after the grabbed strip has reached its stop.
+fn frac_to_db_unclamped(f: f32) -> f32 {
+    let t = (1.0 - f).max(0.0).powf(1.0 / 0.62);
     6.0 - 66.0 * t
 }
 
@@ -751,6 +982,9 @@ fn eq_thumb(
 struct Moved {
     /// The new value, when it was dragged or double-clicked.
     value: Option<f32>,
+    /// The pointer's travel this frame, in the control's travel unit: a fader *fraction* for
+    /// the volume (its travel is not linear in dB), the control's own value for a pan or send.
+    travel: f32,
     /// The gesture began / ended (a double click is both).
     started: bool,
     stopped: bool,
@@ -778,7 +1012,8 @@ fn pan_knob(
         let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
         if resp.dragged() {
             let speed = if shift { 0.002 } else { 0.01 };
-            out.value = Some((value - resp.drag_delta().y * speed).clamp(-1.0, 1.0));
+            out.travel = -resp.drag_delta().y * speed;
+            out.value = Some((value + out.travel).clamp(-1.0, 1.0));
         }
         // Logic: Option-click centres the pan (double-click does too).
         if resp.double_clicked() || (resp.clicked() && alt) {
@@ -1008,7 +1243,8 @@ fn fader_and_meter(
         if resp.dragged() {
             // Logic: Shift-drag moves the fader in finer steps.
             let fine = if shift { 0.2 } else { 1.0 };
-            let f = db_to_frac(db) - resp.drag_delta().y / h * fine;
+            out.travel = -resp.drag_delta().y / h * fine;
+            let f = db_to_frac(db) + out.travel;
             out.value = Some(frac_to_db(f).clamp(-60.0, 6.0));
         }
         // Logic: Option-click sets 0 dB (double-click does too).
@@ -1377,6 +1613,8 @@ fn send_slots(
     top: f32,
     rows: usize,
     sends: &mut Vec<SendSlot>,
+    i: usize,
+    v: &mut MixerView,
     uid: egui::Id,
     inactive: bool,
     aux_buses: &[u16],
@@ -1389,7 +1627,19 @@ fn send_slots(
             vec2(area.width(), 16.0),
         );
         if k < sends.len() {
-            if !send_slot(ui, g, r, &mut sends[k], uid.with(k), inactive, aux_buses, nav) {
+            if !send_slot(
+                ui,
+                g,
+                r,
+                &mut sends[k],
+                i,
+                k,
+                v,
+                uid.with(k),
+                inactive,
+                aux_buses,
+                nav,
+            ) {
                 remove = Some(k);
             }
         } else if k == sends.len() && sends.len() < MAX_SENDS {
@@ -1436,6 +1686,9 @@ fn send_slot(
     g: &Painter,
     r: Rect,
     send: &mut crate::model::SendSlot,
+    i: usize,
+    index: usize,
+    v: &mut MixerView,
     uid: egui::Id,
     inactive: bool,
     aux_buses: &[u16],
@@ -1544,8 +1797,29 @@ fn send_slot(
         uid.with("level"),
         Sense::click_and_drag(),
     );
-    if kresp.dragged() {
-        send.level = (send.level - kresp.drag_delta().y * 0.01).clamp(0.0, 1.0);
+    // Q23: the knob's travel is queued here and applied by `channel_strip` once the strip's
+    // send list is no longer borrowed (a multi-strip drag needs to reach the other strips).
+    if kresp.drag_started() || kresp.dragged() || kresp.drag_stopped() {
+        if !matches!(&v.send_drag, Some(d) if d.from == i && d.slot == index) {
+            v.send_drag = Some(SendDrag {
+                from: i,
+                slot: index,
+                travel: 0.0,
+                started: false,
+                stopped: false,
+            });
+        }
+        if let Some(d) = v.send_drag.as_mut() {
+            if kresp.drag_started() {
+                d.started = true;
+            }
+            if kresp.dragged() {
+                d.travel += -kresp.drag_delta().y * 0.01;
+            }
+            if kresp.drag_stopped() {
+                d.stopped = true;
+            }
+        }
     }
     if kresp.double_clicked() {
         send.level = 0.0;
@@ -2222,7 +2496,6 @@ pub fn channel_strip(
     ns: &'static str,
     name_style: NameStyle,
 ) {
-    let selected = matches!(key, StripKey::Track(i) if i == p.selected_track);
     let inactive = matches!(key, StripKey::Track(i)
         if p.is_muted(i) || crate::tracks_area::silenced_by_solo(p, i));
     let (plug, plug_text) = if inactive {
@@ -2230,15 +2503,21 @@ pub fn channel_strip(
     } else {
         (plugin_blue(), palette::palette().text)
     };
-    // Whole-strip click selects (registered first so the controls on top win).
+    // Whole-strip click selects (registered first so the controls on top win). In the Mixer a
+    // Cmd/Ctrl-click adds or drops the strip from the multi-selection and Shift-click takes a
+    // range (Q23); the Inspector only ever follows the single strip.
     if let StripKey::Track(i) = key {
         if ui
             .interact(strip, id(ns, (key, "strip")), Sense::click())
             .clicked()
         {
-            p.selected_track = i;
+            let modifiers = ui.input(|i| i.modifiers);
+            v.click_strip(p, i, modifiers, ns == "mixer");
         }
     }
+    let selected = matches!(key, StripKey::Track(i) if i == p.selected_track);
+    let multi_selected = matches!(key, StripKey::Track(i)
+        if i != p.selected_track && v.selected_strips.contains(&i));
     let inner_w = strip.width() - 8.0;
     let sx = strip.left() + 4.0;
     let row = |y: f32, h: f32| Rect::from_min_size(pos2(sx, y), vec2(inner_w, h));
@@ -2573,11 +2852,31 @@ pub fn channel_strip(
                     r.sends,
                     r.send_rows,
                     &mut p.tracks[i].sends,
+                    i,
+                    v,
                     id(ns, (key, "send")),
                     inactive,
                     &aux_buses,
                     &mut nav_bus,
                 );
+                // The send knob's drag could not reach the other strips while `sends` was
+                // borrowed; apply it now, as a multi-strip drag when more than one strip is
+                // selected (Q23).
+                if v.send_drag.as_ref().is_some_and(|d| d.from == i) {
+                    if let Some(d) = v.send_drag.take() {
+                        if d.started {
+                            v.begin_multi_drag(p, DragKind::Send(d.slot), d.from);
+                        }
+                        if v.leading(d.from, DragKind::Send(d.slot)) {
+                            v.apply_multi_drag(p, DragKind::Send(d.slot), d.travel);
+                        } else if let Some(send) = p.tracks[i].sends.get_mut(d.slot) {
+                            send.level = (send.level + d.travel).clamp(0.0, 1.0);
+                        }
+                        if d.stopped {
+                            v.stop_multi_drag(p, DragKind::Send(d.slot));
+                        }
+                    }
+                }
             }
             StripKey::StereoOut => slot(
                 g,
@@ -2687,20 +2986,34 @@ pub fn channel_strip(
             };
             let editable = trim || crate::automation::editable(t, AutoTarget::Pan);
             let m = pan_knob(ui, g, pan_c, id(ns, (key, "pan")), shown, editable);
-            if let (true, Some(value)) = (trim, m.value) {
-                crate::automation::trim_moved(&mut p.tracks[i], AutoTarget::Pan, value);
-                for j in p.group_mates(i, |g| g.pan) {
-                    crate::automation::trim_moved(&mut p.tracks[j], AutoTarget::Pan, value);
-                }
-            } else if let Some(value) = m.value {
-                let delta = value - shown;
-                crate::automation::moved(&mut p.tracks[i], AutoTarget::Pan, value);
-                for j in p.group_mates(i, |g| g.pan) {
-                    let to = p.tracks[j].pan + delta;
-                    crate::automation::moved(&mut p.tracks[j], AutoTarget::Pan, to);
+            // Q23: the same relative pan move on every selected strip, as for the fader.
+            let mut pan_multi = !trim && v.leading(i, DragKind::Pan);
+            if pan_multi {
+                v.apply_multi_drag(p, DragKind::Pan, m.travel);
+            } else if !trim
+                && m.started
+                && m.travel != 0.0
+                && v.begin_multi_drag(p, DragKind::Pan, i)
+            {
+                v.apply_multi_drag(p, DragKind::Pan, m.travel);
+                pan_multi = true;
+            }
+            if !pan_multi {
+                if let (true, Some(value)) = (trim, m.value) {
+                    crate::automation::trim_moved(&mut p.tracks[i], AutoTarget::Pan, value);
+                    for j in p.group_mates(i, |g| g.pan) {
+                        crate::automation::trim_moved(&mut p.tracks[j], AutoTarget::Pan, value);
+                    }
+                } else if let Some(value) = m.value {
+                    let delta = value - shown;
+                    crate::automation::moved(&mut p.tracks[i], AutoTarget::Pan, value);
+                    for j in p.group_mates(i, |g| g.pan) {
+                        let to = p.tracks[j].pan + delta;
+                        crate::automation::moved(&mut p.tracks[j], AutoTarget::Pan, to);
+                    }
                 }
             }
-            if m.stopped {
+            if m.stopped && !v.stop_multi_drag(p, DragKind::Pan) {
                 let playing = p.playing;
                 for j in std::iter::once(i).chain(p.group_mates(i, |g| g.pan)) {
                     crate::automation::released(&mut p.tracks[j], AutoTarget::Pan, beat, playing);
@@ -2810,33 +3123,59 @@ pub fn channel_strip(
         reduction,
         inactive,
     );
-    if let Some(db) = moved.value {
-        match key {
-            StripKey::Track(i) => match send_bus {
-                Some(bus) => set_send_level(&mut p.tracks[i].sends, bus, db),
-                None if crate::automation::trimming(&p.tracks[i], AutoTarget::Volume) => {
-                    crate::automation::trim_moved(&mut p.tracks[i], AutoTarget::Volume, db);
-                    for j in p.group_mates(i, |g| g.volume) {
-                        crate::automation::trim_moved(&mut p.tracks[j], AutoTarget::Volume, db);
+    // Q23: a fader drag that began on a strip in a multi-selection moves the whole selection,
+    // each strip by the same relative dB. Sends-on-Faders and trim drags keep their own rules;
+    // a double-click still resets just this strip.
+    let volume_multi = match key {
+        StripKey::Track(i) => {
+            let plain = send_bus.is_none()
+                && !crate::automation::trimming(&p.tracks[i], AutoTarget::Volume);
+            let mut running = plain && v.leading(i, DragKind::Volume);
+            if running {
+                v.apply_multi_drag(p, DragKind::Volume, moved.travel);
+            } else if plain
+                && moved.started
+                && moved.travel != 0.0
+                && v.begin_multi_drag(p, DragKind::Volume, i)
+            {
+                v.apply_multi_drag(p, DragKind::Volume, moved.travel);
+                running = true;
+            }
+            running
+        }
+        _ => false,
+    };
+    if !volume_multi {
+        if let Some(db) = moved.value {
+            match key {
+                StripKey::Track(i) => match send_bus {
+                    Some(bus) => set_send_level(&mut p.tracks[i].sends, bus, db),
+                    None if crate::automation::trimming(&p.tracks[i], AutoTarget::Volume) => {
+                        crate::automation::trim_moved(&mut p.tracks[i], AutoTarget::Volume, db);
+                        for j in p.group_mates(i, |g| g.volume) {
+                            crate::automation::trim_moved(&mut p.tracks[j], AutoTarget::Volume, db);
+                        }
                     }
-                }
-                None => {
-                    let delta = db - vol_db;
-                    crate::automation::moved(&mut p.tracks[i], AutoTarget::Volume, db);
-                    for j in p.group_mates(i, |g| g.volume) {
-                        let to = p.tracks[j].volume_db + delta;
-                        crate::automation::moved(&mut p.tracks[j], AutoTarget::Volume, to);
+                    None => {
+                        let delta = db - vol_db;
+                        crate::automation::moved(&mut p.tracks[i], AutoTarget::Volume, db);
+                        for j in p.group_mates(i, |g| g.volume) {
+                            let to = p.tracks[j].volume_db + delta;
+                            crate::automation::moved(&mut p.tracks[j], AutoTarget::Volume, to);
+                        }
                     }
-                }
-            },
-            StripKey::StereoOut => p.master_vol = 10f32.powf(db / 20.0).min(2.0),
-            StripKey::Master => {}
+                },
+                StripKey::StereoOut => p.master_vol = 10f32.powf(db / 20.0).min(2.0),
+                StripKey::Master => {}
+            }
         }
     }
-    if let (true, StripKey::Track(i), None) = (moved.stopped, key, send_bus) {
-        let playing = p.playing;
-        for j in std::iter::once(i).chain(p.group_mates(i, |g| g.volume)) {
-            crate::automation::released(&mut p.tracks[j], AutoTarget::Volume, beat, playing);
+    if moved.stopped && !v.stop_multi_drag(p, DragKind::Volume) {
+        if let (StripKey::Track(i), None) = (key, send_bus) {
+            let playing = p.playing;
+            for j in std::iter::once(i).chain(p.group_mates(i, |g| g.volume)) {
+                crate::automation::released(&mut p.tracks[j], AutoTarget::Volume, beat, playing);
+            }
         }
     }
 
@@ -3055,6 +3394,15 @@ pub fn channel_strip(
             strip,
             8.0,
             Stroke::new(1.5, palette::palette().accent),
+            StrokeKind::Inside,
+        );
+    } else if multi_selected && name_style == NameStyle::Coloured {
+        // A strip chosen for a multi-strip gesture (but not the one the Inspector follows) gets
+        // the same ring dimmed, so the group reads at a glance without fighting the focus.
+        g.rect_stroke(
+            strip,
+            8.0,
+            Stroke::new(1.5, palette::palette().accent.gamma_multiply(0.55)),
             StrokeKind::Inside,
         );
     }
@@ -4099,8 +4447,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let g = ui.painter_at(body);
     g.rect_filled(body, 0.0, mixer_bg());
 
-    // Which strips, in order.
+    // Which strips, in order. `strip_order` is the tracks among them, which a Shift-click
+    // range in the Mixer walks.
     let keys = strip_keys(p, v);
+    v.strip_order = keys
+        .iter()
+        .filter_map(|key| match key {
+            StripKey::Track(i) => Some(*i),
+            _ => None,
+        })
+        .collect();
 
     // Handoff §1: strips are 72 px wide, 4 px apart; the wide view keeps the old 96.
     let strip_w = if v.wide { 96.0 } else { 72.0 };
@@ -4207,6 +4563,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
     // The drag handle goes last, so it sits above the toolbar's buttons at the panel's top edge.
     resize_handle(ui, area, &*p, v);
+    // A drag whose strip was not drawn on the mouse-up frame must not linger and move a strip
+    // on the next gesture.
+    if !ui.input(|i| i.pointer.any_down()) {
+        v.send_drag = None;
+        v.drag = None;
+    }
     // A routing change the Mixer refused is said in the status line, like its other notices.
     if let Some(note) = s.mixer.notice.take() {
         s.status = Some(note);
@@ -4261,6 +4623,76 @@ mod tests {
         p.add_track(TrackKind::Aux);
         p.selected_track = 0;
         p
+    }
+
+    /// Three audio strips at `levels`: the multi-strip tests' project.
+    fn three_strips(levels: [f32; 3]) -> Project {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for level in levels {
+            let t = p.add_track(TrackKind::Audio);
+            p.tracks[t].volume_db = level;
+        }
+        p.selected_track = 0;
+        p
+    }
+
+    /// A Cmd/Ctrl click (the command key, as egui reports it on each platform).
+    fn command_click() -> egui::Modifiers {
+        egui::Modifiers {
+            command: true,
+            ..egui::Modifiers::NONE
+        }
+    }
+
+    /// The left of strip `n` as `show` places it (the tests do not scroll the Mixer).
+    fn strip_left_at(n: usize) -> f32 {
+        LABEL_W + 4.0 + n as f32 * (72.0 + GAP)
+    }
+
+    /// The strip's background, left of every control (where a click selects the strip).
+    fn strip_body(n: usize) -> egui::Pos2 {
+        pos2(strip_left_at(n) + 2.0, 420.0)
+    }
+
+    /// The fader cap's x in strip `n`.
+    fn fader_x(n: usize) -> f32 {
+        strip_left_at(n) + 4.0 + 22.0
+    }
+
+    /// The fader cap's y for `db` in the 700-point window the tests draw.
+    fn fader_y(r: &Rows, db: f32) -> f32 {
+        let top = r.fader_top + 8.0;
+        let bottom = (700.0 - 2.0) - 44.0 - 22.0 - 6.0;
+        bottom - db_to_frac(db) * (bottom - top)
+    }
+
+    fn rows_for(p: &Project) -> Rows {
+        let keys: Vec<StripKey> = (0..p.tracks.len())
+            .map(StripKey::Track)
+            .chain([StripKey::StereoOut, StripKey::Master])
+            .collect();
+        rows(TOOLBAR_H, fx_rows_for(p, &keys), send_rows_for(p, &keys))
+    }
+
+    /// Whether a strip-wide ring in `colour` is painted around `strip`.
+    fn has_ring(shapes: &[egui::Shape], strip: Rect, colour: Color32) -> bool {
+        shapes.iter().any(|shape| match shape {
+            egui::Shape::Rect(r) => {
+                (r.rect.center() - strip.center()).length() < 0.5
+                    && (r.rect.width() - strip.width()).abs() < 0.5
+                    && r.stroke.width > 0.0
+                    && r.stroke.color == colour
+            }
+            _ => false,
+        })
+    }
+
+    fn strip_rect(n: usize) -> Rect {
+        Rect::from_min_max(
+            pos2(strip_left_at(n), TOOLBAR_H + 2.0),
+            pos2(strip_left_at(n) + 72.0, 700.0 - 2.0),
+        )
     }
 
     /// Where the fader cap of the first strip sits at `db`, and the rows of the mixer.
@@ -5438,6 +5870,406 @@ mod tests {
             p.tracks.iter().map(|t| t.mute).collect::<Vec<_>>(),
             vec![true, true, false, false],
             "0 returns to its mute; 1 keeps the mute set while Solo All was on"
+        );
+    }
+
+    /// Q23: Cmd-click adds and drops strips, Shift-click takes the range, and the multi-chosen
+    /// strips are visibly ringed without replacing the single strip the Inspector follows.
+    #[test]
+    fn cmd_click_adds_and_drops_and_shift_click_takes_the_range() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(s.mixer.selected_strips, vec![0, 1, 2]);
+        assert_eq!(p.selected_track, 2, "the Inspector follows the last click");
+
+        // The focused strip keeps its accent ring; the others read as chosen with a dimmer one.
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        assert!(
+            has_ring(
+                &shapes,
+                strip_rect(1),
+                palette::palette().accent.gamma_multiply(0.55)
+            ),
+            "a chosen strip is ringed"
+        );
+        assert!(
+            has_ring(&shapes, strip_rect(2), palette::palette().accent),
+            "the focused strip keeps the accent ring"
+        );
+
+        // Cmd-click drops one; dropping the focused strip moves the focus to another chosen one.
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(s.mixer.selected_strips, vec![0, 2]);
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(
+            s.mixer.selected_strips,
+            vec![0],
+            "the focused strip was dropped"
+        );
+        assert_eq!(
+            p.selected_track, 0,
+            "the Inspector moved to the chosen strip"
+        );
+
+        // Shift-click takes the range from the anchor (the last plain click).
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(
+            strip_body(2),
+            egui::Modifiers {
+                shift: true,
+                ..egui::Modifiers::NONE
+            },
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert_eq!(
+            s.mixer.selected_strips,
+            vec![0, 1, 2],
+            "the range is chosen"
+        );
+        assert_eq!(p.selected_track, 2);
+    }
+
+    /// Q23's main case: three strips selected, a 6 dB fader drag on one moves all three by
+    /// 6 dB and keeps their offsets.
+    #[test]
+    fn three_selected_strips_move_together_and_keep_their_offsets() {
+        let mut p = three_strips([-20.0, -10.0, 0.0]);
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(s.mixer.selected_strips, vec![0, 1, 2]);
+
+        let r = rows_for(&p);
+        let x = fader_x(0);
+        let y0 = fader_y(&r, -20.0);
+        let y1 = fader_y(&r, -14.0);
+        h.drag(
+            &[pos2(x, y0), pos2(x, (y0 + y1) / 2.0), pos2(x, y1)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            (p.tracks[0].volume_db - -14.0).abs() < 0.05,
+            "{}",
+            p.tracks[0].volume_db
+        );
+        assert!(
+            (p.tracks[1].volume_db - -4.0).abs() < 0.05,
+            "{}",
+            p.tracks[1].volume_db
+        );
+        assert!(
+            (p.tracks[2].volume_db - 6.0).abs() < 0.05,
+            "{}",
+            p.tracks[2].volume_db
+        );
+    }
+
+    /// Q23: a selected strip that reaches its limit stops there while the others keep moving.
+    #[test]
+    fn a_clamped_strip_stops_at_its_limit_while_the_others_continue() {
+        let mut p = three_strips([0.0, -10.0, -20.0]);
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+
+        let r = rows_for(&p);
+        let x = fader_x(0);
+        let y0 = fader_y(&r, 0.0);
+        let y1 = fader_y(&r, 6.0);
+        h.drag(
+            &[pos2(x, y0), pos2(x, (y0 + y1) / 2.0), pos2(x, y1)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            (p.tracks[0].volume_db - 6.0).abs() < 0.05,
+            "the grabbed strip stopped at its top: {}",
+            p.tracks[0].volume_db
+        );
+        assert!(
+            (p.tracks[1].volume_db - -4.0).abs() < 0.05,
+            "the others kept moving: {}",
+            p.tracks[1].volume_db
+        );
+        assert!(
+            (p.tracks[2].volume_db - -14.0).abs() < 0.05,
+            "{}",
+            p.tracks[2].volume_db
+        );
+    }
+
+    /// Q23: a strip deselected during the drag is let go: it stops moving and the others go on.
+    #[test]
+    fn a_strip_deselected_during_the_drag_is_released() {
+        let mut p = three_strips([-20.0, -10.0, 0.0]);
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+
+        let r = rows_for(&p);
+        let x = fader_x(0);
+        let y0 = fader_y(&r, -20.0);
+        let mid = fader_y(&r, -17.0);
+        let end = fader_y(&r, -14.0);
+        h.press(pos2(x, y0), PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.frame(vec![Event::PointerMoved(pos2(x, mid))], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let stopped_at = p.tracks[2].volume_db;
+        assert!(
+            (stopped_at - 3.0).abs() < 0.2,
+            "strip 2 moved with the group until it was released: {stopped_at}"
+        );
+        s.mixer.selected_strips.retain(|&j| j != 2);
+        h.frame(vec![Event::PointerMoved(pos2(x, end))], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.release(pos2(x, end), PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            (p.tracks[2].volume_db - stopped_at).abs() < 1e-6,
+            "the released strip did not move further: {} vs {stopped_at}",
+            p.tracks[2].volume_db
+        );
+        assert!(
+            (p.tracks[0].volume_db - -14.0).abs() < 0.05,
+            "the others went on: {}",
+            p.tracks[0].volume_db
+        );
+    }
+
+    /// Q23: pan is dragged the same relative way across the selection.
+    #[test]
+    fn a_selected_pan_knob_moves_every_selected_strip() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        p.tracks[0].pan = 0.0;
+        p.tracks[1].pan = 0.5;
+        p.tracks[2].pan = -0.5;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+
+        let r = rows_for(&p);
+        let x = strip_left_at(0) + 36.0;
+        let y = r.pan + 12.0;
+        h.drag(
+            &[pos2(x, y), pos2(x, y - 10.0), pos2(x, y - 20.0)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!((p.tracks[0].pan - 0.2).abs() < 0.01, "{}", p.tracks[0].pan);
+        assert!((p.tracks[1].pan - 0.7).abs() < 0.01, "{}", p.tracks[1].pan);
+        assert!((p.tracks[2].pan - -0.3).abs() < 0.01, "{}", p.tracks[2].pan);
+    }
+
+    /// Q23: a send level is dragged the same relative way; a strip without that send slot is
+    /// skipped silently.
+    #[test]
+    fn a_selected_send_level_knob_moves_every_selected_strip() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        for (k, level) in [0.2, 0.5, 0.8].iter().enumerate() {
+            p.tracks[k].sends = vec![SendSlot {
+                bus: Some(1),
+                level: *level,
+                pre: false,
+            }];
+        }
+        // Strip 2 has no send in slot 0 after all: it must be skipped, not made one.
+        p.tracks[2].sends.clear();
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+
+        let r = rows_for(&p);
+        let x = strip_left_at(0) + 60.0;
+        let y = r.sends + 8.0;
+        h.drag(
+            &[pos2(x, y), pos2(x, y - 12.0), pos2(x, y - 24.0)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            (p.tracks[0].sends[0].level - 0.44).abs() < 0.02,
+            "{}",
+            p.tracks[0].sends[0].level
+        );
+        assert!(
+            (p.tracks[1].sends[0].level - 0.74).abs() < 0.02,
+            "{}",
+            p.tracks[1].sends[0].level
+        );
+        assert!(p.tracks[2].sends.is_empty(), "no send was invented");
+    }
+
+    /// Q23: a muted strip and a frozen strip are skipped silently by the drag, and the strips
+    /// that can move still do.
+    #[test]
+    fn a_multi_drag_skips_muted_and_frozen_strips() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for level in [-20.0, -10.0, 0.0, 0.0] {
+            let t = p.add_track(TrackKind::Audio);
+            p.tracks[t].volume_db = level;
+        }
+        p.selected_track = 0;
+        p.tracks[1].mute = true;
+        p.tracks[2].freeze = Some(crate::model::Freeze {
+            mode: crate::model::FreezeMode::SourceOnly,
+            file: prowave_engine::AudioFile {
+                path: "frozen.wav".into(),
+                sample_rate: 44_100,
+                frames: 1,
+                channels: 2,
+            },
+            fingerprint: 0,
+            start_beat: 0.0,
+            len_beats: 1.0,
+            latency_frames: 0,
+        });
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        for n in 0..4 {
+            let modifiers = if n == 0 {
+                egui::Modifiers::NONE
+            } else {
+                command_click()
+            };
+            h.click_with(strip_body(n), modifiers, |ui| {
+                show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        assert_eq!(s.mixer.selected_strips, vec![0, 1, 2, 3]);
+
+        let r = rows_for(&p);
+        let x = fader_x(0);
+        let y0 = fader_y(&r, -20.0);
+        let y1 = fader_y(&r, -14.0);
+        h.drag(
+            &[pos2(x, y0), pos2(x, (y0 + y1) / 2.0), pos2(x, y1)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            (p.tracks[0].volume_db - -14.0).abs() < 0.05,
+            "{}",
+            p.tracks[0].volume_db
+        );
+        assert_eq!(p.tracks[1].volume_db, -10.0, "the muted strip was skipped");
+        assert_eq!(p.tracks[2].volume_db, 0.0, "the frozen strip was skipped");
+        assert!(
+            (p.tracks[3].volume_db - 6.0).abs() < 0.05,
+            "the other strip moved: {}",
+            p.tracks[3].volume_db
+        );
+    }
+
+    /// Q23: the whole gesture is one undo step, not one per strip.
+    #[test]
+    fn one_undo_step_restores_the_whole_multi_drag() {
+        let mut p = three_strips([-20.0, -10.0, 0.0]);
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        h.click(strip_body(0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(1), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.click_with(strip_body(2), command_click(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let before: Vec<f32> = p.tracks.iter().map(|t| t.volume_db).collect();
+        let mut history = crate::undo::History::new(&p);
+
+        let r = rows_for(&p);
+        let x = fader_x(0);
+        let y0 = fader_y(&r, -20.0);
+        let y1 = fader_y(&r, -14.0);
+        h.drag(
+            &[pos2(x, y0), pos2(x, (y0 + y1) / 2.0), pos2(x, y1)],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(history.record(&p), "the drag is one edit");
+        assert_eq!(
+            history.depths().0,
+            1,
+            "one undo step for the whole multi-strip gesture"
+        );
+        assert!(history.undo(&mut p));
+        assert_eq!(
+            p.tracks.iter().map(|t| t.volume_db).collect::<Vec<_>>(),
+            before,
+            "one undo restored all three strips"
         );
     }
 
