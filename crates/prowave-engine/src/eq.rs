@@ -71,11 +71,15 @@ pub const SPECTRAL_MODE: usize = SPECTRAL_RESOLUTION + 1;
 /// loads with auto gain off. Its meaning and behaviour are the engine's shared one, see
 /// [`crate::fx::AUTO_GAIN_PARAM`] and [`crate::fx::AutoGain`].
 pub const AUTO_GAIN: usize = SPECTRAL_MODE + BANDS;
-/// Parameters the EQ has in all: the twelve bands' fields, then the appended spectral ones, then
-/// Auto Gain. Appending after [`BAND_PARAMS`] keeps every saved parameter index and automation
-/// lane on the same control, and old projects (which stop at 120) load with spectral and auto
-/// gain off.
-pub const PARAMS: usize = AUTO_GAIN + 1;
+/// Q27: the appended Input trim, after Auto Gain.
+pub const INPUT: usize = AUTO_GAIN + 1;
+/// Q27: the appended Output trim, after Input.
+pub const OUTPUT: usize = INPUT + 1;
+/// Parameters the EQ has in all: the twelve bands' fields, the appended spectral ones, Auto
+/// Gain, then the input and output trims. Appending keeps every saved parameter index and
+/// automation lane on the same control, and old projects (which stop at 120) load with
+/// spectral, auto gain and the trims neutral.
+pub const PARAMS: usize = OUTPUT + 1;
 
 /// Where each band setting sits inside its band's [`FIELDS`] parameters.
 pub mod field {
@@ -464,6 +468,9 @@ const fn make_info() -> [ParamInfo; PARAMS] {
     // The appended Auto Gain switch, last of all. Off by default: a project saved before it
     // existed is read literally up to the twelve bands and sounds exactly as it did.
     a[AUTO_GAIN] = crate::fx::AUTO_GAIN_PARAM;
+    // Q27: the input and output trims, appended last (neutral by default).
+    a[INPUT] = p("Input", -30.0, 30.0, 0.0, "dB");
+    a[OUTPUT] = p("Output", -20.0, 20.0, 0.0, "dB");
     a
 }
 
@@ -1969,12 +1976,18 @@ mod tests {
         // resolution and one mode flag per band after them, then Auto Gain last, so no saved
         // index moves.
         assert_eq!(BAND_PARAMS, 120);
-        assert_eq!(PARAMS, 134);
+        // Q27 appends the Input and Output trims after Auto Gain.
+        assert_eq!(PARAMS, 136);
         assert_eq!(SPECTRAL_RESOLUTION, 120);
         assert_eq!(SPECTRAL_MODE, 121);
         assert_eq!(AUTO_GAIN, 133);
         assert_eq!(info()[AUTO_GAIN].name, "Auto Gain");
         assert_eq!(info()[AUTO_GAIN].default, 0.0, "off by default");
+        assert_eq!(INPUT, 134);
+        assert_eq!(OUTPUT, 135);
+        assert_eq!(info()[INPUT].name, "Input");
+        assert_eq!(info()[OUTPUT].name, "Output");
+        assert_eq!(info()[OUTPUT].default, 0.0);
         assert_eq!(info().len(), PARAMS);
         assert_eq!(
             info()[SPECTRAL_RESOLUTION].default,

@@ -133,10 +133,18 @@ const fn pl(name: &'static str, min: f32, max: f32, default: f32, unit: &'static
 /// band mute/solo switches after it: see [`MULTICOMP_MUTE`].) The engine measures the effect's
 /// input and output level and rides a make-up gain; see [`AutoGain`].
 pub const AUTO_GAIN_PARAM: ParamInfo = p("Auto Gain", 0.0, 1.0, 0.0, "");
+/// Q27's appended trims, after each unit's own parameters (and after Auto Gain), so saved
+/// parameter indices and automation lanes never move.
+pub const COMP_INPUT: usize = 7;
+pub const MULTICOMP_INPUT: usize = 20;
+pub const MULTICOMP_OUTPUT: usize = 21;
+pub const GATE_INPUT: usize = 6;
+pub const GATE_OUTPUT: usize = 7;
+pub const LIMIT_OUTPUT: usize = 4;
 
 /// The Channel EQ and the Multi-Band EQ share one twelve-band engine; see [`crate::eq`].
 const EQ_PARAMS: &[ParamInfo] = crate::eq::info();
-const COMP_PARAMS: [ParamInfo; 7] = [
+const COMP_PARAMS: [ParamInfo; 8] = [
     p("Threshold", -60.0, 0.0, -18.0, "dB"),
     p("Ratio", 1.0, 20.0, 3.0, ":1"),
     pl("Attack", 0.1, 100.0, 10.0, "ms"),
@@ -144,11 +152,13 @@ const COMP_PARAMS: [ParamInfo; 7] = [
     p("Make-up", 0.0, 24.0, 0.0, "dB"),
     p("Oversampling", 0.0, 4.0, 0.0, ""),
     AUTO_GAIN_PARAM,
+    // Q27: the input gain stage, appended so no saved index or automation lane moves.
+    p("Input", -30.0, 30.0, 0.0, "dB"),
 ];
 /// The Multi-Band Compressor: three bands with their own threshold, ratio and make-up gain,
 /// the two crossovers between them, one attack and release for all three, Auto Gain, and (last)
 /// a mute and a solo switch per band.
-const MULTICOMP_PARAMS: [ParamInfo; 20] = [
+const MULTICOMP_PARAMS: [ParamInfo; 22] = [
     p("Low Threshold", -60.0, 0.0, -18.0, "dB"),
     p("Low Ratio", 1.0, 20.0, 3.0, ":1"),
     p("Low Gain", 0.0, 24.0, 0.0, "dB"),
@@ -169,6 +179,10 @@ const MULTICOMP_PARAMS: [ParamInfo; 20] = [
     p("Low Solo", 0.0, 1.0, 0.0, ""),
     p("Mid Solo", 0.0, 1.0, 0.0, ""),
     p("High Solo", 0.0, 1.0, 0.0, ""),
+    // Q27: the whole unit's input and output trims, appended after the per-band switches so
+    // every saved index and automation lane keeps its control.
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 /// The appended per-band **Mute** switches of the Multi-Band Compressor: band `b`'s is
 /// `MULTICOMP_MUTE + b` (0: passing, 1: silenced). They are appended after the Auto Gain
@@ -269,19 +283,24 @@ const FILTER_PARAMS: [ParamInfo; 3] = [
     pl("Resonance", 0.5, 10.0, 0.7, ""),
     p("Mode", 0.0, 2.0, 0.0, ""),
 ];
-const GATE_PARAMS: [ParamInfo; 6] = [
+const GATE_PARAMS: [ParamInfo; 8] = [
     p("Threshold", -80.0, 0.0, -50.0, "dB"),
     p("Range", -80.0, 0.0, -60.0, "dB"),
     pl("Attack", 0.1, 50.0, 1.0, "ms"),
     p("Hold", 0.0, 500.0, 50.0, "ms"),
     pl("Release", 5.0, 1000.0, 150.0, "ms"),
     AUTO_GAIN_PARAM,
+    // Q27: input and output trims.
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
-const LIMIT_PARAMS: [ParamInfo; 4] = [
+const LIMIT_PARAMS: [ParamInfo; 5] = [
     p("Gain", 0.0, 24.0, 0.0, "dB"),
     p("Ceiling", -12.0, 0.0, -0.3, "dB"),
     pl("Release", 10.0, 1000.0, 100.0, "ms"),
     AUTO_GAIN_PARAM,
+    // Q27: the output trim after the ceiling; `Gain` above is the input drive.
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 /// A hosted plug-in's parameters: 32 positions from 0 to 1. The app names them and shows
 /// their real ranges from the plug-in's own description.
@@ -830,6 +849,30 @@ impl FxKind {
         self.params()
             .iter()
             .position(|info| info.name == AUTO_GAIN_PARAM.name)
+    }
+
+    /// The appended Input and Output gain parameters of a stock dynamics/EQ unit (Q27), in
+    /// parameter order; `None` where the unit has no such stage of its own. They are applied
+    /// around the unit's DSP in [`Fx::process`], so they are real, automatable controls.
+    pub fn io_gains(self) -> (Option<usize>, Option<usize>) {
+        match self {
+            Self::ChannelEq | Self::MultiEq => {
+                (Some(crate::eq::INPUT), Some(crate::eq::OUTPUT))
+            }
+            Self::Compressor => (Some(COMP_INPUT), None),
+            Self::MultiComp => (Some(MULTICOMP_INPUT), Some(MULTICOMP_OUTPUT)),
+            Self::Gate => (Some(GATE_INPUT), Some(GATE_OUTPUT)),
+            // The Limiter's `Gain` is the input drive; the output trim is appended.
+            Self::Limiter => (None, Some(LIMIT_OUTPUT)),
+            Self::Opto2a => (Some(crate::analog::idx::opto::INPUT), None),
+            Self::BusVca => (Some(crate::analog::idx::bus::INPUT), None),
+            Self::ClassicVca => (Some(crate::analog::idx::dbx::INPUT), None),
+            Self::GraphicEq => (
+                Some(crate::analog::idx::graphic::INPUT),
+                Some(crate::analog::idx::graphic::OUTPUT),
+            ),
+            _ => (None, None),
+        }
     }
 
     /// The parameters of a new effect of this kind.
@@ -2370,6 +2413,16 @@ impl Fx {
         }
         let pr = self.params;
         let sr = self.sr;
+        // Q27: the appended input trim, before the unit's own processing; the output trim is
+        // applied after it (and after Auto Gain, so the user's trim is not compensated back).
+        let (ig, og) = self.kind.io_gains();
+        let (l, r) = match ig {
+            Some(i) => {
+                let g = 10f32.powf(pr[i] / 20.0);
+                (l * g, r * g)
+            }
+            None => (l, r),
+        };
         let (mut ol, mut or) = match &mut self.state {
             State::Eq(s) => s.process(l, r),
             State::Comp(c) => {
@@ -2739,6 +2792,12 @@ impl Fx {
                 ol *= g;
                 or *= g;
             }
+        }
+        // Q27: the appended output trim, the last thing the unit does.
+        if let Some(o) = og {
+            let g = 10f32.powf(pr[o] / 20.0);
+            ol *= g;
+            or *= g;
         }
         // A bad sample (NaN, infinity) never travels on: it becomes silence and the
         // effect's memory is dropped by the caller's next reset.
@@ -4298,6 +4357,12 @@ mod tests {
                 p[i] = 0.0;
             }
         }
+        // Q27: the appended input/output trims are appended too; the golden sound is the one
+        // before them, so they must be neutral (they are set 37 % along otherwise).
+        let (io_in, io_out) = kind.io_gains();
+        for k in [io_in, io_out].into_iter().flatten() {
+            p[k] = 0.0;
+        }
         match kind {
             FxKind::Delay => {
                 p[0] = 40.0;
@@ -4827,5 +4892,103 @@ mod tests {
         let mut none = Pdc::new(0, 0);
         assert_eq!(none.delay_before(0.5, 0.25), (0.5, 0.25));
         assert_eq!(Pdc::new(usize::MAX, 0).lengths().0, 192_000);
+    }
+
+    /// Q27: every stock dynamics/EQ that lacked an input or output trim has one, appended
+    /// after its old parameters (so no saved index or automation lane moved), with the agreed
+    /// ranges.
+    #[test]
+    fn the_appended_input_and_output_trims_are_last_and_in_range() {
+        for (kind, want_in, want_out) in [
+            (FxKind::ChannelEq, true, true),
+            (FxKind::MultiEq, true, true),
+            (FxKind::Compressor, true, false),
+            (FxKind::MultiComp, true, true),
+            (FxKind::Gate, true, true),
+            (FxKind::Limiter, false, true),
+            (FxKind::Opto2a, true, false),
+            (FxKind::BusVca, true, false),
+            (FxKind::ClassicVca, true, false),
+            (FxKind::GraphicEq, true, true),
+        ] {
+            let (i, o) = kind.io_gains();
+            assert_eq!(i.is_some(), want_in, "{kind:?} input");
+            assert_eq!(o.is_some(), want_out, "{kind:?} output");
+            if let Some(i) = i {
+                let info = kind.params()[i];
+                assert_eq!(info.name, "Input", "{kind:?}");
+                assert_eq!((info.min, info.max, info.default), (-30.0, 30.0, 0.0));
+                assert!(i > kind.params().len() - 4, "{kind:?}: appended last");
+            }
+            if let Some(o) = o {
+                let info = kind.params()[o];
+                assert_eq!(info.name, "Output", "{kind:?}");
+                assert_eq!((info.min, info.max, info.default), (-20.0, 20.0, 0.0));
+                assert!(o > kind.params().len() - 4, "{kind:?}: appended last");
+            }
+        }
+        // The older units already had both and keep their own (not duplicated centrally).
+        for kind in [FxKind::Fet76, FxKind::ConsoleEq, FxKind::PultEq] {
+            let names: Vec<&str> = kind.params().iter().map(|p| p.name).collect();
+            assert!(names.contains(&"Input") && names.contains(&"Output"), "{kind:?}");
+            assert_eq!(kind.io_gains(), (None, None), "{kind:?} is not doubled");
+        }
+        // No saved index moved: the old parameters keep their places.
+        assert_eq!(FxKind::Compressor.params()[4].name, "Make-up");
+        assert_eq!(FxKind::Limiter.params()[0].name, "Gain");
+        assert_eq!(FxKind::MultiComp.params()[14].name, "Low Mute");
+        assert_eq!(FxKind::ChannelEq.auto_gain_param(), Some(crate::eq::AUTO_GAIN));
+        assert_eq!(crate::eq::AUTO_GAIN, 133, "the EQ's old indices are untouched");
+    }
+
+    /// Q27: the trims are real, not just parameters — +6 dB at the output measures +6 dB on
+    /// the unit's own output, and +6 dB at the input likewise.
+    #[test]
+    fn six_db_of_output_gain_is_six_db_measured_and_input_gain_is_too() {
+        let kind = FxKind::ChannelEq;
+        let (i, o) = kind.io_gains();
+        let base = kind.defaults();
+        let mut with_out = base;
+        with_out[o.unwrap()] = 6.0;
+        let mut with_in = base;
+        with_in[i.unwrap()] = 6.0;
+        let level = |kind: FxKind, mut fx: Fx| {
+            let mut acc = 0.0f64;
+            let mut n = 0usize;
+            for k in 0..4_800 {
+                let t = k as f32 / 48_000.0;
+                let x = (std::f32::consts::TAU * 1_000.0 * t).sin() * 0.1;
+                let (l, _) = fx.process(x, x);
+                acc += f64::from(l) * f64::from(l);
+                n += 1;
+            }
+            (acc / n as f64).sqrt() as f32
+        };
+        let dry = level(kind, Fx::new(kind, base, false, 48_000.0));
+        let out = level(kind, Fx::new(kind, with_out, false, 48_000.0));
+        let inp = level(kind, Fx::new(kind, with_in, false, 48_000.0));
+        let db = |a: f32, b: f32| 20.0 * (a / b).log10();
+        assert!(
+            (db(out, dry) - 6.0).abs() < 0.05,
+            "output trim: {:.2} dB",
+            db(out, dry)
+        );
+        assert!(
+            (db(inp, dry) - 6.0).abs() < 0.05,
+            "input trim: {:.2} dB",
+            db(inp, dry)
+        );
+        // The analog Graphic 560's appended trims go through the same boundary.
+        let g = FxKind::GraphicEq;
+        let (gi, go) = g.io_gains();
+        let mut flat = g.defaults();
+        flat[gi.unwrap()] = 6.0;
+        let mut boosted = g.defaults();
+        boosted[go.unwrap()] = 6.0;
+        let dry = level(g, Fx::new(g, g.defaults(), false, 48_000.0));
+        let fin = level(g, Fx::new(g, flat, false, 48_000.0));
+        let fout = level(g, Fx::new(g, boosted, false, 48_000.0));
+        assert!((db(fin, dry) - 6.0).abs() < 0.05, "Graphic input: {:.2}", db(fin, dry));
+        assert!((db(fout, dry) - 6.0).abs() < 0.05, "Graphic output: {:.2}", db(fout, dry));
     }
 }

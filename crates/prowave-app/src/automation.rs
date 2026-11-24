@@ -1298,6 +1298,29 @@ mod tests {
         assert_eq!(curve_from_fraction(0.5), 0.0);
     }
 
+    /// Q27: the appended Output trim is an ordinary automation target: a lane at +6 dB writes
+    /// the insert's own parameter.
+    #[test]
+    fn the_appended_io_gain_is_automatable() {
+        let mut p = project();
+        let t = &mut p.tracks[0];
+        t.inserts = vec![crate::model::Insert::new(FxKind::ChannelEq)];
+        let (_, out) = FxKind::ChannelEq.io_gains();
+        let idx = out.unwrap();
+        let target = AutoTarget::Fx {
+            slot: 0,
+            param: idx as u8,
+        };
+        t.auto.set_point(target, 1.0, 0.65);
+        let db = natural(t, target, 0.65);
+        assert!((db - 6.0).abs() < 0.1, "0.65 of -20..20 is +6 dB: {db}");
+        set_control(t, target, db);
+        assert!((t.inserts[0].params[idx] - 6.0).abs() < 0.1);
+        assert_eq!(lane_label(t, target), "Channel EQ · Output");
+        t.auto.mode = AutoMode::Read;
+        assert!(!editable(t, target), "a lane owns the control");
+    }
+
     #[test]
     fn effect_parameters_are_written_played_and_follow_their_effects() {
         let mut p = project();

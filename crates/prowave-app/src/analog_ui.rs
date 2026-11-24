@@ -4041,6 +4041,10 @@ mod tests {
             // drawer: nothing may become a dead control, nor a parameter no control can reach.
             let mut expected: Vec<usize> = live_drawer_params(kind);
             expected.extend_from_slice(drawn);
+            // Q27: the appended Input/Output trims are drawn by the common window panel in
+            // `fx_ui` (it serves every face, including these), not by the analog faceplate.
+            let (io_in, io_out) = kind.io_gains();
+            expected.extend([io_in, io_out].into_iter().flatten());
             expected.sort_unstable();
             expected.dedup();
             let all: Vec<usize> = (0..kind.params().len()).collect();
