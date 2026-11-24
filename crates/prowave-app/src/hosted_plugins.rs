@@ -230,7 +230,9 @@ impl BlockEffect for Hosted {
 pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
     let mut rack = rack();
     rack.slots.push(Slot {
-        in_process: true,
+        // Q30: a plug-in the user asked to run in its own process is sandboxed from the start;
+        // everything else keeps the in-process path (the GPU one, and the one that works today).
+        in_process: !crate::plugin_products::sandboxed(info),
         info: info.clone(),
         name: Box::leak(info.name.clone().into_boxed_str()),
         instance: None,
@@ -493,8 +495,10 @@ fn load(info: &PluginInfo, sample_rate: f32) -> Result<Instance, host::Error> {
     load_as(info, sample_rate, false)
 }
 
-/// Loads a plug-in, in its own process unless `in_process` asks for this one (its window needs
-/// that; the sandbox has no editor support).
+/// Loads a plug-in in its own process unless `in_process` asks for this one. A sandboxed
+/// plug-in's window is drawn by its own process (`Instance::open_editor` →
+/// `sandbox::Remote::open_editor`); one without an editor there says so in its window
+/// ("Its window needs In-process") and the switch beside it is the way to get one.
 fn load_as(info: &PluginInfo, sample_rate: f32, in_process: bool) -> Result<Instance, host::Error> {
     let rate = f64::from(sample_rate);
     #[cfg(not(test))]
@@ -507,13 +511,29 @@ fn load_as(info: &PluginInfo, sample_rate: f32, in_process: bool) -> Result<Inst
     host::load(info, rate, PLUGIN_BLOCK)
 }
 
+/// Asks for `info` to run in a process of its own (or inside Pro Wave again), saves the choice,
+/// and puts it on the slots of that plug-in that are loaded now: the next chain build starts it
+/// the new way. This is the Plugin Manager's checkbox (Q30).
+pub fn set_sandboxed_now(info: &PluginInfo, sandboxed: bool) {
+    crate::plugin_products::set_sandboxed(info, sandboxed);
+    let numbers: Vec<u32> = rack()
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.info.format == info.format && slot.info.id == info.id)
+        .map(|(index, _)| index as u32 + 1)
+        .collect();
+    for number in numbers {
+        set_in_process(number, !sandboxed);
+    }
+}
+
 /// Whether `plugin` runs inside Pro Wave (needed for plug-in windows), and sets that. Changing
 /// it drops the loaded plug-in so the next frame loads it the new way.
 pub fn in_process(plugin: u32) -> bool {
-    rack()
-        .slots
-        .get(plugin as usize)
-        .is_some_and(|s| s.in_process)
+    // Slot numbers are 1-based (see `add` and `with_slot`): `get(plugin)` read the *next* slot,
+    // so the plug-in window's switch showed and changed a different plug-in's state.
+    with_slot(plugin, |slot| slot.in_process).unwrap_or(false)
 }
 
 pub fn set_in_process(plugin: u32, on: bool) {
@@ -523,7 +543,10 @@ pub fn set_in_process(plugin: u32, on: bool) {
         instance.close_editor();
     }
     let mut rack = rack();
-    if let Some(slot) = rack.slots.get_mut(plugin as usize) {
+    if let Some(slot) = (plugin as usize)
+        .checked_sub(1)
+        .and_then(|index| rack.slots.get_mut(index))
+    {
         if slot.in_process != on {
             slot.in_process = on;
             // Its state is kept, so it comes back with its settings.
@@ -1595,9 +1618,18 @@ mod tests {
         let mut alive = slot_for(info("Purity"), None);
         alive.name = "Purity";
         let mut reported = Vec::new();
-        let crashed = |slot: &Slot| slot.name == "NUW";
-        let first = fresh_crashes(&[dead, alive], &reported, crashed);
-        assert_eq!(first, [(1, "NUW".to_string())], "the dead plug-in is named");
+        // An Audio Unit dies the same way once it is sandboxed: the notice names it, not only a
+        // CLAP or VST3 one.
+        let mut au = slot_for(info("NUW x64"), None);
+        au.name = "NUW x64";
+        au.info.format = Format::AudioUnit;
+        let crashed = |slot: &Slot| slot.name == "NUW" || slot.name == "NUW x64";
+        let first = fresh_crashes(&[dead, alive, au], &reported, crashed);
+        assert_eq!(
+            first,
+            [(1, "NUW".to_string()), (3, "NUW x64".to_string())],
+            "the dead plug-ins are named, one of them an Audio Unit"
+        );
         reported.extend(first.iter().map(|(number, _)| *number));
         let (mut dead, alive) = (slot_for(info("NUW"), None), slot_for(info("Purity"), None));
         dead.name = "NUW";
@@ -1607,6 +1639,32 @@ mod tests {
         assert!(again.is_empty(), "and not named a second time: {again:?}");
     }
 
+
+    /// Q30: asking for a plug-in's own process puts it there — the slot made afterwards takes the
+    /// choice, and the slots loaded now follow it.
+    #[test]
+    fn a_plug_in_asked_for_its_own_process_is_run_sandboxed() {
+        let _prefs = crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
+        let mut vst = info("bx_crispytuner");
+        vst.format = Format::Vst3;
+        vst.id = "org.test.bx-crispytuner".to_string();
+        let loaded = add(&vst, None);
+        assert!(in_process(loaded), "in-process by default");
+        crate::plugin_products::set_sandboxed(&vst, true);
+        let later = add(&vst, None);
+        assert!(
+            !in_process(later),
+            "a slot made after the choice runs in its own process"
+        );
+        set_sandboxed_now(&vst, true);
+        assert!(
+            !in_process(loaded),
+            "and the slot that was already loaded follows it"
+        );
+        set_sandboxed_now(&vst, false);
+        assert!(in_process(loaded), "and back to in-process");
+        crate::plugin_products::set_sandboxed(&vst, false);
+    }
     /// `lead-performance`, `Unlimited 134`: 1,565 `refused` warnings in 15 s (~104/s) and
     /// `disk_load` pinned at 1.0000. A chain is built every frame while the engine cannot take
     /// it, and every one of those builds tried to load the plug-in again. A refused plug-in is

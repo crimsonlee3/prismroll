@@ -1409,3 +1409,6 @@ Reopen Recovered Copy = Buka Salinan yang Dipulihkan
 Discard = Buang
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave tidak merespons selama {} detik — mungkin ada plug-in yang menghambat. Karyamu aman; karya itu disimpan sebagai salinan pemulihan.
 Opened the recovered copy of {} = Salinan yang dipulihkan dari {} dibuka
+Process = Proses
+In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = Dalam proses, plug-in mempertahankan jalur GPU dan menggambar jendelanya sendiri; matikan untuk menjalankannya di proses tersendiri, di mana crash memakan slotnya, bukan sesi.
+Its window needs In-process = Jendelanya memerlukan In-process

@@ -1409,3 +1409,6 @@ Reopen Recovered Copy = 重新打开恢复的副本
 Discard = 舍弃
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave 已有 {} 秒无响应 — 可能有插件阻塞。你的工作已安全保存为恢复副本。
 Opened the recovered copy of {} = 已打开 {} 的恢复副本
+Process = 进程
+In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = 进程内保留插件的 GPU 路径并自行绘制窗口；关闭后插件将在独立进程中运行，崩溃只会损失该插件槽，而不会带走整个会话。
+Its window needs In-process = 其窗口需要在进程内运行

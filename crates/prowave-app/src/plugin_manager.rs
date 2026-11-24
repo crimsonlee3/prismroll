@@ -31,8 +31,10 @@ pub static SHOT_OPEN_LADSPA: std::sync::atomic::AtomicBool =
 
 /// The width of the Menus column: the "Hidden" mark and the "Menus" mark.
 const MENUS_COLUMN: f32 = 92.0;
-/// The widths of the Type, Manufacturer, Latency and Menus columns; Name takes the rest.
-const COLUMNS: [f32; 4] = [78.0, 150.0, 64.0, MENUS_COLUMN];
+/// The width of the Process column: the per-plug-in "run in its own process" switch (Q30).
+const PROCESS_COLUMN: f32 = 92.0;
+/// The widths of the Type, Manufacturer, Latency, Menus and Process columns; Name takes the rest.
+const COLUMNS: [f32; 5] = [78.0, 150.0, 64.0, MENUS_COLUMN, PROCESS_COLUMN];
 
 /// The narrowest a column may become when the window is narrow.
 const MIN_COLUMN: f32 = 46.0;
@@ -44,13 +46,13 @@ const MIN_COLUMN: f32 = 46.0;
 /// the window: the Menus column carries the mark that says a format is left out of the plug-in
 /// menus, and that mark (with the way back in) must be on screen at the size the window opens at
 /// on any machine, not only on a wide one.
-fn column_widths(available: f32) -> [f32; 5] {
+fn column_widths(available: f32) -> [f32; 6] {
     let fixed = COLUMNS.iter().sum::<f32>();
     let room = (available - 120.0 - 24.0).max(200.0);
     let scale = (room / fixed).clamp(0.55, 1.0);
     let columns = COLUMNS.map(|width| (width * scale).max(MIN_COLUMN));
     let name = (available - columns.iter().sum::<f32>() - 24.0).max(80.0);
-    [name, columns[0], columns[1], columns[2], columns[3]]
+    [name, columns[0], columns[1], columns[2], columns[3], columns[4]]
 }
 
 /// One cell of a fixed width, its content in a left-to-right row.
@@ -66,7 +68,7 @@ fn cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// One row of the table: five cells, the first as wide as what is left.
-fn row(ui: &mut egui::Ui, cells: [egui::RichText; 5]) {
+fn row(ui: &mut egui::Ui, cells: [egui::RichText; 6]) {
     ui.horizontal(|ui| {
         for (text, width) in cells.into_iter().zip(column_widths(ui.available_width())) {
             cell(ui, width, |ui| {
@@ -126,6 +128,8 @@ struct Entry {
     menus: Menus,
     /// The file is x86_64 with no arm64 slice: it cannot load on this Mac.
     intel_only: bool,
+    /// The plug-in this row is (None for a LADSPA effect): the Process switch asks about it.
+    plugin: Option<hosted_plugins::PluginInfo>,
     /// The product and format a click on "Hidden from menus" asks the menus for (none for a
     /// LADSPA effect, which has one format and no such choice).
     choice: Option<(Product, hosted_plugins::Format)>,
@@ -164,6 +168,7 @@ fn entries(hosted: &[hosted_plugins::PluginInfo], ladspa: &plugins::Catalog) -> 
                 vendor: info.vendor.clone(),
                 menus,
                 intel_only: crate::hosted_plugins::is_intel_only(info),
+                plugin: Some(info.clone()),
                 choice: (menus == Menus::Hidden).then(|| (product, info.format)),
             }
         })
@@ -175,6 +180,7 @@ fn entries(hosted: &[hosted_plugins::PluginInfo], ladspa: &plugins::Catalog) -> 
         latency: String::new(),
         menus: Menus::Only,
         intel_only: false,
+        plugin: None,
         choice: None,
     }));
     all.sort_by_cached_key(|e| (e.vendor.to_lowercase(), e.name.to_lowercase()));
@@ -222,6 +228,23 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry) -> bool {
                     .clicked();
             }
             Menus::Only => {}
+        });
+        cell(ui, widths[5], |ui| {
+            // Q30: off keeps today's in-process path (GPU, the window's own drawing); on runs
+            // the plug-in in a process of its own, where a crash costs its slot, not the
+            // session. Remembered with the other plug-in preferences.
+            if let Some(info) = &entry.plugin {
+                let mut inside = !crate::plugin_products::sandboxed(info);
+                if ui
+                    .checkbox(&mut inside, "In-process")
+                    .on_hover_text(tr(
+                        "In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session.",
+                    ))
+                    .changed()
+                {
+                    crate::hosted_plugins::set_sandboxed_now(info, !inside);
+                }
+            }
         });
     });
     asked
@@ -403,6 +426,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         head(tr("Manufacturer")),
                         head(tr("Latency")),
                         head(tr("Menus")),
+                        head(tr("Process")),
                     ],
                 );
                 ui.separator();
@@ -684,6 +708,36 @@ mod tests {
         assert!(
             h.find_label_rect("Intel-only: cannot load on this Mac").is_some(),
             "the row says the plug-in cannot load on this Mac"
+        );
+    }
+
+    /// Q30: the per-plug-in process switch is on its row in the Plugin Manager, where the whole
+    /// list is met, and the plug-in preferences remember it.
+    #[test]
+    fn the_manager_offers_a_plug_in_its_own_process() {
+        let _prefs = prefs_for_tests(Prefs::default());
+        let vst = PluginInfo {
+            format: Format::Vst3,
+            id: "com.brainworx.bx-crispytuner".into(),
+            name: "bx_crispytuner".into(),
+            vendor: "Brainworx".into(),
+            path: PathBuf::from("/plug-ins/bx.vst3"),
+            instrument: false,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![vst.clone()]);
+        let p = crate::model::Project::demo();
+        let mut s = UiState::new();
+        s.show_plugin_manager = true;
+        let mut h = crate::ui_test::Harness::new(1000.0, 600.0);
+        h.record_widgets();
+        h.settle(|ui| show(ui.ctx(), &p, &mut s));
+        assert!(
+            h.find_label_rect("In-process").is_some(),
+            "the row carries the process switch"
+        );
+        assert!(
+            !crate::plugin_products::sandboxed(&vst),
+            "and it starts in-process"
         );
     }
 }

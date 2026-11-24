@@ -23,7 +23,7 @@
 //! the settings file the other view preferences use (see `palette.rs`).
 use crate::hosted_plugins::{Format, PluginInfo};
 use crate::i18n::tr;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -35,6 +35,8 @@ const SETTINGS_FILE: &str = "appearance.txt";
 const HIDE_KEY: &str = "hide_duplicate_plugins";
 /// `plugin_menus_format = AU<TAB>maker<TAB>name<TAB>effect|instrument`, once per chosen product.
 const FORMAT_KEY: &str = "plugin_menus_format";
+/// `plugin_sandbox = VST3<TAB>identifier`, once per plug-in asked to run in its own process.
+const SANDBOX_KEY: &str = "plugin_sandbox";
 
 /// A plug-in as a person knows it: the manufacturer and the name, whichever formats it is
 /// installed in. `Ord` so the choices can be kept in a `BTreeMap` (the settings file's order).
@@ -268,6 +270,10 @@ pub struct Prefs {
     pub hide_duplicates: bool,
     /// The formats the user picked in the Plugin Manager, by product.
     pub chosen: BTreeMap<Product, Format>,
+    /// The plug-ins asked to run in a process of their own (Q30): a plug-in that crashes then
+    /// costs its slot, not the session. Off unless asked for — in-process keeps the GPU path
+    /// and the window's own drawing, so the default stays what works today.
+    pub sandboxed: BTreeSet<(String, String)>,
 }
 
 impl Default for Prefs {
@@ -275,6 +281,7 @@ impl Default for Prefs {
         Self {
             hide_duplicates: true,
             chosen: BTreeMap::new(),
+            sandboxed: BTreeSet::new(),
         }
     }
 }
@@ -286,6 +293,9 @@ impl Prefs {
             "{HIDE_KEY} = {}\n",
             if self.hide_duplicates { "on" } else { "off" }
         );
+        for (format, id) in &self.sandboxed {
+            out.push_str(&format!("{SANDBOX_KEY} = {format}\t{}\n", field(id)));
+        }
         for (product, format) in &self.chosen {
             out.push_str(&format!(
                 "{FORMAT_KEY} = {}\t{}\t{}\t{}\n",
@@ -330,6 +340,14 @@ impl Prefs {
                         },
                         format,
                     );
+                }
+                SANDBOX_KEY => {
+                    let Some((format, id)) = value.split_once('\t') else {
+                        continue;
+                    };
+                    if from_tag(format).is_some() && !id.is_empty() {
+                        prefs.sandboxed.insert((format.to_string(), id.to_string()));
+                    }
                 }
                 _ => {}
             }
@@ -393,7 +411,7 @@ fn merged(existing: &str, prefs: &Prefs) -> String {
     let mut out = String::new();
     for line in existing.lines() {
         let key = line.split('=').next().unwrap_or("").trim();
-        if key == HIDE_KEY || key == FORMAT_KEY || line.trim().is_empty() {
+        if key == HIDE_KEY || key == FORMAT_KEY || key == SANDBOX_KEY || line.trim().is_empty() {
             continue;
         }
         out.push_str(line);
@@ -422,6 +440,27 @@ pub fn set_hide_duplicates(on: bool) {
     let mut prefs = current();
     if prefs.hide_duplicates != on {
         prefs.hide_duplicates = on;
+        prefs.save();
+    }
+}
+
+/// Whether the user asked for `info` to run in a process of its own (Q30). Off by default.
+pub fn sandboxed(info: &PluginInfo) -> bool {
+    let key = (tag(info.format).to_string(), info.id.clone());
+    current().sandboxed.contains(&key)
+}
+
+/// Asks for `info` to run in a process of its own, and saves the choice. The caller re-loads
+/// the plug-ins it applies to (see `hosted_plugins::set_sandboxed_now`).
+pub fn set_sandboxed(info: &PluginInfo, on: bool) {
+    let mut prefs = current();
+    let key = (tag(info.format).to_string(), info.id.clone());
+    let changed = if on {
+        prefs.sandboxed.insert(key)
+    } else {
+        prefs.sandboxed.remove(&key)
+    };
+    if changed {
         prefs.save();
     }
 }
@@ -501,6 +540,33 @@ mod tests {
         }
     }
 
+
+    /// Q30: a plug-in can be asked to run in a process of its own, the choice is remembered with
+    /// the other plug-in preferences, and it is **off** by default (in-process is what works).
+    #[test]
+    fn a_plug_ins_own_process_choice_round_trips_and_is_off_by_default() {
+        let _prefs = prefs_for_tests(Prefs::default());
+        let info = vst3("bx_crispytuner", "Brainworx");
+        assert!(!sandboxed(&info), "in-process by default");
+        set_sandboxed(&info, true);
+        assert!(sandboxed(&info), "asked for its own process");
+        set_sandboxed(&info, false);
+        assert!(!sandboxed(&info), "and back again");
+
+        let mut prefs = Prefs::default();
+        prefs.sandboxed.insert(("VST3".to_string(), "com.brainworx.bx".to_string()));
+        let text = prefs.to_text();
+        assert!(
+            text.contains("plugin_sandbox = VST3\tcom.brainworx.bx"),
+            "the choice is written with the other plug-in preferences: {text:?}"
+        );
+        assert_eq!(Prefs::parse(&text), prefs, "and reads back");
+        assert_eq!(
+            Prefs::parse("plugin_sandbox = nonsense-without-a-tab\n").sandboxed.len(),
+            0,
+            "a broken line is not a choice"
+        );
+    }
     #[test]
     fn grouping_a_product_installed_as_an_audio_unit_and_a_vst3_is_one_entry() {
         let _prefs = prefs_for_tests(Prefs::default());
@@ -695,6 +761,7 @@ mod tests {
         let mut prefs = Prefs {
             hide_duplicates: false,
             chosen: BTreeMap::new(),
+            sandboxed: BTreeSet::new(),
         };
         prefs
             .chosen
@@ -730,6 +797,7 @@ mod tests {
         let prefs = Prefs {
             hide_duplicates: false,
             chosen: BTreeMap::new(),
+            sandboxed: BTreeSet::new(),
         };
         let existing = "palette = classic\nhide_duplicate_plugins = on\ncolour_strips = off\n\n";
         let text = merged(existing, &prefs);

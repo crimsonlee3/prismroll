@@ -1409,3 +1409,6 @@ Reopen Recovered Copy = 復元されたコピーを開く
 Discard = 破棄
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave が {} 秒間応答しませんでした — プラグインがブロックしている可能性があります。作業は安全です。リカバリコピーとして保存されていました。
 Opened the recovered copy of {} = 復元された {} のコピーを開きました
+Process = プロセス
+In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = インプロセスではプラグインが GPU パスと自身のウィンドウ描画を保ちます。オフにすると専用プロセスで実行され、クラッシュしてもそのスロットだけが失われ、セッションは失われません。
+Its window needs In-process = このウィンドウにはインプロセスが必要です

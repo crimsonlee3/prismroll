@@ -6345,6 +6345,7 @@ fn plugin_window(
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             // Logic's View menu: Controls is this window, Editor the plug-in's.
+                            let sandboxed = !crate::hosted_plugins::in_process(insert.hosted);
                             let has_editor =
                                 !crashed && instance.as_ref().is_some_and(|i| i.has_editor());
                             if has_editor {
@@ -6352,6 +6353,16 @@ fn plugin_window(
                                 if ui.add(egui::Button::new(label)).clicked() {
                                     to_editor = true;
                                 }
+                            } else if sandboxed && !crashed {
+                                // A sandboxed plug-in draws its window in its own process (see
+                                // `Instance::open_editor` → `sandbox::Remote`). One that has no
+                                // editor there can only be shown in-process, and that is a
+                                // choice the user makes (the switch above): never silent.
+                                ui.label(
+                                    RichText::new(tr("Its window needs In-process"))
+                                        .size(9.5)
+                                        .color(dim()),
+                                );
                             }
                             ui.label(RichText::new("Controls").size(10.5).color(dim()));
                         });

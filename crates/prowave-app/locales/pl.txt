@@ -1409,3 +1409,6 @@ Reopen Recovered Copy = Otwórz odzyskaną kopię
 Discard = Odrzuć
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = Pro Wave nie odpowiadał przez {} sekund — być może blokuje go wtyczka. Twoja praca jest bezpieczna; była zapisywana jako kopia odzyskiwania.
 Opened the recovered copy of {} = Otwarto odzyskaną kopię {}
+Process = Proces
+In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = W procesie wtyczka zachowuje ścieżkę GPU i sama rysuje swoje okno; wyłącz, aby uruchomić ją w osobnym procesie, gdzie awaria kosztuje jej slot, a nie sesję.
+Its window needs In-process = Jego okno wymaga trybu w procesie

@@ -1409,3 +1409,6 @@ Reopen Recovered Copy = Reabrir a cópia recuperada
 Discard = Descartar
 Pro Wave was not responding for {} seconds — a plug-in may be blocking. Your work is safe; it was being saved as a recovery copy. = O Pro Wave não respondeu por {} segundos — um plug-in pode estar bloqueando. Seu trabalho está seguro; ele estava sendo salvo como cópia de recuperação.
 Opened the recovered copy of {} = Cópia recuperada de {} aberta
+Process = Processo
+In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = Em processo, o plug-in mantém o caminho de GPU e o desenho da própria janela; desative para executá-lo em um processo próprio, onde uma falha custa seu slot e não a sessão.
+Its window needs In-process = A janela dele precisa de Em processo
