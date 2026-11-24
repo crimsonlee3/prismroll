@@ -900,3 +900,28 @@ surface that shows a track's name:
 - Double-clicking a **region** name still renames the region (that is the existing behaviour and it must
   not change under this gesture).
 
+---
+
+## Q36 — Traven is delivering new DSP for the analog-modelled stock units (same faceplates)
+
+> "ill be delivering some new code for the analog modeled stock plugins" … "(same faceplates, new sound) for now."
+
+DSP only: **FET 76, Opto 2A, Bus VCA, Classic VCA, Console 73, Graphic 560, Pult/Tube EQ** keep their boards
+(`plugin-design/round2/*.dc.html`, drawn by `analog_ui.rs`) and change inside. The models live in
+`crates/prowave-engine/src/analog.rs`, `pult_eq.rs`, `eq.rs`, with parameters declared in `fx.rs`.
+
+Rules for landing it:
+1. **Parameter order is frozen.** Q27/Q34 appended Input/Output after each unit's existing parameters so no
+   saved automation lane moved. New controls append; nothing existing moves without a migration.
+2. **Audio-thread rules**: no allocation, no lock, no syscall inside `process()`.
+3. **`claude/ANALOG-LOGIC-CONVERSION.md` is the contract** for what each unit must do: clean models null to
+   ≤ −60 dB against the reference render; saturating models match the gain-reduction curve within 0.5 dB and
+   the harmonic profile within 3 dB up to the 5th harmonic. A model that changes a unit's sound **on purpose**
+   updates those numbers with the before/after written down, not by deleting the test.
+4. **The bypassed golden test stays**: a bypassed unit must remain byte-identical, or a "new sound" becomes a
+   change to every project that has the unit switched off.
+
+**Prerequisite in flight:** an A/B harness (`analog_ab`) that renders the same signal through the old and the
+new model and reports the null depth, the gain-reduction curve delta and the harmonic profile, so a delivery is
+measured in minutes rather than argued about.
+
