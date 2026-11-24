@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = Salinan yang dipulihkan dari {} dibuka
 Process = Proses
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = Dalam proses, plug-in mempertahankan jalur GPU dan menggambar jendelanya sendiri; matikan untuk menjalankannya di proses tersendiri, di mana crash memakan slotnya, bukan sesi.
 Its window needs In-process = Jendelanya memerlukan In-process
+No Input = Tanpa input

@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = Otwarto odzyskaną kopię {}
 Process = Proces
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = W procesie wtyczka zachowuje ścieżkę GPU i sama rysuje swoje okno; wyłącz, aby uruchomić ją w osobnym procesie, gdzie awaria kosztuje jej slot, a nie sesję.
 Its window needs In-process = Jego okno wymaga trybu w procesie
+No Input = Brak wejścia

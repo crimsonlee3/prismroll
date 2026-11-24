@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = 復元された {} のコピーを開きまし
 Process = プロセス
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = インプロセスではプラグインが GPU パスと自身のウィンドウ描画を保ちます。オフにすると専用プロセスで実行され、クラッシュしてもそのスロットだけが失われ、セッションは失われません。
 Its window needs In-process = このウィンドウにはインプロセスが必要です
+No Input = 入力なし

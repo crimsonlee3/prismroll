@@ -122,6 +122,8 @@ pub enum AudioError {
     /// The container does not report a length, so the clip length is unknown.
     UnknownLength,
     NoTrack,
+    /// The strip takes no input, so there is nothing to capture.
+    NoInput,
 }
 
 impl std::fmt::Display for AudioError {
@@ -131,6 +133,7 @@ impl std::fmt::Display for AudioError {
             Self::Decode(e) => write!(f, "decode error: {e}"),
             Self::UnknownLength => write!(f, "file length unknown"),
             Self::NoTrack => write!(f, "no audio track in file"),
+            Self::NoInput => write!(f, "the strip has no input"),
         }
     }
 }

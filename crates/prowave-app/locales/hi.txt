@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = {} की पुनर्प्राप्त
 Process = प्रक्रिया
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = इन-प्रोसेस में प्लग-इन अपना GPU पथ और अपनी विंडो की ड्राइंग रखता है; इसे अपनी अलग प्रक्रिया में चलाने के लिए बंद करें, जहाँ क्रैश उसका स्लॉट लेता है, सत्र नहीं।
 Its window needs In-process = इसकी विंडो के लिए इन-प्रोसेस चाहिए
+No Input = कोई इनपुट नहीं

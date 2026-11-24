@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = Palautettu kopio {} avattu
 Process = Prosessi
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = Prosessissa liitännäinen säilyttää GPU-polun ja piirtää oman ikkunansa; poista käytöstä ajaaksesi sen omassa prosessissaan, jolloin kaatuminen maksaa sen slottinsa eikä istuntoa.
 Its window needs In-process = Sen ikkuna vaatii Prosessissa-tilan
+No Input = Ei sisääntuloa

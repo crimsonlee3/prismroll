@@ -48,7 +48,9 @@ pub mod idx {
         pub const PEAK_REDUCTION: usize = 0;
         pub const GAIN: usize = 1;
         pub const MODE: usize = 2;
-        pub const COUNT: usize = 3;
+        /// Q27: the appended input trim.
+        pub const INPUT: usize = 3;
+        pub const COUNT: usize = 4;
     }
     /// Bus VCA.
     pub mod bus {
@@ -58,7 +60,9 @@ pub mod idx {
         pub const RELEASE: usize = 3;
         pub const MAKEUP: usize = 4;
         pub const SC_HPF: usize = 5;
-        pub const COUNT: usize = 6;
+        /// Q27: the appended input trim.
+        pub const INPUT: usize = 6;
+        pub const COUNT: usize = 7;
     }
     /// Classic VCA (dbx layout).
     pub mod dbx {
@@ -67,7 +71,9 @@ pub mod idx {
         pub const OUTPUT: usize = 2;
         pub const OVEREASY: usize = 3;
         pub const STEREO: usize = 4;
-        pub const COUNT: usize = 5;
+        /// Q27: the appended input trim.
+        pub const INPUT: usize = 5;
+        pub const COUNT: usize = 6;
     }
     /// Console 73.
     pub mod console {
@@ -91,7 +97,10 @@ pub mod idx {
         /// The ten band gains are parameters 0 to 9, low to high.
         pub const BANDS: usize = 10;
         pub const IN: usize = 10;
-        pub const COUNT: usize = 11;
+        /// Q27: the appended input and output trims.
+        pub const INPUT: usize = 11;
+        pub const OUTPUT: usize = 12;
+        pub const COUNT: usize = 13;
     }
 }
 
@@ -166,6 +175,7 @@ pub const OPTO_PARAMS: [ParamInfo; idx::opto::COUNT] = [
     p("Peak Reduction", 0.0, 100.0, 50.0, ""),
     p("Gain", 0.0, 100.0, 50.0, ""),
     p("Mode", 0.0, 1.0, 0.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
 ];
 
 /// Bus VCA's parameters: the six faceplate controls of the classic bus compressor
@@ -177,6 +187,7 @@ pub const BUS_PARAMS: [ParamInfo; idx::bus::COUNT] = [
     p("Release", 0.0, 4.0, 2.0, ""),
     p("Make-up", 0.0, 15.0, 0.0, "dB"),
     p("SC HPF", 0.0, 1.0, 0.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
 ];
 
 /// Classic VCA's parameters: threshold, compression, output gain, over-easy and stereo
@@ -187,6 +198,7 @@ pub const DBX_PARAMS: [ParamInfo; idx::dbx::COUNT] = [
     p("Output", -20.0, 20.0, 0.0, "dB"),
     p("OverEasy", 0.0, 1.0, 0.0, ""),
     p("Stereo", 0.0, 1.0, 1.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
 ];
 
 /// Console 73's parameters: the three-band console EQ with its stepped frequencies
@@ -220,6 +232,8 @@ pub const GRAPHIC_PARAMS: [ParamInfo; idx::graphic::COUNT] = [
     p("8 kHz", -12.0, 12.0, 0.0, "dB"),
     p("16 kHz", -12.0, 12.0, 0.0, "dB"),
     p("In", 0.0, 1.0, 1.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 
 fn pick(list: &[f32], v: f32) -> f32 {

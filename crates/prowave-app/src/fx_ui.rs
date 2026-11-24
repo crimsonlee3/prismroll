@@ -364,6 +364,21 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                         &mut edits,
                     );
                 }
+                // Q27: the appended Input and Output trims of a stock unit, in one place for
+                // every face (the EQ has no knob rack, the analog units draw their own
+                // faceplates), so they are always reachable and automatable.
+                io_knobs(
+                    ui,
+                    win,
+                    &mut edited,
+                    track,
+                    ti,
+                    slot,
+                    beat,
+                    accent,
+                    &mut view,
+                    &mut edits,
+                );
                 bottom_bar(
                     ui,
                     win,
@@ -2156,6 +2171,91 @@ fn auto_gain_widget(
 /// The glass control panel at the bottom: the 2–5 main knobs, plus an Advanced reveal for the
 /// effects with more parameters than fit on the face.
 #[allow(clippy::too_many_arguments)]
+/// Q27: the appended Input and Output trims of a stock dynamics/EQ unit, in one small panel at
+/// the window's top right. They go through the same parameter/automation path as every knob.
+#[allow(clippy::too_many_arguments)]
+fn io_knobs(
+    ui: &mut Ui,
+    win: Rect,
+    insert: &mut Insert,
+    track: &Track,
+    ti: usize,
+    slot: usize,
+    beat: f64,
+    accent: Color32,
+    view: &mut FxView,
+    edits: &mut Vec<Edit>,
+) {
+    let (i, o) = insert.kind.io_gains();
+    let params = insert.kind.params();
+    let mut cells: Vec<(usize, &ParamInfo)> = Vec::new();
+    if let Some(k) = i.and_then(|k| params.get(k).map(|info| (k, info))) {
+        cells.push(k);
+    }
+    if let Some(k) = o.and_then(|k| params.get(k).map(|info| (k, info))) {
+        cells.push(k);
+    }
+    if cells.is_empty() {
+        return;
+    }
+    let size = fx_look::KNOB_SIZE;
+    let gap = 10.0;
+    let width = cells.len() as f32 * size + (cells.len().saturating_sub(1)) as f32 * gap + 16.0;
+    let row_h = size + 27.0;
+    let panel = Rect::from_min_size(
+        pos2(win.right() - 16.0 - width, win.top() + fx_look::TOP_BAR_H + 8.0),
+        egui::vec2(width, row_h + 8.0),
+    );
+    fx_look::glass(&ui.painter_at(win), panel, fx_look::RADIUS_PANEL);
+    for (n, (k, info)) in cells.iter().enumerate() {
+        let target = AutoTarget::Fx {
+            slot: slot as u8,
+            param: *k as u8,
+        };
+        let played = track.auto.played(target, beat);
+        let value = played
+            .map(|v| info.from_norm(v))
+            .unwrap_or(insert.params[*k]);
+        let locked = played.is_some() || !automation::editable(track, target);
+        let automated = !track.auto.lane(target).is_empty();
+        let cell = Rect::from_min_size(
+            pos2(
+                panel.left() + 8.0 + n as f32 * (size + gap),
+                panel.top() + 6.0,
+            ),
+            egui::vec2(size, row_h),
+        );
+        let mut knob_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(cell)
+                .layout(Layout::top_down(Align::Center))
+                .id_salt(("fx_io_knob", slot, *k)),
+        );
+        let change = param_knob(
+            &mut knob_ui,
+            info,
+            value,
+            locked,
+            automated,
+            accent,
+            insert.kind,
+            None,
+            size,
+            *k,
+            ti,
+            slot,
+            view,
+        );
+        if let Some((value, ended)) = change {
+            edits.push(Edit {
+                param: *k,
+                value,
+                ended,
+            });
+        }
+    }
+}
+
 fn control_panel(
     ui: &mut Ui,
     win: Rect,
@@ -2200,8 +2300,10 @@ fn control_panel(
     // The window draws a few controls itself: the bottom bar's Oversampling selector and the
     // Tape Delay's Sync/Division, which live in the delay display. They must not turn into
     // knobs as well, so the rack shows every other parameter (in parameter order, unchanged).
+    let (io_in, io_out) = insert.kind.io_gains();
     let knobs: Vec<usize> = (0..params.len())
         .filter(|param| !drawn_elsewhere(insert.kind, *param))
+        .filter(|param| Some(*param) != io_in && Some(*param) != io_out)
         .collect();
     let n = knobs.len();
     if n == 0 {

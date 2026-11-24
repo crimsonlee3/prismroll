@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = Wiederhergestellte Kopie von {} geöffnet
 Process = Prozess
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = Im Prozess behält das Plug-in seinen GPU-Pfad und zeichnet sein Fenster selbst; ausschalten, um es in einem eigenen Prozess laufen zu lassen — ein Absturz kostet dann seinen Slot, nicht die Sitzung.
 Its window needs In-process = Sein Fenster braucht „Im Prozess“
+No Input = Kein Eingang

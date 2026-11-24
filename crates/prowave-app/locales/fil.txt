@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = Nabuksan ang naibalik na kopya ng {}
 Process = Proseso
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = Kapag in-process, pinapanatili ng plug-in ang GPU path at ang sariling pagguhit ng window; i-off ito para patakbuhin ito sa sariling proseso, kung saan ang pag-crash ay kumakain ng slot nito at hindi ng session.
 Its window needs In-process = Kailangan ng window nito ang In-process
+No Input = Walang input

@@ -339,6 +339,8 @@ pub struct TrackDoc {
     /// record it and the next one as a stereo pair.
     pub input: u16,
     pub input_stereo: bool,
+    /// Q27: the strip takes no input at all; `input`/`input_stereo` are then ignored.
+    pub input_none: bool,
     /// The bus the track plays into; 0 is Stereo Out.
     pub output: u16,
     /// The bus an Aux track was made to listen to; 0 is the bus of its rank among the Aux
@@ -639,6 +641,7 @@ impl Default for TrackDoc {
             icon: None,
             input: 0,
             input_stereo: false,
+            input_none: false,
             output: 0,
             aux_bus: 0,
             midi_fx: Vec::new(),

@@ -686,8 +686,10 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             icon: t.icon.map(|k| k.name().to_string()),
             input: match t.input {
                 InputSource::Mono(c) | InputSource::Stereo(c) => c,
+                InputSource::None => 0,
             },
             input_stereo: matches!(t.input, InputSource::Stereo(_)),
+            input_none: matches!(t.input, InputSource::None),
             output: t.output,
             aux_bus: t.aux_bus,
             groove: t.params.groove,
@@ -1112,7 +1114,11 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
                 .icon
                 .as_deref()
                 .and_then(crate::track_icons::IconKind::from_name),
-            input: input_source(t.input, t.input_stereo),
+            input: if t.input_none {
+                InputSource::None
+            } else {
+                input_source(t.input, t.input_stereo)
+            },
             output: if usize::from(t.output) <= prowave_engine::MAX_BUSES {
                 t.output
             } else {
@@ -4002,5 +4008,37 @@ mod output_format_tests {
             q.master_format(),
             crate::channel_format::ChannelFormat::Mono
         );
+    }
+}
+
+
+#[cfg(test)]
+mod q27_tests {
+    use super::*;
+
+    /// Q27: "No Input" survives saving and reopening, and so does the appended output trim.
+    #[test]
+    fn no_input_and_the_appended_output_gain_survive_a_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut p = Project::demo();
+        p.tracks[0].input = prowave_engine::InputSource::None;
+        p.tracks[0].inserts.clear();
+        p.tracks[0]
+            .inserts
+            .push(crate::model::Insert::new(prowave_engine::FxKind::ChannelEq));
+        let (_, out) = prowave_engine::FxKind::ChannelEq.io_gains();
+        let out = out.unwrap();
+        let last = p.tracks[0].inserts.len() - 1;
+        p.tracks[0].inserts[last].params[out] = 6.0;
+        let path = save_project(&p, &dir.path().join("q27")).unwrap();
+        let (q, _) = open_project(&path, &ctx).unwrap();
+        assert_eq!(q.tracks[0].input, prowave_engine::InputSource::None);
+        let ins = q.tracks[0]
+            .inserts
+            .iter()
+            .find(|i| i.kind == prowave_engine::FxKind::ChannelEq)
+            .expect("the EQ came back");
+        assert_eq!(ins.params[out], 6.0, "the output trim is saved");
     }
 }

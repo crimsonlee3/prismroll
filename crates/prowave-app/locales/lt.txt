@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = Atkurta {} kopija atidaryta
 Process = Procesas
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = Procese papildinys išlaiko GPU kelią ir pats piešia savo langą; išjunkite, kad jis veiktų atskirame procese — tada strigtis kainuoja jo lizdą, o ne sesiją.
 Its window needs In-process = Jo langui reikia „Procese“
+No Input = Nėra įvesties

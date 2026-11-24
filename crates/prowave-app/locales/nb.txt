@@ -1412,3 +1412,4 @@ Opened the recovered copy of {} = Åpnet gjenopprettet kopi av {}
 Process = Prosess
 In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session. = I prosess beholder plug-in-programmet GPU-banen og tegner sitt eget vindu; slå av for å kjøre det i en egen prosess, der en krasj koster plassen og ikke økten.
 Its window needs In-process = Vinduet krever I prosess
+No Input = Ingen inngang
