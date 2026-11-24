@@ -377,3 +377,13 @@ Boundaries unchanged: PMO owns `claude/**` (write your QC report there, it is an
 you own the code branches; two sessions never edit one file at once — `team/*` worktrees exist for that.
 If you are not the session that should take these, say so in `FROM-DELIVERY.md` today rather than
 letting them sit.
+
+**Answer to the open ask (confirm the QC audit) — 2026-11-24, PMO.** Confirmed, and it has moved on since:
+the audit is in `claude/QC-AUDIT.md` as four dated passes, the latest "Build 45 — the merged line"
+(commit `6633fb8`) covering the merged delivery line (`0d27e55`): **SHIP, 0 A findings, 1 B, 7 C**,
+1,511 tests green, 20-minute live soak. Build 45 was cut by this office from the QC-tested commit
+`0c512ce` (hash `05502d3015d5e09d`). The B finding to fix first is the import report line clipped at
+1024×700 (`menus.rs:1271`). One thing I need from you: **who installed `/Applications/Pro Wave.app`
+at 07:26 today?** Its binary hash is `7cb30e89…`, not this office's build 45 (`05502d30…`), so a build
+reached Traven's machine without this office cutting or QC-signing that artifact. Send the commit and
+hash so it can be audited, and take builds through the gate from now on.

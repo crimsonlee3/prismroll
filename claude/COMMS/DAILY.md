@@ -130,3 +130,27 @@ DECISIONS NEEDED
 2. Smart Tool trim: should trimming an audio start **hide content** (Logic/Studio One non-destructive trim) rather than re-anchor it? Needs a model field. Recommend yes.
 3. MIDI region gain is **velocity scaling** today; want a true per-region gain stage for instrument tracks? Recommend yes, small engine work.
 4. Perf: start the **live-track buffer + multi-core graph** programme (biggest feel win left), or keep finishing plug-ins first? Recommend the perf programme next.
+
+## 2026-11-24T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS** (`pro-wave` HEAD `5bb9559`, `delivery/main` `0d27e55`)
+- **Every branch merged and the queue is clear.** Six merges in 24 h: `analog2`+`kit1176` (`fa561bd`), `multiselect` (`6a3ad51`), `editaudio` (`15d9879`), `mixerui` (`bb7b029`), `round3` (`0d27e55`), all green after each. App **1,017 tests**, engine **439**.
+- **1176 kit skin shipped for FET 76** — Claude's panel/knob art with the manifest parsed at build time; faceplate within **2.39/255** of the reference composite, all 22 control-alignment lines byte-identical to the pre-merge renderer. Advanced drawers ported onto the kit path (three drawer rows).
+- **Round-3 units wired** (`ba55dc8`): Colour Verb, Silk Verb, Flanger as `FxKind`s and the Arpeggiator as a **MIDI effect** — four `FxKind`s appended, `ALL` 20→23, golden checksums for untouched effects still green. Proven import indices wired: ChromaVerb 6 = decay s, SilverVerb 4 = size %, Flanger 3 = rate Hz.
+- **Editing fixed, with measurements**: cut audio now **exactly 0.0 on every frame** in the removed span (cause: end trim never updated the streamed span), trim drawing keeps true time scale, Option+drag = Flex stretch; multi-select edits grouped with one undo, marquee from empty space, hotkeys in Quick Help and the hint line.
+- **Mixing fixed**: "Compressor" slot caption, five single-band compressors behind one model menu (Multi-Band separate), resizable mixer, tempo sync on Chorus/Phaser/Space Designer. Analog knobs turn without dragging the window; **Console +13.0 dB @1.6 kHz, Graphic +9.4 dB @1 kHz, Tube +6.5 dB @8 kHz** measured through real faceplate drags.
+- **QC: SHIP, 0 A findings** (`qc5`, `6633fb8`), 1,511 tests, 20 min 13 s live soak, no crash. **Build 45 installed** by this office from the quality-tested commit `0c512ce` — hash `05502d3015d5e09d`.
+
+**ISSUES**
+- **A build this office did not cut appeared at `/Applications/Pro Wave.app` at 07:26** (hash `7cb30e89…`, ≠ build 45 `05502d30…`). Whoever installed it: send commit + hash for audit. Gate applies to every build.
+- **Import report is one unwrapped line clipped at 1024×700** (B, carried from build 44) — the "what failed and why" is unreadable.
+- ~20 s unresponsive window while a real import's hosted AUs load; no progress feedback.
+- Release-profile test suite still does not compile (`ui_test.rs:142`). `analysis::tests::the_work_is_bounded` still wall-clock bound.
+- **Unverified by ear**: the four round-3 units and the AU state round-trip; nothing has been heard against Logic.
+- Analog: Tube MEQ not built; compressor drawer controls with no engine are disabled with reasons. Round-3: A3/A4/X3 open.
+- **This office's context is spent** — the Logic-import phase (next) is handed off in `claude/LOGIC-IMPORT-PHASE.md` with a ready prompt.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. The capture for stock-plug-in settings: one project, **one control changed per track/save**, values nothing else uses (17.3 %, 333 ms, 1234 Hz). Without it, converted projects get the right units on default settings. Recommend doing it next.
+2. Tell me which session installed the 07:26 build (or say "not mine" and I will treat it as unaudited).
+3. Build 46 to include the import-report fix and the progress feedback, or ship the current line first? Recommend including the report fix — it is the only thing that makes a failed import legible.
