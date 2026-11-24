@@ -3551,6 +3551,26 @@ fn auto_header(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f32, 
     });
 }
 
+/// Where the header's track name sits: the Q35 in-place editor and the name's hover text use
+/// the same rect, so the picture and the field cannot drift apart.
+fn header_name_rect(p: &Project, i: usize, hdr: Rect) -> Rect {
+    let h = hdr.height();
+    let icon_size = 30.0f32.min(h - 8.0);
+    let indent = f32::from(p.tracks[i].indent) * INDENT_W;
+    let folder = p.tracks[i].is_stack_parent();
+    let content_x = hdr.left() + NUM_W + 6.0 + indent;
+    let icon = Rect::from_min_size(
+        pos2(
+            content_x + if folder { 14.0 } else { 0.0 },
+            hdr.center().y - icon_size / 2.0,
+        ),
+        vec2(icon_size, icon_size),
+    );
+    let name_x = icon.right() + 10.0;
+    let name_w = hdr.right() - 106.0 - name_x;
+    Rect::from_min_size(pos2(name_x, hdr.top()), vec2(name_w.max(20.0), h))
+}
+
 fn header(
     ui: &Ui,
     g: &Painter,
@@ -3670,14 +3690,15 @@ fn header(
         draw_icon(g, icon, track_icon(&p.tracks[i]));
     }
 
-    let name_x = icon.right() + 10.0;
+    let name_r = header_name_rect(p, i, hdr);
+    let name_x = name_r.left();
     let compact = h < 46.0;
     let name_y = if compact {
         hdr.center().y
     } else {
         hdr.center().y - 9.0
     };
-    let name_w = hdr.right() - 106.0 - name_x;
+    let name_w = name_r.width();
     let name_font = FontId::proportional(if selected {
         crate::fonts::VALUE
     } else {
@@ -5433,12 +5454,50 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             auto: v.show_auto,
         };
         let resp = header(ui, &gh, p, i, hdr, state);
+        // Q35: double-clicking the header's name edits the track in place, through the same
+        // helper as the Mixer and the Inspector. Region names keep their own rename gesture.
+        let name_r = header_name_rect(p, i, hdr);
+        let same_name = s
+            .mixer
+            .track_rename
+            .as_ref()
+            .is_some_and(|r| r.track == i && r.origin == crate::mixer::RenameOrigin::Arrange);
+        if resp.double_clicked()
+            && !p.header_hidden.contains(&HeaderPart::Name)
+            && !same_name
+            && resp
+                .interact_pointer_pos()
+                .is_some_and(|pt| name_r.contains(pt))
+        {
+            crate::mixer::commit_pending_rename(p, &mut s.mixer.track_rename);
+            s.mixer.track_rename = Some(crate::mixer::TrackRename {
+                track: i,
+                name: p.tracks[i].name.clone(),
+                fresh: true,
+                origin: crate::mixer::RenameOrigin::Arrange,
+            });
+        }
+        if s.mixer
+            .track_rename
+            .as_ref()
+            .is_some_and(|r| r.track == i && r.origin == crate::mixer::RenameOrigin::Arrange)
+        {
+            let field = Rect::from_center_size(name_r.center(), vec2(name_r.width(), 20.0));
+            crate::mixer::track_rename_field(
+                ui,
+                field,
+                i,
+                crate::mixer::RenameOrigin::Arrange,
+                p,
+                &mut s.mixer.track_rename,
+            );
+        }
         if v.show_auto && !p.tracks[i].is_stack_parent() {
             sub_lane_headers(ui, &gh, p, i, hdr, sub_h);
         }
         // Q22: dragging a header reorders the list. The gap under the pointer is where the
         // track (with its children) would go; the model clamps a child inside its stack.
-        if resp.drag_started() {
+        if resp.drag_started() && s.mixer.track_rename.is_none() {
             v.track_drag = Some(i);
         }
         if v.track_drag.is_some() {
@@ -7413,6 +7472,121 @@ mod smart_tool_tests {
         let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["B", "C", "A"], "the dragged track moved to the end");
         assert_eq!(p.selected_track, 2, "the selection follows the track");
+    }
+
+    /// Q35: the region name's own rename gesture (the Text tool) still renames the region and
+    /// never the track, now that track names have an in-place editor of their own.
+    #[test]
+    fn the_text_tool_still_renames_the_region_not_the_track() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let t = p.add_track(TrackKind::Audio);
+        p.tracks[t].name = "Track".into();
+        p.tracks[t].regions.push(Region {
+            name: "Region".into(),
+            start_bar: 1.0,
+            len_bars: 2.0,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+        });
+        let mut s = UiState::new();
+        s.tracks.tool = TrackTool::Text;
+        s.tracks.cmd_tool = TrackTool::Text;
+        let meters = crate::mixer::Meters::default();
+        let mut h = Harness::new(1200.0, 600.0);
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let at = pos2(HEADER_W + 62.0, 84.0);
+        h.click(at, |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(
+            s.tracks.rename.is_some(),
+            "the Text tool opened the region's name field"
+        );
+        h.frame(vec![egui::Event::Text("X".into())], |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        assert_ne!(
+            p.tracks[0].regions[0].name, "Region",
+            "the region was renamed"
+        );
+        assert!(
+            p.tracks[0].regions[0].name.contains('X'),
+            "the typed text reached the region name: {}",
+            p.tracks[0].regions[0].name
+        );
+        assert_eq!(p.tracks[0].name, "Track", "the track name was not touched");
+    }
+
+    /// The first painted text in `text`, for finding a header name.
+    fn text_pos(shapes: &[egui::Shape], text: &str) -> Option<Pos2> {
+        shapes.iter().find_map(|shape| match shape {
+            egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos),
+            egui::Shape::Vec(v) => text_pos(v, text),
+            _ => None,
+        })
+    }
+
+    /// Q35: double-clicking a header's name edits the track in place, and the Mixer follows.
+    #[test]
+    fn double_clicking_a_header_name_renames_the_track() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for name in ["Arrange One", "Other"] {
+            let t = p.add_track(TrackKind::Audio);
+            p.tracks[t].name = name.into();
+        }
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        let meters = crate::mixer::Meters::default();
+        let mut h = Harness::new(1200.0, 700.0);
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        let at = text_pos(&shapes, "Arrange One").expect("the header shows the track name")
+            + vec2(8.0, 5.0);
+        h.click(at, |ui| show(ui, &mut p, &mut s, &meters));
+        h.click(at, |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(s.mixer.track_rename.is_some(), "the name field opened");
+        h.frame(vec![egui::Event::Text("Renamed".into())], |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        assert_eq!(p.tracks[0].name, "Renamed");
+        // The Mixer reads the same name.
+        let mut mh = Harness::new(1400.0, 700.0);
+        for _ in 0..2 {
+            mh.frame(vec![], |ui| crate::mixer::show(ui, &mut p, &mut s, &meters));
+        }
+        let shapes = mh.frame_shapes(vec![], |ui| crate::mixer::show(ui, &mut p, &mut s, &meters));
+        assert!(
+            text_pos(&shapes, "Renamed").is_some(),
+            "the Mixer strip shows the new name"
+        );
     }
 
     /// The insertion line of Q22: a 2-point line across the area.

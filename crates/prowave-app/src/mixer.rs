@@ -152,6 +152,11 @@ pub struct MixerView {
     pub(crate) drag: Option<MultiDrag>,
     /// A send knob's drag, waiting for the strip's send list to stop being borrowed.
     pub(crate) send_drag: Option<SendDrag>,
+    /// The track-name field being edited in place (Q35): its surface, track and text.
+    pub(crate) track_rename: Option<TrackRename>,
+    /// The track whose strip is being dragged to reorder (Q35), and the gap it would go in.
+    pub(crate) strip_drag: Option<usize>,
+    pub(crate) strip_drop: Option<usize>,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
     /// The effect whose window is open: (track, slot).
@@ -345,6 +350,93 @@ pub(crate) struct SendDrag {
     stopped: bool,
 }
 
+/// Where a track name is being edited in place (Q35). One helper draws the field for every
+/// surface; a fourth place that shows a track name should call it too.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum RenameOrigin {
+    Mixer,
+    /// The Inspector panel's own Track name field.
+    Inspector,
+    /// The channel strip the Inspector also draws (a different field, same track).
+    InspectorStrip,
+    Arrange,
+}
+
+/// The in-place track-name edit in progress.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TrackRename {
+    pub track: usize,
+    pub name: String,
+    /// The next frame puts the keyboard in the field.
+    pub fresh: bool,
+    pub origin: RenameOrigin,
+}
+
+/// The one in-place track-name field (Q35): Enter or losing focus commits through the same
+/// rules as Track > Rename Track…, Escape leaves the name alone. `rect` is where the field is
+/// drawn on the surface that calls this; only the field's own origin draws it, so a track shown
+/// in the Mixer and the Inspector at once has one editor.
+pub(crate) fn track_rename_field(
+    ui: &mut Ui,
+    rect: Rect,
+    track: usize,
+    origin: RenameOrigin,
+    p: &mut Project,
+    rename: &mut Option<TrackRename>,
+) -> bool {
+    let Some(mut r) = rename.take() else {
+        return false;
+    };
+    if r.track != track || r.origin != origin {
+        *rename = Some(r);
+        return false;
+    }
+    if track >= p.tracks.len() {
+        return false;
+    }
+    let mut name = std::mem::take(&mut r.name);
+    let resp = ui.put(
+        rect,
+        egui::TextEdit::singleline(&mut name)
+            .id(egui::Id::unique(("track_rename", origin, track)))
+            .font(FontId::proportional(10.5))
+            .char_limit(crate::track_dialogs::MAX_TRACK_NAME)
+            .desired_width(rect.width()),
+    );
+    if r.fresh {
+        resp.request_focus();
+        // Select the whole name, so typing replaces it and Escape still leaves it alone.
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::select_all_str(&name)));
+            egui::TextEdit::store_state(ui.ctx(), resp.id, state);
+        }
+        r.fresh = false;
+    }
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if escape {
+        false
+    } else if enter || resp.lost_focus() {
+        crate::track_dialogs::rename_track(p, track, &name)
+    } else {
+        r.name = name;
+        *rename = Some(r);
+        false
+    }
+}
+
+/// Commits the edit in flight, if any, before another surface starts its own (a click on a
+/// second name commits the first rather than losing it).
+pub(crate) fn commit_pending_rename(p: &mut Project, rename: &mut Option<TrackRename>) {
+    if let Some(r) = rename.take() {
+        if r.track < p.tracks.len() {
+            crate::track_dialogs::rename_track(p, r.track, &r.name);
+        }
+    }
+}
+
 impl MixerView {
     /// A strip was clicked: plain click selects only it, Cmd/Ctrl-click adds or drops it, Shift
     /// extends from the anchor. The single `Project::selected_track` (what the Inspector shows)
@@ -532,6 +624,9 @@ impl Default for MixerView {
             selection_anchor: 0,
             drag: None,
             send_drag: None,
+            track_rename: None,
+            strip_drag: None,
+            strip_drop: None,
             peak_hold: HashMap::new(),
             fx_window: None,
             auto_editor: Default::default(),
@@ -2488,7 +2583,7 @@ pub enum NameStyle {
 /// `ns` keeps widget ids unique when the same strip is shown in two places.
 #[allow(clippy::too_many_arguments)]
 pub fn channel_strip(
-    ui: &Ui,
+    ui: &mut Ui,
     g: &Painter,
     strip: Rect,
     key: StripKey,
@@ -2510,12 +2605,14 @@ pub fn channel_strip(
     // Cmd/Ctrl-click adds or drops the strip from the multi-selection and Shift-click takes a
     // range (Q23); the Inspector only ever follows the single strip.
     if let StripKey::Track(i) = key {
-        if ui
-            .interact(strip, id(ns, (key, "strip")), Sense::click())
-            .clicked()
-        {
+        let strip_resp = ui.interact(strip, id(ns, (key, "strip")), Sense::click_and_drag());
+        if strip_resp.clicked() {
             let modifiers = ui.input(|i| i.modifiers);
             v.click_strip(p, i, modifiers, ns == "mixer");
+        }
+        // Q35: a press-and-move on the strip (outside its controls) drags its track.
+        if strip_resp.drag_started() && ns == "mixer" && p.tracks[i].kind != TrackKind::Aux {
+            v.strip_drag = Some(i);
         }
     }
     let selected = matches!(key, StripKey::Track(i) if i == p.selected_track);
@@ -3382,6 +3479,54 @@ pub fn channel_strip(
         // pointer says the rest.
         ui.interact(name_r, id(ns, (key, "name_tip")), Sense::hover())
             .on_hover_text(name.clone());
+    }
+    // Q35: the name is one implementation shared with the arrange header and the Inspector.
+    // A double-click (without movement) edits it; a press-and-move still drags the track.
+    if let StripKey::Track(i) = key {
+        let origin = if ns == "inspector" {
+            RenameOrigin::InspectorStrip
+        } else {
+            RenameOrigin::Mixer
+        };
+        // The freeze button keeps its own corner of the plate.
+        let edit_r = if freeze_button {
+            Rect::from_min_max(name_r.min, pos2(name_r.right() - 16.0, name_r.max.y))
+        } else {
+            name_r
+        };
+        let name_resp = ui.interact(edit_r, id(ns, (key, "name_edit")), Sense::click_and_drag());
+        if name_resp.clicked() {
+            let modifiers = ui.input(|k| k.modifiers);
+            v.click_strip(p, i, modifiers, ns == "mixer");
+        }
+        if name_resp.drag_started() && ns == "mixer" && p.tracks[i].kind != TrackKind::Aux {
+            v.strip_drag = Some(i);
+        }
+        if name_resp.double_clicked() {
+            let same = v
+                .track_rename
+                .as_ref()
+                .is_some_and(|r| r.track == i && r.origin == origin);
+            if !same {
+                commit_pending_rename(p, &mut v.track_rename);
+                v.track_rename = Some(TrackRename {
+                    track: i,
+                    name: p.tracks[i].name.clone(),
+                    fresh: true,
+                    origin,
+                });
+            }
+        }
+        if v.track_rename
+            .as_ref()
+            .is_some_and(|r| r.track == i && r.origin == origin)
+        {
+            let field = Rect::from_center_size(
+                edit_r.center(),
+                vec2(edit_r.width() - 4.0, edit_r.height().min(20.0)),
+            );
+            track_rename_field(ui, field, i, origin, p, &mut v.track_rename);
+        }
     }
     if key == StripKey::StereoOut && name_style == NameStyle::Coloured && !coloured {
         g.rect_stroke(
@@ -4573,6 +4718,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             NameStyle::Coloured,
         );
     }
+    // Q35: a strip drag reorders its track in the arrange order; the arrange area follows
+    // because it reads the same list.
+    strip_reorder(ui, p, v, &keys, body, strips_area, strip_w);
     // The drag handle goes last, so it sits above the toolbar's buttons at the panel's top edge.
     resize_handle(ui, area, &*p, v);
     // A drag whose strip was not drawn on the mouse-up frame must not linger and move a strip
@@ -4584,6 +4732,65 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     // A routing change the Mixer refused is said in the status line, like its other notices.
     if let Some(note) = s.mixer.notice.take() {
         s.status = Some(note);
+    }
+}
+
+/// Q35: a strip dragged left or right moves its track with `Project::move_track`, so a stack
+/// moves as a block and a child cannot leave its parent. Only the arrange-ordered strips are
+/// draggable: an Aux strip's place is its bus, not its position in the track list. The line
+/// between the strips shows the gap the track will go in.
+fn strip_reorder(
+    ui: &Ui,
+    p: &mut Project,
+    v: &mut MixerView,
+    keys: &[StripKey],
+    body: Rect,
+    strips_area: Rect,
+    strip_w: f32,
+) {
+    let draggable: Vec<usize> = keys
+        .iter()
+        .filter_map(|key| match key {
+            StripKey::Track(i) => Some(*i),
+            _ => None,
+        })
+        .filter(|&i| p.tracks.get(i).is_some_and(|t| t.kind != TrackKind::Aux))
+        .collect();
+    if v.strip_drag.is_some() {
+        if let Some(pt) = ui.ctx().pointer_latest_pos() {
+            let n = draggable.len();
+            let rel = (pt.x - (strips_area.left() + 4.0) + v.scroll_x) / (strip_w + GAP);
+            v.strip_drop = Some((rel.round() as isize).clamp(0, n as isize) as usize);
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    if let (Some(_), Some(gap)) = (v.strip_drag, v.strip_drop) {
+        let x = strips_area.left() + 4.0 + gap as f32 * (strip_w + GAP) - v.scroll_x;
+        ui.painter_at(strips_area).rect_filled(
+            Rect::from_min_size(pos2(x - 1.0, body.top()), vec2(2.0, body.height())),
+            0.0,
+            Color32::from_rgb(0x7e, 0xf0, 0xc0),
+        );
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        v.strip_drag = None;
+        v.strip_drop = None;
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        let (from, gap) = (v.strip_drag.take(), v.strip_drop.take());
+        if let (Some(from), Some(gap)) = (from, gap) {
+            let to = if gap < draggable.len() {
+                draggable[gap]
+            } else if let Some(&last) = draggable.last() {
+                p.folder_end(last)
+            } else {
+                from
+            };
+            if let Some(new_from) = p.move_track(from, to) {
+                p.selected_track = new_from;
+                v.selected_strips = vec![new_from];
+            }
+        }
     }
 }
 
@@ -6283,6 +6490,254 @@ mod tests {
             p.tracks.iter().map(|t| t.volume_db).collect::<Vec<_>>(),
             before,
             "one undo restored all three strips"
+        );
+    }
+
+    /// The strip's name plate, as `show` places it in the 700-point test window.
+    fn name_plate(n: usize) -> Rect {
+        Rect::from_min_max(
+            pos2(strip_left_at(n), 700.0 - 2.0 - 22.0),
+            pos2(strip_left_at(n) + 72.0, 700.0 - 2.0),
+        )
+    }
+
+    /// The Q35 insertion line: a 2-point accent bar between the strips.
+    fn has_strip_drop_line(shapes: &[egui::Shape]) -> bool {
+        shapes.iter().any(|shape| match shape {
+            egui::Shape::Rect(r) => {
+                (r.rect.width() - 2.0).abs() < 0.6 && r.fill == Color32::from_rgb(0x7e, 0xf0, 0xc0)
+            }
+            egui::Shape::Vec(v) => has_strip_drop_line(v),
+            _ => false,
+        })
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Q35: double-click, type, Enter renames the track in the Mixer, and the arrange header and
+    /// Inspector show it at once. Escape leaves the name alone.
+    #[test]
+    fn renaming_from_the_mixer_reaches_the_arrange_and_the_inspector() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        for (i, name) in ["A", "B", "C"].iter().enumerate() {
+            p.tracks[i].name = (*name).into();
+        }
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let at = name_plate(0).center();
+        h.click(at, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        h.click(at, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 1);
+        assert!(
+            s.mixer.track_rename.is_some(),
+            "double-clicking the strip name opens the field"
+        );
+        h.frame(vec![Event::Text("Lead Vox".into())], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.frame(vec![key(egui::Key::Enter)], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(p.tracks[0].name, "Lead Vox");
+        assert!(s.mixer.track_rename.is_none(), "Enter closes the field");
+
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        let everywhere = Rect::from_min_max(pos2(-1000.0, -1000.0), pos2(3000.0, 3000.0));
+        assert!(
+            painted_text(&shapes, "Lead Vox", name_plate(0)).is_some(),
+            "the Mixer strip shows the new name"
+        );
+
+        let mut ah = crate::ui_test::Harness::new(1200.0, 700.0);
+        for _ in 0..2 {
+            ah.frame(vec![], |ui| {
+                crate::tracks_area::show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        let shapes = ah.frame_shapes(vec![], |ui| {
+            crate::tracks_area::show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            painted_text(&shapes, "Lead Vox", everywhere).is_some(),
+            "the arrange header shows the new name"
+        );
+
+        let mut ih = crate::ui_test::Harness::new(900.0, 700.0);
+        for _ in 0..2 {
+            ih.frame(vec![], |ui| {
+                crate::inspector::show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        let shapes = ih.frame_shapes(vec![], |ui| {
+            crate::inspector::show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            painted_text(&shapes, "Lead Vox", everywhere).is_some(),
+            "the Inspector shows the new name"
+        );
+
+        // Escape: type something else, then Escape leaves the name where it was.
+        h.click(at, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        h.click(at, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 1);
+        h.frame(vec![Event::Text("Wrong".into())], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.frame(vec![key(egui::Key::Escape)], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(p.tracks[0].name, "Lead Vox", "Escape changed nothing");
+        assert!(s.mixer.track_rename.is_none(), "Escape closes the field");
+    }
+
+    /// Q35: the name change is one undo step.
+    #[test]
+    fn one_undo_restores_a_track_name() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        p.tracks[0].name = "A".into();
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let at = name_plate(0).center();
+        h.click(at, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        h.click(at, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        run(&mut h, &mut p, &mut s, 1);
+        h.frame(vec![Event::Text("Lead Vox".into())], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let mut history = crate::undo::History::new(&p);
+        h.frame(vec![key(egui::Key::Enter)], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(p.tracks[0].name, "Lead Vox");
+        assert!(history.record(&p), "the name is one edit");
+        assert_eq!(history.depths().0, 1, "one undo step");
+        assert!(history.undo(&mut p));
+        assert_eq!(p.tracks[0].name, "A", "one undo restored the name");
+    }
+
+    /// Q35: dragging a strip by its name past two others moves the track (not a rename), the
+    /// arrange order follows, and one undo restores it.
+    #[test]
+    fn dragging_a_strip_by_its_name_reorders_the_track() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        for (i, name) in ["A", "B", "C"].iter().enumerate() {
+            p.tracks[i].name = (*name).into();
+        }
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        let mut history = crate::undo::History::new(&p);
+        let start = name_plate(0).center();
+        let end = pos2(strip_left_at(0) + 3.0 * (72.0 + GAP) + 2.0, start.y);
+        let mid = pos2((start.x + end.x) / 2.0, start.y);
+        h.press(start, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let shapes = h.frame_shapes(vec![Event::PointerMoved(mid)], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            has_strip_drop_line(&shapes),
+            "the insertion line is drawn while the strip is dragged"
+        );
+        h.frame(vec![Event::PointerMoved(end)], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.release(end, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["B", "C", "A"], "the dragged track moved to the end");
+        assert!(
+            s.mixer.track_rename.is_none(),
+            "a drag on the name did not open the editor"
+        );
+
+        // The Mixer's order and the arrange area both come from p.tracks.
+        let keys = strip_keys(&p, &s.mixer);
+        let mixer_names: Vec<&str> = keys
+            .iter()
+            .filter_map(|k| match k {
+                StripKey::Track(i) => Some(p.tracks[*i].name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(mixer_names, ["B", "C", "A"]);
+        let mut ah = crate::ui_test::Harness::new(1200.0, 700.0);
+        for _ in 0..2 {
+            ah.frame(vec![], |ui| {
+                crate::tracks_area::show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        let shapes = ah.frame_shapes(vec![], |ui| {
+            crate::tracks_area::show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let everywhere = Rect::from_min_max(pos2(-1000.0, -1000.0), pos2(3000.0, 3000.0));
+        let y = |name: &str| {
+            painted_text(&shapes, name, everywhere)
+                .unwrap_or_else(|| panic!("the arrange header shows {name}"))
+                .y
+        };
+        assert!(
+            y("B") < y("C") && y("C") < y("A"),
+            "the arrange headers are in the new order"
+        );
+
+        assert!(history.record(&p));
+        assert_eq!(history.depths().0, 1, "one undo step for the drag");
+        assert!(history.undo(&mut p));
+        let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C"], "one undo restored the order");
+    }
+
+    /// Q35: a child remains under its stack's parent; dragging it out does not split the stack.
+    #[test]
+    fn dragging_a_stack_member_stays_inside_its_stack() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for name in ["A", "B", "C"] {
+            let t = p.add_track(TrackKind::Audio);
+            p.tracks[t].name = name.into();
+        }
+        p.create_track_stack(&[0, 1], false)
+            .expect("a folder stack");
+        let parent = p.tracks.iter().position(|t| t.is_stack_parent()).unwrap();
+        let end = p.folder_end(parent);
+        assert_eq!(end - parent, 3, "the parent and its two children");
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+
+        // Child A is the first strip; drag it past the last track.
+        let start = pos2(strip_left_at(0) + 2.0, 420.0);
+        let end_x = strip_left_at(0) + 3.0 * (72.0 + GAP) + 2.0;
+        h.drag(
+            &[
+                start,
+                pos2((start.x + end_x) / 2.0, 420.0),
+                pos2(end_x, 420.0),
+            ],
+            PointerButton::Primary,
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert_eq!(
+            p.folder_end(parent),
+            end,
+            "the stack still has the same block"
+        );
+        assert!(
+            p.tracks[parent + 1..end].iter().all(|t| t.indent == 1),
+            "both children are still under the parent"
         );
     }
 
