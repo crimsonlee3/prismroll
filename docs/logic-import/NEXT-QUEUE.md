@@ -783,3 +783,34 @@ and sometimes over the gain-reduction meter. Fix:
   three; an analog unit with its own IN/OUT shows no duplicate footer knobs.
 - **Size:** S–M.
 
+---
+
+## Q32 — Choosing or changing a plug-in must open its window
+
+> "when I select a plugin or change a plugin, the plugin window doesn't automatically [pop up]. It should
+> be automatically popping up."
+
+Q4 was marked done because `InsertAct::Add` sets `fx_window`, and there is a test for it. He is telling us
+the paths he actually uses do not. Reproduce every path and fix the ones that are missing:
+
+1. **Add from the Audio FX menu** — sets the window (already).
+2. **Replace** an existing insert — `InsertAct::Replace` does **not** set `fx_window` today. That is
+   "change a plugin", the exact case he named.
+3. **The hosted picker** (CLAP/VST3/AU browser) — check whether it goes through `InsertAct` or its own
+   insert path; if its own, it needs the same window call.
+4. **Choosing an instrument** in the Instrument slot should open the instrument's window too — same
+   expectation, same moment.
+5. **Clicking an insert slot that already holds a plug-in should open its window**, not the add/replace
+   menu; the menu moves to a chevron or right-click (Option-click stays as the menu on the slot). That is
+   Logic's behaviour and it is what "select a plugin" means to him.
+6. Imported inserts never open windows — that stays true (eleven windows on a project open would be worse
+   than none).
+
+- **Where:** `mixer.rs` (`apply_insert`, the insert slot's click handling and the instrument slot's menu),
+  `plugin_picker.rs` only if its insert path is separate, `fx_ui.rs` if the window needs raising.
+- **Accept:** choosing a new effect opens its window; replacing one opens the replacement's window;
+  picking a hosted AU/VST3/CLAP opens it; choosing an instrument opens its window; clicking a filled
+  insert slot opens that window and the menu is reachable by right-click/Option-click; opening a project
+  with inserts opens no windows.
+- **Size:** S.
+
