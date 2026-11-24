@@ -65,7 +65,10 @@ pub mod idx {
     /// The note division the Rate follows while Sync is on (see
     /// [`crate::fx::DELAY_DIVISION_NAMES`]).
     pub const DIVISION: usize = 10;
-    pub const COUNT: usize = 11;
+    /// Q33: the appended input and output trims.
+    pub const INPUT: usize = 11;
+    pub const OUTPUT: usize = 12;
+    pub const COUNT: usize = 13;
 }
 
 /// The Flanger's controls. Logic's five front-panel controls come first (Sync, Rate, Intensity,
@@ -83,6 +86,8 @@ pub const FLANGER_PARAMS: [ParamInfo; idx::COUNT] = [
     pl("Low Cut", 20.0, 1_000.0, 20.0, "Hz"),
     p("Thru-zero", 0.0, 1.0, 0.0, ""),
     p("Rate Division", 0.0, 13.0, 4.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 
 fn on(v: f32) -> bool { v >= 0.5 }

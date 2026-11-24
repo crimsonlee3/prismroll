@@ -1418,3 +1418,4 @@ Every plug-in back to a process of its own: a crash then costs its slot, not the
 Every installed plug-in inside Pro Wave. Only for a vendor whose windows do not draw in their own process: a crash then ends the session. = 所有已安装插件都在 Pro Wave 内运行。仅用于窗口无法在独立进程中绘制的厂商：此时崩溃会结束会话。
 {} needs In-process to show its window; it is now running in-process = {} 需要“进程内”才能显示窗口；现已在内进程中运行
 Every plug-in runs in a process of its own, so a crash costs its slot and not the session. Tick this for a plug-in whose window needs the GPU path: it then runs inside Pro Wave, where a crash ends the session. = 每个插件都在独立进程中运行，崩溃只会损失该插件槽，不会带走会话。若某个插件的窗口需要 GPU 路径，请勾选此项：它将在 Pro Wave 内运行，此时崩溃会结束会话。
+Input and Output trims: click to open the two fields. = 输入与输出微调：点按以打开两个字段。
