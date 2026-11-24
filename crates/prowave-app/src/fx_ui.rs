@@ -364,21 +364,8 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                         &mut edits,
                     );
                 }
-                // Q27: the appended Input and Output trims of a stock unit, in one place for
-                // every face (the EQ has no knob rack, the analog units draw their own
-                // faceplates), so they are always reachable and automatable.
-                io_knobs(
-                    ui,
-                    win,
-                    &mut edited,
-                    track,
-                    ti,
-                    slot,
-                    beat,
-                    accent,
-                    &mut view,
-                    &mut edits,
-                );
+                // Q34: the appended Input/Output trims live in the bottom bar's I/O entry,
+                // opened as a small panel; they are not drawn on the face.
                 bottom_bar(
                     ui,
                     win,
@@ -1855,6 +1842,97 @@ fn bottom_bar(
         ));
         right -= w + 4.0;
     }
+    // Q34: one I/O entry in the same place in every unit: the trims at a glance, and a click
+    // opens the two draggable fields. The face and the window keep their size; the bottom bar
+    // already reserves this height, so nothing is covered.
+    if let Some((i, o)) = edited.kind.io_pair() {
+        let params = edited.kind.params();
+        let (ii, oi) = (&params[i], &params[o]);
+        let at = |p: usize| {
+            let target = AutoTarget::Fx {
+                slot: slot as u8,
+                param: p as u8,
+            };
+            track
+                .auto
+                .played(target, beat)
+                .map(|n| params[p].from_norm(n))
+                .unwrap_or(edited.params[p])
+        };
+        let entry_w = 142.0;
+        let entry = Rect::from_min_size(
+            pos2(right - 10.0 - entry_w, cy - 10.0),
+            egui::vec2(entry_w, 20.0),
+        );
+        painter.rect_filled(
+            entry,
+            5.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+        );
+        painter.rect_stroke(
+            entry,
+            5.0,
+            Stroke::new(1.0, fx_look::tokens::edge()),
+            StrokeKind::Inside,
+        );
+        let text = format!("IN {:.1}  OUT {:.1}", at(i), at(o));
+        painter.text(
+            entry.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(10.5),
+            fx_look::tokens::text(),
+        );
+        let resp = ui.interact(
+            entry,
+            ui.make_persistent_id(("fx_io_entry", ti, slot)),
+            Sense::click(),
+        );
+        resp.clone().on_hover_text(tr(
+            "Input and Output trims: click to open the two fields.",
+        ));
+        egui::Popup::menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(190.0);
+                for (label, k, info) in
+                    [(tr("In"), i, ii), (tr("Out"), o, oi)]
+                {
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        let target = AutoTarget::Fx {
+                            slot: slot as u8,
+                            param: k as u8,
+                        };
+                        let played = track.auto.played(target, beat);
+                        let mut v = played
+                            .map(|n| info.from_norm(n))
+                            .unwrap_or(edited.params[k]);
+                        let locked =
+                            played.is_some() || !automation::editable(track, target);
+                        let drag = egui::DragValue::new(&mut v)
+                            .range(info.min..=info.max)
+                            .speed(0.1)
+                            .suffix(format!(" {}", info.unit));
+                        let r = ui.add_enabled(!locked, drag);
+                        if r.changed() {
+                            edits.push(Edit {
+                                param: k,
+                                value: v,
+                                ended: false,
+                            });
+                        }
+                        if r.drag_stopped() {
+                            edits.push(Edit {
+                                param: k,
+                                value: v,
+                                ended: true,
+                            });
+                        }
+                    });
+                }
+            });
+    }
     // The mockup's corner marks open a detached window. Pro Wave's plug-in windows live inside
     // the main window, so the marks are drawn quiet and say why on hover.
     let fs = Rect::from_center_size(pos2(bar.right() - 15.0, cy), egui::vec2(12.0, 12.0));
@@ -1991,6 +2069,12 @@ fn display(
 /// Oversampling position (the bottom bar's selector), and the Tape Delay's Sync and Division
 /// (the delay display's own controls). The parameter indices themselves never change.
 fn drawn_elsewhere(kind: FxKind, param: usize) -> bool {
+    // Q34: the appended Input/Output trims are driven from the bottom bar's I/O entry, not
+    // shown as rack knobs.
+    let (io_in, io_out) = kind.io_gains();
+    if Some(param) == io_in || Some(param) == io_out {
+        return true;
+    }
     match kind {
         // Parameters 0..=4 keep their free-time meaning; Sync and Division are appended at 5
         // and 6, so old five-parameter projects are untouched.
@@ -2171,91 +2255,6 @@ fn auto_gain_widget(
 /// The glass control panel at the bottom: the 2–5 main knobs, plus an Advanced reveal for the
 /// effects with more parameters than fit on the face.
 #[allow(clippy::too_many_arguments)]
-/// Q27: the appended Input and Output trims of a stock dynamics/EQ unit, in one small panel at
-/// the window's top right. They go through the same parameter/automation path as every knob.
-#[allow(clippy::too_many_arguments)]
-fn io_knobs(
-    ui: &mut Ui,
-    win: Rect,
-    insert: &mut Insert,
-    track: &Track,
-    ti: usize,
-    slot: usize,
-    beat: f64,
-    accent: Color32,
-    view: &mut FxView,
-    edits: &mut Vec<Edit>,
-) {
-    let (i, o) = insert.kind.io_gains();
-    let params = insert.kind.params();
-    let mut cells: Vec<(usize, &ParamInfo)> = Vec::new();
-    if let Some(k) = i.and_then(|k| params.get(k).map(|info| (k, info))) {
-        cells.push(k);
-    }
-    if let Some(k) = o.and_then(|k| params.get(k).map(|info| (k, info))) {
-        cells.push(k);
-    }
-    if cells.is_empty() {
-        return;
-    }
-    let size = fx_look::KNOB_SIZE;
-    let gap = 10.0;
-    let width = cells.len() as f32 * size + (cells.len().saturating_sub(1)) as f32 * gap + 16.0;
-    let row_h = size + 27.0;
-    let panel = Rect::from_min_size(
-        pos2(win.right() - 16.0 - width, win.top() + fx_look::TOP_BAR_H + 8.0),
-        egui::vec2(width, row_h + 8.0),
-    );
-    fx_look::glass(&ui.painter_at(win), panel, fx_look::RADIUS_PANEL);
-    for (n, (k, info)) in cells.iter().enumerate() {
-        let target = AutoTarget::Fx {
-            slot: slot as u8,
-            param: *k as u8,
-        };
-        let played = track.auto.played(target, beat);
-        let value = played
-            .map(|v| info.from_norm(v))
-            .unwrap_or(insert.params[*k]);
-        let locked = played.is_some() || !automation::editable(track, target);
-        let automated = !track.auto.lane(target).is_empty();
-        let cell = Rect::from_min_size(
-            pos2(
-                panel.left() + 8.0 + n as f32 * (size + gap),
-                panel.top() + 6.0,
-            ),
-            egui::vec2(size, row_h),
-        );
-        let mut knob_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(cell)
-                .layout(Layout::top_down(Align::Center))
-                .id_salt(("fx_io_knob", slot, *k)),
-        );
-        let change = param_knob(
-            &mut knob_ui,
-            info,
-            value,
-            locked,
-            automated,
-            accent,
-            insert.kind,
-            None,
-            size,
-            *k,
-            ti,
-            slot,
-            view,
-        );
-        if let Some((value, ended)) = change {
-            edits.push(Edit {
-                param: *k,
-                value,
-                ended,
-            });
-        }
-    }
-}
-
 fn control_panel(
     ui: &mut Ui,
     win: Rect,
@@ -9694,6 +9693,94 @@ mod tests {
 
     fn live_guard() -> std::sync::MutexGuard<'static, ()> {
         LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Q34: the I/O entry is in the bottom bar (where the window reserves its height), it
+    /// opens the two fields, and dragging one writes the parameter. No face-area geometry is
+    /// touched: the entry is inside the bar, below the display.
+    #[test]
+    fn the_io_entry_sits_in_the_bottom_bar_and_drags_the_trim() {
+        use crate::model::Insert;
+        use crate::ui_test::Harness;
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Chorus)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = Harness::new(1000.0, 860.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        let shapes = h.frame_shapes(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        fn text_pos(shapes: &[egui::Shape], prefix: &str) -> Option<egui::Pos2> {
+            for shape in shapes {
+                match shape {
+                    egui::Shape::Text(t) if t.galley.text() == prefix => {
+                        return Some(t.pos);
+                    }
+                    egui::Shape::Vec(v) => {
+                        if let Some(p) = text_pos(v, prefix) {
+                            return Some(p);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        let entry = {
+            fn prefix_pos(shapes: &[egui::Shape], prefix: &str) -> Option<egui::Pos2> {
+                for shape in shapes {
+                    match shape {
+                        egui::Shape::Text(t) if t.galley.text().starts_with(prefix) => {
+                            return Some(t.pos);
+                        }
+                        egui::Shape::Vec(v) => {
+                            if let Some(p) = prefix_pos(v, prefix) {
+                                return Some(p);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                None
+            }
+            prefix_pos(&shapes, "IN ").expect("the I/O entry is drawn")
+        };
+        let win = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(FxView::rect_key(0, 0)))
+            .expect("the window rect");
+        assert!(
+            entry.y > win.bottom() - fx_look::BOTTOM_BAR_H,
+            "the entry is inside the reserved bottom bar: {entry:?} in {win:?}"
+        );
+        h.click(entry + egui::vec2(48.0, 6.0), |ui| {
+            show(ui.ctx(), &mut p, &mut s, &meters)
+        });
+        let shapes = h.frame_shapes(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        assert!(
+            text_pos(&shapes, "In").is_some() && text_pos(&shapes, "Out").is_some(),
+            "the popup shows both fields"
+        );
+        // The first field is the Input; its DragValue starts just right of the "In" label.
+        let label = text_pos(&shapes, "In").expect("the In label is drawn");
+        let field = egui::Rect::from_min_size(label, egui::vec2(90.0, 20.0));
+        let before = p.tracks[0].inserts[0].params[prowave_engine::FxKind::Chorus.io_gains().0.unwrap()];
+        h.drag(
+            &[
+                field.center(),
+                field.center() + egui::vec2(60.0, 0.0),
+                field.center() + egui::vec2(120.0, 0.0),
+            ],
+            egui::PointerButton::Primary,
+            |ui| show(ui.ctx(), &mut p, &mut s, &meters),
+        );
+        let after = p.tracks[0].inserts[0].params[prowave_engine::FxKind::Chorus.io_gains().0.unwrap()];
+        assert!(
+            (after - before).abs() > 0.5,
+            "dragging the field wrote the trim: {before} -> {after}"
+        );
     }
 
     #[test]

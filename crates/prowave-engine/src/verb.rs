@@ -123,7 +123,10 @@ pub mod colour_idx {
     pub const EQ: usize = 21;
     pub const PREDELAY_DIV: usize = 27;
     pub const DECAY_DIV: usize = 28;
-    pub const COUNT: usize = 29;
+    /// Q33: the appended input and output trims.
+    pub const INPUT: usize = 29;
+    pub const OUTPUT: usize = 30;
+    pub const COUNT: usize = 31;
 }
 
 /// Colour Verb's controls: the main page's knobs and switches, the damping band ratios and the
@@ -159,6 +162,8 @@ pub const COLOUR_PARAMS: [ParamInfo; colour_idx::COUNT] = [
     p("EQ 14 kHz", -12.0, 12.0, 0.0, "dB"),
     p("Predelay Division", 0.0, 13.0, 4.0, ""),
     p("Decay Division", 0.0, 13.0, 2.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 
 /// Silk Verb's parameter numbers.
@@ -175,7 +180,10 @@ pub mod silk_idx {
     pub const MOD_INTENSITY: usize = 9;
     pub const DRY: usize = 10;
     pub const WET: usize = 11;
-    pub const COUNT: usize = 12;
+    /// Q33: the appended input and output trims.
+    pub const INPUT: usize = 12;
+    pub const OUTPUT: usize = 13;
+    pub const COUNT: usize = 14;
 }
 
 /// Silk Verb's controls (Logic's SilverVerb list; the curves are ours — ticket X3 tunes them by
@@ -193,6 +201,8 @@ pub const SILK_PARAMS: [ParamInfo; silk_idx::COUNT] = [
     p("Mod Intensity", 0.0, 100.0, 30.0, "%"),
     p("Dry", 0.0, 100.0, 100.0, "%"),
     p("Wet", 0.0, 100.0, 24.0, "%"),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 
 /// A "0 or 1" parameter as a bool.

@@ -1572,9 +1572,12 @@ mod tests {
     fn every_parameter_is_drawn_somewhere() {
         for kind in ROUND3_KINDS {
             let drawn = drawn_params(kind);
+            // Q34: the appended Input/Output trims are the common bottom-bar I/O entry, not
+            // board controls; every other parameter is drawn on the board.
+            let (io_in, io_out) = kind.io_gains();
             for i in 0..kind.params().len() {
                 assert!(
-                    drawn.contains(&i),
+                    drawn.contains(&i) || Some(i) == io_in || Some(i) == io_out,
                     "{kind:?}: parameter {i} ({}) has no control",
                     kind.params()[i].name
                 );

@@ -141,6 +141,20 @@ pub const MULTICOMP_OUTPUT: usize = 21;
 pub const GATE_INPUT: usize = 6;
 pub const GATE_OUTPUT: usize = 7;
 pub const LIMIT_OUTPUT: usize = 4;
+pub const CHORUS_INPUT: usize = 5;
+pub const CHORUS_OUTPUT: usize = 6;
+pub const PHASER_INPUT: usize = 6;
+pub const PHASER_OUTPUT: usize = 7;
+pub const DELAY_INPUT: usize = 7;
+pub const DELAY_OUTPUT: usize = 8;
+pub const REVERB_INPUT: usize = 32;
+pub const REVERB_OUTPUT: usize = 33;
+pub const DRIVE_INPUT: usize = 5;
+pub const DRIVE_OUTPUT: usize = 6;
+pub const FILTER_INPUT: usize = 3;
+pub const FILTER_OUTPUT: usize = 4;
+pub const AMP_INPUT: usize = 9;
+pub const AMP_OUTPUT: usize = 10;
 
 /// The Channel EQ and the Multi-Band EQ share one twelve-band engine; see [`crate::eq`].
 const EQ_PARAMS: &[ParamInfo] = crate::eq::info();
@@ -197,7 +211,7 @@ pub const MULTICOMP_SOLO: usize = 17;
 
 /// Space Designer (Logic's own ranges and starting values): see [`crate::convolver::sd`] for
 /// where each one sits.
-const REVERB_PARAMS: [ParamInfo; 32] = [
+const REVERB_PARAMS: [ParamInfo; 34] = [
     p("Predelay", 0.0, 500.0, 15.0, "ms"),
     pl("Length", 0.1, 10.0, 4.52, "s"),
     pl("Size", 10.0, 1000.0, 100.0, "%"),
@@ -233,8 +247,10 @@ const REVERB_PARAMS: [ParamInfo; 32] = [
     // number of settings that shape the impulse response, and these two do not.)
     p("Sync", 0.0, 1.0, 0.0, ""),
     p("Division", 0.0, 13.0, 2.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
-const DELAY_PARAMS: [ParamInfo; 7] = [
+const DELAY_PARAMS: [ParamInfo; 9] = [
     pl("Time", 1.0, 2000.0, 375.0, "ms"),
     p("Feedback", 0.0, 0.95, 0.35, ""),
     pl("Tone", 500.0, 16000.0, 6000.0, "Hz"),
@@ -244,8 +260,10 @@ const DELAY_PARAMS: [ParamInfo; 7] = [
     // their indices in projects, presets and automation.
     p("Sync", 0.0, 1.0, 0.0, ""),
     p("Division", 0.0, 13.0, 2.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
-const CHORUS_PARAMS: [ParamInfo; 5] = [
+const CHORUS_PARAMS: [ParamInfo; 7] = [
     pl("Rate", 0.05, 5.0, 0.6, "Hz"),
     p("Depth", 0.0, 8.0, 3.0, "ms"),
     p("Mix", 0.0, 1.0, 0.5, ""),
@@ -253,8 +271,11 @@ const CHORUS_PARAMS: [ParamInfo; 5] = [
     // saved before them (3 values) loads with Sync off and sounds exactly as before.
     p("Sync", 0.0, 1.0, 0.0, ""),
     p("Division", 0.0, 13.0, 2.0, ""),
+    // Q33: the appended trims, after the sync pair.
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
-const PHASER_PARAMS: [ParamInfo; 6] = [
+const PHASER_PARAMS: [ParamInfo; 8] = [
     pl("Rate", 0.05, 8.0, 0.4, "Hz"),
     p("Depth", 0.0, 1.0, 0.7, ""),
     p("Feedback", 0.0, 0.9, 0.4, ""),
@@ -262,6 +283,8 @@ const PHASER_PARAMS: [ParamInfo; 6] = [
     // Appended tempo sync, as on the Chorus.
     p("Sync", 0.0, 1.0, 0.0, ""),
     p("Division", 0.0, 13.0, 2.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 /// The appended tempo-sync parameters of the Chorus: Sync on/off, and the note division (an
 /// index into [`DELAY_DIVISION_NAMES`]).
@@ -271,17 +294,21 @@ pub const CHORUS_DIVISION: usize = 4;
 pub const PHASER_SYNC: usize = 4;
 pub const PHASER_DIVISION: usize = 5;
 
-const DRIVE_PARAMS: [ParamInfo; 5] = [
+const DRIVE_PARAMS: [ParamInfo; 7] = [
     p("Drive", 0.0, 40.0, 6.0, "dB"),
     pl("Tone", 500.0, 16000.0, 8000.0, "Hz"),
     p("Level", -24.0, 6.0, -3.0, "dB"),
     p("Mix", 0.0, 1.0, 1.0, ""),
     p("Oversampling", 0.0, 4.0, 0.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
-const FILTER_PARAMS: [ParamInfo; 3] = [
+const FILTER_PARAMS: [ParamInfo; 5] = [
     pl("Cutoff", 20.0, 20000.0, 1000.0, "Hz"),
     pl("Resonance", 0.5, 10.0, 0.7, ""),
     p("Mode", 0.0, 2.0, 0.0, ""),
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 const GATE_PARAMS: [ParamInfo; 8] = [
     p("Threshold", -80.0, 0.0, -50.0, "dB"),
@@ -331,7 +358,7 @@ const PULT_PARAMS: [ParamInfo; crate::pult_eq::idx::COUNT] = [
     p("Drive", 0.0, 10.0, 0.0, ""),
     p("Output", -12.0, 12.0, 0.0, "dB"),
 ];
-const AMP_PARAMS: [ParamInfo; 9] = [
+const AMP_PARAMS: [ParamInfo; 11] = [
     p("Amp", 0.0, 4.0, 0.0, ""),
     p("Gain", 0.0, 40.0, 12.0, "dB"),
     p("Bass", -12.0, 12.0, 0.0, "dB"),
@@ -341,6 +368,9 @@ const AMP_PARAMS: [ParamInfo; 9] = [
     p("Master", -24.0, 6.0, -6.0, "dB"),
     p("Cabinet", 0.0, 3.0, 0.0, ""),
     p("Mic", 0.0, 1.0, 0.5, ""),
+    // Q33: the appended trims, after the amp's own controls.
+    p("Input", -30.0, 30.0, 0.0, "dB"),
+    p("Output", -20.0, 20.0, 0.0, "dB"),
 ];
 
 /// The amp models, in the order of the "Amp" parameter (Logic's Amp Designer has a list of
@@ -871,8 +901,75 @@ impl FxKind {
                 Some(crate::analog::idx::graphic::INPUT),
                 Some(crate::analog::idx::graphic::OUTPUT),
             ),
+            Self::Chorus => (Some(CHORUS_INPUT), Some(CHORUS_OUTPUT)),
+            Self::Phaser => (Some(PHASER_INPUT), Some(PHASER_OUTPUT)),
+            Self::Flanger => (
+                Some(crate::flanger::idx::INPUT),
+                Some(crate::flanger::idx::OUTPUT),
+            ),
+            Self::Delay => (Some(DELAY_INPUT), Some(DELAY_OUTPUT)),
+            Self::Reverb => (Some(REVERB_INPUT), Some(REVERB_OUTPUT)),
+            Self::ColourVerb => (
+                Some(crate::verb::colour_idx::INPUT),
+                Some(crate::verb::colour_idx::OUTPUT),
+            ),
+            Self::SilkVerb => (
+                Some(crate::verb::silk_idx::INPUT),
+                Some(crate::verb::silk_idx::OUTPUT),
+            ),
+            Self::Amp => (Some(AMP_INPUT), Some(AMP_OUTPUT)),
+            Self::Overdrive => (Some(DRIVE_INPUT), Some(DRIVE_OUTPUT)),
+            Self::Filter => (Some(FILTER_INPUT), Some(FILTER_OUTPUT)),
             _ => (None, None),
         }
+    }
+
+    /// The two parameters the bottom bar's I/O entry drives (Q34): the appended trims where
+    /// the unit has them, else the faceplate control that is that stage (the FET 76, Console
+    /// 73 and Tube EQP's Input/Output; the Compressor's Make-up, the Bus VCA's Make-up, the
+    /// Opto's Gain and the Classic VCA's Output are their output; the Limiter's Gain is its
+    /// input). `None` for a hosted plug-in, which brings its own.
+    pub fn io_pair(self) -> Option<(usize, usize)> {
+        Some(match self {
+            Self::Plugin => return None,
+            Self::Fet76 => (0, 1),
+            Self::ConsoleEq => (0, 9),
+            Self::PultEq => (1, 11),
+            Self::Compressor => (COMP_INPUT, 4),
+            Self::MultiComp => (MULTICOMP_INPUT, MULTICOMP_OUTPUT),
+            Self::Gate => (GATE_INPUT, GATE_OUTPUT),
+            Self::Limiter => (0, LIMIT_OUTPUT),
+            Self::Opto2a => (crate::analog::idx::opto::INPUT, crate::analog::idx::opto::GAIN),
+            Self::BusVca => (crate::analog::idx::bus::INPUT, crate::analog::idx::bus::MAKEUP),
+            Self::ClassicVca => (
+                crate::analog::idx::dbx::INPUT,
+                crate::analog::idx::dbx::OUTPUT,
+            ),
+            Self::GraphicEq => (
+                crate::analog::idx::graphic::INPUT,
+                crate::analog::idx::graphic::OUTPUT,
+            ),
+            Self::ChannelEq | Self::MultiEq => (crate::eq::INPUT, crate::eq::OUTPUT),
+            Self::Chorus => (CHORUS_INPUT, CHORUS_OUTPUT),
+            Self::Phaser => (PHASER_INPUT, PHASER_OUTPUT),
+            Self::Flanger => (crate::flanger::idx::INPUT, crate::flanger::idx::OUTPUT),
+            Self::Delay => (DELAY_INPUT, DELAY_OUTPUT),
+            Self::Reverb => (REVERB_INPUT, REVERB_OUTPUT),
+            Self::ColourVerb => (
+                crate::verb::colour_idx::INPUT,
+                crate::verb::colour_idx::OUTPUT,
+            ),
+            Self::SilkVerb => (crate::verb::silk_idx::INPUT, crate::verb::silk_idx::OUTPUT),
+            Self::Amp => (AMP_INPUT, AMP_OUTPUT),
+            Self::Overdrive => (DRIVE_INPUT, DRIVE_OUTPUT),
+            Self::Filter => (FILTER_INPUT, FILTER_OUTPUT),
+        })
+    }
+
+    /// Whether the unit carries an input and an output stage (Q33): [`FxKind::io_pair`] is the
+    /// two controls, appended or on the face.
+    pub fn io_stages(self) -> (bool, bool) {
+        (self.io_pair().is_some(), self.io_pair().is_some())
     }
 
     /// The parameters of a new effect of this kind.
@@ -3545,7 +3642,7 @@ mod tests {
         // five free-time parameters keep 0..=4 and Sync/Division are appended as 5 and 6.
         let names: Vec<&str> = DELAY_PARAMS.iter().map(|p| p.name).collect();
         assert_eq!(
-            names,
+            &names[..7],
             [
                 "Time",
                 "Feedback",
@@ -3556,6 +3653,9 @@ mod tests {
                 "Division"
             ]
         );
+        // Q33 appends the trims after them, so no saved index moves.
+        assert_eq!(&names[7..], ["Input", "Output"]);
+        assert_eq!((DELAY_INPUT, DELAY_OUTPUT), (7, 8));
         assert_eq!(DELAY_PARAMS[5].min, 0.0);
         assert_eq!(DELAY_PARAMS[5].max, 1.0);
         assert_eq!(DELAY_PARAMS[5].default, 0.0, "sync starts off");
@@ -4910,6 +5010,16 @@ mod tests {
             (FxKind::BusVca, true, false),
             (FxKind::ClassicVca, true, false),
             (FxKind::GraphicEq, true, true),
+            (FxKind::Chorus, true, true),
+            (FxKind::Phaser, true, true),
+            (FxKind::Flanger, true, true),
+            (FxKind::Delay, true, true),
+            (FxKind::Reverb, true, true),
+            (FxKind::ColourVerb, true, true),
+            (FxKind::SilkVerb, true, true),
+            (FxKind::Amp, true, true),
+            (FxKind::Overdrive, true, true),
+            (FxKind::Filter, true, true),
         ] {
             let (i, o) = kind.io_gains();
             assert_eq!(i.is_some(), want_in, "{kind:?} input");
@@ -4941,8 +5051,25 @@ mod tests {
         assert_eq!(crate::eq::AUTO_GAIN, 133, "the EQ's old indices are untouched");
     }
 
-    /// Q27: the trims are real, not just parameters — +6 dB at the output measures +6 dB on
-    /// the unit's own output, and +6 dB at the input likewise.
+    /// Q33: every stock unit that processes audio carries an input and an output stage —
+    /// appended, or a faceplate control that is that stage on the older hardware units. A new
+    /// processing unit that forgets both fails here.
+    #[test]
+    fn every_stock_processing_unit_carries_both_a_input_and_an_output() {
+        for kind in FxKind::ALL {
+            if kind == FxKind::Plugin {
+                continue; // a hosted plug-in brings its own I/O
+            }
+            let (i, o) = kind
+                .io_pair()
+                .unwrap_or_else(|| panic!("{kind:?} has no I/O pair"));
+            assert!(i < kind.params().len(), "{kind:?}: input index");
+            assert!(o < kind.params().len(), "{kind:?}: output index");
+        }
+    }
+
+    /// Q27/Q33: the trims are real, not just parameters — +6 dB at the output measures +6 dB
+    /// on the unit's own output, and +6 dB at the input likewise.
     #[test]
     fn six_db_of_output_gain_is_six_db_measured_and_input_gain_is_too() {
         let kind = FxKind::ChannelEq;
@@ -4990,5 +5117,27 @@ mod tests {
         let fout = level(g, Fx::new(g, boosted, false, 48_000.0));
         assert!((db(fin, dry) - 6.0).abs() < 0.05, "Graphic input: {:.2}", db(fin, dry));
         assert!((db(fout, dry) - 6.0).abs() < 0.05, "Graphic output: {:.2}", db(fout, dry));
+        // Q33: the Chorus' appended output trim, measured on a dry mix (Mix = 0).
+        let c = FxKind::Chorus;
+        let (ci, co) = c.io_gains();
+        let mut flat = c.defaults();
+        flat[2] = 0.0; // Mix = dry, so only the trim changes the level
+        let mut boost_out = flat;
+        boost_out[co.unwrap()] = 6.0;
+        let mut boost_in = flat;
+        boost_in[ci.unwrap()] = 6.0;
+        let dry = level(c, Fx::new(c, flat, false, 48_000.0));
+        let loud_out = level(c, Fx::new(c, boost_out, false, 48_000.0));
+        let loud_in = level(c, Fx::new(c, boost_in, false, 48_000.0));
+        assert!(
+            (db(loud_out, dry) - 6.0).abs() < 0.05,
+            "Chorus output trim: {:.2} dB",
+            db(loud_out, dry)
+        );
+        assert!(
+            (db(loud_in, dry) - 6.0).abs() < 0.05,
+            "Chorus input trim: {:.2} dB",
+            db(loud_in, dry)
+        );
     }
 }
