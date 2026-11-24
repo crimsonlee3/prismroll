@@ -25,6 +25,8 @@ memmap2 = "0.9"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# The analog A/B harness (examples/analog_ab.rs) writes and reads its measurements as JSON.
+serde_json = "1.0.154"
 # The live-track bench reports thread CPU time (not wall time) so other builds on the machine
 # do not show up as DSP cost.
 libc = "0.2"

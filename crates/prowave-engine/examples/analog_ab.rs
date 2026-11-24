@@ -1,0 +1,937 @@
+//! `analog_ab` — the measuring stick for the analog-modelled stock units.
+//!
+//! Traven is delivering new DSP for the analog units ("same faceplates, new sound"). This tool
+//! renders a fixed set of signals through each unit and reports the numbers that
+//! `claude/ANALOG-LOGIC-CONVERSION.md` (§0.4) already commits us to, so the new sound arrives
+//! as a diff with numbers instead of an argument:
+//!
+//! 1. **Null depth** between two renders of the same signal: the reference `--against` the
+//!    current model, in dB relative to the reference. A clean model must null to ≤ −60 dB.
+//! 2. **Gain reduction** per step of a stepped-level signal (−40 → 0 dBFS in 1 dB steps) and of
+//!    a 1 kHz burst train, in dB: a saturating model must stay within 0.5 dB of the reference.
+//! 3. **Harmonic profile** of a 1 kHz sine at three drives: harmonics 1–5 relative to the
+//!    fundamental, in dB: within 3 dB up to the 5th.
+//! 4. **Bypass**: the same render with the unit bypassed must be *byte-identical* to the input.
+//!    The harness checks that for every unit before it measures anything, so it cannot be
+//!    measuring the wrong branch.
+//!
+//! The units and their configurations (two ratios and two attacks for each compressor that has
+//! them, a boost and a cut for each EQ) are listed in [`UNITS`]. Where a unit has no attack
+//! control — the Opto 2A's cell, the Classic VCA's fixed 0.3 ms — the config name says so.
+//!
+//! # How to use it
+//!
+//! ```text
+//! # the checked-in numbers (what the current models sound like)
+//! cargo run -p prowave-engine --offline --example analog_ab -- --write-baseline
+//!
+//! # before the new DSP lands: keep a render to null against later
+//! cargo run -p prowave-engine --offline --example analog_ab -- --dump /tmp/analog-before.json
+//!
+//! # when it lands: current vs reference, nulls, deltas, and the contract's verdicts
+//! cargo run -p prowave-engine --offline --example analog_ab -- --against /tmp/analog-before.json
+//!
+//! # one unit and one signal, as the lead asked
+//! cargo run -p prowave-engine --offline --example analog_ab -- --unit fet76 --signal step \
+//!     --against /tmp/analog-before.json
+//! ```
+//!
+//! A render dump carries the null probe's audio (a 0.5 s 1 kHz sine at −12 dBFS per config) and
+//! every measurement; the checked-in baseline carries only the measurements, so it stays a
+//! diffable file. The null probe is fixed and short on purpose: the contract's null test is on
+//! the Logic stems, which this tool cannot have, and a fixed probe is what makes two runs
+//! comparable.
+
+use prowave_engine::analog::idx;
+use prowave_engine::pult_eq::idx as pult_idx;
+use prowave_engine::{Fx, FxKind, MAX_FX_PARAMS};
+use serde_json::{json, Map, Value};
+
+/// The rate everything is rendered at.
+const SR: f64 = 48_000.0;
+/// The sine the harmonic profile and the null probe use.
+const PROBE_HZ: f64 = 1_000.0;
+/// One step of the stepped-level signal, in seconds.
+const STEP_SECS: f64 = 0.25;
+/// The stepped-level signal spans this range, in 1 dB steps (inclusive).
+const STEP_FROM_DB: i32 = -40;
+const STEP_TO_DB: i32 = 0;
+/// The burst train: 1 kHz at this level, 0.1 s on and 0.1 s off.
+const BURST_DB: f64 = -3.0;
+const BURST_ON: f64 = 0.1;
+const BURST_OFF: f64 = 0.1;
+const BURST_COUNT: usize = 20;
+/// The three drives of the harmonic test, in dBFS.
+const DRIVES_DB: [f64; 3] = [-30.0, -12.0, 0.0];
+/// A render is analysed after this much has played, so a compressor has settled.
+const SETTLE_SECS: f64 = 0.3;
+/// The null probe: this many seconds of the 1 kHz sine at this level.
+const PROBE_SECS: f64 = 0.5;
+const PROBE_DB: f64 = -12.0;
+
+/// One way a unit is set up: named, with the parameters it changes from the defaults.
+struct Config {
+    name: &'static str,
+    params: &'static [(usize, f32)],
+}
+
+/// A unit under test and the configurations that matter for it.
+struct Unit {
+    /// The name on the command line and in the JSON.
+    id: &'static str,
+    /// What the app calls it.
+    label: &'static str,
+    kind: FxKind,
+    configs: &'static [Config],
+    /// Frequencies the unit's response is measured at: its own bands, so a boost or a cut
+    /// shows where it is meant to. Empty for the compressors.
+    bands: &'static [f64],
+}
+
+/// FET 76: two ratios × two attacks (the release stays at its middle position).
+const FET76: &[Config] = &[
+    // The FET's threshold is fixed at 0 dBFS: INPUT is what drives it, and OUTPUT takes the
+    // make-up back out so the numbers are the compressor's, not the trim's.
+    Config {
+        name: "ratio4_attack_0.44ms",
+        params: &[
+            (idx::fet::INPUT, 20.0),
+            (idx::fet::OUTPUT, -20.0),
+            (idx::fet::RATIO, 0.0),
+            (idx::fet::ATTACK, 1.0),
+        ],
+    },
+    Config {
+        name: "ratio4_attack_0.04ms",
+        params: &[
+            (idx::fet::INPUT, 20.0),
+            (idx::fet::OUTPUT, -20.0),
+            (idx::fet::RATIO, 0.0),
+            (idx::fet::ATTACK, 5.0),
+        ],
+    },
+    Config {
+        name: "ratio20_attack_0.44ms",
+        params: &[
+            (idx::fet::INPUT, 20.0),
+            (idx::fet::OUTPUT, -20.0),
+            (idx::fet::RATIO, 3.0),
+            (idx::fet::ATTACK, 1.0),
+        ],
+    },
+    Config {
+        name: "ratio20_attack_0.04ms",
+        params: &[
+            (idx::fet::INPUT, 20.0),
+            (idx::fet::OUTPUT, -20.0),
+            (idx::fet::RATIO, 3.0),
+            (idx::fet::ATTACK, 5.0),
+        ],
+    },
+];
+
+/// Opto 2A: two ratios (the COMP/LIMIT switch). Its attack is the cell's own 10 ms, so there is
+/// no second attack to set.
+const OPTO2A: &[Config] = &[
+    // GAIN at 0 dB: the make-up is the trim's job, and a curve with it in says nothing about
+    // the cell's gain reduction.
+    Config {
+        name: "compress",
+        params: &[(idx::opto::MODE, 0.0), (idx::opto::GAIN, 0.0)],
+    },
+    Config {
+        name: "limit",
+        params: &[(idx::opto::MODE, 1.0), (idx::opto::GAIN, 0.0)],
+    },
+];
+
+/// Bus VCA: two ratios × two attacks.
+const BUS_VCA: &[Config] = &[
+    // Threshold −20 dBFS: the stepped signal runs above it from −20 dB up, so the curve has
+    // real gain reduction in it.
+    Config {
+        name: "ratio2_attack_0.1ms",
+        params: &[
+            (idx::bus::THRESHOLD, -20.0),
+            (idx::bus::RATIO, 0.0),
+            (idx::bus::ATTACK, 0.0),
+        ],
+    },
+    Config {
+        name: "ratio2_attack_10ms",
+        params: &[
+            (idx::bus::THRESHOLD, -20.0),
+            (idx::bus::RATIO, 0.0),
+            (idx::bus::ATTACK, 4.0),
+        ],
+    },
+    Config {
+        name: "ratio10_attack_0.1ms",
+        params: &[
+            (idx::bus::THRESHOLD, -20.0),
+            (idx::bus::RATIO, 2.0),
+            (idx::bus::ATTACK, 0.0),
+        ],
+    },
+    Config {
+        name: "ratio10_attack_10ms",
+        params: &[
+            (idx::bus::THRESHOLD, -20.0),
+            (idx::bus::RATIO, 2.0),
+            (idx::bus::ATTACK, 4.0),
+        ],
+    },
+];
+
+/// Classic VCA: two compression ratios. The 160's attack is fixed (0.3 ms) and its release is
+/// programme-dependent, so the two configs differ in ratio only.
+const CLASSIC_VCA: &[Config] = &[
+    Config {
+        name: "ratio2",
+        params: &[(idx::dbx::THRESHOLD, -30.0), (idx::dbx::COMPRESSION, 2.0)],
+    },
+    Config {
+        name: "ratio10",
+        params: &[(idx::dbx::THRESHOLD, -30.0), (idx::dbx::COMPRESSION, 10.0)],
+    },
+];
+
+/// Console 73: a boost and a cut on all three bands.
+const CONSOLE_73: &[Config] = &[
+    Config {
+        name: "boost",
+        params: &[
+            (idx::console::LOW_GAIN, 6.0),
+            (idx::console::MID_GAIN, 6.0),
+            (idx::console::HIGH_GAIN, 6.0),
+        ],
+    },
+    Config {
+        name: "cut",
+        params: &[
+            (idx::console::LOW_GAIN, -6.0),
+            (idx::console::MID_GAIN, -6.0),
+            (idx::console::HIGH_GAIN, -6.0),
+        ],
+    },
+];
+
+/// Graphic 560: a boost and a cut on four bands.
+const GRAPHIC_560: &[Config] = &[
+    Config {
+        name: "boost",
+        params: &[
+            (2, 6.0), // 125 Hz
+            (4, 6.0), // 500 Hz
+            (6, 6.0), // 2 kHz
+            (8, 6.0), // 8 kHz
+        ],
+    },
+    Config {
+        name: "cut",
+        params: &[
+            (2, -6.0),
+            (4, -6.0),
+            (6, -6.0),
+            (8, -6.0),
+        ],
+    },
+];
+
+/// Pult / Tube EQ: a low and high boost, then a low and high cut (the classic Pultec trick).
+const PULT_EQ: &[Config] = &[
+    Config {
+        name: "boost",
+        params: &[(pult_idx::LOW_BOOST, 7.0), (pult_idx::HIGH_BOOST, 7.0)],
+    },
+    Config {
+        name: "cut",
+        params: &[(pult_idx::LOW_ATTEN, 7.0), (pult_idx::HIGH_ATTEN, 7.0)],
+    },
+];
+
+/// The units, in the order the report prints them.
+const UNITS: &[Unit] = &[
+    Unit {
+        id: "fet76",
+        label: "FET 76",
+        kind: FxKind::Fet76,
+        configs: FET76,
+        bands: &[],
+    },
+    Unit {
+        id: "opto2a",
+        label: "Opto 2A",
+        kind: FxKind::Opto2a,
+        configs: OPTO2A,
+        bands: &[],
+    },
+    Unit {
+        id: "busvca",
+        label: "Bus VCA",
+        kind: FxKind::BusVca,
+        configs: BUS_VCA,
+        bands: &[],
+    },
+    Unit {
+        id: "classicvca",
+        label: "Classic VCA",
+        kind: FxKind::ClassicVca,
+        configs: CLASSIC_VCA,
+        bands: &[],
+    },
+    Unit {
+        id: "console73",
+        label: "Console 73",
+        kind: FxKind::ConsoleEq,
+        configs: CONSOLE_73,
+        bands: &[60.0, 1_600.0, 12_000.0],
+    },
+    Unit {
+        id: "graphic560",
+        label: "Graphic 560",
+        kind: FxKind::GraphicEq,
+        configs: GRAPHIC_560,
+        bands: &[125.0, 500.0, 2_000.0, 8_000.0],
+    },
+    Unit {
+        id: "pulteq",
+        label: "Tube EQ",
+        kind: FxKind::PultEq,
+        configs: PULT_EQ,
+        bands: &[30.0, 100.0, 8_000.0, 12_000.0],
+    },
+];
+
+// ------------------------------------------------------------------ signals
+
+/// A sine of `hz` at `dbfs` (peak amplitude) for `secs`.
+fn sine(hz: f64, dbfs: f64, secs: f64) -> Vec<f32> {
+    let amp = 10f64.powf(dbfs / 20.0);
+    let n = (secs * SR).round().max(0.0) as usize;
+    (0..n)
+        .map(|i| (amp * (std::f64::consts::TAU * hz * i as f64 / SR).sin()) as f32)
+        .collect()
+}
+
+/// The stepped-level signal: −40 → 0 dBFS in 1 dB steps, each [`STEP_SECS`] of 1 kHz sine.
+fn steps_in_db() -> Vec<i32> {
+    (STEP_FROM_DB..=STEP_TO_DB).collect()
+}
+
+fn step_signal() -> Vec<f32> {
+    let mut out = Vec::new();
+    for db in steps_in_db() {
+        out.extend(sine(PROBE_HZ, f64::from(db), STEP_SECS));
+    }
+    out
+}
+
+/// The burst train: 1 kHz at [`BURST_DB`], [`BURST_ON`] on and [`BURST_OFF`] off.
+fn burst_signal() -> Vec<f32> {
+    let mut out = Vec::new();
+    for _ in 0..BURST_COUNT {
+        out.extend(sine(PROBE_HZ, BURST_DB, BURST_ON));
+        out.extend(std::iter::repeat_n(0.0f32, (BURST_OFF * SR) as usize));
+    }
+    out
+}
+
+// ------------------------------------------------------------------ measuring
+
+/// A render through one unit (or its bypass), mono.
+fn render(kind: FxKind, params: [f32; MAX_FX_PARAMS], bypass: bool, signal: &[f32]) -> Vec<f32> {
+    let mut fx = Fx::new(kind, params, bypass, SR as f32);
+    signal
+        .iter()
+        .map(|x| {
+            let (l, _r) = fx.process(*x, *x);
+            l
+        })
+        .collect()
+}
+
+/// The full parameter set: the unit's defaults with `config`'s values put in.
+fn params_for(kind: FxKind, config: &Config) -> [f32; MAX_FX_PARAMS] {
+    let mut params = [0.0f32; MAX_FX_PARAMS];
+    let defaults = kind.defaults();
+    params[..defaults.len()].copy_from_slice(&defaults);
+    for (i, v) in config.params {
+        if *i < params.len() {
+            params[*i] = *v;
+        }
+    }
+    params
+}
+
+fn rms(x: &[f32]) -> f64 {
+    if x.is_empty() {
+        return 0.0;
+    }
+    (x.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>() / x.len() as f64).sqrt()
+}
+
+/// Power-relative level in dB (0 dB = full scale RMS 1.0).
+fn db(x: f64) -> f64 {
+    20.0 * x.max(1e-12).log10()
+}
+
+/// The null depth of `current` against `reference`, in dB relative to the reference (a
+/// clean model is very negative; two identical renders are −∞, reported as -999).
+fn null_db(current: &[f32], reference: &[f32]) -> f64 {
+    let n = current.len().min(reference.len());
+    if n == 0 {
+        return 0.0;
+    }
+    let diff: Vec<f32> = (0..n).map(|i| current[i] - reference[i]).collect();
+    let reference_rms = rms(&reference[..n]);
+    if reference_rms <= 0.0 {
+        return if rms(&diff) <= 0.0 { -999.0 } else { 0.0 };
+    }
+    let d = db(rms(&diff) / reference_rms);
+    if d.is_finite() {
+        d
+    } else {
+        -999.0
+    }
+}
+
+/// The RMS of the last `frac` of a stretch.
+fn tail_rms(x: &[f32], frac: f64) -> f64 {
+    let n = ((x.len() as f64) * frac.clamp(0.01, 1.0)) as usize;
+    rms(&x[x.len().saturating_sub(n)..])
+}
+
+/// The amplitude of the 1 kHz fundamental and harmonics 2–5, as dB relative to the
+/// fundamental, in a Hann-windowed stretch of the render.
+fn harmonics(rendered: &[f32]) -> (f64, Vec<f64>) {
+    // Analyse the last second (the compressor and the filters are settled by then).
+    let n = ((SR) as usize).min(rendered.len());
+    let window = &rendered[rendered.len() - n..];
+    let mut amps = Vec::new();
+    for k in 1..=5 {
+        let w = std::f64::consts::TAU * PROBE_HZ * f64::from(k) / SR;
+        let mut re = 0.0;
+        let mut im = 0.0;
+        let mut wsum = 0.0;
+        for (i, x) in window.iter().enumerate() {
+            let hann = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos();
+            let phase = w * i as f64;
+            re += hann * f64::from(*x) * phase.cos();
+            im += hann * f64::from(*x) * phase.sin();
+            wsum += hann;
+        }
+        amps.push(2.0 * (re * re + im * im).sqrt() / wsum.max(1e-12));
+    }
+    let fundamental = amps[0].max(1e-12);
+    let rel: Vec<f64> = amps.iter().map(|a| db(a / fundamental)).collect();
+    (db(fundamental), rel)
+}
+
+/// The gain per step of the stepped-level signal, in dB: output RMS against the same window of
+/// the input signal. Negative is gain reduction; for an EQ it is the response at the probe
+/// frequency (a boost shows positive).
+fn gain_per_step(signal: &[f32], rendered: &[f32]) -> Vec<f64> {
+    let per = (STEP_SECS * SR) as usize;
+    let n = (STEP_FROM_DB..=STEP_TO_DB).count();
+    (0..n)
+        .map(|k| {
+            let from = k * per;
+            let to = (from + per).min(rendered.len()).min(signal.len());
+            if from >= to {
+                return 0.0;
+            }
+            let out = tail_rms(&rendered[from..to], 0.2);
+            let inp = tail_rms(&signal[from..to], 0.2);
+            db(out) - db(inp)
+        })
+        .collect()
+}
+
+/// The gain reduction during the steady part of each burst, in dB.
+fn burst_reduction(signal: &[f32], rendered: &[f32]) -> Vec<f64> {
+    let on = (BURST_ON * SR) as usize;
+    let period = ((BURST_ON + BURST_OFF) * SR) as usize;
+    let mut out = Vec::new();
+    for k in 0..BURST_COUNT {
+        let from = k * period;
+        let to = (from + on).min(rendered.len());
+        if from >= to {
+            break;
+        }
+        let level = tail_rms(&rendered[from..to], 0.3);
+        let inp = tail_rms(&signal[from..to.min(signal.len())], 0.3);
+        out.push(db(level) - db(inp));
+    }
+    out
+}
+
+// ------------------------------------------------------------------ one unit
+
+/// Everything the harness measures for one unit and one configuration.
+struct Measured {
+    config: &'static str,
+    /// Fundamental level of the −12 dBFS probe, in dBFS.
+    fundamental_dbfs: f64,
+    /// Harmonics 1–5 relative to the fundamental, in dB, for each drive.
+    harmonics_db: Vec<Vec<f64>>,
+    /// Gain reduction per step of the stepped-level signal, in dB.
+    gr_db: Vec<f64>,
+    /// Gain reduction per burst, in dB.
+    burst_gr_db: Vec<f64>,
+    /// The level change at each of the unit's own bands, in dB (empty for a compressor).
+    response_db: Vec<f64>,
+    /// The null probe's render (the −12 dBFS sine), for a later `--against`.
+    probe: Vec<f32>,
+}
+
+fn measure(unit: &Unit, config: &Config) -> Measured {
+    let params = params_for(unit.kind, config);
+    // The bypass check first: the harness must be looking at the right branch before any of
+    // its numbers mean anything.
+    let probe_in = sine(PROBE_HZ, PROBE_DB, PROBE_SECS);
+    let bypassed = render(unit.kind, params, true, &probe_in);
+    assert_eq!(
+        bypassed, probe_in,
+        "{}: a bypassed unit is not the input",
+        unit.label
+    );
+
+    let mut harmonics_db = Vec::new();
+    let mut fundamental_dbfs = 0.0;
+    for drive in DRIVES_DB {
+        let signal = sine(PROBE_HZ, drive, SETTLE_SECS + 1.0);
+        let out = render(unit.kind, params, false, &signal);
+        let (fundamental, rel) = harmonics(&out);
+        if (drive - PROBE_DB).abs() < 0.001 {
+            fundamental_dbfs = fundamental;
+        }
+        harmonics_db.push(rel);
+    }
+    let steps = step_signal();
+    let rendered_steps = render(unit.kind, params, false, &steps);
+    let gr_db = gain_per_step(&steps, &rendered_steps);
+    let bursts = burst_signal();
+    let burst_gr_db = burst_reduction(&bursts, &render(unit.kind, params, false, &bursts));
+    // An EQ's boost or cut, where the unit's bands are: a 1 kHz probe says nothing about a
+    // Pultec's 30 Hz shelf.
+    let response_db = unit
+        .bands
+        .iter()
+        .map(|hz| {
+            let probe = sine(*hz, PROBE_DB, SETTLE_SECS + 0.5);
+            let out = render(unit.kind, params, false, &probe);
+            db(tail_rms(&out, 0.3)) - db(tail_rms(&probe, 0.3))
+        })
+        .collect();
+    let probe = render(unit.kind, params, false, &probe_in);
+    Measured {
+        config: config.name,
+        fundamental_dbfs,
+        harmonics_db,
+        gr_db,
+        burst_gr_db,
+        response_db,
+        probe,
+    }
+}
+
+// ------------------------------------------------------------------ json
+
+fn params_json(params: [f32; MAX_FX_PARAMS], kind: FxKind) -> Value {
+    let names = kind.params();
+    let mut map = Map::new();
+    for (i, info) in names.iter().enumerate() {
+        map.insert(info.name.to_string(), json!(params[i]));
+    }
+    Value::Object(map)
+}
+
+/// The measurement half of a config, without the probe audio.
+fn metrics_json(m: &Measured, unit: &Unit, config: &Config, with_audio: bool) -> Value {
+    let mut obj = Map::new();
+    obj.insert("config".into(), json!(m.config));
+    obj.insert("params".into(), params_json(params_for(unit.kind, config), unit.kind));
+    obj.insert("fundamental_dbfs".into(), json!(round(m.fundamental_dbfs)));
+    obj.insert(
+        "harmonics_db".into(),
+        Value::Array(
+            m.harmonics_db
+                .iter()
+                .zip(DRIVES_DB)
+                .map(|(h, drive)| {
+                    json!({
+                        "drive_dbfs": drive,
+                        "h1_to_h5_db": h.iter().map(|v| round(*v)).collect::<Vec<_>>(),
+                    })
+                })
+                .collect(),
+        ),
+    );
+    obj.insert(
+        "gr_db".into(),
+        Value::Array(m.gr_db.iter().map(|v| json!(round(*v))).collect()),
+    );
+    obj.insert(
+        "response_db".into(),
+        Value::Array(m.response_db.iter().map(|v| json!(round(*v))).collect()),
+    );
+    obj.insert(
+        "burst_gr_db".into(),
+        Value::Array(m.burst_gr_db.iter().map(|v| json!(round(*v))).collect()),
+    );
+    if with_audio {
+        // The null probe as it was rendered: a working file, not the checked-in baseline.
+        // Full precision, so two runs of the same model null below the contract's −60 dB and
+        // a changed model cannot hide behind quantisation.
+        let samples: Vec<f32> = m.probe.clone();
+        obj.insert("probe".into(), json!(samples));
+    }
+    Value::Object(obj)
+}
+
+fn round(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+fn units_json(with_audio: bool, unit_filter: Option<&str>) -> Value {
+    let mut units = Map::new();
+    for unit in UNITS {
+        if let Some(want) = unit_filter {
+            if unit.id != want {
+                continue;
+            }
+        }
+        let mut configs = Map::new();
+        for config in unit.configs {
+            let measured = measure(unit, config);
+            configs.insert(
+                config.name.to_string(),
+                metrics_json(&measured, unit, config, with_audio),
+            );
+        }
+        units.insert(
+            unit.id.to_string(),
+            json!({
+                "label": unit.label,
+                "configs": Value::Object(configs),
+            }),
+        );
+    }
+    json!({
+        "format": "prowave-analog-ab/1",
+        "sample_rate": SR as u32,
+        "signals": {
+            "step": {"from_dbfs": STEP_FROM_DB, "to_dbfs": STEP_TO_DB, "step_db": 1, "secs_each": STEP_SECS},
+            "burst": {"dbfs": BURST_DB, "on_secs": BURST_ON, "off_secs": BURST_OFF, "count": BURST_COUNT},
+            "sine": {"hz": PROBE_HZ, "drives_dbfs": DRIVES_DB},
+        },
+        "probe": {"hz": PROBE_HZ, "dbfs": PROBE_DB, "secs": PROBE_SECS},
+        "units": Value::Object(units),
+    })
+}
+
+// ------------------------------------------------------------------ comparison
+
+/// Compare `current` (this run) with a reference dump: null depth, GR deltas and harmonic
+/// deltas, per unit and config, and the contract's verdicts.
+fn compare(reference: &Value, unit_filter: Option<&str>, signal: Option<&str>) -> bool {
+    let mut ok = true;
+    let current = units_json(true, unit_filter);
+    let Some(ref_units) = reference["units"].as_object() else {
+        eprintln!("the reference has no \"units\"; is it an analog_ab dump?");
+        return false;
+    };
+    println!(
+        "{:<10} {:<22} {:>9} {:>8} {:>7} {:>7} {:>7} {:>8}",
+        "unit", "config", "null dB", "dH1", "dGR", "dHmax", "dBand", "verdict"
+    );
+    for unit in UNITS {
+        if let Some(want) = unit_filter {
+            if unit.id != want {
+                continue;
+            }
+        }
+        let Some(ref_configs) = ref_units.get(unit.id).and_then(|u| u["configs"].as_object()) else {
+            eprintln!("the reference has no measurements for {}", unit.id);
+            ok = false;
+            continue;
+        };
+        let cur_configs = &current["units"][unit.id]["configs"];
+        for config in unit.configs {
+            let Some(ref_c) = ref_configs.get(config.name) else {
+                eprintln!("the reference has no {}/{}", unit.id, config.name);
+                ok = false;
+                continue;
+            };
+            let Some(cur_c) = cur_configs.get(config.name) else {
+                continue;
+            };
+            // The null, when the reference carried its probe audio.
+            let null = match (cur_c["probe"].as_array(), ref_c["probe"].as_array()) {
+                (Some(cur), Some(reference)) => {
+                    let cur: Vec<f32> = cur
+                        .iter()
+                        .filter_map(|v| v.as_f64())
+                        .map(|v| v as f32)
+                        .collect();
+                    let reference: Vec<f32> = reference
+                        .iter()
+                        .filter_map(|v| v.as_f64())
+                        .map(|v| v as f32)
+                        .collect();
+                    Some(null_db(&cur, &reference))
+                }
+                _ => None,
+            };
+            // Harmonic deltas at the loudest drive the two agree on.
+            let mut d_h1 = 0.0f64;
+            let mut d_hmax = 0.0f64;
+            if let (Some(cur), Some(reference)) =
+                (cur_c["harmonics_db"].as_array(), ref_c["harmonics_db"].as_array())
+            {
+                for (cur_drive, ref_drive) in cur.iter().zip(reference) {
+                    let cur_h: Vec<f64> = cur_drive["h1_to_h5_db"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
+                        .unwrap_or_default();
+                    let ref_h: Vec<f64> = ref_drive["h1_to_h5_db"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
+                        .unwrap_or_default();
+                    for (i, (a, b)) in cur_h.iter().zip(&ref_h).enumerate() {
+                        let d = (a - b).abs();
+                        if i == 0 {
+                            d_h1 = d_h1.max(d);
+                        } else {
+                            d_hmax = d_hmax.max(d);
+                        }
+                    }
+                }
+            }
+            // The band response, where the unit has bands.
+            let mut d_resp = 0.0f64;
+            if let (Some(cur), Some(reference)) =
+                (cur_c["response_db"].as_array(), ref_c["response_db"].as_array())
+            {
+                for (a, b) in cur.iter().zip(reference) {
+                    if let (Some(a), Some(b)) = (a.as_f64(), b.as_f64()) {
+                        d_resp = d_resp.max((a - b).abs());
+                    }
+                }
+            }
+            // The GR delta, when the step signal is in scope.
+            let mut d_gr = 0.0f64;
+            if signal.is_none() || signal == Some("step") {
+                if let (Some(cur), Some(reference)) =
+                    (cur_c["gr_db"].as_array(), ref_c["gr_db"].as_array())
+                {
+                    for (a, b) in cur.iter().zip(reference) {
+                        if let (Some(a), Some(b)) = (a.as_f64(), b.as_f64()) {
+                            d_gr = d_gr.max((a - b).abs());
+                        }
+                    }
+                }
+            }
+            // The contract: a clean model nulls at −60 dB; a saturating one matches GR within
+            // 0.5 dB and harmonics within 3 dB.
+            let saturating = !matches!(
+                unit.kind,
+                FxKind::ConsoleEq | FxKind::GraphicEq | FxKind::PultEq
+            );
+            let mut pass = d_h1 <= 3.0 && d_hmax <= 3.0;
+            if saturating {
+                pass = pass && d_gr <= 0.5;
+            } else {
+                // A clean model: the null is the contract, and its bands stay within 0.5 dB.
+                pass = pass && d_resp <= 0.5;
+                if let Some(n) = null {
+                    pass = pass && n <= -60.0;
+                }
+            }
+            ok = ok && pass;
+            println!(
+                "{:<10} {:<22} {:>9} {:>8} {:>7} {:>7} {:>7} {:>8}",
+                unit.id,
+                config.name,
+                null.map_or("n/a".to_string(), |n| format!("{n:.1}")),
+                format!("{d_h1:.2}"),
+                format!("{d_gr:.2}"),
+                format!("{d_hmax:.2}"),
+                format!("{d_resp:.2}"),
+                if pass { "pass" } else { "FAIL" }
+            );
+        }
+    }
+    ok
+}
+
+// ------------------------------------------------------------------ main
+
+fn usage() {
+    eprintln!(
+        "usage: analog_ab [--unit <id>] [--signal sine|step|burst]\n\
+         \x20                [--write-baseline [path]]\n\
+         \x20                [--dump <path.json>]\n\
+         \x20                [--against <path.json>]\n\
+         units: {}",
+        UNITS
+            .iter()
+            .map(|u| u.id)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut unit: Option<String> = None;
+    let mut signal: Option<String> = None;
+    let mut write_baseline: Option<String> = None;
+    let mut dump: Option<String> = None;
+    let mut against: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--unit" if i + 1 < args.len() => {
+                unit = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--signal" if i + 1 < args.len() => {
+                signal = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--against" if i + 1 < args.len() => {
+                against = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--dump" if i + 1 < args.len() => {
+                dump = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--write-baseline" => {
+                write_baseline = Some(
+                    args.get(i + 1)
+                        .filter(|a| !a.starts_with("--"))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            "docs/logic-import/analog-baseline.json".to_string()
+                        }),
+                );
+                i += if args.get(i + 1).is_some_and(|a| !a.starts_with("--")) {
+                    2
+                } else {
+                    1
+                };
+            }
+            "-h" | "--help" => {
+                usage();
+                return;
+            }
+            other => {
+                eprintln!("unknown argument {other}");
+                usage();
+                std::process::exit(2);
+            }
+        }
+    }
+    if let Some(want) = &signal {
+        if !["sine", "step", "burst"].contains(&want.as_str()) {
+            eprintln!("unknown signal {want}");
+            usage();
+            std::process::exit(2);
+        }
+    }
+    if let Some(want) = &unit {
+        if !UNITS.iter().any(|u| u.id == want) {
+            eprintln!("unknown unit {want}");
+            usage();
+            std::process::exit(2);
+        }
+    }
+    let unit_filter = unit.as_deref();
+
+    let wrote_baseline = write_baseline.is_some();
+    let wrote_dump = dump.is_some();
+    if let Some(path) = write_baseline {
+        let json = units_json(false, unit_filter);
+        if let Some(dir) = std::path::Path::new(&path).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let text = serde_json::to_string_pretty(&json).expect("the measurements serialise");
+        std::fs::write(&path, text).expect("the baseline is written");
+        println!("baseline written to {path}");
+    }
+    if let Some(path) = dump {
+        let json = units_json(true, unit_filter);
+        let text = serde_json::to_string_pretty(&json).expect("the measurements serialise");
+        std::fs::write(&path, text).expect("the dump is written");
+        println!("render dump written to {path}");
+    }
+    if let Some(path) = against {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("cannot read {path}: {e}");
+                std::process::exit(1);
+            }
+        };
+        let reference: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{path} is not analog_ab JSON: {e}");
+                std::process::exit(1);
+            }
+        };
+        let ok = compare(&reference, unit_filter, signal.as_deref());
+        if !ok {
+            println!("\nthe new sound does not meet the contract");
+            std::process::exit(1);
+        }
+        println!("\nthe new sound meets the contract");
+        return;
+    }
+    if wrote_baseline || wrote_dump {
+        return;
+    }
+    // No mode given: print what the harness measures, so it is useful on its own.
+    println!(
+        "{:<10} {:<22} {:>10} {:>10} {:>8} {:>8} {:>10}",
+        "unit", "config", "band1 dB", "GR@0dB", "H3@-12", "H5@-12", "fund dBFS"
+    );
+    for u in UNITS {
+        if let Some(want) = unit_filter {
+            if u.id != want {
+                continue;
+            }
+        }
+        for config in u.configs {
+            let m = measure(u, config);
+            let at = |db: i32| {
+                let idx = (db - STEP_FROM_DB) as usize;
+                m.gr_db.get(idx).copied().unwrap_or(0.0)
+            };
+            let drive = 1; // the −12 dBFS drive
+            let h = &m.harmonics_db[drive];
+            let band1 = u
+                .bands
+                .first()
+                .and_then(|hz| {
+                    m.response_db
+                        .get(u.bands.iter().position(|b| b == hz).unwrap_or(0))
+                        .map(|v| format!("{v:+.2}"))
+                })
+                .unwrap_or_else(|| "—".to_string());
+            println!(
+                "{:<10} {:<22} {:>10} {:>10} {:>8} {:>8} {:>10}",
+                u.id,
+                config.name,
+                band1,
+                format!("{:+.2}", at(0)),
+                format!("{:+.2}", h.get(2).copied().unwrap_or(0.0)),
+                format!("{:+.2}", h.get(4).copied().unwrap_or(0.0)),
+                format!("{:.2}", m.fundamental_dbfs)
+            );
+        }
+    }
+}
