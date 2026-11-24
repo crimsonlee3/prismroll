@@ -2010,6 +2010,10 @@ impl eframe::App for App {
         for name in hosted_plugins::take_crashed() {
             s.status = Some(i18n::trf("Plug-in {} stopped working", &[&name]));
         }
+        // A plug-in moved In-process because its window needs it: said once, by name (Q30).
+        for notice in hosted_plugins::take_notices() {
+            s.status = Some(notice);
+        }
         automation::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 
