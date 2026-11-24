@@ -387,7 +387,7 @@ fn section_header(
     open: bool,
     title: &str,
     name: &str,
-) -> bool {
+) -> (egui::Response, Rect) {
     let resp = ui.interact(r, id(("section", key)), Sense::click());
     let pal = palette::palette();
     g.rect_filled(
@@ -439,7 +439,8 @@ fn section_header(
         font,
         palette::palette().text,
     );
-    resp.clicked()
+    let name_r = Rect::from_min_max(pos2(name_left, r.top()), pos2(r.right() - 6.0, r.bottom()));
+    (resp, name_r)
 }
 
 fn label(g: &Painter, panel_left: f32, y: f32, text: &str, enabled: bool) {
@@ -619,7 +620,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         p.tracks[t].regions[r].name.clone()
     });
     let hdr = Rect::from_min_size(pos2(left, y), vec2(w, HEADER_H));
-    if section_header(
+    let (region_resp, _) = section_header(
         ui,
         &g,
         hdr,
@@ -627,7 +628,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         s.inspector.region_open,
         tr("Region:"),
         &region_name,
-    ) {
+    );
+    if region_resp.clicked() {
         s.inspector.region_open = !s.inspector.region_open;
     }
     y += HEADER_H + 4.0;
@@ -867,7 +869,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let ti = p.selected_track.min(p.tracks.len().saturating_sub(1));
     let track_name = p.tracks.get(ti).map_or(String::new(), |t| t.name.clone());
     let hdr = Rect::from_min_size(pos2(left, y), vec2(w, HEADER_H));
-    if section_header(
+    let (track_resp, track_name_r) = section_header(
         ui,
         &g,
         hdr,
@@ -875,8 +877,42 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         s.inspector.track_open,
         tr("Track:"),
         &track_name,
-    ) {
+    );
+    let on_name = track_resp
+        .interact_pointer_pos()
+        .is_some_and(|pt| track_name_r.contains(pt));
+    if track_resp.clicked() && !on_name {
         s.inspector.track_open = !s.inspector.track_open;
+    }
+    let same_name = s
+        .mixer
+        .track_rename
+        .as_ref()
+        .is_some_and(|r| r.track == ti && r.origin == crate::mixer::RenameOrigin::Inspector);
+    if track_resp.double_clicked() && on_name && ti < p.tracks.len() && !same_name {
+        crate::mixer::commit_pending_rename(p, &mut s.mixer.track_rename);
+        s.mixer.track_rename = Some(crate::mixer::TrackRename {
+            track: ti,
+            name: p.tracks[ti].name.clone(),
+            fresh: true,
+            origin: crate::mixer::RenameOrigin::Inspector,
+        });
+    }
+    if ti < p.tracks.len()
+        && s.mixer
+            .track_rename
+            .as_ref()
+            .is_some_and(|r| r.track == ti && r.origin == crate::mixer::RenameOrigin::Inspector)
+    {
+        let field = Rect::from_center_size(track_name_r.center(), vec2(track_name_r.width(), 20.0));
+        crate::mixer::track_rename_field(
+            ui,
+            field,
+            ti,
+            crate::mixer::RenameOrigin::Inspector,
+            p,
+            &mut s.mixer.track_rename,
+        );
     }
     y += HEADER_H + 4.0;
     if s.inspector.track_open && ti < p.tracks.len() {
@@ -1541,5 +1577,52 @@ mod tests {
                 "drawing the rows changes nothing"
             );
         }
+    }
+
+    /// The first painted text in `text`, for finding a name on the panel.
+    fn text_pos(shapes: &[egui::Shape], text: &str) -> Option<egui::Pos2> {
+        shapes.iter().find_map(|shape| match shape {
+            egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos),
+            egui::Shape::Vec(v) => text_pos(v, text),
+            _ => None,
+        })
+    }
+
+    /// Q35: the Inspector's track name is a third surface for the same in-place editor.
+    #[test]
+    fn double_clicking_the_inspectors_track_name_renames_it() {
+        // A compact project, so the Track section is on screen and its field can take focus.
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let t = p.add_track(TrackKind::Audio);
+        p.tracks[t].name = "Inspector One".into();
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(360.0, 900.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        }
+        let shapes = h.frame_shapes(vec![], |ui| show(ui, &mut p, &mut s, &meters));
+        let at = text_pos(&shapes, "Inspector One").expect("the Inspector shows the track name")
+            + egui::vec2(8.0, 4.0);
+        h.click(at, |ui| show(ui, &mut p, &mut s, &meters));
+        h.click(at, |ui| show(ui, &mut p, &mut s, &meters));
+        assert!(s.mixer.track_rename.is_some(), "the name field opened");
+        h.frame(vec![egui::Event::Text("Lead Vox".into())], |ui| {
+            show(ui, &mut p, &mut s, &meters)
+        });
+        h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            |ui| show(ui, &mut p, &mut s, &meters),
+        );
+        assert_eq!(p.tracks[0].name, "Lead Vox");
+        assert!(s.mixer.track_rename.is_none());
     }
 }

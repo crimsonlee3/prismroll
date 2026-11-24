@@ -328,6 +328,28 @@ mod tests {
         }
     }
 
+    /// Q35's check that the original rename path still works: Track > Rename Track's window
+    /// commits through OK (the menu's `open_for` is covered by the test above).
+    #[test]
+    fn the_rename_window_commits_through_ok() {
+        let (mut p, mut s) = (Project::demo(), crate::UiState::new());
+        s.track_dialog = Some(TrackDialog::Rename {
+            track: 0,
+            name: "Lead Vox".into(),
+        });
+        let mut h = Harness::new(900.0, 700.0);
+        h.record_widgets();
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s));
+        }
+        let ok = h
+            .find_label_rect("OK")
+            .expect("the rename window has an OK button");
+        h.click(ok.1.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert_eq!(p.tracks[0].name, "Lead Vox");
+        assert!(s.track_dialog.is_none(), "the window closed");
+    }
+
     #[test]
     fn a_dialog_about_a_removed_track_closes() {
         let (mut p, mut s) = (Project::demo(), crate::UiState::new());
