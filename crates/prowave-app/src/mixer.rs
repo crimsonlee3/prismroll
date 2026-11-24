@@ -2360,6 +2360,9 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
             if let Some(a) = auto.as_mut() {
                 a.insert_replaced(k);
             }
+            // Changing a plug-in opens the new one's window, exactly as adding one does: he reported
+            // that replacing left him looking at a strip with no window (Q32).
+            v.fx_window = Some((i, k));
         }
         InsertAct::Remove if filled => {
             inserts.remove(k);
