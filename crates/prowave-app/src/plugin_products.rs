@@ -35,8 +35,14 @@ const SETTINGS_FILE: &str = "appearance.txt";
 const HIDE_KEY: &str = "hide_duplicate_plugins";
 /// `plugin_menus_format = AU<TAB>maker<TAB>name<TAB>effect|instrument`, once per chosen product.
 const FORMAT_KEY: &str = "plugin_menus_format";
-/// `plugin_sandbox = VST3<TAB>identifier`, once per plug-in asked to run in its own process.
-const SANDBOX_KEY: &str = "plugin_sandbox";
+/// `plugin_in_process = VST3<TAB>identifier`, once per plug-in: a run belongs in the same process
+/// **only** when the user asked for that plug-in explicitly (the window trade-off).
+///
+/// The default is policy, not preference (Q30): every plug-in runs in a process of its own, so a
+/// plug-in that dies takes its slot and not the session, and nobody has to know about the switch
+/// to be protected. Lines written by the first testing build as `plugin_sandbox` said "asked for
+/// a sandbox", which is now what everyone gets: they are ignored, and the default covers them.
+const IN_PROCESS_KEY: &str = "plugin_in_process";
 
 /// A plug-in as a person knows it: the manufacturer and the name, whichever formats it is
 /// installed in. `Ord` so the choices can be kept in a `BTreeMap` (the settings file's order).
@@ -270,10 +276,10 @@ pub struct Prefs {
     pub hide_duplicates: bool,
     /// The formats the user picked in the Plugin Manager, by product.
     pub chosen: BTreeMap<Product, Format>,
-    /// The plug-ins asked to run in a process of their own (Q30): a plug-in that crashes then
-    /// costs its slot, not the session. Off unless asked for — in-process keeps the GPU path
-    /// and the window's own drawing, so the default stays what works today.
-    pub sandboxed: BTreeSet<(String, String)>,
+    /// The plug-ins the user asked to run **inside** Pro Wave (Q30): only these give up the
+    /// process boundary, and only because their window needs it. Empty by default: everything
+    /// else is sandboxed.
+    pub in_process: BTreeSet<(String, String)>,
 }
 
 impl Default for Prefs {
@@ -281,7 +287,7 @@ impl Default for Prefs {
         Self {
             hide_duplicates: true,
             chosen: BTreeMap::new(),
-            sandboxed: BTreeSet::new(),
+            in_process: BTreeSet::new(),
         }
     }
 }
@@ -293,8 +299,8 @@ impl Prefs {
             "{HIDE_KEY} = {}\n",
             if self.hide_duplicates { "on" } else { "off" }
         );
-        for (format, id) in &self.sandboxed {
-            out.push_str(&format!("{SANDBOX_KEY} = {format}\t{}\n", field(id)));
+        for (format, id) in &self.in_process {
+            out.push_str(&format!("{IN_PROCESS_KEY} = {format}\t{}\n", field(id)));
         }
         for (product, format) in &self.chosen {
             out.push_str(&format!(
@@ -341,12 +347,12 @@ impl Prefs {
                         format,
                     );
                 }
-                SANDBOX_KEY => {
+                IN_PROCESS_KEY => {
                     let Some((format, id)) = value.split_once('\t') else {
                         continue;
                     };
                     if from_tag(format).is_some() && !id.is_empty() {
-                        prefs.sandboxed.insert((format.to_string(), id.to_string()));
+                        prefs.in_process.insert((format.to_string(), id.to_string()));
                     }
                 }
                 _ => {}
@@ -411,7 +417,7 @@ fn merged(existing: &str, prefs: &Prefs) -> String {
     let mut out = String::new();
     for line in existing.lines() {
         let key = line.split('=').next().unwrap_or("").trim();
-        if key == HIDE_KEY || key == FORMAT_KEY || key == SANDBOX_KEY || line.trim().is_empty() {
+        if key == HIDE_KEY || key == FORMAT_KEY || key == IN_PROCESS_KEY || line.trim().is_empty() {
             continue;
         }
         out.push_str(line);
@@ -444,23 +450,50 @@ pub fn set_hide_duplicates(on: bool) {
     }
 }
 
-/// Whether the user asked for `info` to run in a process of its own (Q30). Off by default.
-pub fn sandboxed(info: &PluginInfo) -> bool {
+/// Whether the user asked for `info` to run **inside** Pro Wave (Q30). False by default: the
+/// policy is a process of its own, and only an explicit choice overrides it.
+pub fn in_process_asked(info: &PluginInfo) -> bool {
     let key = (tag(info.format).to_string(), info.id.clone());
-    current().sandboxed.contains(&key)
+    current().in_process.contains(&key)
 }
 
-/// Asks for `info` to run in a process of its own, and saves the choice. The caller re-loads
-/// the plug-ins it applies to (see `hosted_plugins::set_sandboxed_now`).
-pub fn set_sandboxed(info: &PluginInfo, on: bool) {
+/// Records (or clears) the user's explicit in-process choice for `info`, and saves it. The
+/// caller re-loads the plug-ins it applies to (`hosted_plugins::set_in_process_now`). Clearing
+/// the choice is how a plug-in goes back to the policy: sandboxed.
+pub fn set_in_process_asked(info: &PluginInfo, on: bool) {
     let mut prefs = current();
     let key = (tag(info.format).to_string(), info.id.clone());
     let changed = if on {
-        prefs.sandboxed.insert(key)
+        prefs.in_process.insert(key)
     } else {
-        prefs.sandboxed.remove(&key)
+        prefs.in_process.remove(&key)
     };
     if changed {
+        prefs.save();
+    }
+}
+
+/// Every plug-in the user asked to run inside Pro Wave, cleared: the policy (sandboxed) applies
+/// to all of them again. The Plugin Manager's "Sandbox all".
+pub fn clear_in_process_choices() {
+    let mut prefs = current();
+    if !prefs.in_process.is_empty() {
+        prefs.in_process.clear();
+        prefs.save();
+    }
+}
+
+/// Records an explicit in-process choice for every plug-in in `catalog`: the Plugin Manager's
+/// "In-process all", for a vendor whose editors are broken across many plug-ins.
+pub fn ask_all_in_process(catalog: &[PluginInfo]) {
+    let mut prefs = current();
+    let before = prefs.in_process.len();
+    for info in catalog {
+        prefs
+            .in_process
+            .insert((tag(info.format).to_string(), info.id.clone()));
+    }
+    if prefs.in_process.len() != before {
         prefs.save();
     }
 }
@@ -544,28 +577,37 @@ mod tests {
     /// Q30: a plug-in can be asked to run in a process of its own, the choice is remembered with
     /// the other plug-in preferences, and it is **off** by default (in-process is what works).
     #[test]
-    fn a_plug_ins_own_process_choice_round_trips_and_is_off_by_default() {
+    fn a_plug_ins_in_process_choice_round_trips_and_the_default_is_sandboxed() {
         let _prefs = prefs_for_tests(Prefs::default());
         let info = vst3("bx_crispytuner", "Brainworx");
-        assert!(!sandboxed(&info), "in-process by default");
-        set_sandboxed(&info, true);
-        assert!(sandboxed(&info), "asked for its own process");
-        set_sandboxed(&info, false);
-        assert!(!sandboxed(&info), "and back again");
+        assert!(
+            !in_process_asked(&info),
+            "the policy is the default: nothing is asked in-process"
+        );
+        set_in_process_asked(&info, true);
+        assert!(in_process_asked(&info), "asked for in-process");
+        set_in_process_asked(&info, false);
+        assert!(!in_process_asked(&info), "and back to the policy");
 
         let mut prefs = Prefs::default();
-        prefs.sandboxed.insert(("VST3".to_string(), "com.brainworx.bx".to_string()));
+        prefs.in_process.insert(("VST3".to_string(), "com.brainworx.bx".to_string()));
         let text = prefs.to_text();
         assert!(
-            text.contains("plugin_sandbox = VST3\tcom.brainworx.bx"),
-            "the choice is written with the other plug-in preferences: {text:?}"
+            text.contains("plugin_in_process = VST3\tcom.brainworx.bx"),
+            "only the explicit choice is written: {text:?}"
         );
         assert_eq!(Prefs::parse(&text), prefs, "and reads back");
         assert_eq!(
-            Prefs::parse("plugin_sandbox = nonsense-without-a-tab\n").sandboxed.len(),
+            Prefs::parse("plugin_in_process = nonsense-without-a-tab\n")
+                .in_process
+                .len(),
             0,
             "a broken line is not a choice"
         );
+        // A testing build's `plugin_sandbox` lines meant "asked for a sandbox", which is now the
+        // policy: they are ignored, and those plug-ins are sandboxed like every other.
+        let old = Prefs::parse("plugin_sandbox = VST3\tcom.brainworx.bx\n");
+        assert!(old.in_process.is_empty(), "the old key is not an in-process choice");
     }
     #[test]
     fn grouping_a_product_installed_as_an_audio_unit_and_a_vst3_is_one_entry() {
@@ -761,7 +803,7 @@ mod tests {
         let mut prefs = Prefs {
             hide_duplicates: false,
             chosen: BTreeMap::new(),
-            sandboxed: BTreeSet::new(),
+            in_process: BTreeSet::new(),
         };
         prefs
             .chosen
@@ -797,7 +839,7 @@ mod tests {
         let prefs = Prefs {
             hide_duplicates: false,
             chosen: BTreeMap::new(),
-            sandboxed: BTreeSet::new(),
+            in_process: BTreeSet::new(),
         };
         let existing = "palette = classic\nhide_duplicate_plugins = on\ncolour_strips = off\n\n";
         let text = merged(existing, &prefs);

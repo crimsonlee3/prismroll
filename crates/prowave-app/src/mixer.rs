@@ -3621,8 +3621,8 @@ fn instrument_slot(
     if resp.double_clicked() {
         // A hosted instrument opens its own window; a Quick Sampler opens its editor, which had
         // no window at all before (Traven: "there's not even a window that shows it").
-        if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
-            instance.open_editor(&p.tracks[i].name, false);
+        if let Some(plugin) = plugin {
+            crate::hosted_plugins::open_editor(plugin, &p.tracks[i].name, false);
         } else if let Some(window) = crate::quick_sampler_ui::open_for(p, i) {
             *quick_sampler = Some(window);
         } else if let Some(viewer) = crate::sampler_view::open_for(p, i) {
@@ -3732,8 +3732,8 @@ fn instrument_slot(
         crate::plugin_products::toggle(ui);
     });
     if show_window {
-        if let Some(instance) = plugin.and_then(crate::hosted_plugins::instance) {
-            instance.open_editor(&p.tracks[i].name, false);
+        if let Some(plugin) = plugin {
+            crate::hosted_plugins::open_editor(plugin, &p.tracks[i].name, false);
         }
     }
     if quick_sampler_picked {

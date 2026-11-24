@@ -101,6 +101,9 @@ struct Rack {
     repaint: Option<egui::Context>,
     /// The plug-ins whose crash has already been reported, so the app-wide notice says it once.
     reported_crashes: Vec<u32>,
+    /// Notices for the status line that come from a path without the UI at hand (a plug-in
+    /// moved In-process because its window needs it), drained once a frame by the app.
+    notices: Vec<String>,
     /// The CLAP and VST3 plug-ins that are Intel-only (an x86_64 slice and no arm64 one), by
     /// format and id: they cannot load on an Apple-silicon Mac, and the menus and the Plugin
     /// Manager say so. Read from the scan, cached with it.
@@ -230,9 +233,9 @@ impl BlockEffect for Hosted {
 pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
     let mut rack = rack();
     rack.slots.push(Slot {
-        // Q30: a plug-in the user asked to run in its own process is sandboxed from the start;
-        // everything else keeps the in-process path (the GPU one, and the one that works today).
-        in_process: !crate::plugin_products::sandboxed(info),
+        // Q30: the policy is a process of its own, so a plug-in that dies takes its slot, not
+        // the session. Only a plug-in the user explicitly asked for runs inside Pro Wave.
+        in_process: crate::plugin_products::in_process_asked(info),
         info: info.clone(),
         name: Box::leak(info.name.clone().into_boxed_str()),
         instance: None,
@@ -511,20 +514,90 @@ fn load_as(info: &PluginInfo, sample_rate: f32, in_process: bool) -> Result<Inst
     host::load(info, rate, PLUGIN_BLOCK)
 }
 
-/// Asks for `info` to run in a process of its own (or inside Pro Wave again), saves the choice,
-/// and puts it on the slots of that plug-in that are loaded now: the next chain build starts it
-/// the new way. This is the Plugin Manager's checkbox (Q30).
-pub fn set_sandboxed_now(info: &PluginInfo, sandboxed: bool) {
-    crate::plugin_products::set_sandboxed(info, sandboxed);
-    let numbers: Vec<u32> = rack()
+/// Opens plug-in `plugin`'s window. A sandboxed plug-in draws it in its own process
+/// (`sandbox::Remote::open_editor`); one that has **no** editor there is moved In-process —
+/// visibly, once — because a missing window is worse than the trade-off, and a silent fallback
+/// would lose crash protection without saying so (Q30). Returns whether the plug-in was moved.
+pub fn open_editor(plugin: u32, title: &str, bypassed: bool) -> bool {
+    let Some(instance) = instance(plugin) else {
+        return false;
+    };
+    if instance.has_editor() || in_process(plugin) {
+        instance.open_editor(title, bypassed);
+        return false;
+    }
+    // Its own process cannot draw the window: say which plug-in, and put it where it can.
+    let Some(info) = info(plugin) else {
+        return false;
+    };
+    set_in_process_now(&info, true);
+    rack().notices.push(crate::i18n::trf(
+        "{} needs In-process to show its window; it is now running in-process",
+        &[&info.name],
+    ));
+    true
+}
+
+/// The notices waiting for the status line (see [`open_editor`]), drained once a frame by the app.
+pub fn take_notices() -> Vec<String> {
+    std::mem::take(&mut rack().notices)
+}
+
+/// Records whether `info` runs inside Pro Wave, saves the choice, and puts it on the slots of
+/// that plug-in that are loaded now: the next chain build starts it the new way. This is the
+/// Plugin Manager's In-process switch (Q30): ticking it takes that one plug-in out of its
+/// process; unticking it puts the plug-in back on the policy (sandboxed).
+pub fn set_in_process_now(info: &PluginInfo, on: bool) {
+    crate::plugin_products::set_in_process_asked(info, on);
+    for number in slot_numbers(info) {
+        set_in_process(number, on);
+    }
+}
+
+/// The rack numbers of the slots that are `info` (the same format and id).
+fn slot_numbers(info: &PluginInfo) -> Vec<u32> {
+    rack()
         .slots
         .iter()
         .enumerate()
         .filter(|(_, slot)| slot.info.format == info.format && slot.info.id == info.id)
         .map(|(index, _)| index as u32 + 1)
-        .collect();
+        .collect()
+}
+
+/// The Plugin Manager's "Sandbox all": every plug-in follows the policy again — the explicit
+/// in-process choices are cleared and the loaded slots go back into their own process.
+pub fn sandbox_all() {
+    crate::plugin_products::clear_in_process_choices();
+    // The numbers are taken before any `set_in_process` call: a `for` keeps its iterator's
+    // temporaries alive for the whole loop, and that temporary is the rack's lock.
+    let numbers: Vec<u32> = {
+        let rack = rack();
+        (1..=rack.slots.len() as u32).collect()
+    };
     for number in numbers {
-        set_in_process(number, !sandboxed);
+        set_in_process(number, false);
+    }
+}
+
+/// The Plugin Manager's "In-process all": every plug-in in `catalog` is asked to run inside
+/// Pro Wave, and the loaded slots follow. For a vendor whose editors are broken across many
+/// plug-ins, this is one click instead of one per row.
+pub fn in_process_all(catalog: &[PluginInfo]) {
+    crate::plugin_products::ask_all_in_process(catalog);
+    // The numbers first, for the same reason: no rack lock may be held inside the loop.
+    let numbers: Vec<u32> = {
+        let rack = rack();
+        (1..=rack.slots.len() as u32).collect()
+    };
+    for number in numbers {
+        let asked = with_slot(number, |slot| {
+            crate::plugin_products::in_process_asked(&slot.info)
+        })
+        .unwrap_or(false);
+        if asked {
+            set_in_process(number, true);
+        }
     }
 }
 
@@ -1643,27 +1716,72 @@ mod tests {
     /// Q30: asking for a plug-in's own process puts it there — the slot made afterwards takes the
     /// choice, and the slots loaded now follow it.
     #[test]
-    fn a_plug_in_asked_for_its_own_process_is_run_sandboxed() {
+    fn a_plug_in_is_sandboxed_by_default_and_only_an_explicit_choice_moves_it() {
         let _prefs = crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
         let mut vst = info("bx_crispytuner");
         vst.format = Format::Vst3;
         vst.id = "org.test.bx-crispytuner".to_string();
         let loaded = add(&vst, None);
-        assert!(in_process(loaded), "in-process by default");
-        crate::plugin_products::set_sandboxed(&vst, true);
-        let later = add(&vst, None);
-        assert!(
-            !in_process(later),
-            "a slot made after the choice runs in its own process"
-        );
-        set_sandboxed_now(&vst, true);
         assert!(
             !in_process(loaded),
+            "the policy is a process of its own: a new insert is sandboxed"
+        );
+        crate::plugin_products::set_in_process_asked(&vst, true);
+        let later = add(&vst, None);
+        assert!(
+            in_process(later),
+            "a slot made after the explicit choice runs in-process"
+        );
+        set_in_process_now(&vst, true);
+        assert!(
+            in_process(loaded),
             "and the slot that was already loaded follows it"
         );
-        set_sandboxed_now(&vst, false);
-        assert!(in_process(loaded), "and back to in-process");
-        crate::plugin_products::set_sandboxed(&vst, false);
+        set_in_process_now(&vst, false);
+        assert!(
+            !in_process(loaded),
+            "clearing the choice puts the plug-in back on the policy: sandboxed"
+        );
+        crate::plugin_products::set_in_process_asked(&vst, false);
+    }
+
+    /// The policy change re-applies to what is already loaded: "Sandbox all" clears every
+    /// explicit choice and puts the loaded slots back into their own process; "In-process all"
+    /// moves the catalog's plug-ins in, for a vendor whose windows do not draw in a child.
+    #[test]
+    fn the_policy_reapplies_to_the_plug_ins_already_loaded() {
+        let _prefs = crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
+        let mut a = info("bx_crispytuner");
+        a.format = Format::Vst3;
+        a.id = "org.test.a".to_string();
+        let mut b = info("NUW x64");
+        b.format = Format::AudioUnit;
+        b.id = "aumu:NUW :Snic".to_string();
+        let first = add(&a, None);
+        let second = add(&b, None);
+        assert!(!in_process(first) && !in_process(second), "sandboxed by default");
+
+        in_process_all(&[a.clone(), b.clone()]);
+        assert!(
+            in_process(first) && in_process(second),
+            "In-process all moves the loaded slots in"
+        );
+        assert!(
+            crate::plugin_products::in_process_asked(&a)
+                && crate::plugin_products::in_process_asked(&b),
+            "and records the choice"
+        );
+
+        sandbox_all();
+        assert!(
+            !in_process(first) && !in_process(second),
+            "Sandbox all puts them back on the policy"
+        );
+        assert!(
+            !crate::plugin_products::in_process_asked(&a)
+                && !crate::plugin_products::in_process_asked(&b),
+            "and forgets the choices"
+        );
     }
     /// `lead-performance`, `Unlimited 134`: 1,565 `refused` warnings in 15 s (~104/s) and
     /// `disk_load` pinned at 1.0000. A chain is built every frame while the engine cannot take

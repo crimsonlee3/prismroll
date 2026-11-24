@@ -234,15 +234,17 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry) -> bool {
             // the plug-in in a process of its own, where a crash costs its slot, not the
             // session. Remembered with the other plug-in preferences.
             if let Some(info) = &entry.plugin {
-                let mut inside = !crate::plugin_products::sandboxed(info);
+                // The policy is a process of its own (a crash costs the slot, not the session);
+                // ticking this is the one plug-in that gives that up, for its window.
+                let mut inside = crate::plugin_products::in_process_asked(info);
                 if ui
                     .checkbox(&mut inside, "In-process")
                     .on_hover_text(tr(
-                        "In-process keeps the plug-in's GPU path and its own window drawing; turn this off to run it in a process of its own, where a crash costs its slot and not the session.",
+                        "Every plug-in runs in a process of its own, so a crash costs its slot and not the session. Tick this for a plug-in whose window needs the GPU path: it then runs inside Pro Wave, where a crash ends the session.",
                     ))
                     .changed()
                 {
-                    crate::hosted_plugins::set_sandboxed_now(info, !inside);
+                    crate::hosted_plugins::set_in_process_now(info, inside);
                 }
             }
         });
@@ -336,6 +338,26 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         .clicked()
                     {
                         plugins::rescan(true);
+                    }
+                    // One way for the whole catalog (Q30): back to the policy, or all
+                    // in-process for a vendor whose editors are broken across many plug-ins.
+                    if ui
+                        .add_enabled(!scanning, egui::Button::new(tr("Sandbox all")))
+                        .on_hover_text(tr(
+                            "Every plug-in back to a process of its own: a crash then costs its slot, not the session.",
+                        ))
+                        .clicked()
+                    {
+                        crate::hosted_plugins::sandbox_all();
+                    }
+                    if ui
+                        .add_enabled(!scanning, egui::Button::new(tr("In-process all")))
+                        .on_hover_text(tr(
+                            "Every installed plug-in inside Pro Wave. Only for a vendor whose windows do not draw in their own process: a crash then ends the session.",
+                        ))
+                        .clicked()
+                    {
+                        crate::hosted_plugins::in_process_all(&crate::hosted_plugins::catalog());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button(tr("Done")).clicked() {
@@ -736,8 +758,37 @@ mod tests {
             "the row carries the process switch"
         );
         assert!(
-            !crate::plugin_products::sandboxed(&vst),
-            "and it starts in-process"
+            !crate::plugin_products::in_process_asked(&vst),
+            "and it starts on the policy: sandboxed"
+        );
+    }
+
+    /// Q30: one choice for the whole catalog, beside Rescan.
+    #[test]
+    fn the_manager_offers_sandbox_all_and_in_process_all() {
+        let _prefs = prefs_for_tests(Prefs::default());
+        let vst = PluginInfo {
+            format: Format::Vst3,
+            id: "com.brainworx.bx-crispytuner".into(),
+            name: "bx_crispytuner".into(),
+            vendor: "Brainworx".into(),
+            path: PathBuf::from("/plug-ins/bx.vst3"),
+            instrument: false,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![vst]);
+        let p = crate::model::Project::demo();
+        let mut s = UiState::new();
+        s.show_plugin_manager = true;
+        let mut h = crate::ui_test::Harness::new(1000.0, 600.0);
+        h.record_widgets();
+        h.settle(|ui| show(ui.ctx(), &p, &mut s));
+        assert!(
+            h.find_label_rect("Sandbox all").is_some(),
+            "the whole-catalog Sandbox all"
+        );
+        assert!(
+            h.find_label_rect("In-process all").is_some(),
+            "and In-process all"
         );
     }
 }

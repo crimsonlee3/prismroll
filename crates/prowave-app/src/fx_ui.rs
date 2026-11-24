@@ -6356,6 +6356,23 @@ fn plugin_window(
     let mut reload = false;
     let now = ctx.input(|i| i.time);
 
+    // Q30: this window is the plug-in's face. A sandboxed plug-in draws its own window in its
+    // process; one that has no editor there is moved In-process here — visibly, once, by name —
+    // rather than leaving a Controls-only window with no way to reach the plug-in (his rule: a
+    // documented trade-off, never a missing window and never a silent fallback).
+    if !crashed && !crate::hosted_plugins::in_process(insert.hosted) {
+        if let Some(loaded) = &instance {
+            if !loaded.has_editor() {
+                if let Some(info) = crate::hosted_plugins::info(insert.hosted) {
+                    crate::hosted_plugins::set_in_process_now(&info, true);
+                    s.status = Some(crate::i18n::trf(
+                        "{} needs In-process to show its window; it is now running in-process",
+                        &[&info.name],
+                    ));
+                }
+            }
+        }
+    }
     // The Editor view: the plug-in's own window, until it is closed there.
     let wants_editor =
         !s.mixer.plugin_controls && !crashed && instance.as_ref().is_some_and(|i| i.has_editor());
@@ -6441,7 +6458,14 @@ fn plugin_window(
                                 )
                                 .changed()
                             {
-                                crate::hosted_plugins::set_in_process(insert.hosted, inside);
+                                // The same persisted choice as the Plugin Manager's row: the
+                                // policy is a process of its own, and this is the one plug-in
+                                // that gives it up (Q30).
+                                if let Some(info) = crate::hosted_plugins::info(insert.hosted) {
+                                    crate::hosted_plugins::set_in_process_now(&info, inside);
+                                } else {
+                                    crate::hosted_plugins::set_in_process(insert.hosted, inside);
+                                }
                                 reload = true;
                             }
                         }
