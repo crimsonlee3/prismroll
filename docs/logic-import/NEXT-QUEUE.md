@@ -814,3 +814,27 @@ the paths he actually uses do not. Reproduce every path and fix the ones that ar
   with inserts opens no windows.
 - **Size:** S.
 
+---
+
+## Q33 — Input/Output on Chorus and the rest of the modulation units
+
+> "you still need input output on the chorus — like auto gain, needs to be on their right — and some of the
+> other modulation stock plugins."
+
+Q27 covered the dynamics and the EQs. The **modulation and time-based stock units** were not in that list,
+so Chorus (and its neighbours) have no trims at all:
+
+- **Chorus, Phaser, Flanger, Delay, Reverb, Space Designer, Amp, Multi-EQ, Multi-Comp, the analog units'
+  neighbours** — every stock unit that processes audio gets an **Input** and an **Output**, appended after
+  its existing parameters so no saved index or automation lane moves (the Q27 rule).
+- **Placement follows Q31**: they are drawn in the **same footer** as every other unit's trims — right of
+  the other readouts, never over a meter — not in a second, different place per face.
+- Units whose face plate already carries IN/OUT (FET 76, Console 73, Tube EQP, Pult) still show nothing
+  duplicated.
+
+- **Accept:** the Chorus window shows the footer pair with values; a +6 dB output trim measures +6.0 dB on
+  the unit's own output; the parameter is automatable and round-trips through save; every stock unit that
+  processes audio has both trims (a test that enumerates `FxKind` and asserts each one carries them, so
+  the next unit added cannot silently miss them).
+- **Size:** M, and it should land **with** Q31 so there is only one placement change.
+
