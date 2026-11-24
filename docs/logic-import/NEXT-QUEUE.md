@@ -754,3 +754,32 @@ What he asked for, and what it means here:
   stops drawing for N seconds says so.
 - **Size:** L. The most important L on this list: two plug-ins killed the app in one evening.
 
+---
+
+## Q31 — The Input/Output trims are in the wrong place, too big, and cover meters
+
+> "You added input and output in the most random place on all the plugins … it needs to be smaller, and a
+> better place — a place where it's easy, not in the middle of anything. It's either over the gain
+> reduction meter or over something important for me to see."
+
+The Q27 trims are drawn by one common panel at the window's **top right**, over the face plate's artwork
+and sometimes over the gain-reduction meter. Fix:
+
+1. **Its own footer bar at the bottom of the plug-in window**, consistent for every unit, with the face
+   laid out *above* it so nothing is covered — the panel must reserve its height, not float over the
+   drawing. This is the same pattern the mixer strip uses for its footer.
+2. **Smaller**: a compact IN and OUT pair (≈30–34 pt knobs) with the value visible in small text, not only
+   on hover — he has to be able to read the trim without hunting.
+3. **Never over a meter or a readout.** The acceptance is drawn-geometry: no rectangle of the panel
+   intersects the gain-reduction meter, the EQ curve area, or any face plate control.
+4. **No duplication**: units whose face plate already carries an IN/OUT (FET 76, Console 73, Tube EQP,
+   Pult) show nothing extra in the footer — the footer only carries the *appended* trims.
+5. Same footer position and size in every unit that has trims, so the eye learns one place.
+
+- **Where:** `fx_ui.rs` (the common panel → a footer bar), `analog_ui.rs`/face layout if the drawing area
+  needs the reserved height, and the analog faceplate coverage test.
+- **Accept:** a screenshot of the Compressor (which has a GR meter), the Channel EQ and one analog face
+  showing the footer at the bottom, the meter and controls unobstructed; the footer is the same in all
+  three; an analog unit with its own IN/OUT shows no duplicate footer knobs.
+- **Size:** S–M.
+
