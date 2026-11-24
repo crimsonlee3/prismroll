@@ -889,3 +889,14 @@ Two gaps, both in the mixer:
   immediately; the drag is one undo step.
 - **Size:** S–M.
 
+**Q35 amendment (Traven, same day):** *"anywhere the track name exists — the inspector, the mixer, or the
+region area — should allow double-click rename."* So the gesture is **one** implementation used by every
+surface that shows a track's name:
+
+- tracks area header, mixer strip name plate, and the **Inspector's** track name — same double-click, same
+  edit-in-place, same Enter/Escape, same single undo step, all writing `Track.name`.
+- Not per-surface copies: one helper, three call sites, so a fourth surface added later cannot be the one
+  that forgot.
+- Double-clicking a **region** name still renames the region (that is the existing behaviour and it must
+  not change under this gesture).
+
