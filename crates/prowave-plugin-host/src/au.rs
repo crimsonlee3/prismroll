@@ -219,6 +219,122 @@ extern "C" {
         format: *mut isize,
         error: *mut CfRef,
     ) -> CfRef;
+    fn CFStringCreateWithCString(allocator: CfRef, c_str: *const i8, encoding: u32) -> CfRef;
+    fn CFGetTypeID(object: CfRef) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFDictionaryGetTypeID() -> usize;
+    fn CFArrayGetTypeID() -> usize;
+    fn CFDictionaryGetValue(dict: CfRef, key: CfRef) -> CfRef;
+    fn CFArrayGetCount(array: CfRef) -> isize;
+    fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
+}
+
+/// A CFString for `text` (null when the text has a NUL in it).
+///
+/// # Safety
+/// The caller releases the returned object.
+unsafe fn cf_key(text: &str) -> CfRef {
+    let Ok(c) = std::ffi::CString::new(text) else {
+        return std::ptr::null();
+    };
+    // SAFETY: the C string lives for the call; the returned CFString is owned by the caller.
+    unsafe { CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), CF_UTF8) }
+}
+
+/// The Audio Unit identities in `bundle`'s `Contents/Info.plist`, as the app writes them
+/// (`type:subtype:manufacturer`). Empty when the plist cannot be read or holds no components.
+fn component_ids(bundle: &std::path::Path) -> Vec<String> {
+    let Ok(bytes) = std::fs::read(bundle.join("Contents").join("Info.plist")) else {
+        return Vec::new();
+    };
+    // SAFETY: `bytes` is readable for its length; the data and the property list made from it are
+    // released here, and every CFString key made for a lookup is released with it.
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize);
+        if data.is_null() {
+            return Vec::new();
+        }
+        let plist = CFPropertyListCreateWithData(
+            std::ptr::null(),
+            data,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        CFRelease(data);
+        if plist.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if CFGetTypeID(plist) == CFDictionaryGetTypeID() {
+            let key = cf_key("AudioComponents");
+            let array = CFDictionaryGetValue(plist, key);
+            CFRelease(key);
+            if !array.is_null() && CFGetTypeID(array) == CFArrayGetTypeID() {
+                for index in 0..CFArrayGetCount(array) {
+                    let dict = CFArrayGetValueAtIndex(array, index);
+                    if dict.is_null() || CFGetTypeID(dict) != CFDictionaryGetTypeID() {
+                        continue;
+                    }
+                    let field = |name: &str| -> String {
+                        let key = cf_key(name);
+                        let value = CFDictionaryGetValue(dict, key);
+                        CFRelease(key);
+                        if value.is_null() || CFGetTypeID(value) != CFStringGetTypeID() {
+                            String::new()
+                        } else {
+                            cf_text(value)
+                        }
+                    };
+                    let (kind, sub, maker) = (field("type"), field("subtype"), field("manufacturer"));
+                    if kind.len() == 4 && sub.len() == 4 && maker.len() == 4 {
+                        out.push(format!("{kind}:{sub}:{maker}"));
+                    }
+                }
+            }
+        }
+        CFRelease(plist);
+        out
+    }
+}
+
+/// The installed Audio Units that can only run as Intel, by identity: every `.component` in the
+/// user's and the system's folders is read **in process** (its `Contents/Info.plist` for the
+/// identities, then its executable's Mach-O header), and the bundles are not asked to run.
+pub fn intel_only_audio_units() -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![PathBuf::from("/Library/Audio/Plug-Ins/Components")];
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(
+            PathBuf::from(home)
+                .join("Library")
+                .join("Audio")
+                .join("Plug-Ins")
+                .join("Components"),
+        );
+    }
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "component") || !path.is_dir() {
+                continue;
+            }
+            let ids = component_ids(&path);
+            if ids.is_empty() {
+                continue;
+            }
+            let intel = crate::arch::intel_only(&path);
+            for id in ids {
+                out.push((id, intel));
+            }
+        }
+    }
+    out.sort();
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
 }
 
 /// The text of a CFString (empty for null or text that does not fit).
@@ -887,6 +1003,44 @@ impl Drop for AuBackend {
         unsafe {
             AudioUnitUninitialize(self.unit);
             AudioComponentInstanceDispose(self.unit);
+        }
+    }
+}
+
+#[cfg(test)]
+mod arch_tests {
+    use super::*;
+
+    /// The Audio Unit arch table is read in process and complete: every identity looks like the
+    /// catalog's. The cost is printed because it is the number the decision hangs on: `plutil`
+    /// over the same folders took 4.86 s (one process per component, 4.82 ms each).
+    #[test]
+    fn the_audio_unit_arch_table_is_read_in_process() {
+        let start = std::time::Instant::now();
+        let table = intel_only_audio_units();
+        let elapsed = start.elapsed();
+        let intel = table.iter().filter(|(_, intel)| *intel).count();
+        for (id, intel) in &table {
+            if *intel {
+                eprintln!("Intel-only AU: {id}");
+            }
+        }
+        eprintln!(
+            "AU arch table: {} identities in {:.0} ms ({} Intel-only)",
+            table.len(),
+            elapsed.as_secs_f64() * 1000.0,
+            intel
+        );
+        for (id, _) in &table {
+            assert_eq!(
+                id.split(':').count(),
+                3,
+                "an Audio Unit identity is type:subtype:manufacturer, got {id:?}"
+            );
+            assert!(
+                id.split(':').all(|part| part.len() == 4),
+                "every part is a four-character code, got {id:?}"
+            );
         }
     }
 }

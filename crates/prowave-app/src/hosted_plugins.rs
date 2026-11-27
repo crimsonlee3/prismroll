@@ -113,6 +113,10 @@ struct Rack {
     /// format and id: they cannot load on an Apple-silicon Mac, and the menus and the Plugin
     /// Manager say so. Read from the scan, cached with it.
     intel_only: HashSet<(Format, String)>,
+    /// The Audio Units that are Intel-only, by identity (`type:subtype:manufacturer`). They are
+    /// not files of the scan: the host reads each component's bundle (`audio_unit_intel_units`),
+    /// and the cache carries the answer so a start before the scan finishes still marks them.
+    au_intel: std::collections::BTreeSet<String>,
     /// `--layout-shots` pictures of the plug-in menus list these stand-ins for third-party
     /// plug-ins after the real catalog, so the picture is the same on a machine with none
     /// installed (see [`install_shot_catalog`]). Empty in the app.
@@ -132,6 +136,11 @@ impl Rack {
             .filter(|p| p.intel)
             .map(|p| (p.info.format, p.info.id.clone()))
             .collect();
+        // The Audio Units come from their bundles, not from the scanned files: keep them.
+        for id in &self.au_intel {
+            self.intel_only
+                .insert((Format::AudioUnit, id.clone()));
+        }
         // The shot stand-ins outlive the scan's rebuilds, so a picture does not change under it.
         catalog.extend(self.shot_catalog.iter().cloned());
         sort(&mut catalog);
@@ -935,6 +944,7 @@ pub fn install_catalog_for_menu_tests(
     rack.scan = Scan::Done;
     // The Intel-only table belongs to the previous test's catalog: a test starts with none.
     rack.intel_only.clear();
+    rack.au_intel.clear();
     drop(rack);
     guard
 }
@@ -1012,70 +1022,11 @@ fn sort(catalog: &mut [PluginInfo]) {
     });
 }
 
-/// Whether the binary at `path` can only run as Intel: it holds an x86_64 slice and no arm64 one.
-/// `path` is the plug-in file a scan listed, or a bundle (its executable is read). A file whose
-/// header cannot be read is **not** marked: a plug-in is never labelled Intel on a guess.
+/// Whether the binary at `path` can only run as Intel (an x86_64 slice and no arm64 one). The
+/// reader is the host's, so the Audio Unit side (which resolves a component to its bundle) and
+/// this side (which has the file path already) agree on one implementation.
 fn intel_only(path: &Path) -> bool {
-    let binary = if path.is_dir() {
-        let macos = path.join("Contents").join("MacOS");
-        let Ok(entries) = std::fs::read_dir(&macos) else {
-            return false;
-        };
-        let Some(file) = entries
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
-            .find(|path| path.is_file())
-        else {
-            return false;
-        };
-        file
-    } else {
-        path.to_path_buf()
-    };
-    // The header and a fat file's table are all that is read: a plug-in binary can be large.
-    let mut head = [0u8; 4096];
-    let read = std::fs::File::open(&binary)
-        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
-        .unwrap_or(0);
-    let (x86_64, arm64) = arches(&head[..read]);
-    x86_64 && !arm64
-}
-
-/// The architectures a Mach-O file holds: (x86_64, arm64). Only the header and a fat file's table
-/// are looked at; anything unrecognised is (false, false).
-fn arches(head: &[u8]) -> (bool, bool) {
-    const CPU_X86_64: u32 = 0x0100_0007;
-    const CPU_ARM64: u32 = 0x0100_000c;
-    let be = |at: usize| -> Option<u32> {
-        head.get(at..at + 4)
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-    };
-    let le = |at: usize| -> Option<u32> {
-        head.get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    };
-    // A thin file: MH_MAGIC_64 / MH_MAGIC, little-endian on disk, with its one CPU type.
-    if matches!(le(0), Some(0xfeed_facf) | Some(0xfeed_face)) {
-        let cpu = le(4).unwrap_or(0);
-        return (cpu == CPU_X86_64, cpu == CPU_ARM64);
-    }
-    // A fat (universal) file: FAT_MAGIC (or FAT_MAGIC_64), big-endian, then one entry per
-    // architecture with its CPU type first.
-    let stride = match be(0) {
-        Some(0xcafe_babe) => 20,
-        Some(0xcafe_babf) => 32,
-        _ => return (false, false),
-    };
-    let mut x86_64 = false;
-    let mut arm64 = false;
-    for index in 0..be(4).unwrap_or(0).min(64) as usize {
-        match be(8 + index * stride) {
-            Some(CPU_X86_64) => x86_64 = true,
-            Some(CPU_ARM64) => arm64 = true,
-            _ => {}
-        }
-    }
-    (x86_64, arm64)
+    host::arch::intel_only(path)
 }
 
 /// One line of the scan's output and of the cache: tabs and line ends in a name become spaces.
@@ -1217,7 +1168,7 @@ fn plan(known: &[Scanned], on_disk: &[Found], rescan_all: bool) -> Plan {
     Plan { scan, forget }
 }
 
-fn cache_text(files: &[Scanned]) -> String {
+fn cache_text(files: &[Scanned], au_intel: &std::collections::BTreeSet<String>) -> String {
     let mut out = String::new();
     for file in files {
         out.push_str(&format!(
@@ -1231,11 +1182,22 @@ fn cache_text(files: &[Scanned]) -> String {
             out.push('\n');
         }
     }
+    for id in au_intel {
+        out.push_str(&format!("au_intel\t{}\n", field(id)));
+    }
     out
 }
 
-fn parse_cache(text: &str) -> Vec<Scanned> {
-    let mut files: Vec<Scanned> = Vec::new();
+/// The cache: the scanned files, and the Audio Units that are Intel-only.
+#[derive(Default)]
+struct Cache {
+    files: Vec<Scanned>,
+    au_intel: std::collections::BTreeSet<String>,
+}
+
+fn parse_cache(text: &str) -> Cache {
+    let mut cache = Cache::default();
+    let files = &mut cache.files;
     for line in text.lines() {
         let mut parts = line.split('\t');
         if parts.next() == Some("file") {
@@ -1249,13 +1211,17 @@ fn parse_cache(text: &str) -> Vec<Scanned> {
                     plugins: Vec::new(),
                 });
             }
+        } else if let Some(id) = line.strip_prefix("au_intel\t") {
+            if !id.is_empty() {
+                cache.au_intel.insert(id.to_string());
+            }
         } else if let Some(file) = files.last_mut() {
             if let Some(plugin) = parse_plugin_line(line, file.format, &file.path) {
                 file.plugins.push(plugin);
             }
         }
     }
-    files
+    cache
 }
 
 #[cfg(not(test))]
@@ -1265,7 +1231,7 @@ fn cache_file() -> Option<PathBuf> {
 
 /// The cache of the last scan, as far as it reads. Tests never touch the configuration folder.
 #[cfg(not(test))]
-fn read_cache() -> Vec<Scanned> {
+fn read_cache() -> Cache {
     cache_file()
         .and_then(|file| std::fs::read_to_string(file).ok())
         .map(|text| parse_cache(&text))
@@ -1273,8 +1239,8 @@ fn read_cache() -> Vec<Scanned> {
 }
 
 #[cfg(test)]
-fn read_cache() -> Vec<Scanned> {
-    Vec::new()
+fn read_cache() -> Cache {
+    Cache::default()
 }
 
 /// The CLAP and VST3 files on disk now, with their stamps. Audio Units are not files.
@@ -1366,12 +1332,12 @@ pub fn scan(again: bool) {
     }
     if !again {
         // The cache is small, so reading it here is quick. A file that is gone is left out now.
-        let cached: Vec<Scanned> = read_cache()
-            .into_iter()
-            .filter(|f| f.path.exists())
-            .collect();
+        let mut cached = read_cache();
+        cached.files.retain(|f| f.path.exists());
         let mut rack = rack();
-        rack.files = cached;
+        rack.files = cached.files;
+        // The Intel-only Audio Units are known before the scan runs again.
+        rack.au_intel = cached.au_intel;
         rack.rebuild();
     }
     // Tests have no app program to run as the scanning child; they see an empty catalog.
@@ -1391,11 +1357,19 @@ fn run_scan(again: bool) {
     let found = on_disk_files();
     let known = rack().files.clone();
     let plan = plan(&known, &found, again);
-    // Audio Units come from the system's own list: no plug-in code runs.
+    // Audio Units come from the system's own list: no plug-in code runs. Which of them can only
+    // run as Intel comes from each component's bundle (host::intel_only_audio_units, read in
+    // process: measured at ~0.6 s for 1,008 components, where `plutil` over the same took 4.86 s).
     let audio_units = host::scan_audio_units();
+    let au_intel: std::collections::BTreeSet<String> = host::intel_only_audio_units()
+        .into_iter()
+        .filter(|(_, intel)| *intel)
+        .map(|(id, _)| id)
+        .collect();
     {
         let mut rack = rack();
         rack.audio_units = audio_units;
+        rack.au_intel = au_intel;
         rack.files
             .retain(|f| !plan.forget.contains(&(f.format, f.path.clone())));
         rack.rebuild();
@@ -1423,11 +1397,12 @@ fn run_scan(again: bool) {
         rack.scan = Scan::Running(done + 1, total);
     }
     let files = rack().files.clone();
+    let au_intel = rack().au_intel.clone();
     if let Some(file) = cache_file() {
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(file, cache_text(&files));
+        let _ = std::fs::write(file, cache_text(&files, &au_intel));
     }
     let mut rack = rack();
     rack.scan = Scan::Done;
@@ -1488,8 +1463,10 @@ mod tests {
                 plugins: Vec::new(),
             },
         ];
-        let read = parse_cache(&cache_text(&files));
-        assert_eq!(read.len(), 2);
+        let read = parse_cache(&cache_text(&files, &std::collections::BTreeSet::new()));
+        assert_eq!(read.files.len(), 2);
+        assert!(read.au_intel.is_empty(), "no Audio Units in this cache");
+        let read = &read.files;
         assert_eq!(read[0].plugins.len(), 2);
         assert_eq!(read[0].plugins[1].info.name, "Two");
         assert_eq!(
@@ -1504,7 +1481,7 @@ mod tests {
     #[test]
     fn a_damaged_cache_is_read_as_far_as_it_makes_sense() {
         let read = parse_cache("plugin\tlost\tLost\n\nfile\tNo Format\t1\t/x\nfile\tCLAP\tx\t/y\n");
-        assert!(read.is_empty());
+        assert!(read.files.is_empty());
     }
 
     #[test]
@@ -1645,18 +1622,18 @@ mod tests {
                 },
             ],
         };
-        let text = cache_text(std::slice::from_ref(&file));
+        let text = cache_text(std::slice::from_ref(&file), &std::collections::BTreeSet::new());
         assert!(
             text.contains("\tintel"),
             "the line says it: {text:?}"
         );
         let read = parse_cache(&text);
-        assert!(read[0].plugins[0].intel, "and it reads back");
-        assert!(!read[0].plugins[1].intel);
+        assert!(read.files[0].plugins[0].intel, "and it reads back");
+        assert!(!read.files[0].plugins[1].intel);
         // A cache from before this change has no sixth field: nothing is marked.
         let old = parse_cache("file\tVST3\t5\t/plug-ins/intel.vst3\nplugin\ta\tA\tV\teffect\n");
-        assert_eq!(old.len(), 1);
-        assert!(!old[0].plugins[0].intel, "an old cache marks nothing");
+        assert_eq!(old.files.len(), 1);
+        assert!(!old.files[0].plugins[0].intel, "an old cache marks nothing");
     }
 
     /// The reader behind the mark: an Intel-only binary is marked, a universal or arm64 one is
@@ -1826,6 +1803,41 @@ mod tests {
                 && !crate::plugin_products::in_process_asked(&b),
             "and forgets the choices"
         );
+    }
+
+    /// The Audio Unit half of the Intel table (Q30 follow-up): the flags ride the cache beside the
+    /// file flags, and a rebuild keeps them, because Audio Units are not files of the scan.
+    #[test]
+    fn the_audio_unit_arch_rides_the_cache_and_survives_a_rebuild() {
+        let mut au_intel = std::collections::BTreeSet::new();
+        au_intel.insert("aufx:ZnT2:iZtp".to_string());
+        let text = cache_text(&[], &au_intel);
+        assert!(
+            text.contains("au_intel\taufx:ZnT2:iZtp"),
+            "the Audio Unit is cached beside the files: {text:?}"
+        );
+        let read = parse_cache(&text);
+        assert_eq!(read.au_intel, au_intel, "and reads back");
+        assert!(read.files.is_empty(), "with no files in this cache");
+
+        // A rebuild draws the file flags from the scanned files and keeps the Audio Unit ones.
+        let rack = Rack {
+            au_intel: au_intel.clone(),
+            ..Rack::default()
+        };
+        let mut rack = rack;
+        rack.rebuild();
+        assert!(
+            rack.intel_only
+                .contains(&(Format::AudioUnit, "aufx:ZnT2:iZtp".to_string())),
+            "the Audio Unit stays marked through a rebuild"
+        );
+        // And the menus ask the same table for an Audio Unit.
+        let mut au = info("iZTrash2AUHook");
+        au.format = Format::AudioUnit;
+        au.id = "aufx:ZnT2:iZtp".to_string();
+        mark_intel_only_for_tests(&au);
+        assert!(is_intel_only(&au), "the Audio Unit is marked for the menus");
     }
     /// `lead-performance`, `Unlimited 134`: 1,565 `refused` warnings in 15 s (~104/s) and
     /// `disk_load` pinned at 1.0000. A chain is built every frame while the engine cannot take
