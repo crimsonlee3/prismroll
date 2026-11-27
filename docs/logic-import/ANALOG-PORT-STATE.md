@@ -1,0 +1,92 @@
+# Analog port — state, tooling, and what is left
+
+Traven's instruction: *"get the new code added to our stock plugins so they sound better"* — his
+delivered NullLab plug-in set (7 units, AU + VST3 + CLAP, validated) ported into the in-app stock
+units, **same faceplates, new sound**. He QCs by listening in the DAW.
+
+## Where it stands
+
+| Unit (`FxKind`) | Engine file | Source | State |
+|---|---|---|---|
+| `Fet76` | `analog.rs` | `audio/plugins/fet_76/FET76Dsp.h` | **ported, verified, landed** (`d25c960`) |
+| `Opto2a` | `analog.rs` | `audio/plugins/opto_2a/Opto2aDsp.h` | not started |
+| `BusVca` | `analog.rs` | `audio/plugins/bus_comp/PluginProcessor.cpp` | not started |
+| `ClassicVca` | `analog.rs` | `audio/plugins/classic_vca/PluginProcessor.cpp` | not started — algorithm captured below |
+| `ConsoleEq` | `analog.rs` | `audio/plugins/console_preamp/PluginProcessor.cpp` (+`.h`) | not started |
+| `GraphicEq` | `eq.rs` | `audio/plugins/graphic_eq/GraphicEQDSP.h` | not started |
+| `PultEq` | `pult_eq.rs` | `audio/plugins/tube_eq/EqDsp.h` + `PluginProcessor.cpp` | not started |
+
+FET 76 against his plug-in, same signals, measured by one piece of code
+(`cargo run -p prowave-engine --example analog_ab -- --ref fet_76`):
+
+```
+h3 @ −12 dBFS   ref −51.49   ours −51.47   delta 0.02
+h5 @ −12 dBFS   ref −68.26   ours −68.21   delta 0.05
+sine −3 dBFS    ref out −20.26 (GR 14.25)  ours −20.25 (GR 14.24)
+step            ref out −24.21 (GR 13.51)  ours −24.20 (GR 13.50)
+→ inside the contract (GR 0.5 dB per step, harmonics 3 dB to the 5th)
+```
+
+## Tooling (this is the part that makes the rest quick)
+
+1. **`audio/stock/render_ref.py`** — hosts each installed NullLab VST3 in `pedalboard` and renders
+   reference signals (a 1 kHz level stepper, two sine drives, noise) plus `measurements.json`
+   (gain reduction per step, harmonic profile). Output already in `audio/stock/analog-ref/<unit>/`
+   for all seven. Needs `.venv/bin/python`.
+2. **`analog_ab --ref <unit>`** — renders the same four signals through **our** unit and diffs them
+   against that reference, field by field, with the contract's tolerances. This is the merge gate.
+3. **`analog_ab --raw-in/--raw-out [--set IDX=VALUE]`** — renders arbitrary audio through one unit,
+   interleaved f32. For the sample-for-sample comparison.
+4. **`audio/stock/compare_units.py`** — the strict version: feeds identical audio to his plug-in
+   (pedalboard) and to our unit (raw mode), then measures both with the same code and reports the
+   worst GR delta, harmonic deltas and the null depth. Slower than `--ref`, but it cannot be fooled
+   by two different generators. Run:
+   `.venv/bin/python stock/compare_units.py --unit fet_76 --bin <target/debug/examples/analog_ab>`
+
+## Rules (violating one of these corrupts saved projects)
+
+- **Parameter indices are frozen.** Q27/Q34 appended Input and Output *after* each unit's existing
+  parameters; automation lanes reference indices. New controls append; nothing moves. If a port
+  needs a control our unit lacks, stop and ask — do not reorder.
+- **Latency must match his**: FET 76 **61** samples, Opto 2A **5**, Console Pre **6**, Tube EQ **6**
+  (`set_latency_samples`, so PDC sees it). Bus Comp, Classic VCA and Graphic EQ are 0.
+- **4× oversampling** where his has it: FET 76, Opto 2A, Console Pre, Tube EQ. None for Bus Comp,
+  Classic VCA, Graphic EQ.
+- **No allocation, no locks, no syscalls** inside `process()`.
+- **The bypassed golden test stays byte-identical**; per-unit tests change only where the sound
+  deliberately changed, and the report says which and why.
+
+## Classic VCA — the algorithm, already extracted (port this next; it is the smallest)
+
+From `audio/plugins/classic_vca/PluginProcessor.{h,cpp}`, all constants confirmed:
+
+- **Detector**: one-pole RMS on **power** with a **1 ms** window (`1 − exp(−1/(0.001·sr))`), then
+  `sqrt`; level = `20·log10(max(rmsL, rmsR))` **+ 3.0103 dB** (a sine reads its peak); channels fully
+  linked.
+- **Static curve**: `gr = max(0, level − threshold) × slope` where `slope = compression / 100`
+  (hard knee, no soft knee anywhere). Threshold −40…0 dB.
+- **Program-dependent release**: `sustain` charges with a **350 ms** one-pole while `targetGr > 0.1`,
+  and forgets with a **100 ms** one-pole only when `gainReduction < 0.05`. `weight = sustain²`;
+  `release = 0.050 + (1.000 − 0.050) × weight` seconds — blended on the **time constant**, not on
+  the coefficient (blending coefficients compresses the useful range).
+- **Envelope**: one-pole toward `targetGr` with the **attack** coefficient when rising
+  (attack 0.1…10 ms) and the release coefficient when falling.
+- **Output**: `10^(−gr/20)` per sample, then optional **colour**: `tanh(y·0.5)/0.5` (unity
+  small-signal gain; ≈ −0.7 dB at 0 dBFS, ≈ −45 dB H3 at −6 dBFS), then a smoothed output gain
+  (JUCE `SmoothedValue`).
+- **Latency 0**, no oversampling.
+
+Measurement to expect from his at defaults (from `analog-ref/classic_vca/measurements.json`):
+out **−24.02 dBFS for −15.01 in** at 1 kHz −12 dBFS (≈ 9 dB of GR) and **−18.99 for −6.01** at
+−3 dBFS. If a port lands near 0 dB GR it is not doing what his does.
+
+## The rest, in the order that is safest
+
+1. **Classic VCA** — algorithm above; `analog.rs`; smallest.
+2. **Bus VCA** — `bus_comp` is the clean/soft-knee/fixed-release design (contrast unit).
+3. **Opto 2A** — two-stage opto release; the hardest timing, do it with the harness open.
+4. **Console Pre** — transparent at defaults, so verify the drive path at high input (its saturation
+   only appears when pushed), and the 4× oversampling.
+5. **Graphic EQ** / **Tube EQ** — render references at **non-zero** band settings first (the defaults
+   are unity and tell you nothing); the Tube EQ must keep harmonics even at unity settings
+   (H3 ≈ −43 dB at −12 dBFS) and must show the reciprocal boost/dip interaction.
