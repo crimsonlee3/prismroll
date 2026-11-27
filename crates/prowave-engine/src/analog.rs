@@ -137,13 +137,22 @@ pub const BUS_SC_HPF_HZ: f32 = 100.0;
 
 /// Classic VCA: the compression (ratio) positions. The top of the range is infinity.
 pub const DBX_MAX_RATIO: f32 = 20.0;
-/// Classic VCA: the over-easy knee, in dB, when the switch is on.
+/// Classic VCA: the over-easy knee, in dB, when the switch is on. Our own extension: the
+/// delivered model is hard knee only, so OverEasy off is the sound his plug-in makes.
 const DBX_OVEREASY_DB: f32 = 9.0;
-/// Classic VCA: the fixed attack, in ms. The 160 has a fast, programme-dependent release.
-const DBX_ATTACK_MS: f32 = 0.3;
-/// Classic VCA: the release at no gain reduction and at the deepest gain reduction, in ms.
-const DBX_RELEASE_MIN_MS: f32 = 60.0;
-const DBX_RELEASE_MAX_MS: f32 = 600.0;
+/// Classic VCA: the attack, in ms. Our unit has no attack control (the indices are frozen), so
+/// the port runs at the delivered plug-in's default, which is what its reference was rendered
+/// at. A user-adjustable attack would need a new appended control.
+const DBX_ATTACK_MS: f32 = 1.0;
+/// Classic VCA: the programme-dependent release, in seconds, from a short hit to sustained
+/// material, and the sustain weight's own rise and fall times.
+const DBX_RELEASE_FAST_S: f32 = 0.050;
+const DBX_RELEASE_SLOW_S: f32 = 1.000;
+const DBX_SUSTAIN_RISE_S: f32 = 0.350;
+const DBX_SUSTAIN_FALL_S: f32 = 0.100;
+/// Classic VCA: the detector's power window, in seconds, and its sine calibration in dB.
+const DBX_RMS_WINDOW_S: f32 = 0.001;
+const DBX_SINE_CALIBRATION_DB: f32 = 3.010_299_9;
 
 /// Console 73: the stepped low-frequency corners. Position 0 is OFF (conversion table 2a).
 pub const CONSOLE_LOW_HZ: [f32; 5] = [0.0, 35.0, 60.0, 110.0, 220.0];
@@ -773,28 +782,44 @@ impl Bus {
 /// OUTPUT the make-up, and STEREO links the two channels' detection.
 #[derive(Clone, Debug)]
 pub(crate) struct Dbx {
-    reduction: [f32; 2],
-    attack: f32,
-    release_min: f32,
-    release_max: f32,
     sr: f32,
+    /// Per channel: the 1 ms detector's power, then the gain envelope in dB.
+    power: [f32; 2],
+    reduction: [f32; 2],
+    /// The programme-dependent sustain weight (0 = short hits, 1 = sustained material).
+    sustain: f32,
+    attack: f32,
+    rms: f32,
+    sustain_rise: f32,
+    sustain_fall: f32,
+    /// The output gain, smoothed over 20 ms as the plug-in's `SmoothedValue` is.
+    out_gain: f32,
+    out_target: f32,
+    smooth: f32,
 }
 
 impl Dbx {
     fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
         let mut s = Self {
-            reduction: [0.0; 2],
-            attack: one_pole(DBX_ATTACK_MS, sr),
-            release_min: one_pole(DBX_RELEASE_MIN_MS, sr),
-            release_max: one_pole(DBX_RELEASE_MAX_MS, sr),
             sr,
+            power: [0.0; 2],
+            reduction: [0.0; 2],
+            sustain: 0.0,
+            attack: one_pole(DBX_ATTACK_MS, sr),
+            rms: one_pole(DBX_RMS_WINDOW_S * 1_000.0, sr),
+            sustain_rise: one_pole(DBX_SUSTAIN_RISE_S * 1_000.0, sr),
+            sustain_fall: one_pole(DBX_SUSTAIN_FALL_S * 1_000.0, sr),
+            out_gain: 1.0,
+            out_target: 1.0,
+            smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
         };
         s.retune(pr);
         s
     }
 
-    fn retune(&mut self, _pr: &[f32; MAX_FX_PARAMS]) {
-        self.attack = one_pole(DBX_ATTACK_MS, self.sr);
+    fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
+        self.out_target = gain(pr[idx::dbx::OUTPUT]);
+        let _ = self.sr;
     }
 
     #[inline]
@@ -815,31 +840,61 @@ impl Dbx {
             0.0
         };
         let linked = pr[idx::dbx::STEREO] >= 0.5;
-        let levels = if linked {
-            let level = peak(l, r);
-            [level, level]
+
+        // The quasi-peak detector: power averaged over 1 ms, then square-rooted and calibrated
+        // +3.01 dB so a sine reads its peak at the threshold. Channels are fully linked by
+        // default (the louder one sets the gain for both).
+        self.power[0] += (l * l - self.power[0]) * self.rms;
+        self.power[1] += (r * r - self.power[1]) * self.rms;
+        let rms_l = self.power[0].max(0.0).sqrt();
+        let rms_r = self.power[1].max(0.0).sqrt();
+        let (det_l, det_r) = if linked {
+            let most = rms_l.max(rms_r);
+            (most, most)
         } else {
-            [l.abs().max(1e-6), r.abs().max(1e-6)]
+            (rms_l, rms_r)
         };
+        let level_db = |d: f32| 20.0 * d.max(1.0e-12).log10() + DBX_SINE_CALIBRATION_DB;
+        let target = [
+            reduction_db(level_db(det_l), threshold, ratio, knee).max(0.0),
+            reduction_db(level_db(det_r), threshold, ratio, knee).max(0.0),
+        ];
+        let most = target[0].max(target[1]);
+        // Programme dependence: the sustain charges while the detector sits over threshold and
+        // only forgets once the gain envelope has recovered to unity.
+        if most > 0.1 {
+            self.sustain += (1.0 - self.sustain) * self.sustain_rise;
+        } else if self.reduction[0].max(self.reduction[1]) < 0.05 {
+            self.sustain -= self.sustain * self.sustain_fall;
+        }
+        self.sustain = self.sustain.clamp(0.0, 1.0);
+        // Squared weighting: short hits stay in the fast release; sustained material
+        // approaches a second. The blend is on the time constant, not the coefficient.
+        let weight = self.sustain * self.sustain;
+        let release_s =
+            DBX_RELEASE_FAST_S + (DBX_RELEASE_SLOW_S - DBX_RELEASE_FAST_S) * weight;
+        let release = one_pole(release_s * 1_000.0, self.sr);
+
+        self.out_gain += (self.out_target - self.out_gain) * self.smooth;
         let mut out = [0.0f32; 2];
         for ch in 0..2 {
-            let target = reduction_db(20.0 * levels[ch].log10(), threshold, ratio, knee);
-            let k = if target > self.reduction[ch] {
+            let k = if target[ch] > self.reduction[ch] {
                 self.attack
             } else {
-                // Programme-dependent release: the deeper the reduction, the longer the release.
-                let deep = (self.reduction[ch] / DBX_MAX_RATIO).clamp(0.0, 1.0);
-                self.release_min + (self.release_max - self.release_min) * deep
+                release
             };
-            self.reduction[ch] += (target - self.reduction[ch]) * k;
-            out[ch] = if ch == 0 { l } else { r };
-            out[ch] *= gain(pr[idx::dbx::OUTPUT] - self.reduction[ch]);
+            self.reduction[ch] += (target[ch] - self.reduction[ch]) * k;
+            let x = if ch == 0 { l } else { r };
+            out[ch] = x * gain(-self.reduction[ch]) * self.out_gain;
         }
         (out[0], out[1])
     }
 
     fn reset(&mut self) {
+        self.power = [0.0; 2];
         self.reduction = [0.0; 2];
+        self.sustain = 0.0;
+        self.out_gain = self.out_target;
     }
 }
 
