@@ -2038,10 +2038,11 @@ fn refused_note(plugin: u32) -> String {
 
 /// One Audio FX slot of strip `i`, as in Logic: the effect in it (blue, grey when bypassed or
 /// silenced), or the empty slot after the last (half height). Pointing at a filled slot shows
-/// the Bypass button on its left and the menu arrows on its right. Click the middle to open
-/// the plug-in, the arrows (or right-click) for the menu, the Bypass button or Option-click to
-/// bypass; swipe up or down from a Bypass button to set the slots passed over the same way.
-/// Drag the plug-in to another place or strip (a line shows where it goes); Option-drag copies.
+/// the Bypass button on its left and the menu arrows on its right. Clicking a filled slot opens
+/// the plug-in's window; its menu is the arrows, Option-click (outside the Bypass button) or
+/// right-click (Q32). The Bypass button (or Option-click on it) bypasses; swipe up or down from
+/// it to set the slots passed over the same way. Drag the plug-in to another place or strip (a
+/// line shows where it goes); Option-drag copies.
 #[allow(clippy::too_many_arguments)]
 fn insert_slot(
     ui: &Ui,
@@ -2230,8 +2231,11 @@ fn insert_slot(
 
     if resp.clicked() {
         match have {
-            Some(_) if alt || in_power(pos) => act = Some(InsertAct::Bypass),
-            Some(_) if in_arrows(pos) => open_menu = true,
+            // The Bypass button keeps its click (and its Option-click); everywhere else a
+            // filled slot's click opens the plug-in, and its menu is Option-click or the
+            // arrows (right-click is below, Q32).
+            Some(_) if in_power(pos) => act = Some(InsertAct::Bypass),
+            Some(_) if alt || in_arrows(pos) => open_menu = true,
             Some(_) => act = Some(InsertAct::Open),
             None => open_menu = true,
         }
@@ -2458,6 +2462,7 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
             // Changing a plug-in opens the new one's window, exactly as adding one does: he reported
             // that replacing left him looking at a strip with no window (Q32).
             v.fx_window = Some((i, k));
+            v.plugin_controls = false;
         }
         InsertAct::Remove if filled => {
             inserts.remove(k);
@@ -3882,6 +3887,9 @@ fn instrument_slot(
         }
     }
     if quick_sampler_picked {
+        if let Some(old) = plugin {
+            crate::hosted_plugins::cancel_pending_editor(old);
+        }
         if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
             old.close_editor();
         }
@@ -3900,6 +3908,9 @@ fn instrument_slot(
     }
     match picked {
         Some(Some(info)) => {
+            if let Some(old) = plugin {
+                crate::hosted_plugins::cancel_pending_editor(old);
+            }
             if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
                 old.close_editor();
             }
@@ -3911,8 +3922,14 @@ fn instrument_slot(
                 t.name = info.name.clone();
             }
             search.clear();
+            // Q32: choosing an instrument opens its editor, as choosing an effect opens its
+            // window. The plug-in may not be loaded yet; the request waits for it.
+            crate::hosted_plugins::open_editor(n, &p.tracks[i].name, false);
         }
         Some(None) => {
+            if let Some(old) = plugin {
+                crate::hosted_plugins::cancel_pending_editor(old);
+            }
             if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
                 old.close_editor();
             }
@@ -4592,6 +4609,8 @@ fn strip_visible(kind: TrackKind, filters: &[bool; 8]) -> bool {
 }
 
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
+    // Q32: a window asked for before its plug-in loaded opens as soon as the instance exists.
+    crate::hosted_plugins::poll_pending_editors();
     let area = ui.available_rect_before_wrap();
     ui.allocate_rect(area, Sense::hover());
     let bar = Rect::from_min_size(area.min, vec2(area.width(), TOOLBAR_H));
@@ -5374,6 +5393,7 @@ mod tests {
         assert_eq!(kinds(&p).len(), 3, "moving past an end does nothing");
         apply_insert(&mut p, &mut v, 0, 1, InsertAct::Bypass);
         assert!(p.tracks[0].inserts[1].bypass);
+        v.fx_window = None;
         apply_insert(
             &mut p,
             &mut v,
@@ -5382,6 +5402,11 @@ mod tests {
             InsertAct::Replace(Insert::new(FxKind::Delay)),
         );
         assert_eq!(p.tracks[0].inserts[1], Insert::new(FxKind::Delay));
+        assert_eq!(
+            v.fx_window,
+            Some((0, 1)),
+            "Q32: changing the plug-in in a slot opens its window"
+        );
         apply_insert(&mut p, &mut v, 0, 0, InsertAct::Remove);
         assert_eq!(
             v.fx_window,
@@ -5463,6 +5488,187 @@ mod tests {
             s.mixer.fx_window,
             Some((0, 49)),
             "the last insert was reached and opened"
+        );
+    }
+
+    /// Q32: a filled insert slot's plain click opens the plug-in's window; the add/replace menu
+    /// is Option-click and right-click (the chevron beside the name is the visible affordance).
+    #[test]
+    fn clicking_a_filled_insert_opens_its_window_and_option_click_opens_the_menu() {
+        let mut p = mixer_project();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::ChannelEq)];
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        let keys = strip_keys(&p, &s.mixer);
+        let r = rows(TOOLBAR_H, fx_rows_for(&p, &keys), send_rows_for(&p, &keys));
+        let slot = Rect::from_min_size(pos2(LABEL_W + 4.0 + 4.0, r.fx), vec2(72.0 - 8.0, 15.0));
+        for _ in 0..2 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+
+        h.click(slot.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(
+            s.mixer.fx_window,
+            Some((0, 0)),
+            "a plain click opens the plug-in window"
+        );
+        assert!(
+            !egui::Popup::is_any_open(&h.ctx),
+            "a plain click does not open the insert menu"
+        );
+
+        // The menu is Option-click and right-click.
+        s.mixer.fx_window = None;
+        h.click_with(
+            slot.center(),
+            egui::Modifiers {
+                alt: true,
+                ..egui::Modifiers::NONE
+            },
+            |ui| show(ui, &mut p, &mut s, &Meters::default()),
+        );
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "Option-click opens the insert menu"
+        );
+        assert_eq!(
+            s.mixer.fx_window, None,
+            "Option-click did not open the plug-in instead"
+        );
+        h.click(pos2(20.0, 20.0), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.right_click(slot.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert!(
+            egui::Popup::is_any_open(&h.ctx),
+            "right-click opens the insert menu too"
+        );
+    }
+
+    /// Q32: the hosted picker's change path opens the new plug-in's window.
+    #[test]
+    fn changing_an_insert_to_a_hosted_pick_opens_its_window() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        let info = PluginInfo {
+            format: Format::Clap,
+            id: "org.test.replacer".into(),
+            name: "Replacer".into(),
+            vendor: "Test Audio".into(),
+            path: "/plug-ins/replacer.clap".into(),
+            instrument: false,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![info.clone()]);
+        let mut p = mixer_project();
+        p.tracks[0].inserts = vec![Insert::new(FxKind::ChannelEq)];
+        let mut v = MixerView::default();
+        apply_insert(
+            &mut p,
+            &mut v,
+            0,
+            0,
+            InsertAct::Replace(pick_insert(crate::plugin_picker::Pick::Hosted(info))),
+        );
+        assert_ne!(
+            p.tracks[0].inserts[0].hosted, 0,
+            "the hosted plug-in is in the slot"
+        );
+        assert_eq!(
+            v.fx_window,
+            Some((0, 0)),
+            "the hosted plug-in's window opens when it replaces the effect"
+        );
+    }
+
+    /// Q32: choosing an instrument through the Instrument slot's picker opens its editor. The
+    /// plug-in may load later; the window request survives until it does.
+    #[test]
+    fn choosing_an_instrument_opens_its_editor() {
+        use crate::hosted_plugins::{install_catalog_for_menu_tests, Format, PluginInfo};
+        let info = PluginInfo {
+            format: Format::Clap,
+            id: "org.test.picker-inst".into(),
+            name: "Picker Inst".into(),
+            vendor: "Test Audio".into(),
+            path: "/plug-ins/picker.clap".into(),
+            instrument: true,
+        };
+        let _guard = install_catalog_for_menu_tests(vec![info]);
+        // The empty project's first track is an instrument strip.
+        let mut p = Project::empty();
+        p.selected_track = 0;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        let keys = strip_keys(&p, &s.mixer);
+        let r = rows(TOOLBAR_H, fx_rows_for(&p, &keys), send_rows_for(&p, &keys));
+        let slot = Rect::from_min_size(pos2(LABEL_W + 4.0 + 4.0, r.input), vec2(72.0 - 8.0, 16.0));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        h.click(slot.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        // Narrow the list, then pick the row.
+        let field = h
+            .find_hint_rect("Search instruments")
+            .expect("the Instrument menu has its search field");
+        h.click(field.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        for c in "picker".chars() {
+            h.frame(vec![egui::Event::Text(c.to_string())], |ui| {
+                show(ui, &mut p, &mut s, &Meters::default())
+            });
+        }
+        let row = h
+            .find_label_rect("Picker Inst — Test Audio (CLAP)")
+            .expect("the picker lists the instrument");
+        h.click(row.1.center(), |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        let plugin = p.tracks[0]
+            .plugin_instrument
+            .expect("the picker chose the instrument");
+        assert_eq!(crate::hosted_plugins::name(plugin), "Picker Inst");
+        assert!(
+            crate::hosted_plugins::editor_pending(plugin),
+            "the instrument's editor was asked for; it opens when the plug-in loads"
+        );
+    }
+
+    /// Q32: opening a project must not open the insert windows it carries.
+    #[test]
+    fn opening_a_project_with_inserts_opens_no_plugin_windows() {
+        let mut p = mixer_project();
+        p.tracks[0].inserts = vec![
+            Insert::new(FxKind::ChannelEq),
+            Insert::new(FxKind::Compressor),
+        ];
+        p.master_inserts = vec![Insert::new(FxKind::Reverb)];
+        let (doc, _) = crate::project_io::to_doc(&p);
+        let (mut loaded, _) = crate::project_io::from_doc(
+            &doc,
+            std::path::Path::new("/tmp"),
+            &egui::Context::default(),
+        );
+        assert_eq!(loaded.tracks[0].inserts.len(), 2, "the inserts loaded");
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| {
+                show(ui, &mut loaded, &mut s, &Meters::default())
+            });
+        }
+        assert_eq!(
+            s.mixer.fx_window, None,
+            "a project open leaves every insert window closed"
         );
     }
 

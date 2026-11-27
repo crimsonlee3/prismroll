@@ -53,6 +53,11 @@ struct Slot {
     saved: Option<Vec<u8>>,
     /// Why the plug-in could not be loaded.
     error: Option<String>,
+    /// A window asked for before the plug-in was loaded (Q32): an instrument is loaded when the
+    /// engine first plays it, but choosing it must still open its editor. The request is title
+    /// and bypass state, and [`poll_pending_editors`] opens it on the UI thread once the
+    /// plug-in exists.
+    pending_editor: Option<(String, bool)>,
     /// The load was tried and refused: the slot is not tried again on its own. A plug-in that
     /// cannot start used to be re-loaded on every frame it was asked for, and each attempt
     /// costs enough (a file open, a sandbox start) that the engine's command queue filled up
@@ -243,6 +248,7 @@ pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
         loading: None,
         saved,
         error: None,
+        pending_editor: None,
         refused: false,
         attempts: 0,
         checked: None,
@@ -520,8 +526,14 @@ fn load_as(info: &PluginInfo, sample_rate: f32, in_process: bool) -> Result<Inst
 /// would lose crash protection without saying so (Q30). Returns whether the plug-in was moved.
 pub fn open_editor(plugin: u32, title: &str, bypassed: bool) -> bool {
     let Some(instance) = instance(plugin) else {
+        // The plug-in is loaded when the engine first plays it. Choosing it must still open a
+        // window, so the request waits for the load (Q32) instead of being dropped.
+        with_slot(plugin, |slot| {
+            slot.pending_editor = Some((title.to_string(), bypassed));
+        });
         return false;
     };
+    with_slot(plugin, |slot| slot.pending_editor = None);
     if instance.has_editor() || in_process(plugin) {
         instance.open_editor(title, bypassed);
         return false;
@@ -536,6 +548,37 @@ pub fn open_editor(plugin: u32, title: &str, bypassed: bool) -> bool {
         &[&info.name],
     ));
     true
+}
+
+/// Opens the windows waiting for a plug-in that has since loaded (Q32). The load happens on its
+/// own thread, so the request is opened here, on the UI thread, once the instance exists.
+pub fn poll_pending_editors() {
+    let ready: Vec<(u32, String, bool)> = {
+        let mut rack = rack();
+        let mut ready = Vec::new();
+        for (index, slot) in rack.slots.iter_mut().enumerate() {
+            if slot.instance.is_some() {
+                if let Some((title, bypassed)) = slot.pending_editor.take() {
+                    ready.push((index as u32 + 1, title, bypassed));
+                }
+            }
+        }
+        ready
+    };
+    for (plugin, title, bypassed) in ready {
+        open_editor(plugin, &title, bypassed);
+    }
+}
+
+/// Drops a window request for a plug-in the track no longer plays (Q32).
+pub fn cancel_pending_editor(plugin: u32) {
+    with_slot(plugin, |slot| slot.pending_editor = None);
+}
+
+/// Whether `plugin` has a window waiting for it to load (Q32's test of the request).
+#[cfg(test)]
+pub fn editor_pending(plugin: u32) -> bool {
+    with_slot(plugin, |slot| slot.pending_editor.is_some()).unwrap_or(false)
 }
 
 /// The notices waiting for the status line (see [`open_editor`]), drained once a frame by the app.
@@ -1536,6 +1579,7 @@ mod tests {
             loading: None,
             saved: Some(vec![9]),
             error: error.map(str::to_string),
+            pending_editor: None,
             refused: error.is_some(),
             attempts: 0,
             checked: None,
