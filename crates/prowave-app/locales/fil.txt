@@ -1442,3 +1442,6 @@ Disable Plug-in = I-disable ang plug-in
 Enable Plug-in = I-enable ang plug-in
 That plug-in is disabled; enable it to open its window. = Naka-disable ang plug-in na ito; i-enable ito para buksan ang window nito.
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Naka-disable: hindi naka-load ang plug-in at walang gamit na memory; nananatili ang mga setting nito.
+Turn the instrument on = I-on ang instrument
+Turn the instrument off, so it leaves memory = I-off ang instrument para mawalan ito ng memory
+That instrument is off; turn it on to open its editor. = Naka-off ang instrument na ito; i-on ito para buksan ang editor nito.

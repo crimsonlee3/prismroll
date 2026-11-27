@@ -1442,3 +1442,6 @@ Disable Plug-in = Poista lisäosa käytöstä
 Enable Plug-in = Ota lisäosa käyttöön
 That plug-in is disabled; enable it to open its window. = Tämä lisäosa on poistettu käytöstä; ota se käyttöön avataksesi sen ikkunan.
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Pois käytöstä: lisäosa ei ole ladattu eikä vie muistia; sen asetukset säilyvät.
+Turn the instrument on = Kytke soitin päälle
+Turn the instrument off, so it leaves memory = Kytke soitin pois päältä, niin se vapauttaa muistin
+That instrument is off; turn it on to open its editor. = Tämä soitin on pois päältä; kytke se päälle avataksesi sen editorin.

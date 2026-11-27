@@ -568,6 +568,15 @@ pub enum Command {
         track: u16,
         external: bool,
     },
+    /// Turns the instrument of `track` off or on (Q18): off, its notes make no sound — the
+    /// timeline's and the keyboard's alike — while the strip's effects keep running. A note
+    /// already sounding is let go. The instrument itself is not destroyed here: the app gives
+    /// up its player (see [`Command::SetTrackSoundFont`]) so a disabled instrument's memory
+    /// goes back, and sends it again when the instrument comes back.
+    SetTrackInstrument {
+        track: u16,
+        on: bool,
+    },
     /// Sets the synth patch used by instrument notes on `track` (Library patch).
     SetTrackPatch {
         track: u16,
@@ -1157,6 +1166,9 @@ pub struct EngineCore {
     track_audible: Vec<bool>,
     track_patch: Vec<SynthPatch>,
     track_external: Vec<bool>,
+    /// Tracks whose instrument is **off** (Q18): their notes are not played, while their
+    /// effects keep running (the strip is the same one).
+    instrument_off: Vec<bool>,
     /// SoundFont instruments per track (`None`: the track plays its synth patch).
     sf: Vec<Option<Box<SfPlayer>>>,
     /// The tracks that have a SoundFont instrument, rendered every frame.
@@ -1385,6 +1397,7 @@ impl EngineCore {
             track_pk_l: vec![0.0; MAX_TRACKS],
             track_pk_r: vec![0.0; MAX_TRACKS],
             track_audible: vec![true; MAX_TRACKS],
+            instrument_off: vec![false; MAX_TRACKS],
             track_patch: vec![SynthPatch::default(); MAX_TRACKS],
             track_external: vec![false; MAX_TRACKS],
             sf: (0..MAX_TRACKS).map(|_| None).collect(),
@@ -2313,6 +2326,35 @@ impl EngineCore {
                         }
                     }
                 }
+                Command::SetTrackInstrument { track, on } => {
+                    let t = track as usize;
+                    if let Some(slot) = self.instrument_off.get_mut(t) {
+                        *slot = !on;
+                    }
+                    if !on && t < MAX_TRACKS {
+                        // Q18: a note already sounding on that instrument is let go; new ones
+                        // are not started (see `trigger` and `live_note_on`).
+                        for v in self
+                            .voices
+                            .iter_mut()
+                            .filter(|v| v.active && usize::from(v.track) == t)
+                        {
+                            v.releasing = true;
+                        }
+                        for n in self.sf_notes.iter_mut().filter(|n| n.active && n.track == track) {
+                            n.released = true;
+                        }
+                        let mut i = 0;
+                        while i < self.ext_notes.len() {
+                            if self.ext_notes[i].track == track {
+                                let e = self.ext_notes.swap_remove(i);
+                                self.send_midi(e.track, false, e.pitch, 0);
+                            } else {
+                                i += 1;
+                            }
+                        }
+                    }
+                }
                 Command::SetTrackPatch { track, patch } => {
                     if let Some(slot) = self.track_patch.get_mut(track as usize) {
                         *slot = patch.sanitized();
@@ -2502,6 +2544,15 @@ impl EngineCore {
     }
 
     fn trigger(&mut self, n: NoteEvent) -> usize {
+        // Q18: an instrument that is off plays nothing, and the strip's effects still run.
+        if self
+            .instrument_off
+            .get(n.track as usize)
+            .copied()
+            .unwrap_or(false)
+        {
+            return 0;
+        }
         if self
             .track_external
             .get(n.track as usize)
@@ -2585,6 +2636,15 @@ impl EngineCore {
     }
 
     fn live_note_on(&mut self, pitch: u8, vel: u8, track: u16) {
+        // Q18: the keyboard plays nothing on an instrument that is off.
+        if self
+            .instrument_off
+            .get(track as usize)
+            .copied()
+            .unwrap_or(false)
+        {
+            return;
+        }
         if self
             .track_external
             .get(track as usize)
@@ -2747,6 +2807,11 @@ impl EngineCore {
     /// Piano, Sampler...): what the audio thread actually built. For tests and diagnostics.
     pub fn strip_has_player(&self, track: usize) -> bool {
         self.sf.get(track).is_some_and(|p| p.is_some())
+    }
+
+    /// Whether `track`'s instrument is turned on (Q18). For tests and diagnostics.
+    pub fn instrument_on(&self, track: usize) -> bool {
+        !self.instrument_off.get(track).copied().unwrap_or(false)
     }
 
     /// Render interleaved stereo (`out.len() == frames * 2`).
@@ -4953,6 +5018,65 @@ mod tests {
         Box::new(Chain::new(vec![crate::fx::Fx::new(
             kind, p, false, 48_000.0,
         )]))
+    }
+
+    /// Q18: an instrument that is off plays none of its notes, and on again it does.
+    #[test]
+    fn an_instrument_that_is_off_plays_nothing_until_it_is_on_again() {
+        let play = |on: bool| {
+            let (mut e, mut tx, _s) = rig();
+            assert!(tx
+                .push(Command::SetSong(two_tracks_song(vec![strip_note(0, 4.0)])))
+                .is_ok());
+            assert!(tx
+                .push(Command::SetTrackInstrument { track: 0, on })
+                .is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            let out = render(&mut e, 0.3);
+            (e.instrument_on(0), out)
+        };
+        let (off, silent) = play(false);
+        assert!(!off, "the engine was told the instrument is off");
+        assert!(
+            silent.iter().all(|x| *x == 0.0),
+            "not one sample came out of a track whose instrument is off"
+        );
+        let (on, heard) = play(true);
+        assert!(on);
+        assert!(
+            energy(&heard, 0.0, 0.3) > 1.0,
+            "on, the same note sounds"
+        );
+    }
+
+    /// Q18: off, the instrument is silent but the strip's effects keep running — the delay's
+    /// tail goes on after the instrument has been let go.
+    #[test]
+    fn the_effects_of_an_instrument_that_is_off_still_run() {
+        use crate::fx::FxKind;
+        let tail = |chain: Option<Box<Chain>>| {
+            let (mut e, mut tx, _s) = rig();
+            assert!(tx
+                .push(Command::SetSong(two_tracks_song(vec![strip_note(0, 4.0)])))
+                .is_ok());
+            if let Some(chain) = chain {
+                assert!(tx.push(Command::SetInserts { track: 0, chain }).is_ok());
+            }
+            assert!(tx.push(Command::Play).is_ok());
+            render(&mut e, 0.1);
+            assert!(tx
+                .push(Command::SetTrackInstrument { track: 0, on: false })
+                .is_ok());
+            let after = render(&mut e, 0.6);
+            energy(&after, 0.0, 0.6)
+        };
+        let clean = tail(None);
+        // A long, loud delay: its repeats are the strip still working with no instrument.
+        let delayed = tail(Some(effect(FxKind::Delay, &[(4, 0.9)])));
+        assert!(
+            delayed > clean * 4.0 + 1.0,
+            "the delay tail is still there after the instrument is off: {delayed} vs {clean}"
+        );
     }
 
     #[test]

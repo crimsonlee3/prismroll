@@ -1442,3 +1442,6 @@ Disable Plug-in = Išjungti papildinį
 Enable Plug-in = Įjungti papildinį
 That plug-in is disabled; enable it to open its window. = Šis papildinys išjungtas; įjunkite jį, kad atidarytumėte jo langą.
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Išjungta: papildinys neįkeltas ir neužima atminties; jo nuostatos išsaugomos.
+Turn the instrument on = Įjungti instrumentą
+Turn the instrument off, so it leaves memory = Išjungti instrumentą, kad būtų atlaisvinta atmintis
+That instrument is off; turn it on to open its editor. = Šis instrumentas išjungtas; įjunkite jį, kad atidarytumėte jo redaktorių.

@@ -2889,6 +2889,7 @@ pub fn channel_strip(
                             slot_id,
                             plug,
                             plug_text,
+                            &mut v.notice,
                         );
                     }
                 }
@@ -3827,17 +3828,78 @@ fn instrument_slot(
     id: egui::Id,
     fill: Color32,
     text: Color32,
+    notice: &mut Option<String>,
 ) {
     let plugin = p.tracks[i].plugin_instrument;
+    let off = p.tracks[i].instrument_off;
     let label = match plugin {
         Some(n) => crate::hosted_plugins::name(n).to_string(),
         None => p.tracks[i].instrument.unwrap_or("").to_string(),
     };
     let fitted = elide(g, &label, &FontId::proportional(10.5), r.width() - 8.0);
-    slot(g, r, &fitted, fill, text);
+    slot(
+        g,
+        r,
+        &fitted,
+        if off { PLUGIN_OFF } else { fill },
+        if off {
+            palette::palette().label
+        } else {
+            text
+        },
+    );
+    if off {
+        // Q18: off is not bypassed — the instrument is not loaded and plays nothing.
+        g.line_segment(
+            [
+                pos2(r.left() + 2.0, r.bottom() - 2.0),
+                pos2(r.right() - 2.0, r.top() + 2.0),
+            ],
+            Stroke::new(1.0, palette::palette().label.gamma_multiply(0.8)),
+        );
+    }
     let resp = ui.interact(r, id, Sense::click());
     hover_wash(ui, r, &resp);
+    // The power switch (Q18), at the left of the slot like an effect's Bypass button.
+    let power = Rect::from_min_size(r.min, vec2(14.0, r.height()));
+    let power_resp = ui.interact(power, id.with("power"), Sense::click());
+    if off || power_resp.hovered() {
+        let c = power.center();
+        let col = if off {
+            palette::palette().label
+        } else {
+            Color32::WHITE
+        };
+        g.rect_filled(power, 3.0, Color32::from_black_alpha(60));
+        g.circle_stroke(c + vec2(0.0, 0.5), 3.6, Stroke::new(1.2, col));
+        g.line_segment(
+            [c + vec2(0.0, -4.6), c + vec2(0.0, -0.4)],
+            Stroke::new(1.2, col),
+        );
+    }
+    power_resp.clone().on_hover_text(if off {
+        tr("Turn the instrument on")
+    } else {
+        tr("Turn the instrument off, so it leaves memory")
+    });
+    if power_resp.clicked() {
+        // The editor goes with the instrument: there is nothing loaded to draw. Its settings
+        // stay in the project (a hosted instrument keeps its own state in the rack).
+        if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
+            old.close_editor();
+        }
+        if let Some(old) = plugin {
+            crate::hosted_plugins::cancel_pending_editor(old);
+        }
+        p.tracks[i].instrument_off = !off;
+        return;
+    }
     if resp.double_clicked() {
+        if off {
+            // Q18: a disabled instrument has no player to draw.
+            *notice = Some(tr("That instrument is off; turn it on to open its editor.").to_string());
+            return;
+        }
         // A hosted instrument opens its own window; a Quick Sampler opens its editor, which had
         // no window at all before (Traven: "there's not even a window that shows it").
         if let Some(plugin) = plugin {
@@ -3860,10 +3922,12 @@ fn instrument_slot(
     crate::plugin_picker::search_menu(&resp).show(|ui| {
         ui.set_min_width(220.0);
         if plugin.is_some() {
-            if ui.button(tr("Show Plug-in Window")).clicked() {
-                show_window = true;
-                ui.close();
-            }
+            ui.add_enabled_ui(!off, |ui| {
+                if ui.button(tr("Show Plug-in Window")).clicked() {
+                    show_window = true;
+                    ui.close();
+                }
+            });
             if ui.button(tr("No Plug-in (built-in instrument)")).clicked() {
                 picked = Some(None);
                 ui.close();
@@ -5240,6 +5304,44 @@ mod tests {
         open_or_insert(&mut p, &mut v, t, FxKind::Compressor);
         assert_eq!(p.tracks[t].inserts.len(), 2, "the FET 76 is the compressor");
         assert_eq!(v.fx_window, Some((t, 1)));
+    }
+
+    /// Q18: the Instrument slot has a power switch. Clicking it turns the instrument off
+    /// without opening the menu, and its editor is refused while it is off.
+    #[test]
+    fn the_instrument_slots_power_switch_turns_it_off_and_opens_no_menu() {
+        let mut p = Project::empty();
+        let t = 0;
+        p.selected_track = t;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        h.record_widgets();
+        let keys = strip_keys(&p, &s.mixer);
+        let r = rows(TOOLBAR_H, fx_rows_for(&p, &keys), send_rows_for(&p, &keys));
+        let slot = Rect::from_min_size(pos2(LABEL_W + 4.0 + 4.0, r.input), vec2(72.0 - 8.0, 16.0));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        // The power glyph is the first 14 points of the slot.
+        let power = pos2(slot.left() + 7.0, slot.center().y);
+        h.click(power, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        assert!(
+            p.tracks[t].instrument_off,
+            "the power switch turned the instrument off"
+        );
+        assert!(
+            !egui::Popup::is_any_open(&h.ctx),
+            "and the Instrument menu did not open"
+        );
+        // A second click turns it back on.
+        h.click(power, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        }
+        assert!(!p.tracks[t].instrument_off, "and on again");
     }
 
     /// The Instrument slot's menu holds a search field. Clicking the field must not close the

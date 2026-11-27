@@ -143,6 +143,7 @@ pub fn import_audio_at(
         pan: 0.0,
         inserts: vec![],
         instrument: None,
+        instrument_off: false,
         regions: vec![region],
         params: TrackParams::default(),
         category: None,

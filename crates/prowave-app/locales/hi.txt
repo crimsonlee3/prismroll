@@ -1442,3 +1442,6 @@ Disable Plug-in = प्लग-इन अक्षम करें
 Enable Plug-in = प्लग-इन सक्षम करें
 That plug-in is disabled; enable it to open its window. = यह प्लग-इन अक्षम है; इसकी विंडो खोलने के लिए इसे सक्षम करें।
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = अक्षम: प्लग-इन लोड नहीं है और कोई मेमोरी नहीं लेता; इसकी सेटिंग्स सुरक्षित रहती हैं।
+Turn the instrument on = वाद्य यंत्र चालू करें
+Turn the instrument off, so it leaves memory = वाद्य यंत्र बंद करें ताकि इसकी मेमोरी खाली हो
+That instrument is off; turn it on to open its editor. = यह वाद्य यंत्र बंद है; इसका एडिटर खोलने के लिए इसे चालू करें।

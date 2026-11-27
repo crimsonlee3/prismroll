@@ -331,6 +331,10 @@ pub struct TrackDoc {
     pub epiano: Option<Vec<f32>>,
     /// Our DAW: the instrument plug-in the track plays (Audio Unit, VST3, CLAP), with its state.
     pub instrument_plugin: Option<PluginDoc>,
+    /// The Instrument slot's power switch is off (Q18): the instrument plays nothing and is
+    /// not loaded, while the strip's effects still run. Missing in older files (on).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub instrument_off: bool,
     /// The Drum Machine the track plays (none: not a Drum Machine).
     pub drums: Option<DrumsDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
@@ -637,6 +641,7 @@ impl Default for TrackDoc {
             folded: false,
             summing_stack: false,
             freeze: None,
+            instrument_off: false,
             vca: None,
             midi_port: None,
             midi_channel: 1,

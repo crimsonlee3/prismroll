@@ -619,6 +619,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             volume_db: t.volume_db,
             pan: t.pan,
             inserts: t.inserts.iter().map(|s| s.name().to_string()).collect(),
+            instrument_off: t.instrument_off,
             fx: t
                 .inserts
                 .iter()
@@ -1086,6 +1087,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
             pan: t.pan.clamp(-1.0, 1.0),
             inserts: inserts_from_doc(t, version),
             instrument: t.instrument.as_deref().map(intern),
+            instrument_off: t.instrument_off,
             regions,
             params: TrackParams {
                 transpose: t.transpose,
@@ -3358,6 +3360,28 @@ pub(crate) mod tests {
         doc.tracks[0].drums = None;
         let (n, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
         assert_eq!(n.tracks[0].drums, None);
+    }
+
+    #[test]
+    fn an_instrument_that_is_off_is_saved_off_and_an_older_file_opens_it_on() {
+        let here = (Path::new("."), egui::Context::default());
+        let mut p = Project::demo();
+        p.tracks[0].instrument_off = true;
+        let (doc, _) = to_doc(&p);
+        assert!(doc.tracks[0].instrument_off, "Q18: the file says so");
+        let (q, _) = from_doc(&doc, here.0, &here.1);
+        assert!(q.tracks[0].instrument_off);
+
+        // A file from before the switch loads with the instrument on, and the flag is only
+        // written when it is set.
+        let mut older = doc.clone();
+        older.tracks[0].instrument_off = false;
+        let json = serde_json::to_string(&older).expect("the file writes");
+        assert!(!json.contains("\"instrument_off\""));
+        let loaded: prowave_project::ProjectDoc =
+            serde_json::from_str(&json).expect("the file reads");
+        let (r, _) = from_doc(&loaded, here.0, &here.1);
+        assert!(!r.tracks[0].instrument_off);
     }
 
     #[test]

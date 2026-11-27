@@ -1442,3 +1442,6 @@ Disable Plug-in = プラグインを無効にする
 Enable Plug-in = プラグインを有効にする
 That plug-in is disabled; enable it to open its window. = このプラグインは無効です。ウィンドウを開くには有効にしてください。
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = 無効：プラグインは読み込まれておらず、メモリを使用しません。設定は保持されます。
+Turn the instrument on = 音源をオンにする
+Turn the instrument off, so it leaves memory = 音源をオフにしてメモリを解放
+That instrument is off; turn it on to open its editor. = この音源はオフです。エディタを開くにはオンにしてください。

@@ -1442,3 +1442,6 @@ Disable Plug-in = Slå av pluginen
 Enable Plug-in = Slå på pluginen
 That plug-in is disabled; enable it to open its window. = Denne pluginen er slått av; slå den på for å åpne vinduet.
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Avslått: pluginen er ikke lastet og bruker ikke minne; innstillingene beholdes.
+Turn the instrument on = Slå instrumentet på
+Turn the instrument off, so it leaves memory = Slå instrumentet av, så det frigjør minne
+That instrument is off; turn it on to open its editor. = Dette instrumentet er slått av; slå det på for å åpne editoren.

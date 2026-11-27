@@ -1442,3 +1442,6 @@ Disable Plug-in = Wyłącz wtyczkę
 Enable Plug-in = Włącz wtyczkę
 That plug-in is disabled; enable it to open its window. = Ta wtyczka jest wyłączona; włącz ją, aby otworzyć jej okno.
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Wyłączona: wtyczka nie jest wczytana i nie zajmuje pamięci; jej ustawienia są zachowane.
+Turn the instrument on = Włącz instrument
+Turn the instrument off, so it leaves memory = Wyłącz instrument, aby zwolnić pamięć
+That instrument is off; turn it on to open its editor. = Ten instrument jest wyłączony; włącz go, aby otworzyć jego edytor.

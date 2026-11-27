@@ -1004,6 +1004,10 @@ pub struct Track {
     /// Our DAW: an instrument plug-in (Audio Unit, VST3, CLAP) the track plays, by its number
     /// in the plug-in rack (`hosted_plugins`). It wins over every built-in instrument.
     pub plugin_instrument: Option<u32>,
+    /// The Instrument slot's power switch, off (Q18): the track's instrument plays nothing and
+    /// is not loaded — its player is given up, so its memory goes back — while the strip's
+    /// effects keep running. Off is not Mute: Mute is the whole strip's sound.
+    pub instrument_off: bool,
     /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
     /// Sampler and a SoundFont).
     pub drums: Option<crate::drum_kit::DrumsUse>,
@@ -1315,6 +1319,7 @@ impl Track {
             sampler: None,
             epiano: None,
             plugin_instrument: None,
+            instrument_off: false,
             drums: None,
             icon: None,
             midi_channel: 1,
@@ -1550,6 +1555,7 @@ impl Project {
             sampler: None,
             epiano: None,
             plugin_instrument: None,
+            instrument_off: false,
             drums: None,
             icon: None,
             summing_stack: false,
@@ -1622,6 +1628,7 @@ impl Project {
             sampler: None,
             epiano: None,
             plugin_instrument: None,
+            instrument_off: false,
             drums: None,
             icon: None,
             summing_stack: false,

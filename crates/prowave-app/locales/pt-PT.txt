@@ -1442,3 +1442,6 @@ Disable Plug-in = Desativar o plug-in
 Enable Plug-in = Ativar o plug-in
 That plug-in is disabled; enable it to open its window. = Este plug-in está desativado; ative-o para abrir a janela.
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Desativado: o plug-in não está carregado e não ocupa memória; as definições são mantidas.
+Turn the instrument on = Ativar o instrumento
+Turn the instrument off, so it leaves memory = Desativar o instrumento para libertar memória
+That instrument is off; turn it on to open its editor. = Este instrumento está desativado; ative-o para abrir o editor.

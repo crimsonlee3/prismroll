@@ -86,6 +86,9 @@ pub struct EngineSync {
     /// Which tracks' instruments were cleared because the track is frozen (so thawing sends
     /// the instrument again: the engine no longer has it).
     silenced: Vec<bool>,
+    /// Which tracks' Instrument slot was last told is off (Q18), so the command goes once and
+    /// the player is given up on the way in and sent again on the way out.
+    instrument_off: Vec<bool>,
     /// The controller changes the engine has.
     controls: Vec<ControlEvent>,
     /// The MIDI/instrument region gain stages the engine has.
@@ -982,6 +985,7 @@ impl EngineSync {
             externals: Vec::new(),
             strips: 0,
             silenced: Vec::new(),
+            instrument_off: Vec::new(),
             controls: Vec::new(),
             region_gains: Vec::new(),
             mtc: None,
@@ -1254,6 +1258,55 @@ impl EngineSync {
                 continue;
             }
             self.silenced[i] = false;
+            if self.instrument_off.len() <= i {
+                self.instrument_off.resize(i + 1, false);
+            }
+            // Q18: the Instrument slot's power switch. Off, the engine plays none of the
+            // track's notes, and the player is given up here — off the audio thread — so a
+            // disabled instrument's memory goes back. On again, the caches below are empty,
+            // so the instrument is built and sent afresh.
+            if t.instrument_off {
+                if !self.instrument_off[i] {
+                    if !self.send(Command::SetTrackInstrument {
+                        track: i as u16,
+                        on: false,
+                    }) {
+                        break;
+                    }
+                    if !self.send(Command::SetTrackSoundFont {
+                        track: i as u16,
+                        player: None,
+                    }) {
+                        break;
+                    }
+                    self.instrument_off[i] = true;
+                    for slot in self.soundfonts.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.pianos.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.samplers.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.drum_kits.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                    for slot in self.plugin_instruments.get_mut(i).into_iter() {
+                        *slot = None;
+                    }
+                }
+                continue;
+            }
+            if self.instrument_off[i] {
+                if !self.send(Command::SetTrackInstrument {
+                    track: i as u16,
+                    on: true,
+                }) {
+                    break;
+                }
+                self.instrument_off[i] = false;
+            }
             // Our DAW: an instrument plug-in wins over every built-in instrument. It is given
             // again when the rack changes (found again, restarted after a crash).
             if let Some(plugin) = t.plugin_instrument.filter(|_| !external) {
@@ -1495,6 +1548,9 @@ impl EngineSync {
         }
         if i < self.plugin_instruments.len() {
             self.plugin_instruments[i] = None;
+        }
+        if i < self.instrument_off.len() {
+            self.instrument_off[i] = false;
         }
         if i < self.externals.len() {
             self.externals[i] = false;
@@ -2279,6 +2335,7 @@ mod tests {
             pan: 0.0,
             inserts: vec![],
             instrument: None,
+            instrument_off: false,
             regions: vec![Region {
                 name: "r".into(),
                 start_bar: 1.0,

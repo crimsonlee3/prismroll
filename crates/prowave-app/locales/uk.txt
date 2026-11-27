@@ -1442,3 +1442,6 @@ Disable Plug-in = Вимкнути плагін
 Enable Plug-in = Увімкнути плагін
 That plug-in is disabled; enable it to open its window. = Цей плагін вимкнено; увімкніть його, щоб відкрити вікно.
 Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Вимкнено: плагін не завантажено, і він не займає пам'ять; його налаштування збережено.
+Turn the instrument on = Увімкнути інструмент
+Turn the instrument off, so it leaves memory = Вимкнути інструмент, щоб звільнити пам'ять
+That instrument is off; turn it on to open its editor. = Цей інструмент вимкнено; увімкніть його, щоб відкрити редактор.
