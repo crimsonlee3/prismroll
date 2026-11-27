@@ -32,6 +32,15 @@ const fn p(name: &'static str, min: f32, max: f32, default: f32, unit: &'static 
     }
 }
 
+/// A parameter whose knob moves in equal steps of the logarithm (times, frequencies), the way
+/// the delivered units' skewed knobs do.
+const fn pl(name: &'static str, min: f32, max: f32, default: f32, unit: &'static str) -> ParamInfo {
+    ParamInfo {
+        log: true,
+        ..p(name, min, max, default, unit)
+    }
+}
+
 /// The parameter numbers of every circuit, for the app and the tests.
 pub mod idx {
     /// FET 76.
@@ -73,7 +82,10 @@ pub mod idx {
         pub const STEREO: usize = 4;
         /// Q27: the appended input trim.
         pub const INPUT: usize = 5;
-        pub const COUNT: usize = 6;
+        /// The delivered unit's attack trim (0.1 to 10 ms, 1 ms at the centre), appended after
+        /// the Q27 trim so no saved index moves.
+        pub const ATTACK: usize = 6;
+        pub const COUNT: usize = 7;
     }
     /// Console 73.
     pub mod console {
@@ -90,7 +102,9 @@ pub mod idx {
         /// The low band's shape: 0 a shelf (the hardware's), 1 a peak (Logic's "Peak" button).
         /// Appended after the original ten parameters, so old projects load with the shelf.
         pub const LOW_SHAPE: usize = 10;
-        pub const COUNT: usize = 11;
+        /// The delivered unit's Auto Gain switch (off, his default), appended last.
+        pub const AUTO_GAIN: usize = 11;
+        pub const COUNT: usize = 12;
     }
     /// Graphic 560.
     pub mod graphic {
@@ -202,7 +216,14 @@ pub const DBX_PARAMS: [ParamInfo; idx::dbx::COUNT] = [
     p("OverEasy", 0.0, 1.0, 0.0, ""),
     p("Stereo", 0.0, 1.0, 1.0, ""),
     p("Input", -30.0, 30.0, 0.0, "dB"),
+    // Appended: the delivered unit's attack trim, 0.1 to 10 ms. Log because his knob is
+    // skewed to put 1 ms at the centre, which a log scale from 0.1 to 10 also does.
+    pl("Attack", 0.1, 10.0, 1.0, "ms"),
 ];
+
+/// The block the Console 73's Auto Gain measures over: the delivered plug-in's default host
+/// block (its `chunkSize = max(64, samplesPerBlock)`, 512 with no host saying otherwise).
+const AUTO_BLOCK: u32 = 512;
 
 /// Console 73's parameters: the three-band console EQ with its stepped frequencies
 /// (conversion table 2a), then the appended low-shape selector.
@@ -220,6 +241,9 @@ pub const CONSOLE_PARAMS: [ParamInfo; idx::console::COUNT] = [
     // Appended: Logic's low-shape selector (shelf or peak). The default is the hardware's
     // shelf, so every project saved before it loads and sounds exactly as it did.
     p("Low Shape", 0.0, 1.0, 0.0, ""),
+    // Appended: the delivered unit's Auto Gain, whose default is off (his too), so a project
+    // saved before it sounds exactly as it did.
+    p("Auto Gain", 0.0, 1.0, 0.0, ""),
 ];
 
 /// Graphic 560's parameters: ten band gains and the IN switch (conversion table 2b).
@@ -1050,7 +1074,7 @@ impl Dbx {
 
     fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
         self.out_target = gain(pr[idx::dbx::OUTPUT]);
-        let _ = self.sr;
+        self.attack = one_pole(pr[idx::dbx::ATTACK].clamp(0.1, 10.0), self.sr);
     }
 
     #[inline]
@@ -1151,6 +1175,18 @@ pub(crate) struct Console {
     trim: f32,
     trim_target: f32,
     smooth: f32,
+    /// The delivered unit's **Auto Gain** (`AutoGainStage` in his processor): the dry and wet
+    /// mean squares, smoothed over 200 ms per block, and the gain `sqrt(dry / wet)` smoothed a
+    /// further 50 ms per sample, applied between the DC servo and the EQ. All zero/unity while
+    /// the switch is off, where the multiply is exact.
+    auto_dry: f64,
+    auto_wet: f64,
+    auto_gain: f32,
+    auto_power_co: f32,
+    auto_gain_co: f32,
+    auto_dry_sum: f64,
+    auto_wet_sum: f64,
+    auto_count: u32,
 }
 
 /// The delivered Console Pre's preamp saturator (`console_preamp/PluginProcessor.h`): exactly
@@ -1265,6 +1301,16 @@ impl Console {
             trim: 1.0,
             trim_target: 1.0,
             smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
+            auto_dry: 0.0,
+            auto_wet: 0.0,
+            auto_gain: 1.0,
+            // His `prepare`: the mean squares over one host block (512 samples, his default)
+            // with a 200 ms time constant, and the applied gain with a 50 ms one.
+            auto_power_co: 1.0 - (-(AUTO_BLOCK as f32) / (0.200 * sr)).exp(),
+            auto_gain_co: 1.0 - (-1.0 / (0.050 * sr)).exp(),
+            auto_dry_sum: 0.0,
+            auto_wet_sum: 0.0,
+            auto_count: 0,
         };
         s.retune(pr, sr);
         s.gain_in = s.gain_target;
@@ -1319,14 +1365,45 @@ impl Console {
     }
 
     #[inline]
-    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
         // The preamp: input gain into the ADAA saturator, inside 4x oversampling, as his.
         self.gain_in += (self.gain_target - self.gain_in) * self.smooth;
         let (xl, xr) = (l * self.gain_in, r * self.gain_in);
         let Self { os, sat, .. } = self;
         let (xl, xr) = os.process(xl, xr, &mut |a, b| (sat[0].adaa(a), sat[1].adaa(b)));
-        // The DC servo, the EQ and the output trim stay at the base rate.
+        // The DC servo, the Auto Gain, the EQ and the output trim stay at the base rate.
         let mut out = [self.dc[0].tick(xl), self.dc[1].tick(xr)];
+        // Auto Gain (his `AutoGainStage`): the wet level is measured here, before the gain, and
+        // the untouched input is the dry side; the gain makes the strip's output match its
+        // input at any drive, so A/B at different settings stays level-matched.
+        let auto_on = pr[idx::console::AUTO_GAIN] >= 0.5;
+        self.auto_dry_sum += f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r);
+        self.auto_wet_sum += f64::from(out[0]) * f64::from(out[0])
+            + f64::from(out[1]) * f64::from(out[1]);
+        self.auto_count += 1;
+        if self.auto_count >= AUTO_BLOCK {
+            let scale = 1.0 / (AUTO_BLOCK as f64 * 2.0);
+            let dry = self.auto_dry_sum * scale;
+            let wet = self.auto_wet_sum * scale;
+            if dry > 1.0e-9 {
+                self.auto_dry += self.auto_power_co as f64 * (dry - self.auto_dry);
+            }
+            if wet > 1.0e-12 {
+                self.auto_wet += self.auto_power_co as f64 * (wet - self.auto_wet);
+            }
+            self.auto_dry_sum = 0.0;
+            self.auto_wet_sum = 0.0;
+            self.auto_count = 0;
+        }
+        let target = if auto_on && self.auto_dry > 1.0e-8 && self.auto_wet > 1.0e-12 {
+            (self.auto_dry / self.auto_wet).sqrt() as f32
+        } else {
+            1.0
+        }
+        .clamp(0.03, 4.0);
+        self.auto_gain += (target - self.auto_gain) * self.auto_gain_co;
+        out[0] *= self.auto_gain;
+        out[1] *= self.auto_gain;
         if self.eq_in {
             for ch in 0..2 {
                 for f in self.f[ch].iter_mut() {
@@ -1361,6 +1438,12 @@ impl Console {
         }
         self.gain_in = self.gain_target;
         self.trim = self.trim_target;
+        self.auto_dry = 0.0;
+        self.auto_wet = 0.0;
+        self.auto_gain = 1.0;
+        self.auto_dry_sum = 0.0;
+        self.auto_wet_sum = 0.0;
+        self.auto_count = 0;
         let mut os = crate::oversample::Oversampler::new(48_000.0);
         os.set_mode(crate::oversample::Mode(4));
         self.os = os;
@@ -1838,6 +1921,96 @@ mod tests {
     // Classic VCA
     // -----------------------------------------------------------------------------------------
 
+    /// Q11 of the analog ticket: the Classic VCA's attack is the delivered unit's trim
+    /// (0.1 to 10 ms, 1 ms at the centre), not a fixed constant.
+    #[test]
+    fn classic_vca_attack_is_the_delivered_units_trim() {
+        let reduction_after = |attack_ms: f32, samples: usize| {
+            let mut fx = crate::fx::Fx::new(
+                crate::fx::FxKind::ClassicVca,
+                params(
+                    crate::fx::FxKind::ClassicVca,
+                    &[
+                        (idx::dbx::THRESHOLD, -30.0),
+                        (idx::dbx::COMPRESSION, 10.0),
+                        (idx::dbx::ATTACK, attack_ms),
+                    ],
+                ),
+                false,
+                SR,
+            );
+            // A quiet signal first, so the detector is settled, then a loud one.
+            for i in 0..(SR as usize / 10) {
+                let x = 0.002 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+            for i in 0..samples {
+                let x = 0.5 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+            fx.reduction_db()
+        };
+        // One millisecond into the loud signal: a 0.1 ms attack has nearly arrived, a 10 ms one
+        // has barely started.
+        let fast = reduction_after(0.1, 48);
+        let slow = reduction_after(10.0, 48);
+        assert!(
+            fast > slow + 2.0,
+            "a fast attack clamps sooner: {fast:.2} dB vs {slow:.2} dB"
+        );
+        // The default is 1 ms (his), between the two.
+        let default = reduction_after(1.0, 48);
+        assert!(default > slow && default < fast, "{default:.2} dB");
+        // The range is his.
+        let info = crate::fx::FxKind::ClassicVca.params()[idx::dbx::ATTACK];
+        assert_eq!((info.min, info.max, info.default), (0.1, 10.0, 1.0));
+        assert!(info.log, "his knob is skewed to 1 ms at the centre");
+    }
+
+    /// The Console Pre's Auto Gain (his `AutoGainStage`): with the input gain driving the
+    /// preamp, the switch brings the strip's output back to its input level.
+    #[test]
+    fn console_auto_gain_keeps_the_level_when_the_input_drives_the_preamp() {
+        let level_db = |auto_gain: f32| {
+            let mut fx = crate::fx::Fx::new(
+                crate::fx::FxKind::ConsoleEq,
+                params(
+                    crate::fx::FxKind::ConsoleEq,
+                    &[(idx::console::INPUT, 18.0), (idx::console::AUTO_GAIN, auto_gain)],
+                ),
+                false,
+                SR,
+            );
+            // Two seconds, so the 200 ms / 50 ms smoothers settle; the second half is measured.
+            let n = SR as usize * 2;
+            let (mut e_in, mut e_out) = (0f64, 0f64);
+            for i in 0..n {
+                let x = 0.25 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                let (y, _) = fx.process(x, x);
+                if i >= n / 2 {
+                    e_in += f64::from(x * x);
+                    e_out += f64::from(y * y);
+                }
+            }
+            (10.0 * (e_out / e_in.max(1e-30)).log10()) as f32
+        };
+        let off = level_db(0.0);
+        let on = level_db(1.0);
+        assert!(
+            off > 8.0,
+            "with Auto Gain off the drive lifts the level: {off:+.2} dB"
+        );
+        assert!(
+            on.abs() < 1.0,
+            "Auto Gain matches the input level: {on:+.2} dB (off: {off:+.2} dB)"
+        );
+        // Off is his default, and a project saved before the switch keeps it.
+        assert_eq!(
+            crate::fx::FxKind::ConsoleEq.params()[idx::console::AUTO_GAIN].default,
+            0.0
+        );
+    }
+
     #[test]
     fn classic_vca_is_hard_knee_until_over_easy_and_infinity_at_the_top() {
         // Over-easy bends the curve around the threshold: a level a little below it is already
@@ -2010,8 +2183,13 @@ mod tests {
             crate::fx::FxKind::ConsoleEq.defaults()[idx::console::LOW_SHAPE],
             0.0
         );
+        // The appended parameters keep their order: LOW SHAPE, then his Auto Gain last.
         assert_eq!(
             idx::console::LOW_SHAPE,
+            crate::fx::FxKind::ConsoleEq.params().len() - 2
+        );
+        assert_eq!(
+            idx::console::AUTO_GAIN,
             crate::fx::FxKind::ConsoleEq.params().len() - 1
         );
     }

@@ -2501,9 +2501,10 @@ const DBX_ROW: &[DrawerCtl] = &[
         label: "KNEE",
         reason: why::CLASSIC_HIDDEN,
     },
-    DrawerCtl::AbsentKnob {
+    DrawerCtl::Knob {
         label: "ATTACK",
-        reason: why::CLASSIC_HIDDEN,
+        param: prowave_engine::analog::idx::dbx::ATTACK,
+        positions: None,
     },
     DrawerCtl::AbsentKnob {
         label: "RELEASE",
@@ -2650,6 +2651,15 @@ const CONSOLE_ROW: &[DrawerCtl] = &[
     },
 ];
 
+/// Console 73's second Advanced row: the delivered unit's Auto Gain switch, appended to the
+/// engine as its own parameter (off by default, his default too).
+const CONSOLE_AG_ROW: &[DrawerCtl] = &[DrawerCtl::Choice {
+    label: "AUTO GAIN",
+    options: &[("OFF", 0.0), ("ON", 1.0)],
+    param: Some(prowave_engine::analog::idx::console::AUTO_GAIN),
+    off: 0.0,
+}];
+
 /// Graphic 560's Advanced row: the EQ IN switch is the only engine control; Tune and the output
 /// stage are drawn with their reasons.
 const GRAPHIC_ROW: &[DrawerCtl] = &[
@@ -2742,7 +2752,7 @@ static FET_ROWS: [&[DrawerCtl]; 3] = [FET_ROW, FET_OUT_ROW, SC_ROW];
 static OPTO_ROWS: [&[DrawerCtl]; 2] = [OPTO_ROW, SC_ROW];
 static BUS_ROWS: [&[DrawerCtl]; 2] = [BUS_ROW, SC_ROW];
 static DBX_ROWS: [&[DrawerCtl]; 2] = [DBX_ROW, SC_ROW];
-static CONSOLE_ROWS: [&[DrawerCtl]; 1] = [CONSOLE_ROW];
+static CONSOLE_ROWS: [&[DrawerCtl]; 2] = [CONSOLE_ROW, CONSOLE_AG_ROW];
 static GRAPHIC_ROWS: [&[DrawerCtl]; 1] = [GRAPHIC_ROW];
 static TUBE_ROWS: [&[DrawerCtl]; 1] = [TUBE_ROW];
 

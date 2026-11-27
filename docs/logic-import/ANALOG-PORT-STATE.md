@@ -46,10 +46,23 @@ Known differences from his plug-ins, all deliberate and all outside the frozen i
 - **Controls our faceplates have and his do not** (kept as our own, indices frozen):
   Classic VCA's OVER-EASY soft knee and STEREO free/linked switch; Bus VCA's 100 Hz sidechain
   HPF switch (his is off/60/120); Console 73's EQ IN, PHASE, LOW SHAPE and stepped
-  low/high-pass corners. **Controls his plug-ins have and ours do not**: Classic VCA's attack
-  (fixed at his default 1 ms), Bus Comp's Mix and Link (fixed at his defaults: 100 % each),
-  Console Pre's Auto Gain (off, his default). Adding any of these appends a parameter; none is
+  low/high-pass corners. **Controls his plug-ins have and ours do not**: Bus Comp's Mix and
+  Link (fixed at his defaults: 100 % each). Adding any of these appends a parameter; none is
   moved.
+- **His controls ours were missing are now there** (Traven's call, 2026-11-27), each appended
+  after the Q27 trims so no saved index moves and the defaults are his:
+  - **Classic VCA — ATTACK** (parameter 6, 0.1 to 10 ms, log knob with 1 ms at the centre,
+    default 1 ms, the fixed value it had). It is the gain-reduction envelope's time constant,
+    exactly his `attackCoefficient`.
+  - **Console 73 — AUTO GAIN** (parameter 11, off by default, his default). His
+    `AutoGainStage`: dry and wet mean squares over a 512-sample block smoothed over 200 ms,
+    the gain `sqrt(dry/wet)` clamped 0.03 to 4 and smoothed a further 50 ms, applied between
+    the DC servo and the EQ. With +18 dB input it brings a −12 dBFS tone back to its input
+    level (measured in `console_auto_gain_keeps_the_level_when_the_input_drives_the_preamp`).
+- **Tube EQ's High Freq selector is his six** (3, 5, 8, 10, 12, 16 kHz). The port had
+  offered a seventh position, 4 kHz, which his plug-in does not have, which put every position
+  above it one place out. Files from before carry `format_version` 4; their selector value and
+  its automation lane are moved onto the six (`PULT_HIGH_FREQ_VERSION`, 4 kHz becomes 5 kHz).
 - **Opto 2A's GAIN** now maps 0..100 to 0..30 dB (his mapping; the conversion table's first
   guess was +40 dB), and the PERCENT read-out no longer claims a threshold in dB.
 
