@@ -8,13 +8,49 @@ units, **same faceplates, new sound**. He QCs by listening in the DAW.
 
 | Unit (`FxKind`) | Engine file | Source | State |
 |---|---|---|---|
-| `Fet76` | `analog.rs` | `audio/plugins/fet_76/FET76Dsp.h` | **ported, verified, landed** (`d25c960`) |
-| `Opto2a` | `analog.rs` | `audio/plugins/opto_2a/Opto2aDsp.h` | not started |
-| `BusVca` | `analog.rs` | `audio/plugins/bus_comp/PluginProcessor.cpp` | not started |
-| `ClassicVca` | `analog.rs` | `audio/plugins/classic_vca/PluginProcessor.cpp` | not started — algorithm captured below |
-| `ConsoleEq` | `analog.rs` | `audio/plugins/console_preamp/PluginProcessor.cpp` (+`.h`) | not started |
+| `Fet76` | `analog.rs` | `audio/plugins/fet_76/FET76Dsp.h` | **ported, verified** (`d25c960`) |
+| `ClassicVca` | `analog.rs` | `audio/plugins/classic_vca/PluginProcessor.cpp` | **ported, verified** (`7611e7c`) |
+| `BusVca` | `analog.rs` | `audio/plugins/bus_comp/PluginProcessor.cpp` | **ported, verified** (`b8e2ce0`) |
+| `Opto2a` | `analog.rs` | `audio/plugins/opto_2a/Opto2aDsp.h` | **ported, verified** (`5ac2030`) |
+| `ConsoleEq` | `analog.rs` | `audio/plugins/console_preamp/PluginProcessor.cpp` (+`.h`) | **ported, verified at his defaults** (`03af76e`) |
 | `GraphicEq` | `eq.rs` | `audio/plugins/graphic_eq/GraphicEQDSP.h` | not started |
 | `PultEq` | `pult_eq.rs` | `audio/plugins/tube_eq/EqDsp.h` + `PluginProcessor.cpp` | not started |
+
+All five `analog.rs` units are ported. Measured with `analog_ab --ref <unit>` against the
+reference renders in `audio/stock/analog-ref/` (one plug-in instance reused across the
+signals, as `render_ref.py` does):
+
+| Unit | GR delta per step | H3 delta | H2/H4/H5 delta | Level delta |
+|---|---|---|---|---|
+| FET 76 | ≤ 0.01 dB | 0.02 dB @ −12, 0.08 @ −3 | ≤ 0.29 dB | 0.12 dB |
+| Classic VCA | 0.00 dB | 0.01 / 0.06 dB | at the floor | 0.01 dB |
+| Bus VCA | 0.00 dB | 0.01 / 0.02 dB | at the floor | 0.01 dB |
+| Opto 2A | 0.00 dB | 0.00 / 0.00 dB | ≤ 0.04 dB | 0.01 dB |
+| Console Pre | ≤ 0.01 dB | at the floor | at the floor | 0.01 dB |
+
+"At the floor" means both sides below −120 dB re the fundamental (the numerical floor of a
+clean unit); the harness judges those as both absent rather than comparing two rounding
+errors. The Console Pre's saturator is not covered by his reference (rendered at his
+defaults, where the unit is transparent): at +18 dB input gain our unit gives H3 −21.9 dB and
+H5 −42.7 dB re the fundamental, reported but not yet diffed — a `render_ref.py` run with the
+input gain up would close that.
+
+Known differences from his plug-ins, all deliberate and all outside the frozen indices:
+
+- **Latency.** His units report 61 (FET), 5 (Opto), 6 (Console) samples; ours report the real
+  delay of our own half-band design — 42 samples at 48 kHz, 70 at 44.1 kHz — because the two
+  oversamplers are different filters. PDC gets the true value, so our own projects stay in
+  time; matching his constants exactly would need his filter design or a compensating delay
+  (impossible at 44.1 kHz, where ours is already longer than his).
+- **Controls our faceplates have and his do not** (kept as our own, indices frozen):
+  Classic VCA's OVER-EASY soft knee and STEREO free/linked switch; Bus VCA's 100 Hz sidechain
+  HPF switch (his is off/60/120); Console 73's EQ IN, PHASE, LOW SHAPE and stepped
+  low/high-pass corners. **Controls his plug-ins have and ours do not**: Classic VCA's attack
+  (fixed at his default 1 ms), Bus Comp's Mix and Link (fixed at his defaults: 100 % each),
+  Console Pre's Auto Gain (off, his default). Adding any of these appends a parameter; none is
+  moved.
+- **Opto 2A's GAIN** now maps 0..100 to 0..30 dB (his mapping; the conversion table's first
+  guess was +40 dB), and the PERCENT read-out no longer claims a threshold in dB.
 
 FET 76 against his plug-in, same signals, measured by one piece of code
 (`cargo run -p prowave-engine --example analog_ab -- --ref fet_76`):
