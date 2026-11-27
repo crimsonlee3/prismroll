@@ -31,7 +31,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 /// Version 4: an EQ band's gain range is ±30 dB (was ±18 dB, Pro-Q 4's range). Saved band
 /// gains were stored in dB and keep their values; normalised gain automation points are
 /// rescaled on load so a lane drives the same gain.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 pub const PROJECT_JSON: &str = "project.json";
 pub const MEDIA_DIR: &str = "media/";
 pub const EXTENSION: &str = "prowave";

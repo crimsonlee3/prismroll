@@ -10417,7 +10417,7 @@ mod tests {
         let mut p = Project::empty();
         let mut ins = Insert::new(FxKind::PultEq);
         ins.params[prowave_engine::pult_eq::idx::LOW_BOOST] = 6.0;
-        ins.params[prowave_engine::pult_eq::idx::HIGH_FREQ] = 6.0;
+        ins.params[prowave_engine::pult_eq::idx::HIGH_FREQ] = 5.0;
         p.tracks[0].inserts = vec![ins];
         let mut s = UiState::new();
         s.mixer.fx_window = Some((0, 0));

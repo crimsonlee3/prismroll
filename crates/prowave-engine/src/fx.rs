@@ -352,7 +352,7 @@ const PULT_PARAMS: [ParamInfo; crate::pult_eq::idx::COUNT] = [
     p("Low Boost", 0.0, 10.0, 0.0, ""),
     p("Low Atten", 0.0, 10.0, 0.0, ""),
     p("High Boost", 0.0, 10.0, 0.0, ""),
-    p("High Freq", 0.0, 6.0, 4.0, ""),
+    p("High Freq", 0.0, 5.0, 3.0, ""),
     p("Bandwidth", 0.0, 10.0, 5.0, ""),
     p("High Atten", 0.0, 10.0, 0.0, ""),
     p("Atten Freq", 0.0, 2.0, 1.0, ""),
@@ -4456,7 +4456,12 @@ mod tests {
         (FxKind::Gate, 0xed63_51ba_618b_844e),
         (FxKind::Limiter, 0x7117_753b_d493_5bb7),
         (FxKind::Amp, 0x828f_8a37_ea58_65e0),
-        (FxKind::PultEq, 0x08c0_d2ec_2d9a_10a4),
+        // The Tube EQ's High Freq selector became the delivered unit's six positions
+        // (Traven's call: 3, 5, 8, 10, 12 and 16 kHz). Every parameter in this golden sound is
+        // set 37 % along its range, so the shorter selector names a different frequency than
+        // the old seven-position one did; the sound is meant to be his from here on. Projects
+        // are migrated by `project_io` (`PULT_HIGH_FREQ_VERSION`).
+        (FxKind::PultEq, 0xa3ca_8cce_058d_9fde),
     ];
 
     fn golden_mix(i: usize) -> (f32, f32) {

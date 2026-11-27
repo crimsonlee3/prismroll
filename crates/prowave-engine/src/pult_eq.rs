@@ -51,11 +51,22 @@ pub mod idx {
 pub const MODES: [&str; 4] = ["Off", "Stereo", "Mid", "Side"];
 /// The corner frequencies of the Low Freq selector, in Hz.
 pub const LOW_FREQS: [f32; 4] = [20.0, 30.0, 60.0, 100.0];
-/// The centre frequencies of the High Freq selector, in Hz. The delivered unit has six; the
-/// faceplate's fourth position (4 kHz) is kept here for saved projects and draws no reference.
-pub const HIGH_FREQS: [f32; 7] = [
-    3_000.0, 4_000.0, 5_000.0, 8_000.0, 10_000.0, 12_000.0, 16_000.0,
-];
+/// The centre frequencies of the High Freq selector, in Hz: the delivered unit's six, in its
+/// order (Traven's call, 2026-11-27: match his six). The port briefly offered a seventh
+/// position, 4 kHz, which his plug-in does not have; [`migrate_high_freq`] moves projects saved
+/// against that one onto these.
+pub const HIGH_FREQS: [f32; 6] = [3_000.0, 5_000.0, 8_000.0, 10_000.0, 12_000.0, 16_000.0];
+
+/// Where a High Freq position from the seven-position selector lands on the delivered unit's
+/// six: old position 1 was 4 kHz, which it does not have, so it becomes the nearest (5 kHz).
+pub fn migrate_high_freq(v: f32) -> f32 {
+    const OLD_TO_NEW: [f32; 7] = [0.0, 1.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    if !v.is_finite() {
+        return 3.0;
+    }
+    let i = (v.round().max(0.0) as usize).min(OLD_TO_NEW.len() - 1);
+    OLD_TO_NEW[i]
+}
 /// The start frequencies of the high-cut selector, in Hz.
 pub const ATTEN_FREQS: [f32; 3] = [5_000.0, 10_000.0, 20_000.0];
 
@@ -924,7 +935,7 @@ mod tests {
         let width = |bw| {
             let set = [
                 (idx::HIGH_BOOST, 10.0),
-                (idx::HIGH_FREQ, 3.0),
+                (idx::HIGH_FREQ, 2.0),
                 (idx::BANDWIDTH, bw),
             ];
             let peak = gain_db(&set, 8_000.0);
@@ -946,7 +957,7 @@ mod tests {
             broad > narrow,
             "a broad bell is wider ({broad} vs {narrow})"
         );
-        assert!(gain_db(&[(idx::HIGH_BOOST, 10.0), (idx::HIGH_FREQ, 3.0)], 500.0).abs() < 1.0);
+        assert!(gain_db(&[(idx::HIGH_BOOST, 10.0), (idx::HIGH_FREQ, 2.0)], 500.0).abs() < 1.0);
     }
 
     #[test]
@@ -972,7 +983,7 @@ mod tests {
             &[
                 (idx::HIGH_BOOST, 10.0),
                 (idx::HIGH_ATTEN, 10.0),
-                (idx::HIGH_FREQ, 4.0),
+                (idx::HIGH_FREQ, 3.0),
                 (idx::ATTEN_FREQ, 1.0),
             ],
             10_000.0,
@@ -1145,7 +1156,9 @@ mod tests {
         assert_eq!(low_freq_hz(0.4), 20.0);
         assert_eq!(low_freq_hz(99.0), 100.0);
         assert_eq!(low_freq_hz(f32::NAN), 20.0);
-        assert_eq!(high_freq_hz(3.0), 8_000.0);
+        assert_eq!(high_freq_hz(2.0), 8_000.0);
+        assert_eq!(high_freq_hz(3.0), 10_000.0);
+        assert_eq!(high_freq_hz(5.0), 16_000.0);
         assert_eq!(atten_freq_hz(-5.0), 5_000.0);
         assert_eq!(mode_name(2.2), "Mid");
         assert_eq!(mode_name(f32::NAN), "Off");

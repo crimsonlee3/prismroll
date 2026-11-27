@@ -217,6 +217,11 @@ const EQ_DYNAMICS_VERSION: u32 = 3;
 /// gain automation lanes from older files are rescaled so they drive the same band gain.
 const EQ_GAIN_RANGE_VERSION: u32 = 4;
 
+/// The format version where the Tube EQ's High Freq selector became the delivered unit's six
+/// positions (3, 5, 8, 10, 12 and 16 kHz). Files saved before it wrote the port's seventh
+/// position, 4 kHz; their selector value and its automation lane are moved onto the six.
+const PULT_HIGH_FREQ_VERSION: u32 = 5;
+
 /// The effects of a track in a file: the detailed list, else (older files) the names.
 fn inserts_from_doc(t: &prowave_project::TrackDoc, version: u32) -> Vec<crate::model::Insert> {
     if t.fx.is_empty() {
@@ -243,6 +248,10 @@ fn params_from_saved(
     };
     if version < EQ_DYNAMICS_VERSION {
         kind.migrate_dynamics(&mut params);
+    }
+    if version < PULT_HIGH_FREQ_VERSION && kind == prowave_engine::FxKind::PultEq {
+        let slot = prowave_engine::pult_eq::idx::HIGH_FREQ;
+        params[slot] = prowave_engine::pult_eq::migrate_high_freq(params[slot]);
     }
     params
 }
@@ -514,6 +523,21 @@ fn automation_from_doc(t: &prowave_project::TrackDoc, version: u32) -> crate::mo
                         p[1] = f64::from(norm);
                     }
                 }
+            }
+        }
+        // The Tube EQ's High Freq lane from before the selector lost its 4 kHz position: its
+        // normalised value ran along seven positions and now runs along six. Move the position
+        // it names, then scale it onto the shorter selector.
+        if version < PULT_HIGH_FREQ_VERSION
+            && usize::from(param) == prowave_engine::pult_eq::idx::HIGH_FREQ
+            && t.fx
+                .get(usize::from(l.slot))
+                .and_then(|d| prowave_engine::FxKind::from_name(&d.kind))
+                == Some(prowave_engine::FxKind::PultEq)
+        {
+            for p in points_doc.iter_mut() {
+                let moved = prowave_engine::pult_eq::migrate_high_freq((p[1] as f32) * 6.0);
+                p[1] = f64::from(moved / 5.0);
             }
         }
         // A gain lane from before the band gain range became ±30 dB stored a position along
@@ -3725,6 +3749,64 @@ mod stack_io_tests {
         }
     }
 
+    /// The Tube EQ's High Freq selector lost its seventh (4 kHz) position, which the delivered
+    /// unit does not have. A file from before that carries the old position and its automation
+    /// lane moved onto the delivered six, so the project still sounds like its own High Freq.
+    #[test]
+    fn a_tube_eq_high_freq_from_before_the_six_positions_lands_on_the_six() {
+        use prowave_engine::pult_eq::{high_freq_hz, idx, migrate_high_freq};
+        // The mapping itself: 3k, 5k, 8k, 10k, 12k, 16k, with the old 4 kHz at the nearest.
+        assert_eq!(migrate_high_freq(0.0), 0.0);
+        assert_eq!(migrate_high_freq(1.0), 1.0, "the old 4 kHz becomes 5 kHz");
+        assert_eq!(migrate_high_freq(2.0), 1.0);
+        assert_eq!(migrate_high_freq(3.0), 2.0);
+        assert_eq!(migrate_high_freq(4.0), 3.0, "10 kHz stays 10 kHz");
+        assert_eq!(migrate_high_freq(6.0), 5.0);
+
+        let doc = ProjectDoc {
+            format_version: 4,
+            tracks: vec![TrackDoc {
+                fx: vec![prowave_project::InsertDoc {
+                    kind: "Tube EQ".into(),
+                    params: {
+                        let mut p = prowave_engine::FxKind::PultEq.defaults();
+                        p[idx::HIGH_FREQ] = 4.0;
+                        p.to_vec()
+                    },
+                    ..Default::default()
+                }],
+                auto_fx: vec![prowave_project::AutoFxDoc {
+                    slot: 0,
+                    param: idx::HIGH_FREQ as u8,
+                    // The old selector ran 0..6: position 4 (10 kHz) is 4/6 along it.
+                    points: vec![[0.0, 4.0 / 6.0, 0.0]],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert_eq!(high_freq_hz(p.tracks[0].inserts[0].params[idx::HIGH_FREQ]), 10_000.0);
+        // The lane names the same frequency on the six-position selector: 3/5 of the way.
+        let lane = p.tracks[0]
+            .auto
+            .lane(crate::model::AutoTarget::Fx {
+                slot: 0,
+                param: idx::HIGH_FREQ as u8,
+            });
+        assert_eq!(lane.len(), 1);
+        let norm = lane[0].value;
+        assert!((norm - 3.0 / 5.0).abs() < 1e-6, "{norm}");
+
+        // A current file is read as it is.
+        let mut doc = doc;
+        doc.format_version = prowave_project::FORMAT_VERSION;
+        doc.tracks[0].fx[0].params[idx::HIGH_FREQ] = 5.0;
+        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert_eq!(high_freq_hz(p.tracks[0].inserts[0].params[idx::HIGH_FREQ]), 16_000.0);
+    }
+
     #[test]
     fn an_old_eq_project_loads_onto_the_twelve_bands_and_sounds_the_same() {
         use prowave_engine::eq;
@@ -3879,7 +3961,7 @@ mod stack_io_tests {
         let (p, _) = from_doc(&old_eq_doc(), Path::new("."), &egui::Context::default());
         let (doc, _) = to_doc(&p);
         assert_eq!(doc.format_version, prowave_project::FORMAT_VERSION);
-        assert_eq!(doc.format_version, 4);
+        assert_eq!(doc.format_version, 5);
         let channel = &doc.tracks[0].fx[0];
         assert_eq!(channel.kind, "Channel EQ");
         assert_eq!(channel.params.len(), eq::PARAMS);
