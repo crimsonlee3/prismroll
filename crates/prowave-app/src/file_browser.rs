@@ -569,6 +569,16 @@ fn show_inner(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 egui::RichText::new(trf("{} selected", &[&v.selected.len()]))
                     .color(egui::Color32::from_rgb(0x7e, 0xf0, 0xc0)),
             );
+            // Q24: "chosen at once" also means several files selected in the browser. The
+            // screen opens with the same listing a multi-file drop gets.
+            if v.selected.len() >= 2
+                && v.selected
+                    .iter()
+                    .all(|p| crate::import::is_audio_path(p))
+                && ui.button(tr("Import Selected")).clicked()
+            {
+                s.stem_import_paths = Some(v.selected.clone());
+            }
         }
     });
     ui.separator();

@@ -89,6 +89,7 @@ mod signature_track;
 mod smart_tempo;
 mod soundfonts;
 mod space_designer_ui;
+mod stem_import;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;
@@ -207,6 +208,11 @@ pub struct UiState {
     pub quick_sampler_ask: Option<drop_import::QuickSamplerAsk>,
     /// The import question (stretch / sample-rate conversion, Q21) while its dialog is open.
     pub import_ask: Option<drop_import::ImportAsk>,
+    /// The stem import screen (Q24) while it is open; the project is untouched until Import.
+    pub stem_import: Option<stem_import::StemImport>,
+    /// Stem paths chosen in the file browser with "Import Selected" (Q24); the main loop opens
+    /// the screen with the project's tempo and playhead.
+    pub stem_import_paths: Option<Vec<std::path::PathBuf>>,
     /// The TrueMIDI dock in a window of its own (Q25), for any strip, outside the piano roll.
     pub show_truemidi_window: bool,
     /// The audio output the engine plays on, for Project Settings > Audio.
@@ -375,6 +381,8 @@ impl UiState {
             stack_dialog: Default::default(),
             quick_sampler_ask: None,
             import_ask: None,
+            stem_import: None,
+            stem_import_paths: None,
             show_truemidi_window: false,
             audio_info: None,
             audio_prefs: audio_prefs::AudioPrefs::default(),
@@ -677,6 +685,12 @@ impl App {
                     .audio_info
                     .as_ref()
                     .map_or(48_000, |i| i.sample_rate);
+                // Q24: several audio files open the stem screen before anything lands; one
+                // file keeps the old path.
+                if drop_import::open_stem_set(paths, target, rate, &mut self.ui.stem_import) {
+                    self.ui.status = Some(i18n::tr("Import Stems").to_string());
+                    return;
+                }
                 if let Some(ask) = drop_import::begin(&self.project, paths, target, rate) {
                     self.ui.import_ask = Some(ask);
                 } else {
@@ -2135,6 +2149,21 @@ impl eframe::App for App {
         if drop_import::show_import_ask(&ctx, &mut self.project, &mut self.ui) {
             self.history.record(&self.project);
         }
+        // Q24: the stem screen, opened by a multi-file drop or by "Import Selected" in the
+        // browser. The whole set lands as one undo step.
+        if let Some(paths) = self.ui.stem_import_paths.take() {
+            let rate = self
+                .ui
+                .audio_info
+                .as_ref()
+                .map_or(48_000, |i| i.sample_rate);
+            if !drop_import::open_stem_set(&paths, None, rate, &mut self.ui.stem_import) {
+                self.ui.open_paths.extend(paths);
+            }
+        }
+        if stem_import::show(&ctx, &mut self.project, &mut self.ui) {
+            self.history.record(&self.project);
+        }
         // TrueMIDI outside the piano roll (Q25): a dock any strip can open and use.
         piano_roll::truemidi_window(&ctx, &mut self.project, &mut self.ui);
         midi_fx_ui::show(&ctx, &mut self.project, &mut self.ui);
@@ -2645,6 +2674,50 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     app.ui.show_mixer = true;
     app.ui.bottom = Bottom::Mixer;
     match kind {
+        // Q24: the stem import screen with a folder of named stems, for its picture.
+        "stems" => {
+            let dir = std::env::temp_dir().join("prowave-shot-stems");
+            let _ = std::fs::create_dir_all(&dir);
+            let rate = 48_000u32;
+            let names = ["Kick", "Snare", "Hats", "Bass", "Vocal", "Keys", "Guitar", "FX"];
+            let mut paths = Vec::new();
+            for name in names {
+                let frames = (1.6 * rate as f32) as usize;
+                let mut v = vec![0.0f32; frames * 2];
+                let mut seed = 0x9e37_79b9u32;
+                for i in 0..frames {
+                    let t = i as f32 / rate as f32;
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let noise = ((seed >> 8) as f32 / 8_388_608.0 - 1.0) * 0.3;
+                    let s = match name {
+                        "Kick" => (std::f32::consts::TAU * 55.0 * t).sin() * (-9.0 * t).exp(),
+                        "Snare" => noise * (1.0 - (t * 14.0).fract()).powi(2),
+                        "Hats" => noise * if (t * 8.0).fract() < 0.12 { 0.8 } else { 0.0 },
+                        "Bass" => (std::f32::consts::TAU * 82.0 * t).sin() * 0.4,
+                        "Vocal" => {
+                            (std::f32::consts::TAU * (220.0 + 6.0 * (t * 5.0).sin()) * t).sin()
+                                * 0.35
+                        }
+                        "Keys" => {
+                            ((std::f32::consts::TAU * 261.6 * t).sin()
+                                + (std::f32::consts::TAU * 329.6 * t).sin()
+                                + (std::f32::consts::TAU * 392.0 * t).sin())
+                                * 0.18
+                        }
+                        "Guitar" => {
+                            (std::f32::consts::TAU * 196.0 * t).sin() * (-2.0 * t).exp() * 0.45
+                        }
+                        _ => noise * (0.2 + t * 0.3),
+                    };
+                    v[i * 2] = s;
+                    v[i * 2 + 1] = s;
+                }
+                let path = dir.join(format!("{name}.wav"));
+                let _ = prowave_engine::write_wav(&path, &v, rate);
+                paths.push(path);
+            }
+            app.ui.stem_import = Some(crate::stem_import::StemImport::new(paths, None, rate));
+        }
         "fx" => app.ui.mixer.fx_window = Some((grand_t, 1)),
         "eq" => {
             app.ui.mixer.fx_window = Some((piano_t, 1));

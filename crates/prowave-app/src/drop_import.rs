@@ -86,6 +86,19 @@ pub fn remembered_options() -> ImportOptions {
     }
 }
 
+/// Q24: a drop of several audio files opens the stem import screen before anything lands. A
+/// single file, or a mixed set (MIDI and audio), keeps the old import path. Returns whether the
+/// screen opened; the caller then does not start the import. `slot` is `UiState::stem_import`,
+/// taken separately so a caller already borrowing another `UiState` field can still call this.
+pub fn open_stem_set(
+    paths: &[PathBuf],
+    target: Option<DropTarget>,
+    session_rate: u32,
+    slot: &mut Option<crate::stem_import::StemImport>,
+) -> bool {
+    crate::stem_import::open(paths, target, session_rate, slot)
+}
+
 /// The question a drop of audio files raises, or `None` when nothing would change or the user
 /// asked not to be asked again. Inspects the audio files of `paths`; a file that cannot be
 /// opened is left to [`import`] to name.
