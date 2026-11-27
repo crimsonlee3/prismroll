@@ -339,6 +339,18 @@ fn burst_signal() -> Vec<f32> {
 
 // ------------------------------------------------------------------ measuring
 
+/// One signal through an effect that is already made, so a sequence of signals shares the
+/// state the way the reference renderer's single plug-in instance does.
+fn render_with(fx: &mut Fx, signal: &[f32]) -> Vec<f32> {
+    signal
+        .iter()
+        .map(|x| {
+            let (l, _) = fx.process(*x, *x);
+            l
+        })
+        .collect()
+}
+
 /// A render through one unit (or its bypass), mono.
 fn render(kind: FxKind, params: [f32; MAX_FX_PARAMS], bypass: bool, signal: &[f32]) -> Vec<f32> {
     let mut fx = Fx::new(kind, params, bypass, SR as f32);
@@ -964,6 +976,12 @@ fn ref_root() -> std::path::PathBuf {
     std::path::PathBuf::from("../audio/stock/analog-ref")
 }
 
+/// Harmonic amplitudes below this (dB re the fundamental) are the numerical floor, not sound:
+/// a clean linear unit's H2/H4 sit at −180…−240 dB, where a 3 dB tolerance compares two
+/// rounding errors. Both sides below the floor is "absent"; one side below and one above is a
+/// real difference and still fails.
+const HARMONIC_FLOOR_DB: f64 = -120.0;
+
 /// The reference signals' levels, as `render_ref.py` uses them.
 const REF_LEVELS_DB: [i32; 9] = [-40, -36, -30, -24, -18, -12, -6, -3, 0];
 /// One step is this long, and there is a gap this long after it.
@@ -1054,7 +1072,19 @@ fn reference_params(unit: &str) -> Option<[f32; MAX_FX_PARAMS]> {
         // The units not ported yet are measured with their panel defaults.
         "opto_2a" => (FxKind::Opto2a, &[]),
         "bus_comp" => (FxKind::BusVca, &[]),
-        "classic_vca" => (FxKind::ClassicVca, &[]),
+        "classic_vca" => (
+            FxKind::ClassicVca,
+            &[
+                // His defaults, decoded from the normalised values in measurements.json:
+                // threshold -20 dB, compression 75 % (4:1), output 0 dB, attack 1 ms,
+                // colour off, fully linked.
+                (idx::dbx::THRESHOLD, -20.0),
+                (idx::dbx::COMPRESSION, 4.0),
+                (idx::dbx::OUTPUT, 0.0),
+                (idx::dbx::OVEREASY, 0.0),
+                (idx::dbx::STEREO, 1.0),
+            ],
+        ),
         "console_pre" => (FxKind::ConsoleEq, &[]),
         _ => return None,
     };
@@ -1096,14 +1126,19 @@ fn compare_reference(unit: &str) -> bool {
         eprintln!("{} is not JSON", path.display());
         return false;
     };
-    // The same four signals; `noise_-18` cannot be reproduced (numpy's RNG), so it is skipped.
+    // The same signals in the same order on ONE instance, as `render_ref.py` reuses one
+    // plug-in across the four renders: a compressor's state from the step signal is still
+    // there when the first sine starts, and that is part of the numbers he measured.
+    // `noise_-18` cannot be reproduced (numpy's RNG), so it is skipped.
+    let mut fx = Fx::new(kind, params, false, SR as f32);
     let step_in = ref_step_signal();
-    let step_out = render(kind, params, false, &step_in);
+    let step_out = render_with(&mut fx, &step_in);
     let sine_12_in = sine(PROBE_HZ, -12.0, REF_SINE_SECS);
-    let sine_12_out = render(kind, params, false, &sine_12_in);
+    let sine_12_out = render_with(&mut fx, &sine_12_in);
     let sine_3_in = sine(PROBE_HZ, -3.0, REF_SINE_SECS);
-    let sine_3_out = render(kind, params, false, &sine_3_in);
-    let bypass = render(kind, params, true, &sine_12_in);
+    let sine_3_out = render_with(&mut fx, &sine_3_in);
+    let mut bypass_fx = Fx::new(kind, params, true, SR as f32);
+    let bypass = render_with(&mut bypass_fx, &sine_12_in);
     let bypass_exact = bypass == sine_12_in;
 
     let mut ok = bypass_exact;
@@ -1145,12 +1180,20 @@ fn compare_reference(unit: &str) -> bool {
                 .unwrap_or(0.0);
             let got = ours[k];
             let d = (got - want).abs();
-            if k > 0 && d > 3.0 {
+            let absent = want < HARMONIC_FLOOR_DB && got < HARMONIC_FLOOR_DB;
+            let fail = k > 0 && !absent && d > 3.0;
+            if fail {
                 ok = false;
             }
             println!(
                 "  {harmonic:<3} ref {want:>8.2}  ours {got:>8.2}  delta {d:>6.2}{}",
-                if k > 0 && d > 3.0 { "  FAIL" } else { "" }
+                if absent {
+                    "  (both at the floor)"
+                } else if fail {
+                    "  FAIL"
+                } else {
+                    ""
+                }
             );
         }
     }
