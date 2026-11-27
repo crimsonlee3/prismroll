@@ -347,11 +347,12 @@ const PLUGIN_PARAMS: [ParamInfo; MAX_FX_PARAMS] = [ParamInfo {
 const PULT_PARAMS: [ParamInfo; crate::pult_eq::idx::COUNT] = [
     p("Mode", 0.0, 3.0, 1.0, ""),
     p("Input", -12.0, 12.0, 0.0, "dB"),
-    p("Low Freq", 0.0, 3.0, 2.0, ""),
+    // The delivered plug-in's panel defaults: 100 Hz low corner and 10 kHz high bell.
+    p("Low Freq", 0.0, 3.0, 3.0, ""),
     p("Low Boost", 0.0, 10.0, 0.0, ""),
     p("Low Atten", 0.0, 10.0, 0.0, ""),
     p("High Boost", 0.0, 10.0, 0.0, ""),
-    p("High Freq", 0.0, 6.0, 3.0, ""),
+    p("High Freq", 0.0, 6.0, 4.0, ""),
     p("Bandwidth", 0.0, 10.0, 5.0, ""),
     p("High Atten", 0.0, 10.0, 0.0, ""),
     p("Atten Freq", 0.0, 2.0, 1.0, ""),
