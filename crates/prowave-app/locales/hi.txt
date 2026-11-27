@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = यह वाद्य 
 Bigger Tracks = बड़े ट्रैक
 Smaller Tracks = छोटे ट्रैक
 Reset Track Heights = ट्रैक ऊँचाई रीसेट करें
+Intel-only plug-ins = केवल Intel प्लग-इन

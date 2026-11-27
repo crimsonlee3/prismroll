@@ -49,6 +49,9 @@ pub struct Imported {
     /// `Track "name": saved name → installed name`. Logic cannot substitute silently, so a
     /// project from another machine says what it substituted.
     pub plugins_substituted: Vec<String>,
+    /// Plug-ins this project names that are Intel-only on this Mac (an x86_64 binary with no
+    /// arm64 one): they run under Rosetta, heavier and less stable. Q19's Import Report line.
+    pub intel_only: Vec<String>,
     /// Instrument substitutions, one line per instrument track.
     pub instruments: Vec<String>,
     /// Logic stock plug-ins whose saved settings were carried into our equivalents, one line
@@ -204,6 +207,11 @@ impl Imported {
                 tr("Different version").to_string(),
                 self.plugins_substituted.clone(),
             ));
+        }
+        // Q19: an Intel-only plug-in loads and runs, through Rosetta, heavier and less stable.
+        // The report says which ones, so a session that opens slowly has its reason named.
+        if !self.intel_only.is_empty() {
+            groups.push((tr("Intel-only plug-ins").to_string(), self.intel_only.clone()));
         }
         if !self.routing_notes.is_empty() {
             groups.push((tr("Routing").to_string(), self.routing_notes.clone()));
@@ -538,10 +546,12 @@ fn match_audio_unit(
 /// What an insert became: a built-in effect, a hosted plug-in, or nothing.
 enum Matched {
     Builtin(prowave_engine::FxKind),
-    /// The hosted plug-in's number, and the saved name when another version took its place.
+    /// The hosted plug-in's number, the saved name when another version took its place, and
+    /// whether it is Intel-only on this Mac (the Import Report says so, Q19).
     Hosted {
         plugin: u32,
         substituted: Option<String>,
+        intel: bool,
     },
     Instrument,
     /// A MIDI effect: it goes into the track's MIDI FX chain, never the audio insert rack.
@@ -582,6 +592,7 @@ fn match_insert(insert: &PluginInsert, catalog: &[hosted_plugins::PluginInfo]) -
                 Matched::Hosted {
                     plugin: hosted_plugins::add(&info, insert.state.clone()),
                     substituted,
+                    intel: hosted_plugins::is_intel_only(&info),
                 }
             }
             None => Matched::Unmatched(format!(
@@ -634,6 +645,12 @@ fn apply_instrument(
                         line.push_str(" with its saved settings");
                     }
                     out.instruments.push(line);
+                    if hosted_plugins::is_intel_only(&info) {
+                        out.intel_only.push(format!(
+                            "{track_name}: hosted Audio Unit \"{}\" is Intel-only, so it runs under Rosetta",
+                            info.name
+                        ));
+                    }
                 }
                 None => out.instruments.push(format!(
                     "{track_name}: Audio Unit instrument \"{}\" not installed as this Mac's Audio Unit, kept the default synth",
@@ -767,6 +784,7 @@ fn apply_effect_insert(
         Matched::Hosted {
             plugin,
             substituted,
+            intel,
         } => {
             p.tracks[ti]
                 .inserts
@@ -775,6 +793,12 @@ fn apply_effect_insert(
             if let Some(note) = substituted {
                 out.plugins_substituted
                     .push(format!("{track_name}: {note}"));
+            }
+            if intel {
+                out.intel_only.push(format!(
+                    "{track_name}: {} (Audio Unit) is Intel-only, so it runs under Rosetta",
+                    hosted_plugins::name(plugin)
+                ));
             }
         }
         Matched::MidiFx => {
@@ -1256,6 +1280,7 @@ pub fn import_with_catalog(
                     Matched::Hosted {
                         plugin,
                         substituted,
+                        intel,
                     } => {
                         let at = p.tracks[ti].inserts.len();
                         p.tracks[ti]
@@ -1266,6 +1291,13 @@ pub fn import_with_catalog(
                         if let Some(note) = substituted {
                             out.plugins_substituted
                                 .push(format!("{}: {note}", track.name));
+                        }
+                        if intel {
+                            out.intel_only.push(format!(
+                                "{}: {} (Audio Unit) is Intel-only, so it runs under Rosetta",
+                                track.name,
+                                hosted_plugins::name(plugin)
+                            ));
                         }
                     }
                     Matched::MidiFx => {
@@ -2059,6 +2091,45 @@ mod tests {
             done.summary().contains("stock plug-in settings: 1"),
             "{}",
             done.summary()
+        );
+    }
+
+    /// Q19: a project that names an Intel-only Audio Unit says so in the Import Report: it
+    /// loads and runs, but through Rosetta.
+    #[test]
+    fn an_intel_only_audio_unit_is_named_in_the_import_report() {
+        // The rack is shared by the whole test process; mark and read it in turn.
+        let _rack = hosted_plugins::test_lock();
+        let info = hosted_plugins::PluginInfo {
+            format: Format::AudioUnit,
+            id: "61756678:46513470:46616246".to_string(),
+            name: "Pro-Q 4".to_string(),
+            vendor: "FabFilter".to_string(),
+            path: PathBuf::new(),
+            instrument: false,
+        };
+        hosted_plugins::mark_intel_only_for_tests(&info);
+        let inserted = audio_unit_insert("Pro-Q 4", "aufx", "FQ4p");
+        assert!(
+            hosted_plugins::is_intel_only(&info),
+            "the mark is what the report reads"
+        );
+        let mut p = Project::demo();
+        let mut out = Imported::default();
+        apply_effect_insert(&mut p, 0, "Vox", &inserted, &[info], &mut out);
+        assert_eq!(out.plugins_matched, 1, "it is still placed");
+        assert_eq!(out.intel_only.len(), 1, "{:?}", out.intel_only);
+        assert!(
+            out.intel_only[0].contains("Pro-Q 4") && out.intel_only[0].contains("Rosetta"),
+            "{}",
+            out.intel_only[0]
+        );
+        let sections = out.sections();
+        assert!(
+            sections.iter().any(|(title, lines)| {
+                title == "Intel-only plug-ins" && lines == &out.intel_only
+            }),
+            "{sections:?}"
         );
     }
 

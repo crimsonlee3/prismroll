@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = Naka-off ang instrument
 Bigger Tracks = Mas malalaking track
 Smaller Tracks = Mas maliliit na track
 Reset Track Heights = I-reset ang taas ng mga track
+Intel-only plug-ins = Mga Intel-only na plug-in

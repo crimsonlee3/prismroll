@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = Este instrumento está 
 Bigger Tracks = Faixas maiores
 Smaller Tracks = Faixas menores
 Reset Track Heights = Redefinir alturas das faixas
+Intel-only plug-ins = Plug-ins somente Intel

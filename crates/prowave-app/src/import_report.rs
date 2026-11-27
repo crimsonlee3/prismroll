@@ -125,6 +125,9 @@ mod tests {
             plugins_matched: 11,
             plugins_unmatched: vec!["Track \"Bass\", insert 2: Pro-C 2 (UADx)".into()],
             plugins_substituted: vec!["Track \"Vox\": Vocal Rider 2.1 → Vocal Rider 2.2".into()],
+            intel_only: vec![
+                "Track \"Vox\": Pro-Q 4 (Audio Unit) is Intel-only, so it runs under Rosetta".into(),
+            ],
             instruments: vec!["Track \"Keys\": ES2 → default synth".into()],
             stock_settings: vec!["Track \"Pad\": ChromaVerb → Colour Verb: decay 2.500 s".into()],
             samples_missing: vec!["Track \"Vox\": vox take 01.wav".into()],
@@ -197,6 +200,7 @@ mod tests {
             vec![
                 "Could not be placed",
                 "Different version",
+                "Intel-only plug-ins",
                 "Routing",
                 "Instruments",
                 "Audio",

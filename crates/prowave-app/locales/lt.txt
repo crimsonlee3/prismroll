@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = Šis instrumentas išju
 Bigger Tracks = Didesnės takelės
 Smaller Tracks = Mažesnės takelės
 Reset Track Heights = Atkurti takelių aukštį
+Intel-only plug-ins = Tik Intel papildiniai

@@ -195,6 +195,14 @@ impl Rack {
     }
 }
 
+/// Serializes the tests that use the one shared rack: the rack is global, so a test that
+/// marks or clears it must not run while another reads it.
+#[cfg(test)]
+pub(crate) fn test_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn rack() -> MutexGuard<'static, Rack> {
     static RACK: OnceLock<Mutex<Rack>> = OnceLock::new();
     RACK.get_or_init(Default::default)
@@ -1499,8 +1507,7 @@ mod tests {
     /// Serialises the tests that put a refused plug-in in the shared rack: [`retry_refused`] is a
     /// whole-rack ask, so one test must not clear another's slot.
     fn slot_tests() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        test_lock()
     }
 
     /// How many times a load was attempted for `plugin`, wherever its slot is in the shared rack.

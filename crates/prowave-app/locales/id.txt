@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = Instrumen ini mati; nya
 Bigger Tracks = Track lebih besar
 Smaller Tracks = Track lebih kecil
 Reset Track Heights = Atur ulang tinggi track
+Intel-only plug-ins = Plug-in khusus Intel

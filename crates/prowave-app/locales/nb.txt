@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = Dette instrumentet er s
 Bigger Tracks = Større spor
 Smaller Tracks = Mindre spor
 Reset Track Heights = Tilbakestill sporhøyder
+Intel-only plug-ins = Kun-Intel-pluginer

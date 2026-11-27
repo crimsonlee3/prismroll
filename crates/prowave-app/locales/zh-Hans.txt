@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = 此乐器已关闭；�
 Bigger Tracks = 放大轨道
 Smaller Tracks = 缩小轨道
 Reset Track Heights = 重置轨道高度
+Intel-only plug-ins = 仅 Intel 插件

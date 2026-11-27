@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = Ten instrument jest wy�
 Bigger Tracks = Większe ścieżki
 Smaller Tracks = Mniejsze ścieżki
 Reset Track Heights = Przywróć wysokość ścieżek
+Intel-only plug-ins = Wtyczki tylko Intel

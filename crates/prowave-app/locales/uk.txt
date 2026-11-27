@@ -1448,3 +1448,4 @@ That instrument is off; turn it on to open its editor. = Цей інструме
 Bigger Tracks = Більші доріжки
 Smaller Tracks = Менші доріжки
 Reset Track Heights = Скинути висоту доріжок
+Intel-only plug-ins = Плагіни лише для Intel
