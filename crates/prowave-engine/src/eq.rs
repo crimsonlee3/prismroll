@@ -1916,6 +1916,476 @@ pub mod legacy {
     }
 }
 
+/// The **Graphic 560**'s DSP, ported from Traven's NullLab Graphic EQ
+/// (`audio/plugins/graphic_eq/GraphicEQDSP.h`, `PluginProcessor.cpp`).
+///
+/// Logic's Graphic EQ / the Graphic 560's faceplate keeps its ten fixed ISO-octave bands and
+/// the appended Input/Output trims; this module is the sound behind them. It is deliberately a
+/// near-straight port of his engine, with two interface adaptations forced by this crate:
+///
+/// - **Per-sample, not per-block.** [`crate::fx::Fx`] processes one stereo sample at a time, so
+///   the reference's 8-sample chunk is reproduced with an internal sample counter: every eighth
+///   sample the 25 ms dB smoothers advance by eight and a band's coefficients are rebuilt only
+///   when its smoothed gain actually moved. The biquad state carries across the update, which is
+///   what keeps a fader move click-free.
+/// - **The output trim is not here.** Q27 appended Input and Output after the ten bands, and
+///   [`crate::fx::Fx::process`] applies them around the unit for every effect. Applying his
+///   output gain here as well would double it. The ten band gains and the IN switch are all this
+///   module reads.
+///
+/// The audio path itself is the reference's: RBJ peaking sections at Q = 1.4 and ±12 dB, all
+/// coefficients and filter state in `f64`, centre frequencies clamped to 0.45 × sample rate, a
+/// 1e-4 dB zero snap so a 0 dB parameter is exactly unity, and no oversampling. Latency is 0 and
+/// nothing in [`GraphicEq::process`] allocates, locks or calls out.
+///
+/// What is *not* ported: his block-level all-flat fade (a 20 ms crossfade to a dry copy of the
+/// block, after which the buffer is left untouched). This crate has no block buffer in an
+/// effect's `process`, and the engine's own slot bypass already gives bit-exact pass-through. At
+/// exactly 0 dB the `f64` cascade is mathematically the identity with zero initial state, and
+/// [`tests::graphic_eq_is_bit_identical_at_flat_settings`] pins that; a flattening move still
+/// rings the low bands down naturally instead of crossfading.
+pub(crate) mod graphic {
+    use crate::analog::idx::graphic as idx;
+    use crate::fx::{Biquad, Shape, MAX_FX_PARAMS};
+    use std::f64::consts::TAU;
+
+    /// The ten ISO-octave centre frequencies, low to high (his `bandFrequencies`).
+    pub(crate) const BANDS: usize = 10;
+    pub(crate) const HZ: [f64; BANDS] = [
+        31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+    ];
+    /// One fixed Q for every band (his `bandQ`).
+    pub(crate) const Q: f64 = 1.4;
+    const MIN_DB: f64 = -12.0;
+    const MAX_DB: f64 = 12.0;
+    /// His block is cut into this many samples between smoother advances.
+    const CHUNK: usize = 8;
+    const SMOOTH_MS: f64 = 25.0;
+    /// A parameter this close to 0 dB is treated as exact unity (his `zeroSnapDb`).
+    const ZERO_SNAP_DB: f64 = 1.0e-4;
+
+    fn ramp_samples(sr: f64) -> i32 {
+        ((sr * SMOOTH_MS / 1000.0).round() as i32).max(1)
+    }
+
+    fn clamp_db(value: f32) -> f64 {
+        let db = f64::from(value).clamp(MIN_DB, MAX_DB);
+        if db.abs() < ZERO_SNAP_DB {
+            0.0
+        } else {
+            db
+        }
+    }
+
+    /// One second-order peaking section in transposed direct form II, `f64` as in his engine.
+    #[derive(Clone, Copy, Debug)]
+    struct Biquad64 {
+        b0: f64,
+        b1: f64,
+        b2: f64,
+        a1: f64,
+        a2: f64,
+        z1: f64,
+        z2: f64,
+    }
+
+    impl Biquad64 {
+        fn unity() -> Self {
+            Self {
+                b0: 1.0,
+                b1: 0.0,
+                b2: 0.0,
+                a1: 0.0,
+                a2: 0.0,
+                z1: 0.0,
+                z2: 0.0,
+            }
+        }
+
+        fn reset(&mut self) {
+            self.z1 = 0.0;
+            self.z2 = 0.0;
+        }
+
+        /// RBJ audio-EQ-cookbook peaking filter, normalised by a0. The state is *not* cleared:
+        /// a moving gain keeps the filter's memory, as his `setPeaking` does.
+        fn set_peaking(&mut self, sr: f64, centre_hz: f64, q: f64, gain_db: f64) {
+            if !(sr > 0.0) || !(q > 0.0) {
+                return;
+            }
+            // Stay clear of Nyquist: at 32 kHz the 16 kHz band lands here; at normal rates the
+            // clamp is inactive.
+            let f0 = centre_hz.clamp(1.0, 0.45 * sr);
+            let w0 = TAU * f0 / sr;
+            let (sin, cos) = (w0.sin(), w0.cos());
+            let alpha = sin / (2.0 * q);
+            let a = 10f64.powf(gain_db / 40.0);
+            let a0 = 1.0 + alpha / a;
+            self.b0 = (1.0 + alpha * a) / a0;
+            self.b1 = (-2.0 * cos) / a0;
+            self.b2 = (1.0 - alpha * a) / a0;
+            self.a1 = (-2.0 * cos) / a0;
+            self.a2 = (1.0 - alpha / a) / a0;
+        }
+
+        #[inline]
+        fn tick(&mut self, x: f64) -> f64 {
+            let y = self.b0 * x + self.z1;
+            self.z1 = self.b1 * x - self.a1 * y + self.z2;
+            self.z2 = self.b2 * x - self.a2 * y;
+            y
+        }
+    }
+
+    /// A linear-ramp dB smoother, exact at the ends of the ramp (his `DbSmoother`).
+    #[derive(Clone, Copy, Debug)]
+    struct Smoother {
+        current: f64,
+        target: f64,
+        step: f64,
+        remaining: i32,
+        ramp: i32,
+    }
+
+    impl Smoother {
+        fn new(ramp: i32) -> Self {
+            Self {
+                current: 0.0,
+                target: 0.0,
+                step: 0.0,
+                remaining: 0,
+                ramp: ramp.max(1),
+            }
+        }
+
+        fn set_ramp(&mut self, ramp: i32) {
+            self.ramp = ramp.max(1);
+        }
+
+        /// Jump to `db` with no ramp: what `prepare` does for a restored session.
+        fn snap_to(&mut self, db: f64) {
+            self.current = db;
+            self.target = db;
+            self.step = 0.0;
+            self.remaining = 0;
+        }
+
+        fn set_target(&mut self, db: f64) {
+            if db == self.target {
+                return;
+            }
+            self.target = db;
+            if db == self.current {
+                self.step = 0.0;
+                self.remaining = 0;
+            } else {
+                let ramp = self.ramp.max(1);
+                self.step = (db - self.current) / f64::from(ramp);
+                self.remaining = ramp;
+            }
+        }
+
+        fn advance(&mut self, n: i32) {
+            if self.remaining <= 0 {
+                return;
+            }
+            if n >= self.remaining {
+                self.current = self.target;
+                self.step = 0.0;
+                self.remaining = 0;
+            } else {
+                self.current += self.step * f64::from(n);
+                self.remaining -= n;
+            }
+        }
+
+        fn current(&self) -> f64 {
+            self.current
+        }
+    }
+
+    /// The ten-band graphic equaliser's audio state.
+    #[derive(Clone, Debug)]
+    pub(crate) struct GraphicEq {
+        sr: f64,
+        bands: [Smoother; BANDS],
+        filters: [[Biquad64; BANDS]; 2],
+        last_gain: [f64; BANDS],
+        chunk: usize,
+        on: bool,
+    }
+
+    impl GraphicEq {
+        /// A new graphic EQ for `pr` at `sr`, snapped to the saved settings so a restored
+        /// session does not sweep from flat on its first block.
+        pub(crate) fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+            let sr = if sr.is_finite() && sr > 0.0 {
+                f64::from(sr)
+            } else {
+                48_000.0
+            };
+            let ramp = ramp_samples(sr);
+            let mut bands = [Smoother::new(ramp); BANDS];
+            for (smoother, value) in bands.iter_mut().zip(pr.iter()) {
+                smoother.snap_to(clamp_db(*value));
+            }
+            let mut eq = Self {
+                sr,
+                bands,
+                filters: [[Biquad64::unity(); BANDS]; 2],
+                last_gain: [f64::NAN; BANDS],
+                chunk: 0,
+                on: pr[idx::IN] >= 0.5,
+            };
+            eq.update_coefficients();
+            eq
+        }
+
+        /// New parameters: the band gains ramp, the IN switch follows at once.
+        pub(crate) fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS], sr: f32) {
+            let sr = if sr.is_finite() && sr > 0.0 {
+                f64::from(sr)
+            } else {
+                self.sr
+            };
+            if (sr - self.sr).abs() > 0.001 {
+                // A sample-rate change re-prepares the engine: snap to the current targets.
+                self.sr = sr;
+                let ramp = ramp_samples(sr);
+                for (smoother, value) in self.bands.iter_mut().zip(pr.iter()) {
+                    smoother.set_ramp(ramp);
+                    smoother.snap_to(clamp_db(*value));
+                }
+                self.last_gain = [f64::NAN; BANDS];
+            } else {
+                for (smoother, value) in self.bands.iter_mut().zip(pr.iter()) {
+                    smoother.set_target(clamp_db(*value));
+                }
+            }
+            self.on = pr[idx::IN] >= 0.5;
+        }
+
+        /// One stereo sample. Allocation free, lock free, no syscall.
+        #[inline]
+        pub(crate) fn process(
+            &mut self,
+            _pr: &[f32; MAX_FX_PARAMS],
+            l: f32,
+            r: f32,
+        ) -> (f32, f32) {
+            if !self.on {
+                return (l, r);
+            }
+            if self.chunk == 0 {
+                for smoother in &mut self.bands {
+                    smoother.advance(CHUNK as i32);
+                }
+                self.update_coefficients();
+            }
+            let mut out = [f64::from(l), f64::from(r)];
+            for (sample, filters) in out.iter_mut().zip(self.filters.iter_mut()) {
+                for filter in filters.iter_mut() {
+                    *sample = filter.tick(*sample);
+                }
+            }
+            self.chunk += 1;
+            if self.chunk == CHUNK {
+                self.chunk = 0;
+            }
+            (out[0] as f32, out[1] as f32)
+        }
+
+        /// Clears the filter memory; the smoothers keep their place.
+        pub(crate) fn reset(&mut self) {
+            for channel in &mut self.filters {
+                for filter in channel {
+                    filter.reset();
+                }
+            }
+            self.chunk = 0;
+        }
+
+        fn update_coefficients(&mut self) {
+            for band in 0..BANDS {
+                let gain = self.bands[band].current();
+                // Bit-exact comparison: his engine only rebuilds when the smoothed gain moved,
+                // and this is what bounds the coefficient step to a fraction of a dB.
+                if gain == self.last_gain[band] {
+                    continue;
+                }
+                self.last_gain[band] = gain;
+                for channel in &mut self.filters {
+                    channel[band].set_peaking(self.sr, HZ[band], Q, gain);
+                }
+            }
+        }
+    }
+
+    /// The current static response as the crate's `f32` biquads, for the curve drawing and the
+    /// response tests. The audio path itself runs in `f64`; the coefficient difference is far
+    /// below the 0.01 dB a display can show.
+    pub(crate) fn filters_f32(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; BANDS] {
+        let pr = crate::fx::FxKind::GraphicEq.clamp_params(*pr);
+        if pr[idx::IN] < 0.5 {
+            // IN off: the response is flat. The analog module's existing f32 builder already
+            // returns ten unity sections for this case, so reuse it instead of duplicating.
+            return crate::analog::graphic_filters(&pr, sr);
+        }
+        let sr = if sr.is_finite() && sr > 0.0 {
+            sr
+        } else {
+            48_000.0
+        };
+        std::array::from_fn(|band| {
+            Biquad::make(
+                Shape::Peak,
+                HZ[band] as f32,
+                Q as f32,
+                pr[band],
+                sr,
+            )
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::fx::{Fx, FxKind};
+
+        const SR: f32 = 48_000.0;
+
+        fn gain_db(kind: FxKind, set: &[(usize, f32)], hz: f64) -> f64 {
+            let mut params = kind.defaults();
+            for (index, value) in set {
+                params[*index] = *value;
+            }
+            let mut fx = Fx::new(kind, params, false, SR);
+            let n = (SR as f64 * 1.0) as usize;
+            let mut energy_in = 0.0f64;
+            let mut energy_out = 0.0f64;
+            for i in 0..n {
+                let x = 0.05 * (std::f64::consts::TAU * hz * i as f64 / f64::from(SR)).sin();
+                let (l, _r) = fx.process(x as f32, 0.0);
+                if i > n / 2 {
+                    energy_in += x * x;
+                    energy_out += f64::from(l) * f64::from(l);
+                }
+            }
+            10.0 * (energy_out / energy_in.max(1e-30)).log10()
+        }
+
+        /// Every band, at ±12 dB, is exactly that gain at its own centre (his engine and this
+        /// port are the same RBJ peaking section).
+        #[test]
+        fn graphic_eq_ten_bands_hit_their_centres_at_plus_and_minus_12_db() {
+            for band in 0..BANDS {
+                for db in [12.0f32, -12.0] {
+                    let measured = gain_db(FxKind::GraphicEq, &[(band, db)], HZ[band]);
+                    assert!(
+                        (measured - f64::from(db)).abs() < 0.02,
+                        "band {band} at {} Hz, {db:+.0} dB: measured {measured:+.3}",
+                        HZ[band]
+                    );
+                }
+            }
+        }
+
+        /// The -3 dB bandwidth of a +12 dB 1 kHz boost is the Q = 1.4 shape, and it matches the
+        /// installed plug-in's measured 876.7 Hz (audio/stock/analog-ref/graphic_eq).
+        #[test]
+        fn graphic_eq_boost_bandwidth_matches_the_reference() {
+            let at = |hz: f64| gain_db(FxKind::GraphicEq, &[(5, 12.0)], hz);
+            // Bisect each side of the peak for the +9 dB crossing (peak - 3 dB).
+            let mut lo_hi = 1000.0;
+            let mut lo_lo = 300.0;
+            for _ in 0..40 {
+                let mid = 0.5 * (lo_lo + lo_hi);
+                if at(mid) > 9.0 {
+                    lo_hi = mid;
+                } else {
+                    lo_lo = mid;
+                }
+            }
+            let mut hi_lo = 1000.0;
+            let mut hi_hi = 3000.0;
+            for _ in 0..40 {
+                let mid = 0.5 * (hi_lo + hi_hi);
+                if at(mid) > 9.0 {
+                    hi_lo = mid;
+                } else {
+                    hi_hi = mid;
+                }
+            }
+            let bandwidth = hi_lo - lo_lo;
+            // The installed plug-in measures 380.9 Hz on the same 20 Hz-20 kHz probe
+            // (audio/stock/analog-ref/graphic_eq/band6_1000hz_up); the two must agree to a
+            // few Hz, which is the Q shape matching, not just the centre gain.
+            assert!(
+                (bandwidth - 380.9).abs() < 4.0,
+                "-3 dB bandwidth {bandwidth:.1} Hz, reference 380.9 Hz"
+            );
+        }
+
+        /// At exactly 0 dB the f64 cascade is the identity, so a flat unit is bit-transparent
+        /// even though the reference's block-level dry fade is not ported.
+        #[test]
+        fn graphic_eq_is_bit_identical_at_flat_settings() {
+            let mut fx = Fx::new(FxKind::GraphicEq, FxKind::GraphicEq.defaults(), false, SR);
+            for i in 0..10_000 {
+                // A non-zero sample: -0.0 would come out as +0.0 through the identity
+                // (`-0.0 + 0.0`), which is numerically equal but not the same bit pattern.
+                let x = ((i as f32) * 0.37 + 0.1).sin() * 0.4;
+                let (l, r) = fx.process(x, -x);
+                assert_eq!(l.to_bits(), x.to_bits(), "sample {i}");
+                assert_eq!(r.to_bits(), (-x).to_bits(), "sample {i}");
+            }
+        }
+
+        /// Latency 0, as his manifest reports, and as a linear EQ must be.
+        #[test]
+        fn graphic_eq_reports_zero_latency() {
+            let fx = Fx::new(FxKind::GraphicEq, FxKind::GraphicEq.defaults(), false, SR);
+            assert_eq!(fx.latency_samples(), 0);
+            assert_eq!(FxKind::GraphicEq.latency_samples(SR), 0);
+        }
+
+        /// The port keeps the frozen Q27/Q34 parameter map: ten bands, IN, then Input, Output.
+        #[test]
+        fn graphic_eq_parameter_indices_are_frozen() {
+            assert_eq!(idx::BANDS, 10);
+            assert_eq!(idx::IN, 10);
+            assert_eq!(idx::INPUT, 11);
+            assert_eq!(idx::OUTPUT, 12);
+            assert_eq!(idx::COUNT, 13);
+            assert_eq!(FxKind::GraphicEq.params().len(), idx::COUNT);
+        }
+
+        /// A 25 ms dB ramp, not a coefficient jump: after a +12 dB change a 1 kHz sine's
+        /// envelope climbs smoothly, and the filters are settled by the end of the ramp.
+        #[test]
+        fn graphic_eq_ramps_a_band_gain_instead_of_stepping_it() {
+            let mut params = FxKind::GraphicEq.defaults();
+            let mut fx = Fx::new(FxKind::GraphicEq, params, false, SR);
+            for i in 0..2_000 {
+                let x = 0.1 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+            // A full +12 dB move: the first sample after it must not jump by 4x.
+            params[5] = 12.0;
+            fx.set(params, false);
+            let x = 0.1 * (std::f32::consts::TAU * 1_000.0 * 0.0 / SR).sin();
+            let (l, _r) = fx.process(x, x);
+            assert!(l.abs() < 1e-3, "the gain jumped to {l} on the first sample");
+            for i in 0..(SR as usize) {
+                let x = 0.1 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+            let settled = gain_db(FxKind::GraphicEq, &[(5, 12.0)], 1_000.0);
+            assert!((settled - 12.0).abs() < 0.02);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

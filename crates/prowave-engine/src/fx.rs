@@ -1241,7 +1241,9 @@ pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr
                 .collect()
         }
         FxKind::GraphicEq => {
-            let filters = crate::analog::graphic_filters(&params, sr);
+            // The curve follows the ported engine's Q and centre frequencies; the IN-off case
+            // is flat either way.
+            let filters = crate::eq::graphic::filters_f32(&params, sr);
             freqs
                 .iter()
                 .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
@@ -1971,6 +1973,8 @@ enum State {
     PultEq(Box<PultState>),
     /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
     Analog(Box<crate::analog::AnalogState>),
+    /// The Graphic 560's ported ten-band engine (see [`crate::eq::graphic`]).
+    Graphic(Box<crate::eq::graphic::GraphicEq>),
     /// Colour Verb's room reverb (see [`crate::verb`]).
     ColourVerb(Box<crate::verb::Verb>),
     /// Silk Verb's simple reverb (the same core, see [`crate::verb`]).
@@ -2048,11 +2052,15 @@ impl Fx {
             | FxKind::Opto2a
             | FxKind::BusVca
             | FxKind::ClassicVca
-            | FxKind::ConsoleEq
-            | FxKind::GraphicEq => State::Analog(Box::new(crate::analog::AnalogState::new(
+            | FxKind::ConsoleEq => State::Analog(Box::new(crate::analog::AnalogState::new(
                 kind,
                 &kind.clamp_params(params),
                 sr,
+            ))),
+            // The Graphic 560's engine lives in `eq::graphic`: his delivered DSP, ported.
+            FxKind::GraphicEq => State::Graphic(Box::new(crate::eq::graphic::GraphicEq::new(
+                sr,
+                &kind.clamp_params(params),
             ))),
             FxKind::ColourVerb => State::ColourVerb(Box::new(crate::verb::Verb::new(sr))),
             FxKind::SilkVerb => State::SilkVerb(Box::new(crate::verb::SilkVerb::new(sr))),
@@ -2281,6 +2289,7 @@ impl Fx {
             State::Plugin(s) => s.apply_settings(&pr),
             State::PultEq(s) => s.retune(&pr, sr),
             State::Analog(s) => s.retune(&pr, sr),
+            State::Graphic(s) => s.retune(&pr, sr),
             State::ColourVerb(s) => {
                 let params = crate::verb::colour_from_params(&pr, self.bpm);
                 s.sync_params(params, sr);
@@ -2788,6 +2797,7 @@ impl Fx {
             State::Plugin(s) => s.tick(l, r),
             State::PultEq(s) => s.process(&pr, l, r),
             State::Analog(s) => s.process(&pr, l, r),
+            State::Graphic(s) => s.process(&pr, l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -2971,6 +2981,7 @@ impl Fx {
             State::Plugin(s) => s.reset(),
             State::PultEq(s) => s.reset(),
             State::Analog(s) => s.reset(),
+            State::Graphic(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());
