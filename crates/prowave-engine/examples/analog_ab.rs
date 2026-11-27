@@ -1071,7 +1071,21 @@ fn reference_params(unit: &str) -> Option<[f32; MAX_FX_PARAMS]> {
         ),
         // The units not ported yet are measured with their panel defaults.
         "opto_2a" => (FxKind::Opto2a, &[]),
-        "bus_comp" => (FxKind::BusVca, &[]),
+        "bus_comp" => (
+            FxKind::BusVca,
+            &[
+                // His defaults, decoded: threshold -10 dB, 4:1, attack 10 ms (step 4),
+                // release 0.3 s (step 1), auto off, makeup 0, sidechain HPF off, mix 100 %,
+                // link 100 %. Our unit has no Mix or Link control: 100 % of each is what the
+                // DSP does, so his defaults are what our port does.
+                (idx::bus::THRESHOLD, -10.0),
+                (idx::bus::RATIO, 1.0),
+                (idx::bus::ATTACK, 4.0),
+                (idx::bus::RELEASE, 1.0),
+                (idx::bus::MAKEUP, 0.0),
+                (idx::bus::SC_HPF, 0.0),
+            ],
+        ),
         "classic_vca" => (
             FxKind::ClassicVca,
             &[

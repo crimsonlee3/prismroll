@@ -684,24 +684,46 @@ impl Opto {
 /// the MAKE-UP. Auto release (the last position of the release switch) is programme dependent.
 #[derive(Clone, Debug)]
 pub(crate) struct Bus {
-    reduction: f32,
-    attack: f32,
-    release: f32,
-    auto_release: bool,
+    /// The detector's high-pass, one per channel (the audio path is never filtered).
     sc_hp: [Biquad; 2],
     sc_on: bool,
+    /// Per channel: the 4 ms detector's power, then the gain envelope in dB.
+    power: [f32; 2],
+    reduction: [f32; 2],
+    attack: f32,
+    /// The base release time in seconds (the Auto stretch is a multiple of it).
+    release_s: f32,
+    auto_release: bool,
+    /// How long the gain reduction has been sustained, for Auto Release.
+    sustained: f32,
+    /// The make-up gain, smoothed over 20 ms as the plug-in's `SmoothedValue` is.
+    makeup: f32,
+    makeup_target: f32,
+    smooth: f32,
+    rms: f32,
     sr: f32,
 }
+
+/// Bus VCA's constants, from the delivered plug-in (`bus_comp/PluginProcessor.h`).
+const BUS_KNEE_DB: f32 = 6.0;
+const BUS_RMS_WINDOW_S: f32 = 0.004;
+const BUS_SINE_CALIBRATION_DB: f32 = 3.010_299_9;
 
 impl Bus {
     fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
         let mut s = Self {
-            reduction: 0.0,
-            attack: one_pole(BUS_ATTACK_MS[2], sr),
-            release: one_pole(BUS_RELEASE_MS[2], sr),
-            auto_release: false,
             sc_hp: [Biquad::unity(); 2],
             sc_on: false,
+            power: [0.0; 2],
+            reduction: [0.0; 2],
+            attack: one_pole(BUS_ATTACK_MS[2], sr),
+            release_s: BUS_RELEASE_MS[2] * 0.001,
+            auto_release: false,
+            sustained: 0.0,
+            makeup: 1.0,
+            makeup_target: 1.0,
+            smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
+            rms: one_pole(BUS_RMS_WINDOW_S * 1_000.0, sr),
             sr,
         };
         s.retune(pr);
@@ -712,15 +734,16 @@ impl Bus {
         self.attack = one_pole(bus_attack_ms(pr[idx::bus::ATTACK]), self.sr);
         match bus_release_ms(pr[idx::bus::RELEASE]) {
             Some(ms) => {
-                self.release = one_pole(ms, self.sr);
+                self.release_s = ms * 0.001;
                 self.auto_release = false;
             }
             None => {
-                // Auto: the slower probe of the two, chosen per sample from the reduction.
-                self.release = one_pole(600.0, self.sr);
+                // Auto: his base release with the program-dependent stretch applied below.
+                self.release_s = 0.600;
                 self.auto_release = true;
             }
         }
+        self.makeup_target = gain(pr[idx::bus::MAKEUP]);
         let sc_on = pr[idx::bus::SC_HPF] >= 0.5;
         if sc_on != self.sc_on {
             let hp = Biquad::make(Shape::High, BUS_SC_HPF_HZ, 0.707, 0.0, self.sr);
@@ -731,42 +754,66 @@ impl Bus {
         }
     }
 
-    /// The side-chain signal of one channel (the detector's high-pass, or the signal as is).
     #[inline]
-    fn detect(&mut self, l: f32, r: f32) -> f32 {
-        if !self.sc_on {
-            return peak(l, r);
-        }
-        let l = self.sc_hp[0].tick(l);
-        let r = self.sc_hp[1].tick(r);
-        peak(l, r)
-    }
-
-    #[inline]
-    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
-        let threshold = pr[idx::bus::THRESHOLD];
-        let ratio = bus_ratio(pr[idx::bus::RATIO]);
-        let level = self.detect(l, r);
-        let target = reduction_db(20.0 * level.log10(), threshold, ratio, 6.0);
-        let k = if target > self.reduction {
-            self.attack
-        } else if self.auto_release {
-            // Auto: a deep reduction releases over about a second, a shallow one quickly.
-            if self.reduction > 6.0 {
-                one_pole(1_200.0, self.sr) / 2.0
-            } else {
-                one_pole(200.0, self.sr)
-            }
+    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        // The detector's high-pass sees the input only: this is a feed-forward design.
+        let (scl, scr) = if self.sc_on {
+            (self.sc_hp[0].tick(l), self.sc_hp[1].tick(r))
         } else {
-            self.release
+            (l, r)
         };
-        self.reduction += (target - self.reduction) * k;
-        let g = gain(pr[idx::bus::MAKEUP] - self.reduction);
-        (l * g, r * g)
+        // 4 ms power averaging, square-rooted, calibrated +3.01 dB so a sine reads its peak.
+        self.power[0] += (scl * scl - self.power[0]) * self.rms;
+        self.power[1] += (scr * scr - self.power[1]) * self.rms;
+        let rms_l = self.power[0].max(0.0).sqrt();
+        let rms_r = self.power[1].max(0.0).sqrt();
+        // Our unit has no Link control; the delivered plug-in's default is 100 %, which is
+        // what its reference was rendered at: the louder channel sets both detectors.
+        let most = rms_l.max(rms_r);
+        let level = 20.0 * most.max(1.0e-12).log10() + BUS_SINE_CALIBRATION_DB;
+        // The threshold is our parameter (his range is -30..10, ours -20..20; the DSP does
+        // not care which, the user's value is the threshold either way).
+        let threshold = _pr[idx::bus::THRESHOLD];
+        let ratio = bus_ratio(_pr[idx::bus::RATIO]);
+        let target = reduction_db(level, threshold, ratio, BUS_KNEE_DB).max(0.0);
+
+        // Auto Release: the base time stretched toward twice while the reduction is sustained.
+        let mut release_coeff = one_pole(self.release_s * 1_000.0, self.sr);
+        if self.auto_release {
+            let dt = 1.0 / self.sr.max(1.0);
+            if target > 0.25 {
+                self.sustained = (self.sustained + dt).min(2.0);
+            } else {
+                self.sustained = (self.sustained - dt * 5.0).max(0.0);
+            }
+            let stretch = 1.0 + ((self.sustained - 0.10) / 0.50).clamp(0.0, 1.0);
+            release_coeff = one_pole(self.release_s * stretch * 1_000.0, self.sr);
+        } else {
+            self.sustained = 0.0;
+        }
+
+        self.makeup += (self.makeup_target - self.makeup) * self.smooth;
+        // Our unit has no Mix control: the delivered plug-in's default is 100 % wet, so the
+        // output is the compressed signal (no dry parallel path).
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let k = if target > self.reduction[ch] {
+                self.attack
+            } else {
+                release_coeff
+            };
+            self.reduction[ch] += (target - self.reduction[ch]) * k;
+            let x = if ch == 0 { l } else { r };
+            out[ch] = x * gain(-self.reduction[ch]) * self.makeup;
+        }
+        (out[0], out[1])
     }
 
     fn reset(&mut self) {
-        self.reduction = 0.0;
+        self.reduction = [0.0; 2];
+        self.power = [0.0; 2];
+        self.sustained = 0.0;
+        self.makeup = self.makeup_target;
         for b in self.sc_hp.iter_mut() {
             *b = b.cleared();
         }
@@ -1175,7 +1222,7 @@ impl AnalogState {
         match self {
             Self::Fet(s) => s.reduction.max(0.0),
             Self::Opto(s) => s.reduction.max(0.0),
-            Self::Bus(s) => s.reduction.max(0.0),
+            Self::Bus(s) => s.reduction[0].max(s.reduction[1]).max(0.0),
             Self::Dbx(s) => s.reduction[0].max(s.reduction[1]).max(0.0),
             Self::Console(_) | Self::Graphic(_) => 0.0,
         }
