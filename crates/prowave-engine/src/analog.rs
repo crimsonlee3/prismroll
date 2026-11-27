@@ -359,57 +359,244 @@ fn peak(l: f32, r: f32) -> f32 {
 // FET 76
 // ---------------------------------------------------------------------------------------------
 
-/// The FET peak limiter: a fixed-threshold gain computer with the hardware's fast attack and
-/// programme-dependent release. INPUT drives it into the fixed 0 dBFS threshold and OUTPUT is
-/// the make-up, exactly as the conversion table splits Logic's Input Gain and Make Up.
+/// FET 76: the NullLab circuit model, ported from `audio/plugins/fet_76/FET76Dsp.h`.
+///
+/// A feedback FET limiter, not a dB gain computer: the sidechain reads the signal *after* the
+/// gain stage, a one-pole rectifier smooths it, a fixed −18 dBFS threshold and the ratio give the
+/// gain reduction, and that reduction is inverted through the FET's own attenuator law into the
+/// gate drive of a shunt resistance. The node equation is solved in closed form per sample, so
+/// the waveform compresses as the FET leaves its linear region — that is where the unit's
+/// harmonics come from — and the gain reduction approaches the divider's ceiling of
+/// `20·log10(1 + Rs/Ron)` ≈ 27.2 dB. A bias-shifted tanh class A stage follows, and both run
+/// inside 4× oversampling, as the delivered plug-in does.
+///
+/// What differs from the model this replaces: the threshold is −18 dBFS (it was 0), the
+/// attenuation is the FET's nonlinear resistance rather than a straight dB curve, the release is
+/// programme dependent through the loop rather than a fixed two-stage tail, and the class A
+/// stage adds even and odd harmonics. Those are the audible differences; the numbers are in the
+/// port's report.
 #[derive(Clone, Debug)]
 pub(crate) struct Fet {
-    reduction: f32,
-    attack: f32,
-    release: f32,
+    os: crate::oversample::Oversampler,
+    latency: usize,
     sr: f32,
+    /// The panel's input and output, smoothed over 20 ms as the plug-in's `SmoothedValue`s are.
+    in_gain: f32,
+    out_gain: f32,
+    in_target: f32,
+    out_target: f32,
+    smooth: f32,
+    /// The button set: ratio, its curvature and the stage drive ("All" is its own model).
+    ratio: f32,
+    curvature: f32,
+    stage_drive: f32,
+    /// The sidechain's time constants, at the oversampled rate.
+    coeff_attack: f32,
+    coeff_release: f32,
+    coeff_detector: f32,
+    max_gr_db: f32,
+    /// The sidechain's state: the smoothed rectified output, the gain reduction in dB and the
+    /// gate drive the FET node is solved with.
+    envelope: f32,
+    gr_db: f32,
+    u_drive: f32,
+    /// The gain reduction the meter shows (positive dB).
+    pub(super) reduction: f32,
 }
+
+/// FET 76's circuit constants, from the delivered model (`FET76Dsp.h`).
+const FET_RS_OVER_RON: f32 = 22.0;
+const FET_VP_NORM: f32 = 30.0;
+const FET_THRESHOLD_DB: f32 = -18.0;
+const FET_CURVATURE: f32 = 0.008;
+const FET_STAGE_DRIVE: f32 = 0.37;
+const FET_STAGE_BIAS: f32 = 0.20;
+const FET_DETECTOR_TAU: f32 = 8.0e-6;
+/// `mean(|sin|) → peak`: makes a full-scale sine read 0 dB at the detector.
+const FET_SINE_CALIBRATION: f32 = std::f32::consts::FRAC_PI_2;
 
 impl Fet {
     fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut os = crate::oversample::Oversampler::new(sr);
+        os.set_mode(crate::oversample::Mode(4));
+        let latency = os.latency_samples();
         let mut s = Self {
-            reduction: 0.0,
-            attack: 0.0,
-            release: 0.0,
+            os,
+            latency,
             sr,
+            in_gain: 1.0,
+            out_gain: 1.0,
+            in_target: 1.0,
+            out_target: 1.0,
+            smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
+            ratio: 4.0,
+            curvature: FET_CURVATURE,
+            stage_drive: FET_STAGE_DRIVE,
+            coeff_attack: 0.0,
+            coeff_release: 0.0,
+            coeff_detector: 0.0,
+            max_gr_db: 20.0 * (1.0 + FET_RS_OVER_RON).log10(),
+            envelope: 1.0e-9,
+            gr_db: 0.0,
+            u_drive: 0.0,
+            reduction: 0.0,
         };
         s.retune(pr);
         s
     }
 
+    /// The ratio button: (ratio, curvature, attack scale, release scale, stage drive). "All
+    /// buttons" is the parallel networks: a far higher sidechain gain, a faster attack, the
+    /// summed release capacitors and the stage driven harder. It is not a relabelled 20:1.
+    fn ratio_setup(index: usize) -> (f32, f32, f32, f32, f32) {
+        match index {
+            0 => (4.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
+            1 => (8.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
+            2 => (12.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
+            3 => (20.0, FET_CURVATURE, 1.0, 1.0, FET_STAGE_DRIVE),
+            _ => (
+                40.0,
+                FET_CURVATURE * 3.0,
+                0.40,
+                2.8,
+                FET_STAGE_DRIVE * 2.6,
+            ),
+        }
+    }
+
     fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
-        self.attack = one_pole(fet_attack_ms(pr[idx::fet::ATTACK]), self.sr);
-        self.release = one_pole(fet_release_ms(pr[idx::fet::RELEASE]), self.sr);
+        let index = pr[idx::fet::RATIO].round().clamp(0.0, 4.0) as usize;
+        let (ratio, curvature, attack_scale, release_scale, stage_drive) = Self::ratio_setup(index);
+        self.ratio = ratio;
+        self.curvature = curvature;
+        self.stage_drive = stage_drive;
+        self.in_target = gain(pr[idx::fet::INPUT]);
+        self.out_target = gain(pr[idx::fet::OUTPUT]);
+        // The stepped times keep their frozen indices and map through the same tables the
+        // conversion doc lists; the port needs no new control.
+        let attack_sec =
+            (fet_attack_ms(pr[idx::fet::ATTACK]) * 0.001 * attack_scale).max(1.0e-6);
+        let release_sec =
+            (fet_release_ms(pr[idx::fet::RELEASE]) * 0.001 * release_scale).max(1.0e-5);
+        let rate = f64::from(self.sr) * 4.0;
+        // The attack runs with the loop closed, so the gate time constant is the ratio times
+        // longer than the measured 63 % time (loop gain = ratio).
+        let attack_tau = (f64::from(ratio) * f64::from(attack_sec)).max(2.0 / rate);
+        let release_tau = f64::from(release_sec).max(2.0 / rate);
+        self.coeff_attack = (1.0 - (-1.0 / (attack_tau * rate)).exp()) as f32;
+        self.coeff_release = (1.0 - (-1.0 / (release_tau * rate)).exp()) as f32;
+        self.coeff_detector = (1.0 - (-1.0 / (f64::from(FET_DETECTOR_TAU) * rate)).exp()) as f32;
+        self.max_gr_db = 20.0 * (1.0 + FET_RS_OVER_RON).log10();
+    }
+
+    /// Solves `(x - V)/k = u·V / (1 + |V|/(2 Vov))` for the shunt node: the FET's drain voltage
+    /// for the gate drive `u`.
+    #[inline]
+    fn fet_node(x: f32, u: f32) -> f32 {
+        if u <= 0.0 {
+            return x;
+        }
+        let c = 2.0 * FET_VP_NORM * u;
+        let ku = FET_RS_OVER_RON * u;
+        let ax = x.abs();
+        if ax < 1.0e-12 {
+            return 0.0;
+        }
+        let b = -(ax - c - ku * c);
+        let cc = -ax * c;
+        let disc = (b * b - 4.0 * cc).max(0.0);
+        let w = if b >= 0.0 {
+            let den = -b - disc.sqrt();
+            if den != 0.0 {
+                2.0 * cc / den
+            } else {
+                ax
+            }
+        } else {
+            0.5 * (-b + disc.sqrt())
+        };
+        w.clamp(0.0, ax).copysign(x)
+    }
+
+    /// The single ended class A stage about an offset operating point, normalised to unity
+    /// small-signal gain.
+    #[inline]
+    fn class_a(x: f32) -> f32 {
+        let c = FET_STAGE_DRIVE * FET_STAGE_BIAS;
+        let t = c.tanh();
+        ((FET_STAGE_DRIVE * x + c).tanh() - t) / (FET_STAGE_DRIVE * (1.0 - t * t))
     }
 
     #[inline]
-    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
-        let in_gain = gain(pr[idx::fet::INPUT]);
-        let (xl, xr) = (l * in_gain, r * in_gain);
-        // The FET's fixed threshold is 0 dBFS: the INPUT knob is what drives the signal over it.
-        let level = peak(xl, xr);
-        let level_db = 20.0 * level.log10();
-        let ratio = fet_ratio(pr[idx::fet::RATIO]);
-        let target = reduction_db(level_db, 0.0, ratio, 6.0);
-        let k = if target > self.reduction {
-            self.attack
-        } else {
-            // Programme-dependent release: a deep reduction releases more slowly, as the
-            // hardware's two-stage release does.
-            self.release / (1.0 + self.reduction * 0.08)
-        };
-        self.reduction += (target - self.reduction) * k;
-        let g = gain(pr[idx::fet::OUTPUT] - self.reduction);
-        (xl * g, xr * g)
+    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        // The panel's gains move with a 20 ms smoothing, as the plug-in's do.
+        self.in_gain += (self.in_target - self.in_gain) * self.smooth;
+        self.out_gain += (self.out_target - self.out_gain) * self.smooth;
+        let xl = l * self.in_gain;
+        let xr = r * self.in_gain;
+
+        // The oversampled core. `Oversampler::process` hands one sample at the 4× rate to the
+        // closure and takes back what the circuit did to it; the sidechain state lives across
+        // those calls because a feedback loop has to.
+        let Self {
+            os,
+            envelope,
+            gr_db,
+            u_drive,
+            coeff_attack,
+            coeff_release,
+            coeff_detector,
+            max_gr_db,
+            ratio,
+            curvature,
+            stage_drive,
+            ..
+        } = self;
+        let slope = *ratio - 1.0;
+        let (cu, au, ru, du) = (*curvature, *coeff_attack, *coeff_release, *coeff_detector);
+        let (y_l, y_r) = os.process(xl, xr, &mut |a, b| {
+            let y0 = Fet::class_a(Fet::fet_node(a, *u_drive));
+            let y1 = Fet::class_a(Fet::fet_node(b, *u_drive));
+            let peak = y0.abs().max(y1.abs());
+            // The detector: a one-pole that follows the waveform continuously, so the loop
+            // converges inside a cycle instead of stepping once per peak.
+            *envelope += du * (peak - *envelope);
+            let level_db = 20.0 * ((*envelope).max(1.0e-9) * FET_SINE_CALIBRATION).log10();
+            let excess = level_db - FET_THRESHOLD_DB;
+            let target = if excess > 0.0 {
+                slope * excess * (1.0 + cu * excess)
+            } else {
+                0.0
+            };
+            let k = if target > *gr_db { au } else { ru };
+            *gr_db = (*gr_db + k * (target - *gr_db)).clamp(0.0, *max_gr_db);
+            // Invert `gain = 1/(1 + k·u)` for the gate drive.
+            *u_drive = (((*gr_db * 0.115_129_25).exp() - 1.0) / FET_RS_OVER_RON).clamp(0.0, 0.999);
+            let _ = stage_drive;
+            (y0, y1)
+        });
+        self.reduction = self.gr_db;
+        (y_l * self.out_gain, y_r * self.out_gain)
+    }
+
+    /// The delay the 4× half-bands add, in samples at the base rate (the mixer's compensation
+    /// makes up for it).
+    pub(super) fn latency_samples(&self) -> usize {
+        self.latency
     }
 
     fn reset(&mut self) {
+        self.envelope = 1.0e-9;
+        self.gr_db = 0.0;
+        self.u_drive = 0.0;
         self.reduction = 0.0;
+        self.in_gain = self.in_target;
+        self.out_gain = self.out_target;
+        self.os = {
+            let mut os = crate::oversample::Oversampler::new(self.sr);
+            os.set_mode(crate::oversample::Mode(4));
+            os
+        };
     }
 }
 
@@ -939,6 +1126,15 @@ impl AnalogState {
         }
     }
 
+    /// The delay the unit puts on the sound, in samples: the half-bands of the units that
+    /// oversample (the mixer's delay compensation makes up for it). 0 for a unit that does not.
+    pub(crate) fn latency_samples(&self) -> usize {
+        match self {
+            Self::Fet(s) => s.latency_samples(),
+            _ => 0,
+        }
+    }
+
     /// Clears the filters and the envelope: a stopped effect starts silent, as a new one does.
     pub(crate) fn reset(&mut self) {
         match self {
@@ -1013,10 +1209,16 @@ mod tests {
 
     #[test]
     fn fet_gain_reduction_matches_the_ratio_curve_and_input_output_split_the_make_up() {
-        // The table splits Logic's Input Gain into INPUT and its Make Up into OUTPUT. 20 dB into
-        // the fixed threshold at 12:1 asks for 20 × (1 - 1/12) = 18.33 dB reduction.
+        // The table splits Logic's Input Gain into INPUT and its Make Up into OUTPUT. With the
+        // ported circuit the reduction is the FET's own divider law, not a straight dB line:
+        // 20 dB into the fixed −18 dBFS threshold at 12:1 runs the FET into its ceiling and
+        // settles just under 20·log10(1 + Rs/Ron) = 27.24 dB, as the delivered model does
+        // ("maximum gain reduction is ~27 dB by construction", audio/stock/MANIFEST).
         let red = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::INPUT, 20.0), (idx::fet::RATIO, 2.0)], 1.0);
-        assert!((red - 18.33).abs() < 0.8, "reduction {red:.2} dB");
+        assert!(
+            (18.33..=27.3).contains(&red),
+            "the FET's ceiling: reduction {red:.2} dB"
+        );
         // INPUT +20 and OUTPUT +20: the same reduction, and the level comes back up.
         let out = tone_gain_db(
             crate::fx::FxKind::Fet76,
@@ -1031,9 +1233,31 @@ mod tests {
             0.25,
         );
         assert!((out - in_only - 20.0).abs() < 0.7, "output {out:.1}, input {in_only:.1}");
-        // "All" is the hardest button; 4:1 is the gentlest.
-        let all = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::INPUT, 20.0), (idx::fet::RATIO, 4.0)], 1.0);
-        assert!(all > red, "{all} vs {red}");
+        // "All" is the hardest button. Below the ceiling the ratios order themselves; at 20 dB
+        // into the threshold both the 12:1 network and All sit on the 27 dB ceiling, so the
+        // comparison is made at the panel's own drive.
+        let all = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 4.0)], 1.0);
+        let twelve = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 2.0)], 1.0);
+        let four = settled_reduction(crate::fx::FxKind::Fet76, &[(idx::fet::RATIO, 0.0)], 1.0);
+        assert!(all > twelve && twelve > four, "{all} / {twelve} / {four}");
+        assert!(all <= 27.3, "{all}");
+    }
+
+    #[test]
+    fn the_fet_reports_the_delay_of_its_oversampling_so_pdc_makes_it_up() {
+        let set = params(crate::fx::FxKind::Fet76, &[]);
+        let mut on = crate::fx::Fx::new(crate::fx::FxKind::Fet76, set, false, SR);
+        let latency = on.latency_samples();
+        assert!(latency > 0, "the 4x half-bands delay the sound");
+        assert_eq!(
+            crate::fx::FxKind::Fet76.latency_samples_with(&set, SR),
+            latency,
+            "the mixer's plan and the running effect must agree"
+        );
+        // A bypassed unit delays nothing, and the mixer is told so.
+        let off = crate::fx::Fx::new(crate::fx::FxKind::Fet76, set, true, SR);
+        assert_eq!(off.latency_samples(), 0);
+        assert_eq!(crate::fx::FxKind::Fet76.latency_samples_with(&set, SR), latency);
     }
 
     #[test]

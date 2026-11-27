@@ -774,6 +774,7 @@ fn usage() {
          \x20                [--write-baseline [path]]\n\
          \x20                [--dump <path.json>]\n\
          \x20                [--against <path.json>]\n\
+         \x20                [--ref <unit>]   (against audio/stock/analog-ref)\n\
          units: {}",
         UNITS
             .iter()
@@ -790,6 +791,7 @@ fn main() {
     let mut write_baseline: Option<String> = None;
     let mut dump: Option<String> = None;
     let mut against: Option<String> = None;
+    let mut against_ref: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -803,6 +805,10 @@ fn main() {
             }
             "--against" if i + 1 < args.len() => {
                 against = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--ref" if i + 1 < args.len() => {
+                against_ref = Some(args[i + 1].clone());
                 i += 2;
             }
             "--dump" if i + 1 < args.len() => {
@@ -867,6 +873,13 @@ fn main() {
         let text = serde_json::to_string_pretty(&json).expect("the measurements serialise");
         std::fs::write(&path, text).expect("the dump is written");
         println!("render dump written to {path}");
+    }
+    if let Some(unit_id) = against_ref {
+        let ok = compare_reference(&unit_id);
+        if !ok {
+            std::process::exit(1);
+        }
+        return;
     }
     if let Some(path) = against {
         let text = match std::fs::read_to_string(&path) {
@@ -934,4 +947,235 @@ fn main() {
             );
         }
     }
+}
+
+// ------------------------------------------------------------------ against the delivered plug-ins
+//
+// `audio/stock/render_ref.py` renders the same four signals through the installed NullLab
+// plug-ins and writes `audio/stock/analog-ref/<unit>/measurements.json` plus the output WAVs.
+// This mode renders our unit through *those* signals with *those* settings and prints the
+// deltas, so a port is judged by his numbers rather than by our own baseline.
+
+/// The reference tree: `POWAVE_ANALOG_REF`, else `../audio/stock/analog-ref` from the repo.
+fn ref_root() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("POWAVE_ANALOG_REF") {
+        return std::path::PathBuf::from(dir);
+    }
+    std::path::PathBuf::from("../audio/stock/analog-ref")
+}
+
+/// The reference signals' levels, as `render_ref.py` uses them.
+const REF_LEVELS_DB: [i32; 9] = [-40, -36, -30, -24, -18, -12, -6, -3, 0];
+/// One step is this long, and there is a gap this long after it.
+const REF_STEP_SECS: f64 = 0.5;
+const REF_GAP_SECS: f64 = 0.1;
+/// The sines are this long, and the gain reduction is read from the last 200 ms of each step.
+const REF_SINE_SECS: f64 = 2.0;
+
+/// The stepped signal exactly as `render_ref.py` makes it: 1 kHz steps with gaps, so one step's
+/// release does not pollute the next measurement.
+fn ref_step_signal() -> Vec<f32> {
+    let mut out = Vec::new();
+    for db in REF_LEVELS_DB {
+        out.extend(sine(PROBE_HZ, f64::from(db), REF_STEP_SECS));
+        out.extend(std::iter::repeat_n(0.0f32, (REF_GAP_SECS * SR) as usize));
+    }
+    out
+}
+
+/// The gain reduction per step of the reference signal: input RMS minus output RMS over each
+/// step's last 200 ms, which is what `measure_steps` in `render_ref.py` does.
+fn ref_step_gr(signal: &[f32], rendered: &[f32]) -> Vec<f64> {
+    let step = (REF_STEP_SECS * SR) as usize;
+    let gap = (REF_GAP_SECS * SR) as usize;
+    let window = (0.2 * SR) as usize;
+    REF_LEVELS_DB
+        .iter()
+        .enumerate()
+        .map(|(k, _)| {
+            let begin = k * (step + gap);
+            let w0 = begin + step - window;
+            let w1 = begin + step;
+            if w1 > rendered.len() || w1 > signal.len() {
+                return 0.0;
+            }
+            db(rms(&signal[w0..w1])) - db(rms(&rendered[w0..w1]))
+        })
+        .collect()
+}
+
+/// The amplitude of the DFT at `hz` over a Hann-windowed stretch, and the largest of the seven
+/// bins around it (`render_ref.py` takes `max` over ±3 bins to tolerate window leakage).
+fn dft_band_max(x: &[f32], hz: f64) -> f64 {
+    let n = x.len();
+    if n == 0 {
+        return 0.0;
+    }
+    let bin = SR / n as f64;
+    let mut best = 0.0f64;
+    for k in -3..=3 {
+        let f = hz + k as f64 * bin;
+        let w = std::f64::consts::TAU * f / SR;
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (i, v) in x.iter().enumerate() {
+            let hann = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos();
+            re += hann * f64::from(*v) * (w * i as f64).cos();
+            im += hann * f64::from(*v) * (w * i as f64).sin();
+        }
+        best = best.max(re.hypot(im));
+    }
+    best
+}
+
+/// The harmonic profile exactly as `harmonic_profile` in `render_ref.py` computes it: harmonics
+/// 1–5 relative to the fundamental, each the band maximum, over the whole render.
+fn ref_harmonics(x: &[f32]) -> Vec<f64> {
+    let amps: Vec<f64> = (1..=5).map(|k| dft_band_max(x, PROBE_HZ * f64::from(k))).collect();
+    let fundamental = amps[0].max(1e-12);
+    amps.iter().map(|a| db(a / fundamental)).collect()
+}
+
+/// The parameter setup that corresponds to the delivered plug-in's defaults, which is what the
+/// reference renders were made at (its `measurements.json` records them as normalised values).
+/// The attack and release steps are the nearest of our seven to his continuous defaults
+/// (0.12 ms and 300 ms).
+fn reference_params(unit: &str) -> Option<[f32; MAX_FX_PARAMS]> {
+    let (kind, set): (FxKind, &[(usize, f32)]) = match unit {
+        "fet_76" => (
+            FxKind::Fet76,
+            &[
+                (idx::fet::INPUT, 0.0),
+                (idx::fet::OUTPUT, 0.0),
+                (idx::fet::RATIO, 0.0),
+                (idx::fet::ATTACK, 3.0),  // 0.13 ms, his default is 0.12
+                (idx::fet::RELEASE, 2.0), // 285 ms, his default is 300
+            ],
+        ),
+        // The units not ported yet are measured with their panel defaults.
+        "opto_2a" => (FxKind::Opto2a, &[]),
+        "bus_comp" => (FxKind::BusVca, &[]),
+        "classic_vca" => (FxKind::ClassicVca, &[]),
+        "console_pre" => (FxKind::ConsoleEq, &[]),
+        _ => return None,
+    };
+    let mut params = kind.defaults();
+    for (i, v) in set {
+        params[*i] = *v;
+    }
+    Some(params)
+}
+
+/// `--ref <unit>`: our unit against the delivered plug-in's own renders.
+fn compare_reference(unit: &str) -> bool {
+    let Some(params) = reference_params(unit) else {
+        eprintln!("no reference setup for {unit}");
+        return false;
+    };
+    // The reference tree names the units as his plug-in folders do (`fet_76`).
+    let our_id = match unit {
+        "fet_76" => "fet76",
+        "opto_2a" => "opto2a",
+        "bus_comp" => "busvca",
+        "classic_vca" => "classicvca",
+        "console_pre" => "console73",
+        "graphic_eq" => "graphic560",
+        "tube_eq" => "pulteq",
+        other => other,
+    };
+    let Some(kind) = UNITS.iter().find(|u| u.id == our_id).map(|u| u.kind) else {
+        eprintln!("unknown unit {unit}");
+        return false;
+    };
+    let dir = ref_root().join(unit);
+    let path = dir.join("measurements.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("cannot read {}", path.display());
+        return false;
+    };
+    let Ok(reference) = serde_json::from_str::<Value>(&text) else {
+        eprintln!("{} is not JSON", path.display());
+        return false;
+    };
+    // The same four signals; `noise_-18` cannot be reproduced (numpy's RNG), so it is skipped.
+    let step_in = ref_step_signal();
+    let step_out = render(kind, params, false, &step_in);
+    let sine_12_in = sine(PROBE_HZ, -12.0, REF_SINE_SECS);
+    let sine_12_out = render(kind, params, false, &sine_12_in);
+    let sine_3_in = sine(PROBE_HZ, -3.0, REF_SINE_SECS);
+    let sine_3_out = render(kind, params, false, &sine_3_in);
+    let bypass = render(kind, params, true, &sine_12_in);
+    let bypass_exact = bypass == sine_12_in;
+
+    let mut ok = bypass_exact;
+    println!("{unit}: our unit against the delivered plug-in's renders ({})", path.display());
+    println!(
+        "bypass: {}",
+        if bypass_exact {
+            "byte-identical to the input"
+        } else {
+            "NOT the input"
+        }
+    );
+    // Gain reduction per step.
+    let our_gr = ref_step_gr(&step_in, &step_out);
+    println!("\n  step           ref GR   ours   delta");
+    for (k, level) in REF_LEVELS_DB.iter().enumerate() {
+        let want = reference["signals"]["step"]["steps"]
+            .as_array()
+            .and_then(|a| a.iter().find(|s| s["in_db"].as_i64() == Some(i64::from(*level))))
+            .and_then(|s| s["gr_db"].as_f64())
+            .unwrap_or(0.0);
+        let got = our_gr[k];
+        let d = (got - want).abs();
+        if d > 0.5 {
+            ok = false;
+        }
+        println!(
+            "  {level:>4} dBFS  {want:>8.2} {got:>7.2} {d:>7.2}{}",
+            if d > 0.5 { "  FAIL" } else { "" }
+        );
+    }
+    // Harmonics on the two sines.
+    for (name, r_out) in [("sine_-12", &sine_12_out), ("sine_-3", &sine_3_out)] {
+        let ours = ref_harmonics(r_out);
+        println!("\n  {name}: harmonics rel. fundamental (dB)");
+        for (k, harmonic) in ["h1", "h2", "h3", "h4", "h5"].iter().enumerate() {
+            let want = reference["signals"][name]["harmonics_db"][harmonic]
+                .as_f64()
+                .unwrap_or(0.0);
+            let got = ours[k];
+            let d = (got - want).abs();
+            if k > 0 && d > 3.0 {
+                ok = false;
+            }
+            println!(
+                "  {harmonic:<3} ref {want:>8.2}  ours {got:>8.2}  delta {d:>6.2}{}",
+                if k > 0 && d > 3.0 { "  FAIL" } else { "" }
+            );
+        }
+    }
+    // Level at the two sines.
+    for (name, input, rendered) in [
+        ("sine_-12", &sine_12_in, &sine_12_out),
+        ("sine_-3", &sine_3_in, &sine_3_out),
+        ("step", &step_in, &step_out),
+    ] {
+        let want_in = reference["signals"][name]["in_rms_db"].as_f64().unwrap_or(0.0);
+        let want_out = reference["signals"][name]["out_rms_db"].as_f64().unwrap_or(0.0);
+        let (got_in, got_out) = (db(rms(input)), db(rms(rendered)));
+        println!(
+            "\n  {name:<8} ref in {want_in:>7.2} out {want_out:>7.2} (GR {:>5.2}) | ours in {got_in:>7.2} out {got_out:>7.2} (GR {:>5.2})",
+            want_in - want_out,
+            got_in - got_out
+        );
+    }
+    println!(
+        "\n{unit}: {}",
+        if ok {
+            "inside the contract (GR 0.5 dB per step, harmonics 3 dB to the 5th)"
+        } else {
+            "OUTSIDE the contract"
+        }
+    );
+    ok
 }
