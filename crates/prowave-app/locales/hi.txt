@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = {} स्टेम आयात किए गए
 Import Selected = चयनित आयात करें
 Linear Phase = रैखिक फेज़
+Disable Plug-in = प्लग-इन अक्षम करें
+Enable Plug-in = प्लग-इन सक्षम करें
+That plug-in is disabled; enable it to open its window. = यह प्लग-इन अक्षम है; इसकी विंडो खोलने के लिए इसे सक्षम करें।
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = अक्षम: प्लग-इन लोड नहीं है और कोई मेमोरी नहीं लेता; इसकी सेटिंग्स सुरक्षित रहती हैं।

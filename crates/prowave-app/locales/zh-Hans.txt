@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = 已导入 {} 条分轨
 Import Selected = 导入所选
 Linear Phase = 线性相位
+Disable Plug-in = 停用插件
+Enable Plug-in = 启用插件
+That plug-in is disabled; enable it to open its window. = 此插件已停用；启用后才能打开其窗口。
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = 已停用：插件未加载，不占用内存；其设置保留。

@@ -70,6 +70,10 @@ struct Slot {
     /// The catalog generation (see [`Rack::generation`]) at which a missing plug-in was last
     /// found installed and tried: it is not tried again until the catalog changes.
     checked: Option<u64>,
+    /// Disabled (Q17): the user turned the plug-in off so its memory goes back. The instance is
+    /// dropped and the slot will not load again until it is enabled (a chain build that asks
+    /// for it gets a pass-through), while `saved` keeps its settings for the day it comes back.
+    disabled: bool,
     /// Run this plug-in inside Pro Wave, as Logic does. In-process is the default because that
     /// is what gives a plug-in its GPU path and avoids a process round-trip per 128-frame
     /// block; the price is that a crash takes Pro Wave with it, so a plug-in can be put in a
@@ -255,6 +259,7 @@ pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
         instance: None,
         rate: 0.0,
         loading: None,
+        disabled: false,
         saved,
         error: None,
         pending_editor: None,
@@ -295,6 +300,78 @@ pub fn state(plugin: u32) -> Option<Vec<u8>> {
     // A plug-in that crashed has no answer: what was last put aside stands in.
     let (instance, saved) = with_slot(plugin, |slot| (slot.instance.clone(), slot.saved.clone()))?;
     instance.and_then(|i| i.save_state()).or(saved)
+}
+
+/// Whether plug-in `plugin` is loaded now: its instance is in the session and its memory is
+/// taken. A disabled plug-in, one that is missing, and one that has not been played yet are not.
+pub fn is_loaded(plugin: u32) -> bool {
+    with_slot(plugin, |slot| slot.instance.is_some()).unwrap_or(false)
+}
+
+/// Whether plug-in `plugin` is **disabled** (Q17): turned off so it leaves memory, rather than
+/// bypassed, which keeps it loaded.
+pub fn is_disabled(plugin: u32) -> bool {
+    with_slot(plugin, |slot| slot.disabled).unwrap_or(false)
+}
+
+/// Disables plug-in `plugin` (Q17, Studio One's Deactivate): its state is put aside, the
+/// instance is dropped — the memory goes back as soon as the engine's chain that held a handle
+/// on it is rebuilt, which the caller's chain change does next frame — and the slot keeps the
+/// plug-in, its number and its settings. Returns false for a number the rack does not have.
+pub fn disable(plugin: u32) -> bool {
+    let index = match (plugin as usize).checked_sub(1) {
+        Some(index) => index,
+        None => return false,
+    };
+    // The state is read before the instance goes: a disabled plug-in that is enabled again,
+    // or a project saved while it is disabled, has to come back exactly as it was.
+    let saved = {
+        let rack = rack();
+        let Some(slot) = rack.slots.get(index) else {
+            return false;
+        };
+        slot.instance
+            .as_ref()
+            .and_then(Instance::save_state)
+            .or_else(|| slot.saved.clone())
+    };
+    let mut rack = rack();
+    let Some(slot) = rack.slots.get_mut(index) else {
+        return false;
+    };
+    slot.instance = None;
+    slot.loading = None;
+    slot.rate = 0.0;
+    slot.error = None;
+    slot.disabled = true;
+    if saved.is_some() {
+        slot.saved = saved;
+    }
+    true
+}
+
+/// Enables plug-in `plugin` again (Q17): the slot is no longer disabled, so the next chain build
+/// loads it at the engine's sample rate with the state [`disable`] kept. Returns false for a
+/// number the rack does not have.
+pub fn enable(plugin: u32) -> bool {
+    let mut rack = rack();
+    let index = match (plugin as usize).checked_sub(1) {
+        Some(index) => index,
+        None => return false,
+    };
+    let Some(slot) = rack.slots.get_mut(index) else {
+        return false;
+    };
+    if !slot.disabled {
+        return true;
+    }
+    slot.disabled = false;
+    slot.refused = false;
+    slot.checked = None;
+    slot.error = None;
+    rack.revision += 1;
+    rack.wake();
+    true
 }
 
 /// The delay plug-in `plugin` puts on the sound, in samples: its own and the block the engine
@@ -391,6 +468,10 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
         let index = (plugin as usize).checked_sub(1)?;
         let generation = rack.generation;
         let slot = rack.slots.get_mut(index)?;
+        // Disabled (Q17): nothing is loaded and nothing is started, whoever asks.
+        if slot.disabled {
+            return None;
+        }
         // Refused once, and asked for again by a frame that is building its chain: no second
         // attempt. There is nothing to load, and trying again here is what made the storm.
         if slot.refused && slot.instance.is_none() {
@@ -1506,6 +1587,55 @@ mod tests {
         assert_eq!(latency_samples(plugin), PLUGIN_BLOCK);
     }
 
+    /// The CLAP fixture this repository builds (`prowave_plugin_host::test_fixture_path`), or
+    /// `None` on a build without a C compiler: the test then has no real plug-in to unload.
+    fn real_plug_in() -> Option<PluginInfo> {
+        let path = prowave_plugin_host::test_fixture_path()?;
+        let found = prowave_plugin_host::scan_file(Format::Clap, std::path::Path::new(path)).ok()?;
+        found.into_iter().next()
+    }
+
+    #[test]
+    fn a_disabled_plug_in_leaves_memory_and_comes_back_with_its_settings() {
+        let _slot_tests = slot_tests();
+        let Some(fixture) = real_plug_in() else {
+            return;
+        };
+        let plugin = add(&fixture, None);
+        // The engine asks for it while building a chain: in tests that loads it here.
+        let loaded = fx(plugin, false, 48_000.0);
+        assert!(is_loaded(plugin), "the fixture loaded");
+        assert!(loaded.latency_samples() > 0);
+        let kept = state(plugin);
+        assert!(kept.as_ref().is_some_and(|s| !s.is_empty()), "it has a state");
+
+        // Q17: disabling drops the instance (the memory goes back) and keeps the settings.
+        assert!(disable(plugin));
+        assert!(is_disabled(plugin));
+        assert!(!is_loaded(plugin), "the instance is gone");
+        assert_eq!(state(plugin), kept, "what the plug-in was is kept");
+        // Asking for it while it is disabled starts nothing, whoever asks.
+        let passthrough = fx(plugin, false, 48_000.0);
+        assert!(!is_loaded(plugin), "a disabled plug-in is not loaded by a chain build");
+        assert_eq!(passthrough.latency_samples(), PLUGIN_BLOCK, "a pass-through");
+
+        // Enabling it lets the next chain build load it again, with the state it had.
+        assert!(enable(plugin));
+        assert!(!is_disabled(plugin));
+        let _ = fx(plugin, false, 48_000.0);
+        assert!(is_loaded(plugin), "enabled, it loads again");
+        assert_eq!(state(plugin), kept, "with the settings it had");
+    }
+
+    #[test]
+    fn disable_and_enable_ignore_a_number_the_rack_does_not_have() {
+        assert!(!disable(0));
+        assert!(!disable(u32::MAX));
+        assert!(!enable(0));
+        assert!(!is_loaded(0));
+        assert!(!is_disabled(0));
+    }
+
     #[test]
     fn an_unknown_number_is_a_plain_plug_in() {
         assert_eq!(name(0), "Plug-in");
@@ -1554,6 +1684,7 @@ mod tests {
             instance: None,
             rate: 0.0,
             loading: None,
+            disabled: false,
             saved: Some(vec![9]),
             error: error.map(str::to_string),
             pending_editor: None,

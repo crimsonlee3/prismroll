@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = tuotu {} stemiä
 Import Selected = Tuo valitut
 Linear Phase = Lineaarinen vaihe
+Disable Plug-in = Poista lisäosa käytöstä
+Enable Plug-in = Ota lisäosa käyttöön
+That plug-in is disabled; enable it to open its window. = Tämä lisäosa on poistettu käytöstä; ota se käyttöön avataksesi sen ikkunan.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Pois käytöstä: lisäosa ei ole ladattu eikä vie muistia; sen asetukset säilyvät.

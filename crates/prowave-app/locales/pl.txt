@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = zaimportowano {} stemów
 Import Selected = Importuj zaznaczone
 Linear Phase = Faza liniowa
+Disable Plug-in = Wyłącz wtyczkę
+Enable Plug-in = Włącz wtyczkę
+That plug-in is disabled; enable it to open its window. = Ta wtyczka jest wyłączona; włącz ją, aby otworzyć jej okno.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Wyłączona: wtyczka nie jest wczytana i nie zajmuje pamięci; jej ustawienia są zachowane.

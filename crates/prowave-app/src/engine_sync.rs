@@ -293,6 +293,17 @@ pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
         inserts
             .iter()
             .map(|i| {
+                // Disabled (Q17): the slot keeps its place in the chain — so effect automation
+                // lanes and the window's slot numbers do not move — but it is a pass-through
+                // that holds nothing: a hosted plug-in is not asked for, so it is not loaded.
+                if i.disabled {
+                    return Fx::new(
+                        prowave_engine::FxKind::Plugin,
+                        [0.0; prowave_engine::MAX_FX_PARAMS],
+                        true,
+                        sample_rate,
+                    );
+                }
                 if i.hosted != 0 {
                     crate::hosted_plugins::fx(i.hosted, i.bypass, sample_rate)
                 } else {
@@ -388,7 +399,7 @@ fn latency_of(t: &Track, sample_rate: f32) -> usize {
 pub(crate) fn latency_of_with(t: &Track, sample_rate: f32, hosted_block: usize) -> usize {
     t.inserts
         .iter()
-        .filter(|i| !i.bypass)
+        .filter(|i| !i.bypass && !i.disabled)
         .map(|i| {
             if i.hosted != 0 {
                 crate::hosted_plugins::latency_samples_with_block(i.hosted, hosted_block)
@@ -1518,10 +1529,10 @@ impl EngineSync {
             let rebuild = relinked && want.iter().any(|x| x.hosted != 0);
             let same_kinds = !rebuild
                 && self.fx[i].len() == want.len()
-                && self.fx[i]
-                    .iter()
-                    .zip(want)
-                    .all(|(a, b)| a.kind == b.kind && a.plugin == b.plugin && a.hosted == b.hosted);
+                && self.fx[i].iter().zip(want).all(|(a, b)| {
+                    a.kind == b.kind && a.plugin == b.plugin && a.hosted == b.hosted
+                        && a.disabled == b.disabled
+                });
             if !same_kinds {
                 let chain = chain_of(want, sr);
                 if !self.send(Command::SetInserts {
@@ -1536,6 +1547,13 @@ impl EngineSync {
             } else {
                 for (slot, (have, w)) in self.fx[i].iter_mut().zip(want).enumerate() {
                     if have == w {
+                        continue;
+                    }
+                    // The engine's slot is a pass-through while the insert is disabled (its
+                    // settings are sent by the rebuild that enables it again); moving its
+                    // parameters now would talk to the wrong effect.
+                    if w.disabled {
+                        *have = *w;
                         continue;
                     }
                     let cmd = Command::SetFx {
@@ -1617,11 +1635,12 @@ impl EngineSync {
         let rebuild = relinked && want.iter().any(|x| x.hosted != 0);
         let same_kinds = !rebuild
             && self.master_fx.len() == want.len()
-            && self
-                .master_fx
-                .iter()
-                .zip(want)
-                .all(|(a, b)| a.kind == b.kind && a.plugin == b.plugin && a.hosted == b.hosted);
+            && self.master_fx.iter().zip(want).all(|(a, b)| {
+                a.kind == b.kind
+                    && a.plugin == b.plugin
+                    && a.hosted == b.hosted
+                    && a.disabled == b.disabled
+            });
         if !same_kinds {
             if !self.send(Command::SetMasterInserts(chain_of(want, sr))) {
                 return false;
@@ -1633,6 +1652,10 @@ impl EngineSync {
         }
         for (slot, (have, w)) in self.master_fx.iter_mut().zip(want).enumerate() {
             if have == w {
+                continue;
+            }
+            if w.disabled {
+                *have = *w;
                 continue;
             }
             let cmd = Command::SetFx {
@@ -3338,6 +3361,48 @@ mod tests {
             "the clean strip waits for the chain, the length PDC gave it"
         );
         assert_eq!(peak_at(&both), reported, "the mix lands on one sample");
+    }
+
+    #[test]
+    fn a_disabled_insert_passes_the_sound_and_takes_no_latency() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = impulse_project(dir.path(), 1);
+        // What the strip makes with no effects at all.
+        let clean = render_captured(&p, 0.5).0;
+
+        // Q17: disabled, the chain holds a pass-through instead of the units, and PDC has
+        // nothing to make up.
+        p.tracks[0].inserts = the_new_dsp_chain();
+        for insert in &mut p.tracks[0].inserts {
+            insert.disabled = true;
+        }
+        assert_eq!(
+            latency_of_with(&p.tracks[0], OUT_RATE as f32, PLUGIN_BLOCK),
+            0,
+            "a disabled insert delays nothing"
+        );
+        let disabled = render_captured(&p, 0.5).0;
+        assert_eq!(
+            disabled, clean,
+            "the sound is exactly what the strip makes with no effects at all"
+        );
+    }
+
+    #[test]
+    fn enabling_a_disabled_insert_brings_the_units_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = impulse_project(dir.path(), 1);
+        p.tracks[0].inserts = the_new_dsp_chain();
+        let running = render_captured(&p, 0.5).0;
+        for insert in &mut p.tracks[0].inserts {
+            insert.disabled = true;
+        }
+        let _ = render_captured(&p, 0.5);
+        for insert in &mut p.tracks[0].inserts {
+            insert.disabled = false;
+        }
+        let again = render_captured(&p, 0.5).0;
+        assert_eq!(again, running, "enabling runs the same units, sample for sample");
     }
 
     #[test]

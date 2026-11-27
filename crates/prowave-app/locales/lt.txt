@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = importuota {} stemų
 Import Selected = Importuoti pasirinktus
 Linear Phase = Tiesinė fazė
+Disable Plug-in = Išjungti papildinį
+Enable Plug-in = Įjungti papildinį
+That plug-in is disabled; enable it to open its window. = Šis papildinys išjungtas; įjunkite jį, kad atidarytumėte jo langą.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Išjungta: papildinys neįkeltas ir neužima atminties; jo nuostatos išsaugomos.

@@ -324,6 +324,7 @@ fn insert_doc(track: usize, slot: usize, s: &crate::model::Insert) -> prowave_pr
     prowave_project::InsertDoc {
         kind: s.name().into(),
         bypass: s.bypass,
+        disabled: s.disabled,
         params: s.params[..used].to_vec(),
         ir_file: s.ir_file.and_then(crate::ir_files::to_doc),
         plugin: hosted.or_else(|| s.plugin.and_then(crate::plugins::to_doc)),
@@ -400,6 +401,7 @@ fn inserts_from_fx_docs(
             Some(crate::model::Insert {
                 kind,
                 bypass: d.bypass,
+                disabled: d.disabled,
                 params: kind.clamp_params(params),
                 // Only a Space Designer plays an impulse-response file.
                 ir_file: d
@@ -3356,6 +3358,37 @@ pub(crate) mod tests {
         doc.tracks[0].drums = None;
         let (n, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
         assert_eq!(n.tracks[0].drums, None);
+    }
+
+    #[test]
+    fn a_disabled_insert_is_saved_disabled_and_a_file_without_the_flag_is_enabled() {
+        use prowave_engine::FxKind;
+        let here = (Path::new("."), egui::Context::default());
+        let mut p = Project::demo();
+        let mut fet = crate::model::Insert::new(FxKind::Fet76);
+        fet.disabled = true;
+        p.tracks[0].inserts = vec![fet, crate::model::Insert::new(FxKind::Gate)];
+        let (doc, _) = to_doc(&p);
+        assert!(doc.tracks[0].fx[0].disabled, "Q17: the file says so");
+        assert!(!doc.tracks[0].fx[1].disabled);
+
+        let (q, _) = from_doc(&doc, here.0, &here.1);
+        assert!(q.tracks[0].inserts[0].disabled, "and opening it keeps it");
+        assert!(!q.tracks[0].inserts[1].disabled);
+
+        // A file written before the flag existed has every insert enabled, and a file with
+        // nothing disabled does not grow the flag: serde reads a missing one as false.
+        let mut older = doc.clone();
+        older.tracks[0].fx[0].disabled = false;
+        let json = serde_json::to_string(&older).expect("the file writes");
+        assert!(
+            !json.contains("\"disabled\""),
+            "the flag is left out when false"
+        );
+        let loaded: prowave_project::ProjectDoc =
+            serde_json::from_str(&json).expect("the file reads");
+        let (r, _) = from_doc(&loaded, here.0, &here.1);
+        assert!(!r.tracks[0].inserts[0].disabled);
     }
 
     #[test]

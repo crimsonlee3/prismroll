@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = імпортовано {} стемів
 Import Selected = Імпортувати вибрані
 Linear Phase = Лінійна фаза
+Disable Plug-in = Вимкнути плагін
+Enable Plug-in = Увімкнути плагін
+That plug-in is disabled; enable it to open its window. = Цей плагін вимкнено; увімкніть його, щоб відкрити вікно.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Вимкнено: плагін не завантажено, і він не займає пам'ять; його налаштування збережено.

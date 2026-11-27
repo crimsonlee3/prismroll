@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = importerte {} stems
 Import Selected = Importer valgte
 Linear Phase = Lineær fase
+Disable Plug-in = Slå av pluginen
+Enable Plug-in = Slå på pluginen
+That plug-in is disabled; enable it to open its window. = Denne pluginen er slått av; slå den på for å åpne vinduet.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Avslått: pluginen er ikke lastet og bruker ikke minne; innstillingene beholdes.

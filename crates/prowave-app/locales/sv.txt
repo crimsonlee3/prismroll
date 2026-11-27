@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = importerade {} stems
 Import Selected = Importera valda
 Linear Phase = Linjär fas
+Disable Plug-in = Inaktivera plugin
+Enable Plug-in = Aktivera plugin
+That plug-in is disabled; enable it to open its window. = Den här pluginen är inaktiverad; aktivera den för att öppna fönstret.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Inaktiverad: pluginen är inte laddad och tar inget minne; inställningarna sparas.

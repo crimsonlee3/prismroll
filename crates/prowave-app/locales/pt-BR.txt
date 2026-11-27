@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = {} stems importados
 Import Selected = Importar selecionados
 Linear Phase = Fase linear
+Disable Plug-in = Desativar o plug-in
+Enable Plug-in = Ativar o plug-in
+That plug-in is disabled; enable it to open its window. = Este plug-in está desativado; ative-o para abrir a janela.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Desativado: o plug-in não está carregado e não usa memória; as configurações são mantidas.

@@ -357,6 +357,12 @@ pub struct TrackDoc {
     pub freeze: Option<FreezeDoc>,
 }
 
+/// Whether a flag is false, so serde leaves it out of the file (a file written before the flag
+/// existed loads it as false).
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 /// One effect of a channel strip: its kind ("Channel EQ", "Compressor", "Space D", "Tape Delay",
 /// "Chorus", "Phaser", "Overdrive" or "Filter"), whether it is bypassed and its settings.
 ///
@@ -367,6 +373,11 @@ pub struct TrackDoc {
 pub struct InsertDoc {
     pub kind: String,
     pub bypass: bool,
+    /// The insert is **disabled** (Studio One's Deactivate, Q17): its plug-in is not loaded,
+    /// so none of its memory is in use, and the slot passes the sound through. Different from
+    /// `bypass`, which keeps the plug-in loaded and its memory taken. Missing in older files.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
     pub params: Vec<f32>,
     /// A Space Designer's impulse-response file (its path), when it plays one.
     pub ir_file: Option<String>,

@@ -735,6 +735,13 @@ pub fn installed(format: Format) -> Vec<PathBuf> {
     out
 }
 
+/// The path of the tiny CLAP plug-in this crate's build script compiles for the tests, or
+/// `None` when the build had no C compiler. Other crates' tests use it to host a real plug-in
+/// (Q17 measures a plug-in leaving memory).
+pub fn test_fixture_path() -> Option<&'static str> {
+    option_env!("CLAP_FIXTURE")
+}
+
 /// The audio effects inside one CLAP or VST3 file. This loads the file and runs its code.
 pub fn scan_file(format: Format, path: &Path) -> Result<Vec<PluginInfo>, Error> {
     match format {

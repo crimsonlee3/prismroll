@@ -1951,6 +1951,8 @@ enum InsertAct {
     Replace(Insert),
     Remove,
     Bypass,
+    /// Q17: unload the plug-in (or stand the effect down) without losing the slot.
+    Disable,
     Open,
     /// A hosted plug-in as its sliders (Logic: View > Controls) instead of its own window.
     Controls,
@@ -1971,7 +1973,8 @@ fn strip_inserts(p: &Project, i: usize) -> &[Insert] {
 }
 
 /// The fill of a filled Audio FX slot. Bypass or silence wins over a missing plug-in: a slot
-/// that makes no sound is grey whether or not its plug-in is installed.
+/// that makes no sound is grey whether or not its plug-in is installed. A disabled slot is the
+/// darkest of them, and says so with a slash across it (see `insert_slot`).
 fn insert_fill(off: bool, missing: bool) -> Color32 {
     if off {
         PLUGIN_OFF
@@ -2036,6 +2039,24 @@ fn refused_note(plugin: u32) -> String {
     note
 }
 
+/// What the hover text of a **disabled** slot says (Q17): that it is off, that its memory is
+/// free, and — when it is a plug-in — which one it is.
+fn disabled_note(plugin: u32) -> String {
+    let mut note = tr("Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept.")
+        .to_string();
+    if plugin != 0 {
+        if let Some(info) = crate::hosted_plugins::info(plugin) {
+            let known: Vec<&str> = [info.name.as_str(), info.vendor.as_str()]
+                .into_iter()
+                .filter(|text| !text.is_empty())
+                .collect();
+            note.push('\n');
+            note.push_str(&known.join(" \u{b7} "));
+        }
+    }
+    note
+}
+
 /// One Audio FX slot of strip `i`, as in Logic: the effect in it (blue, grey when bypassed or
 /// silenced), or the empty slot after the last (half height). Pointing at a filled slot shows
 /// the Bypass button on its left and the menu arrows on its right. Clicking a filled slot opens
@@ -2062,7 +2083,8 @@ fn insert_slot(
     }
     let state = crate::freeze::strip_state(p, i);
     let frozen = !state.controls_live();
-    let off = have.is_some_and(|fx| inactive || fx.bypass || frozen);
+    let disabled = have.is_some_and(|fx| fx.disabled);
+    let off = have.is_some_and(|fx| inactive || fx.bypass || fx.disabled || frozen);
     let missing =
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
     let refused =
@@ -2100,10 +2122,21 @@ fn insert_slot(
     match have {
         Some(fx) => {
             slot(g, r, fx.name(), insert_fill(off, missing || refused || crashed), ink);
-            if hover || fx.bypass {
+            if disabled {
+                // Q17: a disabled slot is not merely bypassed — the plug-in is not in memory.
+                // A slash across it and the power glyph below say so at a glance.
+                g.line_segment(
+                    [
+                        pos2(r.left() + 2.0, r.bottom() - 2.0),
+                        pos2(r.right() - 2.0, r.top() + 2.0),
+                    ],
+                    Stroke::new(1.0, palette::palette().label.gamma_multiply(0.8)),
+                );
+            }
+            if hover || fx.bypass || disabled {
                 // The Bypass (power) button.
                 let c = power.center();
-                let col = if fx.bypass {
+                let col = if fx.bypass || disabled {
                     palette::palette().label
                 } else {
                     Color32::WHITE
@@ -2134,7 +2167,9 @@ fn insert_slot(
         }
         None => slot(g, shown, "", slot_empty(), palette::palette().text),
     }
-    if let (true, Some(fx)) = (missing, have) {
+    if let (true, Some(fx)) = (disabled, have) {
+        resp.clone().on_hover_text(disabled_note(fx.hosted));
+    } else if let (true, Some(fx)) = (missing, have) {
         resp.clone().on_hover_text(missing_note(fx.hosted));
     } else if let (true, Some(fx)) = (crashed, have) {
         resp.clone().on_hover_text(crashed_note(fx.hosted));
@@ -2275,6 +2310,16 @@ fn insert_slot(
             }
             if ui.selectable_label(fx.bypass, tr("Bypass")).clicked() {
                 act = Some(InsertAct::Bypass);
+                ui.close();
+            }
+            // Q17: disable, so the plug-in leaves memory — a different thing from bypass.
+            let label = if fx.disabled {
+                tr("Enable Plug-in")
+            } else {
+                tr("Disable Plug-in")
+            };
+            if ui.button(label).clicked() {
+                act = Some(InsertAct::Disable);
                 ui.close();
             }
             ui.add_enabled_ui(k > 0, |ui| {
@@ -2476,6 +2521,30 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
             };
         }
         InsertAct::Bypass if filled => inserts[k].bypass = !inserts[k].bypass,
+        InsertAct::Disable if filled => {
+            let disabled = !inserts[k].disabled;
+            inserts[k].disabled = disabled;
+            if inserts[k].hosted != 0 {
+                // A hosted plug-in is unloaded so its memory goes back; enabling it lets the
+                // next chain build load it again with the state `disable` kept (Q17).
+                if disabled {
+                    crate::hosted_plugins::disable(inserts[k].hosted);
+                } else {
+                    crate::hosted_plugins::enable(inserts[k].hosted);
+                }
+            }
+            if disabled && v.fx_window == Some((i, k)) {
+                v.fx_window = None;
+                v.plugin_controls = false;
+            }
+        }
+        InsertAct::Open | InsertAct::Controls if filled && inserts[k].disabled => {
+            // Its window would need the plug-in loaded, which is the one thing a disabled slot
+            // does not do (Q17); say so instead of silently loading it back.
+            v.notice = Some(
+                tr("That plug-in is disabled; enable it to open its window.").to_string(),
+            );
+        }
         InsertAct::Open | InsertAct::Controls if filled => {
             v.fx_window = Some((i, k));
             v.plugin_controls = matches!(act, InsertAct::Controls);
@@ -5361,6 +5430,40 @@ mod tests {
             "the row loaded the format its tag names"
         );
         set_hide_duplicates(true);
+    }
+
+    /// Q17: the slot menu's Disable takes the effect out of the sound and the slot keeps its
+    /// place and settings; Enable puts it back. A disabled plug-in's window does not open.
+    #[test]
+    fn the_slot_menu_disables_and_enables_without_losing_the_slot() {
+        let mut p = mixer_project();
+        let mut v = MixerView::default();
+        apply_insert(&mut p, &mut v, 0, 99, InsertAct::Add(Insert::new(FxKind::Fet76)));
+        let opened = v.fx_window;
+        let settings = p.tracks[0].inserts[0];
+        apply_insert(&mut p, &mut v, 0, 0, InsertAct::Disable);
+        assert!(p.tracks[0].inserts[0].disabled, "it is disabled");
+        assert_eq!(
+            v.fx_window, None,
+            "its window closes: a disabled effect is not in memory"
+        );
+        assert_eq!(p.tracks[0].inserts.len(), 1, "the slot stays");
+        assert_ne!(opened, None);
+
+        // Its window would need it loaded: refused, with a reason on the status line.
+        v.notice = None;
+        apply_insert(&mut p, &mut v, 0, 0, InsertAct::Open);
+        assert_eq!(v.fx_window, None, "a disabled effect does not open");
+        assert!(v.notice.is_some(), "and the status line says why");
+
+        apply_insert(&mut p, &mut v, 0, 0, InsertAct::Disable);
+        assert!(!p.tracks[0].inserts[0].disabled, "enabled again");
+        assert_eq!(
+            p.tracks[0].inserts[0].params, settings.params,
+            "its settings came back untouched"
+        );
+        apply_insert(&mut p, &mut v, 0, 0, InsertAct::Open);
+        assert_eq!(v.fx_window, Some((0, 0)), "and it opens again");
     }
 
     #[test]

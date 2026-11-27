@@ -227,6 +227,11 @@ pub const MAX_SENDS: usize = prowave_engine::MAX_SENDS;
 pub struct Insert {
     pub kind: prowave_engine::FxKind,
     pub bypass: bool,
+    /// Disabled (Q17): the plug-in is unloaded — its memory goes back — and the slot passes the
+    /// sound through. Bypass keeps it loaded and its memory taken; disabling does not. A
+    /// disabled insert still holds its place, its settings and its automation lanes, and
+    /// enabling it loads the plug-in again with the state it had.
+    pub disabled: bool,
     pub params: [f32; prowave_engine::MAX_FX_PARAMS],
     /// For a Space Designer set to `IR Type` 2: the impulse-response file it plays.
     pub ir_file: Option<crate::ir_files::IrFileId>,
@@ -244,6 +249,7 @@ impl Insert {
         Self {
             kind,
             bypass: false,
+            disabled: false,
             params: kind.defaults(),
             ir_file: None,
             plugin: None,
@@ -256,6 +262,7 @@ impl Insert {
         Self {
             kind: prowave_engine::FxKind::Plugin,
             bypass: false,
+            disabled: false,
             params: crate::plugins::default_params(plugin),
             ir_file: None,
             plugin: Some(plugin),

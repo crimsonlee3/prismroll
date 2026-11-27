@@ -1438,3 +1438,7 @@ FX = FX
 imported {} stems = {} stem diimpor
 Import Selected = Impor yang dipilih
 Linear Phase = Fase Linear
+Disable Plug-in = Nonaktifkan plug-in
+Enable Plug-in = Aktifkan plug-in
+That plug-in is disabled; enable it to open its window. = Plug-in ini dinonaktifkan; aktifkan untuk membuka jendelanya.
+Disabled: the plug-in is not loaded, so it takes no memory; its settings are kept. = Dinonaktifkan: plug-in tidak dimuat dan tidak memakai memori; pengaturannya tetap disimpan.
