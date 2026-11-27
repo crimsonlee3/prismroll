@@ -719,6 +719,9 @@ impl FxKind {
             FxKind::Amp => AMP_LATENCY,
             FxKind::Plugin => PLUGIN_BLOCK,
             FxKind::Reverb => crate::convolver::BLOCK,
+            // The Tube EQ's valve runs at 4x; its oversampler is the delivered plug-in's
+            // 6-sample design (see `pult_eq.rs`).
+            FxKind::PultEq => 6,
             _ => 0,
         }
     }
@@ -736,6 +739,10 @@ impl FxKind {
             // The ported analog units run their nonlinearity inside 4x oversampling, as the
             // delivered plug-ins do, so the mixer has to compensate their half-bands.
             FxKind::Fet76 => oversampling_latency(2.0, sample_rate),
+            // The Tube EQ's 4x oversampler is the delivered plug-in's 6-sample design; Off
+            // does not run it.
+            FxKind::PultEq if p[crate::pult_eq::idx::MODE].round() as i32 == 0 => 0,
+            FxKind::PultEq => 6,
             // Through-zero Flanger delays its dry path by the sweep centre (Delay x Intensity),
             // so the wet can sweep across it; the mixer compensates the same amount.
             FxKind::Flanger if p[crate::flanger::idx::THRU_ZERO] >= 0.5 => {
@@ -2209,6 +2216,7 @@ impl Fx {
                 State::Drive(s) => s.os.latency_samples(),
                 State::Comp(c) => c.os.latency_samples(),
                 State::Eq(s) => s.latency_samples(),
+                State::PultEq(s) => s.latency_samples(),
                 State::Analog(s) => s.latency_samples(),
                 _ => self.kind.latency_samples(self.sr),
             }
@@ -4426,7 +4434,7 @@ mod tests {
         (FxKind::Gate, 0xed63_51ba_618b_844e),
         (FxKind::Limiter, 0x7117_753b_d493_5bb7),
         (FxKind::Amp, 0x828f_8a37_ea58_65e0),
-        (FxKind::PultEq, 0xecc0_fbb0_396d_8015),
+        (FxKind::PultEq, 0x08c0_d2ec_2d9a_10a4),
     ];
 
     fn golden_mix(i: usize) -> (f32, f32) {
@@ -4516,7 +4524,7 @@ mod tests {
             let got = golden_checksum(kind, golden_params(kind));
             assert_eq!(
                 got, want,
-                "{kind:?} changed: its output no longer matches the previous build"
+                "{kind:?} changed: its output no longer matches the previous build (got {got:#x}, want {want:#x})"
             );
         }
     }

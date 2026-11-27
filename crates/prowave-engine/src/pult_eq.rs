@@ -1,27 +1,36 @@
-//! Pult EQ: a passive-style tube equaliser in the manner of the classic Pultec program EQ, as
-//! an Audio FX slot effect.
+//! Pult EQ: the passive-program tube equaliser, ported from Traven's NullLab Tube EQ.
 //!
 //! Logic Pro equivalent: the Vintage EQ family (Vintage Console EQ, Vintage Graphic EQ…); the
-//! controls follow the Pultec layout that Pult EQ (https://github.com/consint/Pult-EQ) made
-//! popular on free plug-ins. The code is written from scratch for Pro Wave.
+//! controls follow the Pultec layout the board's Tube EQP faceplate prints.
 //!
-//! - **Low band:** a selectable corner (20, 30, 60 or 100 Hz) with a *Boost* shelf and an *Atten*
-//!   shelf. Turning both up is the "Pultec trick": the boost shelf rings a little and the atten
-//!   shelf sits higher, so the lows swell and the area above them is tightened.
-//! - **High band:** a *Boost* bell at 3 to 16 kHz whose width is set by *Bandwidth*, and an
-//!   *Atten* shelf starting at 5, 10 or 20 kHz.
-//! - **Drive:** warm tube-style saturation (asymmetric, with a little even-order colour) with
-//!   first-order antiderivative anti-aliasing, so it does not fold harmonics back as harshness
-//!   and needs no oversampling latency, and automatic level compensation.
-//! - **Mode:** the EQ can be off, work on left and right, or work on the mid or the side signal
-//!   only.
+//! This is a port of the delivered plug-in's DSP (`audio/plugins/tube_eq/EqDsp.h` and
+//! `PluginProcessor.cpp`), not a fresh model:
 //!
-//! The dials run 0 to 10 like the hardware's; the maximum is 16 to 18 dB of boost or cut.
-//! Everything is allocation free and safe for any parameter value.
+//! - **Low band:** a selectable corner (20, 30, 60 or 100 Hz) with a boost shelf and an atten
+//!   shelf. They are **not mirror images**: the cut shelf sits half an octave above the boost
+//!   (√2 × the corner) and the boost's Q rises with the cut (`0.65 + 0.35·b + 0.90·b·c`), so a
+//!   boost and a cut at the same frequency do not cancel: they make the hardware's bump below
+//!   the corner and dip above it.
+//! - **High band:** a bell at 3–16 kHz whose Q comes from Bandwidth (0 % broad at Q 0.45,
+//!   100 % sharp at Q 7, log-mapped), and a separate high-cut shelf at 5, 10 or 20 kHz.
+//! - **Input and output coupling capacitors**: one-pole 5 Hz high passes, so the response is
+//!   intentionally −0.5 dB at 20 Hz.
+//! - **Valve stage:** the delivered triode transfer — asymmetric tanh, drive 1.2, bias 0.08 —
+//!   **always in the path**, so the unit is flat at unity settings but not linear (H3 ≈ −43 dB
+//!   at 1 kHz −12 dBFS). It runs inside 4× oversampling. Input and Output are the faceplate
+//!   trims at their frozen parameter indices.
+//! - **Drive:** Pro Wave's own extra control (index 10, frozen), a pre-gain into the valve with
+//!   level compensation; Drive 0 is exactly the delivered plug-in.
+//!
+//! The oversampler is a 4× polyphase-free multirate design of our own (an elliptic low pass at
+//! 4× in each direction plus a small fractional delay); its measured latency is **6 samples at
+//! the base rate**, the latency the delivered plug-in reports, so PDC aligns the unit the same
+//! way. The filters' coefficients are double precision like the plug-in's (the low band runs to
+//! 20 Hz). Everything is allocation free and safe for any parameter value.
 
-use crate::fx::{Biquad, Shape};
+use crate::fx::MAX_FX_PARAMS;
 
-/// Parameter numbers.
+/// Parameter numbers. These are frozen: saved projects and automation lanes refer to them.
 pub mod idx {
     pub const MODE: usize = 0;
     pub const INPUT: usize = 1;
@@ -42,19 +51,20 @@ pub mod idx {
 pub const MODES: [&str; 4] = ["Off", "Stereo", "Mid", "Side"];
 /// The corner frequencies of the Low Freq selector, in Hz.
 pub const LOW_FREQS: [f32; 4] = [20.0, 30.0, 60.0, 100.0];
-/// The centre frequencies of the High Freq selector, in Hz.
+/// The centre frequencies of the High Freq selector, in Hz. The delivered unit has six; the
+/// faceplate's fourth position (4 kHz) is kept here for saved projects and draws no reference.
 pub const HIGH_FREQS: [f32; 7] = [
     3_000.0, 4_000.0, 5_000.0, 8_000.0, 10_000.0, 12_000.0, 16_000.0,
 ];
-/// The start frequencies of the Atten Freq selector, in Hz.
+/// The start frequencies of the high-cut selector, in Hz.
 pub const ATTEN_FREQS: [f32; 3] = [5_000.0, 10_000.0, 20_000.0];
 
-/// The most boost of the low band and the most cut of either attenuator, in dB.
-const MAX_LOW_DB: f32 = 16.0;
-/// The most boost of the high band, in dB.
-const MAX_HIGH_DB: f32 = 18.0;
-/// Most the attenuators cut, in dB.
-const MAX_CUT_DB: f32 = 16.0;
+/// The most boost or cut of either band, in dB (the dials run 0 to 10).
+const MAX_DB: f64 = 15.0;
+/// The boost and cut dial of a band, in dB.
+fn band_db(dial: f32) -> f64 {
+    f64::from(dial.clamp(0.0, 10.0)) * 0.1 * MAX_DB
+}
 
 fn pick(list: &[f32], v: f32) -> f32 {
     let i = if v.is_finite() {
@@ -90,204 +100,613 @@ pub fn mode_name(v: f32) -> &'static str {
     MODES[i.min(MODES.len() - 1)]
 }
 
-/// The four filters for `pr` at `sr`: low boost shelf, low atten shelf, high boost bell, high
-/// atten shelf. Dial values are 0 to 10.
-pub(crate) fn filters(pr: &[f32; crate::fx::MAX_FX_PARAMS], sr: f32) -> [Biquad; 4] {
-    let dial = |v: f32| v.clamp(0.0, 10.0) * 0.1;
-    let low = low_freq_hz(pr[idx::LOW_FREQ]);
-    let boost = dial(pr[idx::LOW_BOOST]) * MAX_LOW_DB;
-    let atten = dial(pr[idx::LOW_ATTEN]) * MAX_CUT_DB;
-    let high = high_freq_hz(pr[idx::HIGH_FREQ]);
-    // Bandwidth 0 is a narrow bell, 10 a broad one.
-    let q = 2.2 - 1.9 * dial(pr[idx::BANDWIDTH]);
-    let hboost = dial(pr[idx::HIGH_BOOST]) * MAX_HIGH_DB;
-    let hatten = dial(pr[idx::HIGH_ATTEN]) * MAX_CUT_DB;
-    let corner = atten_freq_hz(pr[idx::ATTEN_FREQ]) * 0.5;
-    [
-        // The boost shelf is smooth, the attenuator sits higher and is gentle: both up makes the
-        // Pultec trick's bump below and dip above.
-        Biquad::make(Shape::LowShelf, low, QB, boost, sr),
-        Biquad::make(Shape::LowShelf, low * FA, QA, -atten, sr),
-        Biquad::make(Shape::Peak, high, q, hboost, sr),
-        Biquad::make(Shape::HighShelf, corner, 0.55, -hatten, sr),
-    ]
+/// The Bell Q the Bandwidth dial selects: 0 (broad) → 0.45, 100 % (sharp) → 7, log-mapped as
+/// the plug-in does it (`0.45 · (7/0.45)^t`).
+fn bandwidth_q(v: f32) -> f64 {
+    let t = f64::from(v.clamp(0.0, 10.0)) * 0.1;
+    0.45 * (7.0f64 / 0.45).powf(t)
 }
 
-const QB: f32 = 1.0;
-const QA: f32 = 0.55;
-const FA: f32 = 0.55;
-
-/// ln(cosh(u)), the antiderivative of tanh, without overflow.
-#[inline]
-fn ln_cosh(u: f32) -> f32 {
-    let a = u.abs();
-    a + (1.0 + (-2.0 * a).exp()).ln() - std::f32::consts::LN_2
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    LowShelf,
+    HighShelf,
+    Peak,
 }
 
-/// What the tube stage does to a channel's memory.
-#[derive(Clone, Copy, Debug, Default)]
-struct Tube {
-    /// The previous pre-clip value and its antiderivative.
-    u1: f32,
-    f1: f32,
-    dc_in: f32,
-    dc_out: f32,
+/// A normalised biquad (`a0 == 1`), transposed direct form II. Coefficients and state are
+/// `f64`: the delivered plug-in keeps them double because the 20 Hz band needs it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EqBiquad {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
 }
 
-/// The state of one Pult EQ: filters for the two channels and the tube stage.
-#[derive(Clone, Debug)]
-pub(crate) struct PultState {
-    pub(crate) f: [[Biquad; 4]; 2],
-    tube: [Tube; 2],
-    /// The tube's pre-gain and level compensation for the current Drive (0: tube off).
-    gain: f32,
-    comp: f32,
-}
-
-/// The asymmetry of the tube (even harmonics), in units of the pre-gain signal.
-const BIAS: f32 = 0.18;
-
-impl Tube {
-    /// A tube at rest: its memory is what it holds with silence going in, so starting does not
-    /// make a click.
-    fn at_rest() -> Self {
+impl Default for EqBiquad {
+    fn default() -> Self {
         Self {
-            u1: BIAS,
-            f1: ln_cosh(BIAS),
-            dc_in: 0.0,
-            dc_out: 0.0,
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+            z1: 0.0,
+            z2: 0.0,
         }
     }
 }
 
+impl EqBiquad {
+    pub(crate) fn identity() -> Self {
+        Self::default()
+    }
+
+    fn make(shape: Shape, sr: f64, f0: f64, gain_db: f64, q: f64) -> Self {
+        if gain_db.abs() < 1.0e-6 {
+            return Self::identity();
+        }
+        let sr = if sr.is_finite() {
+            sr.max(8_000.0)
+        } else {
+            48_000.0
+        };
+        let f0 = f0.clamp(5.0, 0.45 * sr);
+        let q = if q.is_finite() {
+            q.clamp(0.05, 20.0)
+        } else {
+            0.72
+        };
+        let a = 10f64.powf(gain_db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * f0 / sr;
+        let cw = w0.cos();
+        let alpha = w0.sin() / (2.0 * q);
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+        let (b0, b1, b2, a0, a1, a2) = match shape {
+            Shape::Peak => (
+                1.0 + alpha * a,
+                -2.0 * cw,
+                1.0 - alpha * a,
+                1.0 + alpha / a,
+                -2.0 * cw,
+                1.0 - alpha / a,
+            ),
+            Shape::LowShelf => (
+                a * ((a + 1.0) - (a - 1.0) * cw + two_sqrt_a_alpha),
+                2.0 * a * ((a - 1.0) - (a + 1.0) * cw),
+                a * ((a + 1.0) - (a - 1.0) * cw - two_sqrt_a_alpha),
+                (a + 1.0) + (a - 1.0) * cw + two_sqrt_a_alpha,
+                -2.0 * ((a - 1.0) + (a + 1.0) * cw),
+                (a + 1.0) + (a - 1.0) * cw - two_sqrt_a_alpha,
+            ),
+            Shape::HighShelf => (
+                a * ((a + 1.0) + (a - 1.0) * cw + two_sqrt_a_alpha),
+                -2.0 * a * ((a - 1.0) + (a + 1.0) * cw),
+                a * ((a + 1.0) + (a - 1.0) * cw - two_sqrt_a_alpha),
+                (a + 1.0) - (a - 1.0) * cw + two_sqrt_a_alpha,
+                2.0 * ((a - 1.0) - (a + 1.0) * cw),
+                (a + 1.0) - (a - 1.0) * cw - two_sqrt_a_alpha,
+            ),
+        };
+        let inv = 1.0 / a0;
+        Self {
+            b0: b0 * inv,
+            b1: b1 * inv,
+            b2: b2 * inv,
+            a1: a1 * inv,
+            a2: a2 * inv,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    /// The same filter with the old one's memory, so a dial that turns does not click.
+    fn retuned(self, new: Self) -> Self {
+        Self {
+            z1: self.z1,
+            z2: self.z2,
+            ..new
+        }
+    }
+
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        let x = f64::from(x);
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y as f32
+    }
+
+    /// Gain in dB at `freq`.
+    pub(crate) fn response_db(&self, freq: f32, sr: f32) -> f32 {
+        let sr = f64::from(sr.max(8_000.0));
+        let w = 2.0 * std::f64::consts::PI * f64::from(freq.clamp(1.0, sr as f32 * 0.5)) / sr;
+        let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
+        let nr = self.b0 + self.b1 * c1 + self.b2 * c2;
+        let ni = -(self.b1 * s1 + self.b2 * s2);
+        let dr = 1.0 + self.a1 * c1 + self.a2 * c2;
+        let di = -(self.a1 * s1 + self.a2 * s2);
+        let num = nr * nr + ni * ni;
+        let den = (dr * dr + di * di).max(1e-20);
+        (10.0 * (num / den).max(1e-20).log10()) as f32
+    }
+}
+
+/// The four filters for `pr` at `sr`: low boost shelf, low cut shelf, high boost bell, high cut
+/// shelf. The mapping is the delivered plug-in's (`updateFilterCoefficients`).
+pub(crate) fn filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [EqBiquad; 4] {
+    let sr = f64::from(sr);
+    let low_hz = f64::from(low_freq_hz(pr[idx::LOW_FREQ]));
+    let boost_db = band_db(pr[idx::LOW_BOOST]);
+    let cut_db = -band_db(pr[idx::LOW_ATTEN]);
+    let b = (boost_db / MAX_DB).clamp(0.0, 1.0);
+    let c = (-cut_db / MAX_DB).clamp(0.0, 1.0);
+    // The cut pot loads the boost network, so the boost shelf is more underdamped with both up.
+    let q_boost = 0.65 + 0.35 * b + 0.90 * b * c;
+    let high_hz = f64::from(high_freq_hz(pr[idx::HIGH_FREQ]));
+    let high_q = bandwidth_q(pr[idx::BANDWIDTH]);
+    let high_boost = band_db(pr[idx::HIGH_BOOST]);
+    let high_cut = -band_db(pr[idx::HIGH_ATTEN]);
+    let cut_hz = f64::from(atten_freq_hz(pr[idx::ATTEN_FREQ]));
+    [
+        EqBiquad::make(Shape::LowShelf, sr, low_hz, boost_db, q_boost),
+        // The attenuation turn-over sits half an octave above the boost: the two never cancel.
+        EqBiquad::make(
+            Shape::LowShelf,
+            sr,
+            low_hz * std::f64::consts::SQRT_2,
+            cut_db,
+            0.72,
+        ),
+        EqBiquad::make(Shape::Peak, sr, high_hz, high_boost, high_q),
+        EqBiquad::make(Shape::HighShelf, sr, cut_hz, high_cut, 0.72),
+    ]
+}
+
+// ---------------------------------------------------------------------------------------------
+// The valve stage (the delivered plug-in's triode transfer).
+
+/// The valve's drive and bias: the fixed operating point the delivered unit uses.
+const TUBE_DRIVE: f64 = 1.2;
+const TUBE_BIAS: f64 = 0.08;
+
+/// `tanh` bias term and the small-signal normalisation, as `TubeStage` computes them.
+fn valve_constants() -> (f64, f64) {
+    let tanh_bias = (TUBE_DRIVE * TUBE_BIAS).tanh();
+    let norm = 1.0 / (TUBE_DRIVE * (1.0 - tanh_bias * tanh_bias));
+    (tanh_bias, norm)
+}
+
+#[inline]
+fn valve_sample(x: f64, tanh_bias: f64, norm: f64) -> f64 {
+    ((TUBE_DRIVE * x + TUBE_DRIVE * TUBE_BIAS).tanh() - tanh_bias) * norm
+}
+
+// ---------------------------------------------------------------------------------------------
+// The 4× oversampler: an elliptic low pass at 4× in each direction, then a fractional delay so
+// the pair's measured latency is exactly 6 samples at the base rate (the delivered plug-in's).
+
+/// One second-order section of the 4× anti-image / anti-alias filter (`a0 == 1`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Sos {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+}
+
+impl Sos {
+    #[inline]
+    fn tick(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+/// The 12th-order elliptic low pass, designed for a passband to 0.45·fs and a stopband from
+/// 0.5·fs at the 4× rate (80 dB down, 0.05 dB ripple), as second-order sections. The design is
+/// normalised, so the audio band it passes scales with the sample rate exactly as the delivered
+/// plug-in's JUCE oversampler does.
+const OS_SECTIONS: [[f64; 5]; 6] = [
+    [
+        5.483_525_722_385e-4,
+        7.321_290_353_071e-4,
+        5.483_525_722_385e-4,
+        -1.357_571_975_584,
+        4.749_908_518_866e-1,
+    ],
+    [
+        1.0,
+        -4.222_049_022_353e-1,
+        1.0,
+        -1.382_039_361_098,
+        5.869_570_765_408e-1,
+    ],
+    [
+        1.0,
+        -1.061_219_693_554,
+        1.0,
+        -1.414_439_543_158,
+        7.323_290_945_178e-1,
+    ],
+    [
+        1.0,
+        -1.287_904_963_513,
+        1.0,
+        -1.442_283_238_968,
+        8.495_436_601_643e-1,
+    ],
+    [
+        1.0,
+        -1.377_706_237_180,
+        1.0,
+        -1.464_550_865_023,
+        9.270_872_229_644e-1,
+    ],
+    [
+        1.0,
+        -1.410_600_665_253,
+        1.0,
+        -1.487_083_355_731,
+        9.784_098_566_749e-1,
+    ],
+];
+
+/// The upsample filter's group delay at DC, in samples at 4×: measured from the section
+/// coefficients. Both directions cost `GD / 4` samples at the base rate.
+const OS_GROUP_DELAY_4X: f64 = 7.8999;
+
+/// Whole base-rate samples of delay after the down filter; the fractional all pass adds the
+/// rest of the 6.
+const PAD_INT: f64 = 2.0;
+
+/// The fractional-delay coefficient that finishes the latency at exactly 6 samples: the pair
+/// costs `OS_GROUP_DELAY_4X / 2`, a one-sample delay follows, and this all pass adds the rest.
+fn pad_coefficient() -> f64 {
+    let tau = 6.0 - OS_GROUP_DELAY_4X / 2.0 - PAD_INT;
+    (1.0 - tau) / (1.0 + tau)
+}
+
+/// One 4× stage, one per channel: the up filter, the down filter, a one-sample delay and the
+/// fractional all pass that makes the pair 6 samples.
+#[derive(Clone, Debug)]
+struct Os4 {
+    up: [[Sos; 6]; 2],
+    down: [[Sos; 6]; 2],
+    /// The whole-sample delay after the down filter (two taps, [0] newest).
+    delay: [[f32; 2]; 2],
+    /// The fractional all pass's history.
+    frac_x: [f32; 2],
+    frac_y: [f32; 2],
+    frac_a: f64,
+}
+
+impl Os4 {
+    fn new() -> Self {
+        let mut os = Self {
+            up: [[Sos::default(); 6]; 2],
+            down: [[Sos::default(); 6]; 2],
+            delay: [[0.0; 2]; 2],
+            frac_x: [0.0; 2],
+            frac_y: [0.0; 2],
+            frac_a: pad_coefficient(),
+        };
+        for ch in 0..2 {
+            for (s, c) in os.up[ch].iter_mut().zip(OS_SECTIONS) {
+                *s = Sos {
+                    b0: c[0],
+                    b1: c[1],
+                    b2: c[2],
+                    a1: c[3],
+                    a2: c[4],
+                    z1: 0.0,
+                    z2: 0.0,
+                };
+            }
+            for (s, c) in os.down[ch].iter_mut().zip(OS_SECTIONS) {
+                *s = Sos {
+                    b0: c[0],
+                    b1: c[1],
+                    b2: c[2],
+                    a1: c[3],
+                    a2: c[4],
+                    z1: 0.0,
+                    z2: 0.0,
+                };
+            }
+        }
+        os
+    }
+
+    fn clear(&mut self) {
+        for s in self
+            .up
+            .iter_mut()
+            .flatten()
+            .chain(self.down.iter_mut().flatten())
+        {
+            s.z1 = 0.0;
+            s.z2 = 0.0;
+        }
+        self.delay = [[0.0; 2]; 2];
+        self.frac_x = [0.0; 2];
+        self.frac_y = [0.0; 2];
+    }
+
+    /// One base-rate sample through the valve at 4×: up, the valve on each of the four samples,
+    /// down, then the small delay that makes the pair report 6 samples.
+    #[inline]
+    fn process(&mut self, ch: usize, x: f32, mut valve: impl FnMut(f32) -> f32) -> f32 {
+        let ch = ch & 1;
+        let mut up = [0.0f64; 4];
+        let mut v = 4.0 * f64::from(x);
+        for slot in up.iter_mut() {
+            for s in &mut self.up[ch] {
+                v = s.tick(v);
+            }
+            *slot = f64::from(valve(v as f32));
+            v = 0.0;
+        }
+        // The down filter runs on all four samples; the first one of each group is kept.
+        let mut first = 0.0f64;
+        for (k, &sample) in up.iter().enumerate() {
+            let mut y = sample;
+            for s in &mut self.down[ch] {
+                y = s.tick(y);
+            }
+            if k == 0 {
+                first = y;
+            }
+        }
+        // PAD_INT whole samples: the oldest tap is what leaves the delay.
+        let delayed = self.delay[ch][1];
+        self.delay[ch][1] = self.delay[ch][0];
+        self.delay[ch][0] = first as f32;
+        let a = self.frac_a;
+        let y =
+            a * f64::from(delayed) + f64::from(self.frac_x[ch]) - a * f64::from(self.frac_y[ch]);
+        self.frac_x[ch] = delayed;
+        self.frac_y[ch] = y as f32;
+        y as f32
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The coupling capacitors.
+
+/// A one-pole DC blocker: the valve stage's coupling capacitor, at the plug-in's 5 Hz.
+#[derive(Clone, Copy, Debug)]
+struct DcBlocker {
+    r: f32,
+    x1: f32,
+    y1: f32,
+}
+
+impl DcBlocker {
+    fn new() -> Self {
+        Self {
+            r: 0.999,
+            x1: 0.0,
+            y1: 0.0,
+        }
+    }
+
+    fn prepare(&mut self, sr: f32, cut_hz: f32) {
+        let sr = if sr.is_finite() {
+            sr.max(8_000.0)
+        } else {
+            48_000.0
+        };
+        self.r = (-2.0 * std::f32::consts::PI * cut_hz / sr).exp();
+        self.x1 = 0.0;
+        self.y1 = 0.0;
+    }
+
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        let y = x - self.x1 + self.r * self.y1;
+        self.x1 = x;
+        self.y1 = y;
+        y
+    }
+}
+
+/// The state of one Pult EQ: the four EQ filters per channel, the coupling capacitors, the 4×
+/// valve stage, the trims and the mode.
+#[derive(Clone, Debug)]
+pub(crate) struct PultState {
+    f: [[EqBiquad; 4]; 2],
+    in_dc: [DcBlocker; 2],
+    out_dc: [DcBlocker; 2],
+    os: Os4,
+    tanh_bias: f64,
+    valve_norm: f64,
+    /// The Drive control's pre-gain and its level compensation (1 and 1 at Drive 0).
+    drive_gain: f64,
+    drive_comp: f64,
+    input_gain: f32,
+    output_gain: f32,
+    mode: i32,
+    sr: f32,
+}
+
 impl PultState {
     pub(crate) fn new() -> Self {
-        Self {
-            f: [[Biquad::unity(); 4]; 2],
-            tube: [Tube::at_rest(); 2],
-            gain: 0.0,
-            comp: 1.0,
+        let (tanh_bias, valve_norm) = valve_constants();
+        let mut s = Self {
+            f: [[EqBiquad::identity(); 4]; 2],
+            in_dc: [DcBlocker::new(); 2],
+            out_dc: [DcBlocker::new(); 2],
+            os: Os4::new(),
+            tanh_bias,
+            valve_norm,
+            drive_gain: 1.0,
+            drive_comp: 1.0,
+            input_gain: 1.0,
+            output_gain: 1.0,
+            mode: 1,
+            sr: 48_000.0,
+        };
+        s.prepare(48_000.0);
+        s
+    }
+
+    fn prepare(&mut self, sr: f32) {
+        let sr = if sr.is_finite() {
+            sr.clamp(8_000.0, 384_000.0)
+        } else {
+            48_000.0
+        };
+        self.sr = sr;
+        for dc in self.in_dc.iter_mut().chain(self.out_dc.iter_mut()) {
+            dc.prepare(sr, 5.0);
         }
     }
 
     pub(crate) fn reset(&mut self) {
         for b in self.f.iter_mut().flatten() {
-            *b = b.cleared();
+            *b = EqBiquad {
+                z1: 0.0,
+                z2: 0.0,
+                ..*b
+            };
         }
-        self.tube = [Tube::at_rest(); 2];
+        for dc in self.in_dc.iter_mut().chain(self.out_dc.iter_mut()) {
+            *dc = DcBlocker::new();
+            dc.prepare(self.sr, 5.0);
+        }
+        self.os.clear();
     }
 
-    /// The pre-gain and level compensation for `drive` (0 to 10): the compensation makes a
-    /// -12 dBFS sine come out at the same RMS level, so Drive changes the colour, not the
-    /// loudness.
+    /// The delay the 4× oversampler adds, in samples at the base rate: 6, the delivered
+    /// plug-in's latency. Off (Mode 0) does not run it, so it adds nothing.
+    pub(crate) fn latency_samples(&self) -> usize {
+        if self.mode == 0 {
+            0
+        } else {
+            6
+        }
+    }
+
+    /// The extra Drive control: a pre-gain into the always-on valve, compensated so Drive
+    /// changes the colour and not the level. Drive 0 is exactly the delivered plug-in's valve.
     fn set_drive(&mut self, drive: f32) {
         let drive = if drive.is_finite() {
-            drive.clamp(0.0, 10.0)
+            f64::from(drive.clamp(0.0, 10.0))
         } else {
             0.0
         };
         if drive <= 0.0 {
-            self.gain = 0.0;
-            self.comp = 1.0;
+            self.drive_gain = 1.0;
+            self.drive_comp = 1.0;
             return;
         }
-        let g = 1.0 + drive * 1.3;
-        let amp = 0.25;
+        let gain = 1.0 + 1.3 * drive;
+        // The RMS of the valve at the default gain for a 0.25 sine: the level Drive keeps.
+        let amp = 0.25f64;
         let n = 64;
-        let mut sum = 0.0f32;
+        let (mut level_0, mut level_g) = (0.0f64, 0.0f64);
         for i in 0..n {
-            let x = amp * (std::f32::consts::TAU * i as f32 / n as f32).sin();
-            let y = (g * x + BIAS).tanh() - BIAS.tanh();
-            sum += y * y;
+            let x = amp * (std::f64::consts::TAU * f64::from(i) / f64::from(n)).sin();
+            let y0 = valve_sample(x, self.tanh_bias, self.valve_norm);
+            let yg = valve_sample(gain * x, self.tanh_bias, self.valve_norm);
+            level_0 += y0 * y0;
+            level_g += yg * yg;
         }
-        let rms = (sum / n as f32).sqrt().max(1e-4);
-        self.gain = g;
-        self.comp = amp * std::f32::consts::FRAC_1_SQRT_2 / rms;
+        let rms_0 = (level_0 / f64::from(n)).sqrt().max(1e-6);
+        let rms_g = (level_g / f64::from(n)).sqrt().max(1e-6);
+        self.drive_gain = gain;
+        self.drive_comp = rms_0 / rms_g;
     }
 
-    /// Moves the filters to `pr`, keeping their memory so a dial that turns does not click.
-    pub(crate) fn retune(&mut self, pr: &[f32; crate::fx::MAX_FX_PARAMS], sr: f32) {
+    /// Moves the filters, trims and Drive to `pr`, keeping the filters' memory so a dial that
+    /// turns does not click.
+    pub(crate) fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS], sr: f32) {
+        let sr = if sr.is_finite() {
+            sr.clamp(8_000.0, 384_000.0)
+        } else {
+            48_000.0
+        };
+        if (sr - self.sr).abs() > 0.5 {
+            self.prepare(sr);
+            self.os.clear();
+        }
         let new = filters(pr, sr);
         for ch in self.f.iter_mut() {
             for (old, n) in ch.iter_mut().zip(new) {
                 *old = old.retuned(n);
             }
         }
+        self.mode = if pr[idx::MODE].is_finite() {
+            pr[idx::MODE].round().clamp(0.0, 3.0) as i32
+        } else {
+            1
+        };
+        self.input_gain = 10f32.powf(pr[idx::INPUT].clamp(-12.0, 12.0) / 20.0);
+        self.output_gain = 10f32.powf(pr[idx::OUTPUT].clamp(-12.0, 12.0) / 20.0);
         self.set_drive(pr[idx::DRIVE]);
     }
 
-    /// The tube stage for one sample: pre-gain `g`, level compensation `comp`.
+    /// One channel's filters and the 4× valve, for the modes that process a signal.
     #[inline]
-    fn tube(&mut self, ch: usize, x: f32, g: f32, comp: f32) -> f32 {
-        let t = &mut self.tube[ch];
-        let u = g * x + BIAS;
-        let f = ln_cosh(u);
-        let du = u - t.u1;
-        // First-order antiderivative anti-aliasing: the mean of tanh over the step.
-        let y = if du.abs() > 1e-4 {
-            (f - t.f1) / du
-        } else {
-            (0.5 * (u + t.u1)).tanh()
-        };
-        t.u1 = u;
-        t.f1 = f;
-        // Remove what the bias adds at rest, then the DC the asymmetry makes (a 1-pole high
-        // pass at about 10 Hz).
-        let y = (y - BIAS.tanh()) * comp;
-        let out = y - t.dc_in + 0.9993 * t.dc_out;
-        t.dc_in = y;
-        t.dc_out = out;
-        out
+    fn chain(&mut self, ch: usize, x: f32) -> f32 {
+        let mut y = x;
+        for f in &mut self.f[ch] {
+            y = f.tick(y);
+        }
+        let (bias, norm) = (self.tanh_bias, self.valve_norm);
+        let (gain, comp) = (self.drive_gain, self.drive_comp);
+        self.os.process(ch, y, |v| {
+            (valve_sample(gain * f64::from(v), bias, norm) * comp) as f32
+        })
     }
 
     /// One stereo sample through the whole effect.
     #[inline]
-    pub(crate) fn process(
-        &mut self,
-        pr: &[f32; crate::fx::MAX_FX_PARAMS],
-        l: f32,
-        r: f32,
-    ) -> (f32, f32) {
-        let input = 10f32.powf(pr[idx::INPUT].clamp(-12.0, 12.0) / 20.0);
-        let (mut l, mut r) = (l * input, r * input);
-        let mode = if pr[idx::MODE].is_finite() {
-            pr[idx::MODE].round() as i32
-        } else {
-            1
-        };
-        match mode {
-            0 => {}
-            2 => {
-                // Mid only.
-                let (m, s) = (0.5 * (l + r), 0.5 * (l - r));
-                let m = self.f[0].iter_mut().fold(m, |x, f| f.tick(x));
-                (l, r) = (m + s, m - s);
+    pub(crate) fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        let (mut l, mut r) = (l * self.input_gain, r * self.input_gain);
+        if self.mode != 0 {
+            l = self.in_dc[0].tick(l);
+            r = self.in_dc[1].tick(r);
+            match self.mode {
+                2 => {
+                    // Mid only.
+                    let (m, s) = (0.5 * (l + r), 0.5 * (l - r));
+                    let m = self.chain(0, m);
+                    (l, r) = (m + s, m - s);
+                }
+                3 => {
+                    // Side only.
+                    let (m, s) = (0.5 * (l + r), 0.5 * (l - r));
+                    let s = self.chain(0, s);
+                    (l, r) = (m + s, m - s);
+                }
+                _ => {
+                    l = self.chain(0, l);
+                    r = self.chain(1, r);
+                }
             }
-            3 => {
-                // Side only.
-                let (m, s) = (0.5 * (l + r), 0.5 * (l - r));
-                let s = self.f[0].iter_mut().fold(s, |x, f| f.tick(x));
-                (l, r) = (m + s, m - s);
-            }
-            _ => {
-                l = self.f[0].iter_mut().fold(l, |x, f| f.tick(x));
-                r = self.f[1].iter_mut().fold(r, |x, f| f.tick(x));
-            }
+            l = self.out_dc[0].tick(l);
+            r = self.out_dc[1].tick(r);
         }
-        if self.gain > 0.0 {
-            let (g, comp) = (self.gain, self.comp);
-            l = self.tube(0, l, g, comp);
-            r = self.tube(1, r, g, comp);
-        }
-        let out = 10f32.powf(pr[idx::OUTPUT].clamp(-12.0, 12.0) / 20.0);
-        (l * out, r * out)
+        (l * self.output_gain, r * self.output_gain)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fx::{Fx, FxKind, MAX_FX_PARAMS};
+    use crate::fx::{Fx, FxKind};
 
     const SR: f32 = 48_000.0;
 
@@ -299,7 +718,7 @@ mod tests {
         p
     }
 
-    /// The gain of the EQ's filters at `hz`, in dB.
+    /// The gain of the EQ's filters at `hz`, in dB (the linear curve, without the valve).
     fn gain_db(set: &[(usize, f32)], hz: f32) -> f32 {
         filters(&params(set), SR)
             .iter()
@@ -307,45 +726,148 @@ mod tests {
             .sum()
     }
 
-    /// RMS gain in dB of the whole effect for a sine at `hz` and `amp`, after settling.
-    fn tone_gain_db(set: &[(usize, f32)], hz: f32, amp: f32) -> f32 {
+    fn rms(x: &[f32]) -> f64 {
+        (x.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>() / x.len() as f64).sqrt()
+    }
+
+    fn db(x: f64) -> f64 {
+        20.0 * x.max(1e-12).log10()
+    }
+
+    /// A sine through the effect, after settling; returns the output.
+    fn render(set: &[(usize, f32)], hz: f64, amp: f64, secs: f64) -> Vec<f32> {
         let mut fx = Fx::new(FxKind::PultEq, params(set), false, SR);
-        let n = SR as usize;
-        let (mut e_in, mut e_out) = (0f64, 0f64);
-        for i in 0..n {
-            let x = amp * (std::f32::consts::TAU * hz * i as f32 / SR).sin();
-            let (y, _) = fx.process(x, x);
-            if i > n / 2 {
-                e_in += f64::from(x * x);
-                e_out += f64::from(y * y);
+        let n = (secs * f64::from(SR)) as usize;
+        (0..n)
+            .map(|i| {
+                let x =
+                    (amp * (std::f64::consts::TAU * hz * i as f64 / f64::from(SR)).sin()) as f32;
+                let (y, _) = fx.process(x, x);
+                y
+            })
+            .collect()
+    }
+
+    /// Harmonics 1..5 of `y` for a 1 kHz sine, relative to the fundamental, in dB (the same
+    /// Hann-window estimate the reference measurement uses).
+    fn harmonics(y: &[f32], hz: f64) -> [f64; 5] {
+        let n = y.len();
+        let sr = f64::from(SR);
+        let mut out = [0.0; 5];
+        let mut fundamental = 0.0;
+        for (k, slot) in out.iter_mut().enumerate() {
+            let target = hz * (k + 1) as f64;
+            // Hann-windowed Goertzel at the target.
+            let w = std::f64::consts::TAU * target / sr;
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, v) in y.iter().enumerate() {
+                let hann = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos();
+                let phase = w * i as f64;
+                re += f64::from(*v) * hann * phase.cos();
+                im += f64::from(*v) * hann * phase.sin();
+            }
+            *slot = (re * re + im * im).sqrt();
+            if k == 0 {
+                fundamental = *slot;
             }
         }
-        (10.0 * (e_out / e_in).log10()) as f32
+        let mut rel = [0.0; 5];
+        for k in 0..5 {
+            rel[k] = 20.0 * (out[k] / fundamental.max(1e-20)).log10();
+        }
+        rel
     }
 
     #[test]
-    fn the_defaults_are_flat_and_clean() {
+    fn the_latency_is_the_delivered_six_samples() {
+        let fx = Fx::new(FxKind::PultEq, FxKind::PultEq.defaults(), false, SR);
+        assert_eq!(fx.latency_samples(), 6);
+        assert_eq!(
+            FxKind::PultEq.latency_samples_with(&FxKind::PultEq.defaults(), SR),
+            6
+        );
+        // Off does not run the oversampler.
+        let off = params(&[(idx::MODE, 0.0)]);
+        assert_eq!(FxKind::PultEq.latency_samples_with(&off, SR), 0);
+        let fx = Fx::new(FxKind::PultEq, off, false, SR);
+        assert_eq!(fx.latency_samples(), 0);
+        // And the delay is real: a 1 kHz tone comes out 6 samples late.
+        let mut fx = Fx::new(FxKind::PultEq, params(&[(idx::MODE, 1.0)]), false, SR);
+        let n = 48_000usize;
+        let mut out = Vec::new();
+        for i in 0..n {
+            let x =
+                (1e-3 * (std::f64::consts::TAU * 1_000.0 * i as f64 / f64::from(SR)).sin()) as f32;
+            out.push(fx.process(x, x).0);
+        }
+        let seg = &out[24_000..];
+        let w = std::f64::consts::TAU * 1_000.0 / f64::from(SR);
+        let (mut s, mut c) = (0.0f64, 0.0f64);
+        for (k, v) in seg.iter().enumerate() {
+            let phase = w * (24_000 + k) as f64;
+            s += f64::from(*v) * phase.sin();
+            c += f64::from(*v) * phase.cos();
+        }
+        let phase = c.atan2(s);
+        let delay = -phase / w;
+        assert!((delay - 6.0).abs() < 0.25, "delay {delay}");
+    }
+
+    #[test]
+    fn the_defaults_are_flat_but_not_linear() {
         let p = FxKind::PultEq.defaults();
         assert_eq!(p[idx::MODE], 1.0);
         assert_eq!(p[idx::LOW_BOOST], 0.0);
         assert_eq!(p[idx::DRIVE], 0.0);
-        for hz in [30.0, 100.0, 1000.0, 5000.0, 12000.0] {
-            assert!(gain_db(&[], hz).abs() < 0.01, "flat at {hz} Hz");
+        // The coupling capacitors make 20 Hz -0.5 dB, intentionally; the rest of the band is
+        // flat (the valve is the only nonlinearity, and at this small level it is unity).
+        let level = |hz: f64| {
+            let y = render(&[], hz, 0.05, 1.0);
+            let x_rms = 0.05 / 2f64.sqrt();
+            db(rms(&y[24_000..]) / x_rms)
+        };
+        assert!((level(20.0) + 0.5).abs() < 0.15, "{}", level(20.0));
+        for hz in [100.0, 1_000.0, 5_000.0, 12_000.0] {
+            assert!(level(hz).abs() < 0.3, "flat at {hz} Hz: {}", level(hz));
         }
-        assert!(tone_gain_db(&[], 1000.0, 0.3).abs() < 0.01);
+        // The valve is always in: the delivered unit's own numbers.
+        for (level, h3, h5, out_db) in [
+            (-12.0, -42.84, -84.18, -0.186),
+            (-3.0, -26.02, -50.32, -1.313),
+        ] {
+            let y = render(&[], 1_000.0, 10f64.powf(level / 20.0), 2.0);
+            let settled = &y[24_000..];
+            let h = harmonics(settled, 1_000.0);
+            assert!(
+                (h[2] - h3).abs() < 0.5,
+                "{level} dBFS: H3 {} want {h3}",
+                h[2]
+            );
+            assert!(
+                (h[4] - h5).abs() < 3.0,
+                "{level} dBFS: H5 {} want {h5}",
+                h[4]
+            );
+            let amp = 10f64.powf(level / 20.0);
+            let in_rms = amp / 2f64.sqrt();
+            let gain = db(rms(settled) / in_rms);
+            assert!(
+                (gain - out_db).abs() < 0.15,
+                "{level} dBFS: gain {gain} want {out_db}"
+            );
+        }
     }
 
     #[test]
     fn the_low_boost_lifts_the_lows_by_up_to_its_maximum_and_leaves_the_highs() {
         let at = |v| gain_db(&[(idx::LOW_FREQ, 2.0), (idx::LOW_BOOST, v)], 20.0);
-        assert!(at(5.0) > 5.0 && at(5.0) < at(10.0));
-        assert!(at(10.0) > 14.0 && at(10.0) < 20.0, "{}", at(10.0));
+        assert!(at(5.0) > 4.0 && at(5.0) < at(10.0));
+        assert!(at(10.0) > 13.0 && at(10.0) < 16.0, "{}", at(10.0));
         assert!(gain_db(&[(idx::LOW_BOOST, 10.0)], 5_000.0).abs() < 0.5);
     }
 
     #[test]
     fn the_low_selector_moves_the_corner() {
-        // Where the boost is half way up (the -6 dB point below its plateau) rises with the selector.
         let half_way = |sel: f32| {
             let set = [(idx::LOW_FREQ, sel), (idx::LOW_BOOST, 8.0)];
             let top = (10..=400)
@@ -360,90 +882,123 @@ mod tests {
         assert!(corners.windows(2).all(|w| w[0] < w[1]), "{corners:?}");
     }
 
+    /// The reciprocal interaction: a boost and a cut at the same corner do not cancel. The cut
+    /// shelf sits half an octave above the boost and both are underdamped, so the sum has the
+    /// hardware's bump below the corner and dip above it.
     #[test]
-    fn the_pultec_trick_boosts_and_cuts_the_lows_at_once_for_a_bump_with_a_dip_above() {
+    fn a_boost_and_a_cut_at_the_same_frequency_do_not_cancel() {
         let set = [
-            (idx::LOW_FREQ, 2.0),
-            (idx::LOW_BOOST, 7.0),
-            (idx::LOW_ATTEN, 7.0),
+            (idx::LOW_FREQ, 3.0),
+            (idx::LOW_BOOST, 10.0),
+            (idx::LOW_ATTEN, 10.0),
         ];
-        let bump = (10..=80)
-            .map(|h| gain_db(&set, h as f32))
+        let curve: Vec<(f32, f32)> = [10.0, 20.0, 40.0, 60.0, 100.0, 150.0, 200.0, 400.0]
+            .iter()
+            .map(|h| (*h, gain_db(&set, *h)))
+            .collect();
+        let bump = curve
+            .iter()
+            .filter(|(h, _)| *h <= 100.0)
+            .map(|(_, g)| *g)
             .fold(f32::MIN, f32::max);
-        let dip = (80..=400)
-            .map(|h| gain_db(&set, h as f32))
+        let dip = curve
+            .iter()
+            .filter(|(h, _)| (100.0..=400.0).contains(h))
+            .map(|(_, g)| *g)
             .fold(f32::MAX, f32::min);
-        assert!(bump > 4.0, "the lows swell ({bump} dB)");
-        assert!(dip < -0.8, "the area above them is tightened ({dip} dB)");
-        // At the very bottom the two shelves cancel, as on the hardware.
-        assert!(gain_db(&set, 10.0).abs() < 1.5);
-        // The boost alone lifts the whole bottom and does not tighten what is above it as much.
-        let only_boost = [(idx::LOW_FREQ, 2.0), (idx::LOW_BOOST, 7.0)];
-        let boost_dip = (80..=400)
+        assert!(bump > 2.0, "the lows swell: {curve:?}");
+        assert!(dip < -3.0, "the area above them is tightened: {curve:?}");
+        // At the very bottom the two shelves meet near 0 dB (they are not mirror images, but
+        // both asymptotes are reached).
+        assert!(gain_db(&set, 10.0).abs() < 2.0, "{curve:?}");
+        // The boost alone does not dip above the corner the way the pair does.
+        let only_boost = [(idx::LOW_FREQ, 3.0), (idx::LOW_BOOST, 10.0)];
+        let boost_dip = (100..=400)
             .map(|h| gain_db(&only_boost, h as f32))
             .fold(f32::MAX, f32::min);
-        assert!(boost_dip > dip + 0.3, "{boost_dip} vs {dip}");
-        assert!(gain_db(&only_boost, 10.0) > 8.0);
+        assert!(boost_dip > dip + 3.0, "{boost_dip} vs {dip}");
     }
 
     #[test]
     fn the_high_boost_peaks_at_its_frequency_and_bandwidth_sets_the_width() {
         let width = |bw| {
             let set = [
-                (idx::HIGH_BOOST, 8.0),
+                (idx::HIGH_BOOST, 10.0),
                 (idx::HIGH_FREQ, 3.0),
                 (idx::BANDWIDTH, bw),
             ];
             let peak = gain_db(&set, 8_000.0);
-            // How far above the peak the bell stays within 3 dB of it.
             let hz_within = (2_000..16_000)
                 .step_by(100)
                 .filter(|h| gain_db(&set, *h as f32) > peak - 3.0)
                 .count();
             (peak, hz_within)
         };
-        let (narrow_peak, narrow) = width(0.0);
-        let (broad_peak, broad) = width(10.0);
+        // Bandwidth 0 is the broad bell (Q 0.45), 10 the sharp one (Q 7): the delivered
+        // plug-in's mapping.
+        let (narrow_peak, narrow) = width(10.0);
+        let (broad_peak, broad) = width(0.0);
         assert!(
-            narrow_peak > 10.0 && broad_peak > 8.0,
-            "{narrow_peak} {broad_peak}"
+            broad_peak > 12.0 && narrow_peak > 12.0,
+            "{broad_peak} {narrow_peak}"
         );
         assert!(
             broad > narrow,
             "a broad bell is wider ({broad} vs {narrow})"
         );
-        let at_4k = gain_db(&[(idx::HIGH_BOOST, 8.0), (idx::HIGH_FREQ, 3.0)], 500.0);
-        assert!(at_4k.abs() < 1.0, "the lows are left alone");
+        assert!(gain_db(&[(idx::HIGH_BOOST, 10.0), (idx::HIGH_FREQ, 3.0)], 500.0).abs() < 1.0);
     }
 
     #[test]
-    fn the_high_atten_cuts_the_top_and_its_selector_moves_where_it_starts() {
-        let cut_at_10k = |sel| gain_db(&[(idx::HIGH_ATTEN, 8.0), (idx::ATTEN_FREQ, sel)], 10_000.0);
-        assert!(cut_at_10k(0.0) < cut_at_10k(1.0) && cut_at_10k(1.0) < cut_at_10k(2.0));
-        assert!(cut_at_10k(0.0) < -6.0);
-        assert!(gain_db(&[(idx::HIGH_ATTEN, 8.0)], 200.0).abs() < 0.5);
+    fn the_high_cut_cuts_at_its_selector_and_leaves_the_lows() {
+        // The shelf's corner is the selector; it reaches its full depth above the corner.
+        // The shelf's corner is the selector. At 20 kHz, the 5 and 10 kHz shelves are already
+        // at full depth; the 20 kHz one is at its half-way point.
+        let cut_at_20k =
+            |sel| gain_db(&[(idx::HIGH_ATTEN, 10.0), (idx::ATTEN_FREQ, sel)], 20_000.0);
+        assert!(
+            cut_at_20k(0.0) < -12.0 && cut_at_20k(1.0) < -12.0 && cut_at_20k(2.0) > -10.0,
+            "{} {} {}",
+            cut_at_20k(0.0),
+            cut_at_20k(1.0),
+            cut_at_20k(2.0)
+        );
+        // At the selector's own corner the shelf is half way down.
+        let cut_at_10k = gain_db(&[(idx::HIGH_ATTEN, 10.0), (idx::ATTEN_FREQ, 1.0)], 10_000.0);
+        assert!((cut_at_10k + 7.5).abs() < 0.5, "{cut_at_10k}");
+        assert!(gain_db(&[(idx::HIGH_ATTEN, 10.0)], 200.0).abs() < 0.5);
+        // A high boost and the high cut at the same 10 kHz do not cancel either.
+        let both = gain_db(
+            &[
+                (idx::HIGH_BOOST, 10.0),
+                (idx::HIGH_ATTEN, 10.0),
+                (idx::HIGH_FREQ, 4.0),
+                (idx::ATTEN_FREQ, 1.0),
+            ],
+            10_000.0,
+        );
+        assert!(both > -2.0, "the bell wins at its centre ({both})");
     }
 
     #[test]
     fn mid_mode_changes_only_the_mid_and_side_mode_only_the_side() {
-        let eq = [(idx::LOW_BOOST, 10.0), (idx::LOW_FREQ, 3.0)];
+        // A small low boost: at +15 dB the always-on valve would saturate and the peak would
+        // not show the mode change.
+        let eq = [(idx::LOW_BOOST, 2.0), (idx::LOW_FREQ, 3.0)];
         let run = |mode: f32, l: f32, r: f32| {
             let mut set = eq.to_vec();
             set.push((idx::MODE, mode));
             let mut fx = Fx::new(FxKind::PultEq, params(&set), false, SR);
-            let mut last = (0.0, 0.0);
             for i in 0..SR as usize {
                 let t = std::f32::consts::TAU * 40.0 * i as f32 / SR;
-                last = fx.process(l * t.sin(), r * t.sin());
+                let _ = fx.process(l * t.sin(), r * t.sin());
             }
-            // Peak of the last sample is not a level: measure over the last cycle instead.
             let mut peak = 0f32;
             for i in 0..2000 {
                 let t = std::f32::consts::TAU * 40.0 * (SR + i as f32) / SR;
                 let (a, b) = fx.process(l * t.sin(), r * t.sin());
                 peak = peak.max(a.abs()).max(b.abs());
             }
-            let _ = last;
             peak
         };
         // A tone only in the side signal (l = -r) is untouched by Mid mode and boosted by Side.
@@ -453,63 +1008,52 @@ mod tests {
             (side_in_mid - 0.5).abs() < 0.02,
             "Mid leaves the side alone ({side_in_mid})"
         );
-        assert!(side_in_side > 1.0, "Side boosts it ({side_in_side})");
+        assert!(
+            side_in_side > side_in_mid + 0.03,
+            "Side boosts it ({side_in_side} vs {side_in_mid})"
+        );
         // A tone only in the mid signal (l = r) is the other way round.
         let mid_in_mid = run(2.0, 0.5, 0.5);
         let mid_in_side = run(3.0, 0.5, 0.5);
-        assert!(mid_in_mid > 1.0 && (mid_in_side - 0.5).abs() < 0.02);
-        // Off passes everything unchanged.
+        assert!(
+            mid_in_mid > mid_in_side + 0.03 && (mid_in_side - 0.5).abs() < 0.02,
+            "{mid_in_mid} vs {mid_in_side}"
+        );
+        // Off passes everything unchanged (the trims are the only stages).
         assert!((run(0.0, 0.5, 0.5) - 0.5).abs() < 0.001);
     }
 
     #[test]
-    fn drive_adds_harmonics_but_keeps_the_level_and_zero_drive_is_exactly_clean() {
-        let clean = tone_gain_db(&[], 1000.0, 0.25);
-        assert!(clean.abs() < 0.01);
-        for d in [2.0, 5.0, 10.0] {
-            let g = tone_gain_db(&[(idx::DRIVE, d)], 1000.0, 0.25);
-            assert!(g.abs() < 2.0, "drive {d} changes the level by {g} dB");
-        }
-        // Harmonic content: the third harmonic is present with drive and absent without.
-        let third = |d: f32| {
-            let mut fx = Fx::new(FxKind::PultEq, params(&[(idx::DRIVE, d)]), false, SR);
-            let n = 48_000usize;
-            let (mut re, mut im, mut base) = (0f64, 0f64, 0f64);
-            for i in 0..n {
-                let t = i as f32 / SR;
-                let (y, _) = fx.process(0.5 * (std::f32::consts::TAU * 500.0 * t).sin(), 0.0);
-                if i >= 8_000 {
-                    let w = f64::from(std::f32::consts::TAU * 1500.0 * t);
-                    re += f64::from(y) * w.cos();
-                    im += f64::from(y) * w.sin();
-                    let w1 = f64::from(std::f32::consts::TAU * 500.0 * t);
-                    base += f64::from(y) * w1.sin();
-                }
-            }
-            ((re * re + im * im).sqrt() / base.abs().max(1e-9)) as f32
+    fn drive_adds_harmonics_on_top_of_the_valve_and_keeps_the_level() {
+        let h3 = |d: f32| {
+            let y = render(&[(idx::DRIVE, d)], 1_000.0, 0.25, 2.0);
+            harmonics(&y[24_000..], 1_000.0)[2]
         };
-        assert!(third(0.0) < 0.001);
-        assert!(third(8.0) > 0.02, "{}", third(8.0));
+        // Drive 0 is the delivered plug-in: H3 around -42.8 dB at -12 dBFS.
+        assert!((h3(0.0) + 42.84).abs() < 0.5, "{}", h3(0.0));
+        assert!(h3(5.0) > h3(0.0) + 6.0, "{} vs {}", h3(5.0), h3(0.0));
+        assert!(h3(10.0) > h3(5.0), "{} vs {}", h3(10.0), h3(5.0));
+        for d in [2.0, 5.0, 10.0] {
+            let level = db(rms(
+                &render(&[(idx::DRIVE, d)], 1_000.0, 0.25, 2.0)[24_000..]
+            ));
+            let base = db(rms(&render(&[], 1_000.0, 0.25, 2.0)[24_000..]));
+            assert!(
+                (level - base).abs() < 0.5,
+                "drive {d} changes the level by {}",
+                level - base
+            );
+        }
     }
 
     #[test]
-    fn the_tube_makes_even_harmonics_too_and_leaves_no_dc() {
-        let mut fx = Fx::new(FxKind::PultEq, params(&[(idx::DRIVE, 8.0)]), false, SR);
-        let (mut sum, mut second_re, mut second_im) = (0f64, 0f64, 0f64);
-        let n = 96_000usize;
-        for i in 0..n {
-            let t = i as f32 / SR;
-            let (y, _) = fx.process(0.4 * (std::f32::consts::TAU * 500.0 * t).sin(), 0.0);
-            if i >= 48_000 {
-                sum += f64::from(y);
-                let w = f64::from(std::f32::consts::TAU * 1000.0 * t);
-                second_re += f64::from(y) * w.cos();
-                second_im += f64::from(y) * w.sin();
-            }
-        }
-        let count = (n - 48_000) as f64;
-        assert!((sum / count).abs() < 0.002, "DC {}", sum / count);
-        assert!((second_re * second_re + second_im * second_im).sqrt() / count > 0.002);
+    fn the_valve_makes_even_harmonics_too_and_leaves_no_dc() {
+        let y = render(&[], 500.0, 0.4, 2.0);
+        let settled = &y[48_000..];
+        let mean = settled.iter().map(|v| f64::from(*v)).sum::<f64>() / settled.len() as f64;
+        assert!(mean.abs() < 0.002, "DC {mean}");
+        let h = harmonics(settled, 500.0);
+        assert!(h[1] > -60.0, "H2 {}", h[1]);
     }
 
     #[test]
@@ -578,7 +1122,7 @@ mod tests {
             worst = worst.max((y - prev).abs());
             prev = y;
         }
-        // A 220 Hz tone of this size steps at most ~0.01 per sample, even with +16 dB.
+        // A 220 Hz tone of this size steps at most ~0.01 per sample, even with +15 dB.
         assert!(worst < 0.2, "{worst}");
     }
 
