@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = Slå på instrumentet
 Turn the instrument off, so it leaves memory = Slå av instrumentet så att det frigör minne
 That instrument is off; turn it on to open its editor. = Det här instrumentet är avstängt; slå på det för att öppna editorn.
+Bigger Tracks = Större spår
+Smaller Tracks = Mindre spår
+Reset Track Heights = Återställ spårhöjder

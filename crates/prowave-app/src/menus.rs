@@ -269,6 +269,16 @@ const VIEW: &[&str] = &[
     "Show Grid",
     "Show Smart Tempo",
     "-",
+    // Q11: the timeline's zoom and the lanes' height, among the other view switches, so
+    // they can be found without knowing the sliders or a drag.
+    "Zoom In",
+    "Zoom Out",
+    "Zoom to Fit",
+    "-",
+    "Bigger Tracks",
+    "Smaller Tracks",
+    "Reset Track Heights",
+    "-",
     "Bigger Interface",
     "Smaller Interface",
     "Actual Interface Size",
@@ -650,6 +660,9 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Zoom to Fit"
         | "Zoom In"
         | "Zoom Out"
+        | "Bigger Tracks"
+        | "Smaller Tracks"
+        | "Reset Track Heights"
         | "Record"
         | "Capture Recording"
         | "Quick Help"
@@ -941,11 +954,48 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Zoom" => s.window_cmd = Some(WindowCmd::Zoom),
         "Bring All to Front" => s.window_cmd = Some(WindowCmd::BringAllToFront),
         "Show Markers" => s.tracks.show_markers = !s.tracks.show_markers,
-        "Zoom In" => s.tracks.bar_w = (s.tracks.bar_w * 1.25).min(600.0),
-        "Zoom Out" => s.tracks.bar_w = (s.tracks.bar_w / 1.25).max(6.0),
+        "Zoom In" => {
+            s.tracks.bar_w = (s.tracks.bar_w * 1.25).clamp(
+                crate::view_prefs::MIN_BAR_W,
+                crate::view_prefs::MAX_BAR_W,
+            );
+            crate::view_prefs::remember_zoom(s.tracks.bar_w, s.tracks.row_h);
+        }
+        "Zoom Out" => {
+            s.tracks.bar_w = (s.tracks.bar_w / 1.25).clamp(
+                crate::view_prefs::MIN_BAR_W,
+                crate::view_prefs::MAX_BAR_W,
+            );
+            crate::view_prefs::remember_zoom(s.tracks.bar_w, s.tracks.row_h);
+        }
         "Zoom to Fit" => {
             let w = s.tracks.lanes_w;
             crate::tracks_area::zoom_to_fit(p, &mut s.tracks, w);
+            crate::view_prefs::remember_zoom(s.tracks.bar_w, s.tracks.row_h);
+        }
+        // Q11: the whole Tracks area taller or shorter, which is Logic's track-height zoom.
+        "Bigger Tracks" => {
+            s.tracks.row_h = (s.tracks.row_h * 1.25).clamp(
+                crate::view_prefs::MIN_ROW_H,
+                crate::view_prefs::MAX_ROW_H,
+            );
+            crate::view_prefs::remember_zoom(s.tracks.bar_w, s.tracks.row_h);
+        }
+        "Smaller Tracks" => {
+            s.tracks.row_h = (s.tracks.row_h / 1.25).clamp(
+                crate::view_prefs::MIN_ROW_H,
+                crate::view_prefs::MAX_ROW_H,
+            );
+            crate::view_prefs::remember_zoom(s.tracks.bar_w, s.tracks.row_h);
+        }
+        // Back to the heights the app opens with: the global height and every lane's own
+        // factor (a lane dragged taller or shorter, Q11).
+        "Reset Track Heights" => {
+            s.tracks.row_h = crate::tracks_area::DEFAULT_ROW_H;
+            for t in &mut p.tracks {
+                t.height = 1.0;
+            }
+            crate::view_prefs::remember_zoom(s.tracks.bar_w, s.tracks.row_h);
         }
         // Track > Create Track Stack…: the dialog asks which kind, for the selected tracks.
         "Create Track Stack…" => s.stack_dialog.open(),
@@ -1342,6 +1392,51 @@ pub fn status_line(ui: &mut egui::Ui, p: &Project, s: &crate::UiState) {
 
 #[cfg(test)]
 mod tests {
+    /// Q11: the View menu carries the timeline zoom and the lanes' height, and the height
+    /// commands move the whole Tracks area and reset every lane's own factor.
+    #[test]
+    fn the_view_menu_zooms_and_sizes_the_tracks() {
+        let mut p = Project::demo();
+        let mut s = crate::UiState::new();
+        let start = (s.tracks.bar_w, s.tracks.row_h);
+        apply("Zoom In", &mut p, &mut s);
+        assert!(s.tracks.bar_w > start.0, "Zoom In widens a bar");
+        apply("Zoom Out", &mut p, &mut s);
+        assert!((s.tracks.bar_w - start.0).abs() < 1e-3, "and Zoom Out takes it back");
+        for _ in 0..40 {
+            apply("Zoom In", &mut p, &mut s);
+        }
+        assert!(s.tracks.bar_w <= crate::view_prefs::MAX_BAR_W + 1e-3);
+        for _ in 0..80 {
+            apply("Zoom Out", &mut p, &mut s);
+        }
+        assert!(s.tracks.bar_w >= crate::view_prefs::MIN_BAR_W - 1e-3);
+
+        apply("Bigger Tracks", &mut p, &mut s);
+        assert!(s.tracks.row_h > start.1, "Bigger Tracks makes the lanes taller");
+        apply("Smaller Tracks", &mut p, &mut s);
+        assert!((s.tracks.row_h - start.1).abs() < 1e-3);
+        for _ in 0..60 {
+            apply("Bigger Tracks", &mut p, &mut s);
+        }
+        assert!(s.tracks.row_h <= crate::view_prefs::MAX_ROW_H + 1e-3);
+        for _ in 0..80 {
+            apply("Smaller Tracks", &mut p, &mut s);
+        }
+        assert!(s.tracks.row_h >= crate::view_prefs::MIN_ROW_H - 1e-3);
+
+        // A lane dragged taller or shorter goes back to its own size too.
+        p.tracks[0].height = 2.5;
+        apply("Reset Track Heights", &mut p, &mut s);
+        assert_eq!(s.tracks.row_h, crate::tracks_area::DEFAULT_ROW_H);
+        assert!(p.tracks.iter().all(|t| t.height == 1.0), "every lane is reset");
+        // The entries are in the View menu, not only on the sliders.
+        assert!(VIEW.contains(&"Zoom In") && VIEW.contains(&"Zoom Out"));
+        assert!(VIEW.contains(&"Zoom to Fit"));
+        assert!(VIEW.contains(&"Bigger Tracks") && VIEW.contains(&"Smaller Tracks"));
+        assert!(VIEW.contains(&"Reset Track Heights"));
+    }
+
     use super::*;
     use crate::file_commands::content;
 
@@ -1394,6 +1489,7 @@ mod tests {
                 (
                     s.ui_scale,
                     s.tracks.bar_w,
+                    s.tracks.row_h,
                     s.tracks.selected,
                     s.region_clip.len(),
                     s.tracks.extra.len(),
@@ -1520,6 +1616,8 @@ mod tests {
                 "Go to Next Region",
                 "Actual Interface Size",
                 "English (Default)",
+                // A project already at its default lane heights is where it would take you.
+                "Reset Track Heights",
             ]
             .contains(&label);
             assert!(

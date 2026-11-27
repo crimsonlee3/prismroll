@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = Įjungti instrumentą
 Turn the instrument off, so it leaves memory = Išjungti instrumentą, kad būtų atlaisvinta atmintis
 That instrument is off; turn it on to open its editor. = Šis instrumentas išjungtas; įjunkite jį, kad atidarytumėte jo redaktorių.
+Bigger Tracks = Didesnės takelės
+Smaller Tracks = Mažesnės takelės
+Reset Track Heights = Atkurti takelių aukštį

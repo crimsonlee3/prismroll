@@ -594,11 +594,16 @@ impl TracksView {
     }
 }
 
+/// The timeline zoom a new session opens at: points per bar, and the ladder of tracks.
+pub const DEFAULT_BAR_W: f32 = 62.0;
+/// The height of a track lane at zoom 1 (a track's own `height` multiplies it).
+pub const DEFAULT_ROW_H: f32 = 46.0;
+
 impl Default for TracksView {
     fn default() -> Self {
         Self {
-            bar_w: 62.0,
-            row_h: 46.0,
+            bar_w: DEFAULT_BAR_W,
+            row_h: DEFAULT_ROW_H,
             show_auto: false,
             auto_drag: None,
             scroll_x: 0.0,
@@ -1410,6 +1415,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     let t2 = mini_slider(ui, &g, hz, "hzoom", t);
     if t2 != t {
         v.bar_w = (lo + t2 * (hi - lo)).exp();
+        crate::view_prefs::remember_zoom(v.bar_w, v.row_h);
     }
     draw_zoom_icon(
         &g,
@@ -1423,6 +1429,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     let t2 = mini_slider(ui, &g, vz, "vzoom", t);
     if t2 != t {
         v.row_h = 36.0 + t2 * (140.0 - 36.0);
+        crate::view_prefs::remember_zoom(v.bar_w, v.row_h);
     }
     draw_zoom_icon(
         &g,
@@ -3939,8 +3946,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         if mods.command && delta.y != 0.0 {
             let pointer_x = hover.map_or(lanes.left(), |p| p.x);
             let beat_at = (pointer_x - lanes.left() + v.scroll_x) / (v.bar_w / bpb as f32);
-            v.bar_w = (v.bar_w * (1.0 + delta.y * 0.003)).clamp(6.0, 600.0);
+            v.bar_w = (v.bar_w * (1.0 + delta.y * 0.003))
+                .clamp(crate::view_prefs::MIN_BAR_W, crate::view_prefs::MAX_BAR_W);
             v.scroll_x = beat_at * (v.bar_w / bpb as f32) - (pointer_x - lanes.left());
+            crate::view_prefs::remember_zoom(v.bar_w, v.row_h);
         } else if mods.shift {
             v.scroll_x -= delta.y + delta.x;
         } else {

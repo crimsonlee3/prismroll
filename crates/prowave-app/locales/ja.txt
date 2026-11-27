@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = 音源をオンにする
 Turn the instrument off, so it leaves memory = 音源をオフにしてメモリを解放
 That instrument is off; turn it on to open its editor. = この音源はオフです。エディタを開くにはオンにしてください。
+Bigger Tracks = トラックを大きく
+Smaller Tracks = トラックを小さく
+Reset Track Heights = トラックの高さをリセット

@@ -17,11 +17,24 @@ pub const MIN_BROWSER_WIDTH: f32 = 200.0;
 /// own minimum; this only keeps a damaged `appearance.txt` from asking for something absurd.
 pub const MAX_BROWSER_WIDTH: f32 = 1200.0;
 
+/// The timeline's zoom the preferences keep: pixels per bar (see `TracksView::bar_w`).
+pub const MIN_BAR_W: f32 = 6.0;
+/// The widest a bar may be drawn.
+pub const MAX_BAR_W: f32 = 600.0;
+/// The shortest and tallest a track lane may be (see `TracksView::row_h`).
+pub const MIN_ROW_H: f32 = 20.0;
+pub const MAX_ROW_H: f32 = 400.0;
+
 /// The preferences this module owns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewPrefs {
     /// The browser pane's width in points, or `None` for the default (`file_browser::WIDTH`).
     pub browser_width: Option<f32>,
+    /// The timeline's horizontal zoom (points per bar), or `None` for the default. Q11: the
+    /// zoom he sets is kept for the next session.
+    pub zoom_bar_w: Option<f32>,
+    /// The track lanes' height in points, or `None` for the default.
+    pub zoom_row_h: Option<f32>,
     /// Logic's channel-format symbol (one circle for mono, two linked circles for stereo)
     /// instead of the words. On by default.
     pub format_as_symbols: bool,
@@ -38,6 +51,8 @@ impl Default for ViewPrefs {
     fn default() -> Self {
         Self {
             browser_width: None,
+            zoom_bar_w: None,
+            zoom_row_h: None,
             format_as_symbols: true,
             import_ask: true,
             import_stretch: true,
@@ -61,6 +76,20 @@ impl ViewPrefs {
                     if let Ok(width) = value.parse::<f32>() {
                         if width.is_finite() && width > 0.0 {
                             prefs.browser_width = Some(width.clamp(MIN_BROWSER_WIDTH, MAX_BROWSER_WIDTH));
+                        }
+                    }
+                }
+                "zoom_bar_w" => {
+                    if let Ok(width) = value.parse::<f32>() {
+                        if width.is_finite() && width > 0.0 {
+                            prefs.zoom_bar_w = Some(width.clamp(MIN_BAR_W, MAX_BAR_W));
+                        }
+                    }
+                }
+                "zoom_row_h" => {
+                    if let Ok(height) = value.parse::<f32>() {
+                        if height.is_finite() && height > 0.0 {
+                            prefs.zoom_row_h = Some(height.clamp(MIN_ROW_H, MAX_ROW_H));
                         }
                     }
                 }
@@ -92,6 +121,12 @@ impl ViewPrefs {
         if let Some(width) = self.browser_width.filter(|w| w.is_finite() && *w > 0.0) {
             out.push_str(&format!("browser_width = {width:.1}\n"));
         }
+        if let Some(width) = self.zoom_bar_w.filter(|w| w.is_finite() && *w > 0.0) {
+            out.push_str(&format!("zoom_bar_w = {width:.1}\n"));
+        }
+        if let Some(height) = self.zoom_row_h.filter(|h| h.is_finite() && *h > 0.0) {
+            out.push_str(&format!("zoom_row_h = {height:.1}\n"));
+        }
         out.push_str(&format!(
             "format_as_symbols = {}\n",
             if self.format_as_symbols { "on" } else { "off" }
@@ -122,6 +157,8 @@ impl ViewPrefs {
                 || matches!(
                     key,
                     "browser_width"
+                        | "zoom_bar_w"
+                        | "zoom_row_h"
                         | "format_as_symbols"
                         | "import_ask"
                         | "import_stretch"
@@ -189,6 +226,43 @@ fn global() -> MutexGuard<'static, ViewPrefs> {
 pub fn browser_width() -> Option<f32> {
     global().browser_width
 }
+
+/// The timeline zoom the user left on screen: points per bar and track height, if one was set.
+pub fn zoom() -> Option<(f32, f32)> {
+    let prefs = global();
+    Some((prefs.zoom_bar_w?, prefs.zoom_row_h?))
+}
+
+/// Remembers the timeline's zoom (Q11): every drag of a zoom slider, every wheel zoom, every
+/// menu zoom. The file is written at most once every [`ZOOM_SAVE_EVERY`], so a drag does not
+/// write a settings file on every frame while the value itself is always current.
+pub fn remember_zoom(bar_w: f32, row_h: f32) {
+    if !(bar_w.is_finite() && row_h.is_finite()) {
+        return;
+    }
+    let bar_w = bar_w.clamp(MIN_BAR_W, MAX_BAR_W);
+    let row_h = row_h.clamp(MIN_ROW_H, MAX_ROW_H);
+    let mut prefs = global();
+    if prefs.zoom_bar_w == Some(bar_w) && prefs.zoom_row_h == Some(row_h) {
+        return;
+    }
+    prefs.zoom_bar_w = Some(bar_w);
+    prefs.zoom_row_h = Some(row_h);
+    static LAST: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+    let last = LAST.get_or_init(|| Mutex::new(None));
+    let mut last = match last.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if last.is_some_and(|at| at.elapsed() < ZOOM_SAVE_EVERY) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    prefs.save();
+}
+
+/// How often a changing zoom may write its settings file.
+const ZOOM_SAVE_EVERY: std::time::Duration = std::time::Duration::from_millis(750);
 
 /// Whether the channel-format button shows the symbol (the default) or the words.
 pub fn format_as_symbols() -> bool {
@@ -267,6 +341,8 @@ mod tests {
     fn the_two_lines_round_trip() {
         let prefs = ViewPrefs {
             browser_width: Some(321.5),
+            zoom_bar_w: Some(120.0),
+            zoom_row_h: Some(80.0),
             format_as_symbols: false,
             import_ask: false,
             import_stretch: false,
@@ -275,6 +351,8 @@ mod tests {
         let text = prefs.to_text();
         assert!(text.contains("browser_width = 321.5"), "{text:?}");
         assert!(text.contains("format_as_symbols = off"), "{text:?}");
+        assert!(text.contains("zoom_bar_w = 120.0"), "{text:?}");
+        assert!(text.contains("zoom_row_h = 80.0"), "{text:?}");
         assert_eq!(ViewPrefs::parse(&text), prefs);
     }
 
@@ -289,6 +367,8 @@ mod tests {
         .unwrap();
         ViewPrefs {
             browser_width: Some(300.0),
+            zoom_bar_w: None,
+            zoom_row_h: None,
             format_as_symbols: false,
             import_ask: false,
             import_stretch: false,
@@ -306,6 +386,8 @@ mod tests {
             ViewPrefs::load_from(&path),
             ViewPrefs {
                 browser_width: Some(300.0),
+                zoom_bar_w: None,
+                zoom_row_h: None,
                 format_as_symbols: false,
                 import_ask: false,
                 import_stretch: false,

@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = I-on ang instrument
 Turn the instrument off, so it leaves memory = I-off ang instrument para mawalan ito ng memory
 That instrument is off; turn it on to open its editor. = Naka-off ang instrument na ito; i-on ito para buksan ang editor nito.
+Bigger Tracks = Mas malalaking track
+Smaller Tracks = Mas maliliit na track
+Reset Track Heights = I-reset ang taas ng mga track

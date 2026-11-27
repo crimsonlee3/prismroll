@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = Увімкнути інструмент
 Turn the instrument off, so it leaves memory = Вимкнути інструмент, щоб звільнити пам'ять
 That instrument is off; turn it on to open its editor. = Цей інструмент вимкнено; увімкніть його, щоб відкрити редактор.
+Bigger Tracks = Більші доріжки
+Smaller Tracks = Менші доріжки
+Reset Track Heights = Скинути висоту доріжок

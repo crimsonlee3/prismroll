@@ -361,6 +361,14 @@ impl UiState {
                 // Logic's two Tool menus: the tools chosen last time.
                 let mut tracks = tracks_area::TracksView::default();
                 tracks.load_tools();
+                // Q11: the timeline zoom and the lanes' height the user left on screen. Read
+                // from the settings file, not the in-memory copy, so tests always begin at the
+                // defaults (as `load()` does under test).
+                let prefs = view_prefs::ViewPrefs::load();
+                if let (Some(bar_w), Some(row_h)) = (prefs.zoom_bar_w, prefs.zoom_row_h) {
+                    tracks.bar_w = bar_w;
+                    tracks.row_h = row_h;
+                }
                 tracks
             },
             region_clip: Vec::new(),

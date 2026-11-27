@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = Nyalakan instrumen
 Turn the instrument off, so it leaves memory = Matikan instrumen agar memorinya dilepas
 That instrument is off; turn it on to open its editor. = Instrumen ini mati; nyalakan untuk membuka editornya.
+Bigger Tracks = Track lebih besar
+Smaller Tracks = Track lebih kecil
+Reset Track Heights = Atur ulang tinggi track

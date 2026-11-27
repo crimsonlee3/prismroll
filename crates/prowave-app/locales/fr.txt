@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = Activer l'instrument
 Turn the instrument off, so it leaves memory = Désactiver l'instrument pour libérer sa mémoire
 That instrument is off; turn it on to open its editor. = Cet instrument est désactivé ; activez-le pour ouvrir son éditeur.
+Bigger Tracks = Pistes plus grandes
+Smaller Tracks = Pistes plus petites
+Reset Track Heights = Réinitialiser la hauteur des pistes

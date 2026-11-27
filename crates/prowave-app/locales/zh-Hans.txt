@@ -1445,3 +1445,6 @@ Disabled: the plug-in is not loaded, so it takes no memory; its settings are kep
 Turn the instrument on = 启用乐器
 Turn the instrument off, so it leaves memory = 关闭乐器以释放内存
 That instrument is off; turn it on to open its editor. = 此乐器已关闭；启用后才能打开其编辑器。
+Bigger Tracks = 放大轨道
+Smaller Tracks = 缩小轨道
+Reset Track Heights = 重置轨道高度
