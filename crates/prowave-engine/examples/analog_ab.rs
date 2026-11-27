@@ -775,6 +775,7 @@ fn usage() {
          \x20                [--dump <path.json>]\n\
          \x20                [--against <path.json>]\n\
          \x20                [--ref <unit>]   (against audio/stock/analog-ref)\n\
+         \x20                [--raw-in <f32>] [--raw-out <f32>] [--set IDX=VALUE]...\n\
          units: {}",
         UNITS
             .iter()
@@ -792,6 +793,9 @@ fn main() {
     let mut dump: Option<String> = None;
     let mut against: Option<String> = None;
     let mut against_ref: Option<String> = None;
+    let mut raw_in: Option<String> = None;
+    let mut raw_out: Option<String> = None;
+    let mut sets: Vec<(usize, f32)> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -809,6 +813,25 @@ fn main() {
             }
             "--ref" if i + 1 < args.len() => {
                 against_ref = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--raw-in" if i + 1 < args.len() => {
+                raw_in = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--raw-out" if i + 1 < args.len() => {
+                raw_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--set" if i + 1 < args.len() => {
+                let spec = &args[i + 1];
+                let (idx, value) = spec
+                    .split_once('=')
+                    .unwrap_or_else(|| panic!("--set wants IDX=VALUE, got {spec}"));
+                sets.push((
+                    idx.parse().unwrap_or_else(|_| panic!("--set index: {idx}")),
+                    value.parse().unwrap_or_else(|_| panic!("--set value: {value}")),
+                ));
                 i += 2;
             }
             "--dump" if i + 1 < args.len() => {
@@ -873,6 +896,44 @@ fn main() {
         let text = serde_json::to_string_pretty(&json).expect("the measurements serialise");
         std::fs::write(&path, text).expect("the dump is written");
         println!("render dump written to {path}");
+    }
+    // Raw mode: process interleaved f32 stereo through one unit, for the strict
+    // sample-for-sample comparison (`audio/stock/compare_units.py`).
+    if raw_in.is_some() || raw_out.is_some() {
+        let (Some(in_path), Some(out_path)) = (raw_in.as_ref(), raw_out.as_ref()) else {
+            eprintln!("raw mode needs both --raw-in and --raw-out");
+            std::process::exit(2);
+        };
+        let Some(id) = unit.as_deref() else {
+            eprintln!("raw mode needs --unit");
+            std::process::exit(2);
+        };
+        let Some(u) = UNITS.iter().find(|u| u.id == id) else {
+            eprintln!("unknown unit {id}");
+            std::process::exit(2);
+        };
+        let bytes = std::fs::read(in_path).unwrap_or_else(|e| panic!("{in_path}: {e}"));
+        if bytes.len() % 8 != 0 {
+            eprintln!("{in_path}: not interleaved stereo f32 (length {})", bytes.len());
+            std::process::exit(2);
+        }
+        let mut params = u.kind.defaults();
+        for (idx, value) in &sets {
+            if let Some(info) = u.kind.params().get(*idx) {
+                params[*idx] = value.clamp(info.min, info.max);
+            }
+        }
+        let mut fx = Fx::new(u.kind, u.kind.clamp_params(params), false, SR as f32);
+        let mut out = Vec::with_capacity(bytes.len());
+        for frame in bytes.as_chunks::<8>().0 {
+            let l = f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]);
+            let r = f32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]);
+            let (ol, or) = fx.process(l, r);
+            out.extend_from_slice(&ol.to_le_bytes());
+            out.extend_from_slice(&or.to_le_bytes());
+        }
+        std::fs::write(out_path, out).unwrap_or_else(|e| panic!("{out_path}: {e}"));
+        return;
     }
     if let Some(unit_id) = against_ref {
         let ok = compare_reference(&unit_id);
@@ -1056,6 +1117,7 @@ fn reference_params(unit: &str) -> Option<[f32; MAX_FX_PARAMS]> {
         "bus_comp" => (FxKind::BusVca, &[]),
         "classic_vca" => (FxKind::ClassicVca, &[]),
         "console_pre" => (FxKind::ConsoleEq, &[]),
+        "tube_eq" => (FxKind::PultEq, &[]),
         _ => return None,
     };
     let mut params = kind.defaults();
