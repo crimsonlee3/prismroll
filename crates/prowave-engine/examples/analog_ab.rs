@@ -214,6 +214,13 @@ const CONSOLE_73: &[Config] = &[
             (idx::console::HIGH_GAIN, -6.0),
         ],
     },
+    // The preamp driven: at its defaults the unit is transparent, so this is the only
+    // configuration where its saturator shows (the delivered plug-in's reference is at the
+    // defaults, so there is nothing to diff this against yet -- the numbers are ours).
+    Config {
+        name: "drive_18db",
+        params: &[(idx::console::INPUT, 18.0)],
+    },
 ];
 
 /// Graphic 560: a boost and a cut on four bands.
@@ -1109,7 +1116,26 @@ fn reference_params(unit: &str) -> Option<[f32; MAX_FX_PARAMS]> {
                 (idx::dbx::STEREO, 1.0),
             ],
         ),
-        "console_pre" => (FxKind::ConsoleEq, &[]),
+        "console_pre" => (
+            FxKind::ConsoleEq,
+            &[
+                // His defaults: input gain 0, the three bands at 0 dB, 1.6 kHz mid, high-pass
+                // off, output trim 0, auto gain off. Our low band is a *stepped* corner
+                // (off/35/60/110/220 Hz) where his is fixed at 80 Hz; with the gain at 0 dB it
+                // is irrelevant, so the nearest step (60 Hz) is used.
+                (idx::console::INPUT, 0.0),
+                (idx::console::LOW_FREQ, 2.0),
+                (idx::console::LOW_GAIN, 0.0),
+                (idx::console::MID_FREQ, 2.0),
+                (idx::console::MID_GAIN, 0.0),
+                (idx::console::HIGH_GAIN, 0.0),
+                (idx::console::HIGH_PASS, 0.0),
+                (idx::console::EQ_IN, 1.0),
+                (idx::console::PHASE, 0.0),
+                (idx::console::OUTPUT, 0.0),
+                (idx::console::LOW_SHAPE, 0.0),
+            ],
+        ),
         _ => return None,
     };
     let mut params = kind.defaults();

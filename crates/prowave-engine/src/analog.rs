@@ -1141,18 +1141,140 @@ pub(crate) struct Console {
     f: [[Biquad; 4]; 2],
     eq_in: bool,
     phase: bool,
+    /// The preamp: input gain into the saturator (4x oversampled), then the DC servo.
+    os: crate::oversample::Oversampler,
+    latency: usize,
+    sat: [PreampSat; 2],
+    dc: [DcBlocker; 2],
+    gain_in: f32,
+    gain_target: f32,
+    trim: f32,
+    trim_target: f32,
+    smooth: f32,
 }
 
-impl Console {
-    fn new(_sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
-        Self {
-            f: [[Biquad::unity(); 4]; 2],
-            eq_in: pr[idx::console::EQ_IN] >= 0.5,
-            phase: pr[idx::console::PHASE] >= 0.5,
+/// The delivered Console Pre's preamp saturator (`console_preamp/PluginProcessor.h`): exactly
+/// linear inside ±1 around a +0.15 operating point, then an exponential soft clip that
+/// asymptotes at 2.20 one way and 1.50 the other - the asymmetry is what makes H2. It runs
+/// first-order antiderivative anti-aliasing on the nonlinear part only, so a signal that never
+/// crosses the knee comes out bit-identical to its input.
+#[derive(Clone, Debug, Default)]
+struct PreampSat {
+    previous: f32,
+    primed: bool,
+}
+
+impl PreampSat {
+    const KNEE: f32 = 1.0;
+    const BIAS: f32 = 0.15;
+    const CEIL_POS: f32 = 2.20;
+    const CEIL_NEG: f32 = 1.50;
+    const RANGE_POS: f32 = Self::CEIL_POS - Self::KNEE;
+    const RANGE_NEG: f32 = Self::CEIL_NEG - Self::KNEE;
+    const LINEAR_MIN: f32 = -Self::KNEE - Self::BIAS;
+    const LINEAR_MAX: f32 = Self::KNEE - Self::BIAS;
+
+    #[inline]
+    fn shape(x: f32) -> f32 {
+        if x > Self::KNEE {
+            Self::KNEE + Self::RANGE_POS * (1.0 - (-(x - Self::KNEE) / Self::RANGE_POS).exp())
+        } else if x < -Self::KNEE {
+            -Self::KNEE - Self::RANGE_NEG * (1.0 - ((x + Self::KNEE) / Self::RANGE_NEG).exp())
+        } else {
+            x
         }
     }
 
+    #[inline]
+    fn process(x: f32) -> f32 {
+        Self::shape(x + Self::BIAS) - Self::BIAS
+    }
+
+    /// The analytic antiderivative of `process`, with the constant chosen so only differences
+    /// matter.
+    #[inline]
+    fn antiderivative(x: f32) -> f32 {
+        let u = x + Self::BIAS;
+        let (knee, range) = (Self::KNEE, Self::RANGE_POS);
+        let f = if u > knee {
+            (knee + range) * u
+                + range * range * (-(u - knee) / range).exp()
+                - (0.5 * knee * knee + range * knee + range * range)
+        } else if u < -knee {
+            let range = Self::RANGE_NEG;
+            (-knee - range) * u
+                + range * range * ((u + knee) / range).exp()
+                - (0.5 * knee * knee + range * knee + range * range)
+        } else {
+            0.5 * u * u
+        };
+        f - Self::BIAS * x
+    }
+
+    /// The antiderivative of the nonlinear part only: zero below the knee, so the ADAA
+    /// quotient leaves a linear signal untouched.
+    #[inline]
+    fn nonlinear_antiderivative(x: f32) -> f32 {
+        Self::antiderivative(x) - 0.5 * x * x
+    }
+
+    #[inline]
+    fn adaa(&mut self, x: f32) -> f32 {
+        if !self.primed {
+            self.primed = true;
+            self.previous = x;
+            return Self::process(x);
+        }
+        let x0 = self.previous;
+        self.previous = x;
+        if x >= Self::LINEAR_MIN
+            && x <= Self::LINEAR_MAX
+            && x0 >= Self::LINEAR_MIN
+            && x0 <= Self::LINEAR_MAX
+        {
+            return x;
+        }
+        let dx = x - x0;
+        if dx.abs() < 1.0e-4 {
+            return Self::process(0.5 * (x + x0));
+        }
+        x + (Self::nonlinear_antiderivative(x) - Self::nonlinear_antiderivative(x0)) / dx
+    }
+
+    fn clear(&mut self) {
+        self.previous = 0.0;
+        self.primed = false;
+    }
+}
+
+impl Console {
+    fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut os = crate::oversample::Oversampler::new(sr);
+        os.set_mode(crate::oversample::Mode(4));
+        let latency = os.latency_samples();
+        let mut s = Self {
+            f: [[Biquad::unity(); 4]; 2],
+            eq_in: pr[idx::console::EQ_IN] >= 0.5,
+            phase: pr[idx::console::PHASE] >= 0.5,
+            os,
+            latency,
+            sat: std::array::from_fn(|_| PreampSat::default()),
+            dc: [DcBlocker::prepared(sr), DcBlocker::prepared(sr)],
+            gain_in: 1.0,
+            gain_target: 1.0,
+            trim: 1.0,
+            trim_target: 1.0,
+            smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
+        };
+        s.retune(pr, sr);
+        s.gain_in = s.gain_target;
+        s.trim = s.trim_target;
+        s
+    }
+
     fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS], sr: f32) {
+        self.gain_target = gain(pr[idx::console::INPUT]);
+        self.trim_target = gain(pr[idx::console::OUTPUT]);
         let eq_in = pr[idx::console::EQ_IN] >= 0.5;
         let filters = if eq_in {
             let low_hz = console_low_hz(pr[idx::console::LOW_FREQ]);
@@ -1197,9 +1319,14 @@ impl Console {
     }
 
     #[inline]
-    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
-        let in_gain = gain(pr[idx::console::INPUT]);
-        let mut out = [l * in_gain, r * in_gain];
+    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        // The preamp: input gain into the ADAA saturator, inside 4x oversampling, as his.
+        self.gain_in += (self.gain_target - self.gain_in) * self.smooth;
+        let (xl, xr) = (l * self.gain_in, r * self.gain_in);
+        let Self { os, sat, .. } = self;
+        let (xl, xr) = os.process(xl, xr, &mut |a, b| (sat[0].adaa(a), sat[1].adaa(b)));
+        // The DC servo, the EQ and the output trim stay at the base rate.
+        let mut out = [self.dc[0].tick(xl), self.dc[1].tick(xr)];
         if self.eq_in {
             for ch in 0..2 {
                 for f in self.f[ch].iter_mut() {
@@ -1207,9 +1334,17 @@ impl Console {
                 }
             }
         }
-        let out_gain = gain(pr[idx::console::OUTPUT]);
+        self.trim += (self.trim_target - self.trim) * self.smooth;
         let sign = if self.phase { -1.0 } else { 1.0 };
-        (out[0] * out_gain * sign, out[1] * out_gain * sign)
+        (
+            out[0] * self.trim * sign,
+            out[1] * self.trim * sign,
+        )
+    }
+
+    /// The delay the preamp's 4x half-bands add, in samples at the base rate.
+    pub(super) fn latency_samples(&self) -> usize {
+        self.latency
     }
 
     fn reset(&mut self) {
@@ -1218,6 +1353,17 @@ impl Console {
                 *b = b.cleared();
             }
         }
+        for sat in self.sat.iter_mut() {
+            sat.clear();
+        }
+        for dc in self.dc.iter_mut() {
+            dc.clear();
+        }
+        self.gain_in = self.gain_target;
+        self.trim = self.trim_target;
+        let mut os = crate::oversample::Oversampler::new(48_000.0);
+        os.set_mode(crate::oversample::Mode(4));
+        self.os = os;
     }
 }
 
@@ -1418,6 +1564,7 @@ impl AnalogState {
         match self {
             Self::Fet(s) => s.latency_samples(),
             Self::Opto(s) => s.latency_samples(),
+            Self::Console(s) => s.latency_samples(),
             _ => 0,
         }
     }
@@ -1801,6 +1948,16 @@ mod tests {
 
     #[test]
     fn console_73_is_exactly_flat_at_its_defaults_and_the_phase_switch_is_a_polarity_flip() {
+        // The port runs the preamp inside 4x oversampling, as the delivered plug-in does, so
+        // the unit delays the sound by its half-bands and "flat" is a magnitude claim rather
+        // than a sample-for-sample one. At its defaults nothing in the chain should change the
+        // level across the band.
+        for hz in [50.0, 1_000.0, 12_000.0] {
+            let g = eq_response(crate::fx::FxKind::ConsoleEq, &[], hz);
+            assert!(g.abs() < 0.1, "{hz} Hz: {g:+.3} dB");
+        }
+        // PHASE is a polarity flip: the two chains are identical apart from the sign, so their
+        // outputs are exact opposites sample for sample (delay included).
         let mut flat = crate::fx::Fx::new(
             crate::fx::FxKind::ConsoleEq,
             params(crate::fx::FxKind::ConsoleEq, &[]),
@@ -1813,10 +1970,11 @@ mod tests {
             false,
             SR,
         );
-        for i in 0..1_000 {
-            let x = if i % 2 == 0 { 0.3 } else { -0.2 };
-            assert!((flat.process(x, -x).0 - x).abs() < 1e-6);
-            assert!((phase.process(x, -x).0 + x).abs() < 1e-6);
+        for i in 0..4_000 {
+            let x = 0.3 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+            let a = flat.process(x, -x).0;
+            let b = phase.process(x, -x).0;
+            assert!((a + b).abs() < 1e-6, "at {i}: {a} vs {b}");
         }
     }
 
