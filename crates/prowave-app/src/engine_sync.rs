@@ -2128,7 +2128,7 @@ impl EngineSync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Note, RegionParams, TrackKind, TrackParams};
+    use crate::model::{AudioRegion, Note, RegionParams, TrackKind, TrackParams};
     use prowave_engine::TempoMap;
 
     /// A fresh engine with no sound card, and the queue to it: the same loop the offline
@@ -3123,6 +3123,221 @@ mod tests {
             std::thread::sleep(deadline.saturating_duration_since(std::time::Instant::now()));
         }
         left
+    }
+
+    // ------------------------------------------------------------------ bounce through the new DSP
+
+    /// 1 s of 48 kHz mono with one sample of 0.25 at frame 0 and silence after it: the
+    /// sharpest probe of where a chain puts the sound, and where a bounce finds it.
+    fn impulse_wav(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("impulse.wav");
+        let rate = 48_000u32;
+        let frames = rate;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        b.extend_from_slice(&1u16.to_le_bytes()); // mono
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(frames * 2).to_le_bytes());
+        for i in 0..frames {
+            let s: i16 = if i == 0 { 8_192 } else { 0 };
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+        std::fs::write(&path, b).unwrap();
+        path
+    }
+
+    /// `tracks` audio tracks, each playing the same impulse from bar 1.
+    fn impulse_project(dir: &std::path::Path, tracks: usize) -> Project {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.tempo = 120.0;
+        for _ in 0..tracks {
+            let file = prowave_engine::AudioFile::open(impulse_wav(dir)).unwrap();
+            let t = p.add_track(TrackKind::Audio);
+            p.tracks[t].regions.push(Region {
+                name: "impulse".into(),
+                start_bar: 1.0,
+                len_bars: 2.0,
+                notes: Vec::new(),
+                controls: Vec::new(),
+                folder: None,
+                audio: Some(AudioRegion::whole(file, Default::default())),
+                params: RegionParams::default(),
+                generated: None,
+            });
+        }
+        p
+    }
+
+    /// The inserted unit the queue's proof uses: the delivered FET 76, the Tube EQ, and the
+    /// Graphic EQ switched to Linear Phase — a saturating port with 4x oversampling, the
+    /// Tube EQ's own 6-sample design, and the 4 096-tap FIR.
+    fn the_new_dsp_chain() -> Vec<Insert> {
+        let mut graphic = Insert::new(prowave_engine::FxKind::GraphicEq);
+        graphic.params[prowave_engine::eq::GRAPHIC_LINEAR_PHASE] = 1.0;
+        vec![
+            Insert::new(prowave_engine::FxKind::Fet76),
+            Insert::new(prowave_engine::FxKind::PultEq),
+            graphic,
+        ]
+    }
+
+    /// Renders `p` offline the way the app plays and the bounce records it: the project's
+    /// insert chains and the app's PDC plan, then a capture sink on the master exactly as
+    /// `bounce::Bounce::start` sets one. Returns the master's left channel and what the
+    /// capture ring received.
+    fn render_captured(p: &Project, secs: f64) -> (Vec<f32>, Vec<f32>) {
+        use prowave_engine::{CaptureSink, DiskThread, EngineCore, Pdc, Shared, RING_BLOCKS_MAX};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let disk = DiskThread::spawn();
+        let map = p.tempo_map();
+        let clips: Vec<prowave_engine::AudioClip> = playing_regions(p)
+            .filter_map(|(track, t, r, origin)| {
+                let file = &r.audio.as_ref()?.file;
+                Some(disk.stream_span_with_ring(
+                    file,
+                    OUT_RATE,
+                    track,
+                    origin,
+                    clip_edit(p, t, r),
+                    RING_BLOCKS_MAX,
+                    audio_span_in(&map, p, r)?,
+                ))
+            })
+            .collect();
+        let (mut tx, rx) = rtrb::RingBuffer::<Command>::new(64);
+        let (gtx, mut grx) = rtrb::RingBuffer::new(64);
+        let shared = std::sync::Arc::new(Shared::new());
+        let mut core = EngineCore::new(OUT_RATE, rx, gtx, shared);
+        let _ = core.take_state_reader();
+        let song = Song::new(song_notes(p), track_mixes(p)).with_clips(clips);
+        let mut commands = vec![
+            Command::SetSong(Box::new(song)),
+            Command::SetTempoMap(Box::new(map)),
+            Command::SetPosition { beat: 0.0 },
+        ];
+        for (i, t) in p.tracks.iter().enumerate() {
+            if !t.inserts.is_empty() {
+                commands.push(Command::SetInserts {
+                    track: i as u16,
+                    chain: chain_of(&t.inserts, OUT_RATE as f32),
+                });
+            }
+        }
+        // The component's own numbers are the ones PDC works from (`Chain::latency`), so
+        // handing the whole project's effects over at once is the app's path, not a test path.
+        for (i, (before, after)) in pdc_plan(p, OUT_RATE as f32).into_iter().enumerate() {
+            if (before, after) != (0, 0) {
+                commands.push(Command::SetPdc {
+                    track: i as u16,
+                    pdc: Box::new(Pdc::new(before, after)),
+                });
+            }
+        }
+        for cmd in commands {
+            assert!(tx.push(cmd).is_ok());
+        }
+        // Let the disk thread fill the rings before the transport starts, as the app's
+        // read-ahead does.
+        let mut buf = [0f32; 512 * 2];
+        for _ in 0..2 {
+            core.process(&mut buf);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let (frames, mut received) = rtrb::RingBuffer::<[f32; 2]>::new(65_536);
+        let dropped = std::sync::Arc::new(AtomicU64::new(0));
+        assert!(tx
+            .push(Command::SetCapture(Some(CaptureSink {
+                frames,
+                dropped: dropped.clone(),
+            })))
+            .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let mut master = Vec::new();
+        let mut captured = Vec::new();
+        for _ in 0..((secs * f64::from(OUT_RATE)) / 512.0).ceil() as usize {
+            core.process(&mut buf);
+            master.extend(buf.iter().step_by(2).copied());
+            while let Ok(frame) = received.pop() {
+                captured.push(frame[0]);
+            }
+            while grx.pop().is_ok() {}
+        }
+        assert_eq!(
+            dropped.load(Ordering::Relaxed),
+            0,
+            "the capture ring lost frames"
+        );
+        (master, captured)
+    }
+
+    /// The sample with the largest magnitude in `x`.
+    fn peak_at(x: &[f32]) -> usize {
+        x.iter()
+            .enumerate()
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_bounce_captures_the_master_and_the_new_units_delay_exactly_what_pdc_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = impulse_project(dir.path(), 1);
+        p.tracks[0].inserts = the_new_dsp_chain();
+        let reported = latency_of_with(&p.tracks[0], OUT_RATE as f32, PLUGIN_BLOCK);
+        assert!(
+            reported >= 2048, // the Linear Phase FIR's half length
+            "the chain looks ahead by the FIR and both oversamplers: {reported}"
+        );
+        let (master, captured) = render_captured(&p, 0.5);
+        assert_eq!(
+            captured, master,
+            "what a bounce writes is the master frame for frame"
+        );
+        let at = peak_at(&captured);
+        assert!(
+            (at as isize - reported as isize).abs() <= 1,
+            "the impulse came out at {at}, the app reports {reported} samples of latency"
+        );
+    }
+
+    #[test]
+    fn delay_compensation_lines_a_clean_track_up_with_the_new_units() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = impulse_project(dir.path(), 2);
+        p.tracks[0].inserts = the_new_dsp_chain();
+        let reported = latency_of_with(&p.tracks[0], OUT_RATE as f32, PLUGIN_BLOCK);
+
+        // The chain alone.
+        let (wet, _) = render_captured(&p, 0.5);
+        // The clean track alone; track 0 is muted, so the PDC plan is the same one.
+        p.tracks[0].mute = true;
+        let (dry, _) = render_captured(&p, 0.5);
+        let (both, _) = {
+            p.tracks[0].mute = false;
+            render_captured(&p, 0.5)
+        };
+
+        let wet_at = peak_at(&wet);
+        let dry_at = peak_at(&dry);
+        assert_eq!(
+            wet_at, reported,
+            "the chain's own delay is what the app reports"
+        );
+        assert_eq!(
+            dry_at, reported,
+            "the clean strip waits for the chain, the length PDC gave it"
+        );
+        assert_eq!(peak_at(&both), reported, "the mix lands on one sample");
     }
 
     #[test]
