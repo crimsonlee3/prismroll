@@ -1437,3 +1437,4 @@ Vocal = Vokalas
 FX = FX
 imported {} stems = importuota {} stemų
 Import Selected = Importuoti pasirinktus
+Linear Phase = Tiesinė fazė

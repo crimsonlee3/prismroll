@@ -1437,3 +1437,4 @@ Vocal = Laulu
 FX = FX
 imported {} stems = tuotu {} stemiä
 Import Selected = Tuo valitut
+Linear Phase = Lineaarinen vaihe

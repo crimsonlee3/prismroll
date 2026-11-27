@@ -1437,3 +1437,4 @@ Vocal = Voix
 FX = FX
 imported {} stems = {} stems importés
 Import Selected = Importer la sélection
+Linear Phase = Phase linéaire

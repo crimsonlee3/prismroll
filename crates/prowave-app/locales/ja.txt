@@ -1437,3 +1437,4 @@ Vocal = ボーカル
 FX = FX
 imported {} stems = {} 個のステムを読み込みました
 Import Selected = 選択項目を読み込む
+Linear Phase = リニアフェーズ

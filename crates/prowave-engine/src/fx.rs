@@ -732,9 +732,18 @@ impl FxKind {
     pub fn latency_samples_with(self, params: &[f32; MAX_FX_PARAMS], sample_rate: f32) -> usize {
         let p = self.clamp_params(*params);
         match self {
-            // Spectral EQ bands run an STFT: while one has a dynamic range, the effect delays
-            // the sound by the FFT frame minus one sample (see `crate::eq::spectral_latency`).
-            FxKind::ChannelEq | FxKind::MultiEq => crate::eq::spectral_latency(&p),
+            // The Channel EQ's delay: the linear-phase FIR's half while the Q26 switch is on,
+            // else the STFT's frame while a spectral band runs (see `crate::eq::latency_for`).
+            FxKind::ChannelEq => crate::eq::latency_for(&p),
+            FxKind::MultiEq => crate::eq::spectral_latency(&p),
+            // The Graphic 560's Linear Phase switch adds the FIR's half; with IN off the unit
+            // is dry, so there is nothing to compensate.
+            FxKind::GraphicEq
+                if p[crate::eq::GRAPHIC_LINEAR_PHASE] >= 0.5
+                    && p[crate::analog::idx::graphic::IN] >= 0.5 =>
+            {
+                crate::eq::linear::LATENCY
+            }
             FxKind::Overdrive => oversampling_latency(p[4], sample_rate),
             FxKind::Compressor => oversampling_latency(p[5], sample_rate),
             // The ported analog units run their nonlinearity inside 4x oversampling, as the
@@ -878,7 +887,7 @@ impl FxKind {
             FxKind::BusVca => &crate::analog::BUS_PARAMS,
             FxKind::ClassicVca => &crate::analog::DBX_PARAMS,
             FxKind::ConsoleEq => &crate::analog::CONSOLE_PARAMS,
-            FxKind::GraphicEq => &crate::analog::GRAPHIC_PARAMS,
+            FxKind::GraphicEq => &crate::eq::GRAPHIC_PARAMS,
             FxKind::ColourVerb => &crate::verb::COLOUR_PARAMS,
             FxKind::SilkVerb => &crate::verb::SILK_PARAMS,
             FxKind::Flanger => &crate::flanger::FLANGER_PARAMS,
@@ -1981,6 +1990,8 @@ enum State {
     PultEq(Box<PultState>),
     /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
     Analog(Box<crate::analog::AnalogState>),
+    /// The Graphic 560's ported ten-band engine (see [`crate::eq::graphic`]).
+    Graphic(Box<crate::eq::graphic::GraphicEq>),
     /// Colour Verb's room reverb (see [`crate::verb`]).
     ColourVerb(Box<crate::verb::Verb>),
     /// Silk Verb's simple reverb (the same core, see [`crate::verb`]).
@@ -2058,11 +2069,15 @@ impl Fx {
             | FxKind::Opto2a
             | FxKind::BusVca
             | FxKind::ClassicVca
-            | FxKind::ConsoleEq
-            | FxKind::GraphicEq => State::Analog(Box::new(crate::analog::AnalogState::new(
+            | FxKind::ConsoleEq => State::Analog(Box::new(crate::analog::AnalogState::new(
                 kind,
                 &kind.clamp_params(params),
                 sr,
+            ))),
+            // The Graphic 560's engine lives in `eq::graphic`: his delivered DSP, ported.
+            FxKind::GraphicEq => State::Graphic(Box::new(crate::eq::graphic::GraphicEq::new(
+                sr,
+                &kind.clamp_params(params),
             ))),
             FxKind::ColourVerb => State::ColourVerb(Box::new(crate::verb::Verb::new(sr))),
             FxKind::SilkVerb => State::SilkVerb(Box::new(crate::verb::SilkVerb::new(sr))),
@@ -2220,6 +2235,7 @@ impl Fx {
                 State::Comp(c) => c.os.latency_samples(),
                 State::Eq(s) => s.latency_samples(),
                 State::PultEq(s) => s.latency_samples(),
+                State::Graphic(s) => s.latency_samples(),
                 State::Analog(s) => s.latency_samples(),
                 _ => self.kind.latency_samples(self.sr),
             }
@@ -2292,6 +2308,7 @@ impl Fx {
             State::Plugin(s) => s.apply_settings(&pr),
             State::PultEq(s) => s.retune(&pr, sr),
             State::Analog(s) => s.retune(&pr, sr),
+            State::Graphic(s) => s.retune(&pr, sr),
             State::ColourVerb(s) => {
                 let params = crate::verb::colour_from_params(&pr, self.bpm);
                 s.sync_params(params, sr);
@@ -2799,6 +2816,7 @@ impl Fx {
             State::Plugin(s) => s.tick(l, r),
             State::PultEq(s) => s.process(&pr, l, r),
             State::Analog(s) => s.process(&pr, l, r),
+            State::Graphic(s) => s.process(&pr, l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -2982,6 +3000,7 @@ impl Fx {
             State::Plugin(s) => s.reset(),
             State::PultEq(s) => s.reset(),
             State::Analog(s) => s.reset(),
+            State::Graphic(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());

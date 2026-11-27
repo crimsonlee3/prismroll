@@ -1504,6 +1504,17 @@ fn bottom_bar(
         x += width + 4.0;
     }
 
+    // Q26: the Linear Phase switch, beside Auto Gain on both EQ windows (the same twelve-band
+    // engine serves Channel EQ and Multi-Band EQ, so the appended parameter is shared).
+    if matches!(edited.kind, FxKind::ChannelEq | FxKind::MultiEq) {
+        let width = 156.0;
+        let rect = Rect::from_min_size(pos2(x, cy - 12.0), egui::vec2(width, 24.0));
+        if let Some(edit) = linear_phase_widget(ui, rect, edited, track, beat, ti, slot) {
+            edits.push(edit);
+        }
+        x += width + 4.0;
+    }
+
     // Spectral mode: while a band of this EQ is spectral, the bottom bar names the processing
     // resolution ("Spectral Medium" in the mockup), with the latency it adds on hover.
     if matches!(edited.kind, FxKind::ChannelEq | FxKind::MultiEq) && win.width() >= 880.0 {
@@ -2241,6 +2252,119 @@ fn auto_gain_widget(
         "The make-up Auto Gain is applying now: {} dB (limited to ±24 dB).",
         &[&format!("{makeup:+.1}")],
     ));
+    if response.clicked() && !locked {
+        Some(Edit {
+            param,
+            value: if on { 0.0 } else { 1.0 },
+            ended: true,
+        })
+    } else {
+        None
+    }
+}
+
+/// The Q26 **Linear Phase** switch on the EQs: a toggle beside Auto Gain that writes the
+/// appended parameter through the same `Edit` path as a knob, so automation and undo see it.
+/// Its hover text carries the latency, because a 42.7 ms delay is the cost of the mode.
+fn linear_phase_widget(
+    ui: &mut Ui,
+    rect: Rect,
+    insert: &Insert,
+    track: &Track,
+    beat: f64,
+    ti: usize,
+    slot: usize,
+) -> Option<Edit> {
+    let param = prowave_engine::eq::LINEAR_PHASE;
+    let info = insert.kind.params().get(param)?;
+    let target = AutoTarget::Fx {
+        slot: slot as u8,
+        param: param as u8,
+    };
+    let played = track.auto.played(target, beat);
+    let value = played
+        .map(|n| info.from_norm(n))
+        .unwrap_or(insert.params[param]);
+    let on = value >= 0.5;
+    let locked = played.is_some() || !automation::editable(track, target);
+    let painter = &ui.painter_at(rect);
+    let label = tr("Linear Phase");
+    let label_galley = painter.layout_no_wrap(
+        label.to_string(),
+        FontId::proportional(11.0),
+        if on {
+            fx_look::tokens::text()
+        } else {
+            fx_look::tokens::label()
+        },
+    );
+    let switch_w = 28.0;
+    let gap = 8.0;
+    let total = switch_w + gap + label_galley.size().x;
+    let left = (rect.right() - total).max(rect.left());
+    let cy = rect.center().y;
+    let switch = Rect::from_min_size(pos2(left, cy - 8.0), vec2(switch_w, 16.0));
+    let response = ui.interact(
+        Rect::from_min_max(
+            pos2(switch.left() - 2.0, cy - 10.0),
+            pos2(
+                switch.right() + gap + label_galley.size().x + 2.0,
+                cy + 10.0,
+            ),
+        ),
+        ui.make_persistent_id(("fx_linear_phase", ti, slot, param)),
+        Sense::click(),
+    );
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("fx_linear_phase_on"), on, 0.09);
+    if t > 0.01 {
+        for (grow, alpha) in [(4.0, 18), (2.0, 30), (0.0, 45)] {
+            painter.rect_filled(
+                switch.expand(grow),
+                CornerRadius::same(fx_look::RADIUS_TOGGLE),
+                Color32::from_rgba_unmultiplied_const(91, 155, 255, (alpha as f32 * t) as u8),
+            );
+        }
+        painter.rect_filled(
+            switch,
+            CornerRadius::same(fx_look::RADIUS_TOGGLE),
+            fx_look::tokens::accent().gamma_multiply(t),
+        );
+    } else {
+        painter.rect_filled(
+            switch,
+            CornerRadius::same(fx_look::RADIUS_TOGGLE),
+            Color32::from_rgba_unmultiplied_const(255, 255, 255, 26),
+        );
+    }
+    painter.circle_filled(
+        pos2(switch.left() + 8.0 + t * 12.0, cy),
+        6.0,
+        Color32::WHITE,
+    );
+    painter.galley(
+        pos2(switch.right() + gap, cy - label_galley.size().y / 2.0),
+        label_galley,
+        fx_look::tokens::text(),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    // The latency is a number, not prose: only the label needs a translation.
+    let why = if locked {
+        format!(
+            "{}: 2048 samples / 42.7 ms\n{}",
+            tr("Linear Phase"),
+            tr("This control is being automated, so it cannot be moved here.")
+        )
+    } else {
+        format!(
+            "{}: a symmetric 4096-tap FIR from the same curve, 2048 samples / 42.7 ms. The mixer compensates it.",
+            tr("Linear Phase")
+        )
+    };
+    response.clone().on_hover_text(why);
     if response.clicked() && !locked {
         Some(Edit {
             param,

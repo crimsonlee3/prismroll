@@ -13,7 +13,8 @@ units, **same faceplates, new sound**. He QCs by listening in the DAW.
 | `BusVca` | `analog.rs` | `audio/plugins/bus_comp/PluginProcessor.cpp` | **ported, verified** (`b8e2ce0`) |
 | `Opto2a` | `analog.rs` | `audio/plugins/opto_2a/Opto2aDsp.h` | **ported, verified** (`5ac2030`) |
 | `ConsoleEq` | `analog.rs` | `audio/plugins/console_preamp/PluginProcessor.cpp` (+`.h`) | **ported, verified at his defaults** (`03af76e`) |
-| `GraphicEq` | `eq.rs` | `audio/plugins/graphic_eq/GraphicEQDSP.h` | not started |
+| `GraphicEq` | `eq.rs` | `audio/plugins/graphic_eq/GraphicEQDSP.h` | **ported, verified** (`33ec2a9`) |
+| `PultEq` | `pult_eq.rs` | `audio/plugins/tube_eq/EqDsp.h` + `PluginProcessor.cpp` | **ported, verified** (`1ef2d73`) |
 | `PultEq` | `pult_eq.rs` | `audio/plugins/tube_eq/EqDsp.h` + `PluginProcessor.cpp` | not started |
 
 All five `analog.rs` units are ported. Measured with `analog_ab --ref <unit>` against the
@@ -62,6 +63,26 @@ sine −3 dBFS    ref out −20.26 (GR 14.25)  ours −20.25 (GR 14.24)
 step            ref out −24.21 (GR 13.51)  ours −24.20 (GR 13.50)
 → inside the contract (GR 0.5 dB per step, harmonics 3 dB to the 5th)
 ```
+
+Graphic 560 against his plug-in, twenty band settings (+12/-12 dB on each of the ten
+bands, identical multi-sine through his VST3 and through `--example graphic_probe`):
+
+```
+band centre gain     ref +12.000/-12.000   ours +12.000/-12.000   delta 0.000 dB
+max |deviation|      all 20 settings: 5.4e-10 dB (the same f64 maths, float I/O)
+-3 dB bandwidth      1 kHz +12: ref 380.9 Hz, ours 380.9 Hz       delta 0.0 Hz
+sample-for-sample    --set 5=12/5=-12/1=12/9=-12: null -193 .. -240 dB
+latency              0 (his, and ours); no oversampling
+```
+
+The port is `crate::eq::graphic::GraphicEq` (f64 RBJ peaking sections, Q 1.4, 25 ms dB
+smoothing in 8-sample chunks, 1e-4 dB zero snap). The output trim stays the generic Q27/Q34
+path, so it is not applied twice. The block-level all-flat fade is not ported (this crate has a
+per-sample effect API and a slot bypass); at 0 dB the f64 cascade is bit-identical, pinned by
+`graphic_eq_is_bit_identical_at_flat_settings`. The EQ curve drawing reads
+`eq::graphic::filters_f32`, so it uses the ported Q and centre frequencies; the IN-off case
+delegates to the existing `analog::graphic_filters` (flat there either way), so `analog.rs`
+did not need a change.
 
 ## Tooling (this is the part that makes the rest quick)
 
@@ -126,3 +147,10 @@ out **−24.02 dBFS for −15.01 in** at 1 kHz −12 dBFS (≈ 9 dB of GR) and *
 5. **Graphic EQ** / **Tube EQ** — render references at **non-zero** band settings first (the defaults
    are unity and tell you nothing); the Tube EQ must keep harmonics even at unity settings
    (H3 ≈ −43 dB at −12 dBFS) and must show the reciprocal boost/dip interaction.
+
+## Q26 — linear phase
+
+Landed for the Channel EQ, Multi-Band EQ and the Graphic EQ: a per-instance switch appended after
+the Q27 trims, a 4096-tap symmetric FIR designed from the same magnitude, 2048 samples of
+reported latency. Design, measurements and the CPU cost are in
+`docs/logic-import/LINEAR-PHASE.md`.

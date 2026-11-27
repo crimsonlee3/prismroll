@@ -1437,3 +1437,4 @@ Vocal = Vocal
 FX = FX
 imported {} stems = na-import ang {} stem
 Import Selected = I-import ang pinili
+Linear Phase = Linear na Phase

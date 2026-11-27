@@ -1437,3 +1437,4 @@ Vocal = Sång
 FX = FX
 imported {} stems = importerade {} stems
 Import Selected = Importera valda
+Linear Phase = Linjär fas

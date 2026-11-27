@@ -1437,3 +1437,4 @@ Vocal = वोकल
 FX = FX
 imported {} stems = {} स्टेम आयात किए गए
 Import Selected = चयनित आयात करें
+Linear Phase = रैखिक फेज़

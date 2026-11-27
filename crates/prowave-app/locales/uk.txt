@@ -1437,3 +1437,4 @@ Vocal = Вокал
 FX = FX
 imported {} stems = імпортовано {} стемів
 Import Selected = Імпортувати вибрані
+Linear Phase = Лінійна фаза

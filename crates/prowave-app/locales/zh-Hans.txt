@@ -1437,3 +1437,4 @@ Vocal = 人声
 FX = FX
 imported {} stems = 已导入 {} 条分轨
 Import Selected = 导入所选
+Linear Phase = 线性相位
