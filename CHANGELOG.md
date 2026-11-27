@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.5.1
+
+### Added
+
+✅ **A plug-in can be disabled, not just bypassed.** The Audio FX slot menu has Disable Plug-in:
+the plug-in is unloaded so its memory goes back, the slot keeps its place and settings, and the strip
+passes the sound through with no latency to make up. Enable Plug-in loads it again with the settings
+it had. A disabled slot is greyed and slashed and says why on hover; the project file remembers it.
+Bypass still keeps the plug-in loaded, as before.
+
+✅ **The Instrument slot has a power switch.** Off, the track's instrument plays nothing — its
+timeline notes, the keyboard's and external MIDI alike — while the strip's effects keep running
+(a delay's tail carries on). Its player is given up, its editor is refused with a reason, and
+picking a new instrument turns it back on. Saved with the project.
+
+✅ **View menu: Zoom In, Zoom Out, Zoom To Fit, Bigger Tracks, Smaller Tracks, Reset Track Heights.**
+The lane height and the zoom were only on the sliders and the wheel. The zoom you leave on screen
+is remembered for the next session.
+
+✅ **The Import Report names Intel-only plug-ins.** An Audio Unit that runs under Rosetta is listed
+with the track that uses it, so a session that opens slowly has its reason stated.
+
+✅ **The Classic VCA has an ATTACK control and the Console Pre an AUTO GAIN switch**, both as in the
+delivered units and appended after the existing parameters, so nothing moves and old projects sound
+as they did until one is moved.
+
+✅ **The Tube EQ's High Freq selector is the delivered unit's six positions** (3, 5, 8, 10, 12,
+16 kHz). Projects saved before this version are migrated, selector value and automation lane.
+
+### Fixed
+
+✅ **The stem import screen opens at once.** It used to read and analyse every file before the window
+appeared, which held the frame for as long as the slowest file took; rows now fill in as they are
+read, and Import waits for the last one.
+
+✅ **A bounce through the new units is verified.** Tests hold the master a bounce records to be the
+engine's master frame for frame, and the new units' measured delay to be exactly the latency the
+delay compensation reports.
+
+
 What changed in each Pro Wave release. The release workflow copies the section of the version
 being released into the GitHub Release notes, so keep one `## <version>` heading per release.
 
