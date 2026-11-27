@@ -1419,3 +1419,4 @@ Every installed plug-in inside Pro Wave. Only for a vendor whose windows do not 
 {} needs In-process to show its window; it is now running in-process = {} a besoin de « En processus » pour afficher sa fenêtre ; il fonctionne maintenant en processus
 Every plug-in runs in a process of its own, so a crash costs its slot and not the session. Tick this for a plug-in whose window needs the GPU path: it then runs inside Pro Wave, where a crash ends the session. = Chaque plug-in tourne dans son propre processus : un plantage coûte son emplacement, pas la session. Cochez ceci pour un plug-in dont la fenêtre exige le chemin GPU : il tourne alors dans Pro Wave, où un plantage termine la session.
 Input and Output trims: click to open the two fields. = Réglages d’entrée et de sortie : cliquez pour ouvrir les deux champs.
+Linear Phase = Phase linéaire

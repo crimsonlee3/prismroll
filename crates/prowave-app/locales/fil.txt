@@ -1419,3 +1419,4 @@ Every installed plug-in inside Pro Wave. Only for a vendor whose windows do not 
 {} needs In-process to show its window; it is now running in-process = Kailangan ng {} ang In-process para ipakita ang window nito; tumatakbo na ito ngayon in-process
 Every plug-in runs in a process of its own, so a crash costs its slot and not the session. Tick this for a plug-in whose window needs the GPU path: it then runs inside Pro Wave, where a crash ends the session. = Tumatakbo ang bawat plug-in sa sariling proseso, kaya ang pag-crash ay kumakain ng slot nito at hindi ng session. I-tick ito para sa plug-in na kailangan ng GPU path ang window: tatakbo ito sa loob ng Pro Wave, kung saan nagtatapos ang session kapag nag-crash.
 Input and Output trims: click to open the two fields. = Input at output trims: i-click para buksan ang dalawang field.
+Linear Phase = Linear na Phase

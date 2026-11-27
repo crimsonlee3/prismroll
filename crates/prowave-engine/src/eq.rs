@@ -75,11 +75,15 @@ pub const AUTO_GAIN: usize = SPECTRAL_MODE + BANDS;
 pub const INPUT: usize = AUTO_GAIN + 1;
 /// Q27: the appended Output trim, after Input.
 pub const OUTPUT: usize = INPUT + 1;
+/// Q26: the appended **Linear Phase** switch (0 minimum phase, 1 linear phase), after the
+/// trims. Appended last so every saved parameter index and automation lane keeps its control;
+/// a project saved before it loads in minimum phase.
+pub const LINEAR_PHASE: usize = OUTPUT + 1;
 /// Parameters the EQ has in all: the twelve bands' fields, the appended spectral ones, Auto
-/// Gain, then the input and output trims. Appending keeps every saved parameter index and
-/// automation lane on the same control, and old projects (which stop at 120) load with
-/// spectral, auto gain and the trims neutral.
-pub const PARAMS: usize = OUTPUT + 1;
+/// Gain, the input and output trims, then the Linear Phase switch. Appending keeps every saved
+/// parameter index and automation lane on the same control, and old projects (which stop at
+/// 120) load with spectral, auto gain and the trims neutral.
+pub const PARAMS: usize = LINEAR_PHASE + 1;
 
 /// Where each band setting sits inside its band's [`FIELDS`] parameters.
 pub mod field {
@@ -471,7 +475,268 @@ const fn make_info() -> [ParamInfo; PARAMS] {
     // Q27: the input and output trims, appended last (neutral by default).
     a[INPUT] = p("Input", -30.0, 30.0, 0.0, "dB");
     a[OUTPUT] = p("Output", -20.0, 20.0, 0.0, "dB");
+    // Q26: the Linear Phase switch, appended last of all (minimum phase by default).
+    a[LINEAR_PHASE] = p("Linear Phase", 0.0, 1.0, 0.0, "");
     a
+}
+
+/// The **Linear Phase** mode's engine: one symmetric FIR designed from the same magnitude
+/// response as the minimum-phase band cascade, run as a direct convolution.
+///
+/// A symmetric FIR has a constant group delay and a purely linear phase, so all frequencies
+/// arrive together; that is the point of a linear-phase EQ and it cannot be produced with the
+/// cascaded biquads (an all-pass network would change the phase but not make it linear). The
+/// design is frequency sampling: the biquad cascade's magnitude is evaluated on a
+/// [`TAPS`]-point FFT grid, the zero-phase impulse response is the inverse transform of that
+/// real, non-negative magnitude, and it is rotated by half and windowed with a Hann window.
+/// The window is normalised at the target's strongest bin, so the pass band keeps the
+/// minimum-phase gain instead of dropping by the window's mean.
+///
+/// Latency is [`LATENCY`] = [`TAPS`]/2 samples (42.7 ms at 48 kHz); the coefficient is symmetric
+/// about that centre, so the group delay is exactly that integer. The switch is appended after
+/// the Q27 trims ([`LINEAR_PHASE`](super::LINEAR_PHASE)), so no saved index moves.
+///
+/// Not modelled here: the time-varying spectral bands (their per-bin gains are not part of the
+/// static magnitude the FIR is designed from; the switch runs the FIR alone and the spectral
+/// section is bypassed). Auto Gain and the input/output trims stay outside, on the generic path,
+/// as they are for the minimum-phase EQ.
+/// The Graphic 560's parameter list with the Q26 **Linear Phase** switch appended. The ten
+/// band gains, the IN switch and the Q27/Q34 Input/Output keep their frozen indices; the first
+/// thirteen entries are `analog::GRAPHIC_PARAMS` itself (read by index, so the two cannot
+/// drift), and index 13 is the new switch.
+pub const GRAPHIC_LINEAR_PHASE: usize = 13;
+pub(crate) const GRAPHIC_PARAMS: [crate::fx::ParamInfo; 14] = [
+    crate::analog::GRAPHIC_PARAMS[0],
+    crate::analog::GRAPHIC_PARAMS[1],
+    crate::analog::GRAPHIC_PARAMS[2],
+    crate::analog::GRAPHIC_PARAMS[3],
+    crate::analog::GRAPHIC_PARAMS[4],
+    crate::analog::GRAPHIC_PARAMS[5],
+    crate::analog::GRAPHIC_PARAMS[6],
+    crate::analog::GRAPHIC_PARAMS[7],
+    crate::analog::GRAPHIC_PARAMS[8],
+    crate::analog::GRAPHIC_PARAMS[9],
+    crate::analog::GRAPHIC_PARAMS[10],
+    crate::analog::GRAPHIC_PARAMS[11],
+    crate::analog::GRAPHIC_PARAMS[12],
+    crate::fx::ParamInfo {
+        name: "Linear Phase",
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        unit: "",
+        log: false,
+    },
+];
+
+pub(crate) mod linear {
+    use super::*;
+
+    /// FIR taps. Even, so the rotation is by an integer half and the latency is an integer.
+    pub const TAPS: usize = 4096;
+    /// The group delay of the symmetric FIR, in samples (42.7 ms at 48 kHz).
+    pub const LATENCY: usize = TAPS / 2;
+    const FFT: usize = TAPS;
+
+    /// A designed linear-phase FIR and its per-channel delay line.
+    ///
+    /// The delay line is stored twice over (`buf[w]` and `buf[w + TAPS]`) so the last [`TAPS`]
+    /// samples are always one contiguous slice. With the coefficients reversed, one output is a
+    /// plain dot product of two contiguous slices, which the compiler vectorises; a ring with a
+    /// per-tap wrap branch does not. The cost is one extra copy of the delay line.
+    #[derive(Clone, Debug)]
+    pub(crate) struct Fir {
+        /// The coefficients in reverse, for the contiguous dot product.
+        taps_rev: [f32; TAPS],
+        /// The doubled delay line, per channel.
+        buf: [[f32; 2 * TAPS]; 2],
+        /// The write position, `0..TAPS`.
+        pos: usize,
+    }
+
+    impl Fir {
+        pub(crate) fn new() -> Self {
+            Self {
+                taps_rev: [0.0; TAPS],
+                buf: [[0.0; 2 * TAPS]; 2],
+                pos: 0,
+            }
+        }
+
+        /// The biquad cascade the FIR must copy the magnitude of, for the current parameters.
+        /// Up to four sections per band (the 48 dB/oct cuts need four).
+        pub(crate) fn cascade(
+            params: &[f32; MAX_FX_PARAMS],
+            sr: f32,
+        ) -> ([Biquad; BANDS * 4], usize) {
+            let params = super::clamp(params);
+            let mut biquads = [Biquad::unity(); BANDS * 4];
+            let mut count = 0;
+            for band in 0..BANDS {
+                let base = band * FIELDS;
+                if params[base + field::ON] < 0.5 {
+                    continue;
+                }
+                let proto = design(
+                    kind_of(params[base + field::TYPE]),
+                    params[base + field::FREQ],
+                    params[base + field::Q],
+                    params[base + field::SLOPE],
+                    sr,
+                );
+                for section in proto.secs.iter().take(proto.sections) {
+                    if count < biquads.len() {
+                        biquads[count] = section.biquad(&proto, params[base + field::GAIN]);
+                        count += 1;
+                    }
+                }
+            }
+            (biquads, count)
+        }
+
+        /// Rebuild the FIR from `biquads` at `sr`. No allocation: all scratch is on the stack.
+        pub(crate) fn design(&mut self, biquads: &[Biquad], sr: f32) {
+            let mut re = [0.0f32; FFT];
+            let mut im = [0.0f32; FFT];
+            for k in 0..=FFT / 2 {
+                let f = ((k as f32) * sr / FFT as f32).min(sr * 0.499);
+                let db: f32 = biquads.iter().map(|biquad| biquad.response_db(f, sr)).sum();
+                let magnitude = 10f32.powf(db / 20.0);
+                re[k] = magnitude;
+                if k > 0 && k < FFT / 2 {
+                    re[FFT - k] = magnitude;
+                }
+            }
+            // The peak of the target magnitude is the normalisation point: it is a smooth,
+            // well-conditioned spot even when the EQ cuts hard somewhere else.
+            let peak_k = (1..FFT / 2)
+                .max_by(|a, b| re[*a].total_cmp(&re[*b]))
+                .unwrap_or(0);
+            let peak_hz = (peak_k as f32) * sr / FFT as f32;
+            let peak_magnitude = re[peak_k];
+            inverse_fft(&mut re, &mut im);
+
+            let half = TAPS / 2;
+            let mut taps = [0.0f32; TAPS];
+            for (i, tap) in taps.iter_mut().enumerate() {
+                // h is even around n = 0, so h[(i - half) mod N] = h[(i + half) mod N].
+                let index = (i + half) % TAPS;
+                let window = 0.5 - 0.5 * (TAU * i as f32 / (TAPS - 1) as f32).cos();
+                *tap = re[index] * window;
+            }
+            // The Hann window cuts the DC gain by about half; scale at the peak so the
+            // designed response matches the target there and, because the window is smooth,
+            // across the band.
+            let w = TAU * peak_hz / sr;
+            let (mut hr, mut hi) = (0.0f32, 0.0f32);
+            for (n, tap) in taps.iter().enumerate() {
+                let phase = w * n as f32;
+                hr += tap * phase.cos();
+                hi += tap * phase.sin();
+            }
+            let got = (hr * hr + hi * hi).sqrt().max(1e-12);
+            let scale = peak_magnitude / got;
+            for (i, slot) in self.taps_rev.iter_mut().enumerate() {
+                *slot = taps[TAPS - 1 - i] * scale;
+            }
+            self.buf = [[0.0; 2 * TAPS]; 2];
+            self.pos = 0;
+        }
+
+        /// One stereo sample through the FIR.
+        #[inline]
+        pub(crate) fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+            let w = self.pos;
+            self.buf[0][w] = l;
+            self.buf[0][w + TAPS] = l;
+            self.buf[1][w] = r;
+            self.buf[1][w + TAPS] = r;
+            let start = w + 1;
+            let mut out = [0.0f32; 2];
+            for (channel, buf) in self.buf.iter().enumerate() {
+                out[channel] = dot(&self.taps_rev, &buf[start..start + TAPS]);
+            }
+            self.pos = if start == TAPS { 0 } else { start };
+            (out[0], out[1])
+        }
+
+        pub(crate) fn reset(&mut self) {
+            self.buf = [[0.0; 2 * TAPS]; 2];
+            self.pos = 0;
+        }
+
+        /// The logical taps (the reverse array read backwards), for the tests.
+        #[cfg(test)]
+        pub(crate) fn tap(&self, i: usize) -> f32 {
+            self.taps_rev[TAPS - 1 - i]
+        }
+    }
+
+    /// Four independent accumulators: the compiler cannot reassociate a float reduction (Rust
+    /// has no fast-math), so the ILP has to be written out. The order of the sum differs from a
+    /// serial dot product only in the last bits.
+    #[inline]
+    fn dot(taps: &[f32; TAPS], window: &[f32]) -> f32 {
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut i = 0;
+        while i < TAPS {
+            a0 += taps[i] * window[i];
+            a1 += taps[i + 1] * window[i + 1];
+            a2 += taps[i + 2] * window[i + 2];
+            a3 += taps[i + 3] * window[i + 3];
+            i += 4;
+        }
+        (a0 + a1) + (a2 + a3)
+    }
+
+    /// An in-place radix-2 complex FFT, inverse only (the design never needs the forward one).
+    fn inverse_fft(re: &mut [f32; FFT], im: &mut [f32; FFT]) {
+        let n = FFT;
+        let mut j = 0usize;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j ^= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let mut len = 2;
+        while len <= n {
+            let angle = TAU / len as f32; // + for the inverse, with the 1/N below
+            let (wr, wi) = (angle.cos(), angle.sin());
+            let mut start = 0;
+            while start < n {
+                let (mut cr, mut ci) = (1.0f32, 0.0f32);
+                for k in 0..len / 2 {
+                    let (ur, ui) = (re[start + k], im[start + k]);
+                    let (xr, xi) = (re[start + k + len / 2], im[start + k + len / 2]);
+                    let vr = xr * cr - xi * ci;
+                    let vi = xr * ci + xi * cr;
+                    re[start + k] = ur + vr;
+                    im[start + k] = ui + vi;
+                    re[start + k + len / 2] = ur - vr;
+                    im[start + k + len / 2] = ui - vi;
+                    let next = cr * wr - ci * wi;
+                    ci = cr * wi + ci * wr;
+                    cr = next;
+                }
+                start += len;
+            }
+            len <<= 1;
+        }
+        let scale = 1.0 / n as f32;
+        for value in re.iter_mut() {
+            *value *= scale;
+        }
+        for value in im.iter_mut() {
+            *value *= scale;
+        }
+    }
 }
 
 /// The names, ranges and defaults of the EQ's parameters (flat-indexed with [`index`]).
@@ -528,6 +793,19 @@ pub fn spectral_latency(params: &[f32; MAX_FX_PARAMS]) -> usize {
         spectral_resolution(params).latency()
     } else {
         0
+    }
+}
+
+/// The delay the EQ adds now, in samples: the linear-phase FIR's half-length while the switch
+/// is on (a symmetric FIR is linear phase with that group delay), else the STFT's latency while
+/// a spectral band is active, else nothing. The mixer's delay compensation reads this through
+/// [`crate::fx::FxKind::latency_samples_with`], so turning the switch on moves the strip's PDC
+/// by [`linear::LATENCY`] samples at once.
+pub fn latency_for(params: &[f32; MAX_FX_PARAMS]) -> usize {
+    if params[LINEAR_PHASE] >= 0.5 {
+        linear::LATENCY
+    } else {
+        spectral_latency(params)
     }
 }
 
@@ -1464,6 +1742,14 @@ pub(crate) struct EqState {
     spectral: SpectralProcessor,
     /// The spectral bands' per-bin settings and the published display curve.
     spec: SpecState,
+    /// Q26: the symmetric FIR behind the Linear Phase switch, and the switch's bookkeeping.
+    /// The FIR is designed on the audio thread from fixed arrays (no allocation) at most once
+    /// every 50 ms, so a dragged band cannot turn a knob move into a per-sample FFT.
+    fir: linear::Fir,
+    linear_on: bool,
+    linear_dirty: bool,
+    linear_cooldown: usize,
+    linear_params: [f32; MAX_FX_PARAMS],
 }
 
 impl EqState {
@@ -1473,6 +1759,11 @@ impl EqState {
             bands: std::array::from_fn(|_| BandDsp::new(sr)),
             spectral: SpectralProcessor::new(sr),
             spec: SpecState::new(),
+            fir: linear::Fir::new(),
+            linear_on: false,
+            linear_dirty: false,
+            linear_cooldown: 0,
+            linear_params: [0.0; MAX_FX_PARAMS],
         }
     }
 
@@ -1500,11 +1791,28 @@ impl EqState {
             self.spectral.size(),
             self.spectral.hop(),
         );
+        // Q26: the linear-phase FIR follows the static band response. The switch only marks
+        // it dirty; `process` does the design when its 50 ms cooldown allows.
+        self.linear_params = *pr;
+        self.linear_on = pr[LINEAR_PHASE] >= 0.5;
+        self.linear_dirty = self.linear_on;
     }
 
-    /// One stereo sample through all the bands, in series.
+    /// One stereo sample through all the bands, in series, or through the linear-phase FIR
+    /// while the switch is on.
     #[inline]
     pub(crate) fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if self.linear_on {
+            if self.linear_dirty && self.linear_cooldown == 0 {
+                let (biquads, count) = linear::Fir::cascade(&self.linear_params, self.sr);
+                self.fir.design(&biquads[..count], self.sr);
+                self.linear_dirty = false;
+                self.linear_cooldown = ((self.sr * 0.05) as usize).max(1);
+            } else if self.linear_cooldown > 0 {
+                self.linear_cooldown -= 1;
+            }
+            return self.fir.process(l, r);
+        }
         let mut out = (l, r);
         if self.spec.active {
             // The spectral gain is applied to the EQ's input, per FFT bin; the bands' filters
@@ -1531,12 +1839,15 @@ impl EqState {
         }
         self.spectral.reset();
         self.spec.reset();
+        self.fir.reset();
     }
 
     /// The delay this EQ adds now, in samples: the shared STFT's frame minus one sample while
     /// a spectral band is active, nothing otherwise.
     pub(crate) fn latency_samples(&self) -> usize {
-        if self.spec.active {
+        if self.linear_on {
+            linear::LATENCY
+        } else if self.spec.active {
             self.spectral.latency()
         } else {
             0
@@ -2113,6 +2424,12 @@ pub(crate) mod graphic {
         last_gain: [f64; BANDS],
         chunk: usize,
         on: bool,
+        /// Q26: the Linear Phase FIR, designed from these ten bands.
+        fir: crate::eq::linear::Fir,
+        linear_on: bool,
+        linear_dirty: bool,
+        linear_cooldown: usize,
+        linear_params: [f32; MAX_FX_PARAMS],
     }
 
     impl GraphicEq {
@@ -2136,6 +2453,11 @@ pub(crate) mod graphic {
                 last_gain: [f64::NAN; BANDS],
                 chunk: 0,
                 on: pr[idx::IN] >= 0.5,
+                fir: crate::eq::linear::Fir::new(),
+                linear_on: pr[crate::eq::GRAPHIC_LINEAR_PHASE] >= 0.5,
+                linear_dirty: true,
+                linear_cooldown: 0,
+                linear_params: *pr,
             };
             eq.update_coefficients();
             eq
@@ -2163,16 +2485,49 @@ pub(crate) mod graphic {
                 }
             }
             self.on = pr[idx::IN] >= 0.5;
+            self.linear_params = *pr;
+            self.linear_on = pr[crate::eq::GRAPHIC_LINEAR_PHASE] >= 0.5;
+            self.linear_dirty = self.linear_on;
+        }
+
+        /// The delay this unit adds: the linear-phase FIR's half while its switch and the IN
+        /// switch are on, else none.
+        pub(crate) fn latency_samples(&self) -> usize {
+            if self.linear_on && self.on {
+                crate::eq::linear::LATENCY
+            } else {
+                0
+            }
         }
 
         /// One stereo sample. Allocation free, lock free, no syscall.
         #[inline]
-        pub(crate) fn process(
-            &mut self,
-            _pr: &[f32; MAX_FX_PARAMS],
-            l: f32,
-            r: f32,
-        ) -> (f32, f32) {
+        pub(crate) fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+            if self.linear_on {
+                if self.linear_dirty && self.linear_cooldown == 0 {
+                    let mut biquads = [Biquad::unity(); BANDS];
+                    if self.on {
+                        for band in 0..BANDS {
+                            biquads[band] = Biquad::make(
+                                Shape::Peak,
+                                HZ[band] as f32,
+                                Q as f32,
+                                self.linear_params[band],
+                                self.sr as f32,
+                            );
+                        }
+                    }
+                    self.fir.design(&biquads, self.sr as f32);
+                    self.linear_dirty = false;
+                    self.linear_cooldown = ((self.sr * 0.05) as usize).max(1);
+                } else if self.linear_cooldown > 0 {
+                    self.linear_cooldown -= 1;
+                }
+                if !self.on {
+                    return (l, r);
+                }
+                return self.fir.process(l, r);
+            }
             if !self.on {
                 return (l, r);
             }
@@ -2202,6 +2557,7 @@ pub(crate) mod graphic {
                     filter.reset();
                 }
             }
+            self.fir.reset();
             self.chunk = 0;
         }
 
@@ -2237,13 +2593,7 @@ pub(crate) mod graphic {
             48_000.0
         };
         std::array::from_fn(|band| {
-            Biquad::make(
-                Shape::Peak,
-                HZ[band] as f32,
-                Q as f32,
-                pr[band],
-                sr,
-            )
+            Biquad::make(Shape::Peak, HZ[band] as f32, Q as f32, pr[band], sr)
         })
     }
 
@@ -2357,7 +2707,51 @@ pub(crate) mod graphic {
             assert_eq!(idx::INPUT, 11);
             assert_eq!(idx::OUTPUT, 12);
             assert_eq!(idx::COUNT, 13);
-            assert_eq!(FxKind::GraphicEq.params().len(), idx::COUNT);
+            // Q26 appends the Linear Phase switch after the trims; nothing moves.
+            assert_eq!(crate::eq::GRAPHIC_LINEAR_PHASE, 13);
+            assert_eq!(FxKind::GraphicEq.params().len(), 14);
+            assert_eq!(FxKind::GraphicEq.params()[13].name, "Linear Phase");
+            assert_eq!(FxKind::GraphicEq.params()[13].default, 0.0);
+        }
+
+        /// The Graphic EQ's own linear-phase switch: latency, and a +12 dB 1 kHz band whose
+        /// magnitude the FIR keeps within the contract.
+        #[test]
+        fn graphic_linear_phase_switch_reports_latency_and_keeps_the_curve() {
+            let mut p = FxKind::GraphicEq.defaults();
+            p[5] = 12.0;
+            assert_eq!(FxKind::GraphicEq.latency_samples_with(&p, SR), 0);
+            p[crate::eq::GRAPHIC_LINEAR_PHASE] = 1.0;
+            assert_eq!(
+                FxKind::GraphicEq.latency_samples_with(&p, SR),
+                crate::eq::linear::LATENCY
+            );
+            let fx = Fx::new(FxKind::GraphicEq, p, false, SR);
+            assert_eq!(fx.latency_samples(), crate::eq::linear::LATENCY);
+            let at = |params: [f32; MAX_FX_PARAMS], hz: f64| {
+                let mut fx = Fx::new(FxKind::GraphicEq, params, false, SR);
+                let n = (SR as f64 * 0.6) as usize;
+                let (mut in_e, mut out_e) = (0.0f64, 0.0f64);
+                for i in 0..n {
+                    let x = 0.05 * (std::f64::consts::TAU * hz * i as f64 / f64::from(SR)).sin();
+                    let (l, _) = fx.process(x as f32, x as f32);
+                    if i > n / 2 {
+                        in_e += x * x;
+                        out_e += f64::from(l) * f64::from(l);
+                    }
+                }
+                10.0 * (out_e / in_e.max(1e-30)).log10()
+            };
+            for hz in [500.0, 1000.0, 2000.0, 4000.0] {
+                let linear = at(p, hz);
+                let mut q = p;
+                q[crate::eq::GRAPHIC_LINEAR_PHASE] = 0.0;
+                let minimum = at(q, hz);
+                assert!(
+                    (linear - minimum).abs() < 0.5,
+                    "{hz} Hz: linear {linear:+.2} dB vs minimum {minimum:+.2} dB"
+                );
+            }
         }
 
         /// A 25 ms dB ramp, not a coefficient jump: after a +12 dB change a 1 kHz sine's
@@ -2446,8 +2840,9 @@ mod tests {
         // resolution and one mode flag per band after them, then Auto Gain last, so no saved
         // index moves.
         assert_eq!(BAND_PARAMS, 120);
-        // Q27 appends the Input and Output trims after Auto Gain.
-        assert_eq!(PARAMS, 136);
+        // Q27 appends the Input and Output trims after Auto Gain; Q26 appends Linear Phase.
+        assert_eq!(PARAMS, 137);
+        assert_eq!(LINEAR_PHASE, 136);
         assert_eq!(SPECTRAL_RESOLUTION, 120);
         assert_eq!(SPECTRAL_MODE, 121);
         assert_eq!(AUTO_GAIN, 133);
@@ -2458,6 +2853,12 @@ mod tests {
         assert_eq!(info()[INPUT].name, "Input");
         assert_eq!(info()[OUTPUT].name, "Output");
         assert_eq!(info()[OUTPUT].default, 0.0);
+        assert_eq!(info()[LINEAR_PHASE].name, "Linear Phase");
+        assert_eq!(
+            info()[LINEAR_PHASE].default,
+            0.0,
+            "minimum phase by default"
+        );
         assert_eq!(info().len(), PARAMS);
         assert_eq!(
             info()[SPECTRAL_RESOLUTION].default,
@@ -3567,4 +3968,122 @@ mod tests {
         );
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Q26: the Linear Phase switch
+    // ---------------------------------------------------------------------------------------
+
+    /// Design the FIR the way the EQ does, for a parameter set.
+    fn linear_taps(set: &[(usize, f32)]) -> [f32; linear::TAPS] {
+        let mut p = defaults();
+        for (index, value) in set {
+            p[*index] = *value;
+        }
+        let (biquads, count) = linear::Fir::cascade(&p, SR);
+        let mut fir = linear::Fir::new();
+        fir.design(&biquads[..count], SR);
+        std::array::from_fn(|i| fir.tap(i))
+    }
+
+    /// The magnitude of a tap set at `hz`, in dB (the FIR's own response).
+    fn fir_magnitude_db(taps: &[f32], hz: f64, sr: f32) -> f64 {
+        let w = std::f64::consts::TAU * hz / f64::from(sr);
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (n, tap) in taps.iter().enumerate() {
+            re += f64::from(*tap) * (w * n as f64).cos();
+            im -= f64::from(*tap) * (w * n as f64).sin();
+        }
+        20.0 * (re * re + im * im).sqrt().log10()
+    }
+
+    /// The switch is appended after the trims and is off by default; turning it on reports the
+    /// FIR's half-length through the latency the mixer's PDC reads.
+    #[test]
+    fn linear_phase_is_an_appended_switch_and_reports_its_latency() {
+        assert_eq!(LINEAR_PHASE, OUTPUT + 1);
+        assert_eq!(PARAMS, LINEAR_PHASE + 1);
+        let mut p = defaults();
+        assert_eq!(p[LINEAR_PHASE], 0.0, "minimum phase by default");
+        assert_eq!(latency_for(&p), 0);
+        assert_eq!(FxKind::ChannelEq.latency_samples_with(&p, SR), 0);
+        p[LINEAR_PHASE] = 1.0;
+        assert_eq!(latency_for(&p), linear::LATENCY);
+        assert_eq!(
+            FxKind::ChannelEq.latency_samples_with(&p, SR),
+            linear::LATENCY
+        );
+        // The instance reports the same delay it is designed for.
+        let fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+        assert_eq!(fx.latency_samples(), linear::LATENCY);
+    }
+
+    /// A symmetric FIR has a constant group delay: the taps mirror around the centre, which is
+    /// what makes the phase linear (an all-pass network would not produce this).
+    #[test]
+    fn linear_phase_fir_is_symmetric_about_its_latency() {
+        let taps = linear_taps(&[(5, 6.0), (1, 4.0)]);
+        let centre = linear::LATENCY;
+        for j in 1..centre {
+            assert!(
+                (taps[centre + j] - taps[centre - j]).abs() < 1e-6,
+                "taps {j} from the centre differ: {} vs {}",
+                taps[centre + j],
+                taps[centre - j]
+            );
+        }
+        assert!(taps.iter().any(|t| t.abs() > 1e-3), "an empty FIR");
+    }
+
+    /// The whole point: the linear-phase path's magnitude is the minimum-phase path's magnitude
+    /// within the contract's 0.5 dB, on a setting with a low shelf, a bell and a high shelf.
+    #[test]
+    fn linear_phase_magnitude_matches_the_minimum_phase_eq() {
+        let set = [(1, 4.0), (5, 6.0), (8, -4.0)];
+        let mut p = defaults();
+        for (index, value) in set {
+            p[index] = value;
+        }
+        let taps = linear_taps(&set);
+        let freqs: Vec<f32> = (0..160)
+            .map(|i| 25.0 * (19_000.0f32 / 25.0).powf(i as f32 / 159.0))
+            .collect();
+        let minimum = response_db(&p, &freqs, SR);
+        let mut worst = 0.0f64;
+        let mut at = 0.0f32;
+        for (hz, min) in freqs.iter().zip(minimum) {
+            let delta = (fir_magnitude_db(&taps, f64::from(*hz), SR) - f64::from(min)).abs();
+            if delta > worst {
+                worst = delta;
+                at = *hz;
+            }
+        }
+        println!("linear-phase magnitude: worst {worst:.3} dB at {at:.0} Hz");
+        assert!(
+            worst < 0.5,
+            "worst magnitude delta {worst:.3} dB at {at:.0} Hz"
+        );
+    }
+
+    /// A flat setting is a pure delay by the reported latency (the FIR is a unit impulse at the
+    /// centre), so the switch cannot change the sound except by moving it in time.
+    #[test]
+    fn linear_phase_flat_is_a_pure_delay() {
+        let mut p = defaults();
+        p[LINEAR_PHASE] = 1.0;
+        let mut fx = Fx::new(FxKind::ChannelEq, p, false, SR);
+        let mut peak = 0usize;
+        let mut peak_abs = 0.0f32;
+        for n in 0..(2 * linear::LATENCY) {
+            let x = if n == 0 { 1.0 } else { 0.0 };
+            let (l, _) = fx.process(x, x);
+            if l.abs() > peak_abs {
+                peak_abs = l.abs();
+                peak = n;
+            }
+            if n > 0 && n < linear::LATENCY / 2 {
+                assert!(l.abs() < 1e-6, "energy before the latency at {n}: {l}");
+            }
+        }
+        assert_eq!(peak, linear::LATENCY, "the impulse arrived at {peak}");
+        assert!(peak_abs > 0.99, "the impulse lost level: {peak_abs}");
+    }
 }

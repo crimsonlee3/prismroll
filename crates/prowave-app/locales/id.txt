@@ -1419,3 +1419,4 @@ Every installed plug-in inside Pro Wave. Only for a vendor whose windows do not 
 {} needs In-process to show its window; it is now running in-process = {} memerlukan In-process untuk menampilkan jendelanya; sekarang berjalan in-process
 Every plug-in runs in a process of its own, so a crash costs its slot and not the session. Tick this for a plug-in whose window needs the GPU path: it then runs inside Pro Wave, where a crash ends the session. = Setiap plug-in berjalan di prosesnya sendiri, jadi crash memakan slotnya, bukan sesi. Centang ini untuk plug-in yang jendelanya membutuhkan jalur GPU: ia lalu berjalan di dalam Pro Wave, di mana crash mengakhiri sesi.
 Input and Output trims: click to open the two fields. = Trim input dan output: klik untuk membuka kedua kolom.
+Linear Phase = Fase Linear

@@ -110,3 +110,10 @@ out **−24.02 dBFS for −15.01 in** at 1 kHz −12 dBFS (≈ 9 dB of GR) and *
 5. **Graphic EQ** / **Tube EQ** — render references at **non-zero** band settings first (the defaults
    are unity and tell you nothing); the Tube EQ must keep harmonics even at unity settings
    (H3 ≈ −43 dB at −12 dBFS) and must show the reciprocal boost/dip interaction.
+
+## Q26 — linear phase
+
+Landed for the Channel EQ, Multi-Band EQ and the Graphic EQ: a per-instance switch appended after
+the Q27 trims, a 4096-tap symmetric FIR designed from the same magnitude, 2048 samples of
+reported latency. Design, measurements and the CPU cost are in
+`docs/logic-import/LINEAR-PHASE.md`.

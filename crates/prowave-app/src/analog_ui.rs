@@ -2659,6 +2659,12 @@ const GRAPHIC_ROW: &[DrawerCtl] = &[
         label: "TUNE",
         reason: why::NO_TUNE,
     },
+    DrawerCtl::Choice {
+        label: "LINEAR PHASE",
+        options: &[("MIN", 0.0), ("LINEAR", 1.0)],
+        param: Some(prowave_engine::eq::GRAPHIC_LINEAR_PHASE),
+        off: 0.0,
+    },
     DrawerCtl::Sep("OUTPUT"),
     DrawerCtl::AbsentKnob {
         label: "DRIVE",

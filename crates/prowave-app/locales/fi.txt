@@ -1419,3 +1419,4 @@ Every installed plug-in inside Pro Wave. Only for a vendor whose windows do not 
 {} needs In-process to show its window; it is now running in-process = {} tarvitsee Prosessissa-tilan ikkunaansa varten; se toimii nyt prosessissa
 Every plug-in runs in a process of its own, so a crash costs its slot and not the session. Tick this for a plug-in whose window needs the GPU path: it then runs inside Pro Wave, where a crash ends the session. = Jokainen liitännäinen toimii omassa prosessissaan, joten kaatuminen maksaa sen slottinsa eikä istuntoa. Valitse tämä liitännäiselle, jonka ikkuna tarvitsee GPU-polun: se toimii silloin Pro Waven sisällä, jossa kaatuminen päättää istunnon.
 Input and Output trims: click to open the two fields. = Tulo- ja lähtötaso: napsauta avataksesi kaksi kenttää.
+Linear Phase = Lineaarinen vaihe

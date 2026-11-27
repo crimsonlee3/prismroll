@@ -728,9 +728,18 @@ impl FxKind {
     pub fn latency_samples_with(self, params: &[f32; MAX_FX_PARAMS], sample_rate: f32) -> usize {
         let p = self.clamp_params(*params);
         match self {
-            // Spectral EQ bands run an STFT: while one has a dynamic range, the effect delays
-            // the sound by the FFT frame minus one sample (see `crate::eq::spectral_latency`).
-            FxKind::ChannelEq | FxKind::MultiEq => crate::eq::spectral_latency(&p),
+            // The Channel EQ's delay: the linear-phase FIR's half while the Q26 switch is on,
+            // else the STFT's frame while a spectral band runs (see `crate::eq::latency_for`).
+            FxKind::ChannelEq => crate::eq::latency_for(&p),
+            FxKind::MultiEq => crate::eq::spectral_latency(&p),
+            // The Graphic 560's Linear Phase switch adds the FIR's half; with IN off the unit
+            // is dry, so there is nothing to compensate.
+            FxKind::GraphicEq
+                if p[crate::eq::GRAPHIC_LINEAR_PHASE] >= 0.5
+                    && p[crate::analog::idx::graphic::IN] >= 0.5 =>
+            {
+                crate::eq::linear::LATENCY
+            }
             FxKind::Overdrive => oversampling_latency(p[4], sample_rate),
             FxKind::Compressor => oversampling_latency(p[5], sample_rate),
             // The ported analog units run their nonlinearity inside 4x oversampling, as the
@@ -868,7 +877,7 @@ impl FxKind {
             FxKind::BusVca => &crate::analog::BUS_PARAMS,
             FxKind::ClassicVca => &crate::analog::DBX_PARAMS,
             FxKind::ConsoleEq => &crate::analog::CONSOLE_PARAMS,
-            FxKind::GraphicEq => &crate::analog::GRAPHIC_PARAMS,
+            FxKind::GraphicEq => &crate::eq::GRAPHIC_PARAMS,
             FxKind::ColourVerb => &crate::verb::COLOUR_PARAMS,
             FxKind::SilkVerb => &crate::verb::SILK_PARAMS,
             FxKind::Flanger => &crate::flanger::FLANGER_PARAMS,
@@ -1241,9 +1250,7 @@ pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr
                 .collect()
         }
         FxKind::GraphicEq => {
-            // The curve follows the ported engine's Q and centre frequencies; the IN-off case
-            // is flat either way.
-            let filters = crate::eq::graphic::filters_f32(&params, sr);
+            let filters = crate::analog::graphic_filters(&params, sr);
             freqs
                 .iter()
                 .map(|f| filters.iter().map(|b| b.response_db(*f, sr)).sum())
@@ -2217,6 +2224,7 @@ impl Fx {
                 State::Drive(s) => s.os.latency_samples(),
                 State::Comp(c) => c.os.latency_samples(),
                 State::Eq(s) => s.latency_samples(),
+                State::Graphic(s) => s.latency_samples(),
                 State::Analog(s) => s.latency_samples(),
                 _ => self.kind.latency_samples(self.sr),
             }

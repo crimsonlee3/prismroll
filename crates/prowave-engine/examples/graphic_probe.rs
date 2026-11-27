@@ -94,7 +94,11 @@ fn render(signal: &[f32], p: [f32; MAX_FX_PARAMS]) -> Vec<f32> {
 
 fn slug(index: usize, hz: f64, up: bool) -> String {
     let hz = format!("{hz}").replace('.', "_");
-    format!("band{}_{hz}hz_{}", index + 1, if up { "up" } else { "down" })
+    format!(
+        "band{}_{hz}hz_{}",
+        index + 1,
+        if up { "up" } else { "down" }
+    )
 }
 
 fn main() {
@@ -162,11 +166,7 @@ fn grid_index(freqs: &[f64], hz: f64) -> usize {
     freqs
         .iter()
         .enumerate()
-        .min_by(|a, b| {
-            (a.1 - hz)
-                .abs()
-                .total_cmp(&(b.1 - hz).abs())
-        })
+        .min_by(|a, b| (a.1 - hz).abs().total_cmp(&(b.1 - hz).abs()))
         .map(|(i, _)| i)
         .unwrap_or(0)
 }
