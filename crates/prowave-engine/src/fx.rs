@@ -735,7 +735,7 @@ impl FxKind {
             FxKind::Compressor => oversampling_latency(p[5], sample_rate),
             // The ported analog units run their nonlinearity inside 4x oversampling, as the
             // delivered plug-ins do, so the mixer has to compensate their half-bands.
-            FxKind::Fet76 => oversampling_latency(2.0, sample_rate),
+            FxKind::Fet76 | FxKind::Opto2a => oversampling_latency(2.0, sample_rate),
             // Through-zero Flanger delays its dry path by the sweep centre (Delay x Intensity),
             // so the wet can sweep across it; the mixer compensates the same amount.
             FxKind::Flanger if p[crate::flanger::idx::THRU_ZERO] >= 0.5 => {

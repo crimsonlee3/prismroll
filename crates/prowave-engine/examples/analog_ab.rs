@@ -1070,7 +1070,17 @@ fn reference_params(unit: &str) -> Option<[f32; MAX_FX_PARAMS]> {
             ],
         ),
         // The units not ported yet are measured with their panel defaults.
-        "opto_2a" => (FxKind::Opto2a, &[]),
+        "opto_2a" => (
+            FxKind::Opto2a,
+            &[
+                // His defaults: Peak Reduction 0, Gain 0, Compress. At these settings only the
+                // tube stage colours the sound, which is what the reference measures.
+                (idx::opto::PEAK_REDUCTION, 0.0),
+                (idx::opto::GAIN, 0.0),
+                (idx::opto::MODE, 0.0),
+                (idx::opto::INPUT, 0.0),
+            ],
+        ),
         "bus_comp" => (
             FxKind::BusVca,
             &[
