@@ -2031,7 +2031,11 @@ fn analog_value_text(kind: FxKind, param: usize, v: f32) -> String {
         FxKind::Opto2a => match param {
             idx::opto::MODE => analog::OPTO_MODES[(step as usize).min(1)].to_string(),
             idx::opto::GAIN => format!("{:.0} ({:+.1} dB)", v, analog::opto_gain_db(v)),
-            idx::opto::PEAK_REDUCTION => format!("{v:.0} ({:+.1} dB threshold)", analog::opto_threshold_db(v)),
+            // The delivered model drives the sidechain rather than moving a threshold (the
+            // cell's own feedback loop sets the effective one), and the drive depends on the
+            // COMP/LIMIT switch, so the read-out shows the panel's percent rather than a
+            // number that would be wrong in one of the two modes.
+            idx::opto::PEAK_REDUCTION => format!("{v:.0}"),
             _ => format!("{v:.0}"),
         },
         FxKind::BusVca => match param {

@@ -116,14 +116,8 @@ pub const FET_RATIO_NAMES: [&str; 5] = ["4", "8", "12", "20", "ALL"];
 /// Opto 2A: the two positions of the COMP/LIMIT switch (conversion table 1c: ratio ≤ 4 is
 /// Compress, above it Limit).
 pub const OPTO_MODES: [&str; 2] = ["Compress", "Limit"];
-/// The ratio the opto cell works at in each mode.
-const OPTO_RATIO: [f32; 2] = [3.0, 10.0];
-/// The opto cell's fixed attack, in ms (conversion table 1c: 10 ms).
-const OPTO_ATTACK_MS: f32 = 10.0;
-/// The opto cell's two release stages, in ms: a fast first stage, then the long tail of the
-/// T4 cell (conversion table 1c: 60 ms then 1–15 s).
-const OPTO_RELEASE_FAST_MS: f32 = 60.0;
-const OPTO_RELEASE_SLOW_MS: f32 = 1_500.0;
+// The opto cell's timing constants live with its port below (`OPTO_*`), which follows the
+// delivered plug-in rather than the conversion table's first approximation.
 
 /// Bus VCA: the stepped ratios (conversion table 1d: 2 / 4 / 10).
 pub const BUS_RATIOS: [f32; 3] = [2.0, 4.0, 10.0];
@@ -137,13 +131,22 @@ pub const BUS_SC_HPF_HZ: f32 = 100.0;
 
 /// Classic VCA: the compression (ratio) positions. The top of the range is infinity.
 pub const DBX_MAX_RATIO: f32 = 20.0;
-/// Classic VCA: the over-easy knee, in dB, when the switch is on.
+/// Classic VCA: the over-easy knee, in dB, when the switch is on. Our own extension: the
+/// delivered model is hard knee only, so OverEasy off is the sound his plug-in makes.
 const DBX_OVEREASY_DB: f32 = 9.0;
-/// Classic VCA: the fixed attack, in ms. The 160 has a fast, programme-dependent release.
-const DBX_ATTACK_MS: f32 = 0.3;
-/// Classic VCA: the release at no gain reduction and at the deepest gain reduction, in ms.
-const DBX_RELEASE_MIN_MS: f32 = 60.0;
-const DBX_RELEASE_MAX_MS: f32 = 600.0;
+/// Classic VCA: the attack, in ms. Our unit has no attack control (the indices are frozen), so
+/// the port runs at the delivered plug-in's default, which is what its reference was rendered
+/// at. A user-adjustable attack would need a new appended control.
+const DBX_ATTACK_MS: f32 = 1.0;
+/// Classic VCA: the programme-dependent release, in seconds, from a short hit to sustained
+/// material, and the sustain weight's own rise and fall times.
+const DBX_RELEASE_FAST_S: f32 = 0.050;
+const DBX_RELEASE_SLOW_S: f32 = 1.000;
+const DBX_SUSTAIN_RISE_S: f32 = 0.350;
+const DBX_SUSTAIN_FALL_S: f32 = 0.100;
+/// Classic VCA: the detector's power window, in seconds, and its sine calibration in dB.
+const DBX_RMS_WINDOW_S: f32 = 0.001;
+const DBX_SINE_CALIBRATION_DB: f32 = 3.010_299_9;
 
 /// Console 73: the stepped low-frequency corners. Position 0 is OFF (conversion table 2a).
 pub const CONSOLE_LOW_HZ: [f32; 5] = [0.0, 35.0, 60.0, 110.0, 220.0];
@@ -298,26 +301,27 @@ pub fn console_high_pass_hz(step: f32) -> f32 {
     pick(&CONSOLE_HP_HZ, step)
 }
 
-/// The threshold the Opto 2A's PEAK REDUCTION asks for, in dB (conversion table 1c:
-/// `threshold = -50 × PEAK REDUCTION / 100`).
-pub fn opto_threshold_db(peak_reduction: f32) -> f32 {
+/// The sidechain drive the Opto 2A's PEAK REDUCTION asks for, in dB: 0 at the bottom, 29 dB
+/// in Compress and 25 dB in Limit at the top (the delivered plug-in's mapping; the cell then
+/// works through its own feedback loop, so there is no threshold to name).
+pub fn opto_drive_db(peak_reduction: f32, limit_mode: bool) -> f32 {
     let pr = if peak_reduction.is_finite() {
         peak_reduction.clamp(0.0, 100.0)
     } else {
         0.0
     };
-    -(pr / 100.0) * 50.0
+    pr * 0.01 * if limit_mode { OPTO_LIMIT_DRIVE_AT_100 } else { OPTO_COMPRESS_DRIVE_AT_100 }
 }
 
-/// The make-up the Opto 2A's GAIN asks for, in dB (conversion table 1c: GAIN × 2.5, so 100 is
-/// +40 dB).
+/// The make-up the Opto 2A's GAIN asks for, in dB: 0..30 dB over the dial, as the delivered
+/// plug-in maps it (the conversion table's first guess was 0..40 dB).
 pub fn opto_gain_db(gain: f32) -> f32 {
     let g = if gain.is_finite() {
         gain.clamp(0.0, 100.0)
     } else {
         0.0
     };
-    g / 2.5
+    g * 0.01 * OPTO_MAX_MAKEUP_DB
 }
 
 /// The gain reduction a level asks for, in dB, with a soft knee (the same shape the stock
@@ -347,12 +351,6 @@ fn one_pole(ms: f32, sr: f32) -> f32 {
 #[inline]
 fn gain(db: f32) -> f32 {
     10f32.powf(db.clamp(-120.0, 60.0) / 20.0)
-}
-
-/// The peak of a stereo sample, never zero.
-#[inline]
-fn peak(l: f32, r: f32) -> f32 {
-    l.abs().max(r.abs()).max(1e-6)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -609,61 +607,256 @@ impl Fet {
 /// make-up.
 #[derive(Clone, Debug)]
 pub(crate) struct Opto {
-    reduction: f32,
-    /// The highest recent reduction, so the cell's first release stage can be told from its tail.
-    peak: f32,
-    attack: f32,
-    release_fast: f32,
-    release_slow: f32,
+    /// The tube stage's 4x oversampling.
+    os: crate::oversample::Oversampler,
+    latency: usize,
     sr: f32,
+    /// PEAK REDUCTION is sidechain drive, in dB, smoothed over 50 ms as the plug-in's is.
+    drive: f32,
+    drive_target: f32,
+    drive_smoothing: f32,
+    is_limit: bool,
+    /// The cell: a two-stage release (a fast reservoir on a slow one), the detector's power,
+    /// and the programme-dependence state.
+    env_fast: f32,
+    env_slow: f32,
+    power: f32,
+    peak_db: f32,
+    charge: f32,
+    slow_share: f32,
+    slow_release_s: f32,
+    rms_coeff: f32,
+    fast_release: f32,
+    peak_decay: f32,
+    /// The tube stage's 20 Hz DC blocker, per channel (base rate, after the makeup).
+    dc: [DcBlocker; 2],
+    /// The makeup ("Gain"), smoothed over 20 ms.
+    makeup: f32,
+    makeup_target: f32,
+    makeup_coeff: f32,
+    /// The gain reduction the meter shows (positive dB).
+    pub(super) reduction: f32,
+}
+
+/// Opto 2A's constants, from the delivered plug-in (`opto_2a/Opto2aDsp.h`).
+const OPTO_SPEC_ATTACK_MS: f32 = 10.0;
+const OPTO_FAST_RELEASE_MS: f32 = 60.0;
+const OPTO_DETECTOR_MS: f32 = 2.0;
+const OPTO_SINE_CALIBRATION_DB: f32 = 3.010_299_956_6;
+const OPTO_ATTACK_TRIM: f32 = 1.05;
+const OPTO_COMPRESS_SLOPE: f32 = 2.2;
+const OPTO_LIMIT_SLOPE: f32 = 8.5;
+const OPTO_COMPRESS_KNEE_DB: f32 = 10.0;
+const OPTO_LIMIT_KNEE_DB: f32 = 3.0;
+const OPTO_COMPRESS_DRIVE_AT_100: f32 = 29.0;
+const OPTO_LIMIT_DRIVE_AT_100: f32 = 25.0;
+/// GAIN 0..100 maps to this much makeup, as his does (it was 0..40 dB before the port).
+const OPTO_MAX_MAKEUP_DB: f32 = 30.0;
+const OPTO_SLOW_RELEASE_MIN_S: f32 = 0.70;
+const OPTO_SLOW_RELEASE_DRIVE_WEIGHT: f32 = 1.20;
+const OPTO_SLOW_RELEASE_DURATION_WEIGHT: f32 = 0.80;
+
+/// The tube stage: a bias-shifted tanh re-normalised to unity small-signal gain. The asymmetry
+/// is what makes H2; tanh supplies the smaller H3.
+#[inline]
+fn opto_tube(x: f32) -> f32 {
+    const DRIVE: f32 = 0.75;
+    const BIAS: f32 = 0.16;
+    let u = DRIVE * (x + BIAS);
+    let u0 = DRIVE * BIAS;
+    let y0 = u0.tanh();
+    let m = DRIVE * (1.0 - y0 * y0);
+    (u.tanh() - y0) / m
+}
+
+/// A one-pole DC blocker at about 20 Hz, after the asymmetric tube stage.
+#[derive(Clone, Debug, Default)]
+struct DcBlocker {
+    x1: f32,
+    y1: f32,
+    r: f32,
+}
+
+impl DcBlocker {
+    fn prepared(sr: f32) -> Self {
+        Self {
+            x1: 0.0,
+            y1: 0.0,
+            r: 1.0 - std::f32::consts::TAU * 20.0 / sr.max(1.0),
+        }
+    }
+
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        let y = x - self.x1 + self.r * self.y1;
+        self.x1 = x;
+        self.y1 = y;
+        y
+    }
+
+    fn clear(&mut self) {
+        self.x1 = 0.0;
+        self.y1 = 0.0;
+    }
 }
 
 impl Opto {
     fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut os = crate::oversample::Oversampler::new(sr);
+        os.set_mode(crate::oversample::Mode(4));
+        let latency = os.latency_samples();
+        let rate = sr.max(1.0);
         let mut s = Self {
-            reduction: 0.0,
-            peak: 0.0,
-            attack: one_pole(OPTO_ATTACK_MS, sr),
-            release_fast: one_pole(OPTO_RELEASE_FAST_MS, sr),
-            release_slow: one_pole(OPTO_RELEASE_SLOW_MS, sr),
+            os,
+            latency,
             sr,
+            drive: 0.0,
+            drive_target: 0.0,
+            drive_smoothing: 1.0 - (-1.0 / (0.05 * sr)).exp(),
+            is_limit: false,
+            env_fast: 0.0,
+            env_slow: 0.0,
+            power: 0.0,
+            peak_db: 0.0,
+            charge: 0.0,
+            slow_share: 0.20,
+            slow_release_s: OPTO_SLOW_RELEASE_MIN_S,
+            rms_coeff: 1.0 - (-1.0 / (OPTO_DETECTOR_MS * 0.001 * rate)).exp(),
+            fast_release: 1.0 - (-1.0 / (OPTO_FAST_RELEASE_MS * 0.001 * rate)).exp(),
+            peak_decay: (-(1.0 / rate) / 4.0).exp(),
+            dc: [DcBlocker::prepared(sr), DcBlocker::prepared(sr)],
+            makeup: 1.0,
+            makeup_target: 1.0,
+            makeup_coeff: 1.0 - (-1.0 / (0.02 * sr)).exp(),
+            reduction: 0.0,
         };
         s.retune(pr);
+        // A freshly opened plug-in starts at the current Peak Reduction setting.
+        s.drive = s.drive_target;
         s
     }
 
     fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
-        self.attack = one_pole(OPTO_ATTACK_MS, self.sr);
-        let _ = pr;
+        let percent = pr[idx::opto::PEAK_REDUCTION].clamp(0.0, 100.0) * 0.01;
+        self.is_limit = pr[idx::opto::MODE] >= 0.5;
+        self.drive_target = percent * if self.is_limit {
+            OPTO_LIMIT_DRIVE_AT_100
+        } else {
+            OPTO_COMPRESS_DRIVE_AT_100
+        };
+        self.makeup_target = gain(opto_gain_db(pr[idx::opto::GAIN]));
+        let _ = self.sr;
+    }
+
+    /// The gain computer: a piecewise-quadratic soft knee that also returns its local slope,
+    /// which is the feedback loop's gain at the operating point.
+    #[inline]
+    fn gain_law(u: f32, slope: f32, width: f32) -> (f32, f32) {
+        let half = width * 0.5;
+        if u <= -half {
+            (0.0, 0.0)
+        } else if u >= half {
+            (slope * u, slope)
+        } else {
+            let t = u + half;
+            (slope * t * t / (2.0 * width), slope * t / width)
+        }
     }
 
     #[inline]
-    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
-        let mode = pr[idx::opto::MODE].round().clamp(0.0, 1.0) as usize;
-        let threshold = opto_threshold_db(pr[idx::opto::PEAK_REDUCTION]);
-        let level = peak(l, r);
-        let target = reduction_db(20.0 * level.log10(), threshold, OPTO_RATIO[mode], 8.0);
-        if target > self.reduction {
-            self.reduction += (target - self.reduction) * self.attack;
-            self.peak = self.reduction;
+    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        let slope = if self.is_limit {
+            OPTO_LIMIT_SLOPE
         } else {
-            // Two-stage release: most of the reduction leaves at 60 ms, the tail at 1.5 s.
-            let k = if self.reduction > self.peak * 0.5 {
-                self.release_fast
-            } else {
-                self.release_slow
-            };
-            self.reduction += (target - self.reduction) * k;
-            // The peak decays slowly, so a new burst is released at the fast rate again.
-            self.peak = (self.peak - self.reduction * 0.0005 * 0.001 * self.sr).max(self.reduction);
+            OPTO_COMPRESS_SLOPE
+        };
+        let knee = if self.is_limit {
+            OPTO_LIMIT_KNEE_DB
+        } else {
+            OPTO_COMPRESS_KNEE_DB
+        };
+        self.drive += (self.drive_target - self.drive) * self.drive_smoothing;
+
+        // The cell: attenuation from the previous envelope, then the feedback detector reads
+        // the cell's output.
+        let total = self.env_fast + self.env_slow;
+        let cell_gain = gain(-total);
+        let yl = l * cell_gain;
+        let yr = r * cell_gain;
+        let power = 0.5 * (yl * yl + yr * yr);
+        self.power += (power - self.power) * self.rms_coeff;
+        let level_db = 10.0 * (self.power + 1.0e-20).log10() + OPTO_SINE_CALIBRATION_DB;
+        let (target_db, local_slope) = Self::gain_law(level_db + self.drive, slope, knee);
+
+        // Program dependence and the two reservoirs.
+        let total = self.env_fast + self.env_slow;
+        self.peak_db = total.max(self.peak_db * self.peak_decay);
+        let dt = 1.0 / self.sr.max(1.0);
+        if target_db > 1.0 {
+            self.charge = (self.charge + dt).min(3.0);
+        } else {
+            self.charge = (self.charge - dt * 0.5).max(0.0);
         }
-        let g = gain(opto_gain_db(pr[idx::opto::GAIN]) - self.reduction);
-        (l * g, r * g)
+        let drive_norm = (self.peak_db / 20.0).clamp(0.0, 1.0);
+        let duration_norm = (self.charge / 1.5).clamp(0.0, 1.0);
+        self.slow_share = 0.16 + 0.14 * drive_norm + 0.14 * duration_norm;
+        self.slow_release_s = OPTO_SLOW_RELEASE_MIN_S
+            + OPTO_SLOW_RELEASE_DRIVE_WEIGHT * drive_norm
+            + OPTO_SLOW_RELEASE_DURATION_WEIGHT * duration_norm;
+        if target_db > total {
+            // The light is strongest at the onset: the attack shortens with the level at the
+            // cell's *input*, which stays put through the attack rather than sagging.
+            let cell_input_db = level_db + total;
+            let light_norm = ((self.drive + cell_input_db.max(0.0)) * 0.025).clamp(0.0, 1.0);
+            let level_dependence = 1.0 - 0.20 * light_norm;
+            let tau = OPTO_SPEC_ATTACK_MS * 0.001 * (1.0 + local_slope) * level_dependence
+                * OPTO_ATTACK_TRIM;
+            let coeff = 1.0 - (-1.0 / (tau * self.sr.max(1.0))).exp();
+            let new_total = total + (target_db - total) * coeff;
+            self.env_slow = new_total * self.slow_share;
+            self.env_fast = new_total - self.env_slow;
+        } else {
+            // Two time constants summed: the fast ~60 ms recovery rides a 0.7..2.7 s tail.
+            let fast_target = target_db * (1.0 - self.slow_share);
+            let slow_target = target_db * self.slow_share;
+            self.env_fast += (fast_target - self.env_fast) * self.fast_release;
+            let slow_coeff = 1.0 - (-1.0 / (self.slow_release_s * self.sr.max(1.0))).exp();
+            self.env_slow += (slow_target - self.env_slow) * slow_coeff;
+        }
+
+        // The tube stage, 4x oversampled; the makeup and the DC block stay at the base rate.
+        let Self { os, .. } = self;
+        let (tl, tr) = os.process(yl, yr, &mut |a, b| (opto_tube(a), opto_tube(b)));
+        self.makeup += (self.makeup_target - self.makeup) * self.makeup_coeff;
+        self.reduction = self.env_fast + self.env_slow;
+        (
+            self.dc[0].tick(tl * self.makeup),
+            self.dc[1].tick(tr * self.makeup),
+        )
+    }
+
+    /// The delay the tube stage's 4x half-bands add, in samples at the base rate.
+    pub(super) fn latency_samples(&self) -> usize {
+        self.latency
     }
 
     fn reset(&mut self) {
+        self.env_fast = 0.0;
+        self.env_slow = 0.0;
+        self.power = 0.0;
+        self.peak_db = 0.0;
+        self.charge = 0.0;
+        self.slow_share = 0.20;
+        self.slow_release_s = OPTO_SLOW_RELEASE_MIN_S;
         self.reduction = 0.0;
-        self.peak = 0.0;
+        self.drive = self.drive_target;
+        self.makeup = self.makeup_target;
+        for dc in self.dc.iter_mut() {
+            dc.clear();
+        }
+        let mut os = crate::oversample::Oversampler::new(self.sr);
+        os.set_mode(crate::oversample::Mode(4));
+        self.os = os;
     }
 }
 
@@ -675,24 +868,46 @@ impl Opto {
 /// the MAKE-UP. Auto release (the last position of the release switch) is programme dependent.
 #[derive(Clone, Debug)]
 pub(crate) struct Bus {
-    reduction: f32,
-    attack: f32,
-    release: f32,
-    auto_release: bool,
+    /// The detector's high-pass, one per channel (the audio path is never filtered).
     sc_hp: [Biquad; 2],
     sc_on: bool,
+    /// Per channel: the 4 ms detector's power, then the gain envelope in dB.
+    power: [f32; 2],
+    reduction: [f32; 2],
+    attack: f32,
+    /// The base release time in seconds (the Auto stretch is a multiple of it).
+    release_s: f32,
+    auto_release: bool,
+    /// How long the gain reduction has been sustained, for Auto Release.
+    sustained: f32,
+    /// The make-up gain, smoothed over 20 ms as the plug-in's `SmoothedValue` is.
+    makeup: f32,
+    makeup_target: f32,
+    smooth: f32,
+    rms: f32,
     sr: f32,
 }
+
+/// Bus VCA's constants, from the delivered plug-in (`bus_comp/PluginProcessor.h`).
+const BUS_KNEE_DB: f32 = 6.0;
+const BUS_RMS_WINDOW_S: f32 = 0.004;
+const BUS_SINE_CALIBRATION_DB: f32 = 3.010_299_9;
 
 impl Bus {
     fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
         let mut s = Self {
-            reduction: 0.0,
-            attack: one_pole(BUS_ATTACK_MS[2], sr),
-            release: one_pole(BUS_RELEASE_MS[2], sr),
-            auto_release: false,
             sc_hp: [Biquad::unity(); 2],
             sc_on: false,
+            power: [0.0; 2],
+            reduction: [0.0; 2],
+            attack: one_pole(BUS_ATTACK_MS[2], sr),
+            release_s: BUS_RELEASE_MS[2] * 0.001,
+            auto_release: false,
+            sustained: 0.0,
+            makeup: 1.0,
+            makeup_target: 1.0,
+            smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
+            rms: one_pole(BUS_RMS_WINDOW_S * 1_000.0, sr),
             sr,
         };
         s.retune(pr);
@@ -703,15 +918,16 @@ impl Bus {
         self.attack = one_pole(bus_attack_ms(pr[idx::bus::ATTACK]), self.sr);
         match bus_release_ms(pr[idx::bus::RELEASE]) {
             Some(ms) => {
-                self.release = one_pole(ms, self.sr);
+                self.release_s = ms * 0.001;
                 self.auto_release = false;
             }
             None => {
-                // Auto: the slower probe of the two, chosen per sample from the reduction.
-                self.release = one_pole(600.0, self.sr);
+                // Auto: his base release with the program-dependent stretch applied below.
+                self.release_s = 0.600;
                 self.auto_release = true;
             }
         }
+        self.makeup_target = gain(pr[idx::bus::MAKEUP]);
         let sc_on = pr[idx::bus::SC_HPF] >= 0.5;
         if sc_on != self.sc_on {
             let hp = Biquad::make(Shape::High, BUS_SC_HPF_HZ, 0.707, 0.0, self.sr);
@@ -722,42 +938,66 @@ impl Bus {
         }
     }
 
-    /// The side-chain signal of one channel (the detector's high-pass, or the signal as is).
     #[inline]
-    fn detect(&mut self, l: f32, r: f32) -> f32 {
-        if !self.sc_on {
-            return peak(l, r);
-        }
-        let l = self.sc_hp[0].tick(l);
-        let r = self.sc_hp[1].tick(r);
-        peak(l, r)
-    }
-
-    #[inline]
-    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
-        let threshold = pr[idx::bus::THRESHOLD];
-        let ratio = bus_ratio(pr[idx::bus::RATIO]);
-        let level = self.detect(l, r);
-        let target = reduction_db(20.0 * level.log10(), threshold, ratio, 6.0);
-        let k = if target > self.reduction {
-            self.attack
-        } else if self.auto_release {
-            // Auto: a deep reduction releases over about a second, a shallow one quickly.
-            if self.reduction > 6.0 {
-                one_pole(1_200.0, self.sr) / 2.0
-            } else {
-                one_pole(200.0, self.sr)
-            }
+    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        // The detector's high-pass sees the input only: this is a feed-forward design.
+        let (scl, scr) = if self.sc_on {
+            (self.sc_hp[0].tick(l), self.sc_hp[1].tick(r))
         } else {
-            self.release
+            (l, r)
         };
-        self.reduction += (target - self.reduction) * k;
-        let g = gain(pr[idx::bus::MAKEUP] - self.reduction);
-        (l * g, r * g)
+        // 4 ms power averaging, square-rooted, calibrated +3.01 dB so a sine reads its peak.
+        self.power[0] += (scl * scl - self.power[0]) * self.rms;
+        self.power[1] += (scr * scr - self.power[1]) * self.rms;
+        let rms_l = self.power[0].max(0.0).sqrt();
+        let rms_r = self.power[1].max(0.0).sqrt();
+        // Our unit has no Link control; the delivered plug-in's default is 100 %, which is
+        // what its reference was rendered at: the louder channel sets both detectors.
+        let most = rms_l.max(rms_r);
+        let level = 20.0 * most.max(1.0e-12).log10() + BUS_SINE_CALIBRATION_DB;
+        // The threshold is our parameter (his range is -30..10, ours -20..20; the DSP does
+        // not care which, the user's value is the threshold either way).
+        let threshold = _pr[idx::bus::THRESHOLD];
+        let ratio = bus_ratio(_pr[idx::bus::RATIO]);
+        let target = reduction_db(level, threshold, ratio, BUS_KNEE_DB).max(0.0);
+
+        // Auto Release: the base time stretched toward twice while the reduction is sustained.
+        let mut release_coeff = one_pole(self.release_s * 1_000.0, self.sr);
+        if self.auto_release {
+            let dt = 1.0 / self.sr.max(1.0);
+            if target > 0.25 {
+                self.sustained = (self.sustained + dt).min(2.0);
+            } else {
+                self.sustained = (self.sustained - dt * 5.0).max(0.0);
+            }
+            let stretch = 1.0 + ((self.sustained - 0.10) / 0.50).clamp(0.0, 1.0);
+            release_coeff = one_pole(self.release_s * stretch * 1_000.0, self.sr);
+        } else {
+            self.sustained = 0.0;
+        }
+
+        self.makeup += (self.makeup_target - self.makeup) * self.smooth;
+        // Our unit has no Mix control: the delivered plug-in's default is 100 % wet, so the
+        // output is the compressed signal (no dry parallel path).
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let k = if target > self.reduction[ch] {
+                self.attack
+            } else {
+                release_coeff
+            };
+            self.reduction[ch] += (target - self.reduction[ch]) * k;
+            let x = if ch == 0 { l } else { r };
+            out[ch] = x * gain(-self.reduction[ch]) * self.makeup;
+        }
+        (out[0], out[1])
     }
 
     fn reset(&mut self) {
-        self.reduction = 0.0;
+        self.reduction = [0.0; 2];
+        self.power = [0.0; 2];
+        self.sustained = 0.0;
+        self.makeup = self.makeup_target;
         for b in self.sc_hp.iter_mut() {
             *b = b.cleared();
         }
@@ -773,28 +1013,44 @@ impl Bus {
 /// OUTPUT the make-up, and STEREO links the two channels' detection.
 #[derive(Clone, Debug)]
 pub(crate) struct Dbx {
-    reduction: [f32; 2],
-    attack: f32,
-    release_min: f32,
-    release_max: f32,
     sr: f32,
+    /// Per channel: the 1 ms detector's power, then the gain envelope in dB.
+    power: [f32; 2],
+    reduction: [f32; 2],
+    /// The programme-dependent sustain weight (0 = short hits, 1 = sustained material).
+    sustain: f32,
+    attack: f32,
+    rms: f32,
+    sustain_rise: f32,
+    sustain_fall: f32,
+    /// The output gain, smoothed over 20 ms as the plug-in's `SmoothedValue` is.
+    out_gain: f32,
+    out_target: f32,
+    smooth: f32,
 }
 
 impl Dbx {
     fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
         let mut s = Self {
-            reduction: [0.0; 2],
-            attack: one_pole(DBX_ATTACK_MS, sr),
-            release_min: one_pole(DBX_RELEASE_MIN_MS, sr),
-            release_max: one_pole(DBX_RELEASE_MAX_MS, sr),
             sr,
+            power: [0.0; 2],
+            reduction: [0.0; 2],
+            sustain: 0.0,
+            attack: one_pole(DBX_ATTACK_MS, sr),
+            rms: one_pole(DBX_RMS_WINDOW_S * 1_000.0, sr),
+            sustain_rise: one_pole(DBX_SUSTAIN_RISE_S * 1_000.0, sr),
+            sustain_fall: one_pole(DBX_SUSTAIN_FALL_S * 1_000.0, sr),
+            out_gain: 1.0,
+            out_target: 1.0,
+            smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
         };
         s.retune(pr);
         s
     }
 
-    fn retune(&mut self, _pr: &[f32; MAX_FX_PARAMS]) {
-        self.attack = one_pole(DBX_ATTACK_MS, self.sr);
+    fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
+        self.out_target = gain(pr[idx::dbx::OUTPUT]);
+        let _ = self.sr;
     }
 
     #[inline]
@@ -815,31 +1071,61 @@ impl Dbx {
             0.0
         };
         let linked = pr[idx::dbx::STEREO] >= 0.5;
-        let levels = if linked {
-            let level = peak(l, r);
-            [level, level]
+
+        // The quasi-peak detector: power averaged over 1 ms, then square-rooted and calibrated
+        // +3.01 dB so a sine reads its peak at the threshold. Channels are fully linked by
+        // default (the louder one sets the gain for both).
+        self.power[0] += (l * l - self.power[0]) * self.rms;
+        self.power[1] += (r * r - self.power[1]) * self.rms;
+        let rms_l = self.power[0].max(0.0).sqrt();
+        let rms_r = self.power[1].max(0.0).sqrt();
+        let (det_l, det_r) = if linked {
+            let most = rms_l.max(rms_r);
+            (most, most)
         } else {
-            [l.abs().max(1e-6), r.abs().max(1e-6)]
+            (rms_l, rms_r)
         };
+        let level_db = |d: f32| 20.0 * d.max(1.0e-12).log10() + DBX_SINE_CALIBRATION_DB;
+        let target = [
+            reduction_db(level_db(det_l), threshold, ratio, knee).max(0.0),
+            reduction_db(level_db(det_r), threshold, ratio, knee).max(0.0),
+        ];
+        let most = target[0].max(target[1]);
+        // Programme dependence: the sustain charges while the detector sits over threshold and
+        // only forgets once the gain envelope has recovered to unity.
+        if most > 0.1 {
+            self.sustain += (1.0 - self.sustain) * self.sustain_rise;
+        } else if self.reduction[0].max(self.reduction[1]) < 0.05 {
+            self.sustain -= self.sustain * self.sustain_fall;
+        }
+        self.sustain = self.sustain.clamp(0.0, 1.0);
+        // Squared weighting: short hits stay in the fast release; sustained material
+        // approaches a second. The blend is on the time constant, not the coefficient.
+        let weight = self.sustain * self.sustain;
+        let release_s =
+            DBX_RELEASE_FAST_S + (DBX_RELEASE_SLOW_S - DBX_RELEASE_FAST_S) * weight;
+        let release = one_pole(release_s * 1_000.0, self.sr);
+
+        self.out_gain += (self.out_target - self.out_gain) * self.smooth;
         let mut out = [0.0f32; 2];
         for ch in 0..2 {
-            let target = reduction_db(20.0 * levels[ch].log10(), threshold, ratio, knee);
-            let k = if target > self.reduction[ch] {
+            let k = if target[ch] > self.reduction[ch] {
                 self.attack
             } else {
-                // Programme-dependent release: the deeper the reduction, the longer the release.
-                let deep = (self.reduction[ch] / DBX_MAX_RATIO).clamp(0.0, 1.0);
-                self.release_min + (self.release_max - self.release_min) * deep
+                release
             };
-            self.reduction[ch] += (target - self.reduction[ch]) * k;
-            out[ch] = if ch == 0 { l } else { r };
-            out[ch] *= gain(pr[idx::dbx::OUTPUT] - self.reduction[ch]);
+            self.reduction[ch] += (target[ch] - self.reduction[ch]) * k;
+            let x = if ch == 0 { l } else { r };
+            out[ch] = x * gain(-self.reduction[ch]) * self.out_gain;
         }
         (out[0], out[1])
     }
 
     fn reset(&mut self) {
+        self.power = [0.0; 2];
         self.reduction = [0.0; 2];
+        self.sustain = 0.0;
+        self.out_gain = self.out_target;
     }
 }
 
@@ -855,18 +1141,140 @@ pub(crate) struct Console {
     f: [[Biquad; 4]; 2],
     eq_in: bool,
     phase: bool,
+    /// The preamp: input gain into the saturator (4x oversampled), then the DC servo.
+    os: crate::oversample::Oversampler,
+    latency: usize,
+    sat: [PreampSat; 2],
+    dc: [DcBlocker; 2],
+    gain_in: f32,
+    gain_target: f32,
+    trim: f32,
+    trim_target: f32,
+    smooth: f32,
 }
 
-impl Console {
-    fn new(_sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
-        Self {
-            f: [[Biquad::unity(); 4]; 2],
-            eq_in: pr[idx::console::EQ_IN] >= 0.5,
-            phase: pr[idx::console::PHASE] >= 0.5,
+/// The delivered Console Pre's preamp saturator (`console_preamp/PluginProcessor.h`): exactly
+/// linear inside ±1 around a +0.15 operating point, then an exponential soft clip that
+/// asymptotes at 2.20 one way and 1.50 the other - the asymmetry is what makes H2. It runs
+/// first-order antiderivative anti-aliasing on the nonlinear part only, so a signal that never
+/// crosses the knee comes out bit-identical to its input.
+#[derive(Clone, Debug, Default)]
+struct PreampSat {
+    previous: f32,
+    primed: bool,
+}
+
+impl PreampSat {
+    const KNEE: f32 = 1.0;
+    const BIAS: f32 = 0.15;
+    const CEIL_POS: f32 = 2.20;
+    const CEIL_NEG: f32 = 1.50;
+    const RANGE_POS: f32 = Self::CEIL_POS - Self::KNEE;
+    const RANGE_NEG: f32 = Self::CEIL_NEG - Self::KNEE;
+    const LINEAR_MIN: f32 = -Self::KNEE - Self::BIAS;
+    const LINEAR_MAX: f32 = Self::KNEE - Self::BIAS;
+
+    #[inline]
+    fn shape(x: f32) -> f32 {
+        if x > Self::KNEE {
+            Self::KNEE + Self::RANGE_POS * (1.0 - (-(x - Self::KNEE) / Self::RANGE_POS).exp())
+        } else if x < -Self::KNEE {
+            -Self::KNEE - Self::RANGE_NEG * (1.0 - ((x + Self::KNEE) / Self::RANGE_NEG).exp())
+        } else {
+            x
         }
     }
 
+    #[inline]
+    fn process(x: f32) -> f32 {
+        Self::shape(x + Self::BIAS) - Self::BIAS
+    }
+
+    /// The analytic antiderivative of `process`, with the constant chosen so only differences
+    /// matter.
+    #[inline]
+    fn antiderivative(x: f32) -> f32 {
+        let u = x + Self::BIAS;
+        let (knee, range) = (Self::KNEE, Self::RANGE_POS);
+        let f = if u > knee {
+            (knee + range) * u
+                + range * range * (-(u - knee) / range).exp()
+                - (0.5 * knee * knee + range * knee + range * range)
+        } else if u < -knee {
+            let range = Self::RANGE_NEG;
+            (-knee - range) * u
+                + range * range * ((u + knee) / range).exp()
+                - (0.5 * knee * knee + range * knee + range * range)
+        } else {
+            0.5 * u * u
+        };
+        f - Self::BIAS * x
+    }
+
+    /// The antiderivative of the nonlinear part only: zero below the knee, so the ADAA
+    /// quotient leaves a linear signal untouched.
+    #[inline]
+    fn nonlinear_antiderivative(x: f32) -> f32 {
+        Self::antiderivative(x) - 0.5 * x * x
+    }
+
+    #[inline]
+    fn adaa(&mut self, x: f32) -> f32 {
+        if !self.primed {
+            self.primed = true;
+            self.previous = x;
+            return Self::process(x);
+        }
+        let x0 = self.previous;
+        self.previous = x;
+        if x >= Self::LINEAR_MIN
+            && x <= Self::LINEAR_MAX
+            && x0 >= Self::LINEAR_MIN
+            && x0 <= Self::LINEAR_MAX
+        {
+            return x;
+        }
+        let dx = x - x0;
+        if dx.abs() < 1.0e-4 {
+            return Self::process(0.5 * (x + x0));
+        }
+        x + (Self::nonlinear_antiderivative(x) - Self::nonlinear_antiderivative(x0)) / dx
+    }
+
+    fn clear(&mut self) {
+        self.previous = 0.0;
+        self.primed = false;
+    }
+}
+
+impl Console {
+    fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
+        let mut os = crate::oversample::Oversampler::new(sr);
+        os.set_mode(crate::oversample::Mode(4));
+        let latency = os.latency_samples();
+        let mut s = Self {
+            f: [[Biquad::unity(); 4]; 2],
+            eq_in: pr[idx::console::EQ_IN] >= 0.5,
+            phase: pr[idx::console::PHASE] >= 0.5,
+            os,
+            latency,
+            sat: std::array::from_fn(|_| PreampSat::default()),
+            dc: [DcBlocker::prepared(sr), DcBlocker::prepared(sr)],
+            gain_in: 1.0,
+            gain_target: 1.0,
+            trim: 1.0,
+            trim_target: 1.0,
+            smooth: 1.0 - (-1.0 / (0.02 * sr)).exp(),
+        };
+        s.retune(pr, sr);
+        s.gain_in = s.gain_target;
+        s.trim = s.trim_target;
+        s
+    }
+
     fn retune(&mut self, pr: &[f32; MAX_FX_PARAMS], sr: f32) {
+        self.gain_target = gain(pr[idx::console::INPUT]);
+        self.trim_target = gain(pr[idx::console::OUTPUT]);
         let eq_in = pr[idx::console::EQ_IN] >= 0.5;
         let filters = if eq_in {
             let low_hz = console_low_hz(pr[idx::console::LOW_FREQ]);
@@ -911,9 +1319,14 @@ impl Console {
     }
 
     #[inline]
-    fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
-        let in_gain = gain(pr[idx::console::INPUT]);
-        let mut out = [l * in_gain, r * in_gain];
+    fn process(&mut self, _pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
+        // The preamp: input gain into the ADAA saturator, inside 4x oversampling, as his.
+        self.gain_in += (self.gain_target - self.gain_in) * self.smooth;
+        let (xl, xr) = (l * self.gain_in, r * self.gain_in);
+        let Self { os, sat, .. } = self;
+        let (xl, xr) = os.process(xl, xr, &mut |a, b| (sat[0].adaa(a), sat[1].adaa(b)));
+        // The DC servo, the EQ and the output trim stay at the base rate.
+        let mut out = [self.dc[0].tick(xl), self.dc[1].tick(xr)];
         if self.eq_in {
             for ch in 0..2 {
                 for f in self.f[ch].iter_mut() {
@@ -921,9 +1334,17 @@ impl Console {
                 }
             }
         }
-        let out_gain = gain(pr[idx::console::OUTPUT]);
+        self.trim += (self.trim_target - self.trim) * self.smooth;
         let sign = if self.phase { -1.0 } else { 1.0 };
-        (out[0] * out_gain * sign, out[1] * out_gain * sign)
+        (
+            out[0] * self.trim * sign,
+            out[1] * self.trim * sign,
+        )
+    }
+
+    /// The delay the preamp's 4x half-bands add, in samples at the base rate.
+    pub(super) fn latency_samples(&self) -> usize {
+        self.latency
     }
 
     fn reset(&mut self) {
@@ -932,6 +1353,17 @@ impl Console {
                 *b = b.cleared();
             }
         }
+        for sat in self.sat.iter_mut() {
+            sat.clear();
+        }
+        for dc in self.dc.iter_mut() {
+            dc.clear();
+        }
+        self.gain_in = self.gain_target;
+        self.trim = self.trim_target;
+        let mut os = crate::oversample::Oversampler::new(48_000.0);
+        os.set_mode(crate::oversample::Mode(4));
+        self.os = os;
     }
 }
 
@@ -1120,7 +1552,7 @@ impl AnalogState {
         match self {
             Self::Fet(s) => s.reduction.max(0.0),
             Self::Opto(s) => s.reduction.max(0.0),
-            Self::Bus(s) => s.reduction.max(0.0),
+            Self::Bus(s) => s.reduction[0].max(s.reduction[1]).max(0.0),
             Self::Dbx(s) => s.reduction[0].max(s.reduction[1]).max(0.0),
             Self::Console(_) | Self::Graphic(_) => 0.0,
         }
@@ -1131,6 +1563,8 @@ impl AnalogState {
     pub(crate) fn latency_samples(&self) -> usize {
         match self {
             Self::Fet(s) => s.latency_samples(),
+            Self::Opto(s) => s.latency_samples(),
+            Self::Console(s) => s.latency_samples(),
             _ => 0,
         }
     }
@@ -1305,18 +1739,21 @@ mod tests {
 
     #[test]
     fn opto_peak_reduction_moves_the_threshold_and_gain_makes_up_the_level() {
-        assert_eq!(opto_threshold_db(0.0), 0.0);
-        assert_eq!(opto_threshold_db(100.0), -50.0);
-        assert_eq!(opto_gain_db(100.0), 40.0);
+        // The delivered mapping: sidechain drive at the top of the dial, and 30 dB of makeup.
+        assert_eq!(opto_drive_db(0.0, false), 0.0);
+        assert_eq!(opto_drive_db(100.0, false), 29.0);
+        assert_eq!(opto_drive_db(100.0, true), 25.0);
+        assert_eq!(opto_gain_db(100.0), 30.0);
         // More PEAK REDUCTION compresses more.
         let soft = settled_reduction(crate::fx::FxKind::Opto2a, &[(idx::opto::PEAK_REDUCTION, 20.0)], 1.0);
         let hard = settled_reduction(crate::fx::FxKind::Opto2a, &[(idx::opto::PEAK_REDUCTION, 90.0)], 1.0);
         assert!(hard > soft + 5.0, "soft {soft:.2} hard {hard:.2}");
-        // GAIN 0 is no make-up, GAIN 100 is +40 dB (measured on a signal below threshold).
+        // GAIN 0 is no make-up, GAIN 100 is +30 dB: the delivered plug-in's mapping, where the
+        // conversion table's first guess had +40 dB (measured on a signal below threshold).
         let g0 = tone_gain_db(crate::fx::FxKind::Opto2a, &[(idx::opto::GAIN, 0.0)], 1_000.0, 0.001);
         let g100 = tone_gain_db(crate::fx::FxKind::Opto2a, &[(idx::opto::GAIN, 100.0)], 1_000.0, 0.001);
         assert!(g0.abs() < 0.1, "{g0}");
-        assert!((g100 - 40.0).abs() < 0.2, "{g100}");
+        assert!((g100 - 30.0).abs() < 0.2, "{g100}");
     }
 
     #[test]
@@ -1511,6 +1948,16 @@ mod tests {
 
     #[test]
     fn console_73_is_exactly_flat_at_its_defaults_and_the_phase_switch_is_a_polarity_flip() {
+        // The port runs the preamp inside 4x oversampling, as the delivered plug-in does, so
+        // the unit delays the sound by its half-bands and "flat" is a magnitude claim rather
+        // than a sample-for-sample one. At its defaults nothing in the chain should change the
+        // level across the band.
+        for hz in [50.0, 1_000.0, 12_000.0] {
+            let g = eq_response(crate::fx::FxKind::ConsoleEq, &[], hz);
+            assert!(g.abs() < 0.1, "{hz} Hz: {g:+.3} dB");
+        }
+        // PHASE is a polarity flip: the two chains are identical apart from the sign, so their
+        // outputs are exact opposites sample for sample (delay included).
         let mut flat = crate::fx::Fx::new(
             crate::fx::FxKind::ConsoleEq,
             params(crate::fx::FxKind::ConsoleEq, &[]),
@@ -1523,10 +1970,11 @@ mod tests {
             false,
             SR,
         );
-        for i in 0..1_000 {
-            let x = if i % 2 == 0 { 0.3 } else { -0.2 };
-            assert!((flat.process(x, -x).0 - x).abs() < 1e-6);
-            assert!((phase.process(x, -x).0 + x).abs() < 1e-6);
+        for i in 0..4_000 {
+            let x = 0.3 * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+            let a = flat.process(x, -x).0;
+            let b = phase.process(x, -x).0;
+            assert!((a + b).abs() < 1e-6, "at {i}: {a} vs {b}");
         }
     }
 
