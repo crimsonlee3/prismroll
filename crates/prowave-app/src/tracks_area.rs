@@ -4307,7 +4307,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     }
                     crate::drop_import::Plan::Import => {
                         let rate = s.audio_info.as_ref().map_or(48_000, |i| i.sample_rate);
-                        if let Some(ask) =
+                        // Q24: a stem set opens the import screen first; a single file keeps
+                        // the old import path.
+                        if crate::drop_import::open_stem_set(
+                            &file.paths,
+                            v.drop_target,
+                            rate,
+                            &mut s.stem_import,
+                        ) {
+                            s.status = Some(crate::i18n::tr("Import Stems").to_string());
+                        } else if let Some(ask) =
                             crate::drop_import::begin(p, &file.paths, v.drop_target, rate)
                         {
                             s.import_ask = Some(ask);
