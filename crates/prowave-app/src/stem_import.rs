@@ -191,6 +191,9 @@ pub struct StemRow {
     pub info: FileInfo,
     pub detection: Detection,
     pub error: Option<String>,
+    /// The file is still being read (its facts and the content detection, which decodes the
+    /// whole file): the row is shown at once and fills in when its read comes back (Q24).
+    pub reading: bool,
 }
 
 impl StemRow {
@@ -234,7 +237,37 @@ impl StemRow {
             info,
             detection,
             error,
+            reading: false,
         }
+    }
+
+    /// A row as the screen opens it, before the file is read: its name, its role from the name,
+    /// and nothing else. The read replaces it through [`StemImport::poll`].
+    pub fn reading(path: &Path) -> Self {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("stem")
+            .to_string();
+        let named = Role::from_stem_name(&stem);
+        let detection = detect(named, &Features::default());
+        let role = detection.role.unwrap_or(Role::Other);
+        Self {
+            path: path.to_path_buf(),
+            name: stem.clone(),
+            track_name: stem,
+            role,
+            color: role.color(),
+            info: FileInfo::default(),
+            detection,
+            error: None,
+            reading: true,
+        }
+    }
+
+    /// The row's place in the list, and whether it is still being read, for the screen.
+    pub fn status(&self) -> Option<&'static str> {
+        self.reading.then_some("Loading…")
     }
 }
 
@@ -308,17 +341,83 @@ pub struct StemImport {
     pub bulk: BulkRename,
     pub target: Option<DropTarget>,
     pub session_rate: u32,
+    /// Rows still being read, coming back one at a time from the reader thread.
+    arriving: std::sync::mpsc::Receiver<(usize, StemRow)>,
+    pending: usize,
 }
 
 impl StemImport {
+    /// Opens the screen at once: every row is there by name, and a background thread reads the
+    /// files (their facts and the content detection) and fills the rows in as it goes. A set of
+    /// twenty stems used to block the window until all twenty were decoded (Q24).
     pub fn new(paths: Vec<PathBuf>, target: Option<DropTarget>, session_rate: u32) -> Self {
-        let rows = paths.iter().map(|p| StemRow::new(p)).collect();
+        let (tx, arriving) = std::sync::mpsc::channel();
+        let jobs: Vec<(usize, PathBuf)> = paths.iter().cloned().enumerate().collect();
+        let spawned = std::thread::Builder::new()
+            .name("prowave-stem-read".into())
+            .spawn(move || {
+                for (i, path) in jobs {
+                    if tx.send((i, StemRow::new(&path))).is_err() {
+                        break;
+                    }
+                }
+            })
+            .is_ok();
+        if !spawned {
+            // No thread to read on (the system refused one): read here rather than show rows
+            // that never fill in.
+            let rows = paths.iter().map(|p| StemRow::new(p)).collect();
+            return Self {
+                rows,
+                bulk: BulkRename::default(),
+                target,
+                session_rate,
+                arriving,
+                pending: 0,
+            };
+        }
+        let rows = paths.iter().map(|p| StemRow::reading(p)).collect();
         Self {
             rows,
             bulk: BulkRename::default(),
             target,
             session_rate,
+            arriving,
+            pending: paths.len(),
         }
+    }
+
+    /// Takes the rows that have been read since the last frame. Returns whether one arrived.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok((i, row)) = self.arriving.try_recv() {
+            if let Some(slot) = self.rows.get_mut(i) {
+                *slot = row;
+            }
+            self.pending = self.pending.saturating_sub(1);
+            changed = true;
+        }
+        changed
+    }
+
+    /// Waits until every row has been read.
+    pub fn wait(&mut self) {
+        while self.pending > 0 {
+            match self.arriving.recv() {
+                Ok((i, row)) => {
+                    if let Some(slot) = self.rows.get_mut(i) {
+                        *slot = row;
+                    }
+                    self.pending -= 1;
+                }
+                Err(_) => self.pending = 0,
+            }
+        }
+    }
+
+    /// Whether a row is still being read (the Import button waits for them).
+    pub fn reading(&self) -> bool {
+        self.pending > 0
     }
 
     /// Makes the set land: one audio track per row, in row order, at the drop's bar (or the
@@ -413,6 +512,12 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) -> boo
     let Some(mut screen) = s.stem_import.take() else {
         return false;
     };
+    // The rows the reader thread has finished since the last frame; while any are still out,
+    // the window keeps drawing so they appear as they come.
+    screen.poll();
+    if screen.reading() {
+        ctx.request_repaint();
+    }
     let mut import = false;
     let mut cancel = false;
     let frame = egui::Frame::new()
@@ -521,8 +626,13 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) -> boo
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let label = trf("Import {} Stems", &[&screen.rows.len()]);
+                    // A row still being read has no facts and no detected role yet: import
+                    // once they are all in.
                     if ui
-                        .add_enabled(!screen.rows.is_empty(), egui::Button::new(label))
+                        .add_enabled(
+                            !screen.rows.is_empty() && !screen.reading(),
+                            egui::Button::new(label),
+                        )
                         .clicked()
                     {
                         import = true;
@@ -550,15 +660,14 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) -> boo
 
 fn row_ui(ui: &mut egui::Ui, row: &mut StemRow, i: usize) -> Option<i8> {
     ui.add_sized([140.0, 20.0], egui::TextEdit::singleline(&mut row.name));
-    ui.label(
-        RichText::new(row.detection.label())
-            .small()
-            .color(if row.detection.role.is_some() {
-                Color32::from_rgb(0x9e, 0xd8, 0xb8)
-            } else {
-                Color32::from_rgb(0x9a, 0x9a, 0x9a)
-            }),
-    );
+    let (detected, detected_color) = if row.reading {
+        (tr("Loading…").to_string(), Color32::from_rgb(0x8a, 0x8a, 0x8a))
+    } else if row.detection.role.is_some() {
+        (row.detection.label(), Color32::from_rgb(0x9e, 0xd8, 0xb8))
+    } else {
+        (row.detection.label(), Color32::from_rgb(0x9a, 0x9a, 0x9a))
+    };
+    ui.label(RichText::new(detected).small().color(detected_color));
     egui::ComboBox::from_id_salt(("stem_role", i))
         .width(86.0)
         .selected_text(row.role.label())
@@ -910,7 +1019,8 @@ mod tests {
             write(&path, &stereo(&tone(220.0, 0.3, 48_000)), 48_000);
             paths.push(path);
         }
-        let screen = StemImport::new(paths, None, 48_000);
+        let mut screen = StemImport::new(paths, None, 48_000);
+        screen.wait();
         assert_eq!(screen.rows.len(), names.len());
         for (row, (name, role)) in screen.rows.iter().zip(names) {
             assert_eq!(row.role, role, "{name}");
@@ -947,6 +1057,7 @@ mod tests {
             })
             .collect();
         let mut screen = StemImport::new(paths, None, 48_000);
+        screen.wait();
         screen.bulk.prefix = "Set ".into();
         screen.bulk.suffix = " A".into();
         screen.bulk.apply(&mut screen.rows);
@@ -962,6 +1073,52 @@ mod tests {
         assert_eq!(screen.rows[0].name, "Kick");
         assert_eq!(screen.rows[1].name, "Snare");
         assert_eq!(screen.rows[2].name, "Bass");
+    }
+
+    /// Q24: the screen used to wait for every file to be decoded before it appeared. It now
+    /// opens with every row by name (nothing read yet) and the rows fill in from a reader
+    /// thread, one at a time.
+    #[test]
+    fn the_stem_screen_opens_before_the_files_are_read_and_the_rows_fill_in() {
+        let dir = tmp("async");
+        let paths: Vec<PathBuf> = ["Kick", "Snare", "stem-a", "Bass"]
+            .iter()
+            .map(|n| {
+                let p = dir.join(format!("{n}.wav"));
+                // A low sine in a file whose name says nothing: only the content read can
+                // call it a bass.
+                write(&p, &stereo(&tone(60.0, 0.5, 48_000)), 48_000);
+                p
+            })
+            .collect();
+        let mut screen = StemImport::new(paths, None, 48_000);
+        assert_eq!(screen.rows.len(), 4, "every row is on the screen at once");
+        assert!(
+            screen.rows.iter().all(|r| r.reading),
+            "nothing has been read yet: the rows come first"
+        );
+        assert!(screen.rows.iter().all(|r| !r.name.is_empty()), "named already");
+        assert!(screen.reading(), "and the screen knows reads are out");
+
+        // Poll as the app does each frame until every row is in.
+        let started = std::time::Instant::now();
+        while screen.reading() && started.elapsed() < std::time::Duration::from_secs(10) {
+            screen.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(!screen.reading(), "the reads came back");
+        assert!(screen.rows.iter().all(|r| !r.reading));
+        assert!(
+            screen.rows.iter().all(|r| r.info.rate == 48_000 && r.info.duration > 0.0),
+            "the rows filled in with the files' facts"
+        );
+        let unnamed = screen.rows.iter().find(|r| r.name == "stem-a").unwrap();
+        assert_eq!(
+            unnamed.role,
+            Role::Bass,
+            "the content read replaced the name-only guess"
+        );
+        assert!(screen.rows.iter().all(|r| r.error.is_none()));
     }
 
     #[test]
@@ -1012,7 +1169,8 @@ mod tests {
                 p
             })
             .collect();
-        let screen = StemImport::new(paths, None, 48_000);
+        let mut screen = StemImport::new(paths, None, 48_000);
+        screen.wait();
         let mut p = Project::empty();
         let before = p.tracks.len();
         let mut history = crate::undo::History::new(&p);
