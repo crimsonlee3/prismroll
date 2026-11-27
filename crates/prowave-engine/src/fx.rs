@@ -347,11 +347,12 @@ const PLUGIN_PARAMS: [ParamInfo; MAX_FX_PARAMS] = [ParamInfo {
 const PULT_PARAMS: [ParamInfo; crate::pult_eq::idx::COUNT] = [
     p("Mode", 0.0, 3.0, 1.0, ""),
     p("Input", -12.0, 12.0, 0.0, "dB"),
-    p("Low Freq", 0.0, 3.0, 2.0, ""),
+    // The delivered plug-in's panel defaults: 100 Hz low corner and 10 kHz high bell.
+    p("Low Freq", 0.0, 3.0, 3.0, ""),
     p("Low Boost", 0.0, 10.0, 0.0, ""),
     p("Low Atten", 0.0, 10.0, 0.0, ""),
     p("High Boost", 0.0, 10.0, 0.0, ""),
-    p("High Freq", 0.0, 6.0, 3.0, ""),
+    p("High Freq", 0.0, 6.0, 4.0, ""),
     p("Bandwidth", 0.0, 10.0, 5.0, ""),
     p("High Atten", 0.0, 10.0, 0.0, ""),
     p("Atten Freq", 0.0, 2.0, 1.0, ""),
@@ -719,6 +720,9 @@ impl FxKind {
             FxKind::Amp => AMP_LATENCY,
             FxKind::Plugin => PLUGIN_BLOCK,
             FxKind::Reverb => crate::convolver::BLOCK,
+            // The Tube EQ's valve runs at 4x; its oversampler is the delivered plug-in's
+            // 6-sample design (see `pult_eq.rs`).
+            FxKind::PultEq => 6,
             _ => 0,
         }
     }
@@ -738,6 +742,10 @@ impl FxKind {
             FxKind::Fet76 | FxKind::Opto2a | FxKind::ConsoleEq => {
                 oversampling_latency(2.0, sample_rate)
             }
+            // The Tube EQ's 4x oversampler is the delivered plug-in's 6-sample design; Off
+            // does not run it.
+            FxKind::PultEq if p[crate::pult_eq::idx::MODE].round() as i32 == 0 => 0,
+            FxKind::PultEq => 6,
             // Through-zero Flanger delays its dry path by the sweep centre (Delay x Intensity),
             // so the wet can sweep across it; the mixer compensates the same amount.
             FxKind::Flanger if p[crate::flanger::idx::THRU_ZERO] >= 0.5 => {
@@ -2211,6 +2219,7 @@ impl Fx {
                 State::Drive(s) => s.os.latency_samples(),
                 State::Comp(c) => c.os.latency_samples(),
                 State::Eq(s) => s.latency_samples(),
+                State::PultEq(s) => s.latency_samples(),
                 State::Analog(s) => s.latency_samples(),
                 _ => self.kind.latency_samples(self.sr),
             }
@@ -4428,7 +4437,7 @@ mod tests {
         (FxKind::Gate, 0xed63_51ba_618b_844e),
         (FxKind::Limiter, 0x7117_753b_d493_5bb7),
         (FxKind::Amp, 0x828f_8a37_ea58_65e0),
-        (FxKind::PultEq, 0xecc0_fbb0_396d_8015),
+        (FxKind::PultEq, 0x08c0_d2ec_2d9a_10a4),
     ];
 
     fn golden_mix(i: usize) -> (f32, f32) {
@@ -4518,7 +4527,7 @@ mod tests {
             let got = golden_checksum(kind, golden_params(kind));
             assert_eq!(
                 got, want,
-                "{kind:?} changed: its output no longer matches the previous build"
+                "{kind:?} changed: its output no longer matches the previous build (got {got:#x}, want {want:#x})"
             );
         }
     }
