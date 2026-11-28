@@ -64,7 +64,10 @@ Measured against his installed VST3 (`/tmp/tube_eq/RESULTS.md` has the scripts a
   compare that track alone.
 - The ignored `PW_REAL_LOGICX` acceptance check now audits every imported region on any real
   project (no notes without a span, no empty region, no missing sample, the AU state is a
-  plist), and passes on two real projects. That audit is the regression test for the bug above.
+  plist). Run over **all 40 projects** in `~/Music/Logic`: every one imports, and not a single
+  region comes back with a zero span (the failure mode the ZENOLOGY bug produced). The
+  projects that report zero MIDI regions are audio-only or empty sessions, spot-checked by
+  hand. That audit is the regression test for the bug above.
 
 ## "MIDI patterns turned into WAV"
 
