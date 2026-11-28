@@ -43,11 +43,18 @@ Measured against his installed VST3 (`/tmp/tube_eq/RESULTS.md` has the scripts a
 - The drum Quick Samplers are **key-tracked in Logic too** (saved state: mode One Shot, root
   60, key tracking 1 — read from the `.pst` in the project, not guessed), so a key-tracking
   "fix" would *create* a mismatch. Apple's docs say One Shot still transposes by key.
-- Therefore "in a different key" cannot be the notes: it has to be a **track he can solo**.
-  The most likely candidate is the one track whose instrument is substituted — **Omnisphere is
-  not installed as an AU, so it plays our default synth**; the other synths load their AUs with
-  the saved state. Ask which solo sounds wrong, in Logic vs Pro Wave, and compare that track
-  alone.
+- One real bug did make the project sound harmonically different: the **ZENOLOGY track
+  imported with zero-length regions** (fixed in `cbbb7dd`), so a whole pad/chord part was
+  silent where Logic plays it. A missing part is heard as "the wrong key" more readily than
+  any transposition.
+- Beyond that, "in a different key" cannot be the notes: it has to be a **track he can solo**.
+  The most likely remaining candidate is the one track whose instrument is substituted —
+  **Omnisphere is not installed as an AU, so it plays our default synth**; the other synths
+  load their AUs with the saved state. Ask which solo sounds wrong, in Logic vs Pro Wave, and
+  compare that track alone.
+- The ignored `PW_REAL_LOGICX` acceptance check now audits every imported region on any real
+  project (no notes without a span, no empty region, no missing sample, the AU state is a
+  plist), and passes on two real projects. That audit is the regression test for the bug above.
 
 ## "MIDI patterns turned into WAV"
 
