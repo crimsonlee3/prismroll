@@ -86,6 +86,9 @@ pub const PLUGIN_NOT_FOUND: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x1c);
 /// A strip that makes no sound (muted, or another track is soloed): instruments, plug-ins
 /// and sends turn grey, and so do the meters.
 const PLUGIN_OFF: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
+/// A **disabled** slot is darker than a bypassed one: the plug-in is not in memory at all, and
+/// the slot says so at a glance (Q17).
+pub const PLUGIN_DISABLED: Color32 = Color32::from_rgb(0x35, 0x35, 0x36);
 const METER_OFF: Color32 = Color32::from_rgb(0x70, 0x70, 0x70);
 fn read_green() -> Color32 {
     palette::palette().read_text
@@ -809,9 +812,17 @@ fn draw_format_face(
 }
 
 fn slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
+    slot_shaded(g, r, text, fill, color, true);
+}
+
+/// [`slot`], with the coloured mixer's track tint optional. An **off** slot (bypassed,
+/// disabled, frozen, or on a silenced strip) passes `false`: it has to stay grey so a
+/// disabled plug-in reads as disabled at a glance, even with colour strips on — which is the
+/// default in the Black palette, and was hiding the grey.
+fn slot_shaded(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32, tint: bool) {
     // In the coloured mixer a slot with a plug-in is the track colour at 30 % with a 55 % ring
     // and the palette's text (handoff §2: "Slots in coloured mode").
-    let tinted = strip_tint().filter(|_| !text.is_empty());
+    let tinted = strip_tint().filter(|_| tint && !text.is_empty());
     let (fill, color) = match tinted {
         Some(t) => (alpha(t, 30), palette::palette().text),
         None => (fill, color),
@@ -1986,8 +1997,10 @@ fn strip_inserts(p: &Project, i: usize) -> &[Insert] {
 /// The fill of a filled Audio FX slot. Bypass or silence wins over a missing plug-in: a slot
 /// that makes no sound is grey whether or not its plug-in is installed. A disabled slot is the
 /// darkest of them, and says so with a slash across it (see `insert_slot`).
-fn insert_fill(off: bool, missing: bool) -> Color32 {
-    if off {
+fn insert_fill(off: bool, missing: bool, disabled: bool) -> Color32 {
+    if disabled {
+        PLUGIN_DISABLED
+    } else if off {
         PLUGIN_OFF
     } else if missing {
         PLUGIN_NOT_FOUND
@@ -2132,7 +2145,14 @@ fn insert_slot(
     let hover = resp.hovered() && v.fx_drag.is_none();
     match have {
         Some(fx) => {
-            slot(g, r, fx.name(), insert_fill(off, missing || refused || crashed), ink);
+            slot_shaded(
+                g,
+                r,
+                fx.name(),
+                insert_fill(off, missing || refused || crashed, disabled),
+                ink,
+                !off,
+            );
             if disabled {
                 // Q17: a disabled slot is not merely bypassed — the plug-in is not in memory.
                 // A slash across it and the power glyph below say so at a glance.
@@ -3857,7 +3877,7 @@ fn instrument_slot(
         None => p.tracks[i].instrument.unwrap_or("").to_string(),
     };
     let fitted = elide(g, &label, &FontId::proportional(10.5), r.width() - 8.0);
-    slot(
+    slot_shaded(
         g,
         r,
         &fitted,
@@ -3867,6 +3887,7 @@ fn instrument_slot(
         } else {
             text
         },
+        !off,
     );
     if off {
         // Q18: off is not bypassed — the instrument is not loaded and plays nothing.
@@ -7326,9 +7347,47 @@ mod tests {
     }
 
     #[test]
+    /// A disabled plug-in has to read as disabled at a glance. In the coloured mixer every
+    /// plug-in slot was painted the track colour, so the disabled slot's grey (and a bypassed
+    /// one's) never appeared — colour strips are on by default in the Black palette.
+    #[test]
+    fn a_disabled_slot_stays_grey_in_the_coloured_mixer() {
+        let track = Color32::from_rgb(0x4e, 0xb0, 0x4a);
+        STRIP_TINT.with(|c| c.set(Some(track)));
+        let mut h = crate::ui_test::Harness::new(400.0, 300.0);
+        let slot_rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(72.0, 16.0));
+        let shapes = h.frame_shapes(vec![], |ui| {
+            let g = ui.painter().clone();
+            // On: the coloured mixer's tint, as before.
+            slot_shaded(&g, slot_rect, "FET 76", plugin_blue(), Color32::WHITE, true);
+            // Bypassed: grey, whatever the strip's colour is.
+            let off = slot_rect.translate(vec2(0.0, 24.0));
+            slot_shaded(&g, off, "FET 76", PLUGIN_OFF, Color32::WHITE, false);
+            // Disabled: the darker grey of a plug-in that is not in memory.
+            let disabled = slot_rect.translate(vec2(0.0, 48.0));
+            slot_shaded(&g, disabled, "FET 76", PLUGIN_DISABLED, Color32::WHITE, false);
+        });
+        assert_eq!(
+            fill_at(&shapes, slot_rect.center()),
+            Some(alpha(track, 30)),
+            "a running plug-in keeps the strip's colour"
+        );
+        assert_eq!(
+            fill_at(&shapes, slot_rect.translate(vec2(0.0, 24.0)).center()),
+            Some(PLUGIN_OFF),
+            "a bypassed one is grey, not the track colour"
+        );
+        assert_eq!(
+            fill_at(&shapes, slot_rect.translate(vec2(0.0, 48.0)).center()),
+            Some(PLUGIN_DISABLED),
+            "a disabled one is the darker grey"
+        );
+        STRIP_TINT.with(|c| c.set(None));
+    }
+
     fn a_plug_in_that_is_not_installed_is_orange_unless_it_is_silent() {
-        assert_eq!(insert_fill(false, false), plugin_blue());
-        assert_eq!(insert_fill(false, true), PLUGIN_NOT_FOUND);
+        assert_eq!(insert_fill(false, false, false), plugin_blue());
+        assert_eq!(insert_fill(false, true, false), PLUGIN_NOT_FOUND);
         assert_eq!(
             (
                 PLUGIN_NOT_FOUND.r(),
@@ -7337,8 +7396,14 @@ mod tests {
             ),
             (0xe0, 0x8a, 0x1c)
         );
-        assert_eq!(insert_fill(true, true), PLUGIN_OFF, "bypass wins");
-        assert_eq!(insert_fill(true, false), PLUGIN_OFF);
+        assert_eq!(insert_fill(true, true, false), PLUGIN_OFF, "bypass wins");
+        assert_eq!(insert_fill(true, false, false), PLUGIN_OFF);
+        assert_eq!(
+            insert_fill(true, false, true),
+            PLUGIN_DISABLED,
+            "disabled is its own, darker state"
+        );
+        assert_eq!(insert_fill(false, false, true), PLUGIN_DISABLED);
     }
 }
 /// A parameter whose name looks like a meter but never moves is a switch, not a meter: the
