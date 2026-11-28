@@ -31,7 +31,17 @@ Measured against his installed VST3 (`/tmp/tube_eq/RESULTS.md` has the scripts a
   Broadband null is −0.4 dB (noise), 20 Hz–8 kHz −21.7 dB, 20 Hz–4 kHz −38.5 dB.
 - A bolt-on delay/all-pass **cannot** fix it (the correction needs a phase advance; no causal
   filter advances), so the only route to a broadband null is redesigning our 4× half-band pair
-  to his measured composite — days, and legal (fit to measured magnitude+phase, no JUCE code).
+  to his measured composite — legal (fit to measured magnitude+phase, no JUCE code).
+- An attempt was made: his oversampler is JUCE's **polyphase-IIR half-band** (two 2× stages,
+  measured GD 6.07 → 11.93 samples, 1 kHz → 20 kHz, where ours goes 6.08 → 19.36). A model of
+  that architecture was fitted to the measured ratio of the two small-signal impulse responses
+  (`/tmp/tube_eq/hbfit3.py`). The multirate model and the fit did not converge to a usable
+  coefficient set in the time available — the 8-parameter allpass pair cannot freely match the
+  dispersive phase while keeping the anti-alias magnitude, and the optimisation is
+  ill-conditioned at the top octave. **Requires a proper half-band design (elliptic-to-
+  allpass decomposition) plus a multirate fit — a dedicated task, not an afternoon.** Until
+  then the port keeps its own oversampler and its contract null (−56.5/−59 dB on his signals);
+  a broadband null is not claimed.
 
 ## The converted project: what matches, and what to ask him
 
