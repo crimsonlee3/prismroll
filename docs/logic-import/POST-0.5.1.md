@@ -95,9 +95,15 @@ Two consequences:
   sandboxed AUs — Arturia, Roland Cloud, UADx, i.e. three of the instruments in NOTHING NEW —
   work on a healthy machine, where this Mac cannot currently prove it.
 
+- Registering the instantiated bundle ourselves (dlopen + `AudioComponentRegister` with the
+  SandboxSafe flag, the trick that makes the AU fixture load) does **not** get around it: the
+  component is registered, and `AudioComponentInstanceNew` still answers `-3000`. A sandboxed
+  AU runs only through the system host; nothing in the host can substitute for it.
+
 This is the most likely explanation for "the Pro Wave one sounded different / in a different
 key" if the synth tracks were silent in Pro Wave: Analog Lab V and ZENOLOGY could not start
-at all, so only the Quick Sampler drums and the audio loops played.
+at all, so only the Quick Sampler drums and the audio loops played. Restarting the Mac is
+the fix, and the acceptance test will then verify each saved `aupreset` is accepted.
 
 ## Still open
 
