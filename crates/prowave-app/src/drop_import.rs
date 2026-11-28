@@ -71,8 +71,11 @@ pub struct ImportAsk {
     /// Whether the drop contains a file each choice would change.
     pub stretch_applies: bool,
     pub convert_applies: bool,
-    /// The answers the dialog starts from (the remembered ones).
+    /// The answers the dialog starts from (the remembered ones). Edited in place while the
+    /// dialog is open, and written back every frame, so a click on a box sticks.
     pub options: ImportOptions,
+    /// "Don't Ask Again", as the dialog has it now (persisted with the dialog, not with a frame).
+    pub dont_ask: bool,
     /// The first audio file's numbers, for the dialog's line.
     pub file_rate: u32,
     pub file_bpm: Option<f64>,
@@ -135,6 +138,7 @@ pub fn begin(
         stretch_applies,
         convert_applies,
         options: remembered_options(),
+        dont_ask: false,
         file_rate,
         file_bpm,
     })
@@ -367,8 +371,11 @@ pub fn show_import_ask(ctx: &egui::Context, p: &mut Project, s: &mut UiState) ->
     let Some(ask) = s.import_ask.clone() else {
         return false;
     };
+    // The dialog's own state lives in `s.import_ask`. Starting a fresh copy of the options
+    // every frame (and throwing the edits away) is what made the boxes impossible to uncheck:
+    // the click toggled a local copy that the next frame replaced with the stored answer.
     let mut options = ask.options;
-    let mut dont_ask = false;
+    let mut dont_ask = ask.dont_ask;
     let mut act = None;
     let cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let name = match ask.paths.as_slice() {
@@ -412,7 +419,7 @@ pub fn show_import_ask(ctx: &egui::Context, p: &mut Project, s: &mut UiState) ->
                     .small()
                     .color(Color32::from_rgb(160, 166, 174)),
                 );
-                ui.checkbox(&mut options.convert, tr("Convert to Project Sample Rate"));
+                let r = ui.checkbox(&mut options.convert, tr("Convert to Project Sample Rate"));
             }
             if ask.stretch_applies {
                 ui.label(
@@ -429,7 +436,15 @@ pub fn show_import_ask(ctx: &egui::Context, p: &mut Project, s: &mut UiState) ->
             ui.add_space(6.0);
             ui.checkbox(&mut dont_ask, tr("Don't Ask Again"));
             ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // A fixed-height row: a right-to-left layout that is handed the rest of the window
+            // centres the buttons in *all* of it, so the content's measured height feeds the
+            // window's height, which feeds the next frame's available height — the dialog grew
+            // by 200 points after opening and slid under the pointer, so a click on a box could
+            // miss it entirely.
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 26.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
                 let import = egui::Button::new(RichText::new(tr("Import")).color(Color32::WHITE))
                     .fill(Color32::from_rgb(20, 100, 220))
                     .corner_radius(5)
@@ -446,8 +461,15 @@ pub fn show_import_ask(ctx: &egui::Context, p: &mut Project, s: &mut UiState) ->
                 if ui.add(cancel).clicked() {
                     act = Some(false);
                 }
-            });
+                },
+            );
         });
+    // Whatever the user changed this frame is the dialog's answer from now on (and what the
+    // next frame draws), so a box keeps the state it was clicked into.
+    if let Some(stored) = s.import_ask.as_mut() {
+        stored.options = options;
+        stored.dont_ask = dont_ask;
+    }
     if act == Some(true) {
         if dont_ask {
             crate::view_prefs::remember_import(options.stretch, options.convert);
@@ -658,6 +680,69 @@ mod tests {
             beat: p.bar_to_beats(2.0),
         };
         (p, target)
+    }
+
+    /// Q21's boxes had to be clickable both ways: the dialog rebuilt its options from the
+    /// stored answer every frame, so a click toggled a copy that the next frame threw away and
+    /// neither box could be unchecked.
+    #[test]
+    fn the_import_questions_boxes_stay_where_they_are_clicked() {
+        let (mut p, target) = rig();
+        let mut s = crate::UiState::new();
+        let mut h = Harness::new(1000.0, 800.0);
+        h.record_widgets();
+        s.import_ask = Some(ImportAsk {
+            paths: vec![PathBuf::from("/tmp/loop.wav")],
+            target: Some(target),
+            session_rate: 48_000,
+            project_bpm: 120.0,
+            stretch_applies: true,
+            convert_applies: true,
+            options: ImportOptions {
+                stretch: true,
+                convert: true,
+            },
+            dont_ask: false,
+            file_rate: 44_100,
+            file_bpm: Some(100.0),
+        });
+        let draw = |h: &mut Harness, p: &mut Project, s: &mut crate::UiState| {
+            h.frame(vec![], |ui| {
+                show_import_ask(ui.ctx(), p, s);
+            });
+        };
+        draw(&mut h, &mut p, &mut s);
+        draw(&mut h, &mut p, &mut s);
+        let box_at = |h: &Harness, label: &str| {
+            h.find_label_rect(label)
+                .unwrap_or_else(|| panic!("the dialog has \"{label}\""))
+                .1
+                .center()
+        };
+        // Uncheck conversion.
+        let at = box_at(&h, "Convert to Project Sample Rate");
+        h.click(at, |ui| {
+            show_import_ask(ui.ctx(), &mut p, &mut s);
+        });
+        draw(&mut h, &mut p, &mut s);
+        assert!(
+            !s.import_ask.as_ref().unwrap().options.convert,
+            "the box stayed unchecked"
+        );
+        // And check it again.
+        let at = box_at(&h, "Convert to Project Sample Rate");
+        h.click(at, |ui| {
+            show_import_ask(ui.ctx(), &mut p, &mut s);
+        });
+        draw(&mut h, &mut p, &mut s);
+        assert!(s.import_ask.as_ref().unwrap().options.convert);
+        // "Don't Ask Again" is the same dialog state, and stays ticked.
+        let at = box_at(&h, "Don't Ask Again");
+        h.click(at, |ui| {
+            show_import_ask(ui.ctx(), &mut p, &mut s);
+        });
+        draw(&mut h, &mut p, &mut s);
+        assert!(s.import_ask.as_ref().unwrap().dont_ask, "it stayed ticked");
     }
 
     #[test]
