@@ -708,23 +708,41 @@ fn saved_state(payload: &[u8]) -> Option<Vec<u8>> {
 /// `None` when the bytes do not add up: a real insert always has the magic, a version of at
 /// least 1, a parameter count whose floats fit in the record, and a file size that does.
 fn native_pst(payload: &[u8]) -> Option<Vec<u8>> {
-    if payload.get(0x84..0x88) != Some(&b"GAME"[..]) {
-        return None;
-    }
+    // Logic 11's Quick Sampler is `MELC`, not `GAME`: its state is a Quick Sampler `.pst`
+    // (the envelope below, with `MELCPMASTRRP` where the others have `GAMETSPP`), so the same
+    // length-delimited reader applies. Without this a converted project's Quick Samplers had
+    // no native state at all, and the importer had to guess their root, tuning and play mode.
+    let code = payload.get(0x84..0x88)?;
     let pst = payload.get(0xAC..)?;
-    if pst.get(0x0C..0x14) != Some(&b"GAMETSPP"[..]) {
-        return None;
-    }
     let file_size = u32_at(pst, 0x00)? as usize;
-    let version = u32_at(pst, 0x04)?;
-    let floats = u32_at(pst, 0x08)? as usize;
-    if version < 1 || file_size < 0x18 || file_size > pst.len() {
-        return None;
+    match code {
+        b"GAME" => {
+            if pst.get(0x0C..0x14) != Some(&b"GAMETSPP"[..]) {
+                return None;
+            }
+            let version = u32_at(pst, 0x04)?;
+            let floats = u32_at(pst, 0x08)? as usize;
+            if version < 1 || file_size < 0x18 || file_size > pst.len() {
+                return None;
+            }
+            if 0x18usize.checked_add(4usize.checked_mul(floats)?)? > file_size {
+                return None;
+            }
+            Some(pst[..file_size].to_vec())
+        }
+        // A Quick Sampler `.pst`: the size at +0, the format's own magic at +0x0C, and (unlike
+        // the GAMETSPP envelope) no version or float count there.
+        b"MELC" => {
+            if pst.get(0x0C..0x18) != Some(&b"MELCPMASTRRP"[..]) {
+                return None;
+            }
+            if file_size < 0x20 || file_size > pst.len() {
+                return None;
+            }
+            Some(pst[..file_size].to_vec())
+        }
+        _ => None,
     }
-    if 0x18usize.checked_add(4usize.checked_mul(floats)?)? > file_size {
-        return None;
-    }
-    Some(pst[..file_size].to_vec())
 }
 
 /// The plugin inserts of every channel strip, grouped by the strip ordinal the record names.
@@ -1574,6 +1592,29 @@ mod tests {
         assert!(rest.is_empty());
         let values: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
         assert_eq!(values, floats);
+    }
+
+    /// Logic 11's Quick Sampler is a `MELC` insert holding a `.pst`; its state used to be
+    /// dropped (the reader only knew `GAME`), which left the importer guessing its root key,
+    /// tuning and play mode.
+    #[test]
+    fn a_quick_sampler_exposes_its_pst_state() {
+        let mut payload = vec![0u8; 0xAC];
+        payload[0x04..0x06].copy_from_slice(&1u16.to_le_bytes());
+        payload[0x0A..0x0C].copy_from_slice(&0x1235u16.to_le_bytes());
+        payload[0x78..0x81].copy_from_slice(b"Q-Sampler");
+        payload[0x84..0x88].copy_from_slice(b"MELC");
+        let mut pst = vec![0u8; 0x40];
+        pst[0x00..0x04].copy_from_slice(&0x40u32.to_le_bytes());
+        pst[0x0C..0x18].copy_from_slice(b"MELCPMASTRRP");
+        payload.extend_from_slice(&pst);
+        let state = native_pst(&payload).expect("the Quick Sampler state is read");
+        assert_eq!(state.len(), 0x40);
+        assert_eq!(&state[0x0C..0x18], b"MELCPMASTRRP");
+        // A `MELC` insert whose bytes are not a preset is still refused.
+        let mut broken = payload.clone();
+        broken[0xAC + 0x0C..0xAC + 0x0C + 12].copy_from_slice(b"not-a-preset");
+        assert_eq!(native_pst(&broken), None);
     }
 
     #[test]

@@ -603,6 +603,68 @@ fn match_insert(insert: &PluginInsert, catalog: &[hosted_plugins::PluginInfo]) -
     }
 }
 
+/// The Quick Sampler parameters a Logic 11 `.pst` (the `MELC` insert's state) carries, by
+/// parameter id. The file is a `TBOS` chunk list; the parameter table is the `01010004`
+/// ("Default Param") chunk: a count, that many `u8` ids with their `s16` values, then a count
+/// of `(u16 id, s16 value)` pairs for ids at 256 and above. Empty when the state is not a
+/// Quick Sampler preset or a chunk does not add up.
+fn quick_sampler_params(state: &[u8]) -> std::collections::HashMap<u16, i16> {
+    use std::collections::HashMap;
+    let u32_at = |b: &[u8], o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+    };
+    let mut out: HashMap<u16, i16> = HashMap::new();
+    let mut o = 0x58;
+    while o + 84 <= state.len() {
+        let Some(size) = u32_at(state, o + 4).map(|n| n as usize) else {
+            return out;
+        };
+        if state.get(o..o + 4) == Some(&[1, 1, 0, 4]) {
+            let Some(data) = state.get(o + 84..(o + 84 + size).min(state.len())) else {
+                return out;
+            };
+            let Some(count) = u32_at(data, 0).map(|n| n as usize) else {
+                return out;
+            };
+            let table = 4;
+            let values = table + count;
+            let pairs_at = values + count * 2;
+            if table + count + count * 2 > data.len() {
+                return out;
+            }
+            for i in 0..count {
+                let id = u16::from(data[table + i]);
+                let value = i16::from_le_bytes([data[values + i * 2], data[values + i * 2 + 1]]);
+                if id != 0 {
+                    out.insert(id, value);
+                }
+            }
+            let Some(pairs) = u32_at(data, pairs_at).map(|n| n as usize) else {
+                return out;
+            };
+            let at = pairs_at + 4;
+            if at + pairs * 4 > data.len() {
+                return out;
+            }
+            for i in 0..pairs {
+                let id = u16::from_le_bytes([data[at + i * 4], data[at + i * 4 + 1]]);
+                let value =
+                    i16::from_le_bytes([data[at + i * 4 + 2], data[at + i * 4 + 3]]);
+                if id != 0 {
+                    out.insert(id, value);
+                }
+            }
+            return out;
+        }
+        let next = o + 84 + size;
+        if next <= o {
+            break;
+        }
+        o = next;
+    }
+    out
+}
+
 /// Puts the track's instrument slot on the track: an Audio Unit that is installed runs as our
 /// instrument plug-in; a named kit becomes our Drum Machine (its samples on the pads) and a
 /// single-sample instrument our Quick Sampler. What was substituted, and what could not be, is
@@ -697,15 +759,36 @@ fn apply_instrument(
             format!("{track_name} → Drum Machine \"{label}\" ({pads} pads)")
         });
     } else if is_quick || samples.len() == 1 {
-        // A single sample: the Quick Sampler, playing it at its own pitch on every key.
+        // A single sample: our Quick Sampler, with the settings Logic saved in its own state
+        // (play mode, root key, fine tune, key tracking). The defaults are a One Shot at middle
+        // C with key tracking on, so a project from before the state was read, and one whose
+        // usages are all defaults, keep exactly what they had.
         match samples.first() {
             Some(path) => {
-                p.tracks[ti].instrument = Some("Quick Sampler");
-                p.tracks[ti].sampler = Some(SamplerUse::new(SamplerSource::Audio {
+                let saved = quick_sampler_params(insert.native_state.as_deref().unwrap_or(&[]));
+                let root = saved
+                    .get(&308)
+                    .copied()
+                    .filter(|v| (0..=127).contains(v))
+                    .unwrap_or(60) as u8;
+                let mut quick = crate::model::QuickSampler::default();
+                quick.mode = match saved.get(&300).copied().unwrap_or(1) {
+                    // 0 is Classic (a loop while held) and 2 Sliced; the one-shot triggers a
+                    // drum channel gets are 1.
+                    1 => crate::model::QuickMode::OneShot,
+                    _ => crate::model::QuickMode::Gate,
+                };
+                quick.tune_cents = saved.get(&309).copied().unwrap_or(0) as f32;
+                // Logic's Key Tracking: on unless the saved switch says off.
+                quick.pitch_track = saved.get(&310).copied().unwrap_or(1) != 0;
+                let mut sampler = SamplerUse::new(SamplerSource::Audio {
                     path: path.clone(),
-                    root: 60,
+                    root,
                     looped: false,
-                }));
+                });
+                sampler.quick = quick;
+                p.tracks[ti].instrument = Some("Quick Sampler");
+                p.tracks[ti].sampler = Some(sampler);
                 out.instruments.push(format!(
                     "{track_name} → Quick Sampler ({})",
                     path.file_name()
@@ -2096,6 +2179,86 @@ mod tests {
 
     /// Q19: a project that names an Intel-only Audio Unit says so in the Import Report: it
     /// loads and runs, but through Rosetta.
+    /// A Logic 11 Quick Sampler `.pst`, as the parameter table the importer reads: a `TBOS`
+    /// chunk list whose `01010004` chunk holds the ids.
+    fn quick_sampler_pst(params: &[(u16, i16)]) -> Vec<u8> {
+        let mut pst = vec![0u8; 0x58];
+        // One "Default Param" chunk: 84-byte header, then n=0, the pair count, and the pairs.
+        let mut chunk = vec![1u8, 1, 0, 4];
+        let payload = {
+            let mut data = Vec::new();
+            data.extend_from_slice(&0u32.to_le_bytes());
+            data.extend_from_slice(&(params.len() as u32).to_le_bytes());
+            for (id, value) in params {
+                data.extend_from_slice(&id.to_le_bytes());
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+            data
+        };
+        chunk.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        chunk.extend_from_slice(&[0u8; 8]);
+        chunk.extend_from_slice(b"TBOS");
+        chunk.extend_from_slice(&[0u8; 64]);
+        chunk.extend_from_slice(&payload);
+        pst.extend_from_slice(&chunk);
+        pst
+    }
+
+    #[test]
+    fn a_quick_sampler_keeps_the_root_tuning_and_play_mode_logic_saved() {
+        let pst = quick_sampler_pst(&[(300, 1), (308, 60), (309, -1), (310, 1)]);
+        let params = quick_sampler_params(&pst);
+        assert_eq!(params.get(&300), Some(&1));
+        assert_eq!(params.get(&308), Some(&60));
+        assert_eq!(params.get(&309), Some(&-1));
+        assert_eq!(params.get(&310), Some(&1));
+        // A state that is not a Quick Sampler preset gives nothing (the defaults then stand).
+        assert!(quick_sampler_params(&[0u8; 64]).is_empty());
+
+        // The importer puts them on the track: root and tuning from the state, not the
+        // hard-coded middle C.
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Proj.logicx");
+        std::fs::create_dir_all(bundle.join("Media").join("Samples")).unwrap();
+        let wav = bundle.join("Media").join("Samples").join("kick.wav");
+        let samples = vec![0.25f32; 4_800];
+        prowave_engine::write_wav(&wav, &samples, 48_000).unwrap();
+        let insert = PluginInsert {
+            slot: 2,
+            name: "Q-Sampler".into(),
+            plugin: PluginKind::Native,
+            preset: String::new(),
+            samples: vec!["kick.wav".into()],
+            state: None,
+            native_state: Some(pst),
+        };
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Instrument);
+        let mut out = Imported::default();
+        apply_instrument(
+            &mut p,
+            0,
+            &bundle,
+            prowave_logicx_import::song::TrackKind::Instrument,
+            &insert,
+            &[],
+            &mut out,
+        );
+        let sampler = p.tracks[0].sampler.as_ref().expect("a Quick Sampler");
+        assert_eq!(sampler.quick.mode, crate::model::QuickMode::OneShot);
+        assert_eq!(sampler.quick.tune_cents, -1.0);
+        assert!(sampler.quick.pitch_track);
+        assert!(
+            matches!(
+                &sampler.source,
+                crate::sampler_load::SamplerSource::Audio { root: 60, .. }
+            ),
+            "{:?}",
+            sampler.source
+        );
+    }
+
     #[test]
     fn an_intel_only_audio_unit_is_named_in_the_import_report() {
         // The rack is shared by the whole test process; mark and read it in turn.
@@ -2537,13 +2700,26 @@ mod tests {
                     })
                     .collect();
                 let notes: usize = t.regions.iter().map(|r| r.notes.len()).sum();
+                let quick = t.sampler.as_ref().map(|sampler| {
+                    let root = match &sampler.source {
+                        crate::sampler_load::SamplerSource::Audio { root, .. } => *root,
+                        _ => 0,
+                    };
+                    format!(
+                        "root={root} mode={:?} tune={} pitch_track={}",
+                        sampler.quick.mode,
+                        sampler.quick.tune_cents,
+                        sampler.quick.pitch_track
+                    )
+                });
                 eprintln!(
-                    "track {i}: {:?} {:?} instrument={:?} plugin={} notes={} regions=[{}]",
+                    "track {i}: {:?} {:?} instrument={:?} plugin={} notes={} sampler={:?} regions=[{}]",
                     t.kind,
                     t.name,
                     t.instrument,
                     t.plugin_instrument.is_some(),
                     notes,
+                    quick,
                     regs.join(" | ")
                 );
             }
