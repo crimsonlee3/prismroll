@@ -466,6 +466,24 @@ fn tbutton(
 /// Pixels of vertical drag per step when editing the time signature.
 const SIG_PX_PER_STEP: f32 = 10.0;
 
+/// Pixels of vertical drag per whole BPM. A tempo is dragged in whole BPMs (Q11); a fraction
+/// is typed into the field, never dragged.
+const TEMPO_PX_PER_BPM: f32 = 6.0;
+
+/// The tempo `steps` whole BPMs away from `current`, kept inside the field's 5..999 range.
+fn stepped_tempo(current: f32, steps: i32) -> f32 {
+    (current.round() + steps as f32).clamp(5.0, 999.0)
+}
+
+/// Opens the tempo field on a double-click: **empty**, so the first keystroke is the whole
+/// tempo (Traven, Q11: "why is the main BPM still in there, I'm trying to type right — that
+/// needs to go away when I double click there"). Escape leaves the tempo as it was.
+fn begin_tempo_edit(p: &Project, s: &mut UiState) {
+    s.tempo_edit = Some(String::new());
+    s.tempo_edit_fresh = true;
+    let _ = p;
+}
+
 /// Adds `delta_px` to the drag in progress and takes out the whole steps it now holds, keeping
 /// the remainder for the next frame so slow drags still add up.
 fn take_steps(leftover: &mut f32, delta_px: f32, px_per_step: f32) -> i32 {
@@ -613,8 +631,7 @@ fn lcd(
         Sense::click_and_drag(),
     );
     if resp.double_clicked() {
-        s.tempo_edit = Some(format!("{:.2}", p.tempo_at(p.position_beats)));
-        s.tempo_edit_fresh = true;
+        begin_tempo_edit(p, s);
     }
     if s.tempo_edit.is_some() {
         let edit = Rect::from_min_size(
@@ -634,11 +651,6 @@ fn lcd(
         );
         if fresh {
             field.request_focus();
-            // The field opens on the old tempo: select the whole value, so the first keystroke
-            // replaces it instead of being typed into "120.00".
-            let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
-            state.cursor = egui::text::CCursorRange::select_all_str(&text).into();
-            egui::TextEdit::store_state(ui.ctx(), field.id, state);
         }
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -657,8 +669,22 @@ fn lcd(
         }
     }
     let tempo_now = p.tempo_at(p.position_beats);
-    if resp.dragged() {
-        p.set_tempo_at(p.position_beats, tempo_now - resp.drag_delta().y * 0.5);
+    // A drag moves in whole BPMs (Q11): the way to set a tempo by ear without a keyboard.
+    // Fractions are typed, never dragged, and an accumulator keeps a slow drag from sticking
+    // between two whole numbers.
+    let tempo_id = egui::Id::unique(("control_bar", "tempo"));
+    let mut leftover = ui.data(|d| d.get_temp::<f32>(tempo_id)).unwrap_or(0.0);
+    if resp.drag_started() {
+        leftover = 0.0;
+    }
+    let steps = if resp.dragged() {
+        take_steps(&mut leftover, -resp.drag_delta().y, TEMPO_PX_PER_BPM)
+    } else {
+        0
+    };
+    ui.data_mut(|d| d.insert_temp(tempo_id, leftover));
+    if steps != 0 {
+        p.set_tempo_at(p.position_beats, stepped_tempo(tempo_now, steps));
     }
     let tempo = format!("{:.2}", tempo_now);
     g.text(
@@ -1151,29 +1177,55 @@ mod tests {
         h.settle(|ui| control_bar(ui, p, s, None));
     }
 
-    /// The field opens on the old tempo, so it must select all of it: the first keystroke replaces
-    /// "120.00" instead of being typed into it.
+    /// A double-click opens the field **empty** (Q11: the old value must "go away", not just be
+    /// selected), so the first keystroke is the whole new tempo.
     #[test]
-    fn the_tempo_field_selects_the_old_value_when_it_opens() {
-        let edit_id = egui::Id::unique(("control_bar", "tempo_edit"));
+    fn the_tempo_field_opens_empty_and_the_first_keystroke_is_the_tempo() {
         let mut p = Project::demo();
         let mut s = UiState::new();
         let mut h = crate::ui_test::Harness::new(1400.0, 60.0);
-        open_tempo_field(&mut h, &mut p, &mut s, "120.00");
-        let selected = egui::TextEdit::load_state(&h.ctx, edit_id)
-            .and_then(|state| state.cursor.char_range())
-            .map(|range| range.as_sorted_char_range())
-            .expect("the open field has a selection");
-        assert_eq!(
-            (selected.start.0, selected.end.0),
-            (0, "120.00".len()),
-            "the whole old value is selected"
-        );
-        // One keystroke replaces all of it.
+        begin_tempo_edit(&p, &mut s);
+        assert_eq!(s.tempo_edit.as_deref(), Some(""), "the field is empty");
+        assert!(s.tempo_edit_fresh);
+        open_tempo_field(&mut h, &mut p, &mut s, "");
         h.frame(vec![egui::Event::Text("1".to_string())], |ui| {
             control_bar(ui, &mut p, &mut s, None)
         });
-        assert_eq!(s.tempo_edit.as_deref(), Some("1"));
+        h.frame(vec![egui::Event::Text("4".to_string())], |ui| {
+            control_bar(ui, &mut p, &mut s, None)
+        });
+        h.frame(vec![egui::Event::Text("0".to_string())], |ui| {
+            control_bar(ui, &mut p, &mut s, None)
+        });
+        assert_eq!(s.tempo_edit.as_deref(), Some("140"), "typed from nothing");
+        h.frame(vec![key(egui::Key::Enter)], |ui| {
+            control_bar(ui, &mut p, &mut s, None)
+        });
+        assert!((p.tempo_at(p.position_beats) - 140.0).abs() < 1e-4);
+    }
+
+    /// Dragging the tempo moves in whole BPMs and never lands on a fraction; a drag shorter
+    /// than one step moves nothing (the accumulator keeps it for the next frame).
+    #[test]
+    fn dragging_the_tempo_moves_whole_bpms_only() {
+        assert_eq!(stepped_tempo(140.0, 1), 141.0);
+        assert_eq!(stepped_tempo(140.0, -3), 137.0);
+        // A typed fraction is pulled onto a whole number by the first step: 140.6 + 1 → 142,
+        // never 141.6.
+        assert_eq!(stepped_tempo(140.6, 1), 142.0);
+        assert_eq!(stepped_tempo(999.0, 1), 999.0);
+        assert_eq!(stepped_tempo(5.0, -1), 5.0);
+        // A step costs TEMPO_PX_PER_BPM pixels, and a slow drag adds up across frames.
+        let (mut left, mut steps) = (0.0f32, 0);
+        for _ in 0..(TEMPO_PX_PER_BPM.ceil() as i32) {
+            steps += take_steps(&mut left, 1.0, TEMPO_PX_PER_BPM);
+        }
+        assert_eq!(steps, 1, "six one-pixel frames are one BPM");
+        // Six pixels of drag, one BPM: nothing fractional.
+        let mut left = 0.0;
+        assert_eq!(take_steps(&mut left, 6.0, TEMPO_PX_PER_BPM), 1);
+        let tempo = stepped_tempo(134.7, 0);
+        assert_eq!(tempo, 135.0, "a drag never leaves a decimal tempo");
     }
 
     /// Escape puts the old tempo back; Enter applies what was typed.
