@@ -14,6 +14,8 @@ type OsStatus = i32;
 type Component = *mut c_void;
 type Unit = *mut c_void;
 type CfRef = *const c_void;
+/// The C entry point an AUv2 `.component` exports by name (`Info.plist` → `factoryFunction`).
+type AudioComponentFactory = unsafe extern "C" fn(*const Description) -> *mut c_void;
 
 const TYPE_EFFECT: u32 = fourcc(b"aufx");
 const TYPE_MUSIC_EFFECT: u32 = fourcc(b"aumf");
@@ -144,6 +146,12 @@ extern "C" {
     ) -> OsStatus;
     fn AudioComponentGetDescription(component: Component, out: *mut Description) -> OsStatus;
     fn AudioComponentCopyName(component: Component, out: *mut CfRef) -> OsStatus;
+    fn AudioComponentRegister(
+        desc: *const Description,
+        name: CfRef,
+        version: u32,
+        factory: AudioComponentFactory,
+    ) -> Component;
     fn AudioComponentInstanceNew(component: Component, out: *mut Unit) -> OsStatus;
     fn AudioComponentInstanceDispose(unit: Unit) -> OsStatus;
     fn AudioUnitInitialize(unit: Unit) -> OsStatus;
@@ -296,6 +304,168 @@ fn component_ids(bundle: &std::path::Path) -> Vec<String> {
         CFRelease(plist);
         out
     }
+}
+
+/// One Audio Unit a `.component` bundle declares in its `Info.plist`: what it is, the name the
+/// system registry shows, and the C factory it exports.
+struct BundleComponent {
+    kind: String,
+    sub: String,
+    maker: String,
+    name: String,
+    factory: String,
+    executable: String,
+}
+
+/// Every Audio Unit `bundle`'s `Contents/Info.plist` declares, with the bundle's executable
+/// name. Empty when the plist cannot be read or declares no components.
+fn bundle_components(bundle: &std::path::Path) -> Vec<BundleComponent> {
+    let Ok(bytes) = std::fs::read(bundle.join("Contents").join("Info.plist")) else {
+        return Vec::new();
+    };
+    // SAFETY: `bytes` is readable for its length; the data and the property list made from it
+    // are released here, and every CFString key made for a lookup is released with it.
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize);
+        if data.is_null() {
+            return Vec::new();
+        }
+        let plist = CFPropertyListCreateWithData(
+            std::ptr::null(),
+            data,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        CFRelease(data);
+        if plist.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let text = |dict: CfRef, name: &str| -> String {
+            let key = cf_key(name);
+            let value = CFDictionaryGetValue(dict, key);
+            CFRelease(key);
+            if value.is_null() || CFGetTypeID(value) != CFStringGetTypeID() {
+                String::new()
+            } else {
+                cf_text(value)
+            }
+        };
+        if CFGetTypeID(plist) == CFDictionaryGetTypeID() {
+            let executable = text(plist, "CFBundleExecutable");
+            let key = cf_key("AudioComponents");
+            let array = CFDictionaryGetValue(plist, key);
+            CFRelease(key);
+            if !array.is_null() && CFGetTypeID(array) == CFArrayGetTypeID() && !executable.is_empty()
+            {
+                for index in 0..CFArrayGetCount(array) {
+                    let dict = CFArrayGetValueAtIndex(array, index);
+                    if dict.is_null() || CFGetTypeID(dict) != CFDictionaryGetTypeID() {
+                        continue;
+                    }
+                    let component = BundleComponent {
+                        kind: text(dict, "type"),
+                        sub: text(dict, "subtype"),
+                        maker: text(dict, "manufacturer"),
+                        name: text(dict, "name"),
+                        factory: text(dict, "factoryFunction"),
+                        executable: executable.clone(),
+                    };
+                    if component.kind.len() == 4
+                        && component.sub.len() == 4
+                        && component.maker.len() == 4
+                        && !component.factory.is_empty()
+                    {
+                        out.push(component);
+                    }
+                }
+            }
+        }
+        CFRelease(plist);
+        out
+    }
+}
+
+/// Registers the Audio Unit a `.component` bundle declares, so **this process** can find it.
+///
+/// An installed unit is found by the system's registry, but `AudioComponentRegister` only
+/// reaches the process that calls it, and a bundle built for the tests (or one being developed)
+/// is not installed at all. The plug-in's own sandboxed process registers from the same
+/// `PluginInfo` for the same reason: without this it answers `no Audio Unit
+/// <type:subtype:manufacturer>`, because the fixture is invisible in the child.
+///
+/// Returns whether the bundle was registered (or already was). Anything else — not a bundle,
+/// no matching component, no executable, a symbol that will not load — is `false`, and the
+/// caller carries on to the ordinary system lookup.
+pub(crate) fn register_bundle(info: &PluginInfo) -> bool {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static REGISTERED: OnceLock<Mutex<HashSet<std::path::PathBuf>>> = OnceLock::new();
+    let path = &info.path;
+    if path.extension().is_none_or(|ext| ext != "component") || !path.is_dir() {
+        return false;
+    }
+    let Some(wanted) = parse_id(&info.id) else {
+        return false;
+    };
+    let mut registered = REGISTERED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if registered.contains(path) {
+        return true;
+    }
+    // The plist's four-character codes as the u32 the registry uses (`aufx` reads big-endian).
+    let code = |text: &str| -> Option<u32> {
+        let bytes: [u8; 4] = text.as_bytes().try_into().ok()?;
+        Some(u32::from_be_bytes(bytes))
+    };
+    let Some(component) = bundle_components(path).into_iter().find(|c| {
+        code(&c.kind) == Some(wanted.kind)
+            && code(&c.sub) == Some(wanted.sub_kind)
+            && code(&c.maker) == Some(wanted.manufacturer)
+    }) else {
+        return false;
+    };
+    let executable = path.join("Contents").join("MacOS").join(&component.executable);
+    // SAFETY: loading a bundle runs its initialisers; that is what an Audio Unit is, and the
+    // caller asked for it by naming the bundle.
+    let library = unsafe { libloading::Library::new(&executable) };
+    let Ok(library) = library else {
+        return false;
+    };
+    // SAFETY: the symbol is the factory the bundle's Info.plist names; its type is the one
+    // AUv2 defines for it.
+    let Ok(factory) =
+        (unsafe { library.get::<AudioComponentFactory>(component.factory.as_bytes()) })
+    else {
+        return false;
+    };
+    let desc = Description {
+        kind: wanted.kind,
+        sub_kind: wanted.sub_kind,
+        manufacturer: wanted.manufacturer,
+        // `kAudioComponentFlag_SandboxSafe` in both the flags and the mask: the registry then
+        // lists it for an ordinary search, and the host's description (flags 0/mask 0) finds it.
+        flags: 2,
+        flags_mask: 2,
+    };
+    // SAFETY: building a CFString from a Rust `&str`; it is released just below.
+    let name = unsafe { cf_key(&component.name) };
+    // SAFETY: `desc` and `name` live for the call; the factory stays mapped because the library
+    // is leaked below (the registry keeps the raw pointer).
+    unsafe { AudioComponentRegister(&desc, name, 1, *factory) };
+    if !name.is_null() {
+        // SAFETY: `name` is the CFString made above and nothing else holds it.
+        unsafe { CFRelease(name) };
+    }
+    // The registry holds the factory pointer, so the code has to stay mapped for the life of
+    // the process. Registration happens once per path, so this is one mapping, not a leak per
+    // load.
+    std::mem::forget(library);
+    registered.insert(path.clone());
+    true
 }
 
 /// The installed Audio Units that can only run as Intel, by identity: every `.component` in the

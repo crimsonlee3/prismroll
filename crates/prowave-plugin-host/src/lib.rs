@@ -795,7 +795,12 @@ pub fn load(info: &PluginInfo, sample_rate: f64, max_block: usize) -> Result<Ins
         Format::Clap => Box::new(clap::load(&info.path, &info.id, rate, block)?),
         Format::Vst3 => Box::new(vst3::load(&info.path, &info.id, rate, block)?),
         #[cfg(target_os = "macos")]
-        Format::AudioUnit => Box::new(au::load(&info.id, rate, block)?),
+        Format::AudioUnit => {
+            // A unit in a bundle that is not installed has to be registered in this process
+            // first (the sandboxed process does the same, from the same `info`).
+            au::register_bundle(info);
+            Box::new(au::load(&info.id, rate, block)?)
+        }
         #[cfg(not(target_os = "macos"))]
         Format::AudioUnit => return Err(Error::Unsupported),
     };
