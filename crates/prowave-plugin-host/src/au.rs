@@ -20,6 +20,9 @@ type AudioComponentFactory = unsafe extern "C" fn(*const Description) -> *mut c_
 const TYPE_EFFECT: u32 = fourcc(b"aufx");
 const TYPE_MUSIC_EFFECT: u32 = fourcc(b"aumf");
 const TYPE_MUSIC_DEVICE: u32 = fourcc(b"aumu");
+/// `invalidComponentID`: the component is listed, but the system refuses to instantiate it in
+/// this process (a sandboxed AU whose system host is not available).
+const INVALID_COMPONENT_ID: OsStatus = -3000;
 const FORMAT_LPCM: u32 = fourcc(b"lpcm");
 /// Float, packed, one buffer for each channel.
 const FORMAT_FLAGS: u32 = 1 | 8 | 32;
@@ -676,8 +679,22 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
     }
     let mut unit: Unit = std::ptr::null_mut();
     // SAFETY: `component` is valid and `unit` writable.
-    if unsafe { AudioComponentInstanceNew(component, &mut unit) } != 0 || unit.is_null() {
-        return Err(Error::Refused("make the Audio Unit"));
+    let made = unsafe { AudioComponentInstanceNew(component, &mut unit) };
+    if made != 0 || unit.is_null() {
+        return Err(if made == INVALID_COMPONENT_ID {
+            // The component is listed but the system will not make it in this process. On
+            // macOS that is what a **sandboxed** Audio Unit (`resourceUsage` in its
+            // `Info.plist`) answers when the system's plug-in host cannot start it — every
+            // third-party AU goes through that host, even Apple's own do not. The host cannot
+            // fix it from here, so it says what it is instead of "refused".
+            Error::Refused(
+                "start the Audio Unit: the system's plug-in host would not make it \
+                 (invalid component; a sandboxed AU needs that host, so a restart of the \
+                 Mac may be needed)",
+            )
+        } else {
+            Error::Refused("make the Audio Unit")
+        });
     }
     let audio = Box::new(UnsafeCell::new(Audio {
         block,

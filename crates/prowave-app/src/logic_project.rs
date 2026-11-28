@@ -2768,6 +2768,21 @@ mod tests {
                 std::str::from_utf8(&state).is_ok_and(|text| text.contains("<plist")),
                 "the AU state is the saved aupreset"
             );
+            // The saved state is the plug-in's own: hosting the AU and handing it back must be
+            // accepted, or the track opens on the plug-in's default patch instead of the one
+            // the project saved.
+            if let Some(info) = hosted_plugins::info(id) {
+                match prowave_plugin_host::load(&info, 48_000.0, 64) {
+                    Ok(instance) => assert!(
+                        instance.load_state(&state),
+                        "{} refused the state the project saved",
+                        info.name
+                    ),
+                    // A plug-in that cannot start in this process (a sandbox-only AU, a demo
+                    // that needs its own UI) says so; the state check above still stands.
+                    Err(e) => eprintln!("not hosted here: {}: {e}", info.name),
+                }
+            }
         }
     }
 
