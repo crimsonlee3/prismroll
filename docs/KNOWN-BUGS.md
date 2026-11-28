@@ -411,3 +411,15 @@ UNVERIFIED: the value encoding (hypothesis fits both captures within ~1 %) - a L
 on one lane (CAP-L13) settles it; FL's mix law vs the plug-in's own mix law (equal for 0 % / 100 %, Sad Boi's clips
 are mostly 0 <-> 100 %). Not yet: slot on/off automation, instrument-channel knobs, pattern-based automation,
 point tension (curves are linear). Guards: tests/test_plugin_automation.py.
+
+## 40. Mixer "messy": buses lumped at the end - FIXED v1.33 (structurally verified; needs a look in Logic)
+Logic's mixer (Tracks view) follows the arrange track list; v1.27 appended every bus track after all instrument and
+audio tracks, so the mixer read tracks...tracks, then every aux. Now mixer_order.order_like_fl() sorts the arrange rows
+by FL insert number: a track sits at the insert it plays through (its own insert, or the bus it feeds), the bus right
+after its feeders, FL-master tracks first. It reuses daw2logic's track_order reorder (row ordinal +0x12, block +0x10,
+audio-region row bytes remapped, arrange-order table + height refreshed). Guard: every audio region must point at the
+same Logic channel before and after, else the old order is kept and the report says so. Off switch:
+FL2LOGIC_NO_MIXER_ORDER=1. Sad Boi: PRINT, Pre Master, All Vocals, All melody, All Drums, All EFX, Melody Bus, then
+the instruments, Drum Bus + its drums, Bass/808 Bus + 808s, the vocal buses, the vocals, the delay/verb returns.
+Not yet: FL colours, FL names for the instrument tracks' own inserts, Summing Stacks for FL groups (each needs a capture).
+Guard: tests/test_plugin_automation.py::test_mixer_order_follows_fl_inserts.

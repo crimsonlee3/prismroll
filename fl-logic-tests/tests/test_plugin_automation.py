@@ -92,3 +92,14 @@ def test_plugin_lanes_follow_mix_knob_and_static_mix():
 def test_flp_volume_lanes_use_dawvert_scale():
     [(par, pts)] = aw.flp_volume_pan([{"loc": ["fx", 63, "param", "vol"], "points": [(0.0, 0.0), (288.0, 0.8)]}])
     assert par == "group__fxrack_63__param__vol" and pts[-1] == (288.0, 1.0)
+
+
+def test_mixer_order_follows_fl_inserts():
+    """KNOWN-BUGS 40: tracks at their FL insert, the bus right after its feeders, FL-master tracks first."""
+    from mixer_order import fl_sort_key
+    rows = [("808", fl_sort_key(0, aux_insert=None, track_insert=36)),
+            ("Lead", fl_sort_key(1, aux_insert=None, track_insert=49)),
+            ("Riser", fl_sort_key(2, aux_insert=None, track_insert=0)),
+            ("Bus 808", fl_sort_key(3, aux_insert=36, track_insert=None)),
+            ("PRINT", fl_sort_key(4, aux_insert=1, track_insert=None))]
+    assert [n for n, k in sorted(rows, key=lambda r: r[1])] == ["Riser", "PRINT", "808", "Bus 808", "Lead"]

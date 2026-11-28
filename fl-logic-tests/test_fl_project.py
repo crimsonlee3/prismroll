@@ -503,6 +503,21 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             except Exception as exc:
                 auto_lines = [f"Automation could not be written ({type(exc).__name__}: {exc}) - project kept without it"]
                 report.record('AUTOMATION_FAILED', 'warn', auto_lines[0], phase='plugins', partial=True)
+        # mixer in FL insert order (KNOWN-BUGS 40): Logic's mixer follows the arrange list; buses were all at the end
+        mixer_lines = []
+        if os.environ.get('FL2LOGIC_NO_MIXER_ORDER') != '1':
+            try:
+                from mixer_order import order_like_fl
+                ins_of_name = {}
+                for cid, r in routing.items():
+                    if (r.get('name') or '').strip() and int(r.get('type', 0)) != 5:
+                        ins_of_name.setdefault(re.sub(r'\s*#\d+$', '', r['name']).strip(), int(r.get('mixer') or 0))
+                mixer_lines = order_like_fl(bundle, insert_of_name=ins_of_name, aux_env=(bus_info or {}).get('aux_env', {}))
+            except Exception as exc:
+                mixer_lines = [f"Mixer order kept as written ({type(exc).__name__}: {exc})"]
+            if mixer_lines:
+                report.record('MIXER_ORDER', 'repaired' if mixer_lines[0].startswith('Tracks') else 'warn', mixer_lines[0],
+                              phase='plugins', details={'lines': mixer_lines})
         # the bus plan's list is every FL automation clip's NAME; with the FLP read directly the real per-lane result is known
         auto_todo = ([] if fl_clips else list((bus_plan or {}).get('automation', []))) + list(auto_skipped)
         if auto_lines or auto_todo:
