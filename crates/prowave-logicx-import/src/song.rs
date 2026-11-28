@@ -1312,6 +1312,27 @@ fn read_cycle(recs: &[Record<'_>]) -> Option<Cycle> {
     })
 }
 
+/// A MIDI region's length in ticks, from its `qeSM` record whose name ends at `name_end`.
+///
+/// The field the record usually carries is 0x3c bytes past the name. Some projects — every
+/// `ZENOLOGY` region of the daw2logic-converted `NOTHING NEW 140` — leave that one at 0 and
+/// carry the length in the record's early length slot instead (offset 0x78, where a normal
+/// Logic save has 0). Reading only the first gave those regions a length of 0, and their notes
+/// were imported onto a region with no span. The first non-zero of the two is the length; a
+/// region really has one, and a region with both zero keeps 0 (a folder record, which the
+/// caller never places).
+fn region_length(raw: &[u8], name_end: usize) -> Option<u32> {
+    const EARLY_LENGTH: usize = 0x78;
+    let after_name = u32_at(raw, name_end + 0x3c);
+    let early = u32_at(raw, EARLY_LENGTH);
+    match (after_name, early) {
+        (Some(length), _) if length > 0 => Some(length),
+        (_, Some(length)) if length > 0 => Some(length),
+        (Some(length), _) => Some(length),
+        (None, _) => None,
+    }
+}
+
 /// Reads the musical content of a `ProjectData` file.
 pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
     let recs = records(data)?;
@@ -1374,7 +1395,7 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
         let Some((name, end)) = name_at(r.raw, 0x34) else {
             continue;
         };
-        let Some(length) = u32_at(r.raw, end + 0x3c) else {
+        let Some(length) = region_length(r.raw, end) else {
             continue;
         };
         let color = r.raw.get(end + 9).copied().unwrap_or(0);
@@ -1620,6 +1641,38 @@ mod tests {
         // A hex escape is one byte of UTF-8 (é here), and a Unicode escape is a code unit.
         assert_eq!(rtf_text(r"{\rtf1 caf\'e9}"), "café");
         assert_eq!(rtf_text(r"{\rtf1 \u8232?two}"), "two");
+    }
+
+    /// A MIDI region's length comes from the field after its name; when a converted project
+    /// leaves that one at 0 (daw2logic's `ZENOLOGY` regions) the record's early length slot
+    /// has it, and reading only the first put the whole track on zero-length regions.
+    #[test]
+    fn a_region_length_falls_back_when_the_field_after_the_name_is_empty() {
+        // A `qeSM` record: a 36-byte header, the name at 0x34 (`u16` length + text, padded to
+        // an even offset), then the length 0x3c bytes past the name.
+        let build = |name: &str, after_name: Option<u32>, early: u32| {
+            let mut raw = vec![0u8; 0x100];
+            let payload_len = (raw.len() - 36) as u32;
+            raw[0x1c..0x20].copy_from_slice(&payload_len.to_le_bytes());
+            raw[0x34..0x36].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            raw[0x36..0x36 + name.len()].copy_from_slice(name.as_bytes());
+            let mut end = 0x34 + 2 + name.len();
+            end += end & 1;
+            if let Some(value) = after_name {
+                raw[end + 0x3c..end + 0x40].copy_from_slice(&value.to_le_bytes());
+            }
+            raw[0x78..0x7c].copy_from_slice(&early.to_le_bytes());
+            (raw, end)
+        };
+        // A normal save: the field after the name, and the early slot empty.
+        let (raw, end) = build("AlteredZayHat", Some(15_360), 0);
+        assert_eq!(region_length(&raw, end), Some(15_360));
+        // The converted save: the field after the name is empty, the early slot has it.
+        let (raw, end) = build("ZENOLOGY", Some(0), 30_720);
+        assert_eq!(region_length(&raw, end), Some(30_720));
+        // Neither: a folder record, whose length stays 0.
+        let (raw, end) = build("Track Alternatives", Some(0), 0);
+        assert_eq!(region_length(&raw, end), Some(0));
     }
 
     /// The cycle locators are ticks from bar 1 at the song record's +400/+408, and Skip Cycle

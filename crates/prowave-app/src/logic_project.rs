@@ -2517,6 +2517,37 @@ mod tests {
         let mut p = Project::empty();
         let done = import(&mut p, &path, &egui::Context::default()).expect("imports");
         eprintln!("real copy: {}", done.summary());
+        // The project as it lands, one line per track, when asked:
+        // `PW_LOGICX_DUMP=1 PW_REAL_LOGICX=... cargo test ... real_logic_project`.
+        if std::env::var("PW_LOGICX_DUMP").is_ok() {
+            eprintln!("tempo={} key={:?} tracks={}", p.tempo, p.key, p.tracks.len());
+            for (i, t) in p.tracks.iter().enumerate() {
+                let regs: Vec<String> = t
+                    .regions
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{} start={:.2} len={:.2} notes={} audio={}",
+                            r.name,
+                            r.start_bar,
+                            r.len_bars,
+                            r.notes.len(),
+                            r.audio.is_some()
+                        )
+                    })
+                    .collect();
+                let notes: usize = t.regions.iter().map(|r| r.notes.len()).sum();
+                eprintln!(
+                    "track {i}: {:?} {:?} instrument={:?} plugin={} notes={} regions=[{}]",
+                    t.kind,
+                    t.name,
+                    t.instrument,
+                    t.plugin_instrument.is_some(),
+                    notes,
+                    regs.join(" | ")
+                );
+            }
+        }
         assert!(
             done.samples_missing.is_empty(),
             "samples missing: {:?}",
