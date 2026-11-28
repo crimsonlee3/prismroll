@@ -34,6 +34,13 @@ jobs:
           chmod u+w stage/bin/*
           dylibbundler -od -b -x stage/bin/ffmpeg -x stage/bin/ffprobe -d stage/bin/libs -p @executable_path/libs/
           if stage/bin/ffmpeg -hide_banner -filters 2>/dev/null | grep -q rubberband; then echo "rubberband OK"; else echo "::warning::ffmpeg has no rubberband filter (time-stretched clips will be reported, not stretched)"; fi
+          # auparams: reads an Audio Unit's parameter list for plug-in automation (KNOWN-BUGS 39) - Universal 2
+          swiftc -O -target arm64-apple-macos11 app/auparams.swift -o /tmp/auparams-arm64
+          swiftc -O -target x86_64-apple-macos11 app/auparams.swift -o /tmp/auparams-x86_64
+          lipo -create -output stage/bin/auparams /tmp/auparams-arm64 /tmp/auparams-x86_64
+          lipo -archs stage/bin/auparams | grep -q "x86_64 arm64\|arm64 x86_64"
+          stage/bin/auparams aufx dely appl | tee /tmp/auparams.json | head -c 600; echo
+          python -c "import json; d=json.load(open('/tmp/auparams.json')); assert any('mix' in p['name'].lower() for p in d['params']), d"
       - name: Build app
         run: |
           set -e

@@ -92,3 +92,7 @@ Folders to search for samples (and the inside-out order), drives/volumes to skip
 (C:/D:/E: → volumes), packages folder, output folder, sample rate (done), plugin skip list, settings-transfer on/off,
 which plugin substitutes are allowed, missing-sample behaviour (empty Quick Sampler vs stop), keep-failed-logs,
 cache location/cleanup.
+
+- **Read the source file, not the intermediate, for anything the intermediate does not model** (KNOWN-BUGS 39): DawVert's
+  DAWproject silently dropped 9 of 10 FL automation clips in Sad Boi. Check what an automation clip TARGETS before
+  calling it a "plug-in knob": FL's slot mix knob is automated just as often, and needs the plug-in's own Mix.

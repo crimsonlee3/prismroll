@@ -147,9 +147,11 @@ def stereo_out_uuid(bundle: Path) -> bytes | None:
     return hit[0] if len(hit) == 1 and hit[0].strip(b"\0") else None
 
 
-def insert_plugins(src: Path, dst: Path, plan: dict[str, dict]) -> list[str]:
+def insert_plugins(src: Path, dst: Path, plan: dict[str, dict], placements: dict | None = None) -> list[str]:
     """plan: {logic track name: {"instrument": au|None, "effects": [au, ...]}} -> report lines.
-    Track names are matched exactly first, then by prefix (same rule as the sampler graft)."""
+    Track names are matched exactly first, then by prefix (same rule as the sampler graft).
+    Optional "instrument_key" / "effect_keys" (FL profile keys, one per effect) fill `placements`:
+    {key: {"strip_uuid", "slot", "au", "track"}} - where each FL plug-in ended up (plug-in automation, KNOWN-BUGS 39)."""
     if dst.exists():
         raise FileExistsError(dst)
     pd_path = src / "Alternatives/000/ProjectData"
@@ -195,6 +197,9 @@ def insert_plugins(src: Path, dst: Path, plan: dict[str, dict]) -> list[str]:
                 new_recs.append(build_record(inst, strip_idx=strip_idx, slot=2, fx_pos=None,
                                              instance=instance, header_version=hv, state_xml=inst.get("_state")))
                 slots.append(2)
+                if placements is not None and item.get("instrument_key") is not None:
+                    placements[item["instrument_key"]] = {"strip_uuid": bytes(strip[-16:]), "slot": 2, "au": inst,
+                                                          "track": want}
                 report.append(f"{want}: loaded instrument {inst['name']} " +
                               ("(your FL settings)" if inst.get("_state") else "(default sound)"))
         first_fx_slot = 3 if is_inst_strip else 2
@@ -204,6 +209,9 @@ def insert_plugins(src: Path, dst: Path, plan: dict[str, dict]) -> list[str]:
             new_recs.append(build_record(fx, strip_idx=strip_idx, slot=slot, fx_pos=slot - 2,
                                          instance=instance, header_version=hv, state_xml=fx.get("_state")))
             slots.append(first_fx_slot + k)
+            ekeys = item.get("effect_keys") or []
+            if placements is not None and k < len(ekeys) and ekeys[k] is not None:
+                placements[ekeys[k]] = {"strip_uuid": bytes(strip[-16:]), "slot": slot, "au": fx, "track": want}
             report.append(f"{want}: loaded effect {k + 1} {fx['name']} " +
                           ("(your FL settings)" if fx.get("_state") else "(default settings)"))
         if new_recs:

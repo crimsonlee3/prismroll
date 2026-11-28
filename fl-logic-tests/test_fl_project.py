@@ -247,6 +247,23 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         # insert's effects go on its Logic aux (real bus) or on the track of the single FL channel routed to it.
         routing = {int(k): v for k, v in (profile.get('channel_routing') or {}).items()}
         plan, loaded_keys = {}, set()
+        # FL automation clips straight from the FLP (KNOWN-BUGS 39): a slot whose mix knob is automated up from 0 %
+        # must be loaded (Sad Boi: Halftime, kHs Pitch Shifter, Doubler come in through automation)
+        fl_clips, wet_automated = [], set()
+        if os.environ.get('FL2LOGIC_NO_AUTOMATION') != '1':
+            try:
+                from fl_automation import load as _fl_auto_load, slot_key as _slot_key
+                fl_clips = _fl_auto_load(flp)
+                wet_automated = {_slot_key(c['loc']) for c in fl_clips if len(c['loc']) >= 5 and c['loc'][2] == 'slot'
+                                 and c['loc'][4] == 'wet' and max((v for _, v in c['points']), default=0) > 0}
+            except Exception as exc:
+                report.record('FL_AUTOMATION_UNREADABLE', 'warn', f'FL automation clips could not be read ({type(exc).__name__}: {exc})',
+                              phase='plugins', partial=True)
+        placements = {}
+        def _can_follow_mix(au):
+            from au_params import params_for, find_mix
+            ps, _why = params_for(au)
+            return bool(ps) and find_mix(ps) is not None
         # Plugins that complain when created without saved settings (Logic: "reported a problem ... unstable").
         # Never auto-loaded; users can add names (one per line) to ~/Library/Application Support/FL2Logic/skip-plugins.txt
         skip_names = ['ada flanger', 'purity', 'plugin alliance']  # complain when created from an EMPTY preset; still loaded when FL settings are copied (KNOWN-BUGS 8, 14)
@@ -284,7 +301,11 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
         if au_inventory:
             def _ok(m, plug=None):
                 if plug is not None and (plug.get('slot_on') is False or plug.get('slot_wet') == 0):
-                    return False  # switched off / mix at 0 % in FL (KNOWN-BUGS 31)
+                    if not (plug.get('slot_on') is not False and plug.get('location') == 'effect'
+                            and ('e', plug.get('source_mixer'), plug.get('source_slot')) in wet_automated
+                            and m.get('au') and _can_follow_mix(m['au'])):
+                        return False  # switched off / mix at 0 % in FL (KNOWN-BUGS 31) - unless automation brings it in
+                                      # AND the plug-in has its own Mix control to follow FL's knob (39); else it would play 100 %
                 return m['status'] in ('exact', 'edition', 'version') and m.get('au') and not _skipped(m, plug)
             for plug in profile.get('plugins', []):
                 if plug.get('location') != 'instrument':
@@ -394,7 +415,10 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             from au_loader import insert_plugins
             loaded_dir = work / (bundle.name + '.au-tmp')
             au_lines = insert_plugins(bundle, loaded_dir, {k: {'instrument': v['instrument'], 'effects': v['effects'],
-                                                                   'strip_uuid': v.get('strip_uuid')} for k, v in plan.items()})
+                                                                   'strip_uuid': v.get('strip_uuid'),
+                                                                   'instrument_key': next((x for x in v['keys'] if x[0] == 'i'), None),
+                                                                   'effect_keys': [x for x in v['keys'] if x[0] == 'e']}
+                                                               for k, v in plan.items()}, placements=placements)
             shutil.rmtree(bundle); loaded_dir.rename(bundle)
             failed_tracks = {l.split("'")[1] for l in au_lines if l.startswith('NOT LOADED')}
             for name, v in plan.items():
@@ -453,7 +477,7 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                           partial=bool(bus_manual))
         # automation (KNOWN-BUGS 30, 34): FL mixer-insert AND channel-rack volume/pan -> Logic. Runs with or without
         # FL buses (before v1.31 a song without buses got no automation at all).
-        auto_lines, auto_skipped = [], []
+        auto_lines, auto_skipped, static_mix_done = [], [], set()
         if os.environ.get('FL2LOGIC_NO_AUTOMATION') != '1':
             try:
                 from automation_writer import fl_lanes, write_automation
@@ -462,9 +486,16 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 for cid, r in routing.items():
                     if (r.get('name') or '').strip() and int(r.get('type', 0)) != 5:
                         ins_tracks.setdefault(int(r.get('mixer') or 0), []).append(re.sub(r'\s*#\d+$', '', r['name']).strip())
-                lanes, auto_skipped = fl_lanes(repaired, _records((bundle / 'Alternatives/000/ProjectData').read_bytes()),
+                from automation_writer import flp_volume_pan, plugin_lanes
+                _recs_now = _records((bundle / 'Alternatives/000/ProjectData').read_bytes())
+                lanes, auto_skipped = fl_lanes(repaired, _recs_now,
                                                aux_env=(bus_info or {}).get('aux_env', {}), insert_tracks=ins_tracks,
-                                               imported=imported)
+                                               imported=imported, extra=flp_volume_pan(fl_clips))
+                # plug-in knobs + FL slot mix knobs (automated or static below 100 %) -> the plug-in's own parameter
+                p_lanes, p_done, p_todo = plugin_lanes(fl_clips, placements, _recs_now, profile.get('plugins', []))
+                lanes += p_lanes
+                auto_skipped = [x for x in auto_skipped if not x.startswith('Plugin knob:') or not fl_clips] + p_todo
+                static_mix_done = {l['key'] for l in p_lanes if l.get('static')}
                 if lanes:
                     auto_tmp = work / (bundle.name + '.auto-tmp')
                     auto_lines = write_automation(bundle, auto_tmp, lanes)
@@ -472,14 +503,15 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
             except Exception as exc:
                 auto_lines = [f"Automation could not be written ({type(exc).__name__}: {exc}) - project kept without it"]
                 report.record('AUTOMATION_FAILED', 'warn', auto_lines[0], phase='plugins', partial=True)
-        auto_todo = list((bus_plan or {}).get('automation', [])) + list(auto_skipped)
+        # the bus plan's list is every FL automation clip's NAME; with the FLP read directly the real per-lane result is known
+        auto_todo = ([] if fl_clips else list((bus_plan or {}).get('automation', []))) + list(auto_skipped)
         if auto_lines or auto_todo:
             a_lines = []
             if auto_lines:
-                a_lines.append('AUTOMATION converted (FL volume/pan -> Logic, mode Read; press A in Logic to show):')
+                a_lines.append('AUTOMATION converted (FL volume/pan, slot mix knobs and plug-in knobs -> Logic, mode Read; press A in Logic to show):')
                 a_lines += [f"    - {l}" for l in auto_lines]
             if auto_todo:
-                a_lines.append('FL automation NOT converted yet (plugin knobs etc. - redo in Logic if needed):')
+                a_lines.append('FL automation NOT converted (redo in Logic if needed) - with the reason:')
                 a_lines += [f"    - {n}" for n in auto_todo]
             report.record('AUTOMATION_CONVERTED', 'repaired' if auto_lines else 'warn',
                           f"{len([l for l in auto_lines if 'automation points' in l])} FL automation lanes converted, "
@@ -495,7 +527,9 @@ def convert_project(source: Path, *, project_choice=None, allow_partial=False,
                 m = match_au(plug.get('product') or '', plug.get('vendor'), au_inventory, instrument=plug.get('location') == 'instrument')
                 how = "your FL settings copied" if key in settings_keys else "default settings - re-apply your sound/preset"
                 snd = f"  [FL sound: {plug['vst2_program_name']}]" if plug.get('vst2_program_name') else ""
-                if plug.get('slot_wet') is not None and 0 < plug['slot_wet'] < 100:
+                if plug.get('slot_wet') is not None and 0 < plug['slot_wet'] < 100 and key in static_mix_done:
+                    snd += f"  [FL mix knob {plug['slot_wet']}% -> set on the plugin's own Mix control (automation lane)]"
+                elif plug.get('slot_wet') is not None and 0 < plug['slot_wet'] < 100:
                     snd += (f"  [FL MIX KNOB {plug['slot_wet']}% - Logic plays it at 100%: set the plugin's own mix to "
                             f"{plug['slot_wet']}% or move it to a parallel bus]")
                 plugin_rows.append((where, f"LOADED {where:18} FL: {plug.get('product')}  ->  {m['au']['name']} ({how}){snd}", {**m, 'status': 'loaded'}))

@@ -382,3 +382,32 @@ test_fl_audio_channel_volume_law. Faders are unchanged (Traven: the faders are r
   only for what's missing; no numbered duplicate packages.
 - Gain plugins (Traven): option to swap mvMeter2-style gain stages for Logic's Gain plugin in the same slot, and name
   them as gain plugins in the report.
+
+## 39. FL slot mix knob / plug-in knob automation lost; automated-in plug-ins not even loaded - FIXED v1.33 (structurally verified; needs Logic verification by ear)
+Traven (Sad Boi, v1.32): "Halftime section missing, the low-pass on the instrumental missing". Causes, in order:
+(a) DawVert keeps only mixer volume/pan automation; clips on a slot MIX KNOB, a slot on/off or a plug-in knob were
+dropped (its slot/plugin target mapping fails) - and so was Delay 2's insert volume. (b) Sad Boi's Halftime (Pre
+Master slot 3, Melody Bus), kHs Pitch Shifter (slot 4) and the ad-lib Doubler are NOT plug-in knobs: FL automates the
+SLOT MIX KNOB from 0 to 100 % - and because the static mix is 0 %, v1.30's rule (31) did not even load them.
+(c) The low-pass is a real plug-in knob: OneKnob Filter "Filter" on Pre Master.
+Now: fl_automation.py reads every automation clip from the FLP (event 227 target via DawVert's flp_autoloc, event
+234 points as beat deltas, playlist pieces with start offset = value / 0.008 beats, muted items skipped, FL holds the
+last value between pieces). A slot whose mix is automated up from 0 % is loaded IF the plug-in has its own Mix /
+Dry-Wet control (otherwise it would play at 100 % all song - left out and reported). Plug-in lanes
+(automation_writer.plugin_lanes / write_automation kind "plugin"): event type 0x4F + au_loader slot, flag 0x80,
+value = AU-normalized x 2^31, AU parameter id; a start point one tick before bar 1; the plug-in lane vEuA after the
+strip's ivnE (template CAP-L10, type at +0x0e, parameter id at +0x12 - NOT +0x14 as first noted in 36, value at
++0x54); the plug-in's UCuA +0xbb |= 0x10. check_plugin_against_capture rebuilds CAP-L10 / CAP-L12 from CAP-L9 /
+CAP-L11: only counters, selection, the plug-in's own saved state and the lane's +0x30 display float differ.
+Static FL mix knobs between 0 and 100 % (Instant Flanger 37 %, ValhallaDelay 59 %, Supermassive 2 %) now get a
+one-point lane on the plug-in's own Mix control instead of only a report line. Insert volume/pan clips that DawVert
+dropped are added from the FLP (fl_lanes extra=).
+AU parameter ids: the app asks the AU itself (app/auparams.swift, Universal 2, bundled in bin/, one process per
+plug-in with a 25 s timeout; cache ~/Library/Caches/FL2Logic/au-params.json). Matching: slot mix -> a parameter
+named Mix / Dry-Wet / Wet / Blend...; plug-in knob -> the AU parameter with the name from FL's clip name
+("<plug-in> - [<insert> - ]<parameter>"), exact then unambiguous partial. Renamed clips or name differences are
+reported, never guessed.
+UNVERIFIED: the value encoding (hypothesis fits both captures within ~1 %) - a Logic save with two DIFFERENT values
+on one lane (CAP-L13) settles it; FL's mix law vs the plug-in's own mix law (equal for 0 % / 100 %, Sad Boi's clips
+are mostly 0 <-> 100 %). Not yet: slot on/off automation, instrument-channel knobs, pattern-based automation,
+point tension (curves are linear). Guards: tests/test_plugin_automation.py.

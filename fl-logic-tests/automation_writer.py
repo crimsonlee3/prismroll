@@ -24,6 +24,25 @@ BAR1 = 38400
 TICKS_PER_BEAT = 960
 CTL_VOLUME, CTL_PAN = 7, 10
 END = bytes.fromhex("f1000000ffffff3f0000000000000000")
+_PLUGIN_LANE = bytes.fromhex(  # vEuA from CAP-L10 (Channel EQ "Master Gain" lane of Vox A, KNOWN-BUGS 36)
+    "76457541010000000000ffffffff51000000200000000200000002003400000000000000ffffff7f000000000000007f50ff7f3f0000"
+    "00000000000000000000ffffff3f0000000000000000ffffff7f03000000b987e04a")
+PLUGIN_FLAG = 0x80
+U31 = 1 << 31
+
+
+def plugin_value(norm: float) -> int:
+    """Logic's stored plug-in automation value: the AU parameter normalized 0..1 x 2^31 (KNOWN-BUGS 36; hypothesis
+    fits CAP-L10 and CAP-L12 within ~1 %, to be confirmed with a two-value capture)."""
+    return max(0, min(U31 - 1, int(round(float(norm) * U31))))
+
+
+def plugin_type(slot: int) -> int:
+    """Event / lane type byte for the plug-in in strip slot `slot` (au_loader numbering: audio-track FX 1 = 2,
+    instrument = 2, instrument-track FX 1 = 3): CAP-L10 Channel EQ slot 2 -> 0x51, CAP-L12 Pro-Q 3 slot 3 -> 0x52."""
+    return 0x4F + int(slot)
+
+
 _LANE = bytes.fromhex(  # vEuA from CAP-L5 (volume lane of Vox A)
     "76457541010000000000ffffffff500000000700000002000000020034000000000000000000005a000000000000007f0000005a00"
     "0000000000000000000000ffffff3f0000000000000000ffffff7f030000000000005a")
@@ -115,7 +134,7 @@ def plugin_knob_lanes(root) -> list[dict]:
 
 
 def fl_lanes(dawproject: Path, recs, *, aux_env: dict[int, int], insert_tracks: dict[int, list[str]],
-             imported: Path | None = None):
+             imported: Path | None = None, extra: list[tuple[str, list]] | None = None):
     """FL volume/pan automation -> (lanes, skipped labels).
 
     * Mixer insert N ('group__fxrack_N__param__vol|pan', volume value = FL fader position, gain = v**2 ->
@@ -149,12 +168,17 @@ def fl_lanes(dawproject: Path, recs, *, aux_env: dict[int, int], insert_tracks: 
         skipped.append(f'Plugin knob: {k["plugin"]} ({k["format"]}) parameter {k["index"]}{pname} on "{k["strip"]}", '
                        f'{len(k["points"])} points (plugin automation comes in a later version)')
     vol_parts: dict[int, dict] = {}  # env -> {"base_db": float, "parts": [(label, [(t, delta_db)])]}
+    found = []
     for pts in root.iter("Points"):
         tgt = pts.find("Target")
         par = tgt.get("parameter", "") if tgt is not None else ""
+        found.append((par, [(float(p.get("time")), float(p.get("value"))) for p in pts.findall("RealPoint")
+                            if p.get("time") is not None and p.get("value") is not None]))
+    have = {par for par, raw in found if raw}
+    # lanes read straight from the FLP (fl_automation, KNOWN-BUGS 39) that DawVert dropped
+    found += [(par, raw) for par, raw in (extra or []) if par not in have]
+    for par, raw in found:
         m = re.match(r"(.+)__param__(vol|pan)$", par)
-        raw = [(float(p.get("time")), float(p.get("value"))) for p in pts.findall("RealPoint")
-               if p.get("time") is not None and p.get("value") is not None]
         if not m or not raw:
             if par and raw and par not in knob_ids:
                 skipped.append(par)
@@ -244,8 +268,23 @@ def _event(pos_ticks: int, value: int, ctl: int, flag: int = 0) -> bytes:
     return struct.pack("<II", 0x50, BAR1 + max(0, int(round(pos_ticks)))) + bytes([0, 0, 0, value & 0xFF, ctl, 0, 0, flag])
 
 
+def _plugin_event(pos_ticks: int, value: int, slot: int, param: int, absolute: bool = False) -> bytes:
+    pos = int(pos_ticks) if absolute else BAR1 + max(0, int(round(pos_ticks)))
+    return struct.pack("<BBBBIII", plugin_type(slot), 0, 0, PLUGIN_FLAG, pos, value & 0xFFFFFFFF, int(param))
+
+
+def _plugin_lane(slot: int, param: int, first_value: int) -> bytearray:
+    lane = bytearray(_PLUGIN_LANE)
+    lane[0x0E] = plugin_type(slot)
+    struct.pack_into("<I", lane, 0x12, int(param))
+    struct.pack_into("<I", lane, 0x54, first_value & 0xFFFFFFFF)
+    return lane
+
+
 def write_automation(src: Path, dst: Path, lanes: list[dict]) -> list[str]:
     """lanes: [{'env': ivnE id, 'ctl': 7|10, 'points': [(beats, value byte), ...], 'label': str}] -> report lines.
+    Plug-in lanes (KNOWN-BUGS 36/39): {'env', 'kind': 'plugin', 'slot': au_loader slot, 'param': AU parameter id,
+    'strip_uuid': the strip's 16-byte uuid, 'points': [(beats, Logic value u32)], 'label'}.
     Lanes whose object has no automation list are reported, not written."""
     if dst.exists():
         raise FileExistsError(dst)
@@ -259,6 +298,7 @@ def write_automation(src: Path, dst: Path, lanes: list[dict]) -> list[str]:
             continue
         by_env.setdefault(lane["env"], []).append(lane)
     lane_after = {}
+    plugin_marks: list[dict] = []
     for env, ls in by_env.items():
         qi = lists[env]
         q, s = bytearray(recs[qi]), bytearray(recs[qi + 2])
@@ -269,6 +309,20 @@ def write_automation(src: Path, dst: Path, lanes: list[dict]) -> list[str]:
             continue
         events = [old[k:k + 16] for k in range(0, len(old) - 16, 16)]
         for lane in ls:
+            if lane.get("kind") == "plugin":
+                pts = sorted(lane["points"])
+                seen = {}
+                for beats, val in pts:
+                    seen[max(0, int(round(beats * TICKS_PER_BEAT)))] = val
+                if 0 not in seen:  # the value before the first FL point is the first point's value
+                    seen[0] = seen[min(seen)]
+                first = seen[0]
+                # Logic writes the lane's start value one tick before bar 1 as well (CAP-L10 / CAP-L12)
+                events.append(_plugin_event(BAR1 - 1, first, lane["slot"], lane["param"], absolute=True))
+                events += [_plugin_event(t, v, lane["slot"], lane["param"]) for t, v in sorted(seen.items())]
+                report.append(f"{lane['label']}: {len(seen)} automation points")
+                plugin_marks.append(lane)
+                continue
             pts = sorted(lane["points"])
             ticks0 = [p for p in pts if p[0] > 0]
             if not pts or pts[0][0] > 0:  # Logic starts every lane with a point at bar 1
@@ -288,15 +342,30 @@ def write_automation(src: Path, dst: Path, lanes: list[dict]) -> list[str]:
         struct.pack_into("<I", q, 0xEE, _u32(q, 0x0A))
         q[0x102] = 1
         recs[qi], recs[qi + 2] = q, s
-        lane_after[env] = True
+        first = ls[0]
+        lane_after[env] = (_plugin_lane(first["slot"], first["param"], plugin_value(0) if not first["points"] else
+                                        sorted(first["points"])[0][1]) if first.get("kind") == "plugin" else bytearray(_LANE))
+    # the plug-in record itself is flagged "has automation" (UCuA +0xbb bit 0x10, CAP-L10 / CAP-L12)
+    for lane in plugin_marks:
+        su = lane.get("strip_uuid")
+        strip_k = next((_u32(r, 12) for r in recs if _tag(r) == b"OCuA" and su and bytes(r[-16:]) == su), None)
+        if strip_k is None:
+            continue
+        for i, r in enumerate(recs):
+            if _tag(r) == b"UCuA" and len(r) > 0xBB and _u32(r, 12) == strip_k and _u32(r, 16) == int(lane["slot"]) << 16:
+                rr = bytearray(r)
+                rr[0xBB] |= 0x10
+                recs[i] = rr
     # lane records after each object's ivnE (only one per object; Logic shows the first written lane)
     out_recs = []
     for r in recs:
         out_recs.append(r)
-        if _tag(r) == b"ivnE" and len(r) > 0x0C and lane_after.pop(struct.unpack_from("<H", r, 0x0A)[0], None):
-            out_recs.append(bytearray(_LANE))
+        if _tag(r) == b"ivnE" and len(r) > 0x0C:
+            lane = lane_after.pop(struct.unpack_from("<H", r, 0x0A)[0], None)
+            if lane is not None:
+                out_recs.append(lane)
     recs = out_recs
-    if by_env:
+    if any(l.get("kind") != "plugin" for ls in by_env.values() for l in ls):  # CAP-L10: none for plug-in lanes
         g = bytearray(recs[0])
         ids = [(_u32(g, o + 4), o) for o in range(0x24, len(g) - 24, 4) if _u32(g, o) == 0x17 and (o - 0x24) % 4 == 0
                and _u32(g, o + 4) % 4 == 0 and _u32(g, o + 4) < 0x100000]
@@ -342,3 +411,143 @@ def check_against_capture(fixtures: Path) -> list[str]:
     if len(got) != len(want):
         diffs.append(f"record count {len(got)} vs {len(want)}")
     return diffs
+
+
+def check_plugin_against_capture(fixtures: Path, base: str = "CAP-L9", want_name: str = "CAP-L10",
+                                 slot: int = 2, param: int = 32, value: int = 0x4AE087B9) -> list[str]:
+    """Rebuild CAP-L10 (Channel EQ Master Gain on Vox A, slot 2, id 32) from CAP-L9 - or CAP-L12 (Pro-Q 3 Output
+    Level, slot 3, id 315, value 0x41612088) from CAP-L11 - with write_automation and list differing records.
+    Expected left-overs: selection / edit counters and the plug-in's own saved state (Logic also stores the
+    automated value as the knob's current value)."""
+    import tempfile
+    a = (fixtures / f"{base}.ProjectData").read_bytes()
+    want = records((fixtures / f"{want_name}.ProjectData").read_bytes())
+    recs = records(a)
+    lists = automation_lists(recs)
+    env = next(e for e, i in lists.items() if _u32(recs[i], 0x0A) == 0x18)  # Vox A's automation sequence
+    # Logic's own saves link strips by position, not uuid: take the strip of the (only) plug-in in that slot
+    plug_k = next(_u32(r, 12) for r in recs if _tag(r) == b"UCuA" and len(r) > 0xBB and _u32(r, 16) == slot << 16
+                  and _u32(r, 0x28) != 0)
+    strip_uuid = next(bytes(r[-16:]) for r in recs if _tag(r) == b"OCuA" and _u32(r, 12) == plug_k)
+    with tempfile.TemporaryDirectory() as t:
+        src = Path(t) / "a.logicx"
+        (src / "Alternatives/000").mkdir(parents=True)
+        (src / "Alternatives/000/ProjectData").write_bytes(a)
+        write_automation(src, Path(t) / "b.logicx", [{"env": env, "kind": "plugin", "slot": slot, "param": param,
+                                                      "strip_uuid": strip_uuid, "points": [(0.0, value)],
+                                                      "label": f"{want_name} check"}])
+        got = records((Path(t) / "b.logicx/Alternatives/000/ProjectData").read_bytes())
+    diffs = []
+    for i, (x, y) in enumerate(zip(got, want)):
+        if bytes(x) != bytes(y):
+            diffs.append(f"{i} {bytes(x[:4])} {len(x)}/{len(y)} " +
+                         str([hex(k) for k in range(min(len(x), len(y))) if x[k] != y[k]][:8]))
+    if len(got) != len(want):
+        diffs.append(f"record count {len(got)} vs {len(want)}")
+    return diffs
+
+
+def env_for_strip(recs, strip_uuid: bytes) -> int | None:
+    """The mixer object (ivnE id) of a strip: daw2logic / bus_writer objects carry the strip uuid."""
+    if not strip_uuid or not strip_uuid.strip(b"\0"):
+        return None
+    for r in recs:
+        if _tag(r) == b"ivnE" and len(r) > 0x0C and strip_uuid in bytes(r):
+            return struct.unpack_from("<H", r, 0x0A)[0]
+    return None
+
+
+def flp_volume_pan(clips: list[dict]) -> list[tuple[str, list]]:
+    """FL insert fader / pan clips as DawVert-style (target, [(beats, value)]) for fl_lanes (KNOWN-BUGS 39):
+    fader value x 1.25 (DawVert: 0..1.25, 1.0 = 0 dB), pan 1 - 2v (DawVert's +1..-1)."""
+    out: dict[str, list] = {}
+    for c in clips:
+        loc = c["loc"]
+        if len(loc) >= 4 and loc[0] == "fx" and loc[2] == "param" and loc[3] in ("vol", "pan"):
+            par = f"group__fxrack_{loc[1]}__param__{loc[3]}"
+            pts = [(t, v * 1.25) if loc[3] == "vol" else (t, 1 - 2 * v) for t, v in c["points"]]
+            out.setdefault(par, []).extend(pts)
+    return [(par, sorted(p)) for par, p in out.items()]
+
+
+def plugin_lanes(clips: list[dict], placements: dict, recs, profile_plugins: list[dict], params_for=None):
+    """FL slot mix knob / plug-in knob clips + static partial mix knobs -> plug-in lanes for write_automation
+    (KNOWN-BUGS 39). -> (lanes, report lines, not-converted lines).
+
+      * slot mix knob (FL 'wet', automated or set below 100 %): the plug-in's own Mix / Dry-Wet parameter follows
+        FL's knob (a plug-in without one is reported);
+      * plug-in knob: the AU parameter with the same name as in the FL clip name ('<plug-in> - <parameter>');
+      * slot on/off switches and instrument channel knobs are reported (not written yet).
+    Values: FL 0..1 = the plug-in's own normalized value -> Logic value (plugin_value)."""
+    from fl_automation import slot_key, param_name_from_clip, describe
+    if params_for is None:
+        from au_params import params_for
+    from au_params import find_mix, find_named
+    lanes, done, todo = [], [], []
+    groups: dict[tuple, dict] = {}
+    for c in clips:
+        loc = c["loc"]
+        if len(loc) >= 4 and loc[0] == "fx" and loc[2] == "param" and loc[3] in ("vol", "pan"):
+            continue  # fl_lanes
+        g = groups.setdefault(tuple(loc), {"loc": loc, "names": [], "points": []})
+        g["names"].append(c["name"])
+        g["points"].extend(c["points"])
+    wet_auto = {slot_key(g["loc"]) for g in groups.values() if len(g["loc"]) >= 5 and g["loc"][2] == "slot"
+                and g["loc"][4] == "wet"}
+    for plug in profile_plugins:  # static FL mix knob below 100 % -> constant lane on the plug-in's own mix
+        w = plug.get("slot_wet")
+        key = ("e", plug.get("source_mixer"), plug.get("source_slot"))
+        if plug.get("location") == "effect" and w is not None and 0 < w < 100 and key not in wet_auto and key in placements:
+            loc = ["fx", plug.get("source_mixer"), "slot", plug.get("source_slot"), "wet"]
+            groups[tuple(loc)] = {"loc": loc, "names": [f"FL mix knob {w}%"], "points": [(0.0, w / 100.0)], "static": True}
+    param_cache: dict[str, tuple] = {}
+    for g in groups.values():
+        loc, label_fl = g["loc"], " + ".join(dict.fromkeys(n for n in g["names"] if n)) or describe(g["loc"])
+        key = slot_key(loc)
+        where = describe(loc)
+        if key is None:
+            todo.append(f"{label_fl} ({where}) - this kind of FL automation is not converted yet")
+            continue
+        if len(loc) >= 5 and loc[2] == "slot" and loc[4] == "on":
+            todo.append(f"{label_fl} ({where}) - FL slot on/off automation is not converted yet")
+            continue
+        pl = placements.get(key)
+        if not pl:
+            if max((v for _, v in g["points"]), default=0) <= 0:
+                continue  # the clip keeps the knob at 0 the whole song: nothing to hear
+            todo.append(f"{label_fl} ({where}) - that plug-in is not loaded in Logic")
+            continue
+        au = pl["au"]
+        an = au.get("name") or "?"
+        if an not in param_cache:
+            param_cache[an] = params_for(au)
+        params, why = param_cache[an]
+        if not params:
+            todo.append(f"{label_fl} ({where}) on {an} - its parameter list could not be read: {why}")
+            continue
+        if len(loc) >= 5 and loc[2] == "slot":
+            target = find_mix(params)
+            how = "its own Mix control stands in for FL's slot mix knob"
+            if target is None:
+                todo.append(f"{label_fl} ({where}) on {an} - the plug-in has no Mix / Dry-Wet control to stand in "
+                            f"for FL's mix knob")
+                continue
+        else:
+            fl_param = param_name_from_clip(g["names"][0]) if g["names"] else ""
+            target, how = find_named(params, fl_param, int(loc[-1]) if str(loc[-1]).lstrip("-").isdigit() else None)
+            if target is None:
+                todo.append(f"{label_fl} ({where}) on {an} - {how}")
+                continue
+            how = f"FL '{fl_param}' -> AU '{target.get('name')}' ({how})"
+        env = env_for_strip(recs, pl["strip_uuid"])
+        if env is None:
+            todo.append(f"{label_fl} ({where}) - no Logic mixer object for track {pl['track']}")
+            continue
+        pts = sorted(g["points"])
+        lanes.append({"env": env, "kind": "plugin", "slot": pl["slot"], "param": int(target["id"]), "key": key,
+                      "static": bool(g.get("static")),
+                      "strip_uuid": pl["strip_uuid"], "points": [(t, plugin_value(v)) for t, v in pts],
+                      "label": f"{pl['track']}: {an} '{target.get('name')}' <- {label_fl}"
+                               + (" (static FL mix knob)" if g.get("static") else "") + f" [{how}]"})
+        done.append(lanes[-1]["label"])
+    return lanes, done, todo

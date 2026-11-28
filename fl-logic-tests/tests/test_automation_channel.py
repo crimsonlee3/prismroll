@@ -90,7 +90,7 @@ def test_lane_written_into_logic_project(tmp_path):
 def test_automation_runs_without_buses():
     """KNOWN-BUGS 34: the automation step must not sit inside the 'if bus_plan and bus_info' block again."""
     src = (ROOT / "test_fl_project.py").read_text()
-    line = next(l for l in src.splitlines() if "auto_lines, auto_skipped = [], []" in l)
+    line = next(l for l in src.splitlines() if "auto_lines, auto_skipped" in l and "= [], []" in l)
     assert line.startswith("        auto_lines") and not line.startswith("         "), line
     assert "aux_env=(bus_info or {})" in src
 
