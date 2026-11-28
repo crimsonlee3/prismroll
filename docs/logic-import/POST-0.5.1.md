@@ -74,6 +74,31 @@ MIDI region and every audio region as audio; the tracks he may mean (`Pattern 1
 regions in the `.logicx` itself**, created by the converter. Needs one concrete example:
 project, track name, and what he expected there.
 
+## An Audio Unit that will not start: the system's plug-in host
+
+While checking that the converted project's hosted instruments really get their saved state
+(the acceptance test now does), every third-party AU on this Mac failed to instantiate with
+`-3000` (`invalidComponentID`), including our own NullLab components. That is not the host:
+plain Objective-C probes fail the same way, from a CLI and from a signed `.app`, in-process
+and out-of-process (`AudioComponentInstantiate` never answers), while **Apple's own AUs load
+fine** and `auval -a` hangs. Every third-party AU carries `resourceUsage` in its
+`Info.plist` (it is sandboxed) and therefore runs through the system's plug-in host; that
+host is wedged on this machine, so no new process can make one until the Mac is restarted.
+
+Two consequences:
+
+- The host now says which case it is instead of "refused", so the next project that opens
+  with a silent synth points at the cause.
+- The product still needs the **out-of-process fallback**: when `AudioComponentInstanceNew`
+  answers `-3000`, call `AudioComponentInstantiate` (load out of process), pump the run loop
+  for the callback and use that instance (with a bounded timeout). That is what makes
+  sandboxed AUs — Arturia, Roland Cloud, UADx, i.e. three of the instruments in NOTHING NEW —
+  work on a healthy machine, where this Mac cannot currently prove it.
+
+This is the most likely explanation for "the Pro Wave one sounded different / in a different
+key" if the synth tracks were silent in Pro Wave: Analog Lab V and ZENOLOGY could not start
+at all, so only the Quick Sampler drums and the audio loops played.
+
 ## Still open
 
 1. The Tube EQ broadband null (redesign our 4× half-band to his measured response) — the
