@@ -154,3 +154,28 @@ DECISIONS NEEDED
 1. The capture for stock-plug-in settings: one project, **one control changed per track/save**, values nothing else uses (17.3 %, 333 ms, 1234 Hz). Without it, converted projects get the right units on default settings. Recommend doing it next.
 2. Tell me which session installed the 07:26 build (or say "not mine" and I will treat it as unaudited).
 3. Build 46 to include the import-report fix and the progress feedback, or ship the current line first? Recommend including the report fix — it is the only thing that makes a failed import legible.
+
+## 2026-11-28T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS** (no `prismroll` commits in the last 36 hours; HEAD still `5c9f517`)
+- **No DAW code landed.** Every branch from the build-45 batch is merged; `delivery/main` untouched at `0d27e55`, `pro-wave` at `5c9f517`. Nothing is in flight in the DAW repo.
+- **The last three days went to KARDEAA plug-in assets**, which live outside the repo (`default-workspace/KARDEAA`, **not under git**): 10 product folders, one complete kit (Kardeaa 73: 17 files, faceplate 2896×1448 + knob/switch/button/lamp/meter with alpha twins).
+- **Measured asset work, all reproducible with the committed tooling** (`tools/kardeaa_components.py`, `tools/kardeaa_cutout.py`, `tools/imagegen/imagegen.py`):
+  - **48 recolour variants** from one kit (6 components × 8 finishes), luminance-preserving tint; knobs/buttons/toggles recolour cleanly, **meter face and jewel lens do not** (they need masks — known defect).
+  - **Animated meter proven**: painted needle cannot be rotated, two PIL inpaints failed (ghost line, destroyed ticks), an **image-model edit pass produced a clean needle-free VU face**, and code-drawn needles across −20…+3 dB render correctly (`_animated_preview.jpg`).
+  - **Seven analog-style faceplates generated** from text prompts, text-free, ~$0.13 total; judged material studies, not shipping assets (layouts invented, perspective drift).
+  - **30-product asset/prompting recipe written** (`KARDEAA/PROMPTING.md`): light described as optics not mood, "straight-on orthographic", explicit no-text negative, magenta + `kardeaa_cutout.py` for alpha, and **generate moving parts without their pointer/needle baked in**.
+- **No build was cut or installed by this office.** Build 45 (`05502d3015d5e09d`) remains the last QC-signed artefact.
+
+**ISSUES**
+- **`ProWave-0.5.0-macOS-arm64.zip` appeared in Downloads at 22:37 on 27 Nov** (binary `7d90032950f8351d`, version 0.5.0) and **`/Applications/Pro Wave.app` is gone**. This office did not cut, QC or sign that artifact, and there is no 0.5.0 commit on `pro-wave` — so its provenance is unknown. **Nobody should treat 0.5.0 as released.**
+- **Three daily updates missed** (25, 26, 27 Nov) while working the KARDEAA assets outside the DAW programme — recorded here rather than backfilled.
+- **KARDEAA assets and tooling are uncommitted and outside version control**, including the only clean needle-free meter. One disk loss and they are gone.
+- **KARDEAA plug-in work is blocked on two unanswered questions**: the runtime target (standalone JUCE AU/VST3 vs Pro Wave stock plug-in) and the intended KARDEAA 73 audio behaviour.
+- Carried: import report clipped at 1024×700; ~20 s blind stall loading hosted AUs; release-profile tests don't compile; one wall-clock test load-flaky; round-3 units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Where does KARDEAA run?** Standalone JUCE AU/VST3 (loads in Logic) or Pro Wave stock plug-in (Rust, DAW only). Recommend JUCE — it is a KARDEAA product you would want in Logic.
+2. **What should KARDEAA 73 sound like** — saturating console pre or clean gain, EQ frequencies, what the toggle/buttons do, what the meter shows. Nothing can be coded until this exists.
+3. **Commit the KARDEAA folder to a git repo** (assets + tools + prompts)? Recommend yes — it currently exists only on this disk.
+4. **Who cut 0.5.0?** Name the session or say "not mine" and this office will treat it as unaudited and re-cut 46 through the gate.
