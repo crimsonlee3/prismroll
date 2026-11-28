@@ -1449,3 +1449,4 @@ Bigger Tracks = Större spår
 Smaller Tracks = Mindre spår
 Reset Track Heights = Återställ spårhöjder
 Intel-only plug-ins = Endast Intel-pluginer
+Drag to move this strip = Dra för att flytta den här kanalen

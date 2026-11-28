@@ -1449,3 +1449,4 @@ Bigger Tracks = Didesnės takelės
 Smaller Tracks = Mažesnės takelės
 Reset Track Heights = Atkurti takelių aukštį
 Intel-only plug-ins = Tik Intel papildiniai
+Drag to move this strip = Vilkite, kad perkeltumėte juostą

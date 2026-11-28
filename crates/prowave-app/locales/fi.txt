@@ -1449,3 +1449,4 @@ Bigger Tracks = Suuremmat raidat
 Smaller Tracks = Pienemmät raidat
 Reset Track Heights = Palauta raitojen korkeudet
 Intel-only plug-ins = Vain Intel -lisäosat
+Drag to move this strip = Vedä siirtääksesi tämän kanavan

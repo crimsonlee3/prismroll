@@ -1449,3 +1449,4 @@ Bigger Tracks = 放大轨道
 Smaller Tracks = 缩小轨道
 Reset Track Heights = 重置轨道高度
 Intel-only plug-ins = 仅 Intel 插件
+Drag to move this strip = 拖动以移动此通道条

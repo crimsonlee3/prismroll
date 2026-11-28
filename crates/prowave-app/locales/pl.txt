@@ -1449,3 +1449,4 @@ Bigger Tracks = Większe ścieżki
 Smaller Tracks = Mniejsze ścieżki
 Reset Track Heights = Przywróć wysokość ścieżek
 Intel-only plug-ins = Wtyczki tylko Intel
+Drag to move this strip = Przeciągnij, aby przenieść ten pasek

@@ -914,6 +914,11 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             .iter()
             .map(|h| h.name().to_string())
             .collect(),
+        mixer_order: p
+            .mixer_order
+            .iter()
+            .filter_map(|slot| crate::model::MixerSlot::to_doc(*slot))
+            .collect(),
         midi_learn: crate::midi_learn::mappings()
             .iter()
             .map(|m| prowave_project::MidiLearnDoc {
@@ -1201,6 +1206,11 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
         .header_hidden
         .iter()
         .filter_map(|n| HeaderPart::from_name(n))
+        .collect();
+    p.mixer_order = doc
+        .mixer_order
+        .iter()
+        .filter_map(|slot| crate::model::MixerSlot::from_doc(slot))
         .collect();
     // A file is not trusted: out-of-range or non-finite values fall back or are held in range.
     p.click_volume_db = match doc.click_volume_db {

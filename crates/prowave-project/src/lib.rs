@@ -727,6 +727,11 @@ pub struct ProjectDoc {
     pub show_master_track: bool,
     /// Names of the track-header parts that are hidden (Track > Configure Track Header).
     pub header_hidden: Vec<String>,
+    /// The Mixer's strip order as the user arranged it: `t<index>` for a track, `out` for the
+    /// Stereo Out and `master` for the Master strip. Empty (or missing) in older files, which
+    /// use the derived order: tracks in arrangement order, then the buses, then the outputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixer_order: Vec<String>,
     /// MIDI Learn: the controller movements that move effect parameters. Missing (or empty) in
     /// older files, which simply had no mappings.
     #[serde(default)]
@@ -813,6 +818,7 @@ impl Default for ProjectDoc {
             midi_clock_in: None,
             show_master_track: false,
             header_hidden: Vec::new(),
+            mixer_order: Vec::new(),
             midi_learn: Vec::new(),
         }
     }

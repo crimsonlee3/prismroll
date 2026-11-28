@@ -1449,3 +1449,4 @@ Bigger Tracks = Faixas maiores
 Smaller Tracks = Faixas menores
 Reset Track Heights = Redefinir alturas das faixas
 Intel-only plug-ins = Plug-ins somente Intel
+Drag to move this strip = Arraste para mover esta faixa

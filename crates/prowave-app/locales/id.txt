@@ -1449,3 +1449,4 @@ Bigger Tracks = Track lebih besar
 Smaller Tracks = Track lebih kecil
 Reset Track Heights = Atur ulang tinggi track
 Intel-only plug-ins = Plug-in khusus Intel
+Drag to move this strip = Seret untuk memindahkan strip ini

@@ -155,7 +155,7 @@ pub struct MixerView {
     /// The track-name field being edited in place (Q35): its surface, track and text.
     pub(crate) track_rename: Option<TrackRename>,
     /// The track whose strip is being dragged to reorder (Q35), and the gap it would go in.
-    pub(crate) strip_drag: Option<usize>,
+    pub(crate) strip_drag: Option<StripKey>,
     pub(crate) strip_drop: Option<usize>,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
@@ -1461,44 +1461,55 @@ pub fn send_rows_for(p: &Project, keys: &[StripKey]) -> usize {
 /// bus is never shown twice), then Stereo Out, then the Master. A track's destination is the
 /// strip to its right. `Single` shows only the selected strip.
 fn strip_keys(p: &Project, v: &MixerView) -> Vec<StripKey> {
-    let mut keys: Vec<StripKey> = Vec::new();
-    if !p.tracks.is_empty() {
-        match v.mode {
-            MixerMode::Single => keys.push(StripKey::Track(p.selected_track.min(p.tracks.len() - 1))),
-            MixerMode::Tracks | MixerMode::All => {
-                for i in 0..p.tracks.len() {
-                    let kind = p.tracks[i].kind;
-                    if kind != TrackKind::Aux && strip_visible(kind, &v.filters) {
-                        keys.push(StripKey::Track(i));
-                    }
-                }
-                // The buses, by bus number; the first Aux that listens to a bus is its strip,
-                // and a second Aux on the same bus is not drawn beside it.
-                if v.filters[2] {
-                    let mut aux: Vec<usize> = (0..p.tracks.len())
-                        .filter(|&i| p.tracks[i].kind == TrackKind::Aux)
-                        .collect();
-                    aux.sort_by_key(|&i| (p.aux_bus_of(i), i));
-                    let mut seen: Vec<u16> = Vec::new();
-                    for i in aux {
-                        let bus = p.aux_bus_of(i);
-                        if bus != 0 {
-                            if seen.contains(&bus) {
-                                continue;
-                            }
-                            seen.push(bus);
-                        }
-                        keys.push(StripKey::Track(i));
-                    }
-                }
-            }
+    if p.tracks.is_empty() {
+        let mut keys = Vec::new();
+        if v.filters[5] {
+            keys.push(StripKey::StereoOut);
         }
+        if v.filters[6] {
+            keys.push(StripKey::Master);
+        }
+        return keys;
     }
-    if v.filters[5] {
-        keys.push(StripKey::StereoOut);
+    if v.mode == MixerMode::Single {
+        let mut keys = vec![StripKey::Track(
+            p.selected_track.min(p.tracks.len() - 1),
+        )];
+        // The Stereo Out stays beside the one strip, as it always has; the Master does not.
+        if v.filters[5] {
+            keys.push(StripKey::StereoOut);
+        }
+        return keys;
     }
-    if v.filters[6] && v.mode != MixerMode::Single {
-        keys.push(StripKey::Master);
+    // The project's own strip order (every strip can be dragged anywhere, Bus/Aux and the
+    // Stereo Out included), filtered by what the strip's buttons show. A bus is drawn once: a
+    // second Aux on the same bus is not a second strip beside it.
+    let mut keys: Vec<StripKey> = Vec::new();
+    let mut buses_seen: Vec<u16> = Vec::new();
+    for slot in p.mixer_slots() {
+        match slot {
+            crate::model::MixerSlot::Track(i) => {
+                let Some(t) = p.tracks.get(i) else { continue };
+                if t.kind == TrackKind::Aux {
+                    if !v.filters[2] {
+                        continue;
+                    }
+                    let bus = p.aux_bus_of(i);
+                    if bus != 0 {
+                        if buses_seen.contains(&bus) {
+                            continue;
+                        }
+                        buses_seen.push(bus);
+                    }
+                } else if !strip_visible(t.kind, &v.filters) {
+                    continue;
+                }
+                keys.push(StripKey::Track(i));
+            }
+            crate::model::MixerSlot::StereoOut if v.filters[5] => keys.push(StripKey::StereoOut),
+            crate::model::MixerSlot::Master if v.filters[6] => keys.push(StripKey::Master),
+            _ => {}
+        }
     }
     keys
 }
@@ -2685,8 +2696,8 @@ pub fn channel_strip(
             v.click_strip(p, i, modifiers, ns == "mixer");
         }
         // Q35: a press-and-move on the strip (outside its controls) drags its track.
-        if strip_resp.drag_started() && ns == "mixer" && p.tracks[i].kind != TrackKind::Aux {
-            v.strip_drag = Some(i);
+        if strip_resp.drag_started() && ns == "mixer" {
+            v.strip_drag = Some(key);
         }
     }
     let selected = matches!(key, StripKey::Track(i) if i == p.selected_track);
@@ -3555,6 +3566,15 @@ pub fn channel_strip(
         ui.interact(name_r, id(ns, (key, "name_tip")), Sense::hover())
             .on_hover_text(name.clone());
     }
+    // Every strip moves, not only the tracks: the Stereo Out and Master strips (and a busy
+    // Aux) are dragged by their name area too.
+    if !matches!(key, StripKey::Track(_)) && ns == "mixer" {
+        let resp = ui.interact(name_r, id(ns, (key, "strip_grab")), Sense::click_and_drag());
+        if resp.drag_started() {
+            v.strip_drag = Some(key);
+        }
+        resp.on_hover_text(tr("Drag to move this strip"));
+    }
     // Q35: the name is one implementation shared with the arrange header and the Inspector.
     // A double-click (without movement) edits it; a press-and-move still drags the track.
     if let StripKey::Track(i) = key {
@@ -3574,8 +3594,8 @@ pub fn channel_strip(
             let modifiers = ui.input(|k| k.modifiers);
             v.click_strip(p, i, modifiers, ns == "mixer");
         }
-        if name_resp.drag_started() && ns == "mixer" && p.tracks[i].kind != TrackKind::Aux {
-            v.strip_drag = Some(i);
+        if name_resp.drag_started() && ns == "mixer" {
+            v.strip_drag = Some(key);
         }
         if name_resp.double_clicked() {
             let same = v
@@ -4887,10 +4907,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
 }
 
-/// Q35: a strip dragged left or right moves its track with `Project::move_track`, so a stack
-/// moves as a block and a child cannot leave its parent. Only the arrange-ordered strips are
-/// draggable: an Aux strip's place is its bus, not its position in the track list. The line
-/// between the strips shows the gap the track will go in.
+/// A strip dragged left or right:
+///
+/// - dragged **between two track strips**, it moves its track with `Project::move_track`, so
+///   the arrangement follows the Mixer (Q35) and a stack moves as a block;
+/// - dragged anywhere else — past the buses, or the strip itself is a Bus/Aux, the Stereo Out
+///   or the Master — it takes its place in the Mixer's own strip order
+///   (`Project::mixer_slots`). Every strip can be moved now, which is what was asked: "any
+///   strip around in the mixer even Bus/Aux tracks and the stereo".
+///
+/// The line between the strips shows the gap it will go in.
 fn strip_reorder(
     ui: &Ui,
     p: &mut Project,
@@ -4900,7 +4926,11 @@ fn strip_reorder(
     strips_area: Rect,
     strip_w: f32,
 ) {
-    let draggable: Vec<usize> = keys
+    // Every strip drawn is a drop position, so a Bus, the Stereo Out and the Master are as
+    // movable as a track.
+    let visible: Vec<StripKey> = keys.to_vec();
+    // The track strips only, in the same order: the arrangement move's destinations.
+    let tracks: Vec<usize> = visible
         .iter()
         .filter_map(|key| match key {
             StripKey::Track(i) => Some(*i),
@@ -4910,7 +4940,7 @@ fn strip_reorder(
         .collect();
     if v.strip_drag.is_some() {
         if let Some(pt) = ui.ctx().pointer_latest_pos() {
-            let n = draggable.len();
+            let n = visible.len();
             let rel = (pt.x - (strips_area.left() + 4.0) + v.scroll_x) / (strip_w + GAP);
             v.strip_drop = Some((rel.round() as isize).clamp(0, n as isize) as usize);
         }
@@ -4930,19 +4960,51 @@ fn strip_reorder(
     }
     if ui.input(|i| i.pointer.any_released()) {
         let (from, gap) = (v.strip_drag.take(), v.strip_drop.take());
-        if let (Some(from), Some(gap)) = (from, gap) {
-            let to = if gap < draggable.len() {
-                draggable[gap]
-            } else if let Some(&last) = draggable.last() {
-                p.folder_end(last)
-            } else {
-                from
+        let (Some(from), Some(gap)) = (from, gap) else {
+            return;
+        };
+        // What the gap is in front of (None: past the last strip).
+        let before = visible.get(gap).copied();
+        // The arrangement move, when a track strip is dropped among the track strips.
+        let from_track = match from {
+            StripKey::Track(i) if p.tracks.get(i).is_some_and(|t| t.kind != TrackKind::Aux) => {
+                Some(i)
+            }
+            _ => None,
+        };
+        // The track strips are the first block of the Mixer; a drop anywhere in it (including
+        // the gap just before the first Bus or the Stereo Out, which is "after the last
+        // track") moves the arrangement. A drop past that block — among the buses, between the
+        // buses and the Stereo Out, or beside the Master — is the Mixer's own order.
+        let first_other = visible.iter().position(|k| {
+            !matches!(k, StripKey::Track(j)
+                if p.tracks.get(*j).is_some_and(|t| t.kind != TrackKind::Aux))
+        });
+        let among_tracks =
+            from_track.is_some() && gap <= first_other.unwrap_or(visible.len());
+        if let (Some(i), true) = (from_track, among_tracks) {
+            let to = match before {
+                Some(StripKey::Track(j)) => j,
+                _ => tracks.last().map_or(i, |&last| p.folder_end(last)),
             };
-            if let Some(new_from) = p.move_track(from, to) {
+            if let Some(new_from) = p.move_track(i, to) {
                 p.selected_track = new_from;
                 v.selected_strips = vec![new_from];
             }
+            return;
         }
+        let slot = match from {
+            StripKey::Track(i) => crate::model::MixerSlot::Track(i),
+            StripKey::StereoOut => crate::model::MixerSlot::StereoOut,
+            StripKey::Master => crate::model::MixerSlot::Master,
+        };
+        let before = match before {
+            Some(StripKey::Track(i)) => Some(crate::model::MixerSlot::Track(i)),
+            Some(StripKey::StereoOut) => Some(crate::model::MixerSlot::StereoOut),
+            Some(StripKey::Master) => Some(crate::model::MixerSlot::Master),
+            None => None,
+        };
+        p.move_mixer_slot_before(slot, before);
     }
 }
 
@@ -7008,6 +7070,71 @@ mod tests {
         });
         assert_eq!(p.tracks[0].name, "Lead Vox", "Escape changed nothing");
         assert!(s.mixer.track_rename.is_none(), "Escape closes the field");
+    }
+
+    /// Every strip moves, not only the tracks: the Bus/Aux strip and the Stereo Out are
+    /// dragged into the Mixer's own order, and the arrangement is left alone (an Aux has no
+    /// place in the arrange list to move to).
+    #[test]
+    fn a_bus_strip_and_the_stereo_out_can_be_dragged_anywhere() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        for (i, name) in ["A", "B", "C"].iter().enumerate() {
+            p.tracks[i].name = (*name).into();
+        }
+        // A Bus strip after the tracks, and the Stereo Out after it: indices 3 and 4.
+        let bus = p.add_track(TrackKind::Aux);
+        p.tracks[bus].name = "Bus 1".into();
+        p.tracks[bus].aux_bus = 3;
+        let mut s = UiState::new();
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        run(&mut h, &mut p, &mut s, 2);
+        assert_eq!(
+            p.mixer_slots()[3],
+            crate::model::MixerSlot::Track(3),
+            "the Bus strip is drawn after the tracks"
+        );
+
+        // Drag the Bus strip to the front: it is the Mixer's first strip now, and the
+        // arrangement's tracks are exactly as they were.
+        let start = name_plate(3).center();
+        let end = pos2(strip_left_at(0) + 2.0, start.y);
+        h.press(start, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.frame(vec![Event::PointerMoved(end)], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.release(end, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(p.mixer_slots()[0], crate::model::MixerSlot::Track(3));
+        let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C", "Bus 1"], "the arrange order is untouched");
+
+        // And the Stereo Out, dragged between the two.
+        let out_at = p
+            .mixer_slots()
+            .iter()
+            .position(|s| *s == crate::model::MixerSlot::StereoOut)
+            .unwrap();
+        let start = name_plate(out_at).center();
+        let end = pos2(strip_left_at(1) + 2.0, start.y);
+        h.press(start, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.frame(vec![Event::PointerMoved(end)], |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        h.release(end, PointerButton::Primary, |ui| {
+            show(ui, &mut p, &mut s, &Meters::default())
+        });
+        assert_eq!(
+            p.mixer_slots()[1],
+            crate::model::MixerSlot::StereoOut,
+            "the Stereo Out moved, and the order kept it"
+        );
+        let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C", "Bus 1"], "still untouched");
     }
 
     /// Q35: the name change is one undo step.

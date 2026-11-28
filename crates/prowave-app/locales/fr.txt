@@ -1449,3 +1449,4 @@ Bigger Tracks = Pistes plus grandes
 Smaller Tracks = Pistes plus petites
 Reset Track Heights = Réinitialiser la hauteur des pistes
 Intel-only plug-ins = Plug-ins Intel uniquement
+Drag to move this strip = Faire glisser pour déplacer cette tranche

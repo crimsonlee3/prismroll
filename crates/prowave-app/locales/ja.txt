@@ -1449,3 +1449,4 @@ Bigger Tracks = トラックを大きく
 Smaller Tracks = トラックを小さく
 Reset Track Heights = トラックの高さをリセット
 Intel-only plug-ins = Intel専用プラグイン
+Drag to move this strip = ドラッグしてこのストリップを移動

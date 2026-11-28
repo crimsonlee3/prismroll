@@ -1491,6 +1491,45 @@ pub struct Project {
     pub show_master_track: bool,
     /// Parts hidden from every track header (Track > Configure Track Header). Empty: all shown.
     pub header_hidden: Vec<HeaderPart>,
+    /// The Mixer's strips in the order the user arranged them (Q: "move any strip around in
+    /// the mixer, even Bus/Aux and the Stereo Out"). Empty is the derived order: the tracks in
+    /// arrangement order, then the buses, then Stereo Out and Master. Only the strips moved
+    /// are listed once the user has arranged any, and every track appears exactly once.
+    pub mixer_order: Vec<MixerSlot>,
+}
+
+/// One strip of the Mixer, in the order it is shown: a track (a Bus/Aux is a track too), the
+/// Stereo Out, or the Master strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MixerSlot {
+    Track(usize),
+    StereoOut,
+    Master,
+}
+
+impl MixerSlot {
+    /// The file's short form (`t3`, `out`, `master`), or `None` for an index too large to be
+    /// worth writing.
+    pub fn to_doc(self) -> Option<String> {
+        Some(match self {
+            MixerSlot::Track(i) if i < u32::MAX as usize => format!("t{i}"),
+            MixerSlot::Track(_) => return None,
+            MixerSlot::StereoOut => "out".to_string(),
+            MixerSlot::Master => "master".to_string(),
+        })
+    }
+
+    /// A file's short form back; anything unknown is dropped rather than guessed.
+    pub fn from_doc(text: &str) -> Option<Self> {
+        match text.trim() {
+            "out" => Some(MixerSlot::StereoOut),
+            "master" => Some(MixerSlot::Master),
+            other => other
+                .strip_prefix('t')
+                .and_then(|n| n.parse::<usize>().ok())
+                .map(MixerSlot::Track),
+        }
+    }
 }
 
 /// Deterministic pseudo-random so demo content is stable across runs.
@@ -1729,6 +1768,7 @@ impl Project {
             song_rev: 0,
             show_master_track: false,
             header_hidden: Vec::new(),
+            mixer_order: Vec::new(),
             tempo_ramp: false,
             groove_onsets: Default::default(),
             groove_key: 0,
@@ -2412,8 +2452,135 @@ impl Project {
             }
             s
         };
+        // The Mixer's own order follows its tracks when they move in the arrangement.
+        self.mixer_tracks_moved(from, end, new_from);
         self.song_rev = self.song_rev.wrapping_add(1);
         Some(new_from)
+    }
+
+    /// The Mixer's strips in the order they are shown, healed against the project: every track
+    /// appears once (one the saved order does not know yet goes after the last track strip),
+    /// and the Stereo Out and Master are always there. A project that was never arranged gets
+    /// the derived order.
+    pub fn mixer_slots(&self) -> Vec<MixerSlot> {
+        // Never arranged: the order the Mixer has always had — the tracks in arrangement
+        // order, then the buses by bus number, then Stereo Out and Master.
+        if self.mixer_order.is_empty() {
+            let mut out: Vec<MixerSlot> = (0..self.tracks.len())
+                .filter(|&i| self.tracks[i].kind != TrackKind::Aux)
+                .map(MixerSlot::Track)
+                .collect();
+            let mut aux: Vec<usize> = (0..self.tracks.len())
+                .filter(|&i| self.tracks[i].kind == TrackKind::Aux)
+                .collect();
+            aux.sort_by_key(|&i| (self.aux_bus_of(i), i));
+            out.extend(aux.into_iter().map(MixerSlot::Track));
+            out.push(MixerSlot::StereoOut);
+            out.push(MixerSlot::Master);
+            return out;
+        }
+        let mut out: Vec<MixerSlot> = Vec::new();
+        let mut seen = vec![false; self.tracks.len()];
+        for slot in &self.mixer_order {
+            match *slot {
+                MixerSlot::Track(i) if i < self.tracks.len() && !seen[i] => {
+                    seen[i] = true;
+                    out.push(MixerSlot::Track(i));
+                }
+                MixerSlot::Track(_) => {}
+                MixerSlot::StereoOut | MixerSlot::Master => {
+                    if !out.contains(slot) {
+                        out.push(*slot);
+                    }
+                }
+            }
+        }
+        // Tracks the saved order has never heard of (a track added since it was written): right
+        // after the last track strip, so a new track lands beside the others rather than at the
+        // far right beside the Stereo Out.
+        let after_last_track = out
+            .iter()
+            .rposition(|s| matches!(s, MixerSlot::Track(_)))
+            .map_or(out.len(), |i| i + 1);
+        let extra: Vec<MixerSlot> = (0..self.tracks.len())
+            .filter(|&i| !seen[i])
+            .map(MixerSlot::Track)
+            .collect();
+        out.splice(after_last_track..after_last_track, extra);
+        for slot in [MixerSlot::StereoOut, MixerSlot::Master] {
+            if !out.contains(&slot) {
+                out.push(slot);
+            }
+        }
+        out
+    }
+
+    /// Moves Mixer strip `from` so it sits just before `before` (or at the far right when
+    /// `None`). Returns whether anything moved; dropping a strip where it already is changes
+    /// nothing.
+    pub fn move_mixer_slot_before(&mut self, from: MixerSlot, before: Option<MixerSlot>) -> bool {
+        let mut slots = self.mixer_slots();
+        let Some(at) = slots.iter().position(|s| *s == from) else {
+            return false;
+        };
+        let was_next = slots.get(at + 1).copied();
+        if before == was_next {
+            return false;
+        }
+        slots.remove(at);
+        let to = match before {
+            Some(target) => slots
+                .iter()
+                .position(|s| *s == target)
+                .unwrap_or(slots.len()),
+            None => slots.len(),
+        };
+        slots.insert(to, from);
+        if slots == self.mixer_slots() {
+            return false;
+        }
+        self.mixer_order = slots;
+        self.song_rev = self.song_rev.wrapping_add(1);
+        true
+    }
+
+    /// Keeps the saved Mixer order pointing at the same tracks after track `removed` is
+    /// deleted: it leaves the order and every later index moves down one.
+    pub fn mixer_track_removed(&mut self, removed: usize) {
+        if self.mixer_order.is_empty() {
+            return;
+        }
+        self.mixer_order.retain(|slot| *slot != MixerSlot::Track(removed));
+        for slot in &mut self.mixer_order {
+            if let MixerSlot::Track(i) = slot {
+                if *i > removed {
+                    *i -= 1;
+                }
+            }
+        }
+    }
+
+    /// Keeps the saved Mixer order pointing at the same tracks after the arrangement's block
+    /// `from..end` moved to `new_from`: the strips move with their tracks.
+    pub fn mixer_tracks_moved(&mut self, from: usize, end: usize, new_from: usize) {
+        if self.mixer_order.is_empty() || from == end || from == new_from {
+            return;
+        }
+        let len = end - from;
+        for slot in &mut self.mixer_order {
+            if let MixerSlot::Track(i) = slot {
+                *i = if (from..end).contains(i) {
+                    new_from + (*i - from)
+                } else {
+                    let s = if *i >= end { *i - len } else { *i };
+                    if s >= new_from {
+                        s + len
+                    } else {
+                        s
+                    }
+                };
+            }
+        }
     }
 
     /// Whether track `i` is hidden because a folder around it is folded.
@@ -2572,6 +2739,7 @@ impl Project {
             }
         }
         self.tracks.remove(i);
+        self.mixer_track_removed(i);
         self.vca_removed(i);
         if self.selected_track > i {
             self.selected_track -= 1;
@@ -3095,6 +3263,93 @@ pub enum SigPart {
 
 #[cfg(test)]
 mod tests {
+    /// The Mixer's strip order: the derived one until a strip is moved, then the user's, with
+    /// the Stereo Out and Master always present and every track exactly once.
+    #[test]
+    fn the_mixer_order_moves_any_strip_and_heals_itself() {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for kind in [TrackKind::Instrument, TrackKind::Audio, TrackKind::Aux] {
+            p.add_track(kind);
+        }
+        p.tracks[2].aux_bus = 3;
+        // The derived order: tracks as the arrangement has them, then Stereo Out and Master.
+        assert_eq!(
+            p.mixer_slots(),
+            vec![
+                MixerSlot::Track(0),
+                MixerSlot::Track(1),
+                MixerSlot::Track(2),
+                MixerSlot::StereoOut,
+                MixerSlot::Master,
+            ]
+        );
+        // The Bus strip goes first, and the Stereo Out before the last track: every strip moves.
+        assert!(p.move_mixer_slot_before(MixerSlot::Track(2), Some(MixerSlot::Track(0))));
+        assert_eq!(p.mixer_slots()[0], MixerSlot::Track(2));
+        assert!(p.move_mixer_slot_before(MixerSlot::StereoOut, Some(MixerSlot::Track(1))));
+        assert_eq!(
+            p.mixer_slots(),
+            vec![
+                MixerSlot::Track(2),
+                MixerSlot::Track(0),
+                MixerSlot::StereoOut,
+                MixerSlot::Track(1),
+                MixerSlot::Master,
+            ]
+        );
+        // Dropping it where it is does nothing at all.
+        assert!(!p.move_mixer_slot_before(MixerSlot::StereoOut, Some(MixerSlot::Track(1))));
+        // A track the order has never heard of lands beside the last track strip, not past the
+        // Stereo Out.
+        p.add_track(TrackKind::Instrument);
+        assert_eq!(
+            p.mixer_slots(),
+            vec![
+                MixerSlot::Track(2),
+                MixerSlot::Track(0),
+                MixerSlot::StereoOut,
+                MixerSlot::Track(1),
+                MixerSlot::Track(3),
+                MixerSlot::Master,
+            ],
+            "the new track goes after the last track strip"
+        );
+        // Reordering the arrangement's tracks carries the Mixer's order with them.
+        p.move_mixer_slot_before(MixerSlot::Track(0), None);
+        let before = p.mixer_slots();
+        let from = before
+            .iter()
+            .position(|s| *s == MixerSlot::Track(1))
+            .unwrap();
+        p.move_track(1, 0);
+        assert_ne!(p.mixer_slots(), before, "the order followed the tracks");
+        assert!(
+            p.mixer_slots().contains(&MixerSlot::Track(0))
+                && p.mixer_slots().contains(&MixerSlot::Track(1)),
+            "no track was lost"
+        );
+        // Deleting a track drops its strip and pulls the later indices down: the list is one
+        // shorter, every index still names a track, and none is named twice.
+        let had = p.mixer_slots();
+        let tracks_before = p.tracks.len();
+        p.delete_track(0);
+        let after = p.mixer_slots();
+        assert_eq!(after.len(), had.len() - 1, "its strip is gone");
+        assert_eq!(p.tracks.len(), tracks_before - 1);
+        let mut tracks: Vec<usize> = after
+            .iter()
+            .filter_map(|s| match s {
+                MixerSlot::Track(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert!(tracks.iter().all(|&i| i < p.tracks.len()), "{tracks:?}");
+        tracks.sort_unstable();
+        tracks.dedup();
+        assert_eq!(tracks.len(), p.tracks.len(), "every track is once: {tracks:?}");
+    }
+
     use super::*;
 
     #[test]

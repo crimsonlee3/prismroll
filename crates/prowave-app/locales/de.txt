@@ -1449,3 +1449,4 @@ Bigger Tracks = Größere Spuren
 Smaller Tracks = Kleinere Spuren
 Reset Track Heights = Spurhöhen zurücksetzen
 Intel-only plug-ins = Nur-Intel-Plug-ins
+Drag to move this strip = Zum Verschieben dieses Kanals ziehen

@@ -1449,3 +1449,4 @@ Bigger Tracks = बड़े ट्रैक
 Smaller Tracks = छोटे ट्रैक
 Reset Track Heights = ट्रैक ऊँचाई रीसेट करें
 Intel-only plug-ins = केवल Intel प्लग-इन
+Drag to move this strip = इस स्ट्रिप को खिसकाने के लिए ड्रैग करें

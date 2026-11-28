@@ -1449,3 +1449,4 @@ Bigger Tracks = Større spor
 Smaller Tracks = Mindre spor
 Reset Track Heights = Tilbakestill sporhøyder
 Intel-only plug-ins = Kun-Intel-pluginer
+Drag to move this strip = Dra for å flytte denne stripen
