@@ -1,0 +1,67 @@
+# After 0.5.1 — open work, and what was found
+
+Written 2026-11-28. **Nothing here is shipped**: 0.5.1 in `~/Downloads` is the last build, and
+the next build waits on the list at the bottom.
+
+## Landed since 0.5.1 (branch `team/logicimport2`)
+
+| Commit | What |
+|---|---|
+| `cbbb7dd` | A converted project's ZENOLOGY regions had length 0 (the record's length field after the name is empty in daw2logic saves; the early field has it). Their nine 8-bar patterns now import. `analog_ab`-style dump tool `examples/dump_song`. |
+| `d15540f` | Logic 11 Quick Samplers (`MELC` + `.pst`) keep the saved play mode, root key, fine tune and key tracking instead of the importer's guesses. |
+| `65b3015` | Q30's last proof: a **real Audio Unit** fixture (AudioUnitSDK vendored under `prowave-plugin-host/tests`) — it plays, and when it aborts mid-block in its own process the host hears dry sound in under 5 ms and reports it. |
+| `a770a85` | The Mixer: every strip moves — Bus/Aux and the Stereo Out included — in the project's own strip order, saved with the file; track strips dragged among tracks still move the arrangement. |
+| `b320392` | The Import Audio dialog's boxes can be unchecked (they were rebuilt from the stored answers every frame), and the dialog no longer grows/slides under the pointer after opening. |
+| `7d253c5` | The tempo field opens **empty** on a double-click (typing is the whole value) and dragging moves in whole BPMs. |
+
+## The Tube EQ "−2.2 dB null" was a measurement bug, not a missing filter
+
+Measured against his installed VST3 (`/tmp/tube_eq/RESULTS.md` has the scripts and numbers):
+
+- `compare_units.py` rendered his plug-in in one `process()` call, which **pedalboard latency-
+  compensates** (his side advanced by his reported 6 samples), and compared it to the raw Rust
+  render. That 6-sample offset *was* the −2.2 dB.
+- Aligned like a host (delay his render by the reported latency): step **−56.5 dB**, sine −12
+  **−59.0 dB**, sine −3 **−58.2 dB**, harmonics within 0.01 dB. `audio/stock/compare_units.py`
+  now does this alignment; the stale Tube EQ index in `render_tube_eq_settings.py` (10 kHz is
+  3 after the six-position change) is fixed too.
+- What genuinely remains is HF-only: the two oversamplers differ in **all-pass phase above
+  ~8 kHz** (group delay +0.75 samples at 10 kHz, +7.4 at 20 kHz) and our elliptic rolls off
+  from 22 kHz where his half-band is flat to 23.5 kHz. Magnitude in band is within 0.01 dB.
+  Broadband null is −0.4 dB (noise), 20 Hz–8 kHz −21.7 dB, 20 Hz–4 kHz −38.5 dB.
+- A bolt-on delay/all-pass **cannot** fix it (the correction needs a phase advance; no causal
+  filter advances), so the only route to a broadband null is redesigning our 4× half-band pair
+  to his measured composite — days, and legal (fit to measured magnitude+phase, no JUCE code).
+
+## The converted project: what matches, and what to ask him
+
+`NOTHING NEW 140` is an FL project converted by daw2logic. Verified on a copy in `/tmp`:
+
+- **Notes and timing are faithful.** All 2461 notes match the converter's own
+  `source-geometry-proof.json` pitch for pitch (global histogram identical), and the drum
+  channels' bar-9 start matches the source's `start_beats = 32`.
+- The drum Quick Samplers are **key-tracked in Logic too** (saved state: mode One Shot, root
+  60, key tracking 1 — read from the `.pst` in the project, not guessed), so a key-tracking
+  "fix" would *create* a mismatch. Apple's docs say One Shot still transposes by key.
+- Therefore "in a different key" cannot be the notes: it has to be a **track he can solo**.
+  The most likely candidate is the one track whose instrument is substituted — **Omnisphere is
+  not installed as an AU, so it plays our default synth**; the other synths load their AUs with
+  the saved state. Ask which solo sounds wrong, in Logic vs Pro Wave, and compare that track
+  alone.
+
+## "MIDI patterns turned into WAV"
+
+Not reproduced. In both projects on this Mac, every MIDI region in the `.logicx` imports as a
+MIDI region and every audio region as audio; the tracks he may mean (`Pattern 1
+(consolidated)`, `Pattern 1 80bpm`, `ElectraX #4/#3` in the Bigglockz test) hold **audio
+regions in the `.logicx` itself**, created by the converter. Needs one concrete example:
+project, track name, and what he expected there.
+
+## Still open
+
+1. The Tube EQ broadband null (redesign our 4× half-band to his measured response) — the
+   only open DSP item from §6.
+2. The `nothing new` key question: one solo A/B (above).
+3. The MIDI→WAV example (above).
+4. The two open product asks from the handoff: **Q9 stacks** and the **latency explanation**.
+5. Q11's lane zoom and the mixer order are in; nothing else from the queue is open.
