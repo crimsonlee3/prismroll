@@ -104,6 +104,9 @@ pub mod channel_eq {
     /// The output **Master Gain** in dB. Proven by the CAP-L10 automation capture.
     pub const MASTER_GAIN: usize = 33;
     /// The candidate on/off float of the high cut (band 8). **Unproven** — not applied.
+    /// The index once suspected for the high cut's on/off. It is **not** the flag: a real mix's
+    /// 14 Channel EQ states all hold 1.0 there, including the ones whose high cut is left at
+    /// the 20 kHz default. Kept for the record; [`decode`] decides from the frequency instead.
     pub const HIGH_CUT_ON_CANDIDATE: usize = 34;
 
     /// The state index of `band`'s (0-based) frequency float.
@@ -217,14 +220,20 @@ pub mod channel_eq {
                     }
                 }
                 None => {
-                    // The high cut: frequency, slope and Q are known (30/31/32) but the on/off
-                    // float is not. Leaving it off cannot invent a filter Logic did not have;
-                    // a high cut that *was* on is named instead of dropped silently.
-                    params[eq::index(band, eq::field::ON)] = 0.0;
-                    if frequency < 19_999.0 {
+                    // The high cut: frequency, slope and Q are known (30/31/32); the on/off
+                    // float is not one of the indices the captures prove (`34` is 1.0 in all
+                    // 14 Channel EQs of a real mix, including the ones left at the default).
+                    // Logic's default high cut is 20 kHz, where it filters nothing: a frequency
+                    // below that is a cut the user set, so it is applied; the default one stays
+                    // off. The note says which reading was used.
+                    let set = frequency < 19_999.0;
+                    params[eq::index(band, eq::field::ON)] = if set { 1.0 } else { 0.0 };
+                    if set {
+                        on_count += 1;
                         notes.push(format!(
-                            "high cut at {frequency:.0} Hz found (state 30-32; on/off index \
-                             unproven, candidate {HIGH_CUT_ON_CANDIDATE}) - not applied"
+                            "high cut at {frequency:.0} Hz applied (the state stores no on/off \
+                             flag for it; its frequency is below the 20 kHz default, so it is \
+                             taken as on)"
                         ));
                     }
                 }
@@ -654,7 +663,11 @@ mod tests {
         let decoded = channel_eq::decode(&values).expect("decoded");
         assert_eq!(decoded.master_gain_db, Some(4.3));
         assert_eq!(decoded.params[eq::index(7, eq::field::FREQ)], 605.0);
-        assert_eq!(decoded.params[eq::index(7, eq::field::ON)], 0.0);
+        assert_eq!(
+            decoded.params[eq::index(7, eq::field::ON)],
+            1.0,
+            "a high cut below the 20 kHz default is a cut the user set: applied"
+        );
         assert!(
             decoded.notes.iter().any(|n| n.contains("master gain")),
             "{:?}",
@@ -664,10 +677,16 @@ mod tests {
             decoded
                 .notes
                 .iter()
-                .any(|n| n.contains("high cut at 605 Hz")),
+                .any(|n| n.contains("high cut at 605 Hz applied")),
             "{:?}",
             decoded.notes
         );
+        // The default 20 kHz high cut filters nothing and stays off, with no note.
+        let mut untouched = channel_eq_default_state();
+        untouched[30] = 20_000.0;
+        let decoded = channel_eq::decode(&untouched).expect("decoded");
+        assert_eq!(decoded.params[eq::index(7, eq::field::ON)], 0.0);
+        assert!(!decoded.notes.iter().any(|n| n.contains("high cut")));
     }
 
     /// Through the insert path the importer actually takes: a Channel EQ insert arrives as our
