@@ -840,6 +840,10 @@ impl FxKind {
             | "multipressor" => FxKind::MultiComp,
             "space d" | "space designer" | "reverb" => FxKind::Reverb,
             "tape delay" | "delay" | "echo" => FxKind::Delay,
+            // Logic's Stereo Delay is the same unit under another name.
+            "st-delay" | "st delay" | "stereo delay" | "stereodelay" => FxKind::Delay,
+            // Logic's Modulator is a chorus ensemble; our Chorus is the same effect family.
+            "modulator" => FxKind::Chorus,
             "chorus" => FxKind::Chorus,
             "phaser" => FxKind::Phaser,
             "overdrive" | "distortion" => FxKind::Overdrive,
