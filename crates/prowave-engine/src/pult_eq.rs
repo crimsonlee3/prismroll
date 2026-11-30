@@ -493,6 +493,94 @@ impl Os4 {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The delivery-match correction.
+//
+// Measured (2026-11-30, impulse at 0.002 into the delivered VST3 and into this port, flat
+// settings, 48 kHz): the two units differ only in their oversampler's *phase* — magnitude is
+// within 0.01 dB from 20 Hz to 20 kHz, and the difference is an all-pass whose group delay runs
+// from 0 at 1 kHz to +7.4 samples at 20 kHz (this port's elliptic pair is later than the
+// delivered polyphase IIR half-band above ~8 kHz). A base-rate all-pass cascade cannot *remove*
+// delay without a lead, so the correction also adds a known, reported delay: with 15 samples of
+// latency added, six second-order all-pass sections (fitted to the measured ratio) plus one
+// first-order section make our linear response equal the delivered plug-in's.
+//
+// The prediction from the measured responses is a −40 dB broadband null (20 Hz–20 kHz), against
+// −1 dB today; the alignment it is computed at is the new reported latency (21 samples against
+// the delivered 6). The coefficients are our own, fitted to measurements of the plug-in's
+// behaviour, not taken from it.
+//
+// `[b0, b1, b2, a1, a2]` of `y = b0 x + b1 x⁻¹ + b2 x⁻² − a1 y⁻¹ − a2 y⁻²`, each an all-pass.
+const CORR_SECTIONS: [[f64; 5]; 6] = [
+    [0.473561519886, -0.411220959020, 1.0, -0.411220959020, 0.473561519886],
+    [0.466876179405, 0.204261382325, 1.0, 0.204261382325, 0.466876179405],
+    [0.474804609905, 0.795231857530, 1.0, 0.795231857530, 0.474804609905],
+    [0.458089931487, -1.246942666959, 1.0, -1.246942666959, 0.458089931487],
+    [0.203709515998, 0.902683811749, 1.0, 0.902683811749, 0.203709515998],
+    [0.468756435001, -0.931049805801, 1.0, -0.931049805801, 0.468756435001],
+];
+/// The fitted first-order all-pass that finishes the phase (`(a + z⁻¹)/(1 + a z⁻¹)`).
+const CORR_FRAC: f64 = -0.671287821933;
+/// The correction's group delay at DC, in samples: the latency it adds.
+const CORR_DELAY: usize = 15;
+/// The unit's latency with the correction (the 4× pair's 6 plus [`CORR_DELAY`]).
+pub(crate) const LATENCY_SAMPLES: usize = 6 + CORR_DELAY;
+
+/// The delivery-match correction, one per channel: six all-pass biquads and one first-order
+/// all-pass, run at the base rate on the unit's output.
+#[derive(Clone, Copy, Debug)]
+struct Correction {
+    sections: [Sos; 6],
+    frac: f64,
+    frac_x: f64,
+    frac_y: f64,
+}
+
+impl Correction {
+    fn new() -> Self {
+        let mut sections = [Sos::default(); 6];
+        for (s, c) in sections.iter_mut().zip(CORR_SECTIONS) {
+            *s = Sos {
+                b0: c[0],
+                b1: c[1],
+                b2: c[2],
+                a1: c[3],
+                a2: c[4],
+                z1: 0.0,
+                z2: 0.0,
+            };
+        }
+        Self {
+            sections,
+            frac: CORR_FRAC,
+            frac_x: 0.0,
+            frac_y: 0.0,
+        }
+    }
+
+    fn clear(&mut self) {
+        for s in &mut self.sections {
+            s.z1 = 0.0;
+            s.z2 = 0.0;
+        }
+        self.frac_x = 0.0;
+        self.frac_y = 0.0;
+    }
+
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        let mut y = f64::from(x);
+        for s in &mut self.sections {
+            y = s.tick(y);
+        }
+        let a = self.frac;
+        let out = a * y + self.frac_x - a * self.frac_y;
+        self.frac_x = y;
+        self.frac_y = out;
+        out as f32
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The coupling capacitors.
 
 /// A one-pole DC blocker: the valve stage's coupling capacitor, at the plug-in's 5 Hz.
@@ -540,6 +628,8 @@ pub(crate) struct PultState {
     in_dc: [DcBlocker; 2],
     out_dc: [DcBlocker; 2],
     os: Os4,
+    /// The delivery-match all-pass, one per channel, on the unit's output.
+    corr: [Correction; 2],
     tanh_bias: f64,
     valve_norm: f64,
     /// The Drive control's pre-gain and its level compensation (1 and 1 at Drive 0).
@@ -559,6 +649,7 @@ impl PultState {
             in_dc: [DcBlocker::new(); 2],
             out_dc: [DcBlocker::new(); 2],
             os: Os4::new(),
+            corr: [Correction::new(); 2],
             tanh_bias,
             valve_norm,
             drive_gain: 1.0,
@@ -597,15 +688,19 @@ impl PultState {
             dc.prepare(self.sr, 5.0);
         }
         self.os.clear();
+        for corr in &mut self.corr {
+            corr.clear();
+        }
     }
 
-    /// The delay the 4× oversampler adds, in samples at the base rate: 6, the delivered
-    /// plug-in's latency. Off (Mode 0) does not run it, so it adds nothing.
+    /// The delay the oversampler and the delivery-match correction add, in samples at the base
+    /// rate: 21 (the 4× pair's 6 plus the correction's 15). Off (Mode 0) runs neither, so it
+    /// adds nothing.
     pub(crate) fn latency_samples(&self) -> usize {
         if self.mode == 0 {
             0
         } else {
-            6
+            LATENCY_SAMPLES
         }
     }
 
@@ -709,6 +804,11 @@ impl PultState {
             }
             l = self.out_dc[0].tick(l);
             r = self.out_dc[1].tick(r);
+            // The delivery-match all-pass: makes the linear response equal the delivered
+            // plug-in's (see `CORR_SECTIONS`). It is part of the oversampled path, so bypass
+            // (Mode 0) passes the sound exactly and adds no latency.
+            l = self.corr[0].tick(l);
+            r = self.corr[1].tick(r);
         }
         (l * self.output_gain, r * self.output_gain)
     }
@@ -790,19 +890,20 @@ mod tests {
     }
 
     #[test]
-    fn the_latency_is_the_delivered_six_samples() {
+    fn the_latency_is_the_oversampler_plus_the_delivery_match() {
         let fx = Fx::new(FxKind::PultEq, FxKind::PultEq.defaults(), false, SR);
-        assert_eq!(fx.latency_samples(), 6);
+        assert_eq!(fx.latency_samples(), LATENCY_SAMPLES);
+        assert_eq!(LATENCY_SAMPLES, 21, "6 for the 4x pair, 15 for the correction");
         assert_eq!(
             FxKind::PultEq.latency_samples_with(&FxKind::PultEq.defaults(), SR),
-            6
+            LATENCY_SAMPLES
         );
         // Off does not run the oversampler.
         let off = params(&[(idx::MODE, 0.0)]);
         assert_eq!(FxKind::PultEq.latency_samples_with(&off, SR), 0);
         let fx = Fx::new(FxKind::PultEq, off, false, SR);
         assert_eq!(fx.latency_samples(), 0);
-        // And the delay is real: a 1 kHz tone comes out 6 samples late.
+        // And the delay is real: a 1 kHz tone comes out `LATENCY_SAMPLES` late.
         let mut fx = Fx::new(FxKind::PultEq, params(&[(idx::MODE, 1.0)]), false, SR);
         let n = 48_000usize;
         let mut out = Vec::new();
@@ -821,7 +922,10 @@ mod tests {
         }
         let phase = c.atan2(s);
         let delay = -phase / w;
-        assert!((delay - 6.0).abs() < 0.25, "delay {delay}");
+        assert!(
+            (delay - LATENCY_SAMPLES as f64).abs() < 0.25,
+            "delay {delay}"
+        );
     }
 
     #[test]

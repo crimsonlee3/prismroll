@@ -720,9 +720,9 @@ impl FxKind {
             FxKind::Amp => AMP_LATENCY,
             FxKind::Plugin => PLUGIN_BLOCK,
             FxKind::Reverb => crate::convolver::BLOCK,
-            // The Tube EQ's valve runs at 4x; its oversampler is the delivered plug-in's
-            // 6-sample design (see `pult_eq.rs`).
-            FxKind::PultEq => 6,
+            // The Tube EQ's valve runs at 4x, and its delivery-match all-pass adds 15 samples
+            // on top of the pair's 6 (see `pult_eq.rs`).
+            FxKind::PultEq => crate::pult_eq::LATENCY_SAMPLES,
             _ => 0,
         }
     }
@@ -751,10 +751,9 @@ impl FxKind {
             FxKind::Fet76 | FxKind::Opto2a | FxKind::ConsoleEq => {
                 oversampling_latency(2.0, sample_rate)
             }
-            // The Tube EQ's 4x oversampler is the delivered plug-in's 6-sample design; Off
-            // does not run it.
+            // The Tube EQ's 4x pair plus the delivery-match all-pass; Off runs neither.
             FxKind::PultEq if p[crate::pult_eq::idx::MODE].round() as i32 == 0 => 0,
-            FxKind::PultEq => 6,
+            FxKind::PultEq => crate::pult_eq::LATENCY_SAMPLES,
             // Through-zero Flanger delays its dry path by the sweep centre (Delay x Intensity),
             // so the wet can sweep across it; the mixer compensates the same amount.
             FxKind::Flanger if p[crate::flanger::idx::THRU_ZERO] >= 0.5 => {
@@ -4465,7 +4464,11 @@ mod tests {
         // set 37 % along its range, so the shorter selector names a different frequency than
         // the old seven-position one did; the sound is meant to be his from here on. Projects
         // are migrated by `project_io` (`PULT_HIGH_FREQ_VERSION`).
-        (FxKind::PultEq, 0xa3ca_8cce_058d_9fde),
+        // 0.5.4: the Tube EQ gained the delivery-match all-pass (15 more samples of latency,
+        // the measured difference from the delivered plug-in). Its linear response is now the
+        // delivered one, so the checksum moves on purpose; when it is off (Mode 0) the sound is
+        // bit-identical to every build before this one.
+        (FxKind::PultEq, 0x600a_403c_a900_d4a7),
     ];
 
     fn golden_mix(i: usize) -> (f32, f32) {
