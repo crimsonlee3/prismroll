@@ -1623,6 +1623,16 @@ impl eframe::App for App {
                 menus::WindowCmd::BringAllToFront => egui::ViewportCommand::Focus,
             });
         }
+        // Keep loading the project's plug-ins in the background after it opens (a handful at a
+        // time, see `preload`), so the rack is ready without a burst of sandboxed child
+        // processes on the first block. Stops as soon as nothing is pending.
+        if crate::hosted_plugins::pending() > 0 && !self.project.tracks.is_empty() {
+            let rate = self
+                .sync
+                .as_ref()
+                .map_or(48_000.0, |sync| sync.engine.sample_rate() as f32);
+            crate::hosted_plugins::preload(rate);
+        }
         tracks_area::poll_normalize(&ctx, &mut self.project, &mut self.ui);
         smart_tempo::poll(&ctx, &mut self.project, &mut self.ui);
         flex_edit::poll(&ctx, &mut self.project, &mut self.ui);

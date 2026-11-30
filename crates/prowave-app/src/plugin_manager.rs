@@ -230,21 +230,20 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry) -> bool {
             Menus::Only => {}
         });
         cell(ui, widths[5], |ui| {
-            // Q30: off keeps today's in-process path (GPU, the window's own drawing); on runs
-            // the plug-in in a process of its own, where a crash costs its slot, not the
-            // session. Remembered with the other plug-in preferences.
+            // Q30, inverted: every plug-in runs inside Pro Wave by default, as in Logic, because
+            // the per-block round trip through a child process could not play a fifty-plug-in
+            // project. Ticking this gives one plug-in a process of its own, where a crash costs
+            // its slot and not the session.
             if let Some(info) = &entry.plugin {
-                // The policy is a process of its own (a crash costs the slot, not the session);
-                // ticking this is the one plug-in that gives that up, for its window.
-                let mut inside = crate::plugin_products::in_process_asked(info);
+                let mut sandboxed = crate::plugin_products::sandbox_asked(info);
                 if ui
-                    .checkbox(&mut inside, "In-process")
+                    .checkbox(&mut sandboxed, tr("Sandbox"))
                     .on_hover_text(tr(
-                        "Every plug-in runs in a process of its own, so a crash costs its slot and not the session. Tick this for a plug-in whose window needs the GPU path: it then runs inside Pro Wave, where a crash ends the session.",
+                        "Every plug-in runs inside Pro Wave, as in a DAW. Tick this to run one in a process of its own: a crash then costs its slot, not the session.",
                     ))
                     .changed()
                 {
-                    crate::hosted_plugins::set_in_process_now(info, inside);
+                    crate::hosted_plugins::set_in_process_now(info, !sandboxed);
                 }
             }
         });
@@ -344,7 +343,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     if ui
                         .add_enabled(!scanning, egui::Button::new(tr("Sandbox all")))
                         .on_hover_text(tr(
-                            "Every plug-in back to a process of its own: a crash then costs its slot, not the session.",
+                            "Every plug-in into a process of its own: a crash then costs its slot, not the session.",
                         ))
                         .clicked()
                     {
@@ -353,7 +352,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     if ui
                         .add_enabled(!scanning, egui::Button::new(tr("In-process all")))
                         .on_hover_text(tr(
-                            "Every installed plug-in inside Pro Wave. Only for a vendor whose windows do not draw in their own process: a crash then ends the session.",
+                            "Every installed plug-in back inside Pro Wave, as in a DAW.",
                         ))
                         .clicked()
                     {
@@ -754,12 +753,13 @@ mod tests {
         h.record_widgets();
         h.settle(|ui| show(ui.ctx(), &p, &mut s));
         assert!(
-            h.find_label_rect("In-process").is_some(),
+            h.find_label_rect("Sandbox").is_some(),
             "the row carries the process switch"
         );
         assert!(
-            !crate::plugin_products::in_process_asked(&vst),
-            "and it starts on the policy: sandboxed"
+            crate::plugin_products::in_process_asked(&vst)
+                && !crate::plugin_products::sandbox_asked(&vst),
+            "and it starts on the policy: in-process"
         );
     }
 

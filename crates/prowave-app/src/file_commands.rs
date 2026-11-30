@@ -466,6 +466,13 @@ impl App {
         self.history.reset(&self.project);
         // A project is open now, so the Project Chooser has done its job.
         self.ui.chooser = None;
+        // Start every plug-in the project uses, as a DAW does, so the inserts are working when
+        // the project is up instead of loading one at a time as playback reaches them.
+        let rate = self
+            .sync
+            .as_ref()
+            .map_or(48_000.0, |sync| sync.engine.sample_rate() as f32);
+        crate::hosted_plugins::preload(rate);
     }
 }
 

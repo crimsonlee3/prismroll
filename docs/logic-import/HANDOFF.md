@@ -47,7 +47,11 @@ rm -rf "$APP" "$ZIP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ICNS" "$APP/Contents/Resources/prowave.icns"; cp "$BIN" "$APP/Contents/MacOS/prowave"
 # Info.plist: CFBundleExecutable=prowave, CFBundleIdentifier=studio.prowave.app,
 # CFBundleShortVersionString=CFBundleVersion=$V, LSMinimumSystemVersion=11.0,
-# NSHighResolutionCapable=true, NSMicrophoneUsageDescription="Pro Wave records audio from your inputs."
+# NSHighResolutionCapable=true, NSMicrophoneUsageDescription="Pro Wave records audio from your inputs.",
+# and the folder-access reasons macOS asks for when a plug-in reads its own files
+# (NSDownloadsFolderUsageDescription, NSDocumentsFolderUsageDescription,
+# NSDesktopFolderUsageDescription) — without them the prompt is an unlabelled interruption
+# mid-load.
 # The entitlement lets the system's plug-in host instantiate third-party AUs; without it every
 # one of them fails with -3000 and the inserts pass the sound through (see POST-0.5.1.md).
 codesign --force --deep --sign - --entitlements "$REPO/dist/macos/prowave.entitlements" "$APP"

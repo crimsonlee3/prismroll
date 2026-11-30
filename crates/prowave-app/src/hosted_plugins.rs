@@ -733,7 +733,12 @@ fn slot_numbers(info: &PluginInfo) -> Vec<u32> {
 /// The Plugin Manager's "Sandbox all": every plug-in follows the policy again — the explicit
 /// in-process choices are cleared and the loaded slots go back into their own process.
 pub fn sandbox_all() {
-    crate::plugin_products::clear_in_process_choices();
+    // Every plug-in in the rack asks for a process of its own, then the loaded ones follow.
+    let infos: Vec<PluginInfo> = {
+        let rack = rack();
+        rack.slots.iter().map(|slot| slot.info.clone()).collect()
+    };
+    crate::plugin_products::ask_all_sandboxed(&infos);
     // The numbers are taken before any `set_in_process` call: a `for` keeps its iterator's
     // temporaries alive for the whole loop, and that temporary is the rack's lock.
     let numbers: Vec<u32> = {
@@ -845,7 +850,7 @@ pub fn refused(plugin: u32) -> bool {
 }
 
 /// How many plug-in starts run at once: Settings > Audio > Processing > Processing Threads.
-static LOAD_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
+static LOAD_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(4);
 
 /// The most plug-in starts that may run at once (1..=8).
 pub fn load_threads() -> usize {
@@ -873,6 +878,41 @@ fn fresh_loads(rack: &Rack) -> usize {
         .filter(|slot| {
             slot.loading
                 .is_some_and(|started| started.elapsed() < LOAD_TIMEOUT)
+        })
+        .count()
+}
+
+/// Starts loading every plug-in the project put in the rack, so the inserts work when the
+/// project opens instead of on the block each one is first played. As in Logic, where the
+/// plug-ins are already running by the time the window is up.
+///
+/// The load limit still applies: this asks each slot once, and the caller keeps calling while
+/// [`pending`] is above zero.
+pub fn preload(sample_rate: f32) {
+    let rate = if sample_rate.is_finite() && sample_rate > 0.0 {
+        sample_rate
+    } else {
+        48_000.0
+    };
+    let numbers: Vec<u32> = {
+        let rack = rack();
+        (1..=rack.slots.len() as u32).collect()
+    };
+    for number in numbers {
+        let _ = processor(number, rate);
+    }
+}
+
+/// How many rack slots still have to load: not ready, not disabled, not failed, not started.
+pub fn pending() -> usize {
+    let rack = rack();
+    rack.slots
+        .iter()
+        .filter(|slot| {
+            slot.instance.is_none()
+                && !slot.disabled
+                && slot.error.is_none()
+                && slot.loading.is_none()
         })
         .count()
 }
@@ -2004,33 +2044,34 @@ mod tests {
     /// Q30: asking for a plug-in's own process puts it there — the slot made afterwards takes the
     /// choice, and the slots loaded now follow it.
     #[test]
-    fn a_plug_in_is_sandboxed_by_default_and_only_an_explicit_choice_moves_it() {
+    fn a_plug_in_runs_in_process_by_default_and_only_an_explicit_choice_sandboxes_it() {
+        let _slot_tests = slot_tests();
         let _prefs = crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
         let mut vst = info("bx_crispytuner");
         vst.format = Format::Vst3;
         vst.id = "org.test.bx-crispytuner".to_string();
         let loaded = add(&vst, None);
         assert!(
-            !in_process(loaded),
-            "the policy is a process of its own: a new insert is sandboxed"
+            in_process(loaded),
+            "in-process is the policy, as in a DAW: a new insert runs inside Pro Wave"
         );
-        crate::plugin_products::set_in_process_asked(&vst, true);
+        crate::plugin_products::set_in_process_asked(&vst, false);
         let later = add(&vst, None);
         assert!(
-            in_process(later),
-            "a slot made after the explicit choice runs in-process"
-        );
-        set_in_process_now(&vst, true);
-        assert!(
-            in_process(loaded),
-            "and the slot that was already loaded follows it"
+            !in_process(later),
+            "a slot made after the explicit sandbox choice runs in its own process"
         );
         set_in_process_now(&vst, false);
         assert!(
             !in_process(loaded),
-            "clearing the choice puts the plug-in back on the policy: sandboxed"
+            "and the slot that was already loaded follows it"
         );
-        crate::plugin_products::set_in_process_asked(&vst, false);
+        set_in_process_now(&vst, true);
+        assert!(
+            in_process(loaded),
+            "clearing the choice puts the plug-in back on the policy: in-process"
+        );
+        crate::plugin_products::set_in_process_asked(&vst, true);
     }
 
     /// The policy change re-applies to what is already loaded: "Sandbox all" clears every
@@ -2038,6 +2079,7 @@ mod tests {
     /// moves the catalog's plug-ins in, for a vendor whose windows do not draw in a child.
     #[test]
     fn the_policy_reapplies_to_the_plug_ins_already_loaded() {
+        let _slot_tests = slot_tests();
         let _prefs = crate::plugin_products::prefs_for_tests(crate::plugin_products::Prefs::default());
         let mut a = info("bx_crispytuner");
         a.format = Format::Vst3;
@@ -2047,27 +2089,27 @@ mod tests {
         b.id = "aumu:NUW :Snic".to_string();
         let first = add(&a, None);
         let second = add(&b, None);
-        assert!(!in_process(first) && !in_process(second), "sandboxed by default");
-
-        in_process_all(&[a.clone(), b.clone()]);
-        assert!(
-            in_process(first) && in_process(second),
-            "In-process all moves the loaded slots in"
-        );
-        assert!(
-            crate::plugin_products::in_process_asked(&a)
-                && crate::plugin_products::in_process_asked(&b),
-            "and records the choice"
-        );
+        assert!(in_process(first) && in_process(second), "in-process by default");
 
         sandbox_all();
         assert!(
             !in_process(first) && !in_process(second),
-            "Sandbox all puts them back on the policy"
+            "Sandbox all gives every plug-in a process of its own"
         );
         assert!(
-            !crate::plugin_products::in_process_asked(&a)
-                && !crate::plugin_products::in_process_asked(&b),
+            crate::plugin_products::sandbox_asked(&a)
+                && crate::plugin_products::sandbox_asked(&b),
+            "and records the choice"
+        );
+
+        in_process_all(&[a.clone(), b.clone()]);
+        assert!(
+            in_process(first) && in_process(second),
+            "In-process all puts them back on the policy"
+        );
+        assert!(
+            !crate::plugin_products::sandbox_asked(&a)
+                && !crate::plugin_products::sandbox_asked(&b),
             "and forgets the choices"
         );
     }
