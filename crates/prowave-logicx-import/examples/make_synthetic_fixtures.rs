@@ -275,7 +275,7 @@ fn reversed(code: &str) -> [u8; 4] {
 /// The layout is the one measured in Logic 11 saves (`CAP-L2`: destination 0x23 = Bus 2, level
 /// 0x00 = -inf; `CAP-L3`: the same send turned up to 0x5a = 0 dB) and in the reference
 /// converter's `routing-donors.bin`. Record offsets: `+0x0c` owning strip (`ordinal << 16`),
-/// `+0x12` slot, `+0x35` level, `+0x38` destination (`0x21 + N` for Bus N), `+0x3f` the level
+/// `+0x12` slot, `+0x35` level, `+0x38` destination (the bus number), `+0x3f` the level
 /// repeated, `+0x40` (payload + 0x1c) the constant 0x40 every capture carries.
 fn send_record(strip: u32, slot: u16, bus: u16, level: u8) -> Vec<u8> {
     let mut raw = vec![0u8; 36];
@@ -291,7 +291,7 @@ fn send_record(strip: u32, slot: u16, bus: u16, level: u8) -> Vec<u8> {
     put_u16(&mut pay, 0x0a, 0x1235);
     pay[0x10] = 1;
     pay[0x11] = level;
-    pay[0x14] = 0x21 + bus as u8;
+    pay[0x14] = bus as u8;
     pay[0x1b] = level;
     pay[0x1c] = 0x40;
     put_u32(&mut raw, 0x1c, pay.len() as u32);
@@ -300,12 +300,12 @@ fn send_record(strip: u32, slot: u16, bus: u16, level: u8) -> Vec<u8> {
 }
 
 /// Sets a strip's routing the way Logic 11 stores it: `output` at payload + 0x5c (`0` = Stereo
-/// Out, `0x10 + N` = Bus N, `0xffff` = No Output), an Aux's input at payload + 0x5e
-/// (`0x0f + N` = Bus N), and the active flags at payload + 0x18/+0x19.
+/// Out, the bus number for a bus, `0xffff` = No Output), an Aux's input at payload + 0x5e (the
+/// bus number it listens to), and the active flags at payload + 0x18/+0x19.
 fn route_strip(strip: &mut [u8], output: u16, aux_in: Option<u16>, active: bool) {
     put_u16(strip, 36 + 0x5c, output);
     if let Some(bus) = aux_in {
-        put_u16(strip, 36 + 0x5e, 0x0f + bus);
+        put_u16(strip, 36 + 0x5e, bus);
     }
     strip[36 + 0x18] = u8::from(active);
     strip[36 + 0x19] = u8::from(active);
@@ -982,14 +982,14 @@ fn main() {
     // Track 1: plays into Bus 1, so the Bus-1 Aux hears it as well as track 0's send.
     let keys = strip_index(&routing, 38);
     set_strip_uuid(&mut routing[keys], &keys_uuid);
-    route_strip(&mut routing[keys], 0x10 + 1, None, true);
+    route_strip(&mut routing[keys], 1, None, true);
     // Track 2: Stereo Out, one side-chain feed to Bus 7 (0 dB, no Aux on Bus 7).
     let gtr = strip_index(&routing, 0);
     route_strip(&mut routing[gtr], 0, None, true);
     // Aux 1: listens to Bus 1 and outputs to Bus 3. Aux 2: listens to Bus 3, Stereo Out.
     let aux1 = strip_index(&routing, 35);
     routing[aux1][..4].copy_from_slice(b"OCuA");
-    route_strip(&mut routing[aux1], 0x10 + 3, Some(1), true);
+    route_strip(&mut routing[aux1], 3, Some(1), true);
     routing[aux1][0xbd..0xbd + 16].copy_from_slice(&aux1_uuid);
     let aux2 = strip_index(&routing, 36);
     route_strip(&mut routing[aux2], 0, Some(3), true);

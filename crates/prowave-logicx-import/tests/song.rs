@@ -485,9 +485,9 @@ fn reads_a_tracks_output_and_its_two_sends_with_their_levels() {
     assert_eq!(db(0x1b), -20.5);
     assert_eq!(db(0x4b), -3.0);
     assert_eq!(db(0x7f), 6.0);
-    // Track 1 (Keys, strip 38) plays into Bus 1.
+    // Track 1 (Keys, strip 38) plays into Bus 1, which Logic writes as the number itself.
     let keys = strip(38);
-    assert_eq!((keys.output, keys.output_bus()), (0x11, Ok(1)));
+    assert_eq!((keys.output, keys.output_bus()), (1, Ok(1)));
 }
 
 #[test]
@@ -505,7 +505,7 @@ fn reads_an_aux_strip_fed_by_a_bus_that_two_tracks_feed() {
     assert_eq!(reverb.kind, prowave_logicx_import::song::StripKind::Aux);
     assert!(reverb.active);
     assert_eq!(reverb.aux_bus, Some(1));
-    assert_eq!((reverb.output, reverb.output_bus()), (0x13, Ok(3)));
+    assert_eq!((reverb.output, reverb.output_bus()), (3, Ok(3)));
     let feeds: Vec<u32> = song
         .strips
         .iter()

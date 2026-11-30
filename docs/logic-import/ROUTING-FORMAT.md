@@ -21,14 +21,23 @@ saves: `test 3.logicx`, `CAP-L1`, `CAP-L2`, `CAP-L3`, `CAP-L10` (the captures on
 | strip kind | `+0x28` | `+0x04` | `0x40` Audio, `0x41`/`0x49` Input, `0x42` Aux, `0x43` Instrument, `0x44`/`0x4c` Output, `0x45` Bus, `0x46` Master. `test 3` has 281 strips of these kinds plus 13 50-byte `OCuA` array markers (kind `0xff`, skipped). |
 | active | `+0x3c`, `+0x3d` | `+0x18`, `+0x19` | `1,1` when the strip is in use. `test 3` Aux 1/Aux 2 are `0,0`; `CAP-L10` Aux 1/2/3 are `1,1`. The mixer pre-allocates Aux 1/Aux 2, Inputs and Outputs inactive. |
 | name | `+0x60` | `+0x3c` | 16-byte NUL-padded; the mixer name is the `ivnE` name when the strip is linked. |
-| **output** | `+0x80` | `+0x5c` | `0` = Stereo Out; `0x10 + N` = Bus N (`0x11` is Bus 1 in `CAP-L1` Audio 1); `0xffff` = No Output (every Input and Bus strip in both projects). |
-| **Aux input** | `+0x82` | `+0x5e` | For an Aux: `0x0f + N` = Bus N (`0x10` Bus 1, `0x13` Bus 3 in `CAP-L10`); `0xffff` = no input (inactive Aux, or an Aux with nothing assigned). On other kinds the same bytes are the recording input, not a bus. |
+| **output** | `+0x80` | `+0x5c` | `0` = Stereo Out; **the bus number itself** (`5` is Bus 5); `0xffff` = No Output (every Input and Bus strip in both projects). |
+| **Aux input** | `+0x82` | `+0x5e` | For an Aux: **the bus number it listens to** (`8` Bus 8, `18` Bus 18); `0`/`0xffff` = no input (inactive Aux, or an Aux with nothing assigned). On other kinds the same bytes are the recording input, not a bus. |
 | strip array | `nCuA` header | | Logic's strip pool is a dense array; the strip ordinal used by the `UCuA` records is `record + 0x08 >> 16`. |
 
 **Identity.** A track and its strip are matched by the Environment channel number, not by file
 order: the `ivnE` object stores a 1-based channel number at the end of its name field
 (`name_end`, `song.rs::environment_channel`), and the strip's ordinal is that number minus one
 (commit `b8a9d68`). The fixture links by UUID; real Logic 11 links by number.
+
+**Correction (2026-11-30): the bus fields are plain numbers.** The `0x10 + N` / `0x0f + N` /
+`0x21 + N` bases above were measured on the reference converter's captures, which it wrote
+itself — not on a save Logic wrote. Across the 33 projects in `~/Music/Logic` (142 send
+records, every Aux input, every track output) the field holds the bus **number** directly:
+outputs 5/6/7/8, Aux inputs 8/9/11/18, sends 2/10/12/21. Reading them with the old base
+arithmetic dropped *every* send (142 of them) and left every Aux "listening to no bus", which
+is why a Pro Wave import had no reverb returns and no bus feeds. The reader now reads the
+number; `SYNTHETIC_routing.logicx` carries the same numbers.
 
 **Bus strips are not channels.** Kind `0x45` (`Bus 1` … `Bus 256`) are routing definitions: they
 have No Output, no fader of their own and never appear in the arrange. They are read as strips
@@ -47,7 +56,7 @@ or 2; a send has class 0. One send per record; the record's slot orders them.
 | magic | `+0x2e` | `+0x0a` | `0x1235` |
 | owning strip | `+0x0c` | | ordinal `<< 16` |
 | slot | `+0x12` | | `0`, `1`, … (send slots are their own space; a plug-in insert's raw slot is 1-based + 1 and starts at 2) |
-| **destination** | `+0x38` | `+0x14` | `0x21 + N` = Bus N (`0x23` = Bus 2) |
+| **destination** | `+0x38` | `+0x14` | **the bus number itself** (`2` = Bus 2, `10` = Bus 10) |
 | **level** | `+0x35` | `+0x11` | Logic fader byte: `0` = −inf, `0x5a` = 0 dB, `0x7f` = +6 dB |
 | level again | `+0x3f` | `+0x1b` | same byte as `+0x35` in every measured record |
 | constant | `+0x40` | `+0x1c` | `0x40` in every measured record (donor and `CAP-L2`/`CAP-L3`); meaning unknown, not used |

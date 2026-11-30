@@ -349,11 +349,11 @@ pub struct Strip {
     /// pre-allocates Aux 1/Aux 2, Inputs and Outputs inactive; an inactive strip is not part of
     /// the project's mixer.
     pub active: bool,
-    /// Where the strip's signal goes: `0` is Stereo Out, `0x10 + N` is Bus N, `0xffff` is "No
-    /// Output" (an Input or Bus strip). [`Strip::output_bus`] turns it into a bus number.
+    /// Where the strip's signal goes: `0` is Stereo Out, `1..=256` is that bus number, and
+    /// `0xffff` is "No Output" (an Input or Bus strip). [`Strip::output_bus`] reads it.
     pub output: u16,
-    /// For an Aux strip, the bus it listens to (`0x0f + N`), as a bus number. `None` for every
-    /// other strip, and for an Aux with no input (`0xffff`, the inactive pre-allocated ones).
+    /// For an Aux strip, the bus it listens to, as a bus number. `None` for every other strip,
+    /// and for an Aux with no input (`0` or `0xffff`, the inactive pre-allocated ones).
     pub aux_bus: Option<u16>,
     /// The strip's sends, strongest slot first (Logic's own slot order).
     pub sends: Vec<Send>,
@@ -361,12 +361,17 @@ pub struct Strip {
 
 impl Strip {
     /// The bus this strip plays into (`0` is Stereo Out), or why the code is not understood.
-    /// Logic stores `0x10 + N` for Bus N and `0xffff` for "No Output", which Pro Wave has no
-    /// strip kind for.
+    ///
+    /// Logic 11 stores the bus **number** directly (`5` is Bus 5). The `0x10 + N` / `0x0f + N` /
+    /// `0x21 + N` forms in `docs/logic-import/ROUTING-FORMAT.md` came from the reference
+    /// converter's captures, not from a save Logic wrote: across the 33 projects in
+    /// `~/Music/Logic` every output, Aux input and send destination is a plain bus number
+    /// (outputs 5/6/7/8, Aux inputs 8/9/18/11, sends 10..21). Reading those as `N - base`
+    /// dropped every send and left every Aux listening to no bus.
     pub fn output_bus(&self) -> Result<u16, String> {
         match self.output {
             0 => Ok(0),
-            0x10..=0x110 => Ok(self.output - 0x10),
+            1..=256 => Ok(self.output),
             0xffff => Err("No Output".to_string()),
             other => Err(format!("unknown output code 0x{other:04x}")),
         }
@@ -817,11 +822,11 @@ fn plugin_inserts(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<
 ///
 /// A send is a `UCuA` record of exactly 80 bytes whose class (`payload + 0x04`) is 0, where a
 /// plug-in insert has class 1 or 2. The owning strip is the record's `+0x0c` ordinal, the slot
-/// is at `+0x12`, the destination is `+0x38 = 0x21 + N` (Bus N), and the level is Logic's fader
-/// byte at `+0x35` (repeated at `+0x3f`). This is the layout the reference converter measured
-/// against Logic 11 saves (`bus_writer.py`, KNOWN-BUGS 18) and it matches the one send in
-/// `CAP-L2`/`CAP-L3` and the `routing-donors.bin` capture: strip 2, slot 0, destination 0x23
-/// (Bus 2), level 0x00 (-inf, before it was turned up) then 0x5a (0 dB).
+/// is at `+0x12`, the destination bus is at `+0x38` (the number itself), and the level is
+/// Logic's fader byte at `+0x35` (repeated at `+0x3f`). The reference converter's captures
+/// (`bus_writer.py`) wrote `0x21 + N` there; a save Logic actually wrote does not — 142 send
+/// records across the 33 projects in `~/Music/Logic` all carry the plain bus number (2, 10, 12,
+/// 21, …), which the old base arithmetic turned into "no send".
 fn strip_sends(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<Send>> {
     let mut out: std::collections::HashMap<u32, Vec<Send>> = std::collections::HashMap::new();
     for r in records.iter().filter(|r| &r.tag == b"UCuA") {
@@ -836,13 +841,12 @@ fn strip_sends(records: &[Record<'_>]) -> std::collections::HashMap<u32, Vec<Sen
         let Some(slot) = u16_at(r.raw, 0x12) else {
             continue;
         };
-        let Some(bus) = u16_at(r.raw, 0x38).and_then(|code| code.checked_sub(0x21)) else {
+        let Some(bus) = u16_at(r.raw, 0x38).filter(|code| (1..=256).contains(code)) else {
             continue;
         };
-        // A send to no bus (0x21 - 0x21) is an empty slot, not a destination.
-        if !(1..=256).contains(&bus) {
-            continue;
-        }
+        // The destination is the bus number itself (`2` is Bus 2); `0`/`0xffff` is an empty
+        // slot, not a destination. See [`Strip::output_bus`] for why the old `0x21 + N` base
+        // does not appear in a save Logic wrote.
         let Some(level) = r.raw.get(0x35).copied() else {
             continue;
         };
@@ -969,12 +973,11 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
                             .is_some_and(|channel| channel == link.channel)
                 })
             };
-            // An Aux strip's input is `0x0f + N` for Bus N; `0xffff` is the inactive
-            // pre-allocated Aux, which is not part of the mixer.
+            // An Aux strip's input is the bus number itself; `0` and `0xffff` are the
+            // inactive pre-allocated Aux, which is not part of the mixer.
             let aux_bus = (kind == StripKind::Aux)
                 .then(|| u16_at(payload, 0x5e))
                 .flatten()
-                .and_then(|code| code.checked_sub(0x0f))
                 .filter(|bus| (1..=256).contains(bus));
             Some(Strip {
                 ordinal,
