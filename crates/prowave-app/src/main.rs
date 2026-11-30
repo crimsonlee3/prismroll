@@ -69,6 +69,7 @@ mod pattern;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
+mod plugin_status;
 mod plugin_products;
 mod plugins;
 mod project_io;
@@ -201,6 +202,8 @@ pub struct UiState {
     pub track_dialog: Option<track_dialogs::TrackDialog>,
     /// Track > Rename Selected Tracks…: the one pattern for every selected track.
     pub bulk_rename: Option<track_dialogs::BulkRename>,
+    /// Window > Plug-in Status: the rack's plug-ins and what the host made of them.
+    pub show_plugin_status: bool,
     /// Logic's Create New Track dialog (the + above the track headers).
     pub new_track: new_track_dialog::NewTrackDialog,
     /// Track > Create Track Stack…: the dialog choosing the kind of stack.
@@ -388,6 +391,7 @@ impl UiState {
             settings_tab: None,
             track_dialog: None,
             bulk_rename: None,
+            show_plugin_status: false,
             new_track: Default::default(),
             stack_dialog: Default::default(),
             quick_sampler_ask: None,
@@ -2151,6 +2155,7 @@ impl eframe::App for App {
             self.restart_audio(prefs);
         }
         track_dialogs::show(&ctx, &mut self.project, &mut self.ui);
+        plugin_status::show(&ctx, &mut self.ui);
         new_track_dialog::show(&ctx, &mut self.project, &mut self.ui);
         stack_dialog::show(&ctx, &mut self.project, &mut self.ui);
         // The Optimized / Original question for a sample dropped on an instrument track.

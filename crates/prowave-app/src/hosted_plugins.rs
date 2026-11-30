@@ -74,6 +74,10 @@ struct Slot {
     /// dropped and the slot will not load again until it is enabled (a chain build that asks
     /// for it gets a pass-through), while `saved` keeps its settings for the day it comes back.
     disabled: bool,
+    /// Whether the plug-in accepted the state the project saved (`None` when it had none). A
+    /// plug-in that refuses it runs on its defaults, which is invisible in the mixer unless it
+    /// is looked at: the Plug-in Status window (Window menu) lists it.
+    state_applied: Option<bool>,
     /// Run this plug-in inside Pro Wave, as Logic does. In-process is the default because that
     /// is what gives a plug-in its GPU path and avoids a process round-trip per 128-frame
     /// block; the price is that a crash takes Pro Wave with it, so a plug-in can be put in a
@@ -268,6 +272,7 @@ pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
         rate: 0.0,
         loading: None,
         disabled: false,
+        state_applied: None,
         saved,
         error: None,
         pending_editor: None,
@@ -578,9 +583,9 @@ fn finish_load(
     slot.rate = sample_rate;
     match outcome {
         Ok(instance) => {
-            if let Some(state) = &state {
-                instance.load_state(state);
-            }
+            slot.state_applied = state
+                .as_ref()
+                .map(|state| instance.load_state(state));
             slot.instance = Some(instance);
             slot.error = None;
             slot.refused = false;
@@ -848,6 +853,48 @@ pub fn set_load_threads(n: usize) {
 /// Plug-in starts in flight (for tests and the settings window).
 pub fn active_loads() -> usize {
     ACTIVE_LOADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One plug-in in the rack, as the Plug-in Status window shows it.
+#[derive(Clone, Debug)]
+pub struct SlotStatus {
+    /// The number the project's inserts use.
+    pub plugin: u32,
+    pub name: String,
+    pub vendor: String,
+    pub format: crate::hosted_plugins::Format,
+    pub instrument: bool,
+    pub in_process: bool,
+    pub loaded: bool,
+    pub loading: bool,
+    pub disabled: bool,
+    pub attempts: u32,
+    pub error: Option<String>,
+    /// `Some(true)` the saved state was accepted, `Some(false)` refused, `None` no state.
+    pub state_applied: Option<bool>,
+}
+
+/// Every plug-in in the rack, in slot order (the Plug-in Status window).
+pub fn status() -> Vec<SlotStatus> {
+    let rack = rack();
+    rack.slots
+        .iter()
+        .enumerate()
+        .map(|(i, slot)| SlotStatus {
+            plugin: i as u32 + 1,
+            name: slot.info.name.clone(),
+            vendor: slot.info.vendor.clone(),
+            format: slot.info.format,
+            instrument: slot.info.instrument,
+            in_process: slot.in_process,
+            loaded: slot.instance.is_some(),
+            loading: slot.loading.is_some(),
+            disabled: slot.disabled,
+            attempts: slot.attempts,
+            error: slot.error.clone(),
+            state_applied: slot.state_applied,
+        })
+        .collect()
 }
 
 /// Whether a start of plug-in `plugin` is still in flight: its thread has not finished, so it is
@@ -1722,6 +1769,7 @@ mod tests {
             rate: 0.0,
             loading: None,
             disabled: false,
+            state_applied: None,
             saved: Some(vec![9]),
             error: error.map(str::to_string),
             pending_editor: None,

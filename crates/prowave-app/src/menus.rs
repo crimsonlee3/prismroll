@@ -297,6 +297,7 @@ const WINDOW: &[&str] = &[
     "Mixer",
     "Show Musical Typing",
     "Plugin Manager",
+    "Plug-in Status",
     "Import Report",
     "Video",
     "-",
@@ -549,6 +550,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
         "Plugin Manager" => true,
+        "Plug-in Status" => true,
         // Window > Import Report: there is a report only after a Logic project import.
         "Import Report" => s.last_import.is_some(),
         // Window: the update loop applies these, so they always work.
@@ -774,6 +776,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             }
         }
         "Plugin Manager" => s.show_plugin_manager = true,
+        // Window > Plug-in Status: what became of every hosted plug-in in the rack.
+        "Plug-in Status" => s.show_plugin_status = !s.show_plugin_status,
         // Window > Import Report: what the last Logic project import did, in full.
         "Import Report" => s.show_import_report = true,
         "Select All" => s.tracks.select_all(p),
@@ -1506,7 +1510,7 @@ mod tests {
                     s.track_dialog.is_some(),
                     p.tracks.get(p.selected_track).is_some_and(|t| t.rec),
                     (s.show_groups, s.typing.open, s.show_plugin_manager),
-                    s.bulk_rename.is_some(),
+                    (s.bulk_rename.is_some(), s.show_plugin_status),
                 ),
                 (
                     s.tracks.show_tempo,
