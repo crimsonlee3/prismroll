@@ -1481,3 +1481,4 @@ instrument = instrument
 effect = efekt
 disabled = wyłączona
 {} attempts = próby: {}
+Retry = Ponów

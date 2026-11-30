@@ -1481,3 +1481,4 @@ instrument = instrumento
 effect = epekto
 disabled = naka-disable
 {} attempts = {} pagtatangka
+Retry = Subukan muli

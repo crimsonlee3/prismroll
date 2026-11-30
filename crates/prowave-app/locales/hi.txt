@@ -1481,3 +1481,4 @@ instrument = वाद्य
 effect = प्रभाव
 disabled = अक्षम
 {} attempts = {} प्रयास
+Retry = फिर कोशिश करें

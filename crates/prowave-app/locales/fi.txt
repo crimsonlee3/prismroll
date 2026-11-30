@@ -1481,3 +1481,4 @@ instrument = soitin
 effect = tehoste
 disabled = pois käytöstä
 {} attempts = {} yritystä
+Retry = Yritä uudelleen

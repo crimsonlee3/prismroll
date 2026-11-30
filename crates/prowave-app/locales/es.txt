@@ -1481,3 +1481,4 @@ instrument = instrumento
 effect = efecto
 disabled = desactivado
 {} attempts = {} intentos
+Retry = Reintentar

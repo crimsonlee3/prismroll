@@ -1481,3 +1481,4 @@ instrument = インストゥルメント
 effect = エフェクト
 disabled = 無効
 {} attempts = 試行 {} 回
+Retry = 再試行

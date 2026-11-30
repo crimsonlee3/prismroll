@@ -1481,3 +1481,4 @@ instrument = Instrument
 effect = Effekt
 disabled = deaktiviert
 {} attempts = {} Versuche
+Retry = Erneut versuchen

@@ -20,7 +20,14 @@ pub fn show(ctx: &egui::Context, s: &mut crate::UiState) {
         .default_width(620.0)
         .open(&mut open)
         .show(ctx, |ui| {
-            ui.label(trf("{} in the rack", &[&rows.len()]));
+            ui.horizontal(|ui| {
+                ui.label(trf("{} in the rack", &[&rows.len()]));
+                // A start that timed out is not retried on its own; this gives every refused
+                // plug-in another chance without reopening the project.
+                if ui.button(tr("Retry")).clicked() {
+                    hosted_plugins::retry_refused();
+                }
+            });
             ui.separator();
             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                 for row in &rows {

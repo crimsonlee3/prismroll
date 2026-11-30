@@ -480,6 +480,8 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
         let mut rack = rack();
         let index = (plugin as usize).checked_sub(1)?;
         let generation = rack.generation;
+        // Counted before the slot is borrowed mutably, from the same lock.
+        let fresh = fresh_loads(&rack);
         let slot = rack.slots.get_mut(index)?;
         // Disabled (Q17): nothing is loaded and nothing is started, whoever asks.
         if slot.disabled {
@@ -513,11 +515,16 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
                 slot.checked = Some(generation);
             }
             Some(Load::Nothing)
-        } else if active_loads() >= load_threads() {
+        } else if fresh >= load_threads() {
             // Settings > Audio > Processing: how many plug-ins may start at once. A project
             // with fifty inserts asked for fifty starts in one block, and the run of sandboxed
             // child processes starved the audio thread (the underruns Traven heard). A slot
             // that cannot start this block is deferred, not failed: the next block asks again.
+            //
+            // Only *fresh* starts are counted: a plug-in whose start hangs (a Waves shell, a
+            // plug-in waiting on a licence server) keeps its thread alive past the timeout, and
+            // counting it forever meant two hung plug-ins blocked every other plug-in in the
+            // project from ever loading — the whole rack passing the sound through.
             Some(Load::Nothing)
         } else {
             slot.attempts = slot.attempts.saturating_add(1);
@@ -549,11 +556,15 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
             }
             #[cfg(not(test))]
             {
-                ACTIVE_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 std::thread::spawn(move || {
-                    let outcome = load_as(&info, sample_rate, in_process);
+                    // A panic in a plug-in's own loader must not leave the slot "loading"
+                    // forever (it would then stop counting after the timeout anyway, but the
+                    // slot would never say why): mark it as failed.
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        load_as(&info, sample_rate, in_process)
+                    }))
+                    .unwrap_or_else(|_| Err(host::Error::Refused("load panicked")));
                     finish_load(index, &info, sample_rate, saved, outcome);
-                    ACTIVE_LOADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                 });
                 None
             }
@@ -835,8 +846,6 @@ pub fn refused(plugin: u32) -> bool {
 
 /// How many plug-in starts run at once: Settings > Audio > Processing > Processing Threads.
 static LOAD_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
-/// Plug-in starts in flight right now (see [`LOAD_THREADS`]).
-static ACTIVE_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The most plug-in starts that may run at once (1..=8).
 pub fn load_threads() -> usize {
@@ -852,7 +861,20 @@ pub fn set_load_threads(n: usize) {
 
 /// Plug-in starts in flight (for tests and the settings window).
 pub fn active_loads() -> usize {
-    ACTIVE_LOADS.load(std::sync::atomic::Ordering::Relaxed)
+    fresh_loads(&rack())
+}
+
+/// Starts that are still within [`LOAD_TIMEOUT`], counted from an already-taken rack lock: a
+/// hung thread stops counting after the timeout, so it cannot hold the whole rack's loading
+/// behind it. Takes the rack it is called with, because the caller already holds it.
+fn fresh_loads(rack: &Rack) -> usize {
+    rack.slots
+        .iter()
+        .filter(|slot| {
+            slot.loading
+                .is_some_and(|started| started.elapsed() < LOAD_TIMEOUT)
+        })
+        .count()
 }
 
 /// One plug-in in the rack, as the Plug-in Status window shows it.
@@ -1601,6 +1623,35 @@ mod tests {
             path: PathBuf::from("/plug-ins/test.clap"),
             instrument: false,
         }
+    }
+
+    /// A start whose thread hangs must stop counting once its timeout has passed: counting it
+    /// forever let two hung plug-ins block every other plug-in in a project from loading, so
+    /// the whole rack passed the sound through (the "nothing processes" report).
+    #[test]
+    fn a_hung_load_does_not_hold_the_rack_behind_it() {
+        let _guard = slot_tests();
+        let hung = |name: &str| {
+            let plugin = add(&info(name), None);
+            with_slot(plugin, |slot| {
+                slot.loading =
+                    Some(std::time::Instant::now() - LOAD_TIMEOUT - std::time::Duration::from_secs(1));
+            });
+            plugin
+        };
+        let (a, b) = (hung("Hung A"), hung("Hung B"));
+        assert_eq!(
+            active_loads(),
+            0,
+            "both are past the timeout, so neither holds a start"
+        );
+        let fresh = add(&info("Fresh"), None);
+        with_slot(fresh, |slot| slot.loading = Some(std::time::Instant::now()));
+        assert_eq!(active_loads(), 1, "a start inside the timeout counts");
+        // The hung slots are not forgotten: they still say they did not start.
+        with_slot(a, |slot| slot.error = Some("did not start in time".into()));
+        with_slot(b, |slot| slot.error = Some("did not start in time".into()));
+        assert_eq!(active_loads(), 1);
     }
 
     #[test]

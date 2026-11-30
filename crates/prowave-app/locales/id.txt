@@ -1481,3 +1481,4 @@ instrument = instrumen
 effect = efek
 disabled = nonaktif
 {} attempts = {} percobaan
+Retry = Coba lagi

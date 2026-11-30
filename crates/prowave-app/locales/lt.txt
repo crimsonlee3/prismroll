@@ -1481,3 +1481,4 @@ instrument = instrumentas
 effect = efektas
 disabled = išjungtas
 {} attempts = bandymų: {}
+Retry = Bandyti dar kartą
