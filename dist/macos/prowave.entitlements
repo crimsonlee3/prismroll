@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Audio Units: since macOS 15/26 the system's plug-in host refuses to instantiate a
+         third-party AU into a process that does not declare it may host them. Without this
+         every third-party AU (Arturia, Kontakt, Roland Cloud, our own NullLab AUs) answers
+         -3000 (invalidComponentID) while Apple's own AUs load, which reads as "the plug-ins
+         do nothing". The plug-in's own child process is the same signed binary, so it needs
+         no second entitlement. -->
+    <key>com.apple.security.temporary-exception.audio-unit-host</key>
+    <true/>
+    <!-- Recording: the input strips ask for the microphone; without it macOS still prompts,
+         but the entitlement keeps TCC from treating the app as an unexpected client. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+</dict>
+</plist>
