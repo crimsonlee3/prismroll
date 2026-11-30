@@ -629,6 +629,9 @@ pub(crate) struct AuBackend {
     view_size: AtomicU64,
     /// An instrument (`aumu`): no input, notes through `MusicDeviceMIDIEvent`.
     instrument: bool,
+    /// The unit took one channel, not two (Waves lists its plug-ins as "(m)" mono and "(s)"
+    /// stereo; a mono unit refused a stereo format). Its single output feeds both sides.
+    mono: bool,
 }
 
 /// The unit asks for its input: the block `process` put in `Audio::input`.
@@ -710,24 +713,36 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
         // SAFETY: `data` points to `size` readable bytes of the property's type.
         unsafe { AudioUnitSetProperty(unit, id, scope, 0, data, size as u32) == 0 }
     };
-    let format = StreamFormat {
+    // An instrument has no input to format or feed (some have a side input, left alone).
+    let instrument = desc.kind == TYPE_MUSIC_DEVICE;
+    // Two channels first; a unit that refuses stereo is asked for one (Waves' "(m)" variants,
+    // mono-only effects). Its output is then fed to both sides, and a mono strip is what the
+    // host is playing anyway.
+    let stream_format = |channels: u32| StreamFormat {
         sample_rate: rate,
         format_id: FORMAT_LPCM,
         format_flags: FORMAT_FLAGS,
         bytes_per_packet: 4,
         frames_per_packet: 1,
         bytes_per_frame: 4,
-        channels: 2,
+        channels,
         bits_per_channel: 32,
         reserved: 0,
     };
-    let format_ptr = std::ptr::from_ref(&format).cast::<c_void>();
-    let format_size = std::mem::size_of::<StreamFormat>();
-    // An instrument has no input to format or feed (some have a side input, left alone).
-    let instrument = desc.kind == TYPE_MUSIC_DEVICE;
-    if (!instrument && !set(PROP_STREAM_FORMAT, SCOPE_INPUT, format_ptr, format_size))
-        || !set(PROP_STREAM_FORMAT, SCOPE_OUTPUT, format_ptr, format_size)
-    {
+    let mut mono = false;
+    let mut took = false;
+    for channels in [2u32, 1u32] {
+        let format = stream_format(channels);
+        let format_ptr = std::ptr::from_ref(&format).cast::<c_void>();
+        let format_size = std::mem::size_of::<StreamFormat>();
+        let input_ok = instrument || set(PROP_STREAM_FORMAT, SCOPE_INPUT, format_ptr, format_size);
+        if input_ok && set(PROP_STREAM_FORMAT, SCOPE_OUTPUT, format_ptr, format_size) {
+            mono = channels == 1;
+            took = true;
+            break;
+        }
+    }
+    if !took {
         fail("");
         return Err(Error::NotAnEffect);
     }
@@ -863,6 +878,7 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
         view: AtomicPtr::new(std::ptr::null_mut()),
         view_size: AtomicU64::new(0),
         instrument,
+        mono,
     })
 }
 
@@ -1025,8 +1041,14 @@ impl Backend for AuBackend {
         let frames = unsafe {
             let audio = &mut *audio;
             let frames = left.len().min(right.len()).min(audio.block);
-            audio.input[0][..frames].copy_from_slice(&left[..frames]);
-            audio.input[1][..frames].copy_from_slice(&right[..frames]);
+            if self.mono {
+                for i in 0..frames {
+                    audio.input[0][i] = 0.5 * (left[i] + right[i]);
+                }
+            } else {
+                audio.input[0][..frames].copy_from_slice(&left[..frames]);
+                audio.input[1][..frames].copy_from_slice(&right[..frames]);
+            }
             frames
         };
         if frames == 0 {
@@ -1046,9 +1068,16 @@ impl Backend for AuBackend {
             byte_size: (frames * 4) as u32,
             data: data.cast(),
         };
-        let mut list = BufferList {
-            count: 2,
-            buffers: [buffer(out_l), buffer(out_r)],
+        let mut list = if self.mono {
+            BufferList {
+                count: 1,
+                buffers: [buffer(out_l), buffer(std::ptr::null_mut())],
+            }
+        } else {
+            BufferList {
+                count: 2,
+                buffers: [buffer(out_l), buffer(out_r)],
+            }
         };
         let time = TimeStamp {
             sample_time,
@@ -1069,10 +1098,12 @@ impl Backend for AuBackend {
         if status != 0 {
             return;
         }
-        // The unit may have pointed the list at its own buffers.
+        // The unit may have pointed the list at its own buffers. A mono unit's one output
+        // feeds both sides.
         for (channel, out) in [left, right].into_iter().enumerate() {
-            let data = list.buffers[channel].data.cast::<f32>();
-            if !data.is_null() && list.buffers[channel].byte_size as usize >= frames * 4 {
+            let source = if self.mono { 0 } else { channel };
+            let data = list.buffers[source].data.cast::<f32>();
+            if !data.is_null() && list.buffers[source].byte_size as usize >= frames * 4 {
                 // SAFETY: the buffer holds at least `frames` samples (checked above).
                 out[..frames].copy_from_slice(unsafe { std::slice::from_raw_parts(data, frames) });
             }

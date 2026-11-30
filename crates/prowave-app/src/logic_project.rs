@@ -539,8 +539,29 @@ fn match_audio_unit(
         })
         // The closest name wins: an exact name before a longer version, the shortest longer
         // name before the rest, so `Analog Lab` picks `Analog Lab V`, not `Analog Lab V X`.
-        .min_by_key(|(how, info)| (*how, info.name.len(), info.name.clone()))
+        // A stereo variant beats its mono twin: Waves (and others) list the same plug-in as
+        // "MV2 (m)" (mono) and "MV2 (s)" (stereo), and picking the mono one left the insert
+        // unloadable on a stereo strip ("the plugin didn't load").
+        .min_by_key(|(how, info)| {
+            (
+                *how,
+                if is_mono_name(&info.name) { 1 } else { 0 },
+                info.name.len(),
+                info.name.clone(),
+            )
+        })
         .map(|(_, info)| (info.clone(), AuMatch::ByName))
+}
+
+/// Whether a plug-in's displayed name marks it as the **mono** variant ("MV2 (m)",
+/// "Pro-Q 4 (mono)", "… (m)"), which a stereo strip cannot host. The stereo twin of the same
+/// plug-in is preferred when the project names the plug-in only by its base name.
+fn is_mono_name(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    name.ends_with("(m)")
+        || name.ends_with("(mono)")
+        || name.contains("(mono)")
+        || name.ends_with(" mono")
 }
 
 /// What an insert became: a built-in effect, a hosted plug-in, or nothing.
@@ -2356,6 +2377,27 @@ mod tests {
         assert_eq!(name_match("kick", "kickbox"), None);
         assert_eq!(name_match("pro-q", "pro-c 2"), None);
         assert_eq!(name_match("", "analog lab"), None);
+        // Waves lists one plug-in twice, "(m)" mono and "(s)" stereo: a project that names
+        // only "MV2" gets the stereo one, because the mono twin cannot be hosted on the strip.
+        assert!(is_mono_name("MV2 (m)"));
+        assert!(is_mono_name("Pro-Q 4 (mono)"));
+        assert!(!is_mono_name("MV2 (s)"));
+        let au = |name: &str, id: &str| hosted_plugins::PluginInfo {
+            format: Format::AudioUnit,
+            id: id.to_string(),
+            name: name.to_string(),
+            vendor: "Waves".to_string(),
+            path: PathBuf::new(),
+            instrument: true,
+        };
+        let both = vec![
+            au("MV2 (m)", "aumu:4d56324d:57736b78"),
+            au("MV2 (s)", "aumu:4d56324d:57736b79"),
+        ];
+        let insert = audio_unit_insert("MV2", "aumu", "Wskx");
+        let (info, how) = match_audio_unit(&insert, &both).expect("matched");
+        assert_eq!(info.name, "MV2 (s)", "the stereo twin is preferred");
+        assert_eq!(how, AuMatch::ByName);
     }
 
     /// The Audio Unit's state the project saved is handed to the hosted plug-in, so the engine
