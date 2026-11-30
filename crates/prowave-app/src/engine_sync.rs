@@ -2163,6 +2163,12 @@ impl EngineSync {
         (0..n).map(|i| state.track_peaks(i)).collect()
     }
 
+    /// Post-fader stereo RMS of each track over the last block (linear), for Auto Gain.
+    pub fn track_rms(&mut self, n: usize) -> Vec<(f32, f32)> {
+        let state = self.engine.state();
+        (0..n).map(|i| state.track_rms(i)).collect()
+    }
+
     /// Post-fader stereo peaks of one track (linear), from the same state the mixer's meters
     /// read: a window that shows a track's own meter (the Auto Sampler's IN) takes it here
     /// rather than through a second path. Read-only and lock-free.

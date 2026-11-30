@@ -1866,6 +1866,7 @@ impl eframe::App for App {
         let mut meters = match self.sync.as_mut() {
             Some(sync) => mixer::Meters {
                 tracks: sync.track_meters(self.project.tracks.len()),
+                track_rms: sync.track_rms(self.project.tracks.len()),
                 reduction: sync.gain_reduction(self.project.tracks.len()),
                 fx_input: sync.fx_inputs(self.project.tracks.len()),
                 master_reduction: sync.master_fx_meters().0,

@@ -162,6 +162,10 @@ pub struct MixerView {
     pub(crate) strip_drop: Option<usize>,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
+    /// Auto Gain's measured level per track: the loudest block RMS seen since the project
+    /// opened, in dBFS, with a slow release. The strip's Auto button turns it into a region
+    /// gain change so the track sits at 0 VU (−18 dBFS).
+    pub auto_hold_db: Vec<f32>,
     /// The effect whose window is open: (track, slot).
     pub fx_window: Option<(usize, usize)>,
     /// The Automation editor window.
@@ -631,6 +635,7 @@ impl Default for MixerView {
             strip_drag: None,
             strip_drop: None,
             peak_hold: HashMap::new(),
+            auto_hold_db: Vec::new(),
             fx_window: None,
             auto_editor: Default::default(),
             sends_on_faders: None,
@@ -661,6 +666,8 @@ impl Default for MixerView {
 #[derive(Default)]
 pub struct Meters {
     pub tracks: Vec<(f32, f32)>,
+    /// Post-fader RMS of each track over the last block (linear), for Auto Gain.
+    pub track_rms: Vec<(f32, f32)>,
     /// Gain reduction in dB of each track's compressors.
     pub reduction: Vec<f32>,
     /// Level going into each track's Space Designer (linear).
@@ -2039,6 +2046,55 @@ fn crashed_note(plugin: u32) -> String {
     note
 }
 
+/// Auto Gain: set the track's region gain so its loudest measured block RMS sits at 0 VU,
+/// which is −18 dBFS (Logic's meters read 0 VU at −18 dBFS, +4 dBu). It rides the *region*
+/// gain rather than the fader: that is a real gain stage for MIDI regions too, it leaves the
+/// fader free for mixing, and the arrangement's waveforms show the change (a thicker or
+/// thinner clip). Measured while playing; the app's meters carry the RMS.
+fn auto_gain(p: &mut Project, v: &mut MixerView, i: usize) {
+    /// 0 VU, Logic's reference level.
+    const TARGET_DB: f32 = -18.0;
+    /// The most one press moves a track: enough for a quiet stem, not enough to wreck it.
+    const MOST_DB: f32 = 24.0;
+    let Some(track) = p.tracks.get_mut(i) else {
+        return;
+    };
+    if track.regions.is_empty() {
+        v.notice = Some(trf(
+            "{}: nothing to measure — give the track a region, or play and record into it.",
+            &[&track.name],
+        ));
+        return;
+    }
+    let measured = v.auto_hold_db.get(i).copied().unwrap_or(-120.0);
+    if !measured.is_finite() || measured < -70.0 {
+        v.notice = Some(trf(
+            "{}: no level measured yet — play the track for a few seconds, then press Auto Gain.",
+            &[&track.name],
+        ));
+        return;
+    }
+    let delta = (TARGET_DB - measured).clamp(-MOST_DB, MOST_DB);
+    if delta.abs() < 0.05 {
+        v.notice = Some(trf(
+            "{}: already at 0 VU ({} dBFS).",
+            &[&track.name, &format!("{measured:.1}")],
+        ));
+        return;
+    }
+    for region in &mut track.regions {
+        region.params.gain_db = (region.params.gain_db + delta).clamp(
+            crate::model::MIN_REGION_GAIN,
+            crate::model::MAX_REGION_GAIN,
+        );
+    }
+    let name = track.name.clone();
+    v.notice = Some(trf(
+        "{}: region gain {} dB, so it sits at 0 VU (−18 dBFS).",
+        &[&name, &format!("{delta:+.1}")],
+    ));
+}
+
 /// What the hover text of a slot whose plug-in refused to start says: that, which plug-in it is,
 /// and the reason the host gave. A plug-in that cannot start used to be invisible: the slot kept
 /// its name and passed the sound through, and nothing said it had been tried and refused.
@@ -2825,15 +2881,47 @@ pub fn channel_strip(
         );
     }
     if !vca_strip {
+        // The Setting slot, with Auto Gain's button at its right (18 px): Auto measures the
+        // track while it plays and sets its region gain so the material sits at 0 VU, which is
+        // −18 dBFS (the strip has no separate input-trim stage to move).
+        let setting_full = row(r.setting, 16.0);
+        let auto_r = Rect::from_min_size(
+            pos2(setting_full.right() - 18.0, setting_full.top()),
+            vec2(18.0, 16.0),
+        );
+        let setting_r = Rect::from_min_max(
+            setting_full.min,
+            pos2(auto_r.left() - 2.0, setting_full.bottom()),
+        );
         slot(
             g,
-            row(r.setting, 16.0),
+            setting_r,
             tr("Setting"),
             slot_gray(),
             palette::palette().text,
         );
         if let StripKey::Track(i) = key {
-            setting_menu(ui, row(r.setting, 16.0), p, v, i, id(ns, (key, "setting")));
+            setting_menu(ui, setting_r, p, v, i, id(ns, (key, "setting")));
+        }
+        if let StripKey::Track(i) = key {
+            let hover = ui.interact(auto_r, id(ns, (key, "auto_gain")), Sense::click());
+            slot(
+                g,
+                auto_r,
+                "A",
+                if hover.hovered() {
+                    palette::mix_over(slot_gray(), 0.12, palette::palette().text)
+                } else {
+                    slot_gray()
+                },
+                palette::palette().text,
+            );
+            hover.clone().on_hover_text(tr(
+                "Auto Gain: measure this track while it plays, then set its gain so it sits at 0 VU (−18 dBFS).",
+            ));
+            if hover.clicked() {
+                auto_gain(p, v, i);
+            }
         }
         // The GR mini bar (handoff §1: 4 px, right under Setting, E8's per-strip value). It
         // grows from the right in the monitor orange; a silent strip shows it at 45 %.
@@ -4790,6 +4878,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let bar = Rect::from_min_size(area.min, vec2(area.width(), TOOLBAR_H));
     toolbar(ui, p, s, bar);
     let v = &mut s.mixer;
+    // Auto Gain's measurement: the loudest block RMS per track, released slowly so a pause
+    // between phrases does not wipe it. The strip's Auto button reads it.
+    v.auto_hold_db.resize(p.tracks.len(), -120.0);
+    for (i, &(l, r)) in meters.track_rms.iter().enumerate().take(p.tracks.len()) {
+        let db = lin_to_db(l.max(r));
+        let hold = &mut v.auto_hold_db[i];
+        *hold = (*hold - 0.02).max(db);
+    }
 
     let body = Rect::from_min_max(pos2(area.left(), bar.bottom()), area.max);
     let labels = Rect::from_min_max(body.min, pos2(body.left() + LABEL_W, body.bottom()));
@@ -5098,6 +5194,41 @@ mod tests {
             command: true,
             ..egui::Modifiers::NONE
         }
+    }
+
+    /// Auto Gain: a measured level below the 0 VU target raises the track's region gain by the
+    /// difference, so the material sits at −18 dBFS; it rides the regions, not the fader.
+    #[test]
+    fn auto_gain_sets_the_region_gain_to_zero_vu() {
+        let mut p = three_strips([0.0, 0.0, 0.0]);
+        p.tracks[0].regions.push(crate::model::Region {
+            name: "clip".into(),
+            start_bar: 1.0,
+            len_bars: 4.0,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            generated: None,
+            audio: None,
+            params: crate::model::RegionParams {
+                gain_db: 2.0,
+                ..Default::default()
+            },
+        });
+        let mut s = UiState::new();
+        s.mixer.auto_hold_db = vec![-24.0, -30.0, -12.0];
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        let r = rows_for(&p);
+        let auto = pos2(strip_left_at(0) + 4.0 + (72.0 - 8.0) - 9.0, r.setting + 8.0);
+        h.click(auto, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        // −24 dBFS measured, target −18: +6 dB of region gain on top of the region's own 2.
+        assert!(
+            (p.tracks[0].regions[0].params.gain_db - 8.0).abs() < 0.01,
+            "region gain {}",
+            p.tracks[0].regions[0].params.gain_db
+        );
+        assert_eq!(p.tracks[0].volume_db, 0.0, "the fader was not moved");
+        assert_eq!(p.tracks[1].regions.len(), 0, "only that track changed");
     }
 
     /// The left of strip `n` as `show` places it (the tests do not scroll the Mixer).
@@ -6041,6 +6172,7 @@ mod tests {
         let mut s = UiState::new();
         let meters = Meters {
             tracks: vec![(0.5, 0.4), (0.0, 0.0)],
+            track_rms: vec![(0.35, 0.3), (0.0, 0.0)],
             reduction: vec![6.0, 0.0],
             fx_input: vec![],
             master_reduction: 0.0,

@@ -746,6 +746,9 @@ pub struct EngineState {
     pub peaks: (f32, f32),
     /// Post-fader stereo peak per track, linear, for the mixer meters.
     pub track_peaks: [(f32, f32); MAX_TRACKS],
+    /// Post-fader stereo **RMS** per track (linear), over the last block: the level the
+    /// Auto Gain button turns into a gain change so a track sits at 0 VU (−18 dBFS).
+    pub track_rms: [(f32, f32); MAX_TRACKS],
     /// Gain reduction in dB (0 or more) of the compressors of each strip, for the mixer's
     /// Gain Reduction meter.
     pub gain_reduction: [f32; MAX_TRACKS],
@@ -770,6 +773,7 @@ impl Default for EngineState {
             playing: false,
             peaks: (0.0, 0.0),
             track_peaks: [(0.0, 0.0); MAX_TRACKS],
+            track_rms: [(0.0, 0.0); MAX_TRACKS],
             gain_reduction: [0.0; MAX_TRACKS],
             fx_input: [0.0; MAX_TRACKS],
             master_reduction: 0.0,
@@ -804,6 +808,12 @@ impl EngineState {
     /// Post-fader (left, right) peak of `track`, linear; silence for a track out of range.
     pub fn track_peaks(&self, track: usize) -> (f32, f32) {
         self.track_peaks.get(track).copied().unwrap_or((0.0, 0.0))
+    }
+
+    /// Post-fader (left, right) RMS of `track` over the last block, linear; silence for a track
+    /// out of range.
+    pub fn track_rms(&self, track: usize) -> (f32, f32) {
+        self.track_rms.get(track).copied().unwrap_or((0.0, 0.0))
     }
 }
 
@@ -1162,6 +1172,9 @@ pub struct EngineCore {
     track_ramp_r: Vec<GainRamp>,
     mix_ramp_remaining: u32,
     track_pk_l: Vec<f32>,
+    /// Sum of squared samples per track over the current block, for the RMS meters.
+    track_sq_l: Vec<f64>,
+    track_sq_r: Vec<f64>,
     track_pk_r: Vec<f32>,
     track_audible: Vec<bool>,
     track_patch: Vec<SynthPatch>,
@@ -1395,6 +1408,8 @@ impl EngineCore {
             track_ramp_r: vec![GainRamp::new(1.0); MAX_TRACKS],
             mix_ramp_remaining: 0,
             track_pk_l: vec![0.0; MAX_TRACKS],
+            track_sq_l: vec![0.0; MAX_TRACKS],
+            track_sq_r: vec![0.0; MAX_TRACKS],
             track_pk_r: vec![0.0; MAX_TRACKS],
             track_audible: vec![true; MAX_TRACKS],
             instrument_off: vec![false; MAX_TRACKS],
@@ -1990,6 +2005,8 @@ impl EngineCore {
             }
             self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
             self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
+            self.track_sq_l[t] += yl * yl;
+            self.track_sq_r[t] += yr * yr;
         }
         // The compensation after the fader keeps running while the strip is silent, so its
         // timing is right the moment it is heard.
@@ -2077,6 +2094,8 @@ impl EngineCore {
             out.1 += yr;
             self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
             self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
+            self.track_sq_l[t] += yl * yl;
+            self.track_sq_r[t] += yr * yr;
         }
         self.dirty.clear();
         for k in 0..self.complex.len() {
@@ -2841,6 +2860,8 @@ impl EngineCore {
         }
         self.track_pk_l.fill(0.0);
         self.track_pk_r.fill(0.0);
+        self.track_sq_l.fill(0.0);
+        self.track_sq_r.fill(0.0);
         if let Some(feed) = self.input.as_mut() {
             feed.trim(self.monitor_count > 0);
         }
@@ -3214,9 +3235,14 @@ impl EngineCore {
         // Peak with simple decay so the UI meter does not flicker between callbacks.
         let (ol, or) = shown.peaks;
         shown.peaks = (decayed_peak(pk_l, ol), decayed_peak(pk_r, or));
+        let rms_frames = (out.len() / 2).max(1) as f64;
         for (t, (l, r)) in shown.track_peaks.iter_mut().enumerate() {
             *l = decayed_peak(self.track_pk_l[t], *l);
             *r = decayed_peak(self.track_pk_r[t], *r);
+            shown.track_rms[t] = (
+                (self.track_sq_l[t] / rms_frames).sqrt() as f32,
+                (self.track_sq_r[t] / rms_frames).sqrt() as f32,
+            );
         }
         for &t in self.complex.iter().chain(self.aux.iter()) {
             let t = t as usize;
@@ -3717,6 +3743,12 @@ mod tests {
             "the note sounds: {first_half_second}"
         );
         assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
+        // The RMS meter reads the same material: positive, and below its peak (a sine's RMS is
+        // 3 dB under its peak), which is what Auto Gain turns into a gain change.
+        let rms = s.read().track_rms(0).0;
+        let peak = s.read().track_peaks(0).0;
+        assert!(rms > 0.005, "the RMS meter moves: {rms}");
+        assert!(rms <= peak, "RMS {rms} is above the peak {peak}");
     }
 
     #[test]
