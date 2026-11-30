@@ -179,3 +179,24 @@ DECISIONS NEEDED
 2. **What should KARDEAA 73 sound like** — saturating console pre or clean gain, EQ frequencies, what the toggle/buttons do, what the meter shows. Nothing can be coded until this exists.
 3. **Commit the KARDEAA folder to a git repo** (assets + tools + prompts)? Recommend yes — it currently exists only on this disk.
 4. **Who cut 0.5.0?** Name the session or say "not mine" and this office will treat it as unaudited and re-cut 46 through the gate.
+
+## 2026-11-30T00:00Z — PMO & Special Projects Office — daily update (covers 29 + 30 Nov)
+
+**PROGRESS**
+- **Nothing landed.** `pro-wave` is unchanged since `3f960f8` (this office's 28 Nov daily); `delivery/main` unchanged at `0d27e55`. No commits on either branch in 48 h, no team in flight, no build cut or installed by this office.
+- **Last QC-signed artefact is still build 45** (`05502d3015d5e09d`, commit `0c512ce`, SHIP with 0 A findings, 1,511 tests).
+- **KARDEAA assets unchanged and still outside version control** — 10 product folders, one complete kit, the needle-free meter, the recolour tooling and `PROMPTING.md`. None of it is in git.
+- Nothing in this update is unverified: there is simply no new work to verify.
+
+**ISSUES**
+- **Two unattributed builds are now in Downloads**: `ProWave-0.5.0` (binary `7d90032950f8351d`, 27 Nov 22:37) and **`ProWave-0.5.1`** (binary `bc2b1697c2ac1298`, 28 Nov 10:16). **Neither was cut, QC'd or signed by this office, and neither exists as a commit on `pro-wave`** — the crate is still `version = "0.3.0"` (`crates/prowave-app/Cargo.toml:3`). Whatever produces 0.5.x is not this programme's line.
+- **No Pro Wave app is installed anywhere** (`/Applications` has none). Build 45 was installed on 23 Nov; it is no longer there.
+- **Four daily updates were missed or late** (25–29 Nov) while the session worked KARDEAA assets off-programme — recorded, not backfilled.
+- **KARDEAA is still blocked on two unanswered questions** (runtime target, intended sound), and its assets exist on one disk only.
+- Carried and unchanged: import report clipped at 1024×700; ~20 s blind stall loading hosted AUs; release-profile tests don't compile; one wall-clock test load-flaky; round-3 units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Which build is real?** Name who produces 0.5.x, or say "not mine" and this office re-cuts a signed build through the gate. Recommend re-cutting — two unattributed versions against a `0.3.0` crate is a release-integrity problem.
+2. **Where does KARDEAA run** — standalone JUCE AU/VST3 (Logic-loadable) or Pro Wave stock plug-in? Recommend JUCE.
+3. **What should KARDEAA 73 sound like** — saturating console pre or clean gain, EQ frequencies, toggle/buttons, meter source.
+4. **Commit KARDEAA to a repo?** Recommend yes — it is currently one disk failure from gone.
