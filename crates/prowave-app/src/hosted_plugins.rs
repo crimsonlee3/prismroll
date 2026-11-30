@@ -508,6 +508,12 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
                 slot.checked = Some(generation);
             }
             Some(Load::Nothing)
+        } else if active_loads() >= load_threads() {
+            // Settings > Audio > Processing: how many plug-ins may start at once. A project
+            // with fifty inserts asked for fifty starts in one block, and the run of sandboxed
+            // child processes starved the audio thread (the underruns Traven heard). A slot
+            // that cannot start this block is deferred, not failed: the next block asks again.
+            Some(Load::Nothing)
         } else {
             slot.attempts = slot.attempts.saturating_add(1);
             slot.loading = Some(std::time::Instant::now());
@@ -538,9 +544,11 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
             }
             #[cfg(not(test))]
             {
+                ACTIVE_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 std::thread::spawn(move || {
                     let outcome = load_as(&info, sample_rate, in_process);
                     finish_load(index, &info, sample_rate, saved, outcome);
+                    ACTIVE_LOADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                 });
                 None
             }
@@ -818,6 +826,28 @@ pub fn retry_refused() {
 /// again until someone asks ([`retry_refused`]). Its reason is in [`error`].
 pub fn refused(plugin: u32) -> bool {
     with_slot(plugin, |slot| slot.refused).unwrap_or(false)
+}
+
+/// How many plug-in starts run at once: Settings > Audio > Processing > Processing Threads.
+static LOAD_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
+/// Plug-in starts in flight right now (see [`LOAD_THREADS`]).
+static ACTIVE_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The most plug-in starts that may run at once (1..=8).
+pub fn load_threads() -> usize {
+    LOAD_THREADS
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .clamp(1, 8)
+}
+
+/// Sets how many plug-in starts may run at once.
+pub fn set_load_threads(n: usize) {
+    LOAD_THREADS.store(n.clamp(1, 8), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Plug-in starts in flight (for tests and the settings window).
+pub fn active_loads() -> usize {
+    ACTIVE_LOADS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether a start of plug-in `plugin` is still in flight: its thread has not finished, so it is

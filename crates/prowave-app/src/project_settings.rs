@@ -377,10 +377,8 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             tr("Software Monitoring"),
             tr("Monitoring is the I button on each audio track."),
         ),
-        (
-            tr("Processing Threads"),
-            tr("The audio engine sizes its thread pool itself."),
-        ),
+        // Processing Threads is real now: it limits how many plug-ins start at once.
+        ("processing_threads", ""),
         (
             tr("Summing"),
             tr("The mixer always sums in 64-bit floating point."),
@@ -390,6 +388,21 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             tr("Low latency mode is not available in Pro Wave yet."),
         ),
     ] {
+        if label == "processing_threads" {
+            ui.horizontal(|ui| {
+                row_label(ui, tr("Processing Threads"));
+                ui.label(tr("Plug-in starts at once"));
+                let mut n = crate::hosted_plugins::load_threads() as u32;
+                if ui
+                    .add(egui::DragValue::new(&mut n).range(1..=8))
+                    .changed()
+                {
+                    crate::hosted_plugins::set_load_threads(n as usize);
+                }
+                ui.label(trf("{} loading", &[&crate::hosted_plugins::active_loads()]));
+            });
+            continue;
+        }
         disabled_row(ui, label, reason);
     }
     if request.is_some() {
