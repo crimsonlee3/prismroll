@@ -35,6 +35,24 @@ fn main() {
         }
     };
     println!("PPQ {} tempo points {}", song::PPQ, song.tempos.len());
+    // The mixer strips: their kind, the bus an Aux listens to, and their sends. The Import
+    // Report warns when an Aux listens to no bus; this says what the save actually holds.
+    for (i, s) in song.strips.iter().enumerate() {
+        let sends: Vec<String> = s
+            .sends
+            .iter()
+            .map(|send| format!("slot{}→bus{}@{}", send.slot, send.bus, send.level_byte))
+            .collect();
+        println!(
+            "strip {i}: name={:?} kind={:?} channel={:?} aux_bus={:?} sends=[{}] inserts={}",
+            s.name,
+            s.kind,
+            s.channel,
+            s.aux_bus,
+            sends.join(", "),
+            s.inserts.len()
+        );
+    }
     for (i, t) in song.tracks.iter().enumerate() {
         println!(
             "track {i}: name={:?} channel={} kind={:?} midi={} audio={}",

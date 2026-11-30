@@ -2680,6 +2680,16 @@ mod tests {
         let mut p = Project::empty();
         let done = import(&mut p, &path, &egui::Context::default()).expect("imports");
         eprintln!("real copy: {}", done.summary());
+        // The Import Report as the window shows it, when asked:
+        // `PW_REPORT=1 PW_REAL_LOGICX=... cargo test ... real_logic_project`.
+        if std::env::var("PW_REPORT").is_ok() {
+            for (title, lines) in done.sections() {
+                eprintln!("[{title}]");
+                for line in lines {
+                    eprintln!("  {line}");
+                }
+            }
+        }
         // The project as it lands, one line per track, when asked:
         // `PW_LOGICX_DUMP=1 PW_REAL_LOGICX=... cargo test ... real_logic_project`.
         if std::env::var("PW_LOGICX_DUMP").is_ok() {
