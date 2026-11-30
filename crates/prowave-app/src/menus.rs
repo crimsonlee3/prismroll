@@ -155,6 +155,7 @@ const TRACK: &[&str] = &[
     "New Drummer Region",
     "MIDI FX…",
     "Rename Track",
+    "Rename Selected Tracks…",
     "Delete Track",
     "Freeze Track",
     "Freeze Track (Source Only)",
@@ -531,7 +532,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
     if FileCmd::from_menu(label).is_some() || is_checkable(label) && !CHECKABLE.contains(&label) {
         return true;
     }
-    if SettingsTab::from_menu(label).is_some() {
+    if label == "Settings…" || SettingsTab::from_menu(label).is_some() {
         return true;
     }
     match label {
@@ -542,6 +543,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Rename Track" | "Assign Track Color…" | "Assign Track Icon…" => {
             p.tracks.get(p.selected_track).is_some()
         }
+        "Rename Selected Tracks…" => !p.tracks.is_empty(),
         "Configure Track Header…" | "Show Master Track" | "Show TrueMIDI" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
@@ -745,6 +747,9 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         return;
     }
     match label {
+        // Pro Wave > Settings… (Cmd+,): the same window File > Project Settings opens, at its
+        // first tab (macOS puts an app's settings in the app menu).
+        "Settings…" => s.settings_tab = Some(SettingsTab::General),
         _ if SettingsTab::from_menu(label).is_some() => {
             s.settings_tab = SettingsTab::from_menu(label)
         }
@@ -754,6 +759,9 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         | "Configure Track Header…" => {
             s.track_dialog = track_dialogs::open_for(label, p);
         }
+        // Track > Rename Selected Tracks…: one pattern for every selected track, which is how
+        // a folder of stems named after the song gets fixed in one go.
+        "Rename Selected Tracks…" => s.bulk_rename = Some(track_dialogs::BulkRename::default()),
         "Show Master Track" => p.show_master_track = !p.show_master_track,
         "Show TrueMIDI" => s.show_truemidi_window = !s.show_truemidi_window,
         "Edit Groups…" => s.show_groups = true,
@@ -1497,7 +1505,8 @@ mod tests {
                     p.header_hidden.len(),
                     s.track_dialog.is_some(),
                     p.tracks.get(p.selected_track).is_some_and(|t| t.rec),
-                    (s.show_groups, s.typing.open, s.show_plugin_manager)
+                    (s.show_groups, s.typing.open, s.show_plugin_manager),
+                    s.bulk_rename.is_some(),
                 ),
                 (
                     s.tracks.show_tempo,

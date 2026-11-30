@@ -199,6 +199,8 @@ pub struct UiState {
     pub settings_tab: Option<project_settings::SettingsTab>,
     /// A Track menu window (rename, colour, icon, header), when one is open.
     pub track_dialog: Option<track_dialogs::TrackDialog>,
+    /// Track > Rename Selected Tracks…: the one pattern for every selected track.
+    pub bulk_rename: Option<track_dialogs::BulkRename>,
     /// Logic's Create New Track dialog (the + above the track headers).
     pub new_track: new_track_dialog::NewTrackDialog,
     /// Track > Create Track Stack…: the dialog choosing the kind of stack.
@@ -385,6 +387,7 @@ impl UiState {
             arp_editor: None,
             settings_tab: None,
             track_dialog: None,
+            bulk_rename: None,
             new_track: Default::default(),
             stack_dialog: Default::default(),
             quick_sampler_ask: None,

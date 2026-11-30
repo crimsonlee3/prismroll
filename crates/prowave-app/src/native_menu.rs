@@ -93,6 +93,7 @@ mod mac {
     use std::sync::mpsc;
 
     const QUIT: &str = "app:quit";
+    const SETTINGS: &str = "app:settings";
     const RECENT_CLEAR: &str = "recent:clear";
     const RECENT: &str = "recent:";
 
@@ -213,12 +214,21 @@ mod mac {
                 Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
             );
             let about = PredefinedMenuItem::about(Some(tr("About Pro Wave")), Some(about));
+            // Pro Wave > Settings… (Cmd+,), where macOS users look for it, before Services.
+            let settings = MenuItem::with_id(
+                SETTINGS,
+                tr("Settings…"),
+                true,
+                Some(Accelerator::new(Modifiers::META, Code::Comma)),
+            );
             let services = PredefinedMenuItem::services(Some(tr("Services")));
             let hide = PredefinedMenuItem::hide(Some(tr("Hide Pro Wave")));
             let hide_others = PredefinedMenuItem::hide_others(Some(tr("Hide Others")));
             let show_all = PredefinedMenuItem::show_all(Some(tr("Show All")));
             let _ = app_menu.append_items(&[
                 &about,
+                &PredefinedMenuItem::separator(),
+                &settings,
                 &PredefinedMenuItem::separator(),
                 &services,
                 &PredefinedMenuItem::separator(),
@@ -235,6 +245,7 @@ mod mac {
             let mut labels = vec![
                 ("Quit Pro Wave", Label::Item(quit.clone())),
                 ("About Pro Wave", Label::System(about)),
+                ("Settings…", Label::Item(settings.clone())),
                 ("Services", Label::System(services)),
                 ("Hide Pro Wave", Label::System(hide)),
                 ("Hide Others", Label::System(hide_others)),

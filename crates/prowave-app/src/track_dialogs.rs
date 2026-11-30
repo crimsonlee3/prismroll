@@ -4,7 +4,7 @@
 //! Each one changes the track or the header display at once and closes; Cancel and the window's
 //! close button change nothing.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::model::{HeaderPart, Project};
 use crate::track_icons::{draw_icon, IconKind};
 use egui::{vec2, Color32, Sense, Stroke};
@@ -49,6 +49,72 @@ pub const TRACK_COLORS: [Color32; 32] = [
 
 /// The longest name Rename Track accepts, in characters.
 pub const MAX_TRACK_NAME: usize = 64;
+
+/// Track > Rename Selected Tracks…: one pattern for every selected track.
+///
+/// Traven (2026-11-30) pulls stems in named after the song ("Phases 121 bpm F min_2 - Hooks")
+/// and wants to fix a whole selection at once. With no **Base Name** each selected track is
+/// renamed in place after the Find/Replace (good for stripping a common prefix); with one, the
+/// tracks are numbered from **Start Number** with **Digits** digits after the base name. The
+/// preview shows exactly what Apply will write.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BulkRename {
+    pub base: String,
+    /// The number the first selected track takes (tracks are renamed in project order).
+    pub start: i32,
+    /// Digits the number is padded to (1..=4): 1, 01, 001, 0001.
+    pub digits: usize,
+    pub find: String,
+    pub replace: String,
+}
+
+impl Default for BulkRename {
+    fn default() -> Self {
+        Self {
+            base: String::new(),
+            start: 1,
+            digits: 2,
+            find: String::new(),
+            replace: String::new(),
+        }
+    }
+}
+
+/// The name [`BulkRename`] gives `existing` when it is the `index`th (0-based) selected track.
+pub fn bulk_name(spec: &BulkRename, existing: &str, index: usize) -> String {
+    // The base is used as typed (its trailing space is what separates it from the number); only
+    // whitespace alone counts as "no base name".
+    let base = &spec.base;
+    let mut name = if base.trim().is_empty() {
+        existing.to_string()
+    } else {
+        let number = i64::from(spec.start) + index as i64;
+        let width = spec.digits.clamp(1, 4);
+        format!("{base}{number:0width$}")
+    };
+    if !spec.find.is_empty() {
+        name = name.replace(&spec.find, &spec.replace);
+    }
+    name.trim().chars().take(MAX_TRACK_NAME).collect()
+}
+
+/// Applies it to `tracks` (in the order given): the selected tracks' new names. Returns how
+/// many names changed; a name the pattern leaves empty or unchanged is kept.
+pub fn apply_bulk_rename(p: &mut Project, tracks: &[usize], spec: &BulkRename) -> usize {
+    let mut changed = 0;
+    for (index, &track) in tracks.iter().enumerate() {
+        let Some(t) = p.tracks.get_mut(track) else {
+            continue;
+        };
+        let before = t.name.clone();
+        let name = bulk_name(spec, &before, index);
+        if !name.is_empty() && name != before {
+            t.name = name;
+            changed += 1;
+        }
+    }
+    changed
+}
 
 /// A window of the Track menu, and the track it is about (by index).
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +171,73 @@ pub fn set_header_part(p: &mut Project, part: HeaderPart, shown: bool) {
 
 /// Draws the open window, if any, and applies what the user chose.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
+    // Track > Rename Selected Tracks…: its own window, over the same selection the Tracks area
+    // keeps (the selected track and the Shift/Command-clicked ones, in project order).
+    if let Some(mut spec) = s.bulk_rename.take() {
+        let tracks = s.tracks.selected_tracks(p);
+        let mut open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new(tr("Rename Selected Tracks"))
+            .id(egui::Id::unique("bulk_rename"))
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_min_width(340.0);
+                ui.label(trf("{} tracks selected", &[&tracks.len()]));
+                ui.horizontal(|ui| {
+                    ui.label(tr("Base Name"));
+                    ui.add(egui::TextEdit::singleline(&mut spec.base).hint_text(tr("(keep the names)")));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Start Number"));
+                    ui.add(egui::DragValue::new(&mut spec.start).range(0..=9999));
+                    ui.label(tr("Digits"));
+                    ui.add(egui::DragValue::new(&mut spec.digits).range(1..=4));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Find"));
+                    ui.add(egui::TextEdit::singleline(&mut spec.find));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Replace"));
+                    ui.add(egui::TextEdit::singleline(&mut spec.replace));
+                });
+                ui.separator();
+                // The preview is exactly what Apply writes, in project order.
+                for (index, &track) in tracks.iter().take(12).enumerate() {
+                    if let Some(t) = p.tracks.get(track) {
+                        let name = bulk_name(&spec, &t.name, index);
+                        ui.label(format!("{}  →  {name}", t.name));
+                    }
+                }
+                if tracks.len() > 12 {
+                    ui.label(trf("…and {} more", &[&(tracks.len() - 12)]));
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Apply")).clicked() {
+                        apply = true;
+                    }
+                    if ui.button(tr("Cancel")).clicked() {
+                        apply = false;
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            let changed = apply_bulk_rename(p, &tracks, &spec);
+            s.status = Some(trf("Renamed {} tracks", &[&changed]));
+            open = false;
+        }
+        if cancel {
+            open = false;
+        }
+        if open {
+            s.bulk_rename = Some(spec);
+        }
+        return;
+    }
     let Some(mut dialog) = s.track_dialog.take() else {
         return;
     };
@@ -227,6 +360,52 @@ pub fn open_for(label: &str, p: &Project) -> Option<TrackDialog> {
 mod tests {
     use super::*;
     use crate::ui_test::Harness;
+
+    /// The stem case Traven described: every track is named after the song, and one Find/Replace
+    /// strips the prefix; with a base name the same selection is numbered instead.
+    #[test]
+    fn bulk_rename_strips_a_prefix_or_numbers_the_selection() {
+        use crate::model::TrackKind;
+        let mut p = Project::empty();
+        p.tracks.clear();
+        for _ in 0..3 {
+            p.add_track(TrackKind::Audio);
+        }
+        p.tracks[0].name = "Phases 121 bpm F min_2 - Hooks".into();
+        p.tracks[1].name = "Phases 121 bpm F min_2 - Verses".into();
+        p.tracks[2].name = "Phases 121 bpm F min_2 - main libs".into();
+        let strip = BulkRename {
+            find: "Phases 121 bpm F min_2 - ".into(),
+            ..BulkRename::default()
+        };
+        assert_eq!(bulk_name(&strip, &p.tracks[0].name, 0), "Hooks");
+        assert_eq!(bulk_name(&strip, &p.tracks[2].name, 2), "main libs");
+        assert_eq!(apply_bulk_rename(&mut p, &[0, 1, 2], &strip), 3);
+        assert_eq!(p.tracks[1].name, "Verses");
+
+        // With a base name the selection is numbered from Start Number, padded to Digits.
+        p.tracks[0].name = "anything".into();
+        let numbered = BulkRename {
+            base: "Stem ".into(),
+            start: 1,
+            digits: 2,
+            ..BulkRename::default()
+        };
+        assert_eq!(bulk_name(&numbered, "x", 0), "Stem 01");
+        assert_eq!(bulk_name(&numbered, "x", 9), "Stem 10");
+        assert_eq!(apply_bulk_rename(&mut p, &[0, 1, 2], &numbered), 3);
+        assert_eq!(p.tracks[0].name, "Stem 01");
+        assert_eq!(p.tracks[2].name, "Stem 03");
+        // A pattern that would write an empty name keeps the one the track had.
+        let blank = BulkRename {
+            find: "Stem".into(),
+            replace: String::new(),
+            ..BulkRename::default()
+        };
+        p.tracks[0].name = "   ".into();
+        assert_eq!(apply_bulk_rename(&mut p, &[0], &blank), 0);
+        assert_eq!(p.tracks[0].name, "   ");
+    }
 
     #[test]
     fn every_colour_and_icon_has_a_distinct_choice() {
