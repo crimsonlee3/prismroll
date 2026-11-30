@@ -77,16 +77,22 @@ MIDI region and every audio region as audio; the tracks he may mean (`Pattern 1
 regions in the `.logicx` itself**, created by the converter. Needs one concrete example:
 project, track name, and what he expected there.
 
-## An Audio Unit that will not start: the system's plug-in host
+## An Audio Unit that will not start: the entitlement, not the host
 
-While checking that the converted project's hosted instruments really get their saved state
-(the acceptance test now does), every third-party AU on this Mac failed to instantiate with
-`-3000` (`invalidComponentID`), including our own NullLab components. That is not the host:
-plain Objective-C probes fail the same way, from a CLI and from a signed `.app`, in-process
-and out-of-process (`AudioComponentInstantiate` never answers), while **Apple's own AUs load
-fine** and `auval -a` hangs. Every third-party AU carries `resourceUsage` in its
-`Info.plist` (it is sandboxed) and therefore runs through the system's plug-in host; that
-host is wedged on this machine, so no new process can make one until the Mac is restarted.
+**Resolved 2026-11-30.** Every third-party AU failed to instantiate with `-3000`
+(`invalidComponentID`) — including our own NullLab components — while Apple's AUs loaded. That
+was not a wedged system host (a restart changed nothing): since macOS 15/26 the system's
+plug-in host refuses to instantiate a third-party AU into a process that does not declare it
+may host Audio Units. Signing the process with
+`com.apple.security.temporary-exception.audio-unit-host` makes every one of them load; a probe
+signed with it instantiated NullLab, Arturia Analog Lab V, Kontakt 8 and ZENOLOGY, and Pro
+Wave's own loader (`prowave_plugin_host::load`) then loaded Analog Lab V (446 parameters) and
+Kontakt 8 (2049 parameters) and processed a block.
+
+That is what "none of the plug-ins are doing anything" was: the whole shipped build was signed
+without the entitlement, so **every hosted insert and instrument failed and passed the sound
+through**. `dist/macos/prowave.entitlements` and the packaging recipe now carry it; a build is
+needed for it to take effect.
 
 Two consequences:
 
@@ -98,15 +104,16 @@ Two consequences:
   sandboxed AUs — Arturia, Roland Cloud, UADx, i.e. three of the instruments in NOTHING NEW —
   work on a healthy machine, where this Mac cannot currently prove it.
 
-- Registering the instantiated bundle ourselves (dlopen + `AudioComponentRegister` with the
-  SandboxSafe flag, the trick that makes the AU fixture load) does **not** get around it: the
-  component is registered, and `AudioComponentInstanceNew` still answers `-3000`. A sandboxed
-  AU runs only through the system host; nothing in the host can substitute for it.
+- Registering the bundle ourselves (dlopen + `AudioComponentRegister` with the SandboxSafe
+  flag, the trick that makes the AU fixture load) does not get around it either: the component
+  is registered, and `AudioComponentInstanceNew` still answers `-3000`. The entitlement is the
+  switch.
 
-This is the most likely explanation for "the Pro Wave one sounded different / in a different
-key" if the synth tracks were silent in Pro Wave: Analog Lab V and ZENOLOGY could not start
-at all, so only the Quick Sampler drums and the audio loops played. Restarting the Mac is
-the fix, and the acceptance test will then verify each saved `aupreset` is accepted.
+This is also why a converted project "sounded different / in a different key": Analog Lab V
+and ZENOLOGY never started, so only the Quick Sampler drums and the audio loops played, and
+none of the insert chains (compressors, saturators) processed anything. With the entitlement
+the instruments and inserts load with their saved state, which the acceptance test verifies
+(`load_state` on the saved `aupreset`).
 
 ## Still open
 

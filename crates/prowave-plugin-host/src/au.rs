@@ -683,14 +683,13 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
     if made != 0 || unit.is_null() {
         return Err(if made == INVALID_COMPONENT_ID {
             // The component is listed but the system will not make it in this process. On
-            // macOS that is what a **sandboxed** Audio Unit (`resourceUsage` in its
-            // `Info.plist`) answers when the system's plug-in host cannot start it — every
-            // third-party AU goes through that host, even Apple's own do not. The host cannot
-            // fix it from here, so it says what it is instead of "refused".
+            // macOS that is what a process signed **without** the Audio-Unit-host entitlement
+            // gets for every third-party AU (Apple's own AUs load regardless); `App` is signed
+            // with it (`dist/macos/prowave.entitlements`), so a `cargo run`/`cargo test` binary
+            // is the usual place to see this.
             Error::Refused(
-                "start the Audio Unit: the system's plug-in host would not make it \
-                 (invalid component; a sandboxed AU needs that host, so a restart of the \
-                 Mac may be needed)",
+                "start the Audio Unit: this process is not allowed to host Audio Units \
+                 (the app's signature needs dist/macos/prowave.entitlements)",
             )
         } else {
             Error::Refused("make the Audio Unit")
