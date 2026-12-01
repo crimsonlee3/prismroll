@@ -2537,6 +2537,22 @@ impl Fx {
         m
     }
 
+    /// A block of stereo samples through the effect, in one call.
+    ///
+    /// This is the shape a strip's effects will be processed in (see `Chain::process_block`):
+    /// the engine's per-frame loop feeds whole device blocks through each chain, which lets the
+    /// strips be run on more than one thread and keeps a hosted plug-in's block call at the
+    /// plug-in's own size. Every effect here is sample-recursive, so the default is a loop; the
+    /// result is identical to [`Fx::process`] called per sample, which the tests check.
+    pub fn process_block(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let frames = l.len().min(r.len());
+        for i in 0..frames {
+            let (a, b) = self.process(l[i], r[i]);
+            l[i] = a;
+            r[i] = b;
+        }
+    }
+
     /// One stereo sample through the effect.
     #[inline]
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
@@ -3045,6 +3061,16 @@ impl Chain {
         (l, r)
     }
 
+    /// A whole block through the chain, one effect after another: effect 0 over the block,
+    /// then effect 1 over its output, and so on. Sample-for-sample that is exactly
+    /// [`Chain::process`] called on each frame; the test `a_block_through_a_chain_is_the_same_as_each_sample`
+    /// pins it.
+    pub fn process_block(&mut self, l: &mut [f32], r: &mut [f32]) {
+        for f in self.fx.iter_mut() {
+            f.process_block(l, r);
+        }
+    }
+
     /// The largest gain reduction of the compressors in the chain, in dB.
     pub fn reduction_db(&self) -> f32 {
         self.fx.iter().map(Fx::reduction_db).fold(0.0, f32::max)
@@ -3163,6 +3189,49 @@ impl Pdc {
 
 #[cfg(test)]
 mod tests {
+    /// The block API is the engine's future strip shape: a chain over a whole device block must
+    /// give exactly what the same chain gives sample by sample, or nothing that follows (mixing,
+    /// meters, capture) can be trusted to stay the same.
+    #[test]
+    fn a_block_through_a_chain_is_the_same_as_each_sample() {
+        let kinds = [
+            FxKind::ChannelEq,
+            FxKind::Compressor,
+            FxKind::Delay,
+            FxKind::Gate,
+            FxKind::PultEq,
+            FxKind::Fet76,
+            FxKind::ColourVerb,
+        ];
+        let block = 512;
+        let mut chains: Vec<Chain> = kinds
+            .iter()
+            .map(|kind| Chain::new(vec![Fx::new(*kind, kind.defaults(), false, 48_000.0)]))
+            .collect();
+        let mut l = vec![0f32; block];
+        let mut r = vec![0f32; block];
+        for i in 0..block {
+            let t = i as f32 / 48_000.0;
+            l[i] = 0.3 * (std::f32::consts::TAU * 220.0 * t).sin();
+            r[i] = 0.25 * (std::f32::consts::TAU * 331.0 * t).sin();
+        }
+        for chain in chains.iter_mut() {
+            // One chain, sample by sample; the other over the block.
+            let mut one = Chain::new(chain.fx.iter().map(|fx| fx.clone()).collect());
+            let (mut bl, mut br) = (l.clone(), r.clone());
+            chain.process_block(&mut bl, &mut br);
+            let mut sl = Vec::with_capacity(block);
+            let mut sr = Vec::with_capacity(block);
+            for i in 0..block {
+                let (a, b) = one.process(l[i], r[i]);
+                sl.push(a);
+                sr.push(b);
+            }
+            assert_eq!(bl, sl, "left channel differs for {:?}", chain.fx[0].kind());
+            assert_eq!(br, sr, "right channel differs for {:?}", chain.fx[0].kind());
+        }
+    }
+
     use super::*;
 
     const SR: f32 = 48_000.0;
