@@ -200,3 +200,24 @@ DECISIONS NEEDED
 2. **Where does KARDEAA run** — standalone JUCE AU/VST3 (Logic-loadable) or Pro Wave stock plug-in? Recommend JUCE.
 3. **What should KARDEAA 73 sound like** — saturating console pre or clean gain, EQ frequencies, toggle/buttons, meter source.
 4. **Commit KARDEAA to a repo?** Recommend yes — it is currently one disk failure from gone.
+
+## 2026-12-01T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **The programme did move — on the delivery line, not on this office's branch.** `delivery/main` (`pw-delivery`) is at **`89284ba`, version 0.5.7**, **219 commits ahead** of `pro-wave` (`190ff32`, still `0.3.0`); the delta is **179 files, +48,393 / −1,610 lines**. This office's checkout is the stale one.
+- What those commits contain (from the log, not claimed beyond it): plug-in hosting work — *"Plug-in loading: a hung start must not stop the rack, and a Retry button"*, *"a limit on how many start at once, wired into Settings"*, *"Window > Plug-in Status: every hosted plug-in and what the host made of it"*, AU mono/stereo variant handling, in-process default then **reverted** to the sandboxed path in 0.5.7; Logic stock mapping (*Stereo Delay and Modulator → our Delay and Chorus*), **Tube EQ broadband null of −40 dB**, track rename and `Cmd+,` settings, stem import.
+- **Thirteen builds were cut and downloaded**, 0.4.3 → 0.5.6, between 24 and 30 Nov (`~/Downloads/ProWave-0.5.6-macOS-arm64.zip` is the newest). None of them passed through this office's gate.
+- **KARDEAA work (off-programme, still outside git):** 40 items — 10 products, one complete kit, needle-free meter proven for animated meters, 48 recolour variants, `PROMPTING.md`.
+
+**ISSUES**
+- **This office no longer owns the live line.** `pro-wave` is 219 commits behind `delivery/main`; the PMO checkout is no longer where the programme's code lives. Either this office syncs to `delivery/main` or `pro-wave` stops being the branch state it owns — that is the biggest structural issue on the programme today.
+- **Thirteen builds shipped without the QC gate** (0.4.3–0.5.6). No `QC-AUDIT.md` entry exists for any of them; the last signed artefact in this office's records is **build 45** (`0c512ce`, `05502d3015d5e09d`).
+- **A revert in 0.5.7** (*"back to the stable sandboxed plug-in path"*, undoing *"plug-ins run in-process by default"*) means the plug-in hosting strategy changed twice inside three days — unverified which path users are running now.
+- **No Pro Wave app is installed**; Downloads holds zips only.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; round-3 units still unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Which branch is the programme's state — `delivery/main` (0.5.7) or `pro-wave`?** Recommend `delivery/main`, and this office rebases its governance/`claude/**` onto it.
+2. **Do 0.4.3–0.5.6 need a QC pass before anything else is built?** Recommend yes — thirteen ungated builds is a repeat of the defect class that created the gate.
+3. **Where does KARDEAA run** — standalone JUCE AU/VST3 (Logic-loadable) or Pro Wave stock plug-in? Recommend JUCE.
+4. **What should KARDEAA 73 sound like?** Nothing can be coded until this exists.
