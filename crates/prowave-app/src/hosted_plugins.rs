@@ -541,21 +541,27 @@ fn processor(plugin: u32, sample_rate: f32) -> Option<host::Processor> {
         Load::Ready(processor) => Some(processor),
         Load::Nothing => None,
         Load::Start(index, info, in_process, saved) => {
-            // Tests have no frames to keep drawing and no second process to start a plug-in
-            // in: they load here and get the result at once, so a test can assert what a load
-            // does. The app loads on its own thread and picks the plug-in up when it is ready
-            // (see [`finish_load`]).
-            #[cfg(test)]
-            {
+            // An **in-process** plug-in is made here, on the thread that asked for it — the UI
+            // thread, since chain builds and `preload` run in the frame. Audio Units create
+            // AppKit views and run licence checks, and many of them crash or hang when made on
+            // a worker thread (the 0.5.6 crashes). Before it starts, the guard file names the
+            // plug-in: if this is the load that takes the process down, the next start
+            // sandboxes it (see [`recover_load_guard`]).
+            //
+            // A **sandboxed** plug-in starts in its own process, off this thread: that is a
+            // `fork`/`exec` of this app, which cannot touch the session.
+            //
+            // Tests load here too, so a test can assert what a load does.
+            if in_process || cfg!(test) {
+                write_load_guard(&info);
                 let outcome = load_as(&info, sample_rate, in_process);
                 finish_load(index, &info, sample_rate, saved, outcome);
+                clear_load_guard();
                 let mut rack = rack();
                 rack.slots
                     .get_mut(index)
                     .and_then(|slot| slot.instance.as_ref().map(Instance::processor))
-            }
-            #[cfg(not(test))]
-            {
+            } else {
                 std::thread::spawn(move || {
                     // A panic in a plug-in's own loader must not leave the slot "loading"
                     // forever (it would then stop counting after the timeout anyway, but the
@@ -873,6 +879,121 @@ fn fresh_loads(rack: &Rack) -> usize {
         .filter(|slot| {
             slot.loading
                 .is_some_and(|started| started.elapsed() < LOAD_TIMEOUT)
+        })
+        .count()
+}
+
+/// Where the load guard goes: `<config>/prowave/loading_plugin.txt`, the same folder as the
+/// recent list.
+fn load_guard_file() -> Option<std::path::PathBuf> {
+    Some(crate::recent_files::config_dir()?.join("loading_plugin.txt"))
+}
+
+/// Names the plug-in being made in-process. A process that dies here leaves the file behind,
+/// and [`recover_load_guard`] turns it into "sandbox this one" on the next start.
+fn write_load_guard(info: &PluginInfo) {
+    let Some(path) = load_guard_file() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, format!("{}\t{}\n", format_tag(info.format), info.id));
+}
+
+fn clear_load_guard() {
+    if let Some(path) = load_guard_file() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Reads the load guard at startup: a plug-in named there killed the previous run while it was
+/// being made in-process, so it is put back on the sandbox and never tried that way again
+/// until the user asks. Returns what to tell the user (nothing when the last run was clean).
+pub fn recover_load_guard() -> Option<String> {
+    let path = load_guard_file()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let (tag, id) = text.trim().split_once('\t')?;
+    let format = match tag {
+        "CLAP" => Format::Clap,
+        "VST3" => Format::Vst3,
+        "AU" => Format::AudioUnit,
+        _ => return None,
+    };
+    let info = PluginInfo {
+        format,
+        id: id.to_string(),
+        name: id.to_string(),
+        vendor: String::new(),
+        path: std::path::PathBuf::new(),
+        instrument: false,
+    };
+    crate::plugin_products::force_sandbox(&info);
+    Some(crate::i18n::trf(
+        "The plug-in that was loading ({}) ended the last run; it now runs in its own process.",
+        &[&id],
+    ))
+}
+
+/// The guard's four-letter format tag (the same text `plugin_products` keys its lines with).
+fn format_tag(format: Format) -> &'static str {
+    match format {
+        Format::Clap => "CLAP",
+        Format::Vst3 => "VST3",
+        Format::AudioUnit => "AU",
+    }
+}
+
+/// Starts loading the project's plug-ins in the background, so the rack is ready when playback
+/// reaches them. Only **sandboxed** ones start here: an in-process load would hold the frame,
+/// and those are made when a chain asks for them (which is the point of that switch). Called
+/// from the frame loop while [`pending`] is above zero, at most ten times a second.
+pub fn preload(sample_rate: f32) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+        let now = std::time::Instant::now();
+        if last.is_some_and(|at| now.duration_since(at) < std::time::Duration::from_millis(100)) {
+            return;
+        }
+        *last = Some(now);
+    }
+    let rate = if sample_rate.is_finite() && sample_rate > 0.0 {
+        sample_rate
+    } else {
+        48_000.0
+    };
+    let numbers: Vec<u32> = {
+        let rack = rack();
+        rack.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
+                !slot.in_process
+                    && slot.instance.is_none()
+                    && !slot.disabled
+                    && slot.error.is_none()
+                    && slot.loading.is_none()
+            })
+            .map(|(index, _)| index as u32 + 1)
+            .collect()
+    };
+    for number in numbers {
+        let _ = processor(number, rate);
+    }
+}
+
+/// How many rack slots still have to load (not ready, not disabled, not failed, not started).
+pub fn pending() -> usize {
+    let rack = rack();
+    rack.slots
+        .iter()
+        .filter(|slot| {
+            slot.instance.is_none()
+                && !slot.disabled
+                && slot.error.is_none()
+                && slot.loading.is_none()
         })
         .count()
 }

@@ -43,6 +43,9 @@ const FORMAT_KEY: &str = "plugin_menus_format";
 /// to be protected. Lines written by the first testing build as `plugin_sandbox` said "asked for
 /// a sandbox", which is now what everyone gets: they are ignored, and the default covers them.
 const IN_PROCESS_KEY: &str = "plugin_in_process";
+/// `in_process_all_plugins = on|off`: every plug-in inside Pro Wave (fast; a crash ends the
+/// session), the setting behind Settings > Audio > Processing's switch.
+const IN_PROCESS_ALL_KEY: &str = "in_process_all_plugins";
 
 /// A plug-in as a person knows it: the manufacturer and the name, whichever formats it is
 /// installed in. `Ord` so the choices can be kept in a `BTreeMap` (the settings file's order).
@@ -280,6 +283,10 @@ pub struct Prefs {
     /// process boundary, and only because their window needs it. Empty by default: everything
     /// else is sandboxed.
     pub in_process: BTreeSet<(String, String)>,
+    /// **Every** plug-in runs inside Pro Wave when this is on: the fast path (no per-block
+    /// round trip through a child process) at the price of a plug-in's crash ending the
+    /// session. Off by default; the sandbox is the safe policy.
+    pub in_process_default: bool,
 }
 
 impl Default for Prefs {
@@ -288,6 +295,7 @@ impl Default for Prefs {
             hide_duplicates: true,
             chosen: BTreeMap::new(),
             in_process: BTreeSet::new(),
+            in_process_default: false,
         }
     }
 }
@@ -296,8 +304,9 @@ impl Prefs {
     /// The text this module writes: the switch, then one line per chosen format.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "{HIDE_KEY} = {}\n",
-            if self.hide_duplicates { "on" } else { "off" }
+            "{HIDE_KEY} = {}\n{IN_PROCESS_ALL_KEY} = {}\n",
+            if self.hide_duplicates { "on" } else { "off" },
+            if self.in_process_default { "on" } else { "off" },
         );
         for (format, id) in &self.in_process {
             out.push_str(&format!("{IN_PROCESS_KEY} = {format}\t{}\n", field(id)));
@@ -329,6 +338,9 @@ impl Prefs {
             let value = value.trim();
             match key.trim() {
                 HIDE_KEY => prefs.hide_duplicates = !matches!(value, "off" | "false" | "0"),
+                IN_PROCESS_ALL_KEY => {
+                    prefs.in_process_default = !matches!(value, "off" | "false" | "0")
+                }
                 FORMAT_KEY => {
                     let mut parts = value.split('\t');
                     let (Some(format), Some(vendor), Some(name)) = (
@@ -450,11 +462,37 @@ pub fn set_hide_duplicates(on: bool) {
     }
 }
 
-/// Whether the user asked for `info` to run **inside** Pro Wave (Q30). False by default: the
-/// policy is a process of its own, and only an explicit choice overrides it.
+/// Whether `info` runs **inside** Pro Wave (Q30): either because the switch is on for every
+/// plug-in, or because it was asked for on its own. False by default: the policy is a process
+/// of its own, and only a choice overrides it.
 pub fn in_process_asked(info: &PluginInfo) -> bool {
     let key = (tag(info.format).to_string(), info.id.clone());
-    current().in_process.contains(&key)
+    let prefs = current();
+    prefs.in_process_default || prefs.in_process.contains(&key)
+}
+
+/// Whether every plug-in runs inside Pro Wave (Settings > Audio > Processing).
+pub fn in_process_all_plugins() -> bool {
+    current().in_process_default
+}
+
+/// Turns the all-plug-ins-in-process switch on or off and saves it.
+pub fn set_in_process_all_plugins(on: bool) {
+    let mut prefs = current();
+    if prefs.in_process_default != on {
+        prefs.in_process_default = on;
+        prefs.save();
+    }
+}
+
+/// Forces `info` out of the in-process path: used when a plug-in killed the app while it was
+/// being loaded (see `hosted_plugins`'s load guard), so the next start sandboxes it.
+pub fn force_sandbox(info: &PluginInfo) {
+    let mut prefs = current();
+    let key = (tag(info.format).to_string(), info.id.clone());
+    if prefs.in_process.remove(&key) {
+        prefs.save();
+    }
 }
 
 /// Records (or clears) the user's explicit in-process choice for `info`, and saves it. The
@@ -793,9 +831,27 @@ mod tests {
         assert!(Prefs::default().chosen.is_empty());
         assert_eq!(
             Prefs::default().to_text(),
-            "hide_duplicate_plugins = on\n",
-            "the default is written as the switch on"
+            "hide_duplicate_plugins = on\nin_process_all_plugins = off\n",
+            "the default is written as the switch on and the fast path off"
         );
+    }
+
+    /// The all-plug-ins switch (Settings > Audio > Processing): off by default, and when on
+    /// every plug-in is asked to run in-process without touching the per-plug-in choices.
+    #[test]
+    fn the_all_plug_ins_switch_round_trips_and_overrides_the_policy() {
+        let _prefs = prefs_for_tests(Prefs::default());
+        let info = vst3("bx_crispytuner", "Brainworx");
+        assert!(!in_process_all_plugins());
+        assert!(!in_process_asked(&info), "sandboxed by policy");
+        set_in_process_all_plugins(true);
+        assert!(in_process_all_plugins());
+        assert!(in_process_asked(&info), "the switch runs every plug-in inside");
+        set_in_process_all_plugins(false);
+        assert!(!in_process_asked(&info), "and the explicit choice is not needed");
+        let text = Prefs::parse(&format!("{IN_PROCESS_ALL_KEY} = on\n")).to_text();
+        assert!(text.contains("in_process_all_plugins = on"), "{text:?}");
+        assert!(Prefs::parse(&text).in_process_default);
     }
 
     #[test]
@@ -804,6 +860,7 @@ mod tests {
             hide_duplicates: false,
             chosen: BTreeMap::new(),
             in_process: BTreeSet::new(),
+            in_process_default: false,
         };
         prefs
             .chosen
@@ -840,6 +897,7 @@ mod tests {
             hide_duplicates: false,
             chosen: BTreeMap::new(),
             in_process: BTreeSet::new(),
+            in_process_default: false,
         };
         let existing = "palette = classic\nhide_duplicate_plugins = on\ncolour_strips = off\n\n";
         let text = merged(existing, &prefs);

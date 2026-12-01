@@ -1482,3 +1482,6 @@ effect = effekt
 disabled = deaktivert
 {} attempts = {} forsøk
 Retry = Prøv igjen
+Run plug-ins inside Pro Wave = Kjør plugin-er inne i Pro Wave
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = Raskere: ingen tur til en barneprosess per blokk. Prisen er at en plugin som krasjer avslutter økten; ved neste start flyttes den tilbake til egen prosess. Virker når prosjektet åpnes neste gang.
+The plug-in that was loading ({}) ended the last run; it now runs in its own process. = Plugin-en som ble lastet ({}) avsluttet forrige kjøring; den kjører nå i egen prosess.

@@ -1482,3 +1482,6 @@ effect = epekto
 disabled = naka-disable
 {} attempts = {} pagtatangka
 Retry = Subukan muli
+Run plug-ins inside Pro Wave = Patakbuhin ang mga plug-in sa loob ng Pro Wave
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = Mas mabilis: walang balikan sa child process bawat block. Ang kapalit: ang pag-crash ng plug-in ay tatapusin ang session; sa susunod na pagbukas, babalik ang plug-in na iyon sa sarili nitong proseso. Gagana sa susunod na pagbukas ng proyekto.
+The plug-in that was loading ({}) ended the last run; it now runs in its own process. = Ang plug-in na nilo-load ({}) ang nagtapos ng huling run; tumatakbo na ito ngayon sa sarili nitong proseso.

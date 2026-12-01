@@ -1623,6 +1623,15 @@ impl eframe::App for App {
                 menus::WindowCmd::BringAllToFront => egui::ViewportCommand::Focus,
             });
         }
+        // Start the project's sandboxed plug-ins in the background once it is open, a few at
+        // a time, so the rack is ready without a burst of child processes on the first block.
+        if !self.project.tracks.is_empty() && crate::hosted_plugins::pending() > 0 {
+            let rate = self
+                .sync
+                .as_ref()
+                .map_or(48_000.0, |sync| sync.engine.sample_rate() as f32);
+            crate::hosted_plugins::preload(rate);
+        }
         tracks_area::poll_normalize(&ctx, &mut self.project, &mut self.ui);
         smart_tempo::poll(&ctx, &mut self.project, &mut self.ui);
         flex_edit::poll(&ctx, &mut self.project, &mut self.ui);
@@ -3460,6 +3469,11 @@ fn main() -> eframe::Result {
                 updater: updater::Updater::new(),
                 watched_analyzer: None,
             };
+            // A run that died while an in-process plug-in was being made left its name in the
+            // load guard: that plug-in goes back on the sandbox before anything plays.
+            if let Some(notice) = hosted_plugins::recover_load_guard() {
+                app.ui.status = Some(notice);
+            }
             if !measuring {
                 app.ui.update_auto = updater::auto_enabled();
                 app.updater.check_at_startup();

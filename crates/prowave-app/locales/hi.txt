@@ -1482,3 +1482,6 @@ effect = प्रभाव
 disabled = अक्षम
 {} attempts = {} प्रयास
 Retry = फिर कोशिश करें
+Run plug-ins inside Pro Wave = प्लग-इन को Pro Wave के अंदर चलाएँ
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = तेज़: हर ब्लॉक में चाइल्ड प्रक्रिया से आना-जाना नहीं। कीमत: क्रैश करने वाला प्लग-इन सेशन समाप्त कर देता है; अगले स्टार्ट पर वह प्लग-इन अपनी प्रक्रिया में वापस चला जाता है। प्रोजेक्ट अगली बार खुलने पर लागू होगा।
+The plug-in that was loading ({}) ended the last run; it now runs in its own process. = जो प्लग-इन लोड हो रहा था ({}) उसने पिछला रन समाप्त किया; अब वह अपनी प्रक्रिया में चलता है।

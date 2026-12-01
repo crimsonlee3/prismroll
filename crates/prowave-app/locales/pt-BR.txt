@@ -1482,3 +1482,6 @@ effect = efeito
 disabled = desativado
 {} attempts = {} tentativas
 Retry = Tentar novamente
+Run plug-ins inside Pro Wave = Executar plug-ins dentro do Pro Wave
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = Mais rápido: sem ida e volta a um processo filho a cada bloco. O preço: um plug-in que travar encerra a sessão; ao iniciar de novo, esse plug-in volta ao próprio processo. Vale quando o projeto for aberto novamente.
+The plug-in that was loading ({}) ended the last run; it now runs in its own process. = O plug-in que estava carregando ({}) encerrou a execução anterior; agora roda no próprio processo.

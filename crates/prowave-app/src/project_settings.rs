@@ -379,6 +379,10 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
         ),
         // Processing Threads is real now: it limits how many plug-ins start at once.
         ("processing_threads", ""),
+        // The fast path, off by default: everything inside the app (no per-block process round
+        // trip) at the price of a crash taking the session. A plug-in that kills the app while
+        // being made is sandboxed on the next start (see `hosted_plugins`'s load guard).
+        ("in_process_all", ""),
         (
             tr("Summing"),
             tr("The mixer always sums in 64-bit floating point."),
@@ -388,6 +392,17 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             tr("Low latency mode is not available in Pro Wave yet."),
         ),
     ] {
+        if label == "in_process_all" {
+            let mut inside = crate::plugin_products::in_process_all_plugins();
+            let response = ui.checkbox(&mut inside, tr("Run plug-ins inside Pro Wave"));
+            if response.changed() {
+                crate::plugin_products::set_in_process_all_plugins(inside);
+            }
+            response.on_hover_text(tr(
+                "Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened.",
+            ));
+            continue;
+        }
         if label == "processing_threads" {
             ui.horizontal(|ui| {
                 row_label(ui, tr("Processing Threads"));
