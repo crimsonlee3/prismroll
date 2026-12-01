@@ -1483,5 +1483,5 @@ disabled = pois käytöstä
 {} attempts = {} yritystä
 Retry = Yritä uudelleen
 Run plug-ins inside Pro Wave = Aja liitännäiset Pro Waven sisällä
-Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = Nopeampi: ei edestakaista matkaa lapsiprosessiin joka lohkolla. Hinta: kaatunut liitännäinen päättää istunnon; seuraavalla käynnistyksellä se liitännäinen siirtyy takaisin omaan prosessiinsa. Vaikuttaa, kun projekti avataan seuraavan kerran.
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. = Nopeampi: ei edestakaista matkaa lapsiprosessiin joka lohkolla. Hinta: kaatunut liitännäinen päättää istunnon; seuraavalla käynnistyksellä se liitännäinen siirtyy takaisin omaan prosessiinsa. Vaikuttaa, kun projekti avataan seuraavan kerran.
 The plug-in that was loading ({}) ended the last run; it now runs in its own process. = Ladattavana ollut liitännäinen ({}) päätti edellisen ajon; se toimii nyt omassa prosessissaan.

@@ -397,9 +397,11 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             let response = ui.checkbox(&mut inside, tr("Run plug-ins inside Pro Wave"));
             if response.changed() {
                 crate::plugin_products::set_in_process_all_plugins(inside);
+                // Nothing has to be reopened: the slots are reloaded the new way now.
+                crate::hosted_plugins::apply_policy_now();
             }
             response.on_hover_text(tr(
-                "Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened.",
+                "Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process.",
             ));
             continue;
         }

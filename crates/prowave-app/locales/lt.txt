@@ -1483,5 +1483,5 @@ disabled = išjungtas
 {} attempts = bandymų: {}
 Retry = Bandyti dar kartą
 Run plug-ins inside Pro Wave = Vykdyti papildinius Pro Wave viduje
-Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = Greičiau: jokio ėjimo į vaiko procesą kiekvienam blokui. Kaina: strigęs papildinys nutraukia sesiją; kitą kartą paleidus jis grįžta į savo procesą. Taikoma atidarius projektą.
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. = Greičiau: jokio ėjimo į vaiko procesą kiekvienam blokui. Kaina: strigęs papildinys nutraukia sesiją; kitą kartą paleidus jis grįžta į savo procesą. Taikoma atidarius projektą.
 The plug-in that was loading ({}) ended the last run; it now runs in its own process. = Papildinys, kuris buvo įkeliamas ({}), užbaigė praėjusį paleidimą; dabar jis veikia savo procese.

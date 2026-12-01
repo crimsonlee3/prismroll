@@ -1483,5 +1483,5 @@ disabled = вимкнено
 {} attempts = спроб: {}
 Retry = Повторити
 Run plug-ins inside Pro Wave = Запускати плагіни всередині Pro Wave
-Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = Швидше: без звернення до дочірнього процесу на кожен блок. Ціна: плагін, що збійнув, завершує сеанс; наступного запуску він повертається у власний процес. Діє після наступного відкриття проєкту.
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. = Швидше: без звернення до дочірнього процесу на кожен блок. Ціна: плагін, що збійнув, завершує сеанс; наступного запуску він повертається у власний процес. Діє після наступного відкриття проєкту.
 The plug-in that was loading ({}) ended the last run; it now runs in its own process. = Плагін, що завантажувався ({}), завершив попередній запуск; тепер він працює у власному процесі.

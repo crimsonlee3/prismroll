@@ -736,6 +736,29 @@ fn slot_numbers(info: &PluginInfo) -> Vec<u32> {
         .collect()
 }
 
+/// Applies the Settings > Audio > Processing switch now: every loaded slot is reloaded the
+/// way the new policy says (in-process inside the app, or in its own process), so the switch
+/// does not wait for the project to be reopened. A slot keeps its state, so it comes back with
+/// its settings.
+pub fn apply_policy_now() {
+    let numbers: Vec<(u32, bool)> = {
+        let rack = rack();
+        rack.slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| {
+                (
+                    index as u32 + 1,
+                    crate::plugin_products::in_process_asked(&slot.info),
+                )
+            })
+            .collect()
+    };
+    for (number, inside) in numbers {
+        set_in_process(number, inside);
+    }
+}
+
 /// The Plugin Manager's "Sandbox all": every plug-in follows the policy again — the explicit
 /// in-process choices are cleared and the loaded slots go back into their own process.
 pub fn sandbox_all() {

@@ -1483,5 +1483,5 @@ disabled = désactivé
 {} attempts = {} tentatives
 Retry = Réessayer
 Run plug-ins inside Pro Wave = Exécuter les plug-ins dans Pro Wave
-Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. Takes effect when the project is next opened. = Plus rapide : pas d'aller-retour par un processus enfant à chaque bloc. Le prix : un plug-in qui plante met fin à la session ; au prochain démarrage, ce plug-in repasse dans son propre processus. Prend effet au prochain opening du projet.
+Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. = Plus rapide : pas d'aller-retour par un processus enfant à chaque bloc. Le prix : un plug-in qui plante met fin à la session ; au prochain démarrage, ce plug-in repasse dans son propre processus. Prend effet au prochain opening du projet.
 The plug-in that was loading ({}) ended the last run; it now runs in its own process. = Le plug-in en cours de chargement ({}) a mis fin à la dernière exécution ; il s'exécute désormais dans son propre processus.
