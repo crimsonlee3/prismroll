@@ -221,3 +221,25 @@ DECISIONS NEEDED
 2. **Do 0.4.3–0.5.6 need a QC pass before anything else is built?** Recommend yes — thirteen ungated builds is a repeat of the defect class that created the gate.
 3. **Where does KARDEAA run** — standalone JUCE AU/VST3 (Logic-loadable) or Pro Wave stock plug-in? Recommend JUCE.
 4. **What should KARDEAA 73 sound like?** Nothing can be coded until this exists.
+
+## 2026-12-02T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **The delivery line is alive and pushed**: `origin/delivery/main` = **`9882184`, version 0.5.9** — 224 commits ahead of `pro-wave` (`c5e54a8`, still 0.3.0). Confirmed the HEAD is on the remote, not local-only.
+- New work visible in that line since yesterday's report: **0.5.9** (`9882184`), *"Settings > Audio > Processing: the in-process switch"* (`cd5d7cd`), *"Engine: block chain API, and the block-strips design"* (`b998470`). The plug-in-hosting revert to the sandboxed path (`0.5.7`) stands.
+- **Two more builds were cut**: 0.5.7 (1 Dec 14:57) and **0.5.8** (1 Dec 21:52) — both in Downloads, neither through this office's gate.
+- **Disk cleanup done** (this office, at Traven's request): deleted the 27 GB partial CL1B download and **53 GB of cargo build caches** across 13 worktrees. Verified each directory was a real build tree before removal. Workspace **106 GB → 25 GB**; free space **25 GB → 97 GB** (disk 89 % used, was 97 %). Nothing of Traven's music, samples or project data touched; all git repos intact.
+- **KARDEAA (off-programme, outside git, unchanged):** 10 products, one complete kit, animated-meter proof, 48 recolour variants, `PROMPTING.md`.
+
+**ISSUES**
+- **This office still does not own the live line.** `pro-wave` is a documentation branch now; delivery is 224 commits ahead on `delivery/main`. Two daily updates in a row have said this — the governance gap is real, not cosmetic.
+- **Fifteen ungated builds now** (0.4.3 → 0.5.8). No `QC-AUDIT.md` entry exists for any of them; this office's last signed artefact remains build 45.
+- **The plug-in hosting path changed three times in five days** (in-process default → revert to sandboxed → new Settings switch in 0.5.9), and it is unverified which path ships.
+- **The 0.5.x version numbers do not correspond to any commit this office can audit** — the `pro-wave` crate is still `0.3.0`, so download names and repo state disagree.
+- **This office deleted the delivery worktree's 8.9 GB build cache** during cleanup; its next build is slower by ~5–10 min. Source untouched.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; round-3 units still unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Adopt `delivery/main` as the programme's state and let this office rebase governance onto it?** Recommend yes — two lines 224 commits apart is the root of every reporting gap above.
+2. **QC pass on 0.5.x before more features?** Recommend yes: fifteen ungated builds and a hosting strategy that moved three times.
+3. **Where does KARDEAA run** — JUCE AU/VST3 or Pro Wave stock plug-in? And **what should KARDEAA 73 sound like?** Both still block any code.
