@@ -33,6 +33,8 @@ pub enum FxKind {
     Overdrive,
     Filter,
     Gate,
+    /// De-esser: the split-band sibilance control (see [`crate::deesser`]).
+    DeEsser,
     Limiter,
     MultiEq,
     Amp,
@@ -692,6 +694,7 @@ impl FxKind {
             FxKind::Overdrive => "Overdrive",
             FxKind::Filter => "Filter",
             FxKind::Gate => "Noise Gate",
+            FxKind::DeEsser => "De-esser",
             FxKind::Limiter => "Limiter",
             FxKind::MultiEq => "Multi-Band EQ",
             FxKind::Amp => "Amp Designer",
@@ -863,6 +866,9 @@ impl FxKind {
             "colour verb" | "color verb" | "chromaverb" => FxKind::ColourVerb,
             "silk verb" | "silververb" => FxKind::SilkVerb,
             "flanger" => FxKind::Flanger,
+            "deesser" | "de-esser" | "deesser 2" | "de-esser 2" | "de esser 2" => {
+                FxKind::DeEsser
+            }
             _ => return None,
         })
     }
@@ -880,6 +886,7 @@ impl FxKind {
             FxKind::Overdrive => &DRIVE_PARAMS,
             FxKind::Filter => &FILTER_PARAMS,
             FxKind::Gate => &GATE_PARAMS,
+            FxKind::DeEsser => &crate::deesser::PARAMS,
             FxKind::Limiter => &LIMIT_PARAMS,
             FxKind::MultiEq => MULTI_PARAMS,
             FxKind::Amp => &AMP_PARAMS,
@@ -963,6 +970,7 @@ impl FxKind {
             Self::Compressor => (COMP_INPUT, 4),
             Self::MultiComp => (MULTICOMP_INPUT, MULTICOMP_OUTPUT),
             Self::Gate => (GATE_INPUT, GATE_OUTPUT),
+            Self::DeEsser => (crate::deesser::idx::OUTPUT, crate::deesser::idx::OUTPUT),
             Self::Limiter => (0, LIMIT_OUTPUT),
             Self::Opto2a => (crate::analog::idx::opto::INPUT, crate::analog::idx::opto::GAIN),
             Self::BusVca => (crate::analog::idx::bus::INPUT, crate::analog::idx::bus::MAKEUP),
@@ -1990,6 +1998,8 @@ enum State {
     Filter([Biquad; 2]),
     Amp(Box<AmpState>),
     Plugin(Box<PluginSlot>),
+    /// The de-esser (see [`crate::deesser`]).
+    DeEsser(Box<crate::deesser::DeEsser>),
     PultEq(Box<PultState>),
     /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
     Analog(Box<crate::analog::AnalogState>),
@@ -2058,6 +2068,7 @@ impl Fx {
                 dry: [Line::new(256), Line::new(256)],
             }),
             FxKind::Filter => State::Filter([Biquad::unity(); 2]),
+            FxKind::DeEsser => State::DeEsser(Box::new(crate::deesser::DeEsser::new(sr))),
             FxKind::Gate => State::Gate(GateState {
                 env: 0.0,
                 open: false,
@@ -2865,6 +2876,7 @@ impl Fx {
                 }
                 (out[0], out[1])
             }
+            State::DeEsser(s) => s.process(&pr, l, r),
             State::Gate(s) => {
                 // About 5 ms of memory in the level, so one low sample of a wave does not
                 // close the gate.
@@ -2963,6 +2975,7 @@ impl Fx {
         let sr = self.sr;
         match &mut self.state {
             State::Eq(s) => s.reset(),
+            State::DeEsser(s) => **s = crate::deesser::DeEsser::new(sr),
             State::Filter(f) => f.iter_mut().for_each(|b| *b = b.cleared()),
             State::Gate(g) => {
                 g.env = 0.0;

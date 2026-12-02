@@ -281,6 +281,9 @@ pub enum StockPlugin {
     /// Logic Arpeggiator → our Arpeggiator MIDI effect (the state is read; no index is proven,
     /// so the settings stay at our defaults).
     Arpeggiator(Box<crate::midi_fx::ArpSettings>),
+    /// Logic DeEsser 2 → our De-esser. No state index is proven yet, so the unit is mapped by
+    /// name and starts at our defaults (a working de-esser in place of an unmatched plug-in).
+    DeEsser([f32; MAX_FX_PARAMS]),
 }
 
 impl StockPlugin {
@@ -293,6 +296,7 @@ impl StockPlugin {
             Self::Flanger(_) => Some(FxKind::Flanger),
             Self::ChannelEq(_) => Some(FxKind::ChannelEq),
             Self::Arpeggiator(_) => None,
+            Self::DeEsser(_) => Some(FxKind::DeEsser),
         }
     }
 
@@ -302,6 +306,7 @@ impl StockPlugin {
             Self::ColourVerb(p) | Self::SilkVerb(p) | Self::Flanger(p) => Some(*p),
             Self::ChannelEq(state) => Some(state.params),
             Self::Arpeggiator(_) => None,
+            Self::DeEsser(p) => Some(*p),
         }
     }
 }
@@ -325,8 +330,8 @@ impl StockState {
     /// Decode one stock plug-in's state. Only the indices proven by the real capture are
     /// applied; every other field keeps our default.
     pub fn decode(name: &str, state: &[u8]) -> Option<Self> {
-        let values = preset_values(state)?;
         let name = name.trim().to_ascii_lowercase();
+        let values = preset_values(state)?;
         let plugin = match name.as_str() {
             "chromaverb" | "colour verb" | "color verb" => {
                 let decay = values
@@ -365,6 +370,11 @@ impl StockState {
             "arpeggiator" => {
                 StockPlugin::Arpeggiator(Box::new(crate::midi_fx::ArpSettings::default()))
             }
+            // DeEsser 2: no index of its saved state is proven, so the unit is mapped by name
+            // and starts at our defaults — a working de-esser where Logic's was unmatched.
+            "deesser" | "de-esser" | "deesser 2" | "de-esser 2" | "de esser 2" | "deesser2" => {
+                StockPlugin::DeEsser(FxKind::DeEsser.defaults())
+            }
             _ => return None,
         };
         Some(Self {
@@ -390,6 +400,13 @@ impl StockState {
                 "Flanger → Flanger: rate {:.3} Hz (state index 3); intensity/feedback/mix at \
                  default (index map unproven)",
                 p[fl::idx::RATE]
+            ),
+            StockPlugin::DeEsser(p) => format!(
+                "DeEsser 2 → De-esser: our defaults (frequency {:.0} Hz, depth {:.0} dB, \
+                 threshold {:.0} dB); no state index is proven yet",
+                p[prowave_engine::deesser::idx::FREQUENCY],
+                p[prowave_engine::deesser::idx::DEPTH],
+                p[prowave_engine::deesser::idx::THRESHOLD]
             ),
             StockPlugin::ChannelEq(state) => {
                 let mut line = format!(
@@ -701,6 +718,21 @@ mod tests {
         let decoded = channel_eq::decode(&untouched).expect("decoded");
         assert_eq!(decoded.params[eq::index(7, eq::field::ON)], 0.0);
         assert!(!decoded.notes.iter().any(|n| n.contains("high cut")));
+    }
+
+    /// Logic's DeEsser 2 becomes our De-esser, by name, with working defaults: the unit that
+    /// used to arrive unmatched now arrives as an insert that does something.
+    #[test]
+    fn deesser_2_becomes_our_de_esser() {
+        let state = StockState::from_insert(&insert(
+            "DeEsser 2",
+            Some(preset(&channel_eq_default_state())),
+        ))
+        .expect("mapped");
+        assert_eq!(state.plugin.kind(), Some(prowave_engine::FxKind::DeEsser));
+        let params = state.plugin.params().expect("parameters");
+        assert!(params[prowave_engine::deesser::idx::DEPTH] > 0.0);
+        assert!(state.describe().contains("DeEsser 2 → De-esser"), "{}", state.describe());
     }
 
     /// Through the insert path the importer actually takes: a Channel EQ insert arrives as our

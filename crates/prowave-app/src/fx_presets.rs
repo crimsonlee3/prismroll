@@ -875,6 +875,35 @@ const FLANGER_FACTORY: &[FactoryPreset] = &[
     },
 ];
 
+/// The De-esser's factory set: a gentle split, a vocal setting and the hard one for a loud
+/// sibilant take. Values are (parameter index, value), as the control names imply.
+static DEESSER_FACTORY: [FactoryPreset; 3] = [
+    FactoryPreset {
+        name: "Gentle",
+        values: &[
+            (prowave_engine::deesser::idx::FREQUENCY, 7_500.0),
+            (prowave_engine::deesser::idx::DEPTH, 6.0),
+            (prowave_engine::deesser::idx::THRESHOLD, -26.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Vocal",
+        values: &[
+            (prowave_engine::deesser::idx::FREQUENCY, 6_500.0),
+            (prowave_engine::deesser::idx::DEPTH, 9.0),
+            (prowave_engine::deesser::idx::THRESHOLD, -24.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Hard",
+        values: &[
+            (prowave_engine::deesser::idx::FREQUENCY, 5_500.0),
+            (prowave_engine::deesser::idx::DEPTH, 15.0),
+            (prowave_engine::deesser::idx::THRESHOLD, -30.0),
+        ],
+    },
+];
+
 /// The factory presets of `kind`, in the order the preset field lists them.
 fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
     match kind {
@@ -888,6 +917,7 @@ fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
         FxKind::Overdrive => DRIVE_FACTORY,
         FxKind::Filter => FILTER_FACTORY,
         FxKind::Gate => GATE_FACTORY,
+        FxKind::DeEsser => &DEESSER_FACTORY,
         FxKind::Limiter => LIMITER_FACTORY,
         FxKind::MultiEq => MULTIEQ_FACTORY,
         FxKind::Amp => AMP_FACTORY,

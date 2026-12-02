@@ -78,6 +78,7 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         FxKind::Compressor
         | FxKind::MultiComp
         | FxKind::Gate
+        | FxKind::DeEsser
         | FxKind::Limiter
         | FxKind::Fet76
         | FxKind::Opto2a
@@ -6828,7 +6829,7 @@ fn visual(
 ) {
     let params = insert.kind.clamp_params(insert.params);
     match insert.kind {
-        FxKind::Compressor | FxKind::Gate | FxKind::Limiter => {
+        FxKind::Compressor | FxKind::Gate | FxKind::Limiter | FxKind::DeEsser => {
             transfer_curve(ui, insert.kind, &params, reduction, accent)
         }
         FxKind::Delay => delay_panel(ui, &params, bpm, slot, insert, accent, view, live, edits),
@@ -6857,6 +6858,7 @@ fn visual(
         | FxKind::ColourVerb
         | FxKind::SilkVerb
         | FxKind::Flanger => {}
+        // De-esser draws the standard knob-and-slider panel, like the Gate and Compressor.
     }
 }
 

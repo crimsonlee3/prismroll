@@ -173,6 +173,7 @@ pub fn category(kind: FxKind) -> &'static str {
         FxKind::Compressor
         | FxKind::MultiComp
         | FxKind::Gate
+        | FxKind::DeEsser
         | FxKind::Limiter
         | FxKind::Fet76
         | FxKind::Opto2a
