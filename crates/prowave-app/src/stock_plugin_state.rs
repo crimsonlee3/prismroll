@@ -88,9 +88,9 @@ use prowave_logicx_import::song::PluginInsert;
 /// reported, never guessed.
 ///
 /// Not proven, and reported rather than applied: the high cut's on/off (30–32 are the frequency,
-/// slope and Q), the master gain (our Channel EQ has no output gain), state slots 0–1 and
-/// 34–50 (a save is 51 floats; the 52-float channel-strip presets add one), and the exact slope
-/// unit (`2` is stored for the 12 dB/oct default, so `value × 6` is the reading used).
+/// slope and Q), state slots 0–1 and 34–50 (a save is 51 floats; the 52-float channel-strip
+/// presets add one), and the exact slope unit (`2` is stored for the 12 dB/oct default, so
+/// `value × 6` is the reading used). The master gain (slot 33) is applied to our Output trim.
 pub mod channel_eq {
     use prowave_engine::eq;
     use prowave_engine::{FxKind, MAX_FX_PARAMS};
@@ -243,10 +243,18 @@ pub mod channel_eq {
             .get(MASTER_GAIN)
             .copied()
             .filter(|value| value.is_finite());
+        // Logic's Master Gain is our Output trim (Q27 appended it for exactly this): carried
+        // as a parameter instead of being reported as missing. Its range is -20..=+20 dB, so a
+        // value outside it is clamped and said so.
         if let Some(gain) = master_gain_db.filter(|gain| gain.abs() > 1e-6) {
-            notes.push(format!(
-                "master gain {gain:+.2} dB is not expressible (our Channel EQ has no output gain)"
-            ));
+            let info = &eq::info()[eq::OUTPUT];
+            params[eq::OUTPUT] = gain.clamp(info.min, info.max);
+            if (params[eq::OUTPUT] - gain).abs() > 1e-3 {
+                notes.push(format!(
+                    "master gain {gain:+.2} dB clamped to {:+.2} dB (our Output range)",
+                    params[eq::OUTPUT]
+                ));
+            }
         }
         Some(Decoded {
             params,
@@ -651,17 +659,23 @@ mod tests {
         assert_eq!(decoded.params[eq::index(4, eq::field::GAIN)], 1.9);
     }
 
-    /// The two things our unit cannot carry are named, not dropped: Logic's Master Gain (no
-    /// output-gain parameter in our Channel EQ) and a high cut at a real frequency (on/off slot
-    /// unproven). Index 33 is the master gain, proven by the CAP-L10 automation capture.
+    /// Logic's Master Gain is applied to our Output trim (index 33 is the master gain, proven by
+    /// the CAP-L10 automation capture), and a high cut at a real frequency is applied with a
+    /// note (its on/off slot is unproven).
     #[test]
-    fn channel_eq_master_gain_and_high_cut_are_reported() {
+    fn channel_eq_master_gain_is_the_output_trim_and_high_cut_is_applied() {
         use prowave_engine::eq;
         let mut values = channel_eq_default_state();
         values[33] = 4.3; // Master Gain +4.3 dB (the CAP-L10 capture)
         values[30] = 605.0; // a real high cut at 605 Hz
         let decoded = channel_eq::decode(&values).expect("decoded");
         assert_eq!(decoded.master_gain_db, Some(4.3));
+        assert_eq!(
+            decoded.params[eq::OUTPUT],
+            4.3,
+            "the master gain is carried as Output: {:?}",
+            decoded.notes
+        );
         assert_eq!(decoded.params[eq::index(7, eq::field::FREQ)], 605.0);
         assert_eq!(
             decoded.params[eq::index(7, eq::field::ON)],
@@ -669,8 +683,8 @@ mod tests {
             "a high cut below the 20 kHz default is a cut the user set: applied"
         );
         assert!(
-            decoded.notes.iter().any(|n| n.contains("master gain")),
-            "{:?}",
+            !decoded.notes.iter().any(|n| n.contains("master gain")),
+            "it is applied, not reported missing: {:?}",
             decoded.notes
         );
         assert!(
