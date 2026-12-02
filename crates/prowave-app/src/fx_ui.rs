@@ -85,7 +85,7 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         | FxKind::BusVca
         | FxKind::ClassicVca => (Family::Dynamics, "Dynamics"),
         FxKind::Reverb | FxKind::ColourVerb | FxKind::SilkVerb => (Family::Space, "Space"),
-        FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::Flanger => {
+        FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::Flanger | FxKind::Spreader => {
             (Family::Time, "Time")
         }
         FxKind::Overdrive | FxKind::Amp => (Family::Drive, "Drive"),
@@ -6857,8 +6857,9 @@ fn visual(
         // The round-3 set draws its own boards in `crate::round3_ui` in `show`.
         | FxKind::ColourVerb
         | FxKind::SilkVerb
-        | FxKind::Flanger => {}
-        // De-esser draws the standard knob-and-slider panel, like the Gate and Compressor.
+        | FxKind::Flanger
+        | FxKind::Spreader => {}
+        // De-esser draws the standard knob-and-slider panel, like the Gate.
     }
 }
 

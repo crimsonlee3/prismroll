@@ -284,6 +284,8 @@ pub enum StockPlugin {
     /// Logic DeEsser 2 → our De-esser. No state index is proven yet, so the unit is mapped by
     /// name and starts at our defaults (a working de-esser in place of an unmatched plug-in).
     DeEsser([f32; MAX_FX_PARAMS]),
+    /// Logic Stereo Spread (Spreader) → our Spreader, mapped by name like the DeEsser.
+    Spreader([f32; MAX_FX_PARAMS]),
 }
 
 impl StockPlugin {
@@ -297,6 +299,7 @@ impl StockPlugin {
             Self::ChannelEq(_) => Some(FxKind::ChannelEq),
             Self::Arpeggiator(_) => None,
             Self::DeEsser(_) => Some(FxKind::DeEsser),
+            Self::Spreader(_) => Some(FxKind::Spreader),
         }
     }
 
@@ -307,6 +310,7 @@ impl StockPlugin {
             Self::ChannelEq(state) => Some(state.params),
             Self::Arpeggiator(_) => None,
             Self::DeEsser(p) => Some(*p),
+            Self::Spreader(p) => Some(*p),
         }
     }
 }
@@ -317,6 +321,21 @@ pub struct StockState {
     pub plugin: StockPlugin,
     /// How many parameter floats the envelope declared.
     pub parameter_count: usize,
+}
+
+impl StockPlugin {
+    /// The units mapped by name alone (no proven state indices).
+    fn by_name(name: &str) -> Option<Self> {
+        match name {
+            "deesser" | "de-esser" | "deesser 2" | "de-esser 2" | "de esser 2" | "deesser2" => {
+                Some(Self::DeEsser(FxKind::DeEsser.defaults()))
+            }
+            "spreader" | "stereo spread" | "stereo spreader" => {
+                Some(Self::Spreader(FxKind::Spreader.defaults()))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl StockState {
@@ -331,6 +350,14 @@ impl StockState {
     /// applied; every other field keeps our default.
     pub fn decode(name: &str, state: &[u8]) -> Option<Self> {
         let name = name.trim().to_ascii_lowercase();
+        // Two units are mapped by name alone: they are ones we can replace, and no index of
+        // their saved state is proven, so there is nothing the state would add today.
+        if let Some(plugin) = StockPlugin::by_name(&name) {
+            return Some(Self {
+                plugin,
+                parameter_count: 0,
+            });
+        }
         let values = preset_values(state)?;
         let plugin = match name.as_str() {
             "chromaverb" | "colour verb" | "color verb" => {
@@ -407,6 +434,12 @@ impl StockState {
                 p[prowave_engine::deesser::idx::FREQUENCY],
                 p[prowave_engine::deesser::idx::DEPTH],
                 p[prowave_engine::deesser::idx::THRESHOLD]
+            ),
+            StockPlugin::Spreader(p) => format!(
+                "Stereo Spread → Spreader: our defaults (split {:.0} Hz, width {:.0} %); no \
+                 state index is proven yet",
+                p[prowave_engine::spreader::idx::FREQ],
+                p[prowave_engine::spreader::idx::WIDTH]
             ),
             StockPlugin::ChannelEq(state) => {
                 let mut line = format!(
@@ -733,6 +766,20 @@ mod tests {
         let params = state.plugin.params().expect("parameters");
         assert!(params[prowave_engine::deesser::idx::DEPTH] > 0.0);
         assert!(state.describe().contains("DeEsser 2 → De-esser"), "{}", state.describe());
+    }
+
+    /// Logic's Stereo Spread becomes our Spreader by name, with working defaults.
+    #[test]
+    fn stereo_spread_becomes_our_spreader() {
+        let state = StockState::from_insert(&insert(
+            "Stereo Spread",
+            Some(preset(&channel_eq_default_state())),
+        ))
+        .expect("mapped");
+        assert_eq!(state.plugin.kind(), Some(prowave_engine::FxKind::Spreader));
+        let params = state.plugin.params().expect("parameters");
+        assert!(params[prowave_engine::spreader::idx::WIDTH] > 0.0);
+        assert!(state.describe().contains("Spreader"), "{}", state.describe());
     }
 
     /// Through the insert path the importer actually takes: a Channel EQ insert arrives as our

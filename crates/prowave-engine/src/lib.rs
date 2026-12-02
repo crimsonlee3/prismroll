@@ -53,6 +53,7 @@ mod sf2;
 mod soundfont;
 /// The streaming STFT behind the EQ's spectral dynamics (Pro-Q 4's spectral mode).
 pub mod spectral;
+pub mod spreader;
 mod synth;
 mod tempo_map;
 mod triple;

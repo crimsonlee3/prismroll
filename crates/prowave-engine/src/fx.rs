@@ -59,6 +59,8 @@ pub enum FxKind {
     ColourVerb,
     /// Silk Verb: the SilverVerb-style simple reverb (see [`crate::verb`]).
     SilkVerb,
+    /// Spreader: Logic's Stereo Spread, a two-band placement (see [`crate::spreader`]).
+    Spreader,
     /// Flanger: the modulated-delay comb (see [`crate::flanger`]).
     Flanger,
 }
@@ -695,6 +697,7 @@ impl FxKind {
             FxKind::Filter => "Filter",
             FxKind::Gate => "Noise Gate",
             FxKind::DeEsser => "De-esser",
+            FxKind::Spreader => "Spreader",
             FxKind::Limiter => "Limiter",
             FxKind::MultiEq => "Multi-Band EQ",
             FxKind::Amp => "Amp Designer",
@@ -869,6 +872,7 @@ impl FxKind {
             "deesser" | "de-esser" | "deesser 2" | "de-esser 2" | "de esser 2" => {
                 FxKind::DeEsser
             }
+            "spreader" | "stereo spread" | "stereo spreader" => FxKind::Spreader,
             _ => return None,
         })
     }
@@ -887,6 +891,7 @@ impl FxKind {
             FxKind::Filter => &FILTER_PARAMS,
             FxKind::Gate => &GATE_PARAMS,
             FxKind::DeEsser => &crate::deesser::PARAMS,
+            FxKind::Spreader => &crate::spreader::PARAMS,
             FxKind::Limiter => &LIMIT_PARAMS,
             FxKind::MultiEq => MULTI_PARAMS,
             FxKind::Amp => &AMP_PARAMS,
@@ -971,6 +976,7 @@ impl FxKind {
             Self::MultiComp => (MULTICOMP_INPUT, MULTICOMP_OUTPUT),
             Self::Gate => (GATE_INPUT, GATE_OUTPUT),
             Self::DeEsser => (crate::deesser::idx::OUTPUT, crate::deesser::idx::OUTPUT),
+            Self::Spreader => (crate::spreader::idx::OUTPUT, crate::spreader::idx::OUTPUT),
             Self::Limiter => (0, LIMIT_OUTPUT),
             Self::Opto2a => (crate::analog::idx::opto::INPUT, crate::analog::idx::opto::GAIN),
             Self::BusVca => (crate::analog::idx::bus::INPUT, crate::analog::idx::bus::MAKEUP),
@@ -2000,6 +2006,8 @@ enum State {
     Plugin(Box<PluginSlot>),
     /// The de-esser (see [`crate::deesser`]).
     DeEsser(Box<crate::deesser::DeEsser>),
+    /// The spreader (see [`crate::spreader`]).
+    Spreader(Box<crate::spreader::Spreader>),
     PultEq(Box<PultState>),
     /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
     Analog(Box<crate::analog::AnalogState>),
@@ -2069,6 +2077,7 @@ impl Fx {
             }),
             FxKind::Filter => State::Filter([Biquad::unity(); 2]),
             FxKind::DeEsser => State::DeEsser(Box::new(crate::deesser::DeEsser::new(sr))),
+            FxKind::Spreader => State::Spreader(Box::new(crate::spreader::Spreader::new(sr))),
             FxKind::Gate => State::Gate(GateState {
                 env: 0.0,
                 open: false,
@@ -2877,6 +2886,7 @@ impl Fx {
                 (out[0], out[1])
             }
             State::DeEsser(s) => s.process(&pr, l, r),
+            State::Spreader(s) => s.process(&pr, l, r),
             State::Gate(s) => {
                 // About 5 ms of memory in the level, so one low sample of a wave does not
                 // close the gate.
@@ -2976,6 +2986,7 @@ impl Fx {
         match &mut self.state {
             State::Eq(s) => s.reset(),
             State::DeEsser(s) => **s = crate::deesser::DeEsser::new(sr),
+            State::Spreader(s) => **s = crate::spreader::Spreader::new(sr),
             State::Filter(f) => f.iter_mut().for_each(|b| *b = b.cleared()),
             State::Gate(g) => {
                 g.env = 0.0;

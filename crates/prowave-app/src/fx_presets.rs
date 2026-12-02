@@ -904,6 +904,31 @@ static DEESSER_FACTORY: [FactoryPreset; 3] = [
     },
 ];
 
+/// The Spreader's factory set: a gentle widening and the two ends of its use.
+static SPREADER_FACTORY: [FactoryPreset; 3] = [
+    FactoryPreset {
+        name: "Gentle",
+        values: &[
+            (prowave_engine::spreader::idx::FREQ, 1_500.0),
+            (prowave_engine::spreader::idx::WIDTH, 35.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Wide Vocal",
+        values: &[
+            (prowave_engine::spreader::idx::FREQ, 1_200.0),
+            (prowave_engine::spreader::idx::WIDTH, 60.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Hard Spread",
+        values: &[
+            (prowave_engine::spreader::idx::FREQ, 900.0),
+            (prowave_engine::spreader::idx::WIDTH, 100.0),
+        ],
+    },
+];
+
 /// The factory presets of `kind`, in the order the preset field lists them.
 fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
     match kind {
@@ -918,6 +943,7 @@ fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
         FxKind::Filter => FILTER_FACTORY,
         FxKind::Gate => GATE_FACTORY,
         FxKind::DeEsser => &DEESSER_FACTORY,
+        FxKind::Spreader => &SPREADER_FACTORY,
         FxKind::Limiter => LIMITER_FACTORY,
         FxKind::MultiEq => MULTIEQ_FACTORY,
         FxKind::Amp => AMP_FACTORY,
