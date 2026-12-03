@@ -243,3 +243,27 @@ DECISIONS NEEDED
 1. **Adopt `delivery/main` as the programme's state and let this office rebase governance onto it?** Recommend yes — two lines 224 commits apart is the root of every reporting gap above.
 2. **QC pass on 0.5.x before more features?** Recommend yes: fifteen ungated builds and a hosting strategy that moved three times.
 3. **Where does KARDEAA run** — JUCE AU/VST3 or Pro Wave stock plug-in? And **what should KARDEAA 73 sound like?** Both still block any code.
+
+## 2026-12-03T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS** (delivery line only — this office's `pro-wave` is unchanged at `3e562ea`)
+- **`origin/delivery/main` moved to `55c08f9`, version 0.5.11** — now **230 commits** ahead of `pro-wave`. Four releases in the last 30 hours, and they are substantive:
+  - **0.5.11** (`55c08f9`) and **Spreader** — *"Logic's Stereo Spread as a two-band placement"* (`ec366b8`)
+  - **0.5.10** (`4ee8f54`) and **De-esser** — *"a basic unit, so Logic's DeEsser 2 arrives as something that works"* (`787238f`)
+  - **Channel EQ**: Logic's Master Gain mapped to our Output trim (`b29a29f`)
+  - A handoff brief written for the block/parallel strips session (`570b10b`)
+- **Three more builds landed in Downloads:** 0.5.9 (2 Dec 19:21) on top of 0.5.7/0.5.8 — still none through this office's gate.
+- **Disk after last night's cleanup: 97 GB free, disk 89 % used** (was 25 GB free / 97 %). Workspace holding at 25 GB.
+- KARDEAA unchanged, outside git.
+
+**ISSUES**
+- **Ownership gap now 230 commits wide**, third day running. `pro-wave` is documentation-only; the real line is `delivery/main`. This office cannot sign, audit or gate what it does not own — every other issue below follows from that.
+- **Eighteen ungated builds** (0.4.3 → 0.5.11). No `QC-AUDIT.md` entry for any of them; last signed artefact is build 45 (`0c512ce`, `05502d30…`).
+- **The plug-in hosting path** (in-process → revert → Settings switch) remains unverified as to what actually ships in 0.5.11.
+- **Two new units (De-esser, Spreader) arrived with no listening verification** — the standard "unverified by ear" caveat applies to both, exactly as it does to the four round-3 units.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Adopt `delivery/main` as programme state, and let this office rebase governance + `claude/**` onto it?** Recommend yes — 230 commits of separation makes this office's reports second-hand by construction.
+2. **QC the 0.5.x line before more features?** Recommend yes: eighteen ungated builds, two new DSP units unheard, and a hosting strategy that changed three times.
+3. **Where does KARDEAA run** (JUCE AU/VST3 vs Pro Wave stock plug-in) and **what should KARDEAA 73 sound like?** Both still block that programme entirely.
