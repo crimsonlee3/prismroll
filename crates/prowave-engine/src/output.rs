@@ -234,8 +234,24 @@ pub fn buffer_choices(range: Option<(u32, u32)>) -> Vec<u32> {
         .collect()
 }
 
-/// How many threads the strips' chains run on beside the audio callback: one per core, within
-/// [`MAX_PROCESSING_THREADS`]. The Processing Threads setting can lower it later.
+/// The strips' thread count for the next engine start, from Settings > Audio > Processing
+/// Threads: 0 lets the engine use one per core. Read when the engine opens its output, which
+/// is why a change restarts the engine (the same path the buffer size takes).
+static REQUESTED_STRIP_THREADS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Asks for `threads` strip threads next time the engine starts (`0`: one per core). Clamped
+/// to [`MAX_PROCESSING_THREADS`]; the engine restarts on the choice, so the setting applies.
+pub fn set_processing_threads(threads: usize) {
+    REQUESTED_STRIP_THREADS.store(
+        threads.min(crate::core::MAX_PROCESSING_THREADS),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// How many threads the strips' chains run on beside the audio callback: the setting, or one
+/// per core within [`MAX_PROCESSING_THREADS`]. `PROWAVE_STRIP_THREADS` overrides both for a
+/// measurement.
 fn strip_threads() -> usize {
     if let Some(n) = std::env::var("PROWAVE_STRIP_THREADS")
         .ok()
@@ -243,13 +259,34 @@ fn strip_threads() -> usize {
     {
         return n.clamp(1, crate::core::MAX_PROCESSING_THREADS);
     }
+    let requested = REQUESTED_STRIP_THREADS.load(std::sync::atomic::Ordering::Relaxed);
+    if requested > 0 {
+        tracing::info!("strips: {requested} threads (Processing Threads)");
+        return requested;
+    }
     // One per core, capped: measured on the 4P+4E machine in BLOCK-STRIPS.md, all eight beat
     // four consistently (the helpers on the performance cores do most of the work and the
-    // efficiency cores take the rest). `PROWAVE_STRIP_THREADS` overrides it until the
-    // Processing Threads setting arrives.
-    std::thread::available_parallelism()
+    // efficiency cores take the rest).
+    let threads = std::thread::available_parallelism()
         .map_or(1, |cores| cores.get())
-        .clamp(1, crate::core::MAX_PROCESSING_THREADS)
+        .clamp(1, crate::core::MAX_PROCESSING_THREADS);
+    tracing::info!("strips: {threads} threads (one per core)");
+    threads
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Settings > Audio > Processing Threads choice reaches the engine's next start, and
+    /// 0 (the unset/default request) falls back to one per core.
+    #[test]
+    fn the_processing_threads_setting_rides_to_the_next_start() {
+        set_processing_threads(3);
+        assert_eq!(strip_threads(), 3);
+        set_processing_threads(0);
+        assert!((1..=crate::core::MAX_PROCESSING_THREADS).contains(&strip_threads()));
+    }
 }
 
 /// `n` frames, limited to what the device supports when its range is known. Never panics,

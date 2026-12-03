@@ -75,8 +75,8 @@ pub use crate::convolver::{
 };
 pub use crate::core::{
     dsp_load, AudioClip, CallbackStats, CaptureSink, ClipEdit, Command, ControlEvent, EngineCore,
-    EngineState, FadeCurve, Garbage, MidiOutEvent, NoteEvent, RegionGain, Shared, Song, StateReader,
-    TrackMix, LIVE_TRACK_WORDS, LOAD_BUCKETS, MASTER_TRACK, MAX_TRACKS,
+    EngineState, FadeCurve, Garbage, MAX_PROCESSING_THREADS, MidiOutEvent, NoteEvent, RegionGain,
+    Shared, Song, StateReader, TrackMix, LIVE_TRACK_WORDS, LOAD_BUCKETS, MASTER_TRACK, MAX_TRACKS,
 };
 pub use crate::disk::{
     ring_blocks_for, AudioError, AudioFile, DiskThread, FileSpan, RING_BLOCKS, RING_BLOCKS_MAX,
@@ -99,8 +99,8 @@ pub use crate::mtc::{
     MtcMessage,
 };
 pub use crate::output::{
-    buffer_choices, buffer_range, output_devices, peak_of, Engine, EngineError, OutputDevice,
-    BUFFER_CHOICES,
+    buffer_choices, buffer_range, output_devices, peak_of, set_processing_threads, Engine,
+    EngineError, OutputDevice, BUFFER_CHOICES,
 };
 pub use crate::plugin::{BlockEffect, BlockInstrument, PLUGIN_BLOCK};
 pub use crate::routing::{

@@ -15,6 +15,9 @@ pub struct AudioPrefs {
     pub device: Option<String>,
     /// The I/O buffer size in frames.
     pub buffer: Option<u32>,
+    /// The threads the strips' chains run on (1..=`MAX_PROCESSING_THREADS`; `None` lets the
+    /// engine use one per core).
+    pub threads: Option<usize>,
 }
 
 impl AudioPrefs {
@@ -52,6 +55,12 @@ impl AudioPrefs {
                 if let Ok(n) = n.trim().parse::<u32>() {
                     prefs.buffer = Some(n.clamp(MIN_BUFFER, MAX_BUFFER));
                 }
+            } else if let Some(n) = line.strip_prefix("threads=") {
+                if let Ok(n) = n.trim().parse::<usize>() {
+                    if (1..=prowave_engine::MAX_PROCESSING_THREADS).contains(&n) {
+                        prefs.threads = Some(n);
+                    }
+                }
             }
         }
         prefs
@@ -70,6 +79,9 @@ impl AudioPrefs {
         if let Some(n) = self.buffer {
             text.push_str(&format!("buffer={n}\n"));
         }
+        if let Some(n) = self.threads {
+            text.push_str(&format!("threads={n}\n"));
+        }
         text
     }
 
@@ -80,7 +92,11 @@ impl AudioPrefs {
         let buffer = self
             .buffer
             .filter(|n| prowave_engine::buffer_choices(range).contains(n));
-        Self { device, buffer }
+        Self {
+            device,
+            buffer,
+            threads: self.threads,
+        }
     }
 
     /// The same output with another buffer size (`None`: the device's default).
@@ -88,6 +104,16 @@ impl AudioPrefs {
         Self {
             device: self.device.clone(),
             buffer,
+            threads: self.threads,
+        }
+    }
+
+    /// The same output with the strips' chains on `threads` (`None`: one per core).
+    pub fn with_threads(&self, threads: Option<usize>) -> Self {
+        Self {
+            device: self.device.clone(),
+            buffer: self.buffer,
+            threads,
         }
     }
 }
@@ -106,6 +132,7 @@ mod tests {
         AudioPrefs {
             device: device.map(str::to_string),
             buffer,
+            threads: None,
         }
     }
 
@@ -119,6 +146,17 @@ mod tests {
         ] {
             assert_eq!(AudioPrefs::parse(&p.to_text()), p);
         }
+    }
+
+    #[test]
+    fn the_processing_threads_read_back_and_stay_in_range() {
+        let p = prefs(Some("Speakers"), Some(256)).with_threads(Some(6));
+        assert_eq!(AudioPrefs::parse(&p.to_text()).threads, Some(6));
+        assert_eq!(AudioPrefs::parse("threads=0").threads, None, "0 is automatic");
+        assert_eq!(AudioPrefs::parse("threads=99").threads, None, "past the cap");
+        assert_eq!(AudioPrefs::parse("threads=x").threads, None);
+        assert_eq!(p.with_device(None, None).threads, Some(6), "kept on a device change");
+        assert_eq!(p.with_buffer(Some(128)).threads, Some(6), "kept on a buffer change");
     }
 
     #[test]

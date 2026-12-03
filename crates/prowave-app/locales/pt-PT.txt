@@ -1466,6 +1466,7 @@ Find = Localizar
 Renamed {} tracks = {} faixas com novo nome
 Settings… = Definições…
 Plug-in starts at once = Arranques de plug-in simultâneos
+Plug-in Loading = Carregamento de plug-ins
 {} loading = {} a carregar
 Plug-in Status = Estado dos plug-ins
 {} in the rack = {} no rack

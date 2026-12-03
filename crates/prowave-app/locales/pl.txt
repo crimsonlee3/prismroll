@@ -1466,6 +1466,7 @@ Find = Szukaj
 Renamed {} tracks = Zmieniono nazwy ścieżek: {}
 Settings… = Ustawienia…
 Plug-in starts at once = Jednoczesne uruchamianie wtyczek
+Plug-in Loading = Ładowanie wtyczek
 {} loading = {} wczytywanie
 Plug-in Status = Stan wtyczek
 {} in the rack = {} w racku

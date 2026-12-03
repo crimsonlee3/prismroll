@@ -377,8 +377,11 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             tr("Software Monitoring"),
             tr("Monitoring is the I button on each audio track."),
         ),
-        // Processing Threads is real now: it limits how many plug-ins start at once.
-        ("processing_threads", ""),
+        // The strips' effects run on this many threads (Logic Pro's Settings > Audio >
+        // Processing Threads). The app restarts the engine on the choice.
+        ("strip_threads", ""),
+        // How many plug-ins are loaded at once; not the mix threads.
+        ("plugin_load_threads", ""),
         // The fast path, off by default: everything inside the app (no per-block process round
         // trip) at the price of a crash taking the session. A plug-in that kills the app while
         // being made is sandboxed on the next start (see `hosted_plugins`'s load guard).
@@ -405,9 +408,36 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             ));
             continue;
         }
-        if label == "processing_threads" {
+        if label == "strip_threads" {
             ui.horizontal(|ui| {
                 row_label(ui, tr("Processing Threads"));
+                let shown = prefs
+                    .threads
+                    .map_or_else(|| tr("Automatic").to_string(), |n| n.to_string());
+                egui::ComboBox::from_id_salt("processing_threads_strips")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(prefs.threads.is_none(), tr("Automatic"))
+                            .clicked()
+                        {
+                            request = Some(prefs.with_threads(None));
+                        }
+                        for n in 1..=prowave_engine::MAX_PROCESSING_THREADS {
+                            if ui
+                                .selectable_label(prefs.threads == Some(n), n.to_string())
+                                .clicked()
+                            {
+                                request = Some(prefs.with_threads(Some(n)));
+                            }
+                        }
+                    });
+            });
+            continue;
+        }
+        if label == "plugin_load_threads" {
+            ui.horizontal(|ui| {
+                row_label(ui, tr("Plug-in Loading"));
                 ui.label(tr("Plug-in starts at once"));
                 let mut n = crate::hosted_plugins::load_threads() as u32;
                 if ui
@@ -602,6 +632,7 @@ mod tests {
         s.audio_prefs = AudioPrefs {
             device: Some("desk".into()),
             buffer: Some(128),
+            threads: None,
         };
         s.audio_devices = vec![
             OutputDevice {

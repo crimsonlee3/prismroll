@@ -598,6 +598,7 @@ impl App {
             );
             return;
         }
+        prowave_engine::set_processing_threads(prefs.threads.unwrap_or(0));
         let engine = match prowave_engine::Engine::start_on(prefs.device.as_deref(), prefs.buffer) {
             Ok(engine) => engine,
             Err(e) => {
@@ -1553,6 +1554,7 @@ fn mic_probe(app: &mut App, ctx: &egui::Context) {
                 let prefs = audio_prefs::AudioPrefs {
                     device: None,
                     buffer: Some(512),
+                    threads: None,
                 };
                 app.restart_audio(prefs);
                 eprintln!("PROBE t={t:.2}: audio output restarted");
@@ -2313,6 +2315,7 @@ fn input_status_panel(ui: &mut egui::Ui, line: &str, light_menus: bool) {
 fn open_output(
     prefs: &audio_prefs::AudioPrefs,
 ) -> Result<(prowave_engine::Engine, bool), prowave_engine::EngineError> {
+    prowave_engine::set_processing_threads(prefs.threads.unwrap_or(0));
     match prowave_engine::Engine::start_on(prefs.device.as_deref(), prefs.buffer) {
         Ok(engine) => Ok((engine, false)),
         Err(e) if prefs.device.is_some() => {

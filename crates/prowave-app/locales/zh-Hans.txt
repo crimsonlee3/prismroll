@@ -1466,6 +1466,7 @@ Find = 查找
 Renamed {} tracks = 已重命名 {} 条轨道
 Settings… = 设置…
 Plug-in starts at once = 同时启动的插件数
+Plug-in Loading = 插件加载
 {} loading = 正在加载 {} 个
 Plug-in Status = 插件状态
 {} in the rack = 机架中有 {} 个

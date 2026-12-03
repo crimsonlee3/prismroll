@@ -1466,6 +1466,7 @@ Find = Ieškoti
 Renamed {} tracks = Pervadinta takelių: {}
 Settings… = Nuostatos…
 Plug-in starts at once = Vienu metu paleidžiamų papildinių skaičius
+Plug-in Loading = Papildinių įkėlimas
 {} loading = {} įkeliama
 Plug-in Status = Papildinių būsena
 {} in the rack = {} stove

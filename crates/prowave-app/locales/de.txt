@@ -1466,6 +1466,7 @@ Find = Suchen
 Renamed {} tracks = {} Spuren umbenannt
 Settings… = Einstellungen…
 Plug-in starts at once = Plug-in-Starts gleichzeitig
+Plug-in Loading = Plug-in-Laden
 {} loading = {} werden geladen
 Plug-in Status = Plug-in-Status
 {} in the rack = {} im Rack

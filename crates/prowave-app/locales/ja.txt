@@ -1466,6 +1466,7 @@ Find = 検索
 Renamed {} tracks = {} 個のトラック名を変更しました
 Settings… = 設定…
 Plug-in starts at once = 同時に起動するプラグイン数
+Plug-in Loading = プラグインの読み込み
 {} loading = {} 個読み込み中
 Plug-in Status = プラグインの状態
 {} in the rack = ラック内 {} 件

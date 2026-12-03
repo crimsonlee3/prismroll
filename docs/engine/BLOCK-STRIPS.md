@@ -6,8 +6,9 @@ buffers, complex strips' chains and the master chain a block at a time, and the 
 spread over worker threads; the mix is still per sample in strip order). Output is bit-identical
 to 0.5.11 on the offline probe, and identical at 1, 2, 3 and 8 threads. Phases Mix went from
 3.28 to about 1.05 core-loads of its 21.3 ms callback; the remaining over-budget callbacks are
-the hosted plug-ins' own cost on the four performance cores. A Processing Threads setting and a
-block path for the Aux strips are the next levers.
+the hosted plug-ins' own cost on the four performance cores. Settings > Audio > Processing
+Threads now chooses the thread count (default: one per core, capped at eight) and restarts the
+engine on the choice; a block path for the Aux strips is the next engine lever.
 
 ## What is actually slow (measured 2026-12-03 on Phases Mix)
 
@@ -99,7 +100,8 @@ Per device callback of `frames`:
    PDC tests (`engine_sync::tests`) green.
 5. **Parallel strips** — *Done 2026-12-03.* A `StripPool` of parked helpers (created off the
    audio thread by `EngineCore::set_processing_threads`, which the app calls from
-   `Engine::start` with one thread per core, capped at [`MAX_PROCESSING_THREADS`]). The complex
+   `Engine::start` with one thread per core, capped at [`MAX_PROCESSING_THREADS`]; Settings >
+   Audio > Processing Threads overrides it through `prowave_engine::set_processing_threads`). The complex
    strips' jobs are published as raw pointers to disjoint strips; the helpers claim them from a
    shared atomic index, so a heavy strip never leaves a thread idle. The audio thread claims a
    smaller quota than a helper (it also runs the sources and the mix) and then spin-waits for

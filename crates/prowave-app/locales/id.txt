@@ -1466,6 +1466,7 @@ Find = Cari
 Renamed {} tracks = {} track diganti namanya
 Settings… = Pengaturan…
 Plug-in starts at once = Mulai plug-in sekaligus
+Plug-in Loading = Pemuatan plug-in
 {} loading = {} memuat
 Plug-in Status = Status Plug-in
 {} in the rack = {} di rack

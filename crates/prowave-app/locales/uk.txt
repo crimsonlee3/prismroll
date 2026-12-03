@@ -1466,6 +1466,7 @@ Find = Знайти
 Renamed {} tracks = Перейменовано доріжок: {}
 Settings… = Налаштування…
 Plug-in starts at once = Одночасних запусків плагінів
+Plug-in Loading = Завантаження плагінів
 {} loading = {} завантажується
 Plug-in Status = Стан плагінів
 {} in the rack = {} у стійці
