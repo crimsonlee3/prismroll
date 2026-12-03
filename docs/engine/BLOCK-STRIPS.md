@@ -20,7 +20,7 @@ cannot host Audio Units at all:
 |---|---|---|---|---|---|---|
 | 0.5.11 (`Pro Wave 0.5.11.app`, signed) | 26 loaded, in-process | **3.28** | 2.06 | 5.95 | 114 | 115 |
 | this branch, block strips, serial | 26 loaded, in-process | **2.96** | 2.06 | 4.35 | 109 | 110 |
-| this branch, block strips + 8 threads | 26 loaded, in-process | **0.95–1.13** | 2.06 | 2.08–4.27 | 68–77 | 80–92 |
+| this branch, block strips + threads | 26 loaded, in-process | **0.41–0.59** | 0.75–1.38 | 2.08–4.27 | 0–16 | 0–19 |
 | 0.5.11 binary, unsigned | 26 refuse (no AU entitlement) | 0.634 | 0.94 | 1.08 | 1 | 2 |
 | this branch, block strips, unsigned | 26 refuse | **0.338** | 0.50 | 0.60 | 0 | 0 |
 
@@ -28,23 +28,36 @@ So the hosted plug-ins alone cost about **2.6 core-loads** of a 21.3 ms callback
 thread are the whole problem, and every other strip and effect together is the 0.34 that block
 processing halved.
 
-Step 5 spreads those 26 chains over the worker threads; the sweep on this machine (4 performance
-+ 4 efficiency cores) is noisy, because the efficiency cores are slow and the machine was in use:
+Step 5 spreads those 26 chains over the worker threads. On an **idle** machine (the first
+sweeps in this file were taken while builds and tests were running on the same 4P+4E Mac, which
+is why they read about twice as high — a real `--bench-song` needs an idle machine):
 
-| threads (audio thread included) | mean load, three runs |
+| threads (audio thread included) | mean load | p99 | over budget (of ~330) |
+|---|---|---|---|
+| 1 (serial block strips) | 2.96 | 2.06 | 109 |
+| 4 | 0.41, 0.46 | 0.75, 0.94 | 0 |
+| 6 | 0.42, 0.42 | 0.75, 0.81 | 0 |
+| 8 | 0.42, 0.51, 0.59 | 0.75, 1.38, 1.31 | 0, 13, 16 |
+
+Four to eight threads all fit the 21.3 ms callback with room now; the default stays one per core
+(capped at eight) and Settings > Audio > Processing Threads can lower it.
+
+Where the callback's time goes with the stage timers in `CallbackStats` (8 threads, the run
+above with `steady_chain_share=0.90`):
+
+| stage | share of the callback |
 |---|---|
-| 2 | 2.26 |
-| 4 | 0.86, 1.07, 1.46, 2.23 |
-| 6 | 1.47 |
-| 8 | 1.13, 1.09, 1.01 |
+| sources (transport, voices, clips, live input, region gains) | 3.4 % |
+| the complex strips' block chains (on the pool) | **90.3 %** |
+| the Aux strips (per sample, in the mix) | 2.7 % |
+| the rest of the mix (fold, sends, fader, meters, PDC) | 3.4 % |
+| the master effects (block) | 0.0 % |
+| the master fader, fold, clamp, meters, capture | 0.2 % |
 
-All threads beat four more often than not (a helper that lands on an efficiency core is slow but
-the others steal its strip), so the default is one per core, capped at eight. With four
-performance cores, 2.6 core-loads cannot go much below ~0.65 on their own, and the audio thread
-also runs the sources and the mix; that is the floor this engine change reaches.
-
-The old per-sample chain loop charged a function call, a branch and a plug-in-slot tick per
-effect per sample; a block call amortises that, and is what makes step 5 possible at all.
+The hosted plug-ins are the whole cost and everything else is 10 % of a callback. That is also
+why a block path for the Aux strips (2.7 %) and more work on the master are not worth doing
+next; the remaining spikes are the plug-ins' own (a callback that lands two heavy ones on the
+same thread misses even with work stealing).
 
 ## The shape to build
 

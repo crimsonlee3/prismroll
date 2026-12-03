@@ -20,6 +20,7 @@ use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, D
 use crate::tempo_map::{SmpteRate, TempoMap};
 use crate::triple::{triple_buffer, Reader, Writer};
 use rtrb::{Consumer, Producer};
+use std::cell::Cell;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{
     AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering,
@@ -1015,6 +1016,14 @@ pub struct CallbackStats {
     pub over_budget: u32,
     /// Callbacks per load bucket (see [`LOAD_BUCKETS`]).
     pub load_hist: [u32; LOAD_BUCKETS],
+    /// Where the time went, in nanoseconds: the source pass, the complex strips' block chains
+    /// (on the pool), the Aux strips inside the mix, the master effects, and the rest of the
+    /// mix plus the write. Only measured to tell the stages apart; not used by the mixer.
+    pub source_nanos: u64,
+    pub chain_nanos: u64,
+    pub aux_nanos: u64,
+    pub master_nanos: u64,
+    pub mix_nanos: u64,
 }
 
 impl Default for CallbackStats {
@@ -1026,6 +1035,11 @@ impl Default for CallbackStats {
             max_nanos: 0,
             over_budget: 0,
             load_hist: [0; LOAD_BUCKETS],
+            source_nanos: 0,
+            chain_nanos: 0,
+            aux_nanos: 0,
+            master_nanos: 0,
+            mix_nanos: 0,
         }
     }
 }
@@ -1113,6 +1127,12 @@ pub struct Shared {
     max_busy_nanos: AtomicU64,
     over_budget: AtomicU32,
     load_hist: [AtomicU32; LOAD_BUCKETS],
+    /// The stage timers (see [`CallbackStats`]), in nanoseconds.
+    source_nanos: AtomicU64,
+    chain_nanos: AtomicU64,
+    aux_nanos: AtomicU64,
+    master_nanos: AtomicU64,
+    mix_nanos: AtomicU64,
 }
 
 impl Shared {
@@ -1132,6 +1152,11 @@ impl Shared {
             max_busy_nanos: AtomicU64::new(0),
             over_budget: AtomicU32::new(0),
             load_hist: std::array::from_fn(|_| AtomicU32::new(0)),
+            source_nanos: AtomicU64::new(0),
+            chain_nanos: AtomicU64::new(0),
+            aux_nanos: AtomicU64::new(0),
+            master_nanos: AtomicU64::new(0),
+            mix_nanos: AtomicU64::new(0),
         }
     }
 
@@ -1187,6 +1212,11 @@ impl Shared {
             max_nanos: self.max_busy_nanos.swap(0, Ordering::Relaxed),
             over_budget: self.over_budget.swap(0, Ordering::Relaxed),
             load_hist,
+            source_nanos: self.source_nanos.swap(0, Ordering::Relaxed),
+            chain_nanos: self.chain_nanos.swap(0, Ordering::Relaxed),
+            aux_nanos: self.aux_nanos.swap(0, Ordering::Relaxed),
+            master_nanos: self.master_nanos.swap(0, Ordering::Relaxed),
+            mix_nanos: self.mix_nanos.swap(0, Ordering::Relaxed),
         }
     }
 }
@@ -1429,6 +1459,8 @@ pub struct EngineCore {
     /// helper pool for the rest of them (none until the app asks for more than one).
     processing_threads: usize,
     pool: Option<StripPool>,
+    /// Time spent in this batch's Aux strips, for the stage timers only.
+    aux_batch_nanos: Cell<u64>,
     automation: Vec<AutoLane>,
     /// The value the automation gives each strip right now (None: its fader or knob rules).
     auto_vol: Vec<Option<f32>>,
@@ -1668,6 +1700,7 @@ impl EngineCore {
             chain_r: vec![0.0; BATCH_FRAMES],
             processing_threads: 1,
             pool: None,
+            aux_batch_nanos: Cell::new(0),
             auto_any: false,
             automation: Vec::new(),
             auto_vol: vec![None; MAX_TRACKS],
@@ -3283,11 +3316,34 @@ impl EngineCore {
     fn process_batch(&mut self, out: &mut [f32], peaks: &mut (f32, f32)) {
         let frames = out.len() / 2;
         debug_assert!(frames > 0 && frames <= BATCH_FRAMES);
+        self.aux_batch_nanos.set(0);
+        let started = std::time::Instant::now();
         self.source_pass(frames);
+        let source_nanos = started.elapsed().as_nanos() as u64;
         self.chain_pass(frames);
+        let chain_nanos = started.elapsed().as_nanos() as u64 - source_nanos;
         self.mix_pass(frames);
+        let mix_nanos = started.elapsed().as_nanos() as u64 - source_nanos - chain_nanos;
         self.master_pass(frames);
+        let master_nanos =
+            started.elapsed().as_nanos() as u64 - source_nanos - chain_nanos - mix_nanos;
         self.write_pass(out, peaks);
+        let _ = started;
+        self.shared
+            .source_nanos
+            .fetch_add(source_nanos, Ordering::Relaxed);
+        self.shared
+            .chain_nanos
+            .fetch_add(chain_nanos, Ordering::Relaxed);
+        self.shared
+            .mix_nanos
+            .fetch_add(mix_nanos.saturating_sub(self.aux_batch_nanos.get()), Ordering::Relaxed);
+        self.shared
+            .aux_nanos
+            .fetch_add(self.aux_batch_nanos.get(), Ordering::Relaxed);
+        self.shared
+            .master_nanos
+            .fetch_add(master_nanos, Ordering::Relaxed);
         for k in 0..self.rows_used.len() {
             let t = self.rows_used[k] as usize;
             self.rows_ready[t] = false;
@@ -3713,11 +3769,16 @@ impl EngineCore {
                 let t = self.complex[k] as usize;
                 self.mix_complex(t, i, &mut out);
             }
-            for k in 0..self.aux.len() {
-                let t = self.aux[k] as usize;
-                let at = t * BATCH_FRAMES + i;
-                let (xl, xr) = (self.src_l[at], self.src_r[at]);
-                self.run_strip(t, xl, xr, &mut out);
+            if !self.aux.is_empty() {
+                let aux_started = std::time::Instant::now();
+                for k in 0..self.aux.len() {
+                    let t = self.aux[k] as usize;
+                    let at = t * BATCH_FRAMES + i;
+                    let (xl, xr) = (self.src_l[at], self.src_r[at]);
+                    self.run_strip(t, xl, xr, &mut out);
+                }
+                let spent = aux_started.elapsed().as_nanos() as u64;
+                self.aux_batch_nanos.set(self.aux_batch_nanos.get() + spent);
             }
             if !self.aux.is_empty() || !self.complex.is_empty() {
                 self.bus_l[..self.bus_top].fill(0.0);

@@ -427,6 +427,11 @@ fn add_stats(into: &mut prowave_engine::CallbackStats, from: &prowave_engine::Ca
     into.budget_nanos += from.budget_nanos;
     into.max_nanos = into.max_nanos.max(from.max_nanos);
     into.over_budget += from.over_budget;
+    into.source_nanos += from.source_nanos;
+    into.chain_nanos += from.chain_nanos;
+    into.aux_nanos += from.aux_nanos;
+    into.master_nanos += from.master_nanos;
+    into.mix_nanos += from.mix_nanos;
     for (total, one) in into.load_hist.iter_mut().zip(from.load_hist.iter()) {
         *total += *one;
     }
@@ -616,6 +621,26 @@ impl PlayProbe {
             &self.all_gaps,
             info.sample_rate,
         );
+        // Where the callback time went: each stage as a share of the time spent rendering.
+        let busy = self.steady_stats.busy_nanos.max(1) as f64;
+        let s = &self.steady_stats;
+        let rest = (s.busy_nanos as f64
+            - (s.source_nanos + s.chain_nanos + s.aux_nanos + s.master_nanos + s.mix_nanos) as f64)
+            .max(0.0);
+        for (name, nanos) in [
+            ("source", s.source_nanos),
+            ("chain", s.chain_nanos),
+            ("aux", s.aux_nanos),
+            ("mix", s.mix_nanos),
+            ("master", s.master_nanos),
+        ] {
+            let _ = writeln!(
+                report,
+                "steady_{name}_share={:.3}",
+                nanos as f64 / busy
+            );
+        }
+        let _ = writeln!(report, "steady_write_share={:.3}", rest / busy);
         let _ = writeln!(report, "disk_load={:.4}", sync.disk_load());
         {
             use std::sync::atomic::Ordering::Relaxed;
