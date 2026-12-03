@@ -47,6 +47,11 @@ const MAX_VOICES: usize = 48;
 /// Samples between two readings of the automation (0.7 ms at 48 kHz).
 const AUTO_BLOCK: u32 = 32;
 
+/// Frames in one processing batch: the strip source buffers and the complex strips' chains
+/// work a batch at a time (see `process`). It is `PLUGIN_BLOCK`, so a batch never splits a
+/// background hosted plug-in's own block, and the Automation block (32) always divides it.
+const BATCH_FRAMES: usize = 1024;
+
 /// A note scheduled on the timeline (beats are 0-based quarter notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteEvent {
@@ -1225,12 +1230,39 @@ pub struct EngineCore {
     in_l: Vec<f64>,
     in_r: Vec<f64>,
     touched: Vec<bool>,
+    /// The strips a unit test put into `in_l` for the one-frame compatibility path.
+    #[cfg(test)]
     dirty: Vec<u16>,
     bus_l: [f64; MAX_BUSES],
     bus_r: [f64; MAX_BUSES],
     /// The highest bus number any strip's route names: the buses past it stay silent and are
     /// not cleared at every sample.
     bus_top: usize,
+
+    /// Step 2 of `docs/engine/BLOCK-STRIPS.md`: one batch of each strip's source, before its
+    /// effects. Sources still sum in `in_l`/`in_r` per frame (64-bit, as always), then land
+    /// here at `src[t * BATCH_FRAMES + frame]`, so a complex strip's chain can run a whole
+    /// block in one call. `rows_ready` says which rows have been cleared for this batch (the
+    /// chains read every frame, so every row they see must start at zero).
+    src_l: Vec<f64>,
+    src_r: Vec<f64>,
+    rows_ready: Vec<bool>,
+    rows_used: Vec<u16>,
+    /// The strips touched in each frame of the batch, in first-touch order, and where each
+    /// frame's run begins: the plain strips mix in that order, as they always have.
+    frame_dirty: Vec<u16>,
+    frame_dirty_at: Vec<u32>,
+    /// The test tone and the metronome click of each frame, made in the source pass (before
+    /// the transport moves on) so the mix can run after it.
+    tone: Vec<f64>,
+    click: Vec<f64>,
+    /// The mix of the batch after every strip and before the master chain: the master effects
+    /// run a block at a time over this, then the fader and the capture run per frame.
+    mix_l: Vec<f64>,
+    mix_r: Vec<f64>,
+    /// 32-bit scratch for one strip's block (the effects work in 32 bits).
+    chain_l: Vec<f32>,
+    chain_r: Vec<f32>,
     automation: Vec<AutoLane>,
     /// The value the automation gives each strip right now (None: its fader or knob rules).
     auto_vol: Vec<Option<f32>>,
@@ -1435,10 +1467,25 @@ impl EngineCore {
             in_l: vec![0.0; MAX_TRACKS],
             in_r: vec![0.0; MAX_TRACKS],
             touched: vec![false; MAX_TRACKS],
+            #[cfg(test)]
             dirty: Vec::with_capacity(MAX_TRACKS),
             bus_l: [0.0; MAX_BUSES],
             bus_r: [0.0; MAX_BUSES],
             bus_top: 0,
+            src_l: vec![0.0; MAX_TRACKS * BATCH_FRAMES],
+            src_r: vec![0.0; MAX_TRACKS * BATCH_FRAMES],
+            rows_ready: vec![false; MAX_TRACKS],
+            rows_used: Vec::with_capacity(MAX_TRACKS),
+            // One entry per frame per strip in the worst case: a project that fills every
+            // frame must not allocate on the audio thread.
+            frame_dirty: Vec::with_capacity(MAX_TRACKS * BATCH_FRAMES),
+            frame_dirty_at: vec![0; BATCH_FRAMES + 1],
+            tone: vec![0.0; BATCH_FRAMES],
+            click: vec![0.0; BATCH_FRAMES],
+            mix_l: vec![0.0; BATCH_FRAMES],
+            mix_r: vec![0.0; BATCH_FRAMES],
+            chain_l: vec![0.0; BATCH_FRAMES],
+            chain_r: vec![0.0; BATCH_FRAMES],
             auto_any: false,
             automation: Vec::new(),
             auto_vol: vec![None; MAX_TRACKS],
@@ -1943,15 +1990,13 @@ impl EngineCore {
         }
     }
 
-    /// Runs one strip: effects, delay compensation, pre-fader sends, fader and pan,
-    /// post-fader sends, and into the mix.
+    /// Runs one strip from its source (`xl0`, `xr0`): the bus an Aux strip takes in, its
+    /// effects, the delay compensation, and then the fold, the sends and the fader.
     #[inline]
-    fn run_strip(&mut self, t: usize, out: &mut (f64, f64)) {
+    fn run_strip(&mut self, t: usize, xl0: f64, xr0: f64, out: &mut (f64, f64)) {
         let route = self.routes[t];
         let audible = self.track_audible[t];
-        let (mut xl, mut xr) = (self.in_l[t], self.in_r[t]);
-        self.in_l[t] = 0.0;
-        self.in_r[t] = 0.0;
+        let (mut xl, mut xr) = (xl0, xr0);
         if route.bus_in > 0 {
             let b = route.bus_in as usize - 1;
             xl += self.bus_l[b];
@@ -1975,9 +2020,19 @@ impl EngineCore {
         if let Some(pdc) = self.pdc[t].as_mut() {
             (xl, xr) = pdc.delay_before(xl, xr);
         }
+        self.mix_after(t, xl as f64, xr as f64, out);
+    }
+
+    /// The rest of a strip, from the pair that leaves its effects and `before` compensation:
+    /// the Mono fold, the pre-fader sends, the fader and pan, the post-fader sends, the meters,
+    /// the `after` compensation and the route into the mix.
+    #[inline]
+    fn mix_after(&mut self, t: usize, xl: f64, xr: f64, out: &mut (f64, f64)) {
+        let route = self.routes[t];
+        let audible = self.track_audible[t];
         // A Mono strip sums here, before its sends, fader and output, so everything the strip
         // contributes is centred; the effects still see the pair they were given.
-        let (xl, xr) = fold_mono(route.format, xl as f64, xr as f64);
+        let (xl, xr) = fold_mono(route.format, xl, xr);
         if audible && route.bus_in == 0 {
             for (slot, s) in route.sends.iter().enumerate() {
                 if s.bus > 0 && s.pre {
@@ -2069,12 +2124,16 @@ impl EngineCore {
             self.in_r[t] += r as f64;
             if !self.touched[t] {
                 self.touched[t] = true;
-                self.dirty.push(t as u16);
+                self.frame_dirty.push(t as u16);
             }
         }
     }
 
-    /// The strips' signals of this sample, through their effects, faders and sends, summed.
+    /// One frame from `in_l`, the way the engine mixed before the block pipeline: the unit
+    /// tests drive a single frame through this, while production goes through
+    /// [`EngineCore::process`]'s batches. Plain strips fold straight from `in_l`; complex and
+    /// Aux strips run their chains per sample, one frame at a time.
+    #[cfg(test)]
     fn mix_strips(&mut self) -> (f64, f64) {
         let mut out = (0f64, 0f64);
         for k in 0..self.dirty.len() {
@@ -2099,10 +2158,18 @@ impl EngineCore {
         }
         self.dirty.clear();
         for k in 0..self.complex.len() {
-            self.run_strip(self.complex[k] as usize, &mut out);
+            let t = self.complex[k] as usize;
+            let (xl, xr) = (self.in_l[t], self.in_r[t]);
+            self.in_l[t] = 0.0;
+            self.in_r[t] = 0.0;
+            self.run_strip(t, xl, xr, &mut out);
         }
         for k in 0..self.aux.len() {
-            self.run_strip(self.aux[k] as usize, &mut out);
+            let t = self.aux[k] as usize;
+            let (xl, xr) = (self.in_l[t], self.in_r[t]);
+            self.in_l[t] = 0.0;
+            self.in_r[t] = 0.0;
+            self.run_strip(t, xl, xr, &mut out);
         }
         if !self.aux.is_empty() || !self.complex.is_empty() {
             self.bus_l[..self.bus_top].fill(0.0);
@@ -2789,7 +2856,7 @@ impl EngineCore {
                 self.in_r[t] += finite_or_zero(y) as f64;
                 if !self.touched[t] {
                     self.touched[t] = true;
-                    self.dirty.push(t as u16);
+                    self.frame_dirty.push(t as u16);
                 }
             }
         }
@@ -2850,11 +2917,7 @@ impl EngineCore {
         if let Some(chain) = self.master_chain.as_mut() {
             chain.set_tempo(bpm);
         }
-        let frame_secs = 1.0 / self.sr as f64;
-        // A region gain that changes (dragging it, or the playhead crossing into a region)
-        // ramps over 5 ms like a fader; a seek settles the ramps instead (see `seek`).
-        let rgn_ramp_samples = (self.sr * 0.005).round().max(1.0) as u32;
-        let (mut pk_l, mut pk_r) = (0f32, 0f32);
+        let mut peaks = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
             c.service();
         }
@@ -2866,333 +2929,14 @@ impl EngineCore {
             feed.trim(self.monitor_count > 0);
         }
 
-        for frame in out.as_chunks_mut::<2>().0 {
-            if self.counting {
-                self.tick_count_in();
-            }
-            let sample_beat = self.beat;
-            // Advance once per track/sample, not once per voice or overlapping audio clip.
-            if self.mix_ramp_remaining > 0 {
-                for i in 0..MAX_TRACKS {
-                    if !self.auto_on[i] {
-                        self.track_gain_l[i] = self.track_ramp_l[i].next();
-                        self.track_gain_r[i] = self.track_ramp_r[i].next();
-                    }
-                }
-                self.mix_ramp_remaining -= 1;
-            }
-            if self.auto_any {
-                if self.auto_left == 0 {
-                    self.update_automation();
-                    self.auto_left = AUTO_BLOCK;
-                }
-                self.auto_left -= 1;
-                for k in 0..self.auto_tracks.len() {
-                    let t = self.auto_tracks[k] as usize;
-                    self.track_gain_l[t] = self.track_ramp_l[t].next();
-                    self.track_gain_r[t] = self.track_ramp_r[t].next();
-                }
-            }
-            let (mut l, mut r) = (0f64, 0f64);
-            if self.playing {
-                while let Some(n) = self.song.notes.get(self.next_note).copied() {
-                    if n.start_beat > self.beat {
-                        break;
-                    }
-                    self.next_note += 1;
-                    if n.end_beat > self.beat {
-                        self.trigger(n);
-                    }
-                }
-                while let Some(c) = self.song.controls.get(self.next_control).copied() {
-                    if c.beat > self.beat {
-                        break;
-                    }
-                    self.next_control += 1;
-                    self.send_control(c);
-                }
-                for c in self.song.clips.iter_mut() {
-                    if let Some((cl, cr)) = c.tick() {
-                        let t = (c.track as usize).min(MAX_TRACKS - 1);
-                        if self.track_audible[t] {
-                            let edit_gain = c.envelope(sample_beat, c.end_beat);
-                            self.in_l[t] += (cl * edit_gain) as f64;
-                            self.in_r[t] += (cr * edit_gain) as f64;
-                            if !self.touched[t] {
-                                self.touched[t] = true;
-                                self.dirty.push(t as u16);
-                            }
-                        }
-                    }
-                }
-            }
-            if !self.ext_notes.is_empty() {
-                self.release_ext_notes(false);
-            }
-            if self.monitor_count > 0 {
-                self.hear_input();
-            }
-            if !self.sf_tracks.is_empty() {
-                self.sf_release_due();
-            }
-            for v in self.voices.iter_mut().filter(|v| v.active) {
-                if v.live {
-                    v.live_left = v.live_left.saturating_sub(1);
-                    if v.live_left == 0 {
-                        v.releasing = true;
-                    }
-                } else if self.beat >= v.end_beat || !self.playing {
-                    v.releasing = true;
-                }
-                let sr = self.sr;
-                if v.releasing && v.stage != 3 {
-                    v.stage = 3;
-                    v.rel_step = v.env / (v.patch.release.max(0.002) * sr);
-                }
-                let pt = &v.patch;
-                match v.stage {
-                    0 => {
-                        v.env += v.attack_step;
-                        if v.env >= 1.0 {
-                            v.env = 1.0;
-                            v.stage = 1;
-                        }
-                    }
-                    1 => {
-                        v.env -= v.decay_step;
-                        if v.env <= pt.sustain {
-                            v.env = pt.sustain;
-                            v.stage = 2;
-                        }
-                    }
-                    2 => {}
-                    _ => {
-                        v.env -= v.rel_step;
-                        if v.env <= 0.0 {
-                            v.active = false;
-                            continue;
-                        }
-                    }
-                }
-                let organ = pt.voice == VoiceKind::DrawbarOrgan;
-                let filtered = !organ && (pt.cutoff < 19_000.0 || pt.highpass);
-                if v.ctrl_left == 0 {
-                    v.ctrl_left = CTRL_BLOCK;
-                    let vib = if pt.vibrato_cents != 0.0 {
-                        v.vibrato = (v.vibrato + pt.vibrato_hz * CTRL_BLOCK as f32 / sr).fract();
-                        (v.vibrato * std::f32::consts::TAU).sin() * pt.vibrato_cents / 1200.0
-                    } else {
-                        0.0
-                    };
-                    // The Leslie is an amplitude and pitch modulation of the organ; it is
-                    // computed with the other control-rate values and held for the block.
-                    let leslie = if organ && pt.leslie > 0 {
-                        v.rotor_phase = wrap_phase(
-                            v.rotor_phase + leslie_hz(pt.leslie) * CTRL_BLOCK as f32 / sr,
-                        );
-                        let s = (v.rotor_phase * std::f32::consts::TAU).sin();
-                        v.leslie_amp = 1.0 + pt.leslie_depth * 0.25 * s;
-                        pt.leslie_depth * 12.0 * s / 1200.0
-                    } else {
-                        v.leslie_amp = 1.0;
-                        0.0
-                    };
-                    // Percussion and key click fade out; at control rate that is smooth.
-                    v.perc_env *= v.perc_block;
-                    v.click_env *= v.click_block;
-                    if v.perc_env < 1e-6 {
-                        v.perc_env = 0.0;
-                    }
-                    if v.click_env < 1e-6 {
-                        v.click_env = 0.0;
-                    }
-                    let bend = v.pitch_env / 12.0 + vib + leslie;
-                    let mul = if bend == 0.0 { 1.0 } else { 2f32.powf(bend) };
-                    if pt.pitch_drop != 0.0 {
-                        v.pitch_env *= v.pitch_decay_block;
-                    }
-                    v.dt_a = v.base_hz * mul / sr;
-                    v.dt_b = v.dt_a * v.ratio_b;
-                    if filtered {
-                        let fc = if pt.filter_env == 0.0 {
-                            pt.cutoff
-                        } else {
-                            pt.cutoff * 2f32.powf(pt.filter_env * v.env * 4.0)
-                        };
-                        v.filter_f =
-                            Svf::coefficient(fc, sr).min(Svf::max_coefficient(v.filter_damping));
-                    }
-                }
-                v.ctrl_left -= 1;
-                let (dt_a, dt_b) = (v.dt_a, v.dt_b);
-                v.phase_a = wrap_phase(v.phase_a + dt_a);
-                v.phase_b = wrap_phase(v.phase_b + dt_b);
-                let mut x = if organ {
-                    // Nine sine drawbars at their harmonic ratios.
-                    let mut sum = 0.0;
-                    for (i, phase) in v.phases.iter_mut().enumerate() {
-                        *phase = wrap_phase(*phase + dt_a * DRAWBAR_RATIOS[i]);
-                        sum += (*phase * std::f32::consts::TAU).sin()
-                            * (pt.drawbars[i].min(8) as f32 / 8.0);
-                    }
-                    let mut x = sum * 0.2;
-                    if v.perc_env > 0.0 {
-                        v.perc_phase = wrap_phase(v.perc_phase + dt_a * v.perc_ratio);
-                        x += (v.perc_phase * std::f32::consts::TAU).sin()
-                            * v.perc_env
-                            * pt.percussion_level;
-                    }
-                    if v.click_env > 0.0 {
-                        v.noise ^= v.noise << 13;
-                        v.noise ^= v.noise >> 17;
-                        v.noise ^= v.noise << 5;
-                        x += ((v.noise as f32 / u32::MAX as f32) * 2.0 - 1.0) * v.click_env * 0.3;
-                    }
-                    x * v.leslie_amp
-                } else {
-                    let mut x = osc(pt.wave_a, v.phase_a, dt_a, pt.pulse_width) * pt.level_a
-                        + osc(pt.wave_b, v.phase_b, dt_b, pt.pulse_width) * pt.level_b;
-                    if pt.noise > 0.0 {
-                        v.noise ^= v.noise << 13;
-                        v.noise ^= v.noise >> 17;
-                        v.noise ^= v.noise << 5;
-                        x += ((v.noise as f32 / u32::MAX as f32) * 2.0 - 1.0) * pt.noise;
-                    }
-                    x
-                };
-                if filtered {
-                    let (low, high) = v.filter.tick(x, v.filter_f, v.filter_damping);
-                    x = if pt.highpass { high } else { low };
-                }
-                // Last line of defence: a voice that ever goes NaN or infinite is silenced for
-                // that sample and its filter reset, instead of poisoning the mix and meters.
-                if !x.is_finite() {
-                    v.filter = Svf::default();
-                    x = 0.0;
-                }
-                let t = v.track as usize;
-                if self.track_audible[t] {
-                    let x = finite_or_zero(x * v.amp * v.env);
-                    self.in_l[t] += x as f64;
-                    self.in_r[t] += x as f64;
-                    if !self.touched[t] {
-                        self.touched[t] = true;
-                        self.dirty.push(t as u16);
-                    }
-                }
-            }
-            self.sf_render();
-            // A MIDI/instrument region's gain is a gain on the track's sound for the region's
-            // span: applied to the summed instrument output, before the inserts and fader.
-            if !self.rgn_tracks.is_empty() {
-                self.apply_region_gains(sample_beat, rgn_ramp_samples);
-            }
-            let (ml, mr) = self.mix_strips();
-            l += ml;
-            r += mr;
-            if self.test_hz > 0.0 {
-                self.test_phase += self.test_hz / self.sr;
-                if self.test_phase >= 1.0 {
-                    self.test_phase -= 1.0;
-                }
-                let t = (self.test_phase * std::f32::consts::TAU).sin() * self.test_gain;
-                l += t as f64;
-                r += t as f64;
-            }
-            if self.click_remaining > 0 {
-                self.click_remaining -= 1;
-                self.click_phase += self.click_freq / self.sr;
-                let env = self.click_remaining as f32 / (0.03 * self.sr);
-                let c = (self.click_phase * std::f32::consts::TAU).sin() * env * self.click_gain;
-                l += c as f64;
-                r += c as f64;
-            }
-            // The master effects: the whole mix goes through them, before the master fader.
-            if let Some(chain) = self.master_chain.as_mut() {
-                let pre = (finite_or_zero(l as f32), finite_or_zero(r as f32));
-                let target = self.analyzer_target[MAX_TRACKS];
-                let tap = if self.analyzer_on[MAX_TRACKS] {
-                    Some(&mut self.analyzers[MAX_TRACKS])
-                } else {
-                    None
-                };
-                let (cl, cr) = process_chain(chain, pre.0, pre.1, target, tap);
-                (l, r) = (f64::from(cl), f64::from(cr));
-            }
-            let master = self.master.next() as f64;
-            // The Stereo Out's format (Q28) folds the whole mix here, before the meters and the
-            // bounce, so both carry what leaves the app; a track's own format is independent.
-            let (l, r) = fold_mono(self.master_format, l * master, r * master);
-            // `clamp` lets NaN through, so a non-finite sum becomes silence first.
-            let l = finite_or_zero(l as f32).clamp(-1.0, 1.0);
-            let r = finite_or_zero(r as f32).clamp(-1.0, 1.0);
-            pk_l = pk_l.max(l.abs());
-            pk_r = pk_r.max(r.abs());
-            frame[0] = l;
-            frame[1] = r;
-            // A bounce gets exactly what is heard: the mix after the master effects and fader.
-            if let Some(capture) = self.capture.as_mut() {
-                if capture.frames.push([l, r]).is_err() {
-                    capture.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            // Render events at the current sample position, then advance to the next one.
-            if self.playing {
-                let prev = self.beat;
-                self.beat = self.tempo_map.advance(prev, frame_secs);
-                if self.mtc.is_on() {
-                    self.mtc_secs += frame_secs;
-                    let frames = self.mtc_frames();
-                    let tx = &mut self.mtc_out;
-                    self.mtc.tick(frames, |m| {
-                        let _ = tx.push(m);
-                    });
-                }
-                if let Some((s, e)) = self.cycle {
-                    if self.beat >= e {
-                        let start = self.tempo_map.seconds_at(s);
-                        let end = self.tempo_map.seconds_at(e);
-                        let duration = end - start;
-                        if duration > 0.0 {
-                            let excess = self.tempo_map.seconds_at(self.beat) - end;
-                            let wrapped =
-                                self.tempo_map.beat_at(start + excess.rem_euclid(duration));
-                            self.seek(wrapped);
-                            // A fractional-sample wrap must still trigger notes at cycle start.
-                            self.next_note = self.song.notes.partition_point(|n| n.start_beat < s);
-                            self.next_control = self.song.controls.partition_point(|c| c.beat < s);
-                        }
-                    }
-                }
-                // MIDI Clock: a Timing Clock message for every 1/24 of a beat the playhead crosses
-                // (a jump is resynced by `seek`).
-                let now = tick_index(self.beat);
-                let mut sent = 0;
-                while self.clock_tick < now && sent < 24 {
-                    self.clock_tick += 1;
-                    sent += 1;
-                    self.clock_send(ClockMessage::Tick);
-                }
-                if self.clock_tick < now {
-                    self.clock_tick = now;
-                }
-                if self.metronome {
-                    let (a, b) = (
-                        self.tempo_map.position(prev),
-                        self.tempo_map.position(self.beat),
-                    );
-                    if (a.bar, a.beat) != (b.bar, b.beat) {
-                        self.click_remaining = (0.03 * self.sr) as u32;
-                        self.click_phase = 0.0;
-                        self.click_freq = if b.beat == 0 && self.click_accent {
-                            1500.0
-                        } else {
-                            1000.0
-                        };
-                    }
-                }
-            }
+        let frames = out.len() / 2;
+        let mut at = 0;
+        while at < frames {
+            let n = self.next_batch(frames - at);
+            self.process_batch(&mut out[at * 2..(at + n) * 2], &mut peaks);
+            at += n;
         }
+        let (pk_l, pk_r) = peaks;
         let mut underruns = 0;
         let (mut mid_gaps, mut seek_gaps, mut worst_gap, mut repositions) = (0, 0, 0, 0);
         for c in self.song.clips.iter_mut() {
@@ -3254,6 +2998,550 @@ impl EngineCore {
         *self.state.input() = *shown;
         self.state.publish();
     }
+
+    /// How many frames the next batch takes: the rest of the callback, never more than
+    /// [`BATCH_FRAMES`], and never across an Automation update, so a whole batch sees one set
+    /// of automated parameter values, exactly as the per-sample loop did between two updates.
+    fn next_batch(&self, remaining: usize) -> usize {
+        let mut frames = remaining.min(BATCH_FRAMES);
+        if self.auto_any {
+            let left = if self.auto_left == 0 {
+                AUTO_BLOCK as usize
+            } else {
+                self.auto_left as usize
+            };
+            frames = frames.min(left);
+        }
+        frames.max(1)
+    }
+
+    /// One batch: sources per frame, the complex strips' effects a block at a time, the mix per
+    /// frame, the master effects a block at a time, then the fader, the meters and the bounce.
+    fn process_batch(&mut self, out: &mut [f32], peaks: &mut (f32, f32)) {
+        let frames = out.len() / 2;
+        debug_assert!(frames > 0 && frames <= BATCH_FRAMES);
+        self.source_pass(frames);
+        self.chain_pass(frames);
+        self.mix_pass(frames);
+        self.master_pass(frames);
+        self.write_pass(out, peaks);
+        for k in 0..self.rows_used.len() {
+            let t = self.rows_used[k] as usize;
+            self.rows_ready[t] = false;
+        }
+        self.rows_used.clear();
+    }
+
+    /// Zeroes strip `t`'s whole row for this batch and remembers that it was done.
+    fn clear_row(&mut self, t: usize, frames: usize) {
+        let base = t * BATCH_FRAMES;
+        self.src_l[base..base + frames].fill(0.0);
+        self.src_r[base..base + frames].fill(0.0);
+        self.rows_ready[t] = true;
+        self.rows_used.push(t as u16);
+    }
+
+    /// The per-sample half of the old frame loop: transport, notes, voices, clips, the live
+    /// input, region gains, the test tone, the click. Each frame's strip sources land in the
+    /// strips' rows of `src_l`/`src_r`; the effects and the mix run over the batch afterwards.
+    fn source_pass(&mut self, frames: usize) {
+        self.frame_dirty.clear();
+        self.frame_dirty_at[0] = 0;
+        // The chains read every frame of their rows, so those rows start at zero.
+        for k in 0..self.complex.len() {
+            let t = self.complex[k] as usize;
+            self.clear_row(t, frames);
+        }
+        for k in 0..self.aux.len() {
+            let t = self.aux[k] as usize;
+            self.clear_row(t, frames);
+        }
+        if self.auto_any && self.auto_left == 0 {
+            self.update_automation();
+            self.auto_left = AUTO_BLOCK;
+        }
+        let frame_secs = 1.0 / self.sr as f64;
+        // A region gain that changes (dragging it, or the playhead crossing into a region)
+        // ramps over 5 ms like a fader; a seek settles the ramps instead (see `seek`).
+        let rgn_ramp_samples = (self.sr * 0.005).round().max(1.0) as u32;
+        for i in 0..frames {
+                if self.counting {
+                    self.tick_count_in();
+                }
+                let sample_beat = self.beat;
+                if self.playing {
+                    while let Some(n) = self.song.notes.get(self.next_note).copied() {
+                        if n.start_beat > self.beat {
+                            break;
+                        }
+                        self.next_note += 1;
+                        if n.end_beat > self.beat {
+                            self.trigger(n);
+                        }
+                    }
+                    while let Some(c) = self.song.controls.get(self.next_control).copied() {
+                        if c.beat > self.beat {
+                            break;
+                        }
+                        self.next_control += 1;
+                        self.send_control(c);
+                    }
+                    for c in self.song.clips.iter_mut() {
+                        if let Some((cl, cr)) = c.tick() {
+                            let t = (c.track as usize).min(MAX_TRACKS - 1);
+                            if self.track_audible[t] {
+                                let edit_gain = c.envelope(sample_beat, c.end_beat);
+                                self.in_l[t] += (cl * edit_gain) as f64;
+                                self.in_r[t] += (cr * edit_gain) as f64;
+                                if !self.touched[t] {
+                                    self.touched[t] = true;
+                                    self.frame_dirty.push(t as u16);
+                                }
+                            }
+                        }
+                    }
+                }
+                if !self.ext_notes.is_empty() {
+                    self.release_ext_notes(false);
+                }
+                if self.monitor_count > 0 {
+                    self.hear_input();
+                }
+                if !self.sf_tracks.is_empty() {
+                    self.sf_release_due();
+                }
+                for v in self.voices.iter_mut().filter(|v| v.active) {
+                    if v.live {
+                        v.live_left = v.live_left.saturating_sub(1);
+                        if v.live_left == 0 {
+                            v.releasing = true;
+                        }
+                    } else if self.beat >= v.end_beat || !self.playing {
+                        v.releasing = true;
+                    }
+                    let sr = self.sr;
+                    if v.releasing && v.stage != 3 {
+                        v.stage = 3;
+                        v.rel_step = v.env / (v.patch.release.max(0.002) * sr);
+                    }
+                    let pt = &v.patch;
+                    match v.stage {
+                        0 => {
+                            v.env += v.attack_step;
+                            if v.env >= 1.0 {
+                                v.env = 1.0;
+                                v.stage = 1;
+                            }
+                        }
+                        1 => {
+                            v.env -= v.decay_step;
+                            if v.env <= pt.sustain {
+                                v.env = pt.sustain;
+                                v.stage = 2;
+                            }
+                        }
+                        2 => {}
+                        _ => {
+                            v.env -= v.rel_step;
+                            if v.env <= 0.0 {
+                                v.active = false;
+                                continue;
+                            }
+                        }
+                    }
+                    let organ = pt.voice == VoiceKind::DrawbarOrgan;
+                    let filtered = !organ && (pt.cutoff < 19_000.0 || pt.highpass);
+                    if v.ctrl_left == 0 {
+                        v.ctrl_left = CTRL_BLOCK;
+                        let vib = if pt.vibrato_cents != 0.0 {
+                            v.vibrato = (v.vibrato + pt.vibrato_hz * CTRL_BLOCK as f32 / sr).fract();
+                            (v.vibrato * std::f32::consts::TAU).sin() * pt.vibrato_cents / 1200.0
+                        } else {
+                            0.0
+                        };
+                        // The Leslie is an amplitude and pitch modulation of the organ; it is
+                        // computed with the other control-rate values and held for the block.
+                        let leslie = if organ && pt.leslie > 0 {
+                            v.rotor_phase = wrap_phase(
+                                v.rotor_phase + leslie_hz(pt.leslie) * CTRL_BLOCK as f32 / sr,
+                            );
+                            let s = (v.rotor_phase * std::f32::consts::TAU).sin();
+                            v.leslie_amp = 1.0 + pt.leslie_depth * 0.25 * s;
+                            pt.leslie_depth * 12.0 * s / 1200.0
+                        } else {
+                            v.leslie_amp = 1.0;
+                            0.0
+                        };
+                        // Percussion and key click fade out; at control rate that is smooth.
+                        v.perc_env *= v.perc_block;
+                        v.click_env *= v.click_block;
+                        if v.perc_env < 1e-6 {
+                            v.perc_env = 0.0;
+                        }
+                        if v.click_env < 1e-6 {
+                            v.click_env = 0.0;
+                        }
+                        let bend = v.pitch_env / 12.0 + vib + leslie;
+                        let mul = if bend == 0.0 { 1.0 } else { 2f32.powf(bend) };
+                        if pt.pitch_drop != 0.0 {
+                            v.pitch_env *= v.pitch_decay_block;
+                        }
+                        v.dt_a = v.base_hz * mul / sr;
+                        v.dt_b = v.dt_a * v.ratio_b;
+                        if filtered {
+                            let fc = if pt.filter_env == 0.0 {
+                                pt.cutoff
+                            } else {
+                                pt.cutoff * 2f32.powf(pt.filter_env * v.env * 4.0)
+                            };
+                            v.filter_f =
+                                Svf::coefficient(fc, sr).min(Svf::max_coefficient(v.filter_damping));
+                        }
+                    }
+                    v.ctrl_left -= 1;
+                    let (dt_a, dt_b) = (v.dt_a, v.dt_b);
+                    v.phase_a = wrap_phase(v.phase_a + dt_a);
+                    v.phase_b = wrap_phase(v.phase_b + dt_b);
+                    let mut x = if organ {
+                        // Nine sine drawbars at their harmonic ratios.
+                        let mut sum = 0.0;
+                        for (i, phase) in v.phases.iter_mut().enumerate() {
+                            *phase = wrap_phase(*phase + dt_a * DRAWBAR_RATIOS[i]);
+                            sum += (*phase * std::f32::consts::TAU).sin()
+                                * (pt.drawbars[i].min(8) as f32 / 8.0);
+                        }
+                        let mut x = sum * 0.2;
+                        if v.perc_env > 0.0 {
+                            v.perc_phase = wrap_phase(v.perc_phase + dt_a * v.perc_ratio);
+                            x += (v.perc_phase * std::f32::consts::TAU).sin()
+                                * v.perc_env
+                                * pt.percussion_level;
+                        }
+                        if v.click_env > 0.0 {
+                            v.noise ^= v.noise << 13;
+                            v.noise ^= v.noise >> 17;
+                            v.noise ^= v.noise << 5;
+                            x += ((v.noise as f32 / u32::MAX as f32) * 2.0 - 1.0) * v.click_env * 0.3;
+                        }
+                        x * v.leslie_amp
+                    } else {
+                        let mut x = osc(pt.wave_a, v.phase_a, dt_a, pt.pulse_width) * pt.level_a
+                            + osc(pt.wave_b, v.phase_b, dt_b, pt.pulse_width) * pt.level_b;
+                        if pt.noise > 0.0 {
+                            v.noise ^= v.noise << 13;
+                            v.noise ^= v.noise >> 17;
+                            v.noise ^= v.noise << 5;
+                            x += ((v.noise as f32 / u32::MAX as f32) * 2.0 - 1.0) * pt.noise;
+                        }
+                        x
+                    };
+                    if filtered {
+                        let (low, high) = v.filter.tick(x, v.filter_f, v.filter_damping);
+                        x = if pt.highpass { high } else { low };
+                    }
+                    // Last line of defence: a voice that ever goes NaN or infinite is silenced for
+                    // that sample and its filter reset, instead of poisoning the mix and meters.
+                    if !x.is_finite() {
+                        v.filter = Svf::default();
+                        x = 0.0;
+                    }
+                    let t = v.track as usize;
+                    if self.track_audible[t] {
+                        let x = finite_or_zero(x * v.amp * v.env);
+                        self.in_l[t] += x as f64;
+                        self.in_r[t] += x as f64;
+                        if !self.touched[t] {
+                            self.touched[t] = true;
+                            self.frame_dirty.push(t as u16);
+                        }
+                    }
+                }
+                self.sf_render();
+                // A MIDI/instrument region's gain is a gain on the track's sound for the region's
+                // span: applied to the summed instrument output, before the inserts and fader.
+                if !self.rgn_tracks.is_empty() {
+                    self.apply_region_gains(sample_beat, rgn_ramp_samples);
+                }
+                // This frame's strip sources, then the per-frame sums are free again. The
+                // buffers hold one batch, so a strip's chain can run a block in one call.
+                let start = self.frame_dirty_at[i] as usize;
+                let end = self.frame_dirty.len();
+                for k in start..end {
+                    let t = self.frame_dirty[k] as usize;
+                    if !self.rows_ready[t] {
+                        self.clear_row(t, frames);
+                    }
+                    let at = t * BATCH_FRAMES + i;
+                    self.src_l[at] = self.in_l[t];
+                    self.src_r[at] = self.in_r[t];
+                    self.in_l[t] = 0.0;
+                    self.in_r[t] = 0.0;
+                    self.touched[t] = false;
+                }
+                self.frame_dirty_at[i + 1] = self.frame_dirty.len() as u32;
+                // The test tone and the click belong to this frame, but are added after every
+                // strip (as they always were), so they are made here and mixed later.
+                let mut tone = 0.0f32;
+                if self.test_hz > 0.0 {
+                    self.test_phase += self.test_hz / self.sr;
+                    if self.test_phase >= 1.0 {
+                        self.test_phase -= 1.0;
+                    }
+                    tone = (self.test_phase * std::f32::consts::TAU).sin() * self.test_gain;
+                }
+                let mut click = 0.0f32;
+                if self.click_remaining > 0 {
+                    self.click_remaining -= 1;
+                    self.click_phase += self.click_freq / self.sr;
+                    let env = self.click_remaining as f32 / (0.03 * self.sr);
+                    click = (self.click_phase * std::f32::consts::TAU).sin() * env * self.click_gain;
+                }
+                self.tone[i] = tone as f64;
+                self.click[i] = click as f64;
+                // Render events at the current sample position, then advance to the next one.
+                if self.playing {
+                    let prev = self.beat;
+                    self.beat = self.tempo_map.advance(prev, frame_secs);
+                    if self.mtc.is_on() {
+                        self.mtc_secs += frame_secs;
+                        let frames = self.mtc_frames();
+                        let tx = &mut self.mtc_out;
+                        self.mtc.tick(frames, |m| {
+                            let _ = tx.push(m);
+                        });
+                    }
+                    if let Some((s, e)) = self.cycle {
+                        if self.beat >= e {
+                            let start = self.tempo_map.seconds_at(s);
+                            let end = self.tempo_map.seconds_at(e);
+                            let duration = end - start;
+                            if duration > 0.0 {
+                                let excess = self.tempo_map.seconds_at(self.beat) - end;
+                                let wrapped =
+                                    self.tempo_map.beat_at(start + excess.rem_euclid(duration));
+                                self.seek(wrapped);
+                                // A fractional-sample wrap must still trigger notes at cycle start.
+                                self.next_note = self.song.notes.partition_point(|n| n.start_beat < s);
+                                self.next_control = self.song.controls.partition_point(|c| c.beat < s);
+                            }
+                        }
+                    }
+                    // MIDI Clock: a Timing Clock message for every 1/24 of a beat the playhead crosses
+                    // (a jump is resynced by `seek`).
+                    let now = tick_index(self.beat);
+                    let mut sent = 0;
+                    while self.clock_tick < now && sent < 24 {
+                        self.clock_tick += 1;
+                        sent += 1;
+                        self.clock_send(ClockMessage::Tick);
+                    }
+                    if self.clock_tick < now {
+                        self.clock_tick = now;
+                    }
+                    if self.metronome {
+                        let (a, b) = (
+                            self.tempo_map.position(prev),
+                            self.tempo_map.position(self.beat),
+                        );
+                        if (a.bar, a.beat) != (b.bar, b.beat) {
+                            self.click_remaining = (0.03 * self.sr) as u32;
+                            self.click_phase = 0.0;
+                            self.click_freq = if b.beat == 0 && self.click_accent {
+                                1500.0
+                            } else {
+                                1000.0
+                            };
+                        }
+                    }
+                }
+            self.frame_dirty_at[frames] = self.frame_dirty.len() as u32;
+        }
+    }
+
+    /// The complex strips' effects a block at a time. The chain already works on blocks
+    /// ([`Chain::process_block`]); the delay compensation `before` the fader is a per-sample
+    /// line and runs here in sample order, then the result is what the mix folds.
+    fn chain_pass(&mut self, frames: usize) {
+        for k in 0..self.complex.len() {
+            let t = self.complex[k] as usize;
+            let base = t * BATCH_FRAMES;
+            for i in 0..frames {
+                self.chain_l[i] = self.src_l[base + i] as f32;
+                self.chain_r[i] = self.src_r[base + i] as f32;
+            }
+            if let Some(chain) = self.chains[t].as_mut() {
+                if self.analyzer_on[t] {
+                    // An open analyzer needs the effect's own input and output per sample.
+                    let target = self.analyzer_target[t];
+                    for i in 0..frames {
+                        let tap = if self.analyzer_on[t] {
+                            Some(&mut self.analyzers[t])
+                        } else {
+                            None
+                        };
+                        let (l, r) =
+                            process_chain(chain, self.chain_l[i], self.chain_r[i], target, tap);
+                        self.chain_l[i] = l;
+                        self.chain_r[i] = r;
+                    }
+                } else {
+                    chain.process_block(&mut self.chain_l[..frames], &mut self.chain_r[..frames]);
+                }
+            }
+            if let Some(pdc) = self.pdc[t].as_mut() {
+                for i in 0..frames {
+                    let (l, r) = pdc.delay_before(self.chain_l[i], self.chain_r[i]);
+                    self.chain_l[i] = l;
+                    self.chain_r[i] = r;
+                }
+            }
+            for i in 0..frames {
+                self.src_l[base + i] = self.chain_l[i] as f64;
+                self.src_r[base + i] = self.chain_r[i] as f64;
+            }
+        }
+    }
+
+    /// The strips, in the order the mix has always summed them: the plain strips in touch
+    /// order, then the complex strips, then the Aux strips (now that the buses are full).
+    fn mix_pass(&mut self, frames: usize) {
+        for i in 0..frames {
+            // Advance once per track/sample, not once per voice or overlapping audio clip.
+            if self.mix_ramp_remaining > 0 {
+                for t in 0..MAX_TRACKS {
+                    if !self.auto_on[t] {
+                        self.track_gain_l[t] = self.track_ramp_l[t].next();
+                        self.track_gain_r[t] = self.track_ramp_r[t].next();
+                    }
+                }
+                self.mix_ramp_remaining -= 1;
+            }
+            if self.auto_any {
+                self.auto_left -= 1;
+                for k in 0..self.auto_tracks.len() {
+                    let t = self.auto_tracks[k] as usize;
+                    self.track_gain_l[t] = self.track_ramp_l[t].next();
+                    self.track_gain_r[t] = self.track_ramp_r[t].next();
+                }
+            }
+            let mut out = (0f64, 0f64);
+            let start = self.frame_dirty_at[i] as usize;
+            let end = self.frame_dirty_at[i + 1] as usize;
+            for k in start..end {
+                let t = self.frame_dirty[k] as usize;
+                if self.strip_kind[t] == 0 {
+                    self.mix_plain(t, i, &mut out);
+                }
+            }
+            for k in 0..self.complex.len() {
+                let t = self.complex[k] as usize;
+                self.mix_complex(t, i, &mut out);
+            }
+            for k in 0..self.aux.len() {
+                let t = self.aux[k] as usize;
+                let at = t * BATCH_FRAMES + i;
+                let (xl, xr) = (self.src_l[at], self.src_r[at]);
+                self.run_strip(t, xl, xr, &mut out);
+            }
+            if !self.aux.is_empty() || !self.complex.is_empty() {
+                self.bus_l[..self.bus_top].fill(0.0);
+                self.bus_r[..self.bus_top].fill(0.0);
+            }
+            let (mut l, mut r) = out;
+            l += self.tone[i];
+            r += self.tone[i];
+            l += self.click[i];
+            r += self.click[i];
+            self.mix_l[i] = l;
+            self.mix_r[i] = r;
+        }
+    }
+
+    /// A strip with no effects, its fader and meters in the mix. Its source is already 64-bit.
+    #[inline]
+    fn mix_plain(&mut self, t: usize, i: usize, out: &mut (f64, f64)) {
+        let at = t * BATCH_FRAMES + i;
+        let (yl, yr) = fold_mono(
+            self.routes[t].format,
+            self.src_l[at] * self.track_gain_l[t] as f64,
+            self.src_r[at] * self.track_gain_r[t] as f64,
+        );
+        out.0 += yl;
+        out.1 += yr;
+        self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
+        self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
+        self.track_sq_l[t] += yl * yl;
+        self.track_sq_r[t] += yr * yr;
+    }
+
+    /// A complex strip at one frame: its chain output is already in its row (and delay
+    /// compensated `before`), so the fold, the sends, the fader, the meters and the `after`
+    /// compensation are all that is left.
+    #[inline]
+    fn mix_complex(&mut self, t: usize, i: usize, out: &mut (f64, f64)) {
+        let at = t * BATCH_FRAMES + i;
+        let (xl, xr) = (self.src_l[at], self.src_r[at]);
+        self.mix_after(t, xl, xr, out);
+    }
+
+    /// The master effects a block at a time over the batch's mix. Without a master chain the
+    /// mix stays 64-bit, as it always did.
+    fn master_pass(&mut self, frames: usize) {
+        let Some(chain) = self.master_chain.as_mut() else {
+            return;
+        };
+        for i in 0..frames {
+            self.chain_l[i] = finite_or_zero(self.mix_l[i] as f32);
+            self.chain_r[i] = finite_or_zero(self.mix_r[i] as f32);
+        }
+        if self.analyzer_on[MAX_TRACKS] {
+            let target = self.analyzer_target[MAX_TRACKS];
+            for i in 0..frames {
+                let tap = if self.analyzer_on[MAX_TRACKS] {
+                    Some(&mut self.analyzers[MAX_TRACKS])
+                } else {
+                    None
+                };
+                let (l, r) = process_chain(chain, self.chain_l[i], self.chain_r[i], target, tap);
+                self.chain_l[i] = l;
+                self.chain_r[i] = r;
+            }
+        } else {
+            chain.process_block(&mut self.chain_l[..frames], &mut self.chain_r[..frames]);
+        }
+        for i in 0..frames {
+            self.mix_l[i] = self.chain_l[i] as f64;
+            self.mix_r[i] = self.chain_r[i] as f64;
+        }
+    }
+
+    /// The master fader, the Stereo Out's format, the output clamp, the meters and the bounce.
+    fn write_pass(&mut self, out: &mut [f32], peaks: &mut (f32, f32)) {
+        for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let master = self.master.next() as f64;
+            // The Stereo Out's format (Q28) folds the whole mix here, before the meters and the
+            // bounce, so both carry what leaves the app; a track's own format is independent.
+            let (l, r) = fold_mono(
+                self.master_format,
+                self.mix_l[i] * master,
+                self.mix_r[i] * master,
+            );
+            // `clamp` lets NaN through, so a non-finite sum becomes silence first.
+            let l = finite_or_zero(l as f32).clamp(-1.0, 1.0);
+            let r = finite_or_zero(r as f32).clamp(-1.0, 1.0);
+            peaks.0 = peaks.0.max(l.abs());
+            peaks.1 = peaks.1.max(r.abs());
+            frame[0] = l;
+            frame[1] = r;
+            // A bounce gets exactly what is heard: the mix after the master effects and fader.
+            if let Some(capture) = self.capture.as_mut() {
+                if capture.frames.push([l, r]).is_err() {
+                    capture.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
 }
 
 /// Treats the smallest floating-point numbers as zero on this thread. A decaying reverb or filter

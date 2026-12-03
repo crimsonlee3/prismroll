@@ -1,21 +1,32 @@
 # Block-based strips, then parallel strips — design and handoff
 
 Written 2026-12-01 after Traven's "big project" order: make a 22-track / 51-plug-in project play
-like it does in Logic. **Status: started, not finished.** Step 1's API exists and is tested;
-the engine still runs strips per sample.
+like it does in Logic. **Status 2026-12-03: steps 2–4 are in** (sources per strip into block
+buffers, complex strips' chains and the master chain a block at a time, the mix still per sample
+in strip order). Output is bit-identical to 0.5.11 on the offline probe. The project still runs
+about 3× over budget on one core because the hosted plug-ins dominate; step 5 (parallel strips)
+is the remaining lever.
 
-## What is actually slow (measured from the code, not guessed)
+## What is actually slow (measured 2026-12-03 on Phases Mix)
 
-| Layer | How it runs today | Cost |
-|---|---|---|
-| Built-in effects (Channel EQ, Compressor, delay…) | `Fx::process` on **one sample**, per card, per frame | cheap; a few dozen float ops each |
-| Hosted plug-ins (AU/VST3/CLAP), in-process | `PluginSlot` gathers 64 frames and calls the plug-in **once per 64-frame block** (`PLUGIN_BLOCK`) | one FFI call per 64 frames per plug-in; fine |
-| Hosted plug-ins, sandboxed (the default) | the same 64-frame block, but each block is a **process round trip**: write shared memory, post a semaphore, **spin-wait** on the audio thread for the child | one IPC round trip *per 64 frames per plug-in*, spin-waited. 51 inserts at 48 kHz ≈ **38,000 round trips/s**, each a context switch — this is the glitching |
-| Strip mixing (faders, pan, sends, PDC, meters) | per sample, arithmetic only | cheap |
+`prowave --bench-song "~/Music/Logic/Phases Mix.logicx" --bench …`, 10 s from beat 0, 48 kHz,
+1024-frame device buffer, 22 tracks, 38 audio regions. Two runs, because an unsigned build
+cannot host Audio Units at all:
 
-So the first lever is **where the plug-ins run** (the 0.5.8 switch "Run plug-ins inside Pro
-Wave"), not block processing. Block strips are what makes *parallel* strips possible, which is
-the lever after that.
+| Build | Hosted plug-ins | mean load | p99 | max | over budget | device xruns |
+|---|---|---|---|---|---|---|
+| 0.5.11 (`Pro Wave 0.5.11.app`, signed) | 26 loaded, in-process | **3.28** | 2.06 | 5.95 | 114 | 115 |
+| this branch, block strips, signed | 26 loaded, in-process | **2.96** | 2.06 | 4.35 | 109 | 110 |
+| 0.5.11 binary, unsigned | 26 refuse (no AU entitlement) | 0.634 | 0.94 | 1.08 | 1 | 2 |
+| this branch, block strips, unsigned | 26 refuse | **0.338** | 0.50 | 0.60 | 0 | 0 |
+
+So the hosted plug-ins alone cost about **2.6 core-loads** of a 21.3 ms callback: 26 AUs on one
+thread are the whole problem, and every other strip and effect together is the 0.34 that block
+processing halved. That is why steps 2–4 help but do not fix the song, and why step 5 is next:
+spread the strips (and with them their plug-in instances) over the processing threads.
+
+The old per-sample chain loop charged a function call, a branch and a plug-in-slot tick per
+effect per sample; a block call amortises that, and is what makes step 5 possible at all.
 
 ## The shape to build
 
@@ -69,21 +80,29 @@ Per device callback of `frames`:
    A/B a real project against the previous commit (null test on a bounce).
 4. **Master block-wise** — same split as 3 for `master_chain`. Gate: bounce null test, and the
    PDC tests (`engine_sync::tests`) green.
-5. **Parallel strips** — build a fixed worker pool (size from Settings > Processing Threads,
+5. **Parallel strips** — *next.* Build a fixed worker pool (size from Settings > Processing Threads,
    or cores). Each worker takes a slice of the complex-strip list, writes per-strip output
    buffers plus per-strip send contributions into *per-worker* bus accumulators; the main thread
    sums workers' buses in a fixed order (worker index, then strip index) and then runs the Aux
    strips (which may themselves be parallelised by bus dependency level). Gate: output must be
    **bit-identical** to step 4 for a session with no threaded effects (deterministic order),
    plus the engine suite.
-6. **Remove the per-sample strip path** for chain strips once 5 is trusted.
+6. **Remove the per-sample strip path** for chain strips once 5 is trusted: the only per-sample
+   chain left in production is the Aux strips' (they read the buses, which are per frame).
 
 ## What to measure before and after
 
-- `bench` play probe (`--play-bench`): CPU % and worst gap per callback on Phases.
+- `bench` play probe (`--play-bench`): CPU % and worst gap per callback on Phases. The numbers
+  above are that probe (2026-12-03).
 - `StateReader::read().worst_gap_frames` and `underruns`, printed by the status window.
-- The null test: bounce the same section in both builds, subtract; must be −inf (bit identical)
-  for built-ins and within the plug-in's own repeatability for hosted ones.
+- The null test: `cargo run --release -p prowave-engine --example bounce_probe -- /tmp/x.f32`
+  renders a fixed scene (voices, Channel EQ, DeEsser, Compressor, Delay, a send into an Aux
+  Reverb, PDC on both sides of a fader, a Mono fold, automation on a fader and on an effect
+  parameter, a fader ramp and a master ramp started mid-render, a master Limiter, and 512/300
+  frame callbacks) and prints an FNV-1a of the samples. At the current head it prints
+  `fnv1a=5636979544856352`, the same as 0.5.11's engine — the block pipeline is bit-identical
+  for built-ins. Hosted plug-ins cannot be loaded offline; their identity follows from the slot
+  being fed the same samples in the same order (the chains still tick it per sample).
 
 ## Do not do
 
