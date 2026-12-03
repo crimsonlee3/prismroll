@@ -1,11 +1,13 @@
 # Block-based strips, then parallel strips — design and handoff
 
 Written 2026-12-01 after Traven's "big project" order: make a 22-track / 51-plug-in project play
-like it does in Logic. **Status 2026-12-03: steps 2–4 are in** (sources per strip into block
-buffers, complex strips' chains and the master chain a block at a time, the mix still per sample
-in strip order). Output is bit-identical to 0.5.11 on the offline probe. The project still runs
-about 3× over budget on one core because the hosted plug-ins dominate; step 5 (parallel strips)
-is the remaining lever.
+like it does in Logic. **Status 2026-12-03: steps 2–5 are in** (sources per strip into block
+buffers, complex strips' chains and the master chain a block at a time, and the complex strips
+spread over worker threads; the mix is still per sample in strip order). Output is bit-identical
+to 0.5.11 on the offline probe, and identical at 1, 2, 3 and 8 threads. Phases Mix went from
+3.28 to about 1.05 core-loads of its 21.3 ms callback; the remaining over-budget callbacks are
+the hosted plug-ins' own cost on the four performance cores. A Processing Threads setting and a
+block path for the Aux strips are the next levers.
 
 ## What is actually slow (measured 2026-12-03 on Phases Mix)
 
@@ -16,14 +18,29 @@ cannot host Audio Units at all:
 | Build | Hosted plug-ins | mean load | p99 | max | over budget | device xruns |
 |---|---|---|---|---|---|---|
 | 0.5.11 (`Pro Wave 0.5.11.app`, signed) | 26 loaded, in-process | **3.28** | 2.06 | 5.95 | 114 | 115 |
-| this branch, block strips, signed | 26 loaded, in-process | **2.96** | 2.06 | 4.35 | 109 | 110 |
+| this branch, block strips, serial | 26 loaded, in-process | **2.96** | 2.06 | 4.35 | 109 | 110 |
+| this branch, block strips + 8 threads | 26 loaded, in-process | **0.95–1.13** | 2.06 | 2.08–4.27 | 68–77 | 80–92 |
 | 0.5.11 binary, unsigned | 26 refuse (no AU entitlement) | 0.634 | 0.94 | 1.08 | 1 | 2 |
 | this branch, block strips, unsigned | 26 refuse | **0.338** | 0.50 | 0.60 | 0 | 0 |
 
 So the hosted plug-ins alone cost about **2.6 core-loads** of a 21.3 ms callback: 26 AUs on one
 thread are the whole problem, and every other strip and effect together is the 0.34 that block
-processing halved. That is why steps 2–4 help but do not fix the song, and why step 5 is next:
-spread the strips (and with them their plug-in instances) over the processing threads.
+processing halved.
+
+Step 5 spreads those 26 chains over the worker threads; the sweep on this machine (4 performance
++ 4 efficiency cores) is noisy, because the efficiency cores are slow and the machine was in use:
+
+| threads (audio thread included) | mean load, three runs |
+|---|---|
+| 2 | 2.26 |
+| 4 | 0.86, 1.07, 1.46, 2.23 |
+| 6 | 1.47 |
+| 8 | 1.13, 1.09, 1.01 |
+
+All threads beat four more often than not (a helper that lands on an efficiency core is slow but
+the others steal its strip), so the default is one per core, capped at eight. With four
+performance cores, 2.6 core-loads cannot go much below ~0.65 on their own, and the audio thread
+also runs the sources and the mix; that is the floor this engine change reaches.
 
 The old per-sample chain loop charged a function call, a branch and a plug-in-slot tick per
 effect per sample; a block call amortises that, and is what makes step 5 possible at all.
@@ -80,7 +97,14 @@ Per device callback of `frames`:
    A/B a real project against the previous commit (null test on a bounce).
 4. **Master block-wise** — same split as 3 for `master_chain`. Gate: bounce null test, and the
    PDC tests (`engine_sync::tests`) green.
-5. **Parallel strips** — *next.* Build a fixed worker pool (size from Settings > Processing Threads,
+5. **Parallel strips** — *Done 2026-12-03.* A `StripPool` of parked helpers (created off the
+   audio thread by `EngineCore::set_processing_threads`, which the app calls from
+   `Engine::start` with one thread per core, capped at [`MAX_PROCESSING_THREADS`]). The complex
+   strips' jobs are published as raw pointers to disjoint strips; the helpers claim them from a
+   shared atomic index, so a heavy strip never leaves a thread idle. The audio thread claims a
+   smaller quota than a helper (it also runs the sources and the mix) and then spin-waits for
+   `done`. A panicking plug-in is caught so it cannot strand the audio thread. The gate below
+   holds at every thread count. Build a fixed worker pool (size from Settings > Processing Threads,
    or cores). Each worker takes a slice of the complex-strip list, writes per-strip output
    buffers plus per-strip send contributions into *per-worker* bus accumulators; the main thread
    sums workers' buses in a fixed order (worker index, then strip index) and then runs the Aux
@@ -88,7 +112,9 @@ Per device callback of `frames`:
    **bit-identical** to step 4 for a session with no threaded effects (deterministic order),
    plus the engine suite.
 6. **Remove the per-sample strip path** for chain strips once 5 is trusted: the only per-sample
-   chain left in production is the Aux strips' (they read the buses, which are per frame).
+   chain left in production is the Aux strips' (they read the buses, which are per frame). Making
+   them block-wise needs the buses as per-frame buffers and a second pass after the complex mix;
+   it is the next engine change, together with a Processing Threads setting for the UI.
 
 ## What to measure before and after
 
@@ -101,7 +127,8 @@ Per device callback of `frames`:
   parameter, a fader ramp and a master ramp started mid-render, a master Limiter, and 512/300
   frame callbacks) and prints an FNV-1a of the samples. At the current head it prints
   `fnv1a=5636979544856352`, the same as 0.5.11's engine — the block pipeline is bit-identical
-  for built-ins. Hosted plug-ins cannot be loaded offline; their identity follows from the slot
+  for built-ins. A second argument sets the strip threads: `bounce_probe /tmp/x.f32 8` prints
+  the same hash at 1, 2, 3 and 8. Hosted plug-ins cannot be loaded offline; their identity follows from the slot
   being fed the same samples in the same order (the chains still tick it per sample).
 
 ## Do not do

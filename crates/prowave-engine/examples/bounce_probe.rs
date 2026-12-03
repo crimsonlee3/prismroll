@@ -35,6 +35,12 @@ fn main() {
     let (gtx, mut grx) = rtrb::RingBuffer::<Garbage>::new(64);
     let shared = Arc::new(Shared::new());
     let mut core = EngineCore::new(SR, rx, gtx, shared);
+    // `bounce_probe <out> [threads]`: the strips' chains on that many threads (default 1).
+    let threads: usize = std::env::args()
+        .nth(2)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1);
+    core.set_processing_threads(threads);
     let _state = core.take_state_reader().expect("one reader");
 
     let mut notes = Vec::new();
@@ -168,7 +174,7 @@ fn main() {
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
     println!(
-        "frames={} bytes={} fnv1a={:016x}",
+        "threads={threads} frames={} bytes={} fnv1a={:016x}",
         out.len() / 2,
         bytes.len(),
         hash

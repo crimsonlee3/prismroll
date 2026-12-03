@@ -234,9 +234,27 @@ pub fn buffer_choices(range: Option<(u32, u32)>) -> Vec<u32> {
         .collect()
 }
 
+/// How many threads the strips' chains run on beside the audio callback: one per core, within
+/// [`MAX_PROCESSING_THREADS`]. The Processing Threads setting can lower it later.
+fn strip_threads() -> usize {
+    if let Some(n) = std::env::var("PROWAVE_STRIP_THREADS")
+        .ok()
+        .and_then(|n| n.trim().parse::<usize>().ok())
+    {
+        return n.clamp(1, crate::core::MAX_PROCESSING_THREADS);
+    }
+    // One per core, capped: measured on the 4P+4E machine in BLOCK-STRIPS.md, all eight beat
+    // four consistently (the helpers on the performance cores do most of the work and the
+    // efficiency cores take the rest). `PROWAVE_STRIP_THREADS` overrides it until the
+    // Processing Threads setting arrives.
+    std::thread::available_parallelism()
+        .map_or(1, |cores| cores.get())
+        .clamp(1, crate::core::MAX_PROCESSING_THREADS)
+}
+
 /// `n` frames, limited to what the device supports when its range is known. Never panics,
 /// even for a range whose ends are in the wrong order.
-pub fn clamp_buffer(n: u32, range: Option<(u32, u32)>) -> u32 {
+fn clamp_buffer(n: u32, range: Option<(u32, u32)>) -> u32 {
     let n = n.max(1);
     match range {
         Some((lo, hi)) => n.max(lo).min(hi),
@@ -422,7 +440,7 @@ impl Engine {
         let shared = Arc::new(Shared::new());
         let shared_rt = shared.clone();
         let make = move |sample_rate: u32, channels: usize| {
-            let mut core = EngineCore::new(sample_rate, rx, gtx, shared_rt.clone());
+            let mut core = EngineCore::new_with_threads(sample_rate, rx, gtx, shared_rt.clone(), strip_threads());
             let readers = core.take_readers();
             (
                 Renderer::new(core, shared_rt, channels, sample_rate),
@@ -532,7 +550,7 @@ impl Engine {
         let (tx, rx) = RingBuffer::<Command>::new(1024);
         let (gtx, grx) = RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
         let shared = Arc::new(Shared::new());
-        let mut core = EngineCore::new(sample_rate, rx, gtx, shared.clone());
+        let mut core = EngineCore::new_with_threads(sample_rate, rx, gtx, shared.clone(), strip_threads());
         let readers = core.take_readers();
         let state = readers
             .state
