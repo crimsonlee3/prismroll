@@ -60,8 +60,8 @@ struct State {
     /// The output/send picker and which strip and choice it is for.
     route_picker: Option<RoutePickerWindow>,
     route_target: Option<(i32, RouteKind)>,
-    /// Open shared knob faces (Team D) for the stock effects without a bespoke face.
-    knob_windows: Vec<KnobOpen>,
+    /// Open shared plate faces (Team D) for the stock effects without a bespoke face.
+    plate_windows: Vec<PlateOpen>,
     /// Where the project came from (Save writes here; Save As asks), and its undo history.
     path: Option<PathBuf>,
     history: crate::undo::History,
@@ -91,11 +91,11 @@ struct EqOpen {
     ui: Rc<RefCell<EqUi>>,
 }
 
-/// One open shared knob face.
-struct KnobOpen {
+/// One open shared plate face.
+struct PlateOpen {
     strip: i32,
     slot: usize,
-    window: KnobFaceWindow,
+    window: PlateWindow,
 }
 
 /// One open Opto 2A face.
@@ -311,59 +311,76 @@ fn param_text(fx: &crate::model::Insert, index: usize) -> String {
     }
 }
 
-/// Draws the shared knob face from the insert's parameters.
-fn refresh_knob(w: &KnobFaceWindow, fx: &crate::model::Insert) {
+/// Which subtitle a stock unit's plate carries.
+fn plate_subtitle(kind: prowave_engine::FxKind) -> &'static str {
+    use prowave_engine::FxKind;
+    match kind {
+        FxKind::BusVca => "Bus compressor",
+        FxKind::ClassicVca => "VCA compressor",
+        FxKind::ConsoleEq => "Console equaliser",
+        FxKind::PultEq => "Tube equaliser",
+        FxKind::GraphicEq => "Graphic equaliser",
+        FxKind::Reverb => "Convolution reverb",
+        FxKind::Delay => "Tape delay",
+        FxKind::MultiComp => "Multi-band compressor",
+        FxKind::DeEsser => "De-esser",
+        FxKind::Limiter => "Limiter",
+        FxKind::Gate => "Noise gate",
+        _ => "Audio effect",
+    }
+}
+
+/// Draws the shared plate face from the insert's parameters: one knob per named parameter, in
+/// the engine's order, with its value text and needle; spare places are inert.
+fn refresh_plate(w: &PlateWindow, fx: &crate::model::Insert) {
     let indices = named_params(fx);
-    let specs: Vec<KnobSpec> = indices
+    let mut knobs: Vec<PlateKnob> = indices
         .iter()
         .map(|&k| {
             let info = fx.kind.params()[k];
-            KnobSpec {
+            let norm = info.to_norm(fx.params[k]);
+            PlateKnob {
                 name: slint::SharedString::from(info.name),
                 value: slint::SharedString::from(param_text(fx, k)),
-                norm: info.to_norm(fx.params[k]),
+                norm,
+                needle: slint::SharedString::from(crate::slint_fx::needle(norm)),
                 on: true,
             }
         })
         .collect();
-    // The face draws whole rows of six; the spare places are inert knobs.
-    let mut specs = specs;
-    while specs.len() % 6 != 0 {
-        specs.push(KnobSpec {
+    while knobs.len() % 6 != 0 {
+        knobs.push(PlateKnob {
             name: "".into(),
             value: "".into(),
             norm: 0.0,
+            needle: "".into(),
             on: false,
         });
     }
-    let needles: Vec<slint::SharedString> = specs
-        .iter()
-        .map(|s| slint::SharedString::from(crate::slint_fx::needle(s.norm)))
-        .collect();
-    w.set_fx_name(fx.name().into());
-    w.set_rows(specs.len() as i32 / 6);
-    w.set_knobs(ModelRc::new(VecModel::from(specs)));
-    w.set_needles(ModelRc::new(VecModel::from(needles)));
+    w.set_name(fx.kind.name().into());
+    w.set_subtitle(plate_subtitle(fx.kind).into());
+    w.set_rows(knobs.len() as i32 / 6);
+    w.set_knobs(ModelRc::new(VecModel::from(knobs)));
     w.set_bypass(fx.bypass);
 }
 
-/// Redraws one shared face after a callback changed the project.
-fn repaint_knob(
+/// Redraws one plate face after a callback changed the project.
+fn repaint_plate(
     st: &Rc<RefCell<State>>,
     strip: i32,
     slot: usize,
-    ww: &slint::Weak<KnobFaceWindow>,
+    ww: &slint::Weak<PlateWindow>,
 ) {
     if let Some(w) = ww.upgrade() {
         if let Ok(s) = st.try_borrow() {
             if let Some(fx) = insert_ref(&s.project, strip, slot) {
-                refresh_knob(&w, fx);
+                refresh_plate(&w, fx);
             }
         }
     }
 }
 
-/// The insert a strip index (`-1` = Stereo Out) and slot name; read-only twin of
+/// The insert a strip index (`-1` = Stereo Out) and slot name; read-only twin of/// The insert a strip index (`-1` = Stereo Out) and slot name; read-only twin of
 /// [`insert_mut`].
 fn insert_ref(p: &Project, strip: i32, slot: usize) -> Option<&crate::model::Insert> {
     if strip < 0 {
@@ -1130,7 +1147,7 @@ fn apply_look_comp(w: &CompressorWindow, look: i32) {
 fn apply_look_picker(w: &InsertPickerWindow, look: i32) {
     apply_look_to!(w, look)
 }
-fn apply_look_knob(w: &KnobFaceWindow, look: i32) {
+fn apply_look_plate(w: &PlateWindow, look: i32) {
     apply_look_to!(w, look)
 }
 fn apply_look_route(w: &RoutePickerWindow, look: i32) {
@@ -1151,8 +1168,8 @@ fn apply_look_faces(s: &State, look: i32) {
     for c in &s.comp_windows {
         apply_look_comp(&c.window, look);
     }
-    for k in &s.knob_windows {
-        apply_look_knob(&k.window, look);
+    for p in &s.plate_windows {
+        apply_look_plate(&p.window, look);
     }
     if let Some(p) = &s.picker {
         apply_look_picker(p, look);
@@ -1515,7 +1532,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         picker_strip: None,
         route_picker: None,
         route_target: None,
-        knob_windows: Vec::new(),
+        plate_windows: Vec::new(),
         path: open_path,
         history,
         region_drag: None,
@@ -2149,19 +2166,18 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 s.opto_windows.push(OptoOpen { strip, slot, window: w });
                 return;
             }
-            // Every other stock effect: the shared knob face (each bespoke face lands in its
-            // own time; nothing opens a slider list any more).
+            // Every other stock effect: the shared plate face, one knob per engine parameter.
             {
                 if let Some(e) = s
-                    .knob_windows
+                    .plate_windows
                     .iter()
                     .find(|e| e.strip == strip && e.slot == slot)
                 {
                     let _ = e.window.show();
                     return;
                 }
-                let Ok(w) = KnobFaceWindow::new() else { return };
-                apply_look_knob(&w, s.look);
+                let Ok(w) = PlateWindow::new() else { return };
+                apply_look_plate(&w, s.look);
                 w.set_track_name(track_name.into());
                 let ww = w.as_weak();
                 let st_k = st.clone();
@@ -2175,7 +2191,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                             }
                         }
                     }
-                    repaint_knob(&st_k, strip, slot, &ww);
+                    repaint_plate(&st_k, strip, slot, &ww);
                 });
                 let ww = w.as_weak();
                 let st_by = st.clone();
@@ -2185,13 +2201,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                             fx.bypass = !fx.bypass;
                         }
                     }
-                    repaint_knob(&st_by, strip, slot, &ww);
+                    repaint_plate(&st_by, strip, slot, &ww);
                 });
                 if let Some(fx) = insert_ref(&s.project, strip, slot) {
-                    refresh_knob(&w, fx);
+                    refresh_plate(&w, fx);
                 }
                 let _ = w.show();
-                s.knob_windows.push(KnobOpen {
+                s.plate_windows.push(PlateOpen {
                     strip,
                     slot,
                     window: w,
@@ -2938,30 +2954,18 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 f += 1;
             }
-            // Open shared knob faces follow the project (automation moves their values).
-            let mut k = 0;
-            while k < s.knob_windows.len() {
-                let (strip, slot) = (s.knob_windows[k].strip, s.knob_windows[k].slot);
-                if !s.knob_windows[k].window.window().is_visible() {
-                    s.knob_windows.remove(k);
-                    continue;
-                }
-                let alive = insert_ref(&s.project, strip, slot).is_some();
-                if !alive {
-                    s.knob_windows.remove(k);
+            // Open plate faces follow the project (automation moves their values).
+            let mut p = 0;
+            while p < s.plate_windows.len() {
+                let (strip, slot) = (s.plate_windows[p].strip, s.plate_windows[p].slot);
+                if !s.plate_windows[p].window.window().is_visible() {
+                    s.plate_windows.remove(p);
                     continue;
                 }
                 if let Some(fx) = insert_ref(&s.project, strip, slot) {
-                    refresh_knob(&s.knob_windows[k].window, fx);
+                    refresh_plate(&s.plate_windows[p].window, fx);
                 }
-                k += 1;
-            }
-            if s.route_picker
-                .as_ref()
-                .is_some_and(|w| !w.window().is_visible())
-            {
-                s.route_picker = None;
-                s.route_target = None;
+                p += 1;
             }
             // A picker the user closed is forgotten (the strip it aimed at too).
             if s.picker
@@ -3235,10 +3239,10 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                             let _ = slint::quit_event_loop();
                             return;
                         }
-                        if let Some(n) =
-                            s.knob_windows.iter().find(|n| n.window.window().is_visible())
+                        if let Some(p) =
+                            s.plate_windows.iter().find(|p| p.window.window().is_visible())
                         {
-                            save_window_png(n.window.window(), &out);
+                            save_window_png(p.window.window(), &out);
                             let _ = slint::quit_event_loop();
                             return;
                         }

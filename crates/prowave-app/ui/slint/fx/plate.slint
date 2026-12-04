@@ -1,0 +1,102 @@
+// The shared plate face (Team D): the stock units that do not have a hand-drawn board yet —
+// Bus VCA, Classic VCA, Console EQ, Tube EQ, Graphic EQ, Space D, the delays and verbs — get the
+// unit's name on a plate and one knob per engine parameter, in the engine's own order, with its
+// names, ranges and units. The Channel EQ, Compressor, FET 76 and Opto 2A keep bespoke faces.
+import { Theme } from "../theme.slint";
+
+export struct PlateKnob { name: string, value: string, norm: float, needle: string, on: bool }
+
+component PlateKnobView inherits Rectangle {
+    in property <PlateKnob> k;
+    callback changed(float);
+    width: 104px;
+    height: 126px;
+    property <length> drag-start: 0px;
+    property <float> norm-start: 0.0;
+    Rectangle {
+        x: 4px; y: 0; width: parent.width - 8px; height: 92px;
+        Rectangle {
+            x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+            border-radius: (parent.width - 6px) / 2;
+            background: @linear-gradient(180deg, #3a3d43 0%, #26282d 55%, #17181b 100%);
+            border-width: 1px; border-color: #0a0b0d;
+        }
+        Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100; commands: root.k.needle; stroke: #f1efe8; stroke-width: 3px; }
+        TouchArea {
+            mouse-cursor: n-resize;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.drag-start = self.mouse-y; root.norm-start = root.k.norm; } }
+            moved => { if (self.pressed) { root.changed(max(0.0, min(1.0, root.norm-start + (root.drag-start - self.mouse-y) / 90px))); } }
+        }
+    }
+    Text { y: 96px; width: parent.width; text: root.k.name; color: Theme.muted; font-size: 9px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+    Text { y: 108px; width: parent.width; text: root.k.value; color: Theme.text; font-size: 10.5px; font-family: Theme.mono; horizontal-alignment: center; }
+}
+
+export component PlateWindow inherits Window {
+    title: root.name + " · " + root.track-name;
+    preferred-width: 720px;
+    preferred-height: 420px;
+    background: Theme.ground;
+    in property <string> name;
+    in property <string> subtitle;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <int> rows: 1;
+    in property <[PlateKnob]> knobs;
+    callback set-knob(int, float);
+    callback toggle-bypass;
+
+    VerticalLayout { padding: 10px; spacing: 8px;
+        Rectangle { height: 46px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 10px;
+                Text { text: root.name; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: root.subtitle; color: Theme.faint; font-size: 10.5px; vertical-alignment: center; }
+                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 12px; border-width: 1px; border-color: #0a0b0d;
+            background: @linear-gradient(160deg, #2b2e32 0%, #1c1e21 60%, #141517 100%);
+            VerticalLayout { alignment: center; spacing: 2px;
+                Text { text: "PRO WAVE"; color: #f1efe8; font-size: 9px; font-weight: 700; letter-spacing: 3px; horizontal-alignment: center; }
+                Text { text: root.subtitle; color: #8f959c; font-size: 8px; letter-spacing: 2px; horizontal-alignment: center; }
+                if root.rows > 0: HorizontalLayout {
+                    spacing: 2px; alignment: center;
+                    for c in [0, 1, 2, 3, 4, 5]: PlateKnobView {
+                        k: root.knobs[0 * 6 + c];
+                        visible: root.knobs[0 * 6 + c].on;
+                        changed(v) => { root.set-knob(0 * 6 + c, v); }
+                    }
+                }
+                if root.rows > 1: HorizontalLayout {
+                    spacing: 2px; alignment: center;
+                    for c in [0, 1, 2, 3, 4, 5]: PlateKnobView {
+                        k: root.knobs[1 * 6 + c];
+                        visible: root.knobs[1 * 6 + c].on;
+                        changed(v) => { root.set-knob(1 * 6 + c, v); }
+                    }
+                }
+                if root.rows > 2: HorizontalLayout {
+                    spacing: 2px; alignment: center;
+                    for c in [0, 1, 2, 3, 4, 5]: PlateKnobView {
+                        k: root.knobs[2 * 6 + c];
+                        visible: root.knobs[2 * 6 + c].on;
+                        changed(v) => { root.set-knob(2 * 6 + c, v); }
+                    }
+                }
+                if root.rows > 3: HorizontalLayout {
+                    spacing: 2px; alignment: center;
+                    for c in [0, 1, 2, 3, 4, 5]: PlateKnobView {
+                        k: root.knobs[3 * 6 + c];
+                        visible: root.knobs[3 * 6 + c].on;
+                        changed(v) => { root.set-knob(3 * 6 + c, v); }
+                    }
+                }
+            }
+        }
+    }
+}
