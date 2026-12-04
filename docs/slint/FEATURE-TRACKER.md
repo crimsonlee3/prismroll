@@ -110,7 +110,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `track_dialogs.rs` | 539 | B · Arrange | Not started |
 | `track_icons.rs` | 1021 | — (logic, reused as is) | Reused unchanged |
 | `track_tools.rs` | 1836 | — (logic, reused as is) | Reused unchanged |
-| `tracks_area.rs` | 8451 | B · Arrange | Partial: read-only lanes, regions, playhead. Missing: all editing, waveforms, zoom, one shared scroll |
+| `tracks_area.rs` | 8451 | B · Arrange | Partial: lanes, regions, playhead; clicking a region selects it and dragging moves it (quarter-bar snap, undo step). Missing: trim/split/delete, waveforms, zoom, one shared scroll |
 | `transform.rs` | 458 | E · Editors | Not started |
 | `transform_ui.rs` | 444 | D/E/F (check) | Not started |
 | `transport.rs` | 1319 | A · Shell | Not started |

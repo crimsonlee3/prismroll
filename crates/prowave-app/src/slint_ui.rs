@@ -61,6 +61,10 @@ struct State {
     /// Where the project came from (Save writes here; Save As asks), and its undo history.
     path: Option<PathBuf>,
     history: crate::undo::History,
+    /// The region being dragged: (track, region, its start bar when the drag began), and
+    /// whether the arrangement model needs rebuilding for the redraw.
+    region_drag: Option<(usize, usize, f32)>,
+    tracks_dirty: bool,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
 }
@@ -1205,6 +1209,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         knob_windows: Vec::new(),
         path: open_path,
         history,
+        region_drag: None,
+        tracks_dirty: false,
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
             prefs.device.as_deref(),
@@ -1861,12 +1867,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
             s.history.undo(&mut s.project);
+            s.tracks_dirty = true;
         });
         let st = state.clone();
         ui.on_redo(move || {
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
             s.history.redo(&mut s.project);
+            s.tracks_dirty = true;
         });
     }
 
@@ -1930,6 +1938,59 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let st = state.clone();
         let weak = ui.as_weak();
         ui.on_add_send(move |strip| open_route(&st, &weak, strip, RouteKind::Send));
+    }
+
+    // ---- arrangement: pick a region and drag it (Team B, first slice)
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_select_region(move |track, region| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let t = track.max(0) as usize;
+                let r = region.max(0) as usize;
+                if let Some(region) = s.project.tracks.get(t).and_then(|tr| tr.regions.get(r)) {
+                    s.region_drag = Some((t, r, region.start_bar));
+                }
+                s.tracks_dirty = true;
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_selected(t as i32);
+                    ui.set_sel_track(t as i32);
+                    ui.set_sel_region(r as i32);
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_region_moved(move |track, region, delta| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let t = track.max(0) as usize;
+                let r = region.max(0) as usize;
+                if let Some((drag_t, drag_r, origin)) = s.region_drag {
+                    if drag_t == t && drag_r == r {
+                        if let Some(region) = s
+                            .project
+                            .tracks
+                            .get_mut(t)
+                            .and_then(|tr| tr.regions.get_mut(r))
+                        {
+                            // Quarter-bar snap: the bar itself is the coarse grid.
+                            let start = (origin + delta).max(1.0);
+                            region.start_bar = (start * 4.0).round() / 4.0;
+                            s.tracks_dirty = true;
+                        }
+                    }
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_region_released(move |_track, _region| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                s.region_drag = None;
+                s.history.record(&s.project);
+            }
+        });
     }
 
     // ---- insert menus (Team C): right-click an insert picture in the mixer
@@ -2196,9 +2257,10 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 .fold(16.0f32, f32::max);
             ui.set_bars((end.ceil() as i32 + 4).max(16));
             let sel = ui.get_selected().max(0) as usize;
-            if sel != last_selected {
+            if sel != last_selected || s.tracks_dirty {
                 last_selected = sel;
                 ui.set_tracks(tracks_model(&s.project, sel));
+                s.tracks_dirty = false;
             }
         });
     }
@@ -2207,6 +2269,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // `PROWAVE_SLINT_OPEN=settings`: open the Settings window before the shot, so Team F's
     // boards can be checked without a hand on the mouse.
     let open = std::env::var("PROWAVE_SLINT_OPEN").ok();
+    // `PROWAVE_SLINT_SELECT=<track>:<region>`: select a region for the shot.
+    let select_shot = std::env::var("PROWAVE_SLINT_SELECT").ok();
+    if let Some(spec) = select_shot.as_deref() {
+        let mut parts = spec.split(':');
+        let track: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let region: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        ui.invoke_select_region(track, region);
+    }
     // `PROWAVE_SLINT_ROUTE=<strip>:output|send`: open the route picker for the shot.
     let route_shot = std::env::var("PROWAVE_SLINT_ROUTE").ok();
     if let Some(spec) = route_shot.as_deref() {
