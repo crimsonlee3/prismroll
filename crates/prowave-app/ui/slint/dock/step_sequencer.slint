@@ -1,0 +1,43 @@
+// The Step Sequencer dock (Team E): the selected region's pitches as lanes over sixteenth
+// steps; a click toggles a step on that lane (adding or removing a quarter-beat note). Drum
+// regions show their kit pitches this way; melodic regions show the pitches they use.
+import { Theme } from "../theme.slint";
+
+export struct StepRow { name: string, on: [bool] }
+
+export component StepSequencer inherits Rectangle {
+    in property <[StepRow]> rows;
+    in property <int> steps: 16;
+    in property <string> name;
+    callback toggle(int, int);
+
+    VerticalLayout { spacing: 0;
+        Rectangle { height: 34px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+            HorizontalLayout { padding-left: 12px; padding-right: 10px; spacing: 8px;
+                Text { text: name; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                Text { text: rows.length + " lanes"; color: Theme.muted; font-size: 10.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Click a step to turn it on or off"; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; clip: true; background: Theme.ground;
+            Flickable {
+                content-width: 130px + root.steps * 22px + 20px;
+                content-height: root.rows.length * 24px + 20px;
+                for r[i] in root.rows: Rectangle {
+                    y: i * 24px + 10px; x: 10px; height: 22px; width: parent.content-width - 20px;
+                    Rectangle { x: 0; width: 120px; height: parent.height; border-radius: 4px; background: Theme.panel;
+                        Text { x: 8px; text: r.name; color: Theme.text; font-size: 10px; font-weight: 600; vertical-alignment: center; height: parent.height; }
+                    }
+                    for c in root.steps: Rectangle {
+                        x: 130px + c * 22px; y: 2px; width: 18px; height: 18px; border-radius: 4px;
+                        background: r.on[c] ? Theme.accent : Theme.control;
+                        border-width: 1px; border-color: mod(c, 4) == 0 ? Theme.line-strong : Theme.line;
+                        TouchArea { clicked => { root.toggle(i, c); } mouse-cursor: pointer; }
+                    }
+                }
+            }
+        }
+    }
+}

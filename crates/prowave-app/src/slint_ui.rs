@@ -513,6 +513,66 @@ fn region_wave(r: &crate::model::Region) -> Vec<f32> {
         .collect()
 }
 
+/// A note name for a pitch number (middle C is C4).
+fn note_name(pitch: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!("{}{}", NAMES[(pitch % 12) as usize], pitch as i32 / 12 - 1)
+}
+
+/// The pitches a region uses, highest first (its step-sequencer lanes).
+fn step_pitches(p: &Project, sel_track: i32, sel_region: i32) -> Vec<u8> {
+    let mut pitches: Vec<u8> = p
+        .tracks
+        .get(sel_track.max(0) as usize)
+        .and_then(|t| t.regions.get(sel_region.max(0) as usize))
+        .map(|r| r.notes.iter().map(|n| n.pitch).collect())
+        .unwrap_or_default();
+    pitches.sort_unstable();
+    pitches.dedup();
+    pitches.reverse();
+    pitches.truncate(16);
+    pitches
+}
+
+/// The step sequencer's lanes: one row per pitch the region uses, a column per sixteenth,
+/// lit where a note starts near that step.
+fn step_rows(p: &Project, sel_track: i32, sel_region: i32) -> (Vec<StepRow>, i32, String) {
+    let pitches = step_pitches(p, sel_track, sel_region);
+    let region = p
+        .tracks
+        .get(sel_track.max(0) as usize)
+        .and_then(|t| t.regions.get(sel_region.max(0) as usize));
+    let (beats, name) = region.map_or((4.0, "-".to_string()), |r| {
+        (
+            (r.len_bars * p.sig.0.max(1) as f32).max(1.0),
+            r.name.clone(),
+        )
+    });
+    let steps = ((beats * 4.0).ceil() as i32).clamp(16, 64);
+    let rows = pitches
+        .iter()
+        .map(|&pitch| {
+            let on = (0..steps)
+                .map(|c| {
+                    let at = c as f32 * 0.25;
+                    region.is_some_and(|r| {
+                        r.notes
+                            .iter()
+                            .any(|n| n.pitch == pitch && (n.start - at).abs() < 0.125)
+                    })
+                })
+                .collect::<Vec<bool>>();
+            StepRow {
+                name: slint::SharedString::from(note_name(pitch)),
+                on: ModelRc::new(VecModel::from(on)),
+            }
+        })
+        .collect();
+    (rows, steps, name)
+}
+
 /// A beat inside the selected region (the region's start plus `offset` beats).
 fn selected_region_beat(p: &Project, sel_track: i32, sel_region: i32, offset: f32) -> Option<f64> {
     let region = p
@@ -2383,6 +2443,54 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- step sequencer (Team E): toggle a sixteenth on a pitch lane
+    {
+        let st = state.clone();
+        ui.on_step_toggle(move |lane, step| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let (t, r) = (s.sel_track.max(0) as usize, s.sel_region.max(0) as usize);
+                let pitches = step_pitches(&s.project, t as i32, r as i32);
+                let Some(&pitch) = pitches.get(lane.max(0) as usize) else {
+                    return;
+                };
+                let at = step.max(0) as f32 * 0.25;
+                let mut changed = false;
+                if let Some(region) = s
+                    .project
+                    .tracks
+                    .get_mut(t)
+                    .and_then(|tr| tr.regions.get_mut(r))
+                {
+                    let existing = region
+                        .notes
+                        .iter()
+                        .position(|n| n.pitch == pitch && (n.start - at).abs() < 0.125);
+                    match existing {
+                        Some(i) => {
+                            region.notes.remove(i);
+                            changed = true;
+                        }
+                        None => {
+                            region.notes.push(crate::model::Note {
+                                start: at,
+                                len: 0.25,
+                                pitch,
+                                vel: 100,
+                                muted: false,
+                            });
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
+            }
+        });
+    }
+
     // ---- insert menus (Team C): right-click an insert picture in the mixer
     {
         let st = state.clone();
@@ -2663,6 +2771,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 ui.set_piano_low(low);
                 ui.set_piano_high(high);
                 ui.set_piano_name(name.into());
+                let (rows, steps, _) = step_rows(&s.project, s.sel_track, s.sel_region);
+                ui.set_step_rows(ModelRc::new(VecModel::from(rows)));
+                ui.set_step_count(steps);
                 s.tracks_dirty = false;
             }
         });

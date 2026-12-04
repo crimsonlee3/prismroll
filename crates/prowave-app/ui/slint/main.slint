@@ -13,6 +13,7 @@ import { RoutePickerWindow } from "dialogs/route_picker.slint";
 export { RoutePickerWindow } from "dialogs/route_picker.slint";
 import { PianoRoll, PianoNote } from "dock/piano_roll.slint";
 import { EventList } from "dock/event_list.slint";
+import { StepSequencer, StepRow } from "dock/step_sequencer.slint";
 // The project model and the engine are the egui app's own (see src/slint_ui.rs); this file is
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
@@ -546,6 +547,9 @@ export component MainWindow inherits Window {
     in property <int> piano-low: 48;
     in property <int> piano-high: 72;
     in property <string> piano-name: "-";
+    in property <[StepRow]> step-rows;
+    in property <int> step-count: 16;
+    callback step-toggle(int, int);
     in-out property <int> note-tool: 0;
     in-out property <float> piano-zoom: 1.0;
     callback piano-seek(float);
@@ -744,12 +748,18 @@ export component MainWindow inherits Window {
                     note-velocity(i, v) => { root.note-velocity(i, v); }
                     zoom-step(d) => { root.piano-zoom-the-tab(d); }
                 }
+                if root.dock == 2: StepSequencer {
+                    rows: root.step-rows;
+                    steps: root.step-count;
+                    name: root.piano-name;
+                    toggle(l, c) => { root.step-toggle(l, c); }
+                }
                 if root.dock == 3: EventList {
                     notes: root.piano-notes;
                     name: root.piano-name;
                     seek(v) => { root.piano-seek(v); }
                 }
-                if root.dock != 0 && root.dock != 1 && root.dock != 3: Placeholder {
+                if root.dock != 0 && root.dock != 1 && root.dock != 2 && root.dock != 3: Placeholder {
                     title: ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"][root.dock];
                     owner: "Team E · Editors";
                     source: ["", "piano_roll.rs, note_edit.rs", "step_editor.rs", "event_list.rs", "score.rs", "smart_controls.rs"][root.dock];
