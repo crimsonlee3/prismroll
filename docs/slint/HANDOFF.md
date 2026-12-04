@@ -23,7 +23,8 @@ Branch state at handoff:
   (**local, not pushed**; its last GR/L/R spacing tweak was not re-tested: run
   `claude-verify.sh` then `claude-verify.sh push`).
 - `team/slint` — branched from `team/ui`: the Slint front end, this handoff, the tracker and the
-  design pictures. Pushed by `claude-slint.sh` (it pushes after a good build).
+  design pictures. **Verified on Traven's Mac 4 Dec 2026: release build OK (7 min), pushed to
+  origin, app opens.** Commit this handoff edit and push again before you start.
 - Nothing is merged into `delivery/main`. Merge only when Traven asks for a build.
 
 ## 1. What this is
