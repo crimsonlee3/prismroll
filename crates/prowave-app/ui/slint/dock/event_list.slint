@@ -1,0 +1,50 @@
+// The Event List dock (Team E): the selected region's notes as a table — position, pitch,
+// velocity, length — one row each. Clicking a row puts the playhead at that note.
+import { Theme } from "../theme.slint";
+import { PianoNote } from "piano_roll.slint";
+
+export component EventList inherits Rectangle {
+    in property <[PianoNote]> notes;
+    in property <string> name;
+    callback seek(float);
+
+    property <[string]> names: ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    VerticalLayout { spacing: 0;
+        Rectangle { height: 34px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+            HorizontalLayout { padding-left: 12px; padding-right: 10px; spacing: 8px;
+                Text { text: name; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                Text { text: notes.length + " events"; color: Theme.muted; font-size: 10.5px; vertical-alignment: center; }
+            }
+        }
+        Rectangle { height: 22px; background: Theme.panel;
+            HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                Text { text: "#"; width: 34px; color: Theme.muted; font-size: 9px; font-family: Theme.mono; vertical-alignment: center; }
+                Text { text: "POSITION"; width: 110px; color: Theme.muted; font-size: 9px; font-family: Theme.mono; vertical-alignment: center; }
+                Text { text: "PITCH"; width: 70px; color: Theme.muted; font-size: 9px; font-family: Theme.mono; vertical-alignment: center; }
+                Text { text: "VELOCITY"; width: 80px; color: Theme.muted; font-size: 9px; font-family: Theme.mono; vertical-alignment: center; }
+                Text { text: "LENGTH"; color: Theme.muted; font-size: 9px; font-family: Theme.mono; vertical-alignment: center; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; clip: true; background: Theme.ground;
+            Flickable {
+                content-height: root.notes.length * 20px + 4px;
+                for n[i] in root.notes: Rectangle {
+                    y: i * 20px; height: 20px; width: parent.width;
+                    background: mod(i, 2) == 0 ? #ffffff04 : transparent;
+                    property <int> pitch: n.pitch;
+                    property <int> octave: pitch / 12 - 1;
+                    property <string> pname: root.names[mod(pitch, 12)] + octave;
+                    HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                        Text { text: i + 1; width: 34px; color: Theme.faint; font-size: 10px; font-family: Theme.mono; vertical-alignment: center; }
+                        Text { text: (floor(n.start / 4) + 1) + "." + (floor(mod(n.start, 4)) + 1) + "." + (floor(mod(n.start, 1) * 4) + 1); width: 110px; color: Theme.text; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; }
+                        Text { text: pname; width: 70px; color: Theme.accent; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; }
+                        Text { text: n.vel; width: 80px; color: Theme.text; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; }
+                        Text { text: (round(n.len * 100.0) / 100.0); color: Theme.muted; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; }
+                    }
+                    TouchArea { clicked => { root.seek(n.start); } mouse-cursor: pointer; }
+                }
+            }
+        }
+    }
+}

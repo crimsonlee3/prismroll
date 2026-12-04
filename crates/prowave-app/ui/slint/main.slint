@@ -12,6 +12,7 @@ export { InsertPickerWindow } from "dialogs/insert_picker.slint";
 import { RoutePickerWindow } from "dialogs/route_picker.slint";
 export { RoutePickerWindow } from "dialogs/route_picker.slint";
 import { PianoRoll, PianoNote } from "dock/piano_roll.slint";
+import { EventList } from "dock/event_list.slint";
 // The project model and the engine are the egui app's own (see src/slint_ui.rs); this file is
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
@@ -743,7 +744,12 @@ export component MainWindow inherits Window {
                     note-velocity(i, v) => { root.note-velocity(i, v); }
                     zoom-step(d) => { root.piano-zoom-the-tab(d); }
                 }
-                if root.dock != 0 && root.dock != 1: Placeholder {
+                if root.dock == 3: EventList {
+                    notes: root.piano-notes;
+                    name: root.piano-name;
+                    seek(v) => { root.piano-seek(v); }
+                }
+                if root.dock != 0 && root.dock != 1 && root.dock != 3: Placeholder {
                     title: ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"][root.dock];
                     owner: "Team E · Editors";
                     source: ["", "piano_roll.rs, note_edit.rs", "step_editor.rs", "event_list.rs", "score.rs", "smart_controls.rs"][root.dock];
