@@ -42,7 +42,8 @@ everything; both build from the same crate.
 Shell keys in the Slint window: Space play/stop, X dock, Cmd-S Save, Shift-Cmd-S Save As,
 Cmd-Z undo, Shift-Cmd-Z redo (the egui window's same history).
 
-Pictures for QA (no sound card, one frame, then quit; Horizon by default):
+Pictures for QA: [`QA-PICTURES.md`](QA-PICTURES.md) lists the current set and how to retake them.
+The switches (no sound card, one frame, then quit; Horizon by default):
 ```sh
 "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/shot.png
 PROWAVE_PALETTE=light "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/light.png
