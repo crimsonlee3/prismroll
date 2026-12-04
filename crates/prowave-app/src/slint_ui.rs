@@ -55,6 +55,9 @@ struct State {
     picker_strip: Option<i32>,
     /// Open shared knob faces (Team D) for the stock effects without a bespoke face.
     knob_windows: Vec<KnobOpen>,
+    /// Where the project came from (Save writes here; Save As asks), and its undo history.
+    path: Option<PathBuf>,
+    history: crate::undo::History,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
 }
@@ -787,6 +790,34 @@ fn position_text(p: &Project) -> String {
     format!("{bar} . {beat} . {sixteenth} . {ticks:03}")
 }
 
+/// Save the project to its file, or ask where (Save As, or a project that has no file yet).
+/// Returns the status line to show, or `None` when the dialog was cancelled.
+fn save_project(s: &mut State, save_as: bool) -> Option<String> {
+    let path = if save_as || s.path.is_none() {
+        let name = format!("{}.{}", s.project.name, prowave_project::EXTENSION);
+        match rfd::FileDialog::new()
+            .add_filter("Pro Wave Project", &[prowave_project::EXTENSION])
+            .set_file_name(name)
+            .save_file()
+        {
+            Some(path) => path,
+            None => return None,
+        }
+    } else {
+        s.path.clone()?
+    };
+    match crate::project_io::save_project(&s.project, &path) {
+        Ok(saved) => {
+            if let Some(stem) = saved.file_stem().and_then(|stem| stem.to_str()) {
+                s.project.name = stem.to_string();
+            }
+            s.path = Some(saved.clone());
+            Some(format!("saved {}", saved.display()))
+        }
+        Err(e) => Some(format!("cannot save {}: {e}", path.display())),
+    }
+}
+
 /// The stock effects the picker offers: the engine's own effects, not the hosted plug-in slot.
 fn stock_kinds() -> Vec<prowave_engine::FxKind> {
     prowave_engine::FxKind::ALL
@@ -922,6 +953,7 @@ fn save_window_png(window: &slint::Window, out: &std::path::Path) {
 pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     crate::hosted_plugins::scan(false);
     let ctx = egui::Context::default();
+    let open_path = path.clone();
     let (project, name, mut status) = load(path, &ctx);
     // A picture run (Team QA) needs no sound card: it only holds the window still for one
     // snapshot, so it never opens the output and never makes noise.
@@ -940,6 +972,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     let sample_rate = sync
         .as_mut()
         .map_or(48_000.0, |s| s.audio_info().sample_rate as f32);
+    let history = crate::undo::History::new(&project);
     let ui = match MainWindow::new() {
         Ok(ui) => ui,
         Err(e) => {
@@ -968,6 +1001,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         picker: None,
         picker_strip: None,
         knob_windows: Vec::new(),
+        path: open_path,
+        history,
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
             prefs.device.as_deref(),
@@ -1133,11 +1168,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
         let st = state.clone();
         ui.on_fader_released(move |i| {
-            let mut s = st.borrow_mut();
+            let mut guard = st.borrow_mut();
+            let s = &mut *guard;
             let (beat, playing) = (s.project.position_beats, s.project.playing);
             if let Some(t) = (i >= 0).then(|| s.project.tracks.get_mut(i as usize)).flatten() {
                 crate::automation::released(t, AutoTarget::Volume, beat, playing);
             }
+            s.history.record(&s.project);
         });
         let st = state.clone();
         ui.on_pan_moved(move |i, v| {
@@ -1148,11 +1185,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
         let st = state.clone();
         ui.on_pan_released(move |i| {
-            let mut s = st.borrow_mut();
+            let mut guard = st.borrow_mut();
+            let s = &mut *guard;
             let (beat, playing) = (s.project.position_beats, s.project.playing);
             if let Some(t) = (i >= 0).then(|| s.project.tracks.get_mut(i as usize)).flatten() {
                 crate::automation::released(t, AutoTarget::Pan, beat, playing);
             }
+            s.history.record(&s.project);
         });
         let st = state.clone();
         let weak = ui.as_weak();
@@ -1589,6 +1628,46 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- Save and Undo (Team A): Command/Ctrl S, Shift S, Z
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_save(move || {
+            let mut s = st.borrow_mut();
+            if let Some(msg) = save_project(&mut s, false) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_status(msg.into());
+                    let name = s.project.name.clone();
+                    ui.set_project_name(name.into());
+                }
+            }
+        });
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_save_as(move || {
+            let mut s = st.borrow_mut();
+            if let Some(msg) = save_project(&mut s, true) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_status(msg.into());
+                    let name = s.project.name.clone();
+                    ui.set_project_name(name.into());
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_undo(move || {
+            let mut guard = st.borrow_mut();
+            let s = &mut *guard;
+            s.history.undo(&mut s.project);
+        });
+        let st = state.clone();
+        ui.on_redo(move || {
+            let mut guard = st.borrow_mut();
+            let s = &mut *guard;
+            s.history.redo(&mut s.project);
+        });
+    }
+
     // ---- insert menus (Team C): right-click an insert picture in the mixer
     {
         let st = state.clone();
@@ -1599,9 +1678,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
         let st = state.clone();
         ui.on_insert_action(move |slot, action| {
-            if let Ok(mut s) = st.try_borrow_mut() {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
                 if let Some((strip, _)) = s.insert_menu {
                     apply_insert_action(&mut s.project, strip, slot.max(0) as usize, action);
+                    s.history.record(&s.project);
                     s.insert_menu = None;
                 }
             }
@@ -1635,7 +1716,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 let weak2 = weak.clone();
                 let ww = w.as_weak();
                 w.on_choose(move |index| {
-                    let mut s = st2.borrow_mut();
+                    let mut guard = st2.borrow_mut();
+                    let s = &mut *guard;
                     let Some(strip) = s.picker_strip else { return };
                     let Some(kind) = stock_kinds().get(index.max(0) as usize).copied() else {
                         return;
@@ -1653,12 +1735,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                     inserts.push(crate::model::Insert::new(kind));
                     let slot = inserts.len() as i32 - 1;
+                    s.history.record(&s.project);
                     if let Some(w) = ww.upgrade() {
                         let _ = w.hide();
                     }
                     s.picker = None;
                     s.picker_strip = None;
-                    drop(s);
+                    drop(guard);
                     if let Some(ui) = weak2.upgrade() {
                         ui.invoke_open_plug(strip, slot);
                     }

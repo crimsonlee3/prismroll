@@ -39,6 +39,9 @@ everything; both build from the same crate.
 - Markup: `crates/prowave-app/ui/slint/main.slint` (compiled by `build.rs`)
 - Feature flag: `slint-ui` (off by default, so the normal `--offline` build is unchanged)
 
+Shell keys in the Slint window: Space play/stop, X dock, Cmd-S Save, Shift-Cmd-S Save As,
+Cmd-Z undo, Shift-Cmd-Z redo (the egui window's same history).
+
 Pictures for QA (no sound card, one frame, then quit; Horizon by default):
 ```sh
 "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/shot.png

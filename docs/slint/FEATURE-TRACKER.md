@@ -49,7 +49,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `ir_files.rs` | 250 | — (logic, reused as is) | Reused unchanged |
 | `library.rs` | 724 | A · Shell | Not started |
 | `logic_project.rs` | 2968 | F · Dialogs & settings | Works: import + colour-coded Import Report window (levels guessed from words; give lines a status) |
-| `main.rs` | 4287 | A · Shell | Partial: transport, frame loop, Open, `--slint-shot`. Missing: menus, save, recording, bounce, MIDI in/out, updater |
+| `main.rs` | 4287 | A · Shell | Partial: transport, frame loop, Open, Save / Save As (Cmd-S, Shift-Cmd-S, Save pill), undo/redo (Cmd-Z, Shift-Cmd-Z, recorded on finished gestures), `--slint-shot`. Missing: menus, recording, bounce, MIDI in/out, updater |
 | `marker_track.rs` | 225 | — (logic, reused as is) | Reused unchanged |
 | `menus.rs` | 1974 | A · Shell | Not started |
 | `midi_file.rs` | 1518 | — (logic, reused as is) | Reused unchanged |
@@ -119,7 +119,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `truemidi_split.rs` | 292 | — (logic, reused as is) | Reused unchanged |
 | `ui_scale.rs` | 152 | A · Shell | Not started |
 | `ui_test.rs` | 185 | D/E/F (check) | Not started |
-| `undo.rs` | 228 | A · Shell | Not started |
+| `undo.rs` | 228 | A · Shell | Works: the shared `History` records fader/pan releases, insert actions and picker adds; Cmd-Z / Shift-Cmd-Z step through it |
 | `undo_history.rs` | 53 | — (logic, reused as is) | Reused unchanged |
 | `updater.rs` | 2058 | A · Shell | Not started |
 | `view_prefs.rs` | 422 | — (logic, reused as is) | Reused unchanged |

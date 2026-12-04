@@ -434,6 +434,10 @@ export component MainWindow inherits Window {
     callback toggle-mute(int); callback toggle-solo(int);
     callback mute-all(); callback solo-all(); callback bypass-all(); callback disable-all();
     callback open-file();
+    callback save();
+    callback save-as();
+    callback undo();
+    callback redo();
     callback open-plug(int, int);
     callback insert-menu(int, int);
     callback insert-action(int, int);
@@ -449,6 +453,13 @@ export component MainWindow inherits Window {
         key-pressed(e) => {
             if (e.text == " ") { if (root.playing) { root.stop(); } else { root.play(); } return accept; }
             if (e.text == "x" || e.text == "X") { root.show-mixer = !root.show-mixer; return accept; }
+            // Command (macOS) or Control: save, save as, undo, redo.
+            if (e.modifiers.control || e.modifiers.meta) {
+                if (e.modifiers.shift && (e.text == "s" || e.text == "S")) { root.save-as(); return accept; }
+                if (e.text == "s" || e.text == "S") { root.save(); return accept; }
+                if (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.redo(); return accept; }
+                if (e.text == "z" || e.text == "Z") { root.undo(); return accept; }
+            }
             reject
         }
     }
@@ -473,6 +484,7 @@ export component MainWindow inherits Window {
                     }
                     Rectangle { width: 6px; }
                     Pill { label: "Open…"; y: 15px; clicked => { root.open-file(); } }
+                    Pill { label: "Save"; y: 15px; clicked => { root.save(); } }
                 }
                 HorizontalLayout { spacing: 6px; alignment: center;
                     IconButton { glyph: "⏮"; y: 14px; clicked => { root.rewind(); } }
