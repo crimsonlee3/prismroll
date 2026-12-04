@@ -1,0 +1,115 @@
+// Channel EQ, round-3 face (Team D). The Rust half lives in src/slint_fx.rs and draws the
+// curve with eq_response_db; this file is only the face and the drags.
+import { Theme } from "../theme.slint";
+
+export component ChannelEqWindow inherits Window {
+    title: "Channel EQ · " + root.track-name;
+    preferred-width: 1160px;
+    preferred-height: 620px;
+    background: Theme.ground;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <int> range: 12;
+    in property <string> band-info;
+    in property <[string]> node-label;
+    in property <[float]> node-x;
+    in property <[float]> node-y;
+    in property <[float]> node-on;
+    in property <int> selected;
+    in property <string> curve;
+    in property <[float]> grid-x;
+    in property <[string]> grid-label;
+    in property <string> freq-text;
+    in property <string> gain-text;
+    in property <string> q-text;
+    callback select-band(int);
+    callback node-moved(int, float, float);
+    callback graph-pressed(float, float);
+    callback toggle-bypass();
+    callback set-range(int);
+
+    VerticalLayout { padding: 10px; spacing: 8px;
+        Rectangle { height: 54px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 16px; padding-right: 12px; spacing: 12px;
+                Text { text: "Channel EQ"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
+                }
+                Rectangle { width: 54px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: "±" + (root.range == 12 ? "12" : "30"); color: Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.set-range(root.range == 12 ? 30 : 12); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { height: 26px; border-radius: 8px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            Text { x: 12px; text: root.band-info; color: Theme.muted; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; height: parent.height; }
+        }
+        graph := Rectangle { vertical-stretch: 1; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
+            // vertical grid at 50 Hz .. 10 kHz, horizontal at 0 dB and the quarter lines
+            for i in root.grid-x.length: Rectangle {
+                x: parent.width * root.grid-x[i]; y: 0; width: 1px; height: parent.height;
+                background: Theme.control-hi;
+            }
+            for i in root.grid-x.length: Text {
+                x: parent.width * root.grid-x[i] - 24px; width: 48px; y: parent.height - 18px;
+                text: root.grid-label[i]; color: Theme.faint; font-size: 9px; font-family: Theme.mono;
+                horizontal-alignment: center;
+            }
+            for gy in [0.25, 0.75]:
+                Rectangle { x: 0; y: parent.height * gy; width: parent.width; height: 1px; background: Theme.line; }
+            Rectangle { x: 0; y: parent.height / 2; width: parent.width; height: 1px; background: Theme.line-strong; }
+            Text { x: parent.width - 38px; y: 4px; width: 32px; text: "+" + (root.range == 12 ? "12" : "30"); color: Theme.faint; font-size: 9px; font-family: Theme.mono; horizontal-alignment: right; }
+            Text { x: parent.width - 38px; y: parent.height / 2 - 14px; width: 32px; text: "0"; color: Theme.faint; font-size: 9px; font-family: Theme.mono; horizontal-alignment: right; }
+            Text { x: parent.width - 38px; y: parent.height - 20px; width: 32px; text: "-" + (root.range == 12 ? "12" : "30"); color: Theme.faint; font-size: 9px; font-family: Theme.mono; horizontal-alignment: right; }
+            Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: 300;
+                commands: root.curve; stroke: Theme.text; stroke-width: 2px; fill: transparent; }
+            TouchArea {
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) {
+                    root.graph-pressed(max(0.0, min(1.0, self.mouse-x / self.width)), max(0.0, min(1.0, 1.0 - self.mouse-y / self.height)));
+                } }
+            }
+            for i in root.node-x.length: Rectangle {
+                if root.node-on[i] > 0.5: Rectangle {
+                    x: graph.width * root.node-x[i] - 11px;
+                    y: graph.height * (1.0 - root.node-y[i]) - 11px;
+                    width: 22px; height: 22px; border-radius: 11px;
+                    background: i == root.selected ? Theme.accent : Theme.panel;
+                    border-width: 2px; border-color: Theme.accent;
+                    Text { text: root.node-label[i]; color: i == root.selected ? Theme.accent-ink : Theme.text;
+                        font-size: 10.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                        width: parent.width; height: parent.height; }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.select-band(i); }
+                        moved => { if (self.pressed) {
+                            root.node-moved(i,
+                                max(0.0, min(1.0, (self.mouse-x + parent.x) / graph.width)),
+                                max(0.0, min(1.0, 1.0 - (self.mouse-y + parent.y) / graph.height)));
+                        } }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 96px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 28px; alignment: start;
+                VerticalLayout { width: 200px; spacing: 2px; alignment: center;
+                    Text { text: "FREQ"; color: Theme.muted; font-size: 9px; font-weight: 600; }
+                    Text { text: root.freq-text; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
+                }
+                VerticalLayout { width: 160px; spacing: 2px; alignment: center;
+                    Text { text: "GAIN"; color: Theme.muted; font-size: 9px; font-weight: 600; }
+                    Text { text: root.gain-text; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
+                }
+                VerticalLayout { width: 140px; spacing: 2px; alignment: center;
+                    Text { text: "Q"; color: Theme.muted; font-size: 9px; font-weight: 600; }
+                    Text { text: root.q-text; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "drag a node: frequency and gain · click the graph: pick or add a band"; color: Theme.faint; font-size: 10.5px; vertical-alignment: center; }
+            }
+        }
+    }
+}

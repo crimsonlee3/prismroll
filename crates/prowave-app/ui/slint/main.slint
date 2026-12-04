@@ -1,29 +1,11 @@
 // Pro Wave — round-3 test front end ("Horizon"), drawn by Slint.
+import { Theme } from "theme.slint";
+export { Theme } from "theme.slint";
+import { ChannelEqWindow } from "fx/channel_eq.slint";
+export { ChannelEqWindow } from "fx/channel_eq.slint";
 // The project model and the engine are the egui app's own (see src/slint_ui.rs); this file is
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
-export global Theme {
-    in-out property <color> ground: #07080b;
-    in-out property <color> panel: #0f1116;
-    in-out property <color> panel2: #12151b;
-    in-out property <color> raised: #161920;
-    in-out property <color> control: #1d2129;
-    in-out property <color> control-hi: #262b35;
-    in-out property <color> line: #ffffff14;
-    in-out property <color> line-strong: #ffffff24;
-    in-out property <color> text: #e9ecf2;
-    in-out property <color> muted: #8b93a5;
-    in-out property <color> faint: #5a6172;
-    in-out property <color> accent: #6ea8ff;
-    in-out property <color> accent-ink: #06101f;
-    in-out property <length> radius: 14px;
-    in-out property <length> gutter: 10px;
-    out property <color> ok: #5ee3a8;
-    out property <color> warn: #ffc15e;
-    out property <color> rec: #ff5c6c;
-    out property <color> solo: #f5d94a;
-    out property <string> mono: "Menlo";
-}
 
 export struct RegionData { start: float, len: float, name: string }
 export struct TrackData {

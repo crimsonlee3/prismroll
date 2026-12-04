@@ -44,9 +44,13 @@ Pictures for QA (no sound card, one frame, then quit; Horizon by default):
 "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/shot.png
 PROWAVE_PALETTE=light "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/light.png
 PROWAVE_SLINT_OPEN=settings PROWAVE_SLINT_PAGE=audio "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/audio.png
+PROWAVE_SLINT_FX=1:0 "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/eq.png
 ```
 `PROWAVE_PALETTE` takes `horizon|dark|light|black|classic`; `PROWAVE_SLINT_OPEN=settings`
-opens the Settings window for the shot and `PROWAVE_SLINT_PAGE=audio` picks its page.
+opens the Settings window for the shot and `PROWAVE_SLINT_PAGE=audio` picks its page;
+`PROWAVE_SLINT_FX=<strip>:<slot>` opens that insert's face (the Channel EQ today) and the shot
+saves it. The `Theme` global now lives in `ui/slint/theme.slint` so every window can import it
+without a cycle; `main.slint` re-exports it.
 
 Build and test (from `pw-slint`):
 ```sh

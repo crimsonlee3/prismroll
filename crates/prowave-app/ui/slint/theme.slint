@@ -1,0 +1,26 @@
+// The colours every Slint window shares (Team A owns the values; each window gets its own copy
+// at run time, see slint_ui.rs::apply_look_to!). Moved out of main.slint so Team D's plug-in
+// faces can import it without a cycle.
+
+export global Theme {
+    in-out property <color> ground: #07080b;
+    in-out property <color> panel: #0f1116;
+    in-out property <color> panel2: #12151b;
+    in-out property <color> raised: #161920;
+    in-out property <color> control: #1d2129;
+    in-out property <color> control-hi: #262b35;
+    in-out property <color> line: #ffffff14;
+    in-out property <color> line-strong: #ffffff24;
+    in-out property <color> text: #e9ecf2;
+    in-out property <color> muted: #8b93a5;
+    in-out property <color> faint: #5a6172;
+    in-out property <color> accent: #6ea8ff;
+    in-out property <color> accent-ink: #06101f;
+    in-out property <length> radius: 14px;
+    in-out property <length> gutter: 10px;
+    out property <color> ok: #5ee3a8;
+    out property <color> warn: #ffc15e;
+    out property <color> rec: #ff5c6c;
+    out property <color> solo: #f5d94a;
+    out property <string> mono: "Menlo";
+}

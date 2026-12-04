@@ -42,8 +42,89 @@ struct State {
     /// use, and the last restart error (shown in the page and in the status line).
     devices: Vec<prowave_engine::OutputDevice>,
     buffers: Vec<u32>,
+    /// The output's sample rate, for the EQ curve and the effect windows.
+    sample_rate: f32,
+    /// Open Channel EQ faces (Team D): the strip, the slot, the window and its selection.
+    eq_windows: Vec<EqOpen>,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
+}
+
+/// One open Channel EQ face and what the user is doing in it.
+struct EqOpen {
+    strip: i32,
+    slot: usize,
+    window: ChannelEqWindow,
+    ui: Rc<RefCell<EqUi>>,
+}
+
+/// The part of a Channel EQ face that is not in the project: the selected band and the
+/// graph's dB range.
+struct EqUi {
+    selected: usize,
+    range: f32,
+}
+
+/// The insert a strip index (`-1` = Stereo Out) and slot name; read-only twin of
+/// [`insert_mut`].
+fn insert_ref(p: &Project, strip: i32, slot: usize) -> Option<&crate::model::Insert> {
+    if strip < 0 {
+        p.master_inserts.get(slot)
+    } else {
+        p.tracks.get(strip as usize)?.inserts.get(slot)
+    }
+}
+
+/// Draws the face from the insert's parameters: curve, nodes, read-out and panel values.
+fn refresh_eq(w: &ChannelEqWindow, fx: &crate::model::Insert, ui: &EqUi, sr: f32) {
+    use crate::slint_fx;
+    w.set_curve(slint_fx::curve(&fx.params, ui.range, sr).into());
+    let (x, y, on) = slint_fx::nodes(&fx.params, ui.range);
+    w.set_node_x(ModelRc::new(VecModel::from(x)));
+    w.set_node_y(ModelRc::new(VecModel::from(y)));
+    w.set_node_on(ModelRc::new(VecModel::from(on)));
+    w.set_node_label(ModelRc::new(VecModel::from(
+        slint_fx::labels()
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    )));
+    let (grid_x, grid_label) = slint_fx::grid();
+    w.set_grid_x(ModelRc::new(VecModel::from(grid_x)));
+    w.set_grid_label(ModelRc::new(VecModel::from(
+        grid_label
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    )));
+    let band = ui.selected.min(slint_fx::BANDS - 1);
+    let base = prowave_engine::eq::index(band, prowave_engine::eq::field::FREQ);
+    let gain_base = prowave_engine::eq::index(band, prowave_engine::eq::field::GAIN);
+    let q_base = prowave_engine::eq::index(band, prowave_engine::eq::field::Q);
+    w.set_band_info(slint_fx::band_info(&fx.params, band).into());
+    w.set_freq_text(slint_fx::freq_text(fx.params[base]).into());
+    w.set_gain_text(slint_fx::gain_text(fx.params[gain_base]).into());
+    w.set_q_text(slint_fx::q_text(fx.params[q_base]).into());
+    w.set_selected(band as i32);
+    w.set_range(ui.range as i32);
+    w.set_bypass(fx.bypass);
+}
+
+/// Redraws one face after a callback changed the project (or the selection).
+fn repaint_eq(
+    st: &Rc<RefCell<State>>,
+    strip: i32,
+    slot: usize,
+    ui: &Rc<RefCell<EqUi>>,
+    ww: &slint::Weak<ChannelEqWindow>,
+) {
+    if let Some(w) = ww.upgrade() {
+        if let Ok(s) = st.try_borrow() {
+            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                refresh_eq(&w, fx, &ui.borrow(), s.sample_rate);
+            }
+        }
+    }
 }
 
 /// The insert a strip index (`-1` = Stereo Out) and slot name.
@@ -484,6 +565,9 @@ fn apply_look_settings(w: &SettingsWindow, look: i32) {
 fn apply_look_fx(w: &FxWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_eq(w: &ChannelEqWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 fn apply_look_report(w: &ImportReportWindow, look: i32) {
     apply_look_to!(w, look)
 }
@@ -537,6 +621,10 @@ fn restart_audio(s: &mut State, prefs: &crate::audio_prefs::AudioPrefs) {
             s.project.playing = false;
             s.holds.iter_mut().for_each(|h| *h = 0.0);
             s.sync = Some(EngineSync::new(engine, &s.project));
+            s.sample_rate = s
+                .sync
+                .as_mut()
+                .map_or(48_000.0, |sync| sync.audio_info().sample_rate as f32);
             s.audio_prefs = prefs.clone();
             prefs.save();
             s.devices = prowave_engine::output_devices();
@@ -583,7 +671,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // A picture run (Team QA) needs no sound card: it only holds the window still for one
     // snapshot, so it never opens the output and never makes noise.
     let prefs = crate::audio_prefs::AudioPrefs::load();
-    let sync = if shot.is_some() {
+    let mut sync = if shot.is_some() {
         None
     } else {
         match crate::open_output(&prefs) {
@@ -594,6 +682,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             }
         }
     };
+    let sample_rate = sync
+        .as_mut()
+        .map_or(48_000.0, |s| s.audio_info().sample_rate as f32);
     let ui = match MainWindow::new() {
         Ok(ui) => ui,
         Err(e) => {
@@ -615,6 +706,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         reports: Vec::new(),
         settings: None,
         name: name.clone(),
+        sample_rate,
+        eq_windows: Vec::new(),
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
             prefs.device.as_deref(),
@@ -975,6 +1068,112 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 crate::hosted_plugins::open_editor(fx.hosted, &title, fx.bypass);
                 return;
             }
+            if crate::slint_fx::is_channel_eq(fx) {
+                if let Some(e) = s.eq_windows.iter().find(|e| e.strip == strip && e.slot == slot) {
+                    let _ = e.window.show();
+                    return;
+                }
+                let Ok(w) = ChannelEqWindow::new() else { return };
+                apply_look_eq(&w, s.look);
+                w.set_track_name(track_name.into());
+                let ui = Rc::new(RefCell::new(EqUi {
+                    selected: 0,
+                    range: 12.0,
+                }));
+                // Select a node.
+                let ww = w.as_weak();
+                let st_sel = st.clone();
+                let ui_sel = ui.clone();
+                w.on_select_band(move |band| {
+                    ui_sel.borrow_mut().selected =
+                        (band.max(0) as usize).min(crate::slint_fx::BANDS - 1);
+                    repaint_eq(&st_sel, strip, slot, &ui_sel, &ww);
+                });
+                // Drag a node: frequency on the log axis, gain up the y axis.
+                let ww = w.as_weak();
+                let st_nm = st.clone();
+                let ui_nm = ui.clone();
+                w.on_node_moved(move |band, x, y| {
+                    if let Ok(mut s) = st_nm.try_borrow_mut() {
+                        let range = ui_nm.borrow().range;
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let b = (band.max(0) as usize).min(crate::slint_fx::BANDS - 1);
+                            let at = |f: usize| prowave_engine::eq::index(b, f);
+                            fx.params[at(prowave_engine::eq::field::FREQ)] =
+                                crate::slint_fx::x_freq(x);
+                            fx.params[at(prowave_engine::eq::field::GAIN)] =
+                                (0.5 - y) * 2.0 * range;
+                            fx.params[at(prowave_engine::eq::field::ON)] = 1.0;
+                            ui_nm.borrow_mut().selected = b;
+                        }
+                    }
+                    repaint_eq(&st_nm, strip, slot, &ui_nm, &ww);
+                });
+                // Click the graph: select a node under the pointer, else take the first free
+                // band there (a band gains, as the board's add-a-band does).
+                let ww = w.as_weak();
+                let st_gp = st.clone();
+                let ui_gp = ui.clone();
+                w.on_graph_pressed(move |x, y| {
+                    if let Ok(mut s) = st_gp.try_borrow_mut() {
+                        let range = ui_gp.borrow().range;
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let (xs, ys, ons) = crate::slint_fx::nodes(&fx.params, range);
+                            let hit = (0..crate::slint_fx::BANDS).find(|&b| {
+                                ons[b] > 0.5
+                                    && (xs[b] - x).abs() < 0.045
+                                    && (ys[b] - y).abs() < 0.09
+                            });
+                            let b = hit
+                                .unwrap_or_else(|| {
+                                    (0..crate::slint_fx::BANDS)
+                                        .find(|&k| ons[k] <= 0.5)
+                                        .unwrap_or(0)
+                                })
+                                .min(crate::slint_fx::BANDS - 1);
+                            if hit.is_none() {
+                                let at = |f: usize| prowave_engine::eq::index(b, f);
+                                fx.params[at(prowave_engine::eq::field::ON)] = 1.0;
+                                fx.params[at(prowave_engine::eq::field::FREQ)] =
+                                    crate::slint_fx::x_freq(x);
+                                fx.params[at(prowave_engine::eq::field::GAIN)] =
+                                    (0.5 - y) * 2.0 * range;
+                            }
+                            ui_gp.borrow_mut().selected = b;
+                        }
+                    }
+                    repaint_eq(&st_gp, strip, slot, &ui_gp, &ww);
+                });
+                let ww = w.as_weak();
+                let st_tb = st.clone();
+                let ui_tb = ui.clone();
+                w.on_toggle_bypass(move || {
+                    if let Ok(mut s) = st_tb.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.bypass = !fx.bypass;
+                        }
+                    }
+                    repaint_eq(&st_tb, strip, slot, &ui_tb, &ww);
+                });
+                let ww = w.as_weak();
+                let st_rg = st.clone();
+                let ui_rg = ui.clone();
+                w.on_set_range(move |range| {
+                    ui_rg.borrow_mut().range = if range == 30 { 30.0 } else { 12.0 };
+                    repaint_eq(&st_rg, strip, slot, &ui_rg, &ww);
+                });
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_eq(&w, fx, &ui.borrow(), s.sample_rate);
+                }
+                let _ = w.show();
+                s.eq_windows.push(EqOpen {
+                    strip,
+                    slot,
+                    window: w,
+                    ui,
+                });
+                return;
+            }
             if let Some((_, _, w)) = s.fx_windows.iter().find(|(t, k, _)| *t == track && *k == slot) {
                 let _ = w.show();
                 return;
@@ -1052,6 +1251,25 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     Levels { peaks: vec![], rms: vec![], gr: vec![], master: (0.0, 0.0) }
                 }
             };
+            // Open Channel EQ faces follow the project (automation, bypass from the strip).
+            let mut e = 0;
+            while e < s.eq_windows.len() {
+                let (strip, slot) = (s.eq_windows[e].strip, s.eq_windows[e].slot);
+                if !s.eq_windows[e].window.window().is_visible() {
+                    s.eq_windows.remove(e);
+                    continue;
+                }
+                match insert_ref(&s.project, strip, slot) {
+                    Some(fx) => {
+                        let ui = s.eq_windows[e].ui.clone();
+                        refresh_eq(&s.eq_windows[e].window, fx, &ui.borrow(), s.sample_rate);
+                        e += 1;
+                    }
+                    None => {
+                        s.eq_windows.remove(e);
+                    }
+                }
+            }
             // GR from third-party compressors read from their meter parameter is added by the
             // egui mixer; here the engine's stock GR is shown until that is shared.
             // Open plug-in windows follow the project (automation, bypass from the mixer).
@@ -1117,6 +1335,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // `PROWAVE_SLINT_OPEN=settings`: open the Settings window before the shot, so Team F's
     // boards can be checked without a hand on the mouse.
     let open = std::env::var("PROWAVE_SLINT_OPEN").ok();
+    // `PROWAVE_SLINT_FX=<strip>:<slot>`: open that insert's face for the shot (Team D's QA).
+    let fx_shot = std::env::var("PROWAVE_SLINT_FX").ok();
+    if let Some(spec) = fx_shot.as_deref() {
+        let mut parts = spec.split(':');
+        let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let slot: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        ui.invoke_open_plug(strip, slot);
+    }
     if open.as_deref() == Some("settings") {
         ui.invoke_open_settings();
         if std::env::var("PROWAVE_SLINT_PAGE").as_deref() == Ok("audio") {
@@ -1139,6 +1365,21 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 if let Ok(s) = shot_state.try_borrow() {
                     if settings_shot {
                         if let Some(w) = s.settings.as_ref() {
+                            save_window_png(w.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
+                    }
+                    if fx_shot.is_some() {
+                        if let Some(e) = s.eq_windows.iter().find(|e| e.window.window().is_visible())
+                        {
+                            save_window_png(e.window.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
+                        if let Some((_, _, w)) =
+                            s.fx_windows.iter().find(|(_, _, w)| w.window().is_visible())
+                        {
                             save_window_png(w.window(), &out);
                             let _ = slint::quit_event_loop();
                             return;

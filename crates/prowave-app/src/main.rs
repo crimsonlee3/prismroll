@@ -58,6 +58,8 @@ mod midi_learn;
 mod midi_out;
 mod mixer;
 #[cfg(feature = "slint-ui")]
+mod slint_fx;
+#[cfg(feature = "slint-ui")]
 mod slint_ui;
 mod model;
 mod mtc_in;
