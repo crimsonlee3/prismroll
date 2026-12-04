@@ -530,6 +530,8 @@ fn strip_row(
     gr: f32,
     hold: f32,
     menu_slot: i32,
+    out_name: String,
+    sends: Vec<SendView>,
 ) -> StripData {
     let frac = |x: f32| crate::mixer::db_to_frac(lin_to_db(x).max(-60.0));
     let n = plugs.len();
@@ -538,6 +540,8 @@ fn strip_row(
     StripData {
         index,
         menu_slot,
+        out_name: out_name.into(),
+        sends: ModelRc::new(VecModel::from(sends)),
         name: name.into(),
         colour: col,
         mono,
@@ -570,6 +574,42 @@ fn strip_row(
             format!("R{pan_i}").into()
         },
     }
+}
+
+/// A strip's output and sends, as the mixer shows them: "Stereo Out" or "Bus n", and one row
+/// per filled send slot with its level (0..=1) and its dB read-out.
+fn track_sends(t: &crate::model::Track) -> (String, Vec<SendView>) {
+    let name = |bus: u16| {
+        if bus == 0 {
+            "Stereo Out".to_string()
+        } else {
+            format!("Bus {bus}")
+        }
+    };
+    let sends = t
+        .sends
+        .iter()
+        .filter_map(|send| {
+            send.bus.map(|bus| {
+                let db = if send.level <= 1e-4 {
+                    f32::NEG_INFINITY
+                } else {
+                    20.0 * send.level.log10()
+                };
+                SendView {
+                    name: slint::SharedString::from(name(bus)),
+                    level: send.level.clamp(0.0, 1.0),
+                    pre: send.pre,
+                    text: slint::SharedString::from(if db.is_finite() {
+                        format!("{db:.1}")
+                    } else {
+                        "-inf".to_string()
+                    }),
+                }
+            })
+        })
+        .collect();
+    (name(t.output), sends)
 }
 
 /// Which insert slot has its menu open on `strip` (-1: none).
@@ -612,6 +652,8 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
                 + crate::mixer::hosted_reduction(p, i).unwrap_or(0.0).max(0.0),
             s.holds[i],
             menu_for(s, i as i32),
+            track_sends(t).0,
+            track_sends(t).1,
         ));
     }
     let m = p.tracks.len();
@@ -632,6 +674,8 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         0.0,
         s.holds[m],
         menu_for(s, -1),
+        "Stereo Out".to_string(),
+        Vec::new(),
     ));
     rows
 }
@@ -1665,6 +1709,39 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
             s.history.redo(&mut s.project);
+        });
+    }
+
+    // ---- sends (Team C): the strip's send rows
+    {
+        let st = state.clone();
+        ui.on_send_moved(move |strip, slot, level| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                    if let Some(send) = t.sends.get_mut(slot.max(0) as usize) {
+                        send.level = level.clamp(0.0, 1.0);
+                    }
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_send_pre(move |strip, slot| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                    if let Some(send) = t.sends.get_mut(slot.max(0) as usize) {
+                        send.pre = !send.pre;
+                    }
+                }
+                s.history.record(&s.project);
+            }
+        });
+        let st = state.clone();
+        ui.on_send_released(move |_strip, _slot| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                s.history.record(&s.project);
+            }
         });
     }
 

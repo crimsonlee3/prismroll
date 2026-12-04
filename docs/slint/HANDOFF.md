@@ -154,7 +154,8 @@ row. Mark progress in `docs/slint/FEATURE-TRACKER.md` in the same commit as the 
 ## 6. Known gaps (so nobody thinks they are bugs)
 
 - No recording, saving, bounce, MIDI in/out, undo, menus, editing of regions yet (Team A/B).
-- Third-party GR not in the Slint strip yet (Team C, one function call).
+- Third-party GR is in the Slint strip (Team C), but sends can only be levelled and made
+  pre/post: changing the output and adding a send still belong to the egui window.
 - Headers and lanes scroll separately (Team A).
 - The pan scope's cloud follows the live L/R balance, not true goniometer samples (Team C).
 - Text in `.slint` is English only (Team A).

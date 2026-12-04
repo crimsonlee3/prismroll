@@ -20,10 +20,12 @@ export struct TrackData {
     regions: [RegionData],
 }
 export struct PlugData { name: string, kind: int, third: bool, off: bool, disabled: bool }
+export struct SendView { name: string, level: float, pre: bool, text: string }
 export struct StripData {
     index: int, name: string, colour: color, mono: bool, master: bool,
     menu-slot: int,
     plugs: [PlugData], plug-h: length,
+    out-name: string, sends: [SendView],
     fader: float, pan: float, mute: bool, solo: bool,
     l: float, r: float, grv: float, balance: float, energy: float,
     vol-text: string, gr-text: string, pk-text: string, rms-text: string, pan-text: string,
@@ -293,6 +295,9 @@ component Strip inherits Rectangle {
     callback insert-menu(int);
     callback insert-action(int, int);
     callback add-insert();
+    callback send-moved(int, float);
+    callback send-pre(int);
+    callback send-released(int);
     width: 116px;
     border-radius: Theme.radius;
     background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
@@ -330,13 +335,44 @@ component Strip inherits Rectangle {
         if !d.master: HorizontalLayout {
             Text { text: d.pan-text; color: Theme.text; font-size: 9.5px; font-family: Theme.mono; }
         }
+        if !d.master: VerticalLayout { spacing: 2px;
+            HorizontalLayout {
+                Text { text: "OUT"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
+                Text { text: d.out-name; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+            }
+            if d.sends.length > 0: HorizontalLayout {
+                Text { text: "SENDS"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
+                Text { text: d.sends.length; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+            }
+            for sv[k] in d.sends: Rectangle { height: 16px; border-radius: 4px; background: Theme.ground;
+                HorizontalLayout { padding-left: 3px; padding-right: 3px; spacing: 3px;
+                    Text { text: sv.name; color: Theme.text; font-size: 8px; width: 40px; vertical-alignment: center; overflow: elide; }
+                    Rectangle { width: 52px; height: 5px; border-radius: 3px; background: Theme.control;
+                        Rectangle { width: parent.width * sv.level; height: parent.height; border-radius: 3px; background: Theme.accent; }
+                        TouchArea {
+                            mouse-cursor: ew-resize;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) { root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width))); }
+                                if (e.kind == PointerEventKind.up) { root.send-released(k); }
+                            }
+                            moved => { if (self.pressed) { root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width))); } }
+                        }
+                    }
+                    Text { text: sv.text; color: Theme.muted; font-size: 7.5px; font-family: Theme.mono; width: 32px; horizontal-alignment: right; vertical-alignment: center; }
+                    Rectangle { width: 20px; height: 13px; border-radius: 4px; background: sv.pre ? Theme.accent : Theme.control;
+                        Text { text: sv.pre ? "P" : "p"; color: sv.pre ? Theme.accent-ink : Theme.muted; font-size: 7px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                        TouchArea { clicked => { root.send-pre(k); } mouse-cursor: pointer; }
+                    }
+                }
+            }
+        }
         GridLayout { spacing: 3px;
             Row { Readout { value: d.vol-text; colour: Theme.text; key: Theme.text; } Readout { value: d.gr-text; colour: Theme.warn; key: Theme.warn; } }
             Row { Readout { value: d.pk-text; colour: Theme.ok; key: Theme.ok; } Readout { value: d.rms-text; colour: Theme.muted; key: Theme.muted; } }
         }
         fader-area := Rectangle {
             vertical-stretch: 1;
-            min-height: 120px;
+            min-height: 92px;
             property <length> top: 16px;
             property <length> travel: self.height - 36px;
             for m in [{t:"+6", f:1.0}, {t:"0", f:0.78}, {t:"6", f:0.66}, {t:"12", f:0.55}, {t:"24", f:0.38}, {t:"40", f:0.2}, {t:"60", f:0.06}]: Text {
@@ -442,6 +478,9 @@ export component MainWindow inherits Window {
     callback insert-menu(int, int);
     callback insert-action(int, int);
     callback add-insert(int);
+    callback send-moved(int, int, float);
+    callback send-pre(int, int);
+    callback send-released(int, int);
     callback open-settings();
     callback open-import-report();
     in property <bool> has-import-report;
@@ -576,6 +615,9 @@ export component MainWindow inherits Window {
                         insert-menu(k) => { root.insert-menu(s.index, k); }
                         insert-action(k, a) => { root.insert-action(k, a); }
                         add-insert => { root.add-insert(s.index); }
+                        send-moved(k, v) => { root.send-moved(s.index, k, v); }
+                        send-pre(k) => { root.send-pre(s.index, k); }
+                        send-released(k) => { root.send-released(s.index, k); }
                     }
                 }
             }
