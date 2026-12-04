@@ -48,6 +48,8 @@ struct State {
     eq_windows: Vec<EqOpen>,
     /// Open Compressor faces (Team D).
     comp_windows: Vec<CompOpen>,
+    /// The insert whose menu is open (strip, slot), if any.
+    insert_menu: Option<(i32, usize)>,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
 }
@@ -436,6 +438,7 @@ fn strip_row(
     rms: (f32, f32),
     gr: f32,
     hold: f32,
+    menu_slot: i32,
 ) -> StripData {
     let frac = |x: f32| crate::mixer::db_to_frac(lin_to_db(x).max(-60.0));
     let n = plugs.len();
@@ -443,6 +446,7 @@ fn strip_row(
     let pan_i = (pan * 64.0).round() as i32;
     StripData {
         index,
+        menu_slot,
         name: name.into(),
         colour: col,
         mono,
@@ -477,6 +481,14 @@ fn strip_row(
     }
 }
 
+/// Which insert slot has its menu open on `strip` (-1: none).
+fn menu_for(s: &State, strip: i32) -> i32 {
+    match s.insert_menu {
+        Some((open_strip, slot)) if open_strip == strip => slot as i32,
+        _ => -1,
+    }
+}
+
 fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
     let p = &s.project;
     if s.holds.len() != p.tracks.len() + 1 {
@@ -508,6 +520,7 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
             lv.gr.get(i).copied().unwrap_or(0.0)
                 + crate::mixer::hosted_reduction(p, i).unwrap_or(0.0).max(0.0),
             s.holds[i],
+            menu_for(s, i as i32),
         ));
     }
     let m = p.tracks.len();
@@ -527,6 +540,7 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         (0.0, 0.0),
         0.0,
         s.holds[m],
+        menu_for(s, -1),
     ));
     rows
 }
@@ -673,6 +687,48 @@ fn position_text(p: &Project) -> String {
     format!("{bar} . {beat} . {sixteenth} . {ticks:03}")
 }
 
+/// An action from an insert's menu (Team C): 0 bypass, 1 disable, 2 remove, 3 move left,
+/// 4 move right. The project's insert list is what the engine syncs each tick, so this is the
+/// same change the egui mixer's menu makes.
+fn apply_insert_action(p: &mut Project, strip: i32, slot: usize, action: i32) {
+    let inserts = if strip < 0 {
+        &mut p.master_inserts
+    } else {
+        match p.tracks.get_mut(strip as usize) {
+            Some(t) => &mut t.inserts,
+            None => return,
+        }
+    };
+    match action {
+        0 => {
+            if let Some(fx) = inserts.get_mut(slot) {
+                fx.bypass = !fx.bypass;
+            }
+        }
+        1 => {
+            if let Some(fx) = inserts.get_mut(slot) {
+                fx.disabled = !fx.disabled;
+            }
+        }
+        2 => {
+            if slot < inserts.len() {
+                inserts.remove(slot);
+            }
+        }
+        3 => {
+            if slot > 0 && slot < inserts.len() {
+                inserts.swap(slot, slot - 1);
+            }
+        }
+        4 => {
+            if slot + 1 < inserts.len() {
+                inserts.swap(slot, slot + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// What Settings > Audio shows: the device and buffer in use, the rate and latency from the
 /// running engine, and the last error from a restart.
 fn fill_audio_props(w: &SettingsWindow, s: &mut State) {
@@ -799,6 +855,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         sample_rate,
         eq_windows: Vec::new(),
         comp_windows: Vec::new(),
+        insert_menu: None,
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
             prefs.device.as_deref(),
@@ -1371,6 +1428,25 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- insert menus (Team C): right-click an insert picture in the mixer
+    {
+        let st = state.clone();
+        ui.on_insert_menu(move |strip, slot| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                s.insert_menu = Some((strip, slot.max(0) as usize));
+            }
+        });
+        let st = state.clone();
+        ui.on_insert_action(move |slot, action| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                if let Some((strip, _)) = s.insert_menu {
+                    apply_insert_action(&mut s.project, strip, slot.max(0) as usize, action);
+                    s.insert_menu = None;
+                }
+            }
+        });
+    }
+
     // ---- the frame loop: push to the engine, pull the playhead and the meters back
     let strips = Rc::new(VecModel::<StripData>::default());
     ui.set_strips(ModelRc::from(strips.clone()));
@@ -1525,6 +1601,15 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // `PROWAVE_SLINT_OPEN=settings`: open the Settings window before the shot, so Team F's
     // boards can be checked without a hand on the mouse.
     let open = std::env::var("PROWAVE_SLINT_OPEN").ok();
+    // `PROWAVE_SLINT_MENU=<strip>:<slot>`: leave that insert's menu open for the shot.
+    if let Ok(spec) = std::env::var("PROWAVE_SLINT_MENU") {
+        let mut parts = spec.split(':');
+        let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let slot: usize = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        if let Ok(mut s) = state.try_borrow_mut() {
+            s.insert_menu = Some((strip, slot));
+        }
+    }
     // `PROWAVE_SLINT_FX=<strip>:<slot>`: open that insert's face for the shot (Team D's QA).
     let fx_shot = std::env::var("PROWAVE_SLINT_FX").ok();
     if let Some(spec) = fx_shot.as_deref() {
