@@ -213,6 +213,7 @@ component Lane inherits Rectangle {
 component Faceplate inherits Rectangle {
     in property <PlugData> p;
     callback menu();
+    callback move-by(int);
     in property <color> tint;
     callback open;
     height: 30px;
@@ -263,10 +264,35 @@ component Faceplate inherits Rectangle {
     }
     if p.disabled: Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 30;
         commands: "M4 26 L96 4"; stroke: #ff5c6c; stroke-width: 1px; }
+    // A click opens the face; a vertical drag moves the insert in its slot list instead, and
+    // then the release does not open anything.
     TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.open(); }
-        pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.menu(); } }
+        property <length> start-y: 0px;
+        property <bool> dragged: false;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                if (e.button == PointerEventButton.right) {
+                    root.menu();
+                } else {
+                    start-y = self.mouse-y;
+                    dragged = false;
+                }
+            }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && !dragged) {
+                root.open();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                let dy = self.mouse-y - start-y;
+                if (abs(dy) > 22px) {
+                    dragged = true;
+                    root.move-by(dy > 0 ? 1 : -1);
+                    start-y = self.mouse-y;
+                }
+            }
+        }
     }
 }
 
@@ -366,6 +392,7 @@ component Strip inherits Rectangle {
     callback insert-menu(int);
     callback insert-action(int, int);
     callback add-insert();
+    callback insert-move(int, int);
     callback send-moved(int, float);
     callback send-pre(int);
     callback send-released(int);
@@ -393,7 +420,7 @@ component Strip inherits Rectangle {
         }
         Rectangle { height: 128px; clip: true;
             VerticalLayout { spacing: 3px; alignment: start;
-                for pl[k] in d.plugs: Faceplate { p: pl; height: d.plug-h; open => { root.open-plug(k); } menu => { root.insert-menu(k); } }
+                for pl[k] in d.plugs: Faceplate { p: pl; height: d.plug-h; open => { root.open-plug(k); } menu => { root.insert-menu(k); } move-by(d) => { root.insert-move(k, d); } }
                 Rectangle { height: 14px; border-radius: 4px; border-width: 1px; border-color: Theme.line-strong;
                     Text { text: "+"; color: Theme.faint; font-size: 10px; }
                     TouchArea { clicked => { root.add-insert(); } mouse-cursor: pointer; } }
@@ -624,6 +651,7 @@ export component MainWindow inherits Window {
     callback send-remove(int, int);
     callback send-reorder(int, int, int);
     callback group-cycle(int);
+    callback insert-move(int, int, int);
     callback auto-mode(int);
     callback pick-output(int);
     callback add-send(int);
@@ -837,6 +865,7 @@ export component MainWindow inherits Window {
                         send-remove(k) => { root.send-remove(s.index, k); }
                         send-reorder(k, d) => { root.send-reorder(s.index, k, d); }
                         group-cycle => { root.group-cycle(s.index); }
+                        insert-move(k, d) => { root.insert-move(s.index, k, d); }
                         auto-mode => { root.auto-mode(s.index); }
                         pick-output => { root.pick-output(s.index); }
                         add-send => { root.add-send(s.index); }

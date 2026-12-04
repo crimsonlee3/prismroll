@@ -3511,6 +3511,33 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- insert rows: a vertical drag on a faceplate moves the insert up or down
+    {
+        let st = state.clone();
+        ui.on_insert_move(move |strip, slot, dir| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let moved = s
+                    .project
+                    .tracks
+                    .get_mut(strip.max(0) as usize)
+                    .is_some_and(|t| {
+                        let k = slot.max(0) as usize;
+                        let to = (k as i32 + dir).max(0) as usize;
+                        let ok = k < t.inserts.len() && to < t.inserts.len() && k != to;
+                        if ok {
+                            t.inserts.swap(k, to);
+                        }
+                        ok
+                    });
+                if moved {
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
+            }
+        });
+    }
+
     // ---- insert menus (Team C): right-click an insert picture in the mixer
     {
         let st = state.clone();
