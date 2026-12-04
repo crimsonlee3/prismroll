@@ -1,0 +1,85 @@
+// Opto 2A's face (Team D): the two-stage optical leveling amplifier. PEAK REDUCTION and GAIN
+// are the unit's two big controls, INPUT trims the level, and MODE switches COMP / LIMIT (the
+// engine's 0/1 parameter) — the same parameters the shared knob face would show, in the unit's
+// own layout.
+import { Theme } from "../theme.slint";
+
+component OptoKnob inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <string> needle;
+    in property <float> norm;
+    callback changed(float);
+    width: 150px;
+    height: 170px;
+    property <length> drag-start: 0px;
+    property <float> norm-start: 0.0;
+    Rectangle {
+        x: 10px; y: 0; width: parent.width - 20px; height: 120px;
+        Rectangle {
+            x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+            border-radius: (parent.width - 8px) / 2;
+            background: @linear-gradient(180deg, #b9b3a6 0%, #8e887c 45%, #5f5a51 100%);
+            border-width: 1px; border-color: #2a2723;
+        }
+        Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100; commands: root.needle; stroke: #1f1d1a; stroke-width: 3px; }
+        TouchArea {
+            mouse-cursor: n-resize;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.drag-start = self.mouse-y; root.norm-start = root.norm; } }
+            moved => { if (self.pressed) { root.changed(max(0.0, min(1.0, root.norm-start + (root.drag-start - self.mouse-y) / 110px))); } }
+        }
+    }
+    Text { y: 126px; width: parent.width; text: root.name; color: Theme.muted; font-size: 10px; font-weight: 600; letter-spacing: 0.6px; horizontal-alignment: center; }
+    Text { y: 144px; width: parent.width; text: root.value; color: Theme.text; font-size: 13px; font-family: Theme.mono; horizontal-alignment: center; }
+}
+
+export component Opto2aWindow inherits Window {
+    title: "Opto 2A · " + root.track-name;
+    preferred-width: 700px;
+    preferred-height: 420px;
+    background: Theme.ground;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <bool> limiting;
+    in property <[string]> needle-paths;
+    in property <[string]> names;
+    in property <[string]> values;
+    in property <[float]> norms;
+    callback set-knob(int, float);
+    callback toggle-mode;
+    callback toggle-bypass;
+
+    VerticalLayout { padding: 10px; spacing: 8px;
+        Rectangle { height: 46px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 10px;
+                Text { text: "Opto 2A"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Leveling amplifier"; color: Theme.faint; font-size: 10.5px; vertical-alignment: center; }
+                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 12px; border-width: 1px; border-color: #2a2723;
+            background: @linear-gradient(160deg, #4a463e 0%, #35322c 60%, #262420 100%);
+            VerticalLayout { alignment: center; spacing: 4px;
+                Text { text: "PRO WAVE"; color: #f2ece0; font-size: 10px; font-weight: 700; letter-spacing: 3px; horizontal-alignment: center; }
+                Text { text: "OPTO 2A"; color: #c9c1b0; font-size: 8.5px; letter-spacing: 2px; horizontal-alignment: center; }
+                HorizontalLayout { spacing: 4px; alignment: center;
+                    OptoKnob { name: root.names[0]; value: root.values[0]; needle: root.needle-paths[0]; norm: root.norms[0]; changed(v) => { root.set-knob(0, v); } }
+                    VerticalLayout { spacing: 6px; alignment: center; width: 90px;
+                        Text { text: "MODE"; color: #c9c1b0; font-size: 9px; font-weight: 600; letter-spacing: 1px; horizontal-alignment: center; }
+                        Rectangle { width: 76px; height: 30px; border-radius: 15px; background: root.limiting ? Theme.accent : #1f1d1a;
+                            Text { text: root.limiting ? "LIMIT" : "COMP"; color: root.limiting ? Theme.accent-ink : #e8e1d2; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                            TouchArea { clicked => { root.toggle-mode(); } mouse-cursor: pointer; }
+                        }
+                    }
+                    OptoKnob { name: root.names[1]; value: root.values[1]; needle: root.needle-paths[1]; norm: root.norms[1]; changed(v) => { root.set-knob(1, v); } }
+                    OptoKnob { name: root.names[2]; value: root.values[2]; needle: root.needle-paths[2]; norm: root.norms[2]; changed(v) => { root.set-knob(2, v); } }
+                }
+            }
+        }
+    }
+}

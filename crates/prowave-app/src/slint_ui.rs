@@ -48,6 +48,8 @@ struct State {
     eq_windows: Vec<EqOpen>,
     /// Open FET 76 faces (Team D).
     fet_windows: Vec<FetOpen>,
+    /// Open Opto 2A faces (Team D).
+    opto_windows: Vec<OptoOpen>,
     /// Open Compressor faces (Team D).
     comp_windows: Vec<CompOpen>,
     /// The insert whose menu is open (strip, slot), if any.
@@ -96,6 +98,13 @@ struct KnobOpen {
     window: KnobFaceWindow,
 }
 
+/// One open Opto 2A face.
+struct OptoOpen {
+    strip: i32,
+    slot: usize,
+    window: Opto2aWindow,
+}
+
 /// One open FET 76 face.
 struct FetOpen {
     strip: i32,
@@ -130,6 +139,51 @@ fn comp_text(fx: &crate::model::Insert, index: usize) -> String {
         format!("{v:.0} {}", info.unit)
     } else {
         format!("{v:.2} {}", info.unit)
+    }
+}
+
+/// The Opto 2A face's three knobs and its COMP/LIMIT switch, from the insert's parameters
+/// (0 Peak Reduction, 1 Gain, 2 Mode, 3 Input).
+fn refresh_opto(w: &Opto2aWindow, fx: &crate::model::Insert) {
+    let infos = fx.kind.params();
+    let mut names = Vec::with_capacity(3);
+    let mut values = Vec::with_capacity(3);
+    let mut needles = Vec::with_capacity(3);
+    let mut norms = Vec::with_capacity(3);
+    for &k in &[0usize, 1, 3] {
+        let info = infos[k];
+        let v = fx.params[k];
+        names.push(slint::SharedString::from(info.name));
+        values.push(slint::SharedString::from(if info.unit.is_empty() {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.1} {}", info.unit)
+        }));
+        let norm = info.to_norm(v);
+        needles.push(slint::SharedString::from(crate::slint_fx::needle(norm)));
+        norms.push(norm);
+    }
+    w.set_names(ModelRc::new(VecModel::from(names)));
+    w.set_values(ModelRc::new(VecModel::from(values)));
+    w.set_needle_paths(ModelRc::new(VecModel::from(needles)));
+    w.set_norms(ModelRc::new(VecModel::from(norms)));
+    w.set_limiting(fx.params[2] > 0.5);
+    w.set_bypass(fx.bypass);
+}
+
+/// Redraws one Opto 2A face after a callback changed the project.
+fn repaint_opto(
+    st: &Rc<RefCell<State>>,
+    strip: i32,
+    slot: usize,
+    ww: &slint::Weak<Opto2aWindow>,
+) {
+    if let Some(w) = ww.upgrade() {
+        if let Ok(s) = st.try_borrow() {
+            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                refresh_opto(&w, fx);
+            }
+        }
     }
 }
 
@@ -1064,6 +1118,9 @@ fn apply_look_fx(w: &FxWindow, look: i32) {
 fn apply_look_eq(w: &ChannelEqWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_opto(w: &Opto2aWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 fn apply_look_fet(w: &Fet76Window, look: i32) {
     apply_look_to!(w, look)
 }
@@ -1084,6 +1141,9 @@ fn apply_look_route(w: &RoutePickerWindow, look: i32) {
 fn apply_look_faces(s: &State, look: i32) {
     for e in &s.eq_windows {
         apply_look_eq(&e.window, look);
+    }
+    for o in &s.opto_windows {
+        apply_look_opto(&o.window, look);
     }
     for f in &s.fet_windows {
         apply_look_fet(&f.window, look);
@@ -1448,6 +1508,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         sample_rate,
         eq_windows: Vec::new(),
         fet_windows: Vec::new(),
+        opto_windows: Vec::new(),
         comp_windows: Vec::new(),
         insert_menu: None,
         picker: None,
@@ -2036,6 +2097,56 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 let _ = w.show();
                 s.fet_windows.push(FetOpen { strip, slot, window: w });
+                return;
+            }
+            if fx.kind == prowave_engine::FxKind::Opto2a {
+                if let Some(e) = s.opto_windows.iter().find(|e| e.strip == strip && e.slot == slot) {
+                    let _ = e.window.show();
+                    return;
+                }
+                let Ok(w) = Opto2aWindow::new() else { return };
+                apply_look_opto(&w, s.look);
+                w.set_track_name(track_name.into());
+                let ww = w.as_weak();
+                let st_k = st.clone();
+                w.on_set_knob(move |index, norm| {
+                    if let Ok(mut s) = st_k.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let param = [0usize, 1, 3]
+                                .get(index.max(0) as usize)
+                                .copied()
+                                .unwrap_or(0);
+                            let info = fx.kind.params()[param];
+                            fx.params[param] = info.from_norm(norm.clamp(0.0, 1.0));
+                        }
+                    }
+                    repaint_opto(&st_k, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_mode = st.clone();
+                w.on_toggle_mode(move || {
+                    if let Ok(mut s) = st_mode.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.params[2] = if fx.params[2] > 0.5 { 0.0 } else { 1.0 };
+                        }
+                    }
+                    repaint_opto(&st_mode, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_by = st.clone();
+                w.on_toggle_bypass(move || {
+                    if let Ok(mut s) = st_by.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.bypass = !fx.bypass;
+                        }
+                    }
+                    repaint_opto(&st_by, strip, slot, &ww);
+                });
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_opto(&w, fx);
+                }
+                let _ = w.show();
+                s.opto_windows.push(OptoOpen { strip, slot, window: w });
                 return;
             }
             // Every other stock effect: the shared knob face (each bespoke face lands in its
@@ -2801,6 +2912,19 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                 }
             }
+            // Open Opto faces follow the project.
+            let mut o = 0;
+            while o < s.opto_windows.len() {
+                let (strip, slot) = (s.opto_windows[o].strip, s.opto_windows[o].slot);
+                if !s.opto_windows[o].window.window().is_visible() {
+                    s.opto_windows.remove(o);
+                    continue;
+                }
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_opto(&s.opto_windows[o].window, fx);
+                }
+                o += 1;
+            }
             // Open FET faces follow the project.
             let mut f = 0;
             while f < s.fet_windows.len() {
@@ -3097,6 +3221,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         }
                     }
                     if fx_shot.is_some() || add_shot_for_face {
+                        if let Some(o) =
+                            s.opto_windows.iter().find(|o| o.window.window().is_visible())
+                        {
+                            save_window_png(o.window.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
                         if let Some(f) =
                             s.fet_windows.iter().find(|f| f.window.window().is_visible())
                         {

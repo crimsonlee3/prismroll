@@ -34,7 +34,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `fx_blocks.rs` | 2104 | — (logic, reused as is) | Reused unchanged |
 | `fx_look.rs` | 3407 | D · Plug-in windows | Not started |
 | `fx_presets.rs` | 2237 | D · Plug-in windows | Not started |
-| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: Channel EQ, Compressor and FET 76 (five faceplate controls on the unit's plate) have bespoke faces; every other stock effect opens the shared knob face (`fx/knob_face.slint`), one knob per engine parameter. The old slider window is only the fallback |
+| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: Channel EQ, Compressor, FET 76 (five faceplate controls on the unit's plate) and Opto 2A (Peak Reduction / Gain / Input on a cream plate with the COMP-LIMIT switch) have bespoke faces; every other stock effect opens the shared knob face (`fx/knob_face.slint`), one knob per engine parameter. The old slider window is only the fallback |
 | `garageband.rs` | 124 | — (logic, reused as is) | Reused unchanged |
 | `graphics.rs` | 302 | A · Shell | Not started |
 | `groove.rs` | 342 | B · Arrange | Not started |
