@@ -213,6 +213,19 @@ component Faceplate inherits Rectangle {
     }
 }
 
+component MenuItem inherits Rectangle {
+    in property <string> label;
+    in property <string> key;
+    callback picked;
+    height: 22px;
+    border-radius: 5px;
+    background: hover ? Theme.control : transparent;
+    property <bool> hover: area.has-hover;
+    Text { x: 9px; text: root.label; color: Theme.text; font-size: 12px; vertical-alignment: center; height: parent.height; }
+    Text { x: parent.width - 96px; width: 86px; text: root.key; color: Theme.faint; font-size: 10.5px; font-family: Theme.mono; horizontal-alignment: right; vertical-alignment: center; height: parent.height; }
+    area := TouchArea { clicked => { root.picked(); } mouse-cursor: pointer; }
+}
+
 component Readout inherits Rectangle {
     in property <string> value; in property <color> colour; in property <color> key;
     height: 15px; border-radius: 4px; background: Theme.ground;
@@ -471,6 +484,7 @@ export component MainWindow inherits Window {
     in property <[StripData]> strips;
     in-out property <int> selected: 0;
     in-out property <bool> show-mixer: true;
+    in-out property <bool> menu-open: false;
     callback play(); callback stop(); callback rewind(); callback toggle-cycle();
     callback set-look(int);
     callback fader-moved(int, float); callback fader-released(int);
@@ -533,6 +547,7 @@ export component MainWindow inherits Window {
                     Rectangle { width: 6px; }
                     Pill { label: "Open…"; y: 15px; clicked => { root.open-file(); } }
                     Pill { label: "Save"; y: 15px; clicked => { root.save(); } }
+                    Pill { label: "Menu"; y: 15px; on: root.menu-open; clicked => { root.menu-open = !root.menu-open; } }
                 }
                 HorizontalLayout { spacing: 6px; alignment: center;
                     IconButton { glyph: "⏮"; y: 14px; clicked => { root.rewind(); } }
@@ -633,6 +648,30 @@ export component MainWindow inherits Window {
             }
         }
         if root.status != "": Text { text: root.status; color: Theme.muted; font-size: 11px; height: 14px; }
+    }
+
+    // The menu (Team A): the same commands as the keys and pills, in one list. A click
+    // outside closes it; touching a row runs it.
+    if root.menu-open: TouchArea { width: parent.width; height: parent.height; clicked => { root.menu-open = false; } }
+    if root.menu-open: Rectangle {
+        x: 268px; y: 62px; width: 250px;
+        height: menu-body.preferred-height + 12px;
+        border-radius: 10px; background: Theme.raised; border-width: 1px; border-color: Theme.line-strong;
+        drop-shadow-color: #000000b0; drop-shadow-blur: 18px; drop-shadow-offset-y: 6px;
+        menu-body := VerticalLayout { padding: 6px; spacing: 1px; alignment: start;
+            MenuItem { label: "Open..."; key: "Cmd-O"; picked => { root.menu-open = false; root.open-file(); } }
+            MenuItem { label: "Save"; key: "Cmd-S"; picked => { root.menu-open = false; root.save(); } }
+            MenuItem { label: "Save As..."; key: "Shift-Cmd-S"; picked => { root.menu-open = false; root.save-as(); } }
+            Rectangle { height: 1px; background: Theme.line; }
+            MenuItem { label: "Undo"; key: "Cmd-Z"; picked => { root.menu-open = false; root.undo(); } }
+            MenuItem { label: "Redo"; key: "Shift-Cmd-Z"; picked => { root.menu-open = false; root.redo(); } }
+            Rectangle { height: 1px; background: Theme.line; }
+            MenuItem { label: "Settings..."; key: ""; picked => { root.menu-open = false; root.open-settings(); } }
+            if root.has-import-report: MenuItem { label: "Import Report"; key: ""; picked => { root.menu-open = false; root.open-import-report(); } }
+            MenuItem { label: root.show-mixer ? "Hide Dock" : "Show Dock"; key: "X"; picked => { root.menu-open = false; root.show-mixer = !root.show-mixer; } }
+            Text { text: "LOOK"; color: Theme.muted; font-size: 9px; font-weight: 600; letter-spacing: 1.2px; height: 16px; }
+            for nm[i] in root.look-names: MenuItem { label: nm; key: i == root.look ? "IN USE" : ""; picked => { root.menu-open = false; root.set-look(i); } }
+        }
     }
 }
 

@@ -55,6 +55,7 @@ PROWAVE_SLINT_ADD=0 "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tm
 opens the Settings window for the shot and `PROWAVE_SLINT_PAGE=audio` picks its page;
 `PROWAVE_SLINT_FX=<strip>:<slot>` opens that insert's face (the Channel EQ today) and the shot
 saves it; `PROWAVE_SLINT_MENU=<strip>:<slot>` leaves an insert menu open for the shot;
+`PROWAVE_SLINT_OPEN=menu` opens the application menu for one;
 `PROWAVE_SLINT_ADD=<strip>` opens the insert picker for it. The `Theme` global now lives in `ui/slint/theme.slint` so every window can import it
 without a cycle; `main.slint` re-exports it.
 

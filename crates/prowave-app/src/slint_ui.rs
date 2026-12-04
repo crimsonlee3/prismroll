@@ -2078,6 +2078,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let slot: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         ui.invoke_open_plug(strip, slot);
     }
+    if open.as_deref() == Some("menu") {
+        ui.set_menu_open(true);
+    }
     if open.as_deref() == Some("settings") {
         ui.invoke_open_settings();
         if std::env::var("PROWAVE_SLINT_PAGE").as_deref() == Ok("audio") {
