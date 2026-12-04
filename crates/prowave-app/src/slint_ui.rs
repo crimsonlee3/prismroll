@@ -52,6 +52,8 @@ struct State {
     opto_windows: Vec<OptoOpen>,
     /// Open Console EQ faces (Team D).
     console_windows: Vec<ConsoleOpen>,
+    /// Open Tube EQ faces (Team D).
+    tube_windows: Vec<TubeOpen>,
     /// Open Compressor faces (Team D).
     comp_windows: Vec<CompOpen>,
     /// The insert whose menu is open (strip, slot), if any.
@@ -102,6 +104,13 @@ struct PlateOpen {
     window: PlateWindow,
 }
 
+/// One open Tube EQ face.
+struct TubeOpen {
+    strip: i32,
+    slot: usize,
+    window: TubeEqWindow,
+}
+
 /// One open Console EQ face.
 struct ConsoleOpen {
     strip: i32,
@@ -150,6 +159,69 @@ fn comp_text(fx: &crate::model::Insert, index: usize) -> String {
         format!("{v:.0} {}", info.unit)
     } else {
         format!("{v:.2} {}", info.unit)
+    }
+}
+
+/// The Tube EQ parameters the face's eight knobs show, in face order.
+const TUBE_KNOBS: [usize; 8] = [1, 3, 4, 5, 7, 8, 10, 11];
+
+/// A frequency selector's label from a table of Hz values.
+fn freq_label(values: &[f32], index: f32) -> String {
+    let i = (index.round() as usize).min(values.len().saturating_sub(1));
+    let hz = values.get(i).copied().unwrap_or(0.0);
+    if hz >= 1000.0 {
+        format!("{:.1} kHz", hz / 1000.0)
+    } else {
+        format!("{hz:.0} Hz")
+    }
+}
+
+/// Draws a Tube EQ face from its insert (0 Mode, 1 Input, 2 Low Freq, 3 Low Boost, 4 Low Atten,
+/// 5 High Boost, 6 High Freq, 7 Bandwidth, 8 High Atten, 9 Atten Freq, 10 Drive, 11 Output).
+fn refresh_tube(w: &TubeEqWindow, fx: &crate::model::Insert) {
+    let infos = fx.kind.params();
+    let mut names = Vec::with_capacity(TUBE_KNOBS.len());
+    let mut values = Vec::with_capacity(TUBE_KNOBS.len());
+    let mut needles = Vec::with_capacity(TUBE_KNOBS.len());
+    let mut norms = Vec::with_capacity(TUBE_KNOBS.len());
+    for &k in &TUBE_KNOBS {
+        let info = infos[k];
+        let v = fx.params[k];
+        names.push(slint::SharedString::from(info.name));
+        values.push(slint::SharedString::from(if info.unit.is_empty() {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.1} {}", info.unit)
+        }));
+        let norm = info.to_norm(v);
+        needles.push(slint::SharedString::from(crate::slint_fx::needle(norm)));
+        norms.push(norm);
+    }
+    w.set_names(ModelRc::new(VecModel::from(names)));
+    w.set_values(ModelRc::new(VecModel::from(values)));
+    w.set_needle_paths(ModelRc::new(VecModel::from(needles)));
+    w.set_norms(ModelRc::new(VecModel::from(norms)));
+    let mode = (fx.params[0].round() as usize).min(prowave_engine::pult_eq::MODES.len() - 1);
+    w.set_mode(prowave_engine::pult_eq::MODES[mode].into());
+    w.set_low_freq(freq_label(&prowave_engine::pult_eq::LOW_FREQS, fx.params[2]).into());
+    w.set_high_freq(freq_label(&prowave_engine::pult_eq::HIGH_FREQS, fx.params[6]).into());
+    w.set_atten_freq(freq_label(&prowave_engine::pult_eq::ATTEN_FREQS, fx.params[9]).into());
+    w.set_bypass(fx.bypass);
+}
+
+/// Redraws one Tube EQ face after a callback changed the project.
+fn repaint_tube(
+    st: &Rc<RefCell<State>>,
+    strip: i32,
+    slot: usize,
+    ww: &slint::Weak<TubeEqWindow>,
+) {
+    if let Some(w) = ww.upgrade() {
+        if let Ok(s) = st.try_borrow() {
+            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                refresh_tube(&w, fx);
+            }
+        }
     }
 }
 
@@ -1228,6 +1300,9 @@ fn apply_look_fx(w: &FxWindow, look: i32) {
 fn apply_look_eq(w: &ChannelEqWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_tube(w: &TubeEqWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 fn apply_look_console(w: &ConsoleEqWindow, look: i32) {
     apply_look_to!(w, look)
 }
@@ -1254,6 +1329,9 @@ fn apply_look_route(w: &RoutePickerWindow, look: i32) {
 fn apply_look_faces(s: &State, look: i32) {
     for e in &s.eq_windows {
         apply_look_eq(&e.window, look);
+    }
+    for t in &s.tube_windows {
+        apply_look_tube(&t.window, look);
     }
     for c in &s.console_windows {
         apply_look_console(&c.window, look);
@@ -1626,6 +1704,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         fet_windows: Vec::new(),
         opto_windows: Vec::new(),
         console_windows: Vec::new(),
+        tube_windows: Vec::new(),
         comp_windows: Vec::new(),
         insert_menu: None,
         picker: None,
@@ -2363,6 +2442,87 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 let _ = w.show();
                 s.fet_windows.push(FetOpen { strip, slot, window: w });
+                return;
+            }
+            if fx.kind == prowave_engine::FxKind::PultEq {
+                if let Some(e) = s.tube_windows.iter().find(|e| e.strip == strip && e.slot == slot) {
+                    let _ = e.window.show();
+                    return;
+                }
+                let Ok(w) = TubeEqWindow::new() else { return };
+                apply_look_tube(&w, s.look);
+                w.set_track_name(track_name.into());
+                let ww = w.as_weak();
+                let st_k = st.clone();
+                w.on_set_knob(move |index, norm| {
+                    if let Ok(mut s) = st_k.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let k = TUBE_KNOBS.get(index.max(0) as usize).copied().unwrap_or(0);
+                            let info = fx.kind.params()[k];
+                            fx.params[k] = info.from_norm(norm.clamp(0.0, 1.0));
+                        }
+                    }
+                    repaint_tube(&st_k, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_mode = st.clone();
+                w.on_cycle_mode(move || {
+                    if let Ok(mut s) = st_mode.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let n = prowave_engine::pult_eq::MODES.len() as f32;
+                            fx.params[0] = (fx.params[0].round() + 1.0) % n;
+                        }
+                    }
+                    repaint_tube(&st_mode, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_lf = st.clone();
+                w.on_cycle_low_freq(move || {
+                    if let Ok(mut s) = st_lf.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let n = prowave_engine::pult_eq::LOW_FREQS.len() as f32;
+                            fx.params[2] = (fx.params[2].round() + 1.0) % n;
+                        }
+                    }
+                    repaint_tube(&st_lf, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_hf = st.clone();
+                w.on_cycle_high_freq(move || {
+                    if let Ok(mut s) = st_hf.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let n = prowave_engine::pult_eq::HIGH_FREQS.len() as f32;
+                            fx.params[6] = (fx.params[6].round() + 1.0) % n;
+                        }
+                    }
+                    repaint_tube(&st_hf, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_af = st.clone();
+                w.on_cycle_atten_freq(move || {
+                    if let Ok(mut s) = st_af.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let n = prowave_engine::pult_eq::ATTEN_FREQS.len() as f32;
+                            fx.params[9] = (fx.params[9].round() + 1.0) % n;
+                        }
+                    }
+                    repaint_tube(&st_af, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_by = st.clone();
+                w.on_toggle_bypass(move || {
+                    if let Ok(mut s) = st_by.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.bypass = !fx.bypass;
+                        }
+                    }
+                    repaint_tube(&st_by, strip, slot, &ww);
+                });
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_tube(&w, fx);
+                }
+                let _ = w.show();
+                s.tube_windows.push(TubeOpen { strip, slot, window: w });
                 return;
             }
             if fx.kind == prowave_engine::FxKind::ConsoleEq {
@@ -3340,6 +3500,19 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                 }
             }
+            // Open Tube faces follow the project.
+            let mut t = 0;
+            while t < s.tube_windows.len() {
+                let (strip, slot) = (s.tube_windows[t].strip, s.tube_windows[t].slot);
+                if !s.tube_windows[t].window.window().is_visible() {
+                    s.tube_windows.remove(t);
+                    continue;
+                }
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_tube(&s.tube_windows[t].window, fx);
+                }
+                t += 1;
+            }
             // Open Console faces follow the project.
             let mut c = 0;
             while c < s.console_windows.len() {
@@ -3650,6 +3823,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         }
                     }
                     if fx_shot.is_some() || add_shot_for_face {
+                        if let Some(t) =
+                            s.tube_windows.iter().find(|t| t.window.window().is_visible())
+                        {
+                            save_window_png(t.window.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
                         if let Some(c) = s
                             .console_windows
                             .iter()

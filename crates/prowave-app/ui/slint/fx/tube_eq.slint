@@ -1,0 +1,106 @@
+// Tube EQ's round-3 face (Team D): the Pultec-style tube equaliser — low shelf boost/atten, the
+// high boost with its bandwidth and frequency selectors, the high atten with its frequency, and
+// the input/drive/output trims — over the engine's PULT_PARAMS.
+import { Theme } from "../theme.slint";
+
+component TubeKnob inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <string> needle;
+    in property <float> norm;
+    callback changed(float);
+    width: 92px;
+    height: 120px;
+    property <length> drag-start: 0px;
+    property <float> norm-start: 0.0;
+    Rectangle {
+        x: 4px; y: 0; width: parent.width - 8px; height: 80px;
+        Rectangle {
+            x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+            border-radius: (parent.width - 6px) / 2;
+            background: @linear-gradient(180deg, #6a6252 0%, #453f35 55%, #2a2620 100%);
+            border-width: 1px; border-color: #16130f;
+        }
+        Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100; commands: root.needle; stroke: #f6f1e6; stroke-width: 3px; }
+        TouchArea {
+            mouse-cursor: n-resize;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.drag-start = self.mouse-y; root.norm-start = root.norm; } }
+            moved => { if (self.pressed) { root.changed(max(0.0, min(1.0, root.norm-start + (root.drag-start - self.mouse-y) / 80px))); } }
+        }
+    }
+    Text { y: 84px; width: parent.width; text: root.name; color: Theme.muted; font-size: 8.5px; font-weight: 600; horizontal-alignment: center; }
+    Text { y: 97px; width: parent.width; text: root.value; color: Theme.text; font-size: 10px; font-family: Theme.mono; horizontal-alignment: center; }
+}
+
+component Selector inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    callback stepped;
+    width: 108px;
+    height: 40px;
+    Rectangle { y: 8px; width: parent.width; height: 26px; border-radius: 6px; background: Theme.control; border-width: 1px; border-color: Theme.line;
+        Text { x: 8px; text: root.label; color: Theme.muted; font-size: 8px; font-weight: 600; letter-spacing: 0.5px; vertical-alignment: center; height: parent.height; }
+        Text { x: parent.width - 74px; width: 66px; text: root.value; color: Theme.text; font-size: 10px; font-family: Theme.mono; horizontal-alignment: right; vertical-alignment: center; height: parent.height; }
+        TouchArea { clicked => { root.stepped(); } mouse-cursor: pointer; }
+    }
+}
+
+export component TubeEqWindow inherits Window {
+    title: "Tube EQ · " + root.track-name;
+    preferred-width: 800px;
+    preferred-height: 460px;
+    background: Theme.ground;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <string> mode;
+    in property <string> low-freq;
+    in property <string> high-freq;
+    in property <string> atten-freq;
+    in property <[string]> needle-paths;
+    in property <[string]> names;
+    in property <[string]> values;
+    in property <[float]> norms;
+    callback set-knob(int, float);
+    callback cycle-mode();
+    callback cycle-low-freq();
+    callback cycle-high-freq();
+    callback cycle-atten-freq();
+    callback toggle-bypass;
+
+    VerticalLayout { padding: 10px; spacing: 8px;
+        Rectangle { height: 46px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 10px;
+                Text { text: "Tube EQ"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Tube equaliser"; color: Theme.faint; font-size: 10.5px; vertical-alignment: center; }
+                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 12px; border-width: 1px; border-color: #16130f;
+            background: @linear-gradient(160deg, #3a352c 0%, #262219 60%, #191611 100%);
+            VerticalLayout { alignment: center; spacing: 6px;
+                Text { text: "PRO WAVE"; color: #f6f1e6; font-size: 9px; font-weight: 700; letter-spacing: 3px; horizontal-alignment: center; }
+                HorizontalLayout { spacing: 4px; alignment: center;
+                    for k in [0, 1, 2, 3, 4, 5]: TubeKnob {
+                        name: root.names[k]; value: root.values[k]; needle: root.needle-paths[k]; norm: root.norms[k];
+                        changed(v) => { root.set-knob(k, v); }
+                    }
+                }
+                HorizontalLayout { spacing: 4px; alignment: center;
+                    for k in [6, 7]: TubeKnob {
+                        name: root.names[k]; value: root.values[k]; needle: root.needle-paths[k]; norm: root.norms[k];
+                        changed(v) => { root.set-knob(k, v); }
+                    }
+                    Selector { label: "LOW Hz"; value: root.low-freq; stepped => { root.cycle-low-freq(); } }
+                    Selector { label: "HIGH Hz"; value: root.high-freq; stepped => { root.cycle-high-freq(); } }
+                    Selector { label: "ATTEN Hz"; value: root.atten-freq; stepped => { root.cycle-atten-freq(); } }
+                    Selector { label: "MODE"; value: root.mode; stepped => { root.cycle-mode(); } }
+                }
+            }
+        }
+    }
+}
