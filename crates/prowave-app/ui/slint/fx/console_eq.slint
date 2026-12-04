@@ -1,0 +1,98 @@
+// Console EQ's round-3 face (Team D): the console strip's four-band equaliser — input and
+// output trims, low/mid/high gain, the low and mid frequency selectors, the high-pass selector,
+// EQ IN and PHASE — over the engine's CONSOLE_PARAMS.
+import { Theme } from "../theme.slint";
+
+component EqKnob inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <string> needle;
+    in property <float> norm;
+    callback changed(float);
+    width: 96px;
+    height: 130px;
+    property <length> drag-start: 0px;
+    property <float> norm-start: 0.0;
+    Rectangle {
+        x: 4px; y: 0; width: parent.width - 8px; height: 88px;
+        Rectangle {
+            x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+            border-radius: (parent.width - 6px) / 2;
+            background: @linear-gradient(180deg, #4a4d53 0%, #2c2f34 55%, #191b1e 100%);
+            border-width: 1px; border-color: #0a0b0d;
+        }
+        Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100; commands: root.needle; stroke: #f1efe8; stroke-width: 3px; }
+        TouchArea {
+            mouse-cursor: n-resize;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.drag-start = self.mouse-y; root.norm-start = root.norm; } }
+            moved => { if (self.pressed) { root.changed(max(0.0, min(1.0, root.norm-start + (root.drag-start - self.mouse-y) / 90px))); } }
+        }
+    }
+    Text { y: 92px; width: parent.width; text: root.name; color: Theme.muted; font-size: 9px; font-weight: 600; horizontal-alignment: center; }
+    Text { y: 106px; width: parent.width; text: root.value; color: Theme.text; font-size: 10.5px; font-family: Theme.mono; horizontal-alignment: center; }
+}
+
+export component ConsoleEqWindow inherits Window {
+    title: "Console EQ · " + root.track-name;
+    preferred-width: 820px;
+    preferred-height: 420px;
+    background: Theme.ground;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <bool> eq-in;
+    in property <bool> phase;
+    in property <int> high-pass;
+    in property <[string]> needle-paths;
+    in property <[string]> names;
+    in property <[string]> values;
+    in property <[float]> norms;
+    callback set-knob(int, float);
+    callback toggle-eq-in();
+    callback toggle-phase();
+    callback cycle-high-pass();
+    callback toggle-bypass;
+
+    VerticalLayout { padding: 10px; spacing: 8px;
+        Rectangle { height: 46px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 10px;
+                Text { text: "Console EQ"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle { width: 64px; height: 24px; border-radius: 6px; background: root.eq-in ? Theme.accent : Theme.control;
+                    Text { text: "EQ IN"; color: root.eq-in ? Theme.accent-ink : Theme.muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-eq-in(); } mouse-cursor: pointer; }
+                }
+                Rectangle { width: 64px; height: 24px; border-radius: 6px; background: root.phase ? Theme.warn : Theme.control;
+                    Text { text: "PHASE"; color: root.phase ? #1a1400 : Theme.muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-phase(); } mouse-cursor: pointer; }
+                }
+                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 12px; border-width: 1px; border-color: #0a0b0d;
+            background: @linear-gradient(160deg, #2c2f33 0%, #1d1f22 60%, #141517 100%);
+            VerticalLayout { alignment: center; spacing: 4px;
+                Text { text: "PRO WAVE"; color: #f1efe8; font-size: 9px; font-weight: 700; letter-spacing: 3px; horizontal-alignment: center; }
+                HorizontalLayout { spacing: 2px; alignment: center;
+                    for k in [0, 1, 2, 3, 4, 5, 6]: EqKnob {
+                        name: root.names[k];
+                        value: root.values[k];
+                        needle: root.needle-paths[k];
+                        norm: root.norms[k];
+                        changed(v) => { root.set-knob(k, v); }
+                    }
+                }
+                HorizontalLayout { spacing: 10px; alignment: center;
+                    Text { text: "HIGH PASS"; color: Theme.muted; font-size: 9px; font-weight: 600; letter-spacing: 1px; vertical-alignment: center; }
+                    Rectangle { width: 70px; height: 22px; border-radius: 6px; background: Theme.control;
+                        Text { text: root.high-pass; color: Theme.text; font-size: 11px; font-family: Theme.mono; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                        TouchArea { clicked => { root.cycle-high-pass(); } mouse-cursor: pointer; }
+                    }
+                }
+            }
+        }
+    }
+}

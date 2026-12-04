@@ -34,7 +34,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `fx_blocks.rs` | 2104 | — (logic, reused as is) | Reused unchanged |
 | `fx_look.rs` | 3407 | D · Plug-in windows | Not started |
 | `fx_presets.rs` | 2237 | D · Plug-in windows | Not started |
-| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: Channel EQ, Compressor, FET 76 (five faceplate controls on the unit's plate) and Opto 2A (Peak Reduction / Gain / Input on a cream plate with the COMP-LIMIT switch) have bespoke faces. Every other stock unit opens the shared plate (`fx/plate.slint`): its name and a subtitle on the plate, one knob per engine parameter in the engine's order with names, ranges and units. The old slider window is only the fallback |
+| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: Channel EQ, Compressor, FET 76 (five faceplate controls on the unit's plate) Opto 2A (Peak Reduction / Gain / Input on a cream plate with the COMP-LIMIT switch) and Console EQ (Input, Low/Mid/High gain and frequencies, Output, EQ IN, PHASE, HIGH PASS) have bespoke faces. Every other stock unit opens the shared plate (`fx/plate.slint`): its name and a subtitle on the plate, one knob per engine parameter in the engine's order with names, ranges and units. The old slider window is only the fallback |
 | `garageband.rs` | 124 | — (logic, reused as is) | Reused unchanged |
 | `graphics.rs` | 302 | A · Shell | Not started |
 | `groove.rs` | 342 | B · Arrange | Not started |

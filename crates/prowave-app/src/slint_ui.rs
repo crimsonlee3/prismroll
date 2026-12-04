@@ -50,6 +50,8 @@ struct State {
     fet_windows: Vec<FetOpen>,
     /// Open Opto 2A faces (Team D).
     opto_windows: Vec<OptoOpen>,
+    /// Open Console EQ faces (Team D).
+    console_windows: Vec<ConsoleOpen>,
     /// Open Compressor faces (Team D).
     comp_windows: Vec<CompOpen>,
     /// The insert whose menu is open (strip, slot), if any.
@@ -100,6 +102,13 @@ struct PlateOpen {
     window: PlateWindow,
 }
 
+/// One open Console EQ face.
+struct ConsoleOpen {
+    strip: i32,
+    slot: usize,
+    window: ConsoleEqWindow,
+}
+
 /// One open Opto 2A face.
 struct OptoOpen {
     strip: i32,
@@ -141,6 +150,56 @@ fn comp_text(fx: &crate::model::Insert, index: usize) -> String {
         format!("{v:.0} {}", info.unit)
     } else {
         format!("{v:.2} {}", info.unit)
+    }
+}
+
+/// The Console EQ parameters the face's seven knobs show, in face order.
+const CONSOLE_KNOBS: [usize; 7] = [0, 1, 2, 3, 4, 5, 9];
+
+/// Draws a Console EQ face from its insert (0 Input, 1 Low Freq, 2 Low Gain, 3 Mid Freq,
+/// 4 Mid Gain, 5 High Gain, 6 High Pass, 7 EQ In, 8 Phase, 9 Output).
+fn refresh_console(w: &ConsoleEqWindow, fx: &crate::model::Insert) {
+    let infos = fx.kind.params();
+    let mut names = Vec::with_capacity(CONSOLE_KNOBS.len());
+    let mut values = Vec::with_capacity(CONSOLE_KNOBS.len());
+    let mut needles = Vec::with_capacity(CONSOLE_KNOBS.len());
+    let mut norms = Vec::with_capacity(CONSOLE_KNOBS.len());
+    for &k in &CONSOLE_KNOBS {
+        let info = infos[k];
+        let v = fx.params[k];
+        names.push(slint::SharedString::from(info.name));
+        values.push(slint::SharedString::from(if info.unit.is_empty() {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.1} {}", info.unit)
+        }));
+        let norm = info.to_norm(v);
+        needles.push(slint::SharedString::from(crate::slint_fx::needle(norm)));
+        norms.push(norm);
+    }
+    w.set_names(ModelRc::new(VecModel::from(names)));
+    w.set_values(ModelRc::new(VecModel::from(values)));
+    w.set_needle_paths(ModelRc::new(VecModel::from(needles)));
+    w.set_norms(ModelRc::new(VecModel::from(norms)));
+    w.set_eq_in(fx.params[7] > 0.5);
+    w.set_phase(fx.params[8] > 0.5);
+    w.set_high_pass(fx.params[6].round() as i32);
+    w.set_bypass(fx.bypass);
+}
+
+/// Redraws one Console EQ face after a callback changed the project.
+fn repaint_console(
+    st: &Rc<RefCell<State>>,
+    strip: i32,
+    slot: usize,
+    ww: &slint::Weak<ConsoleEqWindow>,
+) {
+    if let Some(w) = ww.upgrade() {
+        if let Ok(s) = st.try_borrow() {
+            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                refresh_console(&w, fx);
+            }
+        }
     }
 }
 
@@ -1169,6 +1228,9 @@ fn apply_look_fx(w: &FxWindow, look: i32) {
 fn apply_look_eq(w: &ChannelEqWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_console(w: &ConsoleEqWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 fn apply_look_opto(w: &Opto2aWindow, look: i32) {
     apply_look_to!(w, look)
 }
@@ -1192,6 +1254,9 @@ fn apply_look_route(w: &RoutePickerWindow, look: i32) {
 fn apply_look_faces(s: &State, look: i32) {
     for e in &s.eq_windows {
         apply_look_eq(&e.window, look);
+    }
+    for c in &s.console_windows {
+        apply_look_console(&c.window, look);
     }
     for o in &s.opto_windows {
         apply_look_opto(&o.window, look);
@@ -1560,6 +1625,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         eq_windows: Vec::new(),
         fet_windows: Vec::new(),
         opto_windows: Vec::new(),
+        console_windows: Vec::new(),
         comp_windows: Vec::new(),
         insert_menu: None,
         picker: None,
@@ -2297,6 +2363,81 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 let _ = w.show();
                 s.fet_windows.push(FetOpen { strip, slot, window: w });
+                return;
+            }
+            if fx.kind == prowave_engine::FxKind::ConsoleEq {
+                if let Some(e) = s
+                    .console_windows
+                    .iter()
+                    .find(|e| e.strip == strip && e.slot == slot)
+                {
+                    let _ = e.window.show();
+                    return;
+                }
+                let Ok(w) = ConsoleEqWindow::new() else { return };
+                apply_look_console(&w, s.look);
+                w.set_track_name(track_name.into());
+                let ww = w.as_weak();
+                let st_k = st.clone();
+                w.on_set_knob(move |index, norm| {
+                    if let Ok(mut s) = st_k.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let k = CONSOLE_KNOBS
+                                .get(index.max(0) as usize)
+                                .copied()
+                                .unwrap_or(0);
+                            let info = fx.kind.params()[k];
+                            fx.params[k] = info.from_norm(norm.clamp(0.0, 1.0));
+                        }
+                    }
+                    repaint_console(&st_k, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_eq = st.clone();
+                w.on_toggle_eq_in(move || {
+                    if let Ok(mut s) = st_eq.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.params[7] = if fx.params[7] > 0.5 { 0.0 } else { 1.0 };
+                        }
+                    }
+                    repaint_console(&st_eq, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_ph = st.clone();
+                w.on_toggle_phase(move || {
+                    if let Ok(mut s) = st_ph.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.params[8] = if fx.params[8] > 0.5 { 0.0 } else { 1.0 };
+                        }
+                    }
+                    repaint_console(&st_ph, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_hp = st.clone();
+                w.on_cycle_high_pass(move || {
+                    if let Ok(mut s) = st_hp.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let max = fx.kind.params()[6].max;
+                            fx.params[6] = (fx.params[6].round() + 1.0) % (max + 1.0);
+                        }
+                    }
+                    repaint_console(&st_hp, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_by = st.clone();
+                w.on_toggle_bypass(move || {
+                    if let Ok(mut s) = st_by.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.bypass = !fx.bypass;
+                        }
+                    }
+                    repaint_console(&st_by, strip, slot, &ww);
+                });
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_console(&w, fx);
+                }
+                let _ = w.show();
+                s.console_windows.push(ConsoleOpen { strip, slot, window: w });
                 return;
             }
             if fx.kind == prowave_engine::FxKind::Opto2a {
@@ -3199,6 +3340,19 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                 }
             }
+            // Open Console faces follow the project.
+            let mut c = 0;
+            while c < s.console_windows.len() {
+                let (strip, slot) = (s.console_windows[c].strip, s.console_windows[c].slot);
+                if !s.console_windows[c].window.window().is_visible() {
+                    s.console_windows.remove(c);
+                    continue;
+                }
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_console(&s.console_windows[c].window, fx);
+                }
+                c += 1;
+            }
             // Open Opto faces follow the project.
             let mut o = 0;
             while o < s.opto_windows.len() {
@@ -3496,6 +3650,15 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         }
                     }
                     if fx_shot.is_some() || add_shot_for_face {
+                        if let Some(c) = s
+                            .console_windows
+                            .iter()
+                            .find(|c| c.window.window().is_visible())
+                        {
+                            save_window_png(c.window.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
                         if let Some(o) =
                             s.opto_windows.iter().find(|o| o.window.window().is_visible())
                         {
