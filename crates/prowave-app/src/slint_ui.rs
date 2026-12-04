@@ -645,6 +645,11 @@ fn region_wave(r: &crate::model::Region) -> Vec<f32> {
         .collect()
 }
 
+/// A SMPTE start as hh:mm:ss:ff.
+fn smpte_start_label(start: [u8; 4]) -> String {
+    format!("{:02}:{:02}:{:02}:{:02}", start[0], start[1], start[2], start[3])
+}
+
 /// Settings > General: the open project's facts.
 fn fill_general(settings: &SettingsWindow, s: &State) {
     let p = &s.project;
@@ -665,6 +670,20 @@ fn fill_general(settings: &SettingsWindow, s: &State) {
     settings.set_tuning(format!("{:.1} Hz", p.tuning_hz).into());
     settings.set_count_in(p.count_in);
     settings.set_count_in_bars(p.count_in_bars as i32);
+    settings.set_sync_rate(crate::sync_menu::rate_label(p.smpte_rate).into());
+    settings.set_sync_start(smpte_start_label(p.smpte_start).into());
+    settings.set_clock_in(
+        p.midi_clock_in
+            .clone()
+            .unwrap_or_else(|| "Off".to_string())
+            .into(),
+    );
+    settings.set_clock_out(
+        p.midi_clock_out
+            .clone()
+            .unwrap_or_else(|| "Off".to_string())
+            .into(),
+    );
     settings.set_midi_choice(
         p.midi_in_port
             .clone()
@@ -1627,6 +1646,73 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 fill_audio_props(&w, &mut s);
                 // Settings > Audio: click a value to step through the choices; each one
                 // reopens the output (the engine restarts, as the egui Settings does).
+                // Settings > Synchronization: frame rate, start time and the MIDI clocks.
+                let st_sync = st.clone();
+                let ww_sync = w.as_weak();
+                w.on_cycle_rate(move || {
+                    let mut s = st_sync.borrow_mut();
+                    use prowave_engine::SmpteRate;
+                    let all = SmpteRate::ALL;
+                    let cur = all
+                        .iter()
+                        .position(|r| *r == s.project.smpte_rate)
+                        .unwrap_or(0);
+                    let next = all[(cur + 1) % all.len()];
+                    s.project.smpte_rate = next;
+                    s.project.smpte_start =
+                        crate::project_io::valid_smpte_start(s.project.smpte_start, next);
+                    if let Some(w) = ww_sync.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_start = st.clone();
+                let ww_start = w.as_weak();
+                w.on_cycle_start(move || {
+                    let mut s = st_start.borrow_mut();
+                    const STARTS: [[u8; 4]; 3] = [[0, 0, 0, 0], [0, 59, 55, 0], [1, 0, 0, 0]];
+                    let cur = STARTS
+                        .iter()
+                        .position(|c| *c == s.project.smpte_start)
+                        .unwrap_or(0);
+                    let next = STARTS[(cur + 1) % STARTS.len()];
+                    s.project.smpte_start =
+                        crate::project_io::valid_smpte_start(next, s.project.smpte_rate);
+                    if let Some(w) = ww_start.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_cin = st.clone();
+                let ww_cin = w.as_weak();
+                w.on_cycle_clock_in(move || {
+                    let mut s = st_cin.borrow_mut();
+                    let mut choices: Vec<Option<String>> = vec![None];
+                    choices.extend(crate::clock_in::ports().into_iter().map(Some));
+                    let cur = choices
+                        .iter()
+                        .position(|c| *c == s.project.midi_clock_in)
+                        .unwrap_or(0);
+                    let next = (cur + 1) % choices.len();
+                    s.project.midi_clock_in = choices[next].clone();
+                    if let Some(w) = ww_cin.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_cout = st.clone();
+                let ww_cout = w.as_weak();
+                w.on_cycle_clock_out(move || {
+                    let mut s = st_cout.borrow_mut();
+                    let mut choices: Vec<Option<String>> = vec![None];
+                    choices.extend(crate::midi_out::ports().into_iter().map(Some));
+                    let cur = choices
+                        .iter()
+                        .position(|c| *c == s.project.midi_clock_out)
+                        .unwrap_or(0);
+                    let next = (cur + 1) % choices.len();
+                    s.project.midi_clock_out = choices[next].clone();
+                    if let Some(w) = ww_cout.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
                 // Settings > Metronome / Tuning / Recording: the project's own fields.
                 let st_met = st.clone();
                 let ww_met = w.as_weak();
