@@ -68,6 +68,10 @@ struct State {
     sel_track: i32,
     sel_region: i32,
     wave_poll: u32,
+    /// The selected note in the piano roll and the note being dragged:
+    /// (track, region, index, start, len, pitch) at the drag's start.
+    note_sel: i32,
+    note_drag: Option<(usize, usize, usize, f32, f32, i32)>,
     tracks_dirty: bool,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
@@ -522,7 +526,12 @@ fn selected_region_beat(p: &Project, sel_track: i32, sel_region: i32, offset: f3
 
 /// The piano roll's content for the selected region: its notes, how many beats it spans, and
 /// the pitch range to draw (the notes' range with a little air; middle C's octave when empty).
-fn piano_model(p: &Project, sel_track: i32, sel_region: i32) -> (Vec<PianoNote>, f32, i32, i32, String) {
+fn piano_model(
+    p: &Project,
+    sel_track: i32,
+    sel_region: i32,
+    note_sel: i32,
+) -> (Vec<PianoNote>, f32, i32, i32, String) {
     let region = (sel_track >= 0)
         .then(|| p.tracks.get(sel_track as usize))
         .flatten()
@@ -534,11 +543,13 @@ fn piano_model(p: &Project, sel_track: i32, sel_region: i32) -> (Vec<PianoNote>,
     let notes: Vec<PianoNote> = region
         .notes
         .iter()
-        .map(|n| PianoNote {
+        .enumerate()
+        .map(|(i, n)| PianoNote {
             start: n.start.max(0.0),
             len: n.len.max(0.05),
             pitch: n.pitch as i32,
             vel: n.vel as i32,
+            sel: i as i32 == note_sel,
         })
         .collect();
     let (mut low, mut high) = (48, 72);
@@ -1309,6 +1320,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         sel_track: -1,
         sel_region: -1,
         wave_poll: 0,
+        note_sel: -1,
+        note_drag: None,
         tracks_dirty: false,
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
@@ -2233,6 +2246,118 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- piano roll edits (Team E): drag, resize, erase
+    {
+        let st = state.clone();
+        ui.on_note_press(move |index| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let (t, r) = (s.sel_track.max(0) as usize, s.sel_region.max(0) as usize);
+                let i = index.max(0) as usize;
+                if let Some(note) = s
+                    .project
+                    .tracks
+                    .get(t)
+                    .and_then(|tr| tr.regions.get(r))
+                    .and_then(|rg| rg.notes.get(i))
+                {
+                    s.note_drag = Some((t, r, i, note.start, note.len, note.pitch as i32));
+                }
+                s.note_sel = i as i32;
+                s.tracks_dirty = true;
+            }
+        });
+        let st = state.clone();
+        ui.on_note_move(move |index, dbeat, dpitch| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let i = index.max(0) as usize;
+                if let Some((t, r, drag_i, start, len, pitch)) = s.note_drag {
+                    if drag_i == i {
+                        let beats = s.project.sig.0.max(1) as f32;
+                        let span = s
+                            .project
+                            .tracks
+                            .get(t)
+                            .and_then(|tr| tr.regions.get(r))
+                            .map_or(4.0, |rg| (rg.len_bars * beats).max(0.25));
+                        if let Some(note) = s
+                            .project
+                            .tracks
+                            .get_mut(t)
+                            .and_then(|tr| tr.regions.get_mut(r))
+                            .and_then(|rg| rg.notes.get_mut(i))
+                        {
+                            let raw = (start + dbeat).clamp(0.0, (span - len).max(0.0));
+                            note.start = (raw * 4.0).round() / 4.0;
+                            note.pitch = (pitch + dpitch).clamp(0, 127) as u8;
+                            s.tracks_dirty = true;
+                        }
+                    }
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_note_resize(move |index, dbeats| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let i = index.max(0) as usize;
+                if let Some((t, r, drag_i, _start, len, _pitch)) = s.note_drag {
+                    if drag_i == i {
+                        let beats = s.project.sig.0.max(1) as f32;
+                        let span = s
+                            .project
+                            .tracks
+                            .get(t)
+                            .and_then(|tr| tr.regions.get(r))
+                            .map_or(4.0, |rg| (rg.len_bars * beats).max(0.25));
+                        if let Some(note) = s
+                            .project
+                            .tracks
+                            .get_mut(t)
+                            .and_then(|tr| tr.regions.get_mut(r))
+                            .and_then(|rg| rg.notes.get_mut(i))
+                        {
+                            let raw = (len + dbeats).clamp(0.0625, span - note.start);
+                            note.len = (raw * 4.0).round() / 4.0;
+                            s.tracks_dirty = true;
+                        }
+                    }
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_note_release(move |_index| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                s.note_drag = None;
+                s.history.record(&s.project);
+            }
+        });
+        let st = state.clone();
+        ui.on_note_erase(move |index| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let (t, r) = (s.sel_track.max(0) as usize, s.sel_region.max(0) as usize);
+                let i = index.max(0) as usize;
+                let removed = s
+                    .project
+                    .tracks
+                    .get_mut(t)
+                    .and_then(|tr| tr.regions.get_mut(r))
+                    .is_some_and(|rg| i < rg.notes.len() && {
+                        rg.notes.remove(i);
+                        true
+                    });
+                if removed {
+                    s.note_sel = -1;
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
+            }
+        });
+    }
+
     // ---- insert menus (Team C): right-click an insert picture in the mixer
     {
         let st = state.clone();
@@ -2507,7 +2632,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 last_selected = sel;
                 ui.set_tracks(tracks_model(&s.project, sel));
                 let (notes, beats, low, high, name) =
-                    piano_model(&s.project, s.sel_track, s.sel_region);
+                    piano_model(&s.project, s.sel_track, s.sel_region, s.note_sel);
                 ui.set_piano_notes(ModelRc::new(VecModel::from(notes)));
                 ui.set_piano_beats(beats);
                 ui.set_piano_low(low);

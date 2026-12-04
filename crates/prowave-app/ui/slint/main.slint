@@ -545,8 +545,14 @@ export component MainWindow inherits Window {
     in property <int> piano-low: 48;
     in property <int> piano-high: 72;
     in property <string> piano-name: "-";
+    in-out property <int> note-tool: 0;
     callback piano-seek(float);
     callback piano-add(float, int);
+    callback note-press(int);
+    callback note-move(int, float, int);
+    callback note-resize(int, float);
+    callback note-release(int);
+    callback note-erase(int);
     in-out property <bool> show-mixer: true;
     in-out property <bool> menu-open: false;
     callback play(); callback stop(); callback rewind(); callback toggle-cycle();
@@ -722,8 +728,14 @@ export component MainWindow inherits Window {
                     low: root.piano-low;
                     high: root.piano-high;
                     name: root.piano-name;
+                    tool: root.note-tool;
                     seek(v) => { root.piano-seek(v); }
                     add(v, p) => { root.piano-add(v, p); }
+                    note-press(i) => { root.note-press(i); }
+                    note-move(i, db, dp) => { root.note-move(i, db, dp); }
+                    note-resize(i, dl) => { root.note-resize(i, dl); }
+                    note-release(i) => { root.note-release(i); }
+                    note-erase(i) => { root.note-erase(i); }
                 }
                 if root.dock != 0 && root.dock != 1: Placeholder {
                     title: ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"][root.dock];

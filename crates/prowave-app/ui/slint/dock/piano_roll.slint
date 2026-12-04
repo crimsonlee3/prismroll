@@ -3,7 +3,7 @@
 // quarter-beat note at that pitch. Note editing (drag, resize, velocity, tools) comes next.
 import { Theme } from "../theme.slint";
 
-export struct PianoNote { start: float, len: float, pitch: int, vel: int }
+export struct PianoNote { start: float, len: float, pitch: int, vel: int, sel: bool }
 
 export component PianoRoll inherits Rectangle {
     in property <[PianoNote]> notes;
@@ -11,8 +11,14 @@ export component PianoRoll inherits Rectangle {
     in property <int> low: 48;
     in property <int> high: 72;
     in property <string> name;
+    in-out property <int> tool: 0;   // 0 pointer, 1 pencil, 2 eraser
     callback seek(float);
     callback add(float, int);
+    callback note-press(int);
+    callback note-move(int, float, int);
+    callback note-resize(int, float);
+    callback note-release(int);
+    callback note-erase(int);
 
     property <int> rows: high - low + 1;
     property <length> px: 34px;
@@ -26,7 +32,16 @@ export component PianoRoll inherits Rectangle {
                 Text { text: name; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
                 Text { text: notes.length + " notes"; color: Theme.muted; font-size: 10.5px; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: "Double-click a lane to add a note · click to place the playhead"; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
+                Text { text: "Pointer drags · Pencil adds · Eraser deletes"; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
+                Rectangle { width: 26px; height: 20px; border-radius: 6px; background: root.tool == 0 ? Theme.accent : Theme.control;
+                    Text { text: "P"; color: root.tool == 0 ? Theme.accent-ink : Theme.muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.tool = 0; } mouse-cursor: pointer; } }
+                Rectangle { width: 26px; height: 20px; border-radius: 6px; background: root.tool == 1 ? Theme.accent : Theme.control;
+                    Text { text: "+"; color: root.tool == 1 ? Theme.accent-ink : Theme.muted; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.tool = 1; } mouse-cursor: pointer; } }
+                Rectangle { width: 26px; height: 20px; border-radius: 6px; background: root.tool == 2 ? Theme.rec : Theme.control;
+                    Text { text: "x"; color: root.tool == 2 ? #ffffff : Theme.muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.tool = 2; } mouse-cursor: pointer; } }
             }
         }
         Rectangle { vertical-stretch: 1; clip: true; background: Theme.ground;
@@ -54,11 +69,41 @@ export component PianoRoll inherits Rectangle {
                     x: root.keys + n.start * root.px; y: (root.high - n.pitch) * root.lane-h + 1px;
                     width: max(4px, n.len * root.px); height: root.lane-h - 2px;
                     border-radius: 3px;
-                    background: Theme.accent;
-                    border-width: 1px; border-color: Theme.accent-ink.with-alpha(0.35);
+                    background: n.sel ? Theme.text : Theme.accent;
+                    border-width: 1px; border-color: n.sel ? Theme.accent : Theme.accent-ink.with-alpha(0.35);
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) {
+                                if (root.tool == 2) { root.note-erase(i); } else { root.note-press(i); }
+                            }
+                            if (e.kind == PointerEventKind.up) { root.note-release(i); }
+                        }
+                        moved => {
+                            if (self.pressed && root.tool != 2) {
+                                root.note-move(i, (self.mouse-x - self.pressed-x) / root.px, floor((self.pressed-y - self.mouse-y) / root.lane-h));
+                            }
+                        }
+                    }
+                    // Right edge: drag to change the note's length.
+                    Rectangle { x: parent.width - 5px; y: 0; width: 5px; height: parent.height; background: #ffffff30;
+                        TouchArea {
+                            mouse-cursor: ew-resize;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) { root.note-press(i); }
+                                if (e.kind == PointerEventKind.up) { root.note-release(i); }
+                            }
+                            moved => { if (self.pressed) { root.note-resize(i, (self.mouse-x - self.pressed-x) / root.px); } }
+                        }
+                    }
                 }
                 TouchArea {
-                    pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.seek(max(0.0, (self.mouse-x - root.keys) / root.px)); } }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            let beat = max(0.0, (self.mouse-x - root.keys) / root.px);
+                            if (root.tool == 1) { root.add(beat, root.high - floor(self.mouse-y / root.lane-h)); } else { root.seek(beat); }
+                        }
+                    }
                     double-clicked => {
                         root.add(max(0.0, (self.mouse-x - root.keys) / root.px), root.high - floor(self.mouse-y / root.lane-h));
                     }
