@@ -107,7 +107,7 @@ component Lcd inherits Rectangle {
 component TrackHeader inherits Rectangle {
     in property <TrackData> t;
     in property <int> index;
-    callback mute; callback solo; callback select;
+    callback mute; callback solo; callback rec; callback select;
     height: 64px;
     background: t.selected ? Theme.accent.with-alpha(0.08) : transparent;
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
@@ -127,6 +127,9 @@ component TrackHeader inherits Rectangle {
             Rectangle { width: 22px; border-radius: 6px; background: t.solo ? Theme.solo : Theme.control; border-width: 1px; border-color: t.solo ? transparent : Theme.line;
                 Text { text: "S"; font-size: 10px; font-weight: 700; color: t.solo ? #1a1400 : Theme.muted; }
                 TouchArea { clicked => { root.solo(); } mouse-cursor: pointer; } }
+            Rectangle { width: 22px; border-radius: 6px; background: t.rec ? Theme.rec : Theme.control; border-width: 1px; border-color: t.rec ? transparent : Theme.line;
+                Text { text: "R"; font-size: 10px; font-weight: 700; color: t.rec ? #ffffff : Theme.muted; }
+                TouchArea { clicked => { root.rec(); } mouse-cursor: pointer; } }
         }
     }
 }
@@ -334,7 +337,7 @@ component Strip inherits Rectangle {
     callback fader-released;
     callback pan-moved(float);
     callback pan-released;
-    callback mute; callback solo; callback select;
+    callback mute; callback solo; callback rec; callback select;
     callback open-plug(int);
     callback insert-menu(int);
     callback insert-action(int, int);
@@ -556,7 +559,10 @@ export component MainWindow inherits Window {
     callback open-import-report();
     in property <bool> has-import-report;
     in-out property <int> dock: 0;   // 0 Mixer, 1 Piano Roll, 2 Step Sequencer, 3 Event List, 4 Score, 5 Smart Controls
-    property <length> bar-px: 44px;
+    in-out property <length> bar-px: 44px;
+    callback zoom(int);
+    callback toggle-rec(int);
+    callback seek-bar(float);
 
     forward-focus: keys;
     keys := FocusScope {
@@ -626,10 +632,16 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 VerticalLayout { width: 260px;
                     Rectangle { height: 34px; Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                        Text { x: 14px; text: root.tracks.length + " tracks"; color: Theme.muted; font-size: 11px; vertical-alignment: center; height: parent.height; } }
+                        HorizontalLayout { padding-left: 14px; padding-right: 8px;
+                            Text { text: root.tracks.length + " tracks"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Pill { label: "-"; y: 7px; clicked => { root.zoom(-1); } }
+                            Pill { label: "+"; y: 7px; clicked => { root.zoom(1); } }
+                        }
+                    }
                     Flickable { content-height: root.tracks.length * 64px;
                         for t[i] in root.tracks: TrackHeader { y: i * 64px; width: 260px; t: t; index: i;
-                            mute => { root.toggle-mute(i); } solo => { root.toggle-solo(i); } select => { root.selected = i; } }
+                            mute => { root.toggle-mute(i); } solo => { root.toggle-solo(i); } rec => { root.toggle-rec(i); } select => { root.selected = i; } }
                     }
                 }
                 Rectangle { width: 1px; background: Theme.line; }
@@ -640,6 +652,11 @@ export component MainWindow inherits Window {
                     Rectangle { x: 0; y: 0; height: 34px; width: parent.content-width; background: Theme.panel;
                         for b in root.bars: Text { x: b * root.bar-px + 4px; y: 12px; text: b + 1; font-size: 10px; font-family: Theme.mono; color: mod(b, 4) == 0 ? Theme.muted : Theme.faint; }
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    }
+                    Rectangle { x: 0; y: 34px; width: parent.content-width; height: max(1px, parent.content-height - 34px); background: transparent;
+                        TouchArea {
+                            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.seek-bar(self.mouse-x / root.bar-px); } }
+                        }
                     }
                     for t[i] in root.tracks: Lane {
                         y: 34px + i * 64px; width: parent.content-width; t: t; bar-px: root.bar-px;

@@ -2000,6 +2000,35 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- arrangement: zoom, record-enable, and a click in the lanes sets the playhead
+    {
+        let weak = ui.as_weak();
+        ui.on_zoom(move |dir| {
+            if let Some(ui) = weak.upgrade() {
+                let px = ui.get_bar_px() + dir as f32 * 8.0;
+                ui.set_bar_px(px.clamp(20.0, 160.0));
+            }
+        });
+        let st = state.clone();
+        ui.on_toggle_rec(move |track| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                if let Some(t) = s.project.tracks.get_mut(track.max(0) as usize) {
+                    t.rec = !t.rec;
+                }
+                s.tracks_dirty = true;
+                s.history.record(&s.project);
+            }
+        });
+        let st = state.clone();
+        ui.on_seek_bar(move |bar| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                let beats_per_bar = s.project.sig.0.max(1) as f64;
+                s.project.position_beats = (bar as f64 * beats_per_bar).max(0.0);
+            }
+        });
+    }
+
     // ---- arrangement: trim handles, Delete and Cmd-T split (Team B)
     {
         let st = state.clone();
