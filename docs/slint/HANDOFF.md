@@ -80,7 +80,12 @@ function both front ends call (and keep the egui tests green).
   (test `i18n::tests::every_language_translates_every_text`). Text inside `.slint` is not
   translated yet — Team A: add Slint's `@tr()` + a bridge to `i18n.rs` before release.
 - **Cargo.lock:** `git checkout -- Cargo.lock` before every commit (only version bumps commit it).
-- **Slint is pinned to `=1.18.0`**: 1.19 needs `muda ^0.21.1`, the app pins `muda =0.21.0`.
+- **Slint is pinned to `=1.19.1` and, on this branch, `muda` to `=0.21.1`.** Slint's winit
+  backend always brings `muda` on macOS; the app's macOS menu bar uses `muda` too. Two muda
+  versions in one binary fail the release (LTO) link with `__CLASS_MudaMenuDelegate: symbol
+  multiply defined`, so both must resolve to the **same** muda. Change the two pins together.
+- **Linux:** Slint 1.19's `fontique` fails to compile against `fontconfig-sys` there
+  (unresolved `FcCharSet…` imports). Mac only for now; not a Mac problem.
 - **Slint markup:** Flickable uses `content-width/height` (not `viewport-*`); give children of a
   Flickable `x: 0; y: 0` when they must sit at the top; keep markup in `.slint` files (the
   `slint!` macro chokes on colours like `#0e10ff`).
