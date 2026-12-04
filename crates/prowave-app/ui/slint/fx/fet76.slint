@@ -1,0 +1,86 @@
+// FET 76's face (Team D): the five faceplate controls of the FET peak limiter — Input, Output,
+// and the stepped Attack, Release and Ratio switches — on the unit's dark plate. The same
+// engine parameters as the shared knob face, in the unit's own layout.
+import { Theme } from "../theme.slint";
+
+component BigKnob inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <string> needle;
+    in property <float> norm;
+    in property <bool> stepped: false;
+    callback changed(float);
+    width: 110px;
+    height: 150px;
+    property <length> drag-start: 0px;
+    property <float> norm-start: 0.0;
+    Rectangle {
+        x: 5px; y: 0; width: parent.width - 10px; height: 96px;
+        Rectangle {
+            x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+            border-radius: (parent.width - 6px) / 2;
+            background: @linear-gradient(180deg, #3c3f45 0%, #26282d 55%, #16171a 100%);
+            border-width: 1px; border-color: #0b0c0e;
+        }
+        Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100; commands: root.needle; stroke: #f1efe8; stroke-width: 3px; }
+        TouchArea {
+            mouse-cursor: n-resize;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.drag-start = self.mouse-y; root.norm-start = root.norm; } }
+            moved => {
+                if (self.pressed) {
+                    root.changed(max(0.0, min(1.0, root.norm-start + (root.drag-start - self.mouse-y) / 90px)));
+                }
+            }
+        }
+    }
+    Text { y: 100px; width: parent.width; text: root.name; color: Theme.muted; font-size: 9.5px; font-weight: 600; letter-spacing: 0.6px; horizontal-alignment: center; }
+    Text { y: 116px; width: parent.width; text: root.value; color: #f1efe8; font-size: 12px; font-family: Theme.mono; horizontal-alignment: center; }
+}
+
+export component Fet76Window inherits Window {
+    title: "FET 76 · " + root.track-name;
+    preferred-width: 660px;
+    preferred-height: 400px;
+    background: Theme.ground;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <[string]> needle-paths;
+    in property <[string]> names;
+    in property <[string]> values;
+    in property <[float]> norms;
+    in property <[bool]> stepped;
+    callback set-knob(int, float);
+    callback toggle-bypass;
+
+    VerticalLayout { padding: 10px; spacing: 8px;
+        Rectangle { height: 46px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 10px;
+                Text { text: "FET 76"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Limiting amplifier"; color: Theme.faint; font-size: 10.5px; vertical-alignment: center; }
+                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 12px; border-width: 1px; border-color: #0b0c0e;
+            background: @linear-gradient(160deg, #2a2d31 0%, #1b1d20 60%, #141518 100%);
+            VerticalLayout { alignment: center; spacing: 5px;
+                Text { text: "PRO WAVE"; color: #f1efe8; font-size: 10px; font-weight: 700; letter-spacing: 3px; horizontal-alignment: center; }
+                Text { text: "FET 76"; color: #8f959c; font-size: 8.5px; letter-spacing: 2px; horizontal-alignment: center; }
+                HorizontalLayout { spacing: 6px; alignment: center;
+                    for k in [0, 1, 2, 3, 4]: BigKnob {
+                        name: root.names[k];
+                        value: root.values[k];
+                        needle: root.needle-paths[k];
+                        norm: root.norms[k];
+                        stepped: root.stepped[k];
+                        changed(v) => { root.set-knob(k, v); }
+                    }
+                }
+            }
+        }
+    }
+}

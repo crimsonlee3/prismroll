@@ -46,6 +46,8 @@ struct State {
     sample_rate: f32,
     /// Open Channel EQ faces (Team D): the strip, the slot, the window and its selection.
     eq_windows: Vec<EqOpen>,
+    /// Open FET 76 faces (Team D).
+    fet_windows: Vec<FetOpen>,
     /// Open Compressor faces (Team D).
     comp_windows: Vec<CompOpen>,
     /// The insert whose menu is open (strip, slot), if any.
@@ -94,6 +96,13 @@ struct KnobOpen {
     window: KnobFaceWindow,
 }
 
+/// One open FET 76 face.
+struct FetOpen {
+    strip: i32,
+    slot: usize,
+    window: Fet76Window,
+}
+
 /// One open Compressor face.
 struct CompOpen {
     strip: i32,
@@ -121,6 +130,54 @@ fn comp_text(fx: &crate::model::Insert, index: usize) -> String {
         format!("{v:.0} {}", info.unit)
     } else {
         format!("{v:.2} {}", info.unit)
+    }
+}
+
+/// Draws a FET 76 face from its insert: names, values, needle paths and stepped flags from the
+/// engine's own parameter descriptions.
+fn refresh_fet(w: &Fet76Window, fx: &crate::model::Insert) {
+    let infos = fx.kind.params();
+    let n = infos.len().min(5);
+    let mut names = Vec::with_capacity(n);
+    let mut values = Vec::with_capacity(n);
+    let mut needles = Vec::with_capacity(n);
+    let mut stepped = Vec::with_capacity(n);
+    let mut norms = Vec::with_capacity(n);
+    for k in 0..n {
+        let info = infos[k];
+        let v = fx.params[k];
+        names.push(slint::SharedString::from(info.name));
+        values.push(slint::SharedString::from(if info.unit.is_empty() {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.1} {}", info.unit)
+        }));
+        let norm = info.to_norm(v);
+        needles.push(slint::SharedString::from(crate::slint_fx::needle(norm)));
+        stepped.push(info.unit.is_empty());
+        norms.push(norm);
+    }
+    w.set_names(ModelRc::new(VecModel::from(names)));
+    w.set_values(ModelRc::new(VecModel::from(values)));
+    w.set_needle_paths(ModelRc::new(VecModel::from(needles)));
+    w.set_stepped(ModelRc::new(VecModel::from(stepped)));
+    w.set_norms(ModelRc::new(VecModel::from(norms)));
+    w.set_bypass(fx.bypass);
+}
+
+/// Redraws one FET 76 face after a callback changed the project.
+fn repaint_fet(
+    st: &Rc<RefCell<State>>,
+    strip: i32,
+    slot: usize,
+    ww: &slint::Weak<Fet76Window>,
+) {
+    if let Some(w) = ww.upgrade() {
+        if let Ok(s) = st.try_borrow() {
+            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                refresh_fet(&w, fx);
+            }
+        }
     }
 }
 
@@ -1007,6 +1064,9 @@ fn apply_look_fx(w: &FxWindow, look: i32) {
 fn apply_look_eq(w: &ChannelEqWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_fet(w: &Fet76Window, look: i32) {
+    apply_look_to!(w, look)
+}
 fn apply_look_comp(w: &CompressorWindow, look: i32) {
     apply_look_to!(w, look)
 }
@@ -1024,6 +1084,9 @@ fn apply_look_route(w: &RoutePickerWindow, look: i32) {
 fn apply_look_faces(s: &State, look: i32) {
     for e in &s.eq_windows {
         apply_look_eq(&e.window, look);
+    }
+    for f in &s.fet_windows {
+        apply_look_fet(&f.window, look);
     }
     for c in &s.comp_windows {
         apply_look_comp(&c.window, look);
@@ -1384,6 +1447,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         name: name.clone(),
         sample_rate,
         eq_windows: Vec::new(),
+        fet_windows: Vec::new(),
         comp_windows: Vec::new(),
         insert_menu: None,
         picker: None,
@@ -1935,6 +1999,43 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 let _ = w.show();
                 s.comp_windows.push(CompOpen { strip, slot, window: w });
+                return;
+            }
+            if fx.kind == prowave_engine::FxKind::Fet76 {
+                if let Some(e) = s.fet_windows.iter().find(|e| e.strip == strip && e.slot == slot) {
+                    let _ = e.window.show();
+                    return;
+                }
+                let Ok(w) = Fet76Window::new() else { return };
+                apply_look_fet(&w, s.look);
+                w.set_track_name(track_name.into());
+                let ww = w.as_weak();
+                let st_k = st.clone();
+                w.on_set_knob(move |index, norm| {
+                    if let Ok(mut s) = st_k.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let k = (index.max(0) as usize).min(4);
+                            let info = fx.kind.params()[k];
+                            fx.params[k] = info.from_norm(norm.clamp(0.0, 1.0));
+                        }
+                    }
+                    repaint_fet(&st_k, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_by = st.clone();
+                w.on_toggle_bypass(move || {
+                    if let Ok(mut s) = st_by.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.bypass = !fx.bypass;
+                        }
+                    }
+                    repaint_fet(&st_by, strip, slot, &ww);
+                });
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_fet(&w, fx);
+                }
+                let _ = w.show();
+                s.fet_windows.push(FetOpen { strip, slot, window: w });
                 return;
             }
             // Every other stock effect: the shared knob face (each bespoke face lands in its
@@ -2700,6 +2801,19 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                 }
             }
+            // Open FET faces follow the project.
+            let mut f = 0;
+            while f < s.fet_windows.len() {
+                let (strip, slot) = (s.fet_windows[f].strip, s.fet_windows[f].slot);
+                if !s.fet_windows[f].window.window().is_visible() {
+                    s.fet_windows.remove(f);
+                    continue;
+                }
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_fet(&s.fet_windows[f].window, fx);
+                }
+                f += 1;
+            }
             // Open shared knob faces follow the project (automation moves their values).
             let mut k = 0;
             while k < s.knob_windows.len() {
@@ -2851,6 +2965,29 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // `PROWAVE_SLINT_OPEN=settings`: open the Settings window before the shot, so Team F's
     // boards can be checked without a hand on the mouse.
     let open = std::env::var("PROWAVE_SLINT_OPEN").ok();
+    // `PROWAVE_SLINT_ADDKIND="<effect name>"`: append that stock effect to the first track
+    // and open its face, so a face can be photographed without clicking through the mixer.
+    if let Ok(name) = std::env::var("PROWAVE_SLINT_ADDKIND") {
+        let want = name.trim().to_ascii_lowercase();
+        if let Some(kind) = prowave_engine::FxKind::ALL
+            .iter()
+            .copied()
+            .find(|k| k.name().eq_ignore_ascii_case(&want))
+        {
+            let slot = {
+                let mut s = state.borrow_mut();
+                s.project.tracks.get_mut(0).and_then(|track| {
+                    (track.inserts.len() < prowave_engine::MAX_INSERTS).then(|| {
+                        track.inserts.push(crate::model::Insert::new(kind));
+                        track.inserts.len() as i32 - 1
+                    })
+                })
+            };
+            if let Some(slot) = slot {
+                ui.invoke_open_plug(0, slot);
+            }
+        }
+    }
     // `PROWAVE_SLINT_SELECT=<track>:<region>`: select a region for the shot.
     let select_shot = std::env::var("PROWAVE_SLINT_SELECT").ok();
     if let Some(spec) = select_shot.as_deref() {
@@ -2887,6 +3024,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     }
     // `PROWAVE_SLINT_FX=<strip>:<slot>`: open that insert's face for the shot (Team D's QA).
     let fx_shot = std::env::var("PROWAVE_SLINT_FX").ok();
+    let add_shot_for_face = std::env::var_os("PROWAVE_SLINT_ADDKIND").is_some();
     if let Some(spec) = fx_shot.as_deref() {
         let mut parts = spec.split(':');
         let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
@@ -2958,7 +3096,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                             return;
                         }
                     }
-                    if fx_shot.is_some() {
+                    if fx_shot.is_some() || add_shot_for_face {
+                        if let Some(f) =
+                            s.fet_windows.iter().find(|f| f.window.window().is_visible())
+                        {
+                            save_window_png(f.window.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
                         if let Some(n) =
                             s.knob_windows.iter().find(|n| n.window.window().is_visible())
                         {

@@ -57,6 +57,8 @@ opens the Settings window for the shot and `PROWAVE_SLINT_PAGE=audio` picks its 
 saves it; `PROWAVE_SLINT_MENU=<strip>:<slot>` leaves an insert menu open for the shot;
 `PROWAVE_SLINT_OPEN=menu` opens the application menu for one;
 `PROWAVE_SLINT_ROUTE=<strip>:output|send` opens the route picker;
+`PROWAVE_SLINT_ADDKIND="<effect name>"` appends that stock effect to the first track and opens
+its face (used to photograph the FET 76, which no project had);
 `PROWAVE_SLINT_SELECT=<track>:<region>` selects a region;
 `PROWAVE_SLINT_DOCK=<0..5>` opens a dock tab (1 is the piano roll);
 `PROWAVE_SLINT_SETTINGS_PAGE=<0..8>` opens Settings on that page (with PROWAVE_SLINT_OPEN=settings);
