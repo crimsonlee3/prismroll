@@ -78,6 +78,8 @@ struct State {
     wave_poll: u32,
     /// The bounce in progress, if any.
     bounce: Option<crate::bounce::Bounce>,
+    /// File > Open Recent.
+    recent: crate::recent_files::Recent,
     /// How many tracks up/down the dragged region has been taken.
     region_drag_tracks: i32,
     /// The selected note in the piano roll and the note being dragged:
@@ -1370,6 +1372,99 @@ fn position_text(p: &Project) -> String {
     format!("{bar} . {beat} . {sixteenth} . {ticks:03}")
 }
 
+/// The bars the arrangement draws: the last region plus a few, at least the demo's twenty.
+fn bars_for(p: &Project) -> i32 {
+    let last = p
+        .tracks
+        .iter()
+        .flat_map(|t| t.regions.iter())
+        .map(|r| r.start_bar + r.len_bars)
+        .fold(0.0f32, f32::max);
+    ((last.ceil() as i32) + 4).max(20)
+}
+
+/// Puts the recent projects in the menu, newest first.
+fn fill_recent(ui: &MainWindow, s: &State) {
+    let names: Vec<slint::SharedString> = s
+        .recent
+        .paths()
+        .iter()
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()))
+        .map(slint::SharedString::from)
+        .collect();
+    ui.set_recent_names(ModelRc::new(VecModel::from(names)));
+}
+
+/// Opens a project by path in this window: loads it, resets the editor state and the engine,
+/// and fills the window. The same state `run` starts from.
+fn open_project_file(st: &Rc<RefCell<State>>, ui: &MainWindow, path: PathBuf) {
+    let ctx = {
+        let s = st.borrow();
+        s.ctx.clone()
+    };
+    let (project, name, status) = load(Some(path.clone()), &ctx);
+    let mut s = st.borrow_mut();
+    // Close the faces of the old project.
+    for (_, _, w) in s.fx_windows.drain(..) {
+        let _ = w.hide();
+    }
+    for e in s.eq_windows.drain(..) {
+        let _ = e.window.hide();
+    }
+    for c in s.comp_windows.drain(..) {
+        let _ = c.window.hide();
+    }
+    for f in s.fet_windows.drain(..) {
+        let _ = f.window.hide();
+    }
+    for o in s.opto_windows.drain(..) {
+        let _ = o.window.hide();
+    }
+    for c in s.console_windows.drain(..) {
+        let _ = c.window.hide();
+    }
+    for t in s.tube_windows.drain(..) {
+        let _ = t.window.hide();
+    }
+    for p in s.plate_windows.drain(..) {
+        let _ = p.window.hide();
+    }
+    s.project = project;
+    s.project.playing = false;
+    s.name = name.clone();
+    s.path = Some(path.clone());
+    s.history = crate::undo::History::new(&s.project);
+    s.sel_track = -1;
+    s.sel_region = -1;
+    s.note_sel = -1;
+    s.holds.iter_mut().for_each(|h| *h = 0.0);
+    s.tracks_dirty = true;
+    s.recent.add(&path);
+    // A new project starts its own engine song.
+    let prefs = s.audio_prefs.clone();
+    match crate::open_output(&prefs) {
+        Ok((engine, _)) => {
+            s.sync = Some(EngineSync::new(engine, &s.project));
+            s.sample_rate = s
+                .sync
+                .as_mut()
+                .map_or(48_000.0, |sync| sync.audio_info().sample_rate as f32);
+            s.audio_error = None;
+        }
+        Err(e) => {
+            s.sync = None;
+            s.audio_error = Some(e.to_string());
+        }
+    }
+    ui.set_project_name(name.into());
+    ui.set_status(status.into());
+    ui.set_bars(bars_for(&s.project));
+    fill_recent(ui, &s);
+    if let Some(settings) = &s.settings {
+        fill_general(settings, &s);
+    }
+}
+
 /// Save the project to its file, or ask where (Save As, or a project that has no file yet).
 /// Returns the status line to show, or `None` when the dialog was cancelled.
 fn save_project(s: &mut State, save_as: bool) -> Option<String> {
@@ -1392,6 +1487,7 @@ fn save_project(s: &mut State, save_as: bool) -> Option<String> {
                 s.project.name = stem.to_string();
             }
             s.path = Some(saved.clone());
+            s.recent.add(&saved);
             Some(format!("saved {}", saved.display()))
         }
         Err(e) => Some(format!("cannot save {}: {e}", path.display())),
@@ -1719,6 +1815,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         sel_region: -1,
         wave_poll: 0,
         bounce: None,
+        recent: crate::recent_files::Recent::load(),
         region_drag_tracks: 0,
         note_sel: -1,
         note_drag: None,
@@ -1736,6 +1833,22 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     ui.set_look(look);
     ui.set_project_name(name.into());
     ui.set_status(status.into());
+    ui.set_bars(bars_for(&state.borrow().project));
+    fill_recent(&ui, &state.borrow());
+    {
+        let mut s = state.borrow_mut();
+        if let Some(path) = s.path.clone() {
+            s.recent.add(&path);
+            let names: Vec<slint::SharedString> = s
+                .recent
+                .paths()
+                .iter()
+                .filter_map(|p| p.file_stem().and_then(|s| s.to_str()))
+                .map(slint::SharedString::from)
+                .collect();
+            ui.set_recent_names(ModelRc::new(VecModel::from(names)));
+        }
+    }
     ui.set_has_import_report(LAST_REPORT.with(|r| r.borrow().is_some()));
     {
         let mut s = state.borrow_mut();
@@ -2770,6 +2883,17 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             let s = &mut *guard;
             s.history.undo(&mut s.project);
             s.tracks_dirty = true;
+        });
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_open_recent(move |index| {
+            let path = {
+                let s = st.borrow();
+                s.recent.paths().get(index.max(0) as usize).cloned()
+            };
+            if let (Some(path), Some(ui)) = (path, weak.upgrade()) {
+                open_project_file(&st, &ui, path);
+            }
         });
         let st = state.clone();
         let weak = ui.as_weak();

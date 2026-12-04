@@ -574,6 +574,8 @@ export component MainWindow inherits Window {
     callback piano-zoom-the-tab(int);
     in-out property <bool> show-mixer: true;
     in-out property <bool> menu-open: false;
+    // Open Recent (Team A): the last projects the app knows about, newest first.
+    in property <[string]> recent-names;
     callback play(); callback stop(); callback rewind(); callback toggle-cycle();
     callback set-look(int);
     callback fader-moved(int, float); callback fader-released(int);
@@ -586,6 +588,7 @@ export component MainWindow inherits Window {
     callback undo();
     callback redo();
     callback bounce();
+    callback open-recent(int);
     callback open-plug(int, int);
     callback insert-menu(int, int);
     callback insert-action(int, int);
@@ -828,6 +831,8 @@ export component MainWindow inherits Window {
             MenuItem { label: "Save"; key: "Cmd-S"; picked => { root.menu-open = false; root.save(); } }
             MenuItem { label: "Save As..."; key: "Shift-Cmd-S"; picked => { root.menu-open = false; root.save-as(); } }
             MenuItem { label: "Bounce Project..."; key: "Cmd-B"; picked => { root.menu-open = false; root.bounce(); } }
+            if root.recent-names.length > 0: Text { text: "RECENT"; color: Theme.muted; font-size: 9px; font-weight: 600; letter-spacing: 1.2px; height: 16px; }
+            for nm[i] in root.recent-names: MenuItem { label: nm; key: ""; picked => { root.menu-open = false; root.open-recent(i); } }
             Rectangle { height: 1px; background: Theme.line; }
             MenuItem { label: "Undo"; key: "Cmd-Z"; picked => { root.menu-open = false; root.undo(); } }
             MenuItem { label: "Redo"; key: "Shift-Cmd-Z"; picked => { root.menu-open = false; root.redo(); } }
