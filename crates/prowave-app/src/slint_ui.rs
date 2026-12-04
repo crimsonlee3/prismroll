@@ -53,6 +53,9 @@ struct State {
     /// The insert picker window, and the strip it will insert into.
     picker: Option<InsertPickerWindow>,
     picker_strip: Option<i32>,
+    /// The output/send picker and which strip and choice it is for.
+    route_picker: Option<RoutePickerWindow>,
+    route_target: Option<(i32, RouteKind)>,
     /// Open shared knob faces (Team D) for the stock effects without a bespoke face.
     knob_windows: Vec<KnobOpen>,
     /// Where the project came from (Save writes here; Save As asks), and its undo history.
@@ -826,6 +829,9 @@ fn apply_look_picker(w: &InsertPickerWindow, look: i32) {
 fn apply_look_knob(w: &KnobFaceWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_route(w: &RoutePickerWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 
 /// Every open face gets the new look too (each Slint window has its own Theme copy).
 fn apply_look_faces(s: &State, look: i32) {
@@ -840,6 +846,9 @@ fn apply_look_faces(s: &State, look: i32) {
     }
     if let Some(p) = &s.picker {
         apply_look_picker(p, look);
+    }
+    if let Some(r) = &s.route_picker {
+        apply_look_route(r, look);
     }
 }
 fn apply_look_report(w: &ImportReportWindow, look: i32) {
@@ -882,6 +891,51 @@ fn save_project(s: &mut State, save_as: bool) -> Option<String> {
             Some(format!("saved {}", saved.display()))
         }
         Err(e) => Some(format!("cannot save {}: {e}", path.display())),
+    }
+}
+
+/// What the route picker is choosing for a strip.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RouteKind {
+    Output,
+    Send,
+}
+
+/// How many buses the project can route to: the highest one in use, at least four.
+fn bus_ceiling(p: &Project) -> u16 {
+    let mut top = 4u16;
+    for t in &p.tracks {
+        top = top.max(t.output).max(t.aux_bus);
+        for send in &t.sends {
+            if let Some(bus) = send.bus {
+                top = top.max(bus);
+            }
+        }
+    }
+    top.min(16)
+}
+
+/// The destinations on offer: the output list has Stereo Out first; the send list leaves out
+/// the buses the strip already sends to.
+fn route_items(p: &Project, strip: i32, kind: RouteKind) -> Vec<String> {
+    let top = bus_ceiling(p);
+    match kind {
+        RouteKind::Output => {
+            let mut items = vec!["Stereo Out".to_string()];
+            items.extend((1..=top).map(|bus| format!("Bus {bus}")));
+            items
+        }
+        RouteKind::Send => {
+            let used: Vec<u16> = p
+                .tracks
+                .get(strip.max(0) as usize)
+                .map(|t| t.sends.iter().filter_map(|s| s.bus).collect())
+                .unwrap_or_default();
+            (1..=top)
+                .filter(|bus| !used.contains(bus))
+                .map(|bus| format!("Bus {bus}"))
+                .collect()
+        }
     }
 }
 
@@ -994,6 +1048,85 @@ fn restart_audio(s: &mut State, prefs: &crate::audio_prefs::AudioPrefs) {
     }
 }
 
+/// Opens the output/send picker for `strip` on `kind` (Team C). The window is made once and
+/// filled each time it opens; choosing applies the route, records an undo step and closes it.
+fn open_route(
+    st: &Rc<RefCell<State>>,
+    weak: &slint::Weak<MainWindow>,
+    strip: i32,
+    kind: RouteKind,
+) {
+    let mut s = st.borrow_mut();
+    let name = if strip < 0 {
+        "Stereo Out".to_string()
+    } else {
+        s.project
+            .tracks
+            .get(strip as usize)
+            .map_or(String::new(), |t| t.name.clone())
+    };
+    let items: Vec<slint::SharedString> = route_items(&s.project, strip, kind)
+        .into_iter()
+        .map(slint::SharedString::from)
+        .collect();
+    let heading = if kind == RouteKind::Output {
+        "Output"
+    } else {
+        "Send to"
+    };
+    if s.route_picker.is_none() {
+        let Ok(w) = RoutePickerWindow::new() else { return };
+        apply_look_route(&w, s.look);
+        let st2 = st.clone();
+        let ww = w.as_weak();
+        w.on_choose(move |index| {
+            if let Ok(mut guard) = st2.try_borrow_mut() {
+                let s = &mut *guard;
+                let Some((strip, kind)) = s.route_target else {
+                    return;
+                };
+                let list = route_items(&s.project, strip, kind);
+                let Some(label) = list.get(index.max(0) as usize) else {
+                    return;
+                };
+                let bus: u16 = if label == "Stereo Out" {
+                    0
+                } else {
+                    label.trim_start_matches("Bus ").parse().unwrap_or(0)
+                };
+                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                    match kind {
+                        RouteKind::Output => t.output = bus,
+                        RouteKind::Send => {
+                            if bus > 0 && t.sends.len() < crate::model::MAX_SENDS {
+                                t.sends.push(crate::model::SendSlot {
+                                    bus: Some(bus),
+                                    level: 0.5,
+                                    pre: false,
+                                });
+                            }
+                        }
+                    }
+                }
+                s.history.record(&s.project);
+                if let Some(w) = ww.upgrade() {
+                    let _ = w.hide();
+                }
+                s.route_picker = None;
+                s.route_target = None;
+            }
+        });
+        s.route_picker = Some(w);
+    }
+    s.route_target = Some((strip, kind));
+    if let Some(w) = &s.route_picker {
+        w.set_heading(heading.into());
+        w.set_strip_name(name.into());
+        w.set_items(ModelRc::new(VecModel::from(items)));
+        let _ = w.show();
+    }
+}
+
 /// Saves one window's picture for the QA runs (Teams check a screen against the boards).
 fn save_window_png(window: &slint::Window, out: &std::path::Path) {
     match window.take_snapshot() {
@@ -1067,6 +1200,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         insert_menu: None,
         picker: None,
         picker_strip: None,
+        route_picker: None,
+        route_target: None,
         knob_windows: Vec::new(),
         path: open_path,
         history,
@@ -1787,6 +1922,16 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- output and send pickers (Team C)
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_pick_output(move |strip| open_route(&st, &weak, strip, RouteKind::Output));
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_add_send(move |strip| open_route(&st, &weak, strip, RouteKind::Send));
+    }
+
     // ---- insert menus (Team C): right-click an insert picture in the mixer
     {
         let st = state.clone();
@@ -1949,6 +2094,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 k += 1;
             }
+            if s.route_picker
+                .as_ref()
+                .is_some_and(|w| !w.window().is_visible())
+            {
+                s.route_picker = None;
+                s.route_target = None;
+            }
             // A picker the user closed is forgotten (the strip it aimed at too).
             if s.picker
                 .as_ref()
@@ -2055,6 +2207,17 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // `PROWAVE_SLINT_OPEN=settings`: open the Settings window before the shot, so Team F's
     // boards can be checked without a hand on the mouse.
     let open = std::env::var("PROWAVE_SLINT_OPEN").ok();
+    // `PROWAVE_SLINT_ROUTE=<strip>:output|send`: open the route picker for the shot.
+    let route_shot = std::env::var("PROWAVE_SLINT_ROUTE").ok();
+    if let Some(spec) = route_shot.as_deref() {
+        let mut parts = spec.split(':');
+        let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let kind = match parts.next().map(str::trim) {
+            Some("send") => RouteKind::Send,
+            _ => RouteKind::Output,
+        };
+        open_route(&state, &ui.as_weak(), strip, kind);
+    }
     // `PROWAVE_SLINT_ADD=<strip>`: open the insert picker for that strip for the shot.
     let add_shot = std::env::var("PROWAVE_SLINT_ADD").ok();
     if let Some(spec) = add_shot.as_deref() {
@@ -2103,6 +2266,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 if let Ok(s) = shot_state.try_borrow() {
                     if settings_shot {
                         if let Some(w) = s.settings.as_ref() {
+                            save_window_png(w.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
+                    }
+                    if route_shot.is_some() {
+                        if let Some(w) = s.route_picker.as_ref() {
                             save_window_png(w.window(), &out);
                             let _ = slint::quit_event_loop();
                             return;

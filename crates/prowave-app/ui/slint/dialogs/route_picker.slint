@@ -1,0 +1,35 @@
+// Output and send destination picker (Team C): Stereo Out and the project's buses. The same
+// window serves both "OUT" and "add a send"; the Rust half says which.
+import { Theme } from "../theme.slint";
+
+export component RoutePickerWindow inherits Window {
+    title: root.heading;
+    preferred-width: 320px;
+    preferred-height: 420px;
+    background: Theme.ground;
+    in property <string> heading;
+    in property <string> strip-name;
+    in property <[string]> items;
+    callback choose(int);
+
+    VerticalLayout { padding: 12px; spacing: 8px;
+        Rectangle { height: 44px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            VerticalLayout { padding: 8px; spacing: 1px; alignment: center;
+                Text { text: root.heading; color: Theme.text; font-size: 14px; font-weight: 600; }
+                Text { text: root.strip-name; color: Theme.muted; font-size: 11px; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
+            Flickable {
+                content-height: root.items.length * 26px + 12px;
+                VerticalLayout { padding: 6px; spacing: 2px; alignment: start;
+                    for it[i] in root.items: Rectangle {
+                        height: 24px; border-radius: 6px; background: Theme.control;
+                        Text { x: 10px; text: it; color: Theme.text; font-size: 12px; vertical-alignment: center; height: parent.height; }
+                        TouchArea { clicked => { root.choose(i); } mouse-cursor: pointer; }
+                    }
+                }
+            }
+        }
+    }
+}

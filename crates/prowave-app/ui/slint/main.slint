@@ -9,6 +9,8 @@ import { KnobFaceWindow } from "fx/knob_face.slint";
 export { KnobFaceWindow } from "fx/knob_face.slint";
 import { InsertPickerWindow } from "dialogs/insert_picker.slint";
 export { InsertPickerWindow } from "dialogs/insert_picker.slint";
+import { RoutePickerWindow } from "dialogs/route_picker.slint";
+export { RoutePickerWindow } from "dialogs/route_picker.slint";
 // The project model and the engine are the egui app's own (see src/slint_ui.rs); this file is
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
@@ -313,6 +315,8 @@ component Strip inherits Rectangle {
     callback send-pre(int);
     callback send-released(int);
     callback auto-mode();
+    callback pick-output();
+    callback add-send();
     width: 116px;
     border-radius: Theme.radius;
     background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
@@ -351,13 +355,19 @@ component Strip inherits Rectangle {
             Text { text: d.pan-text; color: Theme.text; font-size: 9.5px; font-family: Theme.mono; }
         }
         if !d.master: VerticalLayout { spacing: 2px;
-            HorizontalLayout {
-                Text { text: "OUT"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
-                Text { text: d.out-name; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+            Rectangle { height: 12px;
+                HorizontalLayout {
+                    Text { text: "OUT"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
+                    Text { text: d.out-name; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+                }
+                TouchArea { clicked => { root.pick-output(); } mouse-cursor: pointer; }
             }
-            if d.sends.length > 0: HorizontalLayout {
-                Text { text: "SENDS"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
-                Text { text: d.sends.length; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+            Rectangle { height: 12px;
+                HorizontalLayout {
+                    Text { text: "SENDS"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
+                    Text { text: d.sends.length; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+                }
+                TouchArea { clicked => { root.add-send(); } mouse-cursor: pointer; }
             }
             for sv[k] in d.sends: Rectangle { height: 16px; border-radius: 4px; background: Theme.ground;
                 HorizontalLayout { padding-left: 3px; padding-right: 3px; spacing: 3px;
@@ -504,6 +514,8 @@ export component MainWindow inherits Window {
     callback send-pre(int, int);
     callback send-released(int, int);
     callback auto-mode(int);
+    callback pick-output(int);
+    callback add-send(int);
     callback open-settings();
     callback open-import-report();
     in property <bool> has-import-report;
@@ -643,6 +655,8 @@ export component MainWindow inherits Window {
                         send-pre(k) => { root.send-pre(s.index, k); }
                         send-released(k) => { root.send-released(s.index, k); }
                         auto-mode => { root.auto-mode(s.index); }
+                        pick-output => { root.pick-output(s.index); }
+                        add-send => { root.add-send(s.index); }
                     }
                 }
             }
