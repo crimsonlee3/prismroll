@@ -1,0 +1,525 @@
+// Pro Wave — round-3 test front end ("Horizon"), drawn by Slint.
+// The project model and the engine are the egui app's own (see src/slint_ui.rs); this file is
+// only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
+
+export global Theme {
+    in-out property <color> ground: #07080b;
+    in-out property <color> panel: #0f1116;
+    in-out property <color> panel2: #12151b;
+    in-out property <color> raised: #161920;
+    in-out property <color> control: #1d2129;
+    in-out property <color> control-hi: #262b35;
+    in-out property <color> line: #ffffff14;
+    in-out property <color> line-strong: #ffffff24;
+    in-out property <color> text: #e9ecf2;
+    in-out property <color> muted: #8b93a5;
+    in-out property <color> faint: #5a6172;
+    in-out property <color> accent: #6ea8ff;
+    in-out property <color> accent-ink: #06101f;
+    in-out property <length> radius: 14px;
+    in-out property <length> gutter: 10px;
+    out property <color> ok: #5ee3a8;
+    out property <color> warn: #ffc15e;
+    out property <color> rec: #ff5c6c;
+    out property <color> solo: #f5d94a;
+    out property <string> mono: "Menlo";
+}
+
+export struct RegionData { start: float, len: float, name: string }
+export struct TrackData {
+    name: string, colour: color, kind: string,
+    mute: bool, solo: bool, rec: bool, selected: bool,
+    regions: [RegionData],
+}
+export struct PlugData { name: string, kind: int, third: bool, off: bool, disabled: bool }
+export struct StripData {
+    index: int, name: string, colour: color, mono: bool, master: bool,
+    plugs: [PlugData], plug-h: length,
+    fader: float, pan: float, mute: bool, solo: bool,
+    l: float, r: float, grv: float, balance: float, energy: float,
+    vol-text: string, gr-text: string, pk-text: string, rms-text: string, pan-text: string,
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> on;
+    in property <color> on-colour: Theme.accent;
+    in property <length> size: 32px;
+    in property <bool> filled;
+    callback clicked;
+    width: size; height: size;
+    border-radius: 9px;
+    background: filled ? on-colour : (on ? on-colour.with-alpha(0.16) : (ta.has-hover ? Theme.control-hi : transparent));
+    border-width: (on || filled) ? 0 : 1px;
+    border-color: Theme.line;
+    Text { text: glyph; color: filled ? Theme.accent-ink : (on ? on-colour : Theme.muted); font-size: 14px; font-weight: 700; }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+component Pill inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    in property <color> tint: Theme.accent;
+    in property <string> key;
+    in property <color> key-colour: Theme.muted;
+    callback clicked;
+    height: 30px;
+    min-width: txt.preferred-width + (key == "" ? 22px : 40px);
+    border-radius: 9px;
+    background: on ? tint.with-alpha(0.16) : (ta.has-hover ? Theme.control-hi : Theme.control);
+    border-width: 1px;
+    border-color: on ? tint.with-alpha(0.45) : Theme.line;
+    HorizontalLayout {
+        padding-left: key == "" ? 11px : 6px; padding-right: 11px; spacing: 6px;
+        if key != "": Rectangle {
+            width: 18px; height: 18px; y: 6px; border-radius: 5px; background: key-colour.with-alpha(0.2);
+            Text { text: key; color: key-colour; font-size: 10px; font-weight: 700; }
+        }
+        txt := Text { text: label; color: on ? tint : Theme.text; font-size: 11.5px; font-weight: 500; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+// ---------------------------------------------------------------- top bar
+
+component Lcd inherits Rectangle {
+    in property <string> position;
+    in property <string> tempo;
+    in property <string> signature;
+    height: 44px;
+    border-radius: 11px;
+    background: Theme.ground;
+    border-width: 1px; border-color: Theme.line;
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 16px; spacing: 18px;
+        VerticalLayout { alignment: center; spacing: 2px;
+            Text { text: "BAR"; color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1.2px; }
+            Text { text: position; color: Theme.text; font-size: 15px; font-family: Theme.mono; min-width: 120px; }
+        }
+        Rectangle { width: 1px; background: Theme.line; }
+        VerticalLayout { alignment: center; spacing: 2px;
+            Text { text: "TEMPO"; color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1.2px; }
+            Text { text: tempo; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
+        }
+        VerticalLayout { alignment: center; spacing: 2px;
+            Text { text: "SIG"; color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1.2px; }
+            Text { text: signature; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- tracks
+
+component TrackHeader inherits Rectangle {
+    in property <TrackData> t;
+    in property <int> index;
+    callback mute; callback solo; callback select;
+    height: 64px;
+    background: t.selected ? Theme.accent.with-alpha(0.08) : transparent;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    TouchArea { clicked => { root.select(); } }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 10px; spacing: 10px;
+        Text { text: index + 1; color: Theme.faint; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; width: 14px; }
+        Rectangle { width: 32px; height: 32px; y: 16px; border-radius: 9px; background: t.colour.with-alpha(0.18);
+            Text { text: t.kind; color: t.colour; font-size: 11px; font-weight: 700; } }
+        VerticalLayout { alignment: center; spacing: 2px;
+            Text { text: t.name; color: Theme.text; font-size: 12.5px; font-weight: 500; overflow: elide; }
+        }
+        HorizontalLayout { alignment: end; spacing: 4px; padding-top: 21px; padding-bottom: 21px;
+            Rectangle { width: 22px; border-radius: 6px; background: t.mute ? Theme.accent : Theme.control; border-width: 1px; border-color: t.mute ? transparent : Theme.line;
+                Text { text: "M"; font-size: 10px; font-weight: 700; color: t.mute ? Theme.accent-ink : Theme.muted; }
+                TouchArea { clicked => { root.mute(); } mouse-cursor: pointer; } }
+            Rectangle { width: 22px; border-radius: 6px; background: t.solo ? Theme.solo : Theme.control; border-width: 1px; border-color: t.solo ? transparent : Theme.line;
+                Text { text: "S"; font-size: 10px; font-weight: 700; color: t.solo ? #1a1400 : Theme.muted; }
+                TouchArea { clicked => { root.solo(); } mouse-cursor: pointer; } }
+        }
+    }
+}
+
+component Lane inherits Rectangle {
+    in property <TrackData> t;
+    in property <length> bar-px;
+    height: 64px;
+    background: t.selected ? Theme.accent.with-alpha(0.035) : transparent;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    for rg in t.regions: Rectangle {
+        x: (rg.start - 1) * bar-px + 1px; y: 6px;
+        width: max(6px, rg.len * bar-px - 2px); height: parent.height - 13px;
+        border-radius: 8px;
+        background: t.colour.with-alpha(0.16);
+        border-width: 1px; border-color: t.colour.with-alpha(0.45);
+        clip: true;
+        Rectangle { y: 0; height: 15px; background: t.colour.with-alpha(0.22); }
+        Text { x: 6px; y: 2px; text: rg.name; color: t.colour; font-size: 9.5px; font-weight: 600; overflow: elide; width: parent.width - 10px; }
+        for k in 6: Rectangle {
+            x: 6px + k * (parent.width - 12px) / 6; y: 22px + mod(k * 7, 14) * 1px;
+            width: (parent.width - 12px) / 9; height: 3px; border-radius: 1.5px; background: t.colour.with-alpha(0.7);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- mixer strip
+
+component Faceplate inherits Rectangle {
+    in property <PlugData> p;
+    in property <color> tint;
+    height: 30px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: p.disabled ? #ffffff10 : #ffffff28;
+    property <color> plate: p.kind == 0 ? #1b2230 : p.kind == 1 ? #22201c : p.kind == 2 ? #161c2a : p.kind == 3 ? #16242a : #1e1f24;
+    property <color> art: p.kind == 0 ? #6ea8ff : p.kind == 1 ? #ffc15e : p.kind == 2 ? #8fb3ff : p.kind == 3 ? #4fd1e0 : #a18bff;
+    background: p.third ? @linear-gradient(135deg, #3a4150 0%, #1a1e26 100%) : @linear-gradient(180deg, plate 0%, #0b0c0f 100%);
+    opacity: (p.off || p.disabled) ? 0.45 : 1.0;
+    clip: true;
+    property <bool> big: self.height >= 26px;
+    Text { x: 6px; y: big ? 3px : (parent.height - self.preferred-height) / 2; text: p.name; color: #dfe4ec; font-size: 8px; font-weight: 600; overflow: elide; width: parent.width - 26px; }
+    Rectangle { x: parent.width - 9px; y: big ? 5px : (parent.height - 4px) / 2; width: 4px; height: 4px; border-radius: 2px; background: p.off ? #5a6172 : #5ee3a8; }
+    if p.third: Text { x: parent.width - 22px; y: big ? parent.height - 12px : (parent.height - self.preferred-height) / 2; text: "3P"; font-size: 7px; font-weight: 700; color: #e6eaf0; }
+    if big && !p.third && p.kind == 0: Path {
+        x: 6px; y: 14px; width: parent.width - 12px; height: parent.height - 17px;
+        viewbox-width: 80; viewbox-height: 12;
+        commands: "M0 10 C 8 10 10 3 22 5 S 40 8 50 2 S 70 6 80 5";
+        stroke: art; stroke-width: 1.3px;
+    }
+    if big && !p.third && p.kind == 1: Rectangle {
+        x: 6px; y: 14px; width: parent.width - 12px; height: parent.height - 17px;
+        Rectangle { x: 0; width: 26px; height: parent.height; border-radius: 2px;
+            background: @linear-gradient(180deg, #f3ecd6 0%, #d9cfb2 100%);
+            Path { width: parent.width; height: parent.height; viewbox-width: 26; viewbox-height: 12;
+                commands: "M13 12 L19 2"; stroke: #1a1a1a; stroke-width: 1px; }
+        }
+        for i in 2: Rectangle {
+            x: 34px + i * 16px; y: (parent.height - 11px) / 2; width: 11px; height: 11px; border-radius: 5.5px;
+            background: @radial-gradient(circle, #3a3f48 0%, #0d0e10 100%);
+            border-width: 1px; border-color: #ffffff40;
+            Rectangle { x: 5px; y: 1px; width: 1.4px; height: 4px; background: art; }
+        }
+    }
+    if big && !p.third && p.kind == 2: Path {
+        x: 6px; y: 14px; width: parent.width - 12px; height: parent.height - 17px;
+        viewbox-width: 80; viewbox-height: 12;
+        commands: "M0 12 L0 1 C 14 6 30 10 80 11.5 L80 12 Z";
+        fill: @linear-gradient(180deg, art.with-alpha(0.55) 0%, art.with-alpha(0.05) 100%);
+        stroke: art; stroke-width: 1px;
+    }
+    if big && !p.third && p.kind >= 3: Path {
+        x: 6px; y: 14px; width: parent.width - 12px; height: parent.height - 17px;
+        viewbox-width: 80; viewbox-height: 12;
+        commands: "M0 6 C 10 0 10 12 20 6 S 30 0 40 6 S 50 12 60 6 S 70 0 80 6";
+        stroke: art; stroke-width: 1.3px;
+    }
+    if p.disabled: Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 30;
+        commands: "M4 26 L96 4"; stroke: #ff5c6c; stroke-width: 1px; }
+}
+
+component Readout inherits Rectangle {
+    in property <string> value; in property <color> colour; in property <color> key;
+    height: 15px; border-radius: 4px; background: Theme.ground;
+    Rectangle { x: 1px; y: 3px; width: 2px; height: parent.height - 6px; border-radius: 1px; background: key; }
+    Text { text: value; color: colour; font-size: 9.5px; font-family: Theme.mono; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+}
+
+component MeterBar inherits Rectangle {
+    in property <float> level;
+    in property <bool> gr;
+    border-radius: 2px; background: #ffffff0d; clip: true;
+    if !gr: Rectangle {
+        y: parent.height * (1 - level); height: parent.height * level; width: parent.width;
+        background: @linear-gradient(0deg, #5ee3a8 0%, #5ee3a8 72%, #ffc15e 86%, #ff5c6c 100%);
+    }
+    if gr: Rectangle { y: 0; height: parent.height * level; width: parent.width; background: @linear-gradient(180deg, #ffc15e 0%, #e6a02a 100%); }
+}
+
+component ConsoleCap inherits Rectangle {
+    in property <color> tint;
+    width: 26px; height: 40px;
+    drop-shadow-color: #000000c0; drop-shadow-blur: 6px; drop-shadow-offset-y: 3px;
+    border-radius: 4px;
+    background: @linear-gradient(180deg, #4a4e57 0%, #23252b 14%, #121316 48%, #121316 52%, #23252b 86%, #3a3d44 100%);
+    border-width: 1px; border-color: #000000;
+    for i in [-14px, -11px, -8px, 8px, 11px, 14px]: Rectangle { x: 4px; y: parent.height / 2 + i; width: parent.width - 8px; height: 1px; background: #ffffff14; }
+    Rectangle { x: 1px; y: 1px; width: parent.width - 2px; height: 1px; background: #ffffff40; }
+    Rectangle { x: 3px; y: 2px; width: parent.width - 6px; height: 2px; border-radius: 1px; background: tint; }
+    Rectangle { x: 2px; y: parent.height / 2 - 1px; width: parent.width - 4px; height: 2px; background: #f4f5f7; }
+}
+
+component PanScope inherits Rectangle {
+    in property <StripData> d;
+    callback moved(float);
+    callback released;
+    height: 56px;
+    border-radius: 8px;
+    background: Theme.ground;
+    border-width: 1px; border-color: Theme.line;
+    clip: true;
+    Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
+        commands: "M6 52 A 40 40 0 0 1 86 52 M26 52 A 20 20 0 0 1 66 52 M46 52 L46 12 M46 52 L17.7 23.7 M46 52 L74.3 23.7";
+        stroke: #ffffff1a; stroke-width: 1px; }
+    // Where the sound sits: a cloud that follows the live L/R balance and grows with level.
+    Rectangle {
+        property <length> r: 4px + d.energy * 16px;
+        x: parent.width / 2 + d.balance * parent.width * 0.33 - r; y: parent.height - 8px - r * 1.8;
+        width: r * 2; height: r * 2; border-radius: r;
+        background: @radial-gradient(circle, d.colour.with-alpha(0.85) 0%, d.colour.with-alpha(0.0) 100%);
+    }
+    Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
+        commands: "M46 52 L" + (46 + 40 * Math.sin(d.pan * 45deg)) + " " + (52 - 40 * Math.cos(d.pan * 45deg));
+        stroke: Theme.text; stroke-width: 1.5px; }
+    Text { x: 4px; y: parent.height - 12px; text: "L"; font-size: 7px; color: Theme.faint; }
+    Text { x: parent.width - 9px; y: parent.height - 12px; text: "R"; font-size: 7px; color: Theme.faint; }
+    TouchArea {
+        mouse-cursor: ew-resize;
+        property <float> start;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { self.start = d.pan; }
+            if (e.kind == PointerEventKind.up) { root.released(); }
+        }
+        moved => {
+            if (self.pressed) {
+                root.moved(max(-1.0, min(1.0, self.start + (self.mouse-x - self.pressed-x) / 60px)));
+            }
+        }
+        double-clicked => { root.moved(0); root.released(); }
+    }
+}
+
+component Strip inherits Rectangle {
+    in property <StripData> d;
+    in property <bool> selected;
+    callback fader-moved(float);
+    callback fader-released;
+    callback pan-moved(float);
+    callback pan-released;
+    callback mute; callback solo; callback select;
+    width: 116px;
+    border-radius: Theme.radius;
+    background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
+    border-width: selected ? 1.5px : 1px;
+    border-color: selected ? Theme.accent.with-alpha(0.7) : Theme.line;
+    TouchArea { clicked => { root.select(); } }
+    VerticalLayout {
+        padding: 10px; spacing: 7px;
+        Rectangle { height: 24px; border-radius: 7px; background: Theme.ground;
+            Path { width: parent.width; height: parent.height; viewbox-width: 96; viewbox-height: 24;
+                commands: "M0 18 C 10 18 14 12 30 11 S 54 15 66 7 S 86 11 96 11"; stroke: d.colour; stroke-width: 1.5px; }
+        }
+        HorizontalLayout {
+            Text { text: "AUDIO FX"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
+            Text { text: d.plugs.length; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+        }
+        Rectangle { height: 128px; clip: true;
+            VerticalLayout { spacing: 3px; alignment: start;
+                for pl in d.plugs: Faceplate { p: pl; height: d.plug-h; }
+                Rectangle { height: 14px; border-radius: 4px; border-width: 1px; border-color: Theme.line-strong;
+                    Text { text: "+"; color: Theme.faint; font-size: 10px; } }
+            }
+        }
+        if !d.master: PanScope { d: d; moved(v) => { root.pan-moved(v); } released => { root.pan-released(); } }
+        if !d.master: HorizontalLayout {
+            Text { text: d.pan-text; color: Theme.text; font-size: 9.5px; font-family: Theme.mono; }
+        }
+        GridLayout { spacing: 3px;
+            Row { Readout { value: d.vol-text; colour: Theme.text; key: Theme.text; } Readout { value: d.gr-text; colour: Theme.warn; key: Theme.warn; } }
+            Row { Readout { value: d.pk-text; colour: Theme.ok; key: Theme.ok; } Readout { value: d.rms-text; colour: Theme.muted; key: Theme.muted; } }
+        }
+        fader-area := Rectangle {
+            vertical-stretch: 1;
+            min-height: 120px;
+            property <length> top: 16px;
+            property <length> travel: self.height - 36px;
+            for m in [{t:"+6", f:1.0}, {t:"0", f:0.78}, {t:"6", f:0.66}, {t:"12", f:0.55}, {t:"24", f:0.38}, {t:"40", f:0.2}, {t:"60", f:0.06}]: Text {
+                x: 0; y: top + travel * (1 - m.f) - 5px; width: 16px; text: m.t; font-size: 7.5px;
+                color: m.t == "0" ? Theme.text : Theme.faint; horizontal-alignment: right; font-family: Theme.mono; }
+            Rectangle { x: 30px; y: top - 6px; width: 4px; height: travel + 12px; border-radius: 2px; background: #000000; border-width: 1px; border-color: Theme.line; }
+            Rectangle { x: 31px; y: top + travel * (1 - d.fader); width: 2px; height: travel * d.fader + 6px; background: d.colour.with-alpha(0.8); }
+            cap := ConsoleCap { x: 19px; y: top + travel * (1 - d.fader) - 20px; tint: d.colour; }
+            TouchArea {
+                x: 12px; width: 40px;
+                mouse-cursor: ns-resize;
+                property <float> start;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { self.start = d.fader; }
+                    if (e.kind == PointerEventKind.up) { root.fader-released(); }
+                }
+                moved => {
+                    if (self.pressed) {
+                        root.fader-moved(max(0.0, min(1.0, self.start - (self.mouse-y - self.pressed-y) / travel)));
+                    }
+                }
+                double-clicked => { root.fader-moved(0.78); root.fader-released(); }
+            }
+            Text { x: 58px; y: 0; text: "GR"; font-size: 7px; font-weight: 700; color: Theme.warn; }
+            Text { x: 72px; y: 0; text: d.mono ? "M" : "L"; font-size: 7px; font-weight: 700; color: Theme.muted; }
+            if !d.mono: Text { x: 82px; y: 0; text: "R"; font-size: 7px; font-weight: 700; color: Theme.muted; }
+            MeterBar { x: 58px; y: top; width: 5px; height: travel; level: d.grv; gr: true; }
+            MeterBar { x: 70px; y: top; width: d.mono ? 13px : 5px; height: travel; level: d.l; }
+            if !d.mono: MeterBar { x: 80px; y: top; width: 5px; height: travel; level: d.r; }
+        }
+        HorizontalLayout { spacing: 4px; alignment: center;
+            Rectangle { width: 30px; height: 20px; border-radius: 6px; background: d.mute ? Theme.accent : Theme.control; border-width: 1px; border-color: Theme.line;
+                Text { text: "M"; font-size: 10px; font-weight: 700; color: d.mute ? Theme.accent-ink : Theme.muted; }
+                TouchArea { clicked => { root.mute(); } mouse-cursor: pointer; } }
+            Rectangle { width: 30px; height: 20px; border-radius: 6px; background: d.solo ? Theme.solo : Theme.control; border-width: 1px; border-color: Theme.line;
+                Text { text: "S"; font-size: 10px; font-weight: 700; color: d.solo ? #1a1400 : Theme.muted; }
+                TouchArea { clicked => { root.solo(); } mouse-cursor: pointer; } }
+        }
+        Rectangle { height: 28px; border-radius: 9px; background: d.colour.with-alpha(0.16);
+            HorizontalLayout { padding-left: 9px; padding-right: 6px; spacing: 7px;
+                Rectangle { width: 8px; height: 8px; y: 10px; border-radius: 2px; background: d.colour; }
+                Text { text: d.name; color: Theme.text; font-size: 11px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- window
+
+export component MainWindow inherits Window {
+    title: "Pro Wave · Slint test";
+    preferred-width: 1500px;
+    preferred-height: 960px;
+    background: Theme.ground;
+    in property <string> project-name;
+    in property <bool> playing;
+    in property <bool> cycle;
+    in property <string> position: "1 . 1 . 1 . 001";
+    in property <string> tempo: "120.00";
+    in property <string> signature: "4/4";
+    in property <float> playhead: 1.0;
+    in property <int> bars: 32;
+    in property <int> look: 0;
+    in property <string> status;
+    in property <bool> mute-all-on;
+    in property <bool> solo-all-on;
+    in property <bool> bypass-all-on;
+    in property <bool> disable-all-on;
+    in property <[TrackData]> tracks;
+    in property <[StripData]> strips;
+    in-out property <int> selected: 0;
+    in-out property <bool> show-mixer: true;
+    callback play(); callback stop(); callback rewind(); callback toggle-cycle();
+    callback set-look(int);
+    callback fader-moved(int, float); callback fader-released(int);
+    callback pan-moved(int, float); callback pan-released(int);
+    callback toggle-mute(int); callback toggle-solo(int);
+    callback mute-all(); callback solo-all(); callback bypass-all(); callback disable-all();
+    callback open-file();
+    property <length> bar-px: 44px;
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") { if (root.playing) { root.stop(); } else { root.play(); } return accept; }
+            if (e.text == "x" || e.text == "X") { root.show-mixer = !root.show-mixer; return accept; }
+            reject
+        }
+    }
+
+    VerticalLayout {
+        padding: Theme.gutter; spacing: Theme.gutter;
+        // Top bar
+        Rectangle {
+            height: 60px; border-radius: Theme.radius; background: Theme.panel;
+            border-width: 1px; border-color: Theme.line;
+            HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; spacing: 14px;
+                HorizontalLayout { spacing: 10px; alignment: start; horizontal-stretch: 1;
+                    Rectangle { width: 28px; height: 28px; y: 16px; border-radius: 8px;
+                        background: @linear-gradient(135deg, #9cc3ff 0%, #4a7fe0 100%);
+                        Path { width: 28px; height: 28px; viewbox-width: 24; viewbox-height: 24;
+                            commands: "M4 12 C 6 6.5 7.8 6.5 9.6 12 S 13.4 17.5 15.2 12 S 18.4 7.4 20 10.4";
+                            stroke: #06101f; stroke-width: 2px; } }
+                    VerticalLayout { alignment: center; spacing: 1px;
+                        Text { text: root.project-name; color: Theme.text; font-size: 13.5px; font-weight: 600; }
+                        Text { text: "Pro Wave · Slint test"; color: Theme.muted; font-size: 10.5px; }
+                    }
+                    Rectangle { width: 6px; }
+                    Pill { label: "Open…"; y: 15px; clicked => { root.open-file(); } }
+                }
+                HorizontalLayout { spacing: 6px; alignment: center;
+                    IconButton { glyph: "⏮"; y: 14px; clicked => { root.rewind(); } }
+                    IconButton { glyph: "■"; y: 14px; clicked => { root.stop(); } }
+                    IconButton { glyph: "▶"; size: 42px; y: 9px; filled: true; on-colour: root.playing ? Theme.ok : Theme.accent; clicked => { if (root.playing) { root.stop(); } else { root.play(); } } }
+                    IconButton { glyph: "⟳"; y: 14px; on: root.cycle; on-colour: Theme.warn; clicked => { root.toggle-cycle(); } }
+                    Rectangle { width: 8px; }
+                    Lcd { y: 8px; position: root.position; tempo: root.tempo; signature: root.signature; }
+                }
+                HorizontalLayout { spacing: 8px; alignment: end; horizontal-stretch: 1;
+                    Text { text: "LOOK"; color: Theme.muted; font-size: 9px; font-weight: 600; letter-spacing: 1.2px; vertical-alignment: center; }
+                    Pill { label: "Horizon"; y: 15px; on: root.look == 0; clicked => { root.set-look(0); } }
+                    Pill { label: "Classic"; y: 15px; on: root.look == 1; clicked => { root.set-look(1); } }
+                    Rectangle { width: 6px; }
+                    Pill { label: root.show-mixer ? "Hide Mixer (X)" : "Mixer (X)"; y: 15px; on: root.show-mixer; clicked => { root.show-mixer = !root.show-mixer; } }
+                }
+            }
+        }
+        // Tracks
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.radius; background: Theme.panel;
+            border-width: 1px; border-color: Theme.line;
+            clip: true;
+            HorizontalLayout {
+                VerticalLayout { width: 260px;
+                    Rectangle { height: 34px; Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                        Text { x: 14px; text: root.tracks.length + " tracks"; color: Theme.muted; font-size: 11px; vertical-alignment: center; height: parent.height; } }
+                    Flickable { content-height: root.tracks.length * 64px;
+                        for t[i] in root.tracks: TrackHeader { y: i * 64px; width: 260px; t: t; index: i;
+                            mute => { root.toggle-mute(i); } solo => { root.toggle-solo(i); } select => { root.selected = i; } }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.line; }
+                lanes := Flickable {
+                    content-width: root.bars * root.bar-px + 40px;
+                    content-height: root.tracks.length * 64px + 34px;
+                    for b in root.bars: Rectangle { x: b * root.bar-px; y: 34px; width: 1px; height: parent.content-height; background: mod(b, 4) == 0 ? #ffffff0e : #ffffff06; }
+                    Rectangle { x: 0; y: 0; height: 34px; width: parent.content-width; background: Theme.panel;
+                        for b in root.bars: Text { x: b * root.bar-px + 4px; y: 12px; text: b + 1; font-size: 10px; font-family: Theme.mono; color: mod(b, 4) == 0 ? Theme.muted : Theme.faint; }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    }
+                    for t[i] in root.tracks: Lane { y: 34px + i * 64px; width: parent.content-width; t: t; bar-px: root.bar-px; }
+                    Rectangle { x: (root.playhead - 1) * root.bar-px - 1px; y: 0; width: 2px; height: parent.content-height; background: Theme.text;
+                        Rectangle { x: -5px; y: 0; width: 12px; height: 10px; border-radius: 3px; background: Theme.text; } }
+                }
+            }
+        }
+        // Mixer
+        if root.show-mixer: Rectangle {
+            height: 610px;
+            border-radius: Theme.radius; background: Theme.panel;
+            border-width: 1px; border-color: Theme.line;
+            clip: true;
+            VerticalLayout {
+                Rectangle { height: 50px;
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 8px;
+                        Text { text: "Mixer"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Pill { y: 10px; label: "Mute all"; key: "M"; key-colour: Theme.warn; on: root.mute-all-on; tint: Theme.warn; clicked => { root.mute-all(); } }
+                        Pill { y: 10px; label: "Solo all"; key: "S"; key-colour: Theme.accent; on: root.solo-all-on; clicked => { root.solo-all(); } }
+                        Rectangle { width: 1px; background: Theme.line; }
+                        Pill { y: 10px; label: "Bypass all"; key: "⏻"; key-colour: Theme.warn; on: root.bypass-all-on; tint: Theme.warn; clicked => { root.bypass-all(); } }
+                        Pill { y: 10px; label: "Disable all"; key: "⊘"; key-colour: Theme.rec; on: root.disable-all-on; tint: Theme.rec; clicked => { root.disable-all(); } }
+                    }
+                }
+                Flickable {
+                    content-width: root.strips.length * 124px + 20px;
+                    for s[i] in root.strips: Strip {
+                        x: 10px + i * 124px; y: 10px; height: parent.height - 20px;
+                        d: s; selected: s.index == root.selected;
+                        fader-moved(v) => { root.fader-moved(s.index, v); }
+                        fader-released => { root.fader-released(s.index); }
+                        pan-moved(v) => { root.pan-moved(s.index, v); }
+                        pan-released => { root.pan-released(s.index); }
+                        mute => { root.toggle-mute(s.index); }
+                        solo => { root.toggle-solo(s.index); }
+                        select => { if (s.index >= 0) { root.selected = s.index; } }
+                    }
+                }
+            }
+        }
+        if root.status != "": Text { text: root.status; color: Theme.muted; font-size: 11px; height: 14px; }
+    }
+}

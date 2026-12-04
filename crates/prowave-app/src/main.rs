@@ -57,6 +57,8 @@ mod midi_in;
 mod midi_learn;
 mod midi_out;
 mod mixer;
+#[cfg(feature = "slint-ui")]
+mod slint_ui;
 mod model;
 mod mtc_in;
 mod musical_typing;
@@ -3339,6 +3341,12 @@ fn main() -> eframe::Result {
     ));
     init_logging();
     i18n::init();
+    // `--slint [project]`: the round-3 test front end, drawn by Slint instead of egui.
+    #[cfg(feature = "slint-ui")]
+    if let Some(at) = all_args.iter().position(|a| a == "--slint") {
+        let path = all_args.get(at + 1).map(std::path::PathBuf::from);
+        std::process::exit(slint_ui::run(path));
+    }
     project_io::remove_stale_media(std::time::Duration::from_secs(7 * 24 * 3600));
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1600.0, 980.0])

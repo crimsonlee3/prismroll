@@ -16,6 +16,9 @@ use std::fmt::Write as _;
 
 fn main() {
     kit_layout();
+    // 3. The Slint test front end (`--features slint-ui`): compile its markup.
+    #[cfg(feature = "slint-ui")]
+    slint_build::compile("ui/slint/main.slint").expect("the Slint markup compiles");
     println!("cargo:rerun-if-changed=build.rs");
 
     println!("cargo:rerun-if-changed=assets/prowave.ico");
