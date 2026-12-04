@@ -58,7 +58,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `midi_in.rs` | 314 | — (logic, reused as is) | Reused unchanged |
 | `midi_learn.rs` | 436 | — (logic, reused as is) | Reused unchanged |
 | `midi_out.rs` | 997 | — (logic, reused as is) | Reused unchanged |
-| `mixer.rs` | 8358 | C · Mixer | Partial: strips, meters, readouts, pan, M/S, all-buttons, third-party GR, insert menu (bypass, disable, remove, move left/right), OUTPUT and SENDS rows (output picker, add-a-send, right-click removes, level drag, pre/post, dB read-out), automation mode pill. Missing: group, insert reorder by drag, send reorder |
+| `mixer.rs` | 8358 | C · Mixer | Partial: strips, meters, readouts, pan, M/S, all-buttons, third-party GR, insert menu (bypass, disable, remove, move left/right), OUTPUT and SENDS rows (output picker, add-a-send, right-click removes, level drag, pre/post, dB read-out, vertical drag on a send row swaps it with its neighbour), automation mode pill. Missing: group, insert reorder by drag |
 | `model.rs` | 4646 | — (logic, reused as is) | Reused unchanged |
 | `mtc_in.rs` | 324 | — (logic, reused as is) | Reused unchanged |
 | `musical_typing.rs` | 1020 | — (logic, reused as is) | Reused unchanged |

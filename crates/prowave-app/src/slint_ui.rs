@@ -3013,6 +3013,29 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             }
         });
         let st = state.clone();
+        ui.on_send_reorder(move |strip, slot, dir| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let moved = s
+                    .project
+                    .tracks
+                    .get_mut(strip.max(0) as usize)
+                    .is_some_and(|t| {
+                        let k = slot.max(0) as usize;
+                        let to = (k as i32 + dir).max(0) as usize;
+                        let ok = k < t.sends.len() && to < t.sends.len() && k != to;
+                        if ok {
+                            t.sends.swap(k, to);
+                        }
+                        ok
+                    });
+                if moved {
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
+            }
+        });
+        let st = state.clone();
         ui.on_send_released(move |_strip, _slot| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;

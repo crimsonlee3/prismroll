@@ -370,6 +370,7 @@ component Strip inherits Rectangle {
     callback send-pre(int);
     callback send-released(int);
     callback send-remove(int);
+    callback send-reorder(int, int);
     callback auto-mode();
     callback pick-output();
     callback add-send();
@@ -426,6 +427,7 @@ component Strip inherits Rectangle {
                 TouchArea { clicked => { root.add-send(); } mouse-cursor: pointer; }
             }
             for sv[k] in d.sends: Rectangle { height: 16px; border-radius: 4px; background: Theme.ground;
+                property <length> press-y: 0px;
                 HorizontalLayout { padding-left: 3px; padding-right: 3px; spacing: 3px;
                     Text { text: sv.name; color: Theme.text; font-size: 8px; width: 40px; vertical-alignment: center; overflow: elide; }
                     Rectangle { width: 52px; height: 5px; border-radius: 3px; background: Theme.control;
@@ -434,10 +436,25 @@ component Strip inherits Rectangle {
                             mouse-cursor: ew-resize;
                             pointer-event(e) => {
                                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.send-remove(k); }
-                                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width))); }
+                                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                    press-y = self.mouse-y;
+                                    root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width)));
+                                }
                                 if (e.kind == PointerEventKind.up) { root.send-released(k); }
                             }
-                            moved => { if (self.pressed) { root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width))); } }
+                            moved => {
+                                if (self.pressed) {
+                                    // A vertical drag swaps the send with its neighbour; a
+                                    // horizontal one is the level, as before.
+                                    let dy = self.mouse-y - press-y;
+                                    if (abs(dy) > 12px) {
+                                        root.send-reorder(k, dy > 0 ? 1 : -1);
+                                        press-y = self.mouse-y;
+                                    } else {
+                                        root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width)));
+                                    }
+                                }
+                            }
                         }
                     }
                     Text { text: sv.text; color: Theme.muted; font-size: 7.5px; font-family: Theme.mono; width: 32px; horizontal-alignment: right; vertical-alignment: center; }
@@ -597,6 +614,7 @@ export component MainWindow inherits Window {
     callback send-pre(int, int);
     callback send-released(int, int);
     callback send-remove(int, int);
+    callback send-reorder(int, int, int);
     callback auto-mode(int);
     callback pick-output(int);
     callback add-send(int);
@@ -808,6 +826,7 @@ export component MainWindow inherits Window {
                         send-pre(k) => { root.send-pre(s.index, k); }
                         send-released(k) => { root.send-released(s.index, k); }
                         send-remove(k) => { root.send-remove(s.index, k); }
+                        send-reorder(k, d) => { root.send-reorder(s.index, k, d); }
                         auto-mode => { root.auto-mode(s.index); }
                         pick-output => { root.pick-output(s.index); }
                         add-send => { root.add-send(s.index); }
