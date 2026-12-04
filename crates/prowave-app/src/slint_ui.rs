@@ -63,7 +63,10 @@ struct State {
     history: crate::undo::History,
     /// The region being dragged: (track, region, its start bar when the drag began), and
     /// whether the arrangement model needs rebuilding for the redraw.
-    region_drag: Option<(usize, usize, f32)>,
+    region_drag: Option<(usize, usize, f32, f32)>,
+    /// The selected region, for the keyboard commands.
+    sel_track: i32,
+    sel_region: i32,
     tracks_dirty: bool,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
@@ -1210,6 +1213,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         path: open_path,
         history,
         region_drag: None,
+        sel_track: -1,
+        sel_region: -1,
         tracks_dirty: false,
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
@@ -1950,8 +1955,10 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 let t = track.max(0) as usize;
                 let r = region.max(0) as usize;
                 if let Some(region) = s.project.tracks.get(t).and_then(|tr| tr.regions.get(r)) {
-                    s.region_drag = Some((t, r, region.start_bar));
+                    s.region_drag = Some((t, r, region.start_bar, region.len_bars));
                 }
+                s.sel_track = t as i32;
+                s.sel_region = r as i32;
                 s.tracks_dirty = true;
                 if let Some(ui) = weak.upgrade() {
                     ui.set_selected(t as i32);
@@ -1966,7 +1973,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 let s = &mut *guard;
                 let t = track.max(0) as usize;
                 let r = region.max(0) as usize;
-                if let Some((drag_t, drag_r, origin)) = s.region_drag {
+                if let Some((drag_t, drag_r, origin, _len)) = s.region_drag {
                     if drag_t == t && drag_r == r {
                         if let Some(region) = s
                             .project
@@ -1989,6 +1996,73 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 let s = &mut *guard;
                 s.region_drag = None;
                 s.history.record(&s.project);
+            }
+        });
+    }
+
+    // ---- arrangement: trim handles, Delete and Cmd-T split (Team B)
+    {
+        let st = state.clone();
+        ui.on_region_trim(move |track, region, side, delta| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let t = track.max(0) as usize;
+                let r = region.max(0) as usize;
+                if let Some((drag_t, drag_r, origin_start, origin_len)) = s.region_drag {
+                    if drag_t == t && drag_r == r {
+                        if let Some(region) = s
+                            .project
+                            .tracks
+                            .get_mut(t)
+                            .and_then(|tr| tr.regions.get_mut(r))
+                        {
+                            let snap = |bars: f32| (bars * 4.0).round() / 4.0;
+                            if side == 0 {
+                                let start = snap(origin_start + delta)
+                                    .clamp(1.0, origin_start + origin_len - 0.25);
+                                region.start_bar = start;
+                                region.len_bars = snap(origin_len - (start - origin_start)).max(0.25);
+                            } else {
+                                region.len_bars = snap(origin_len + delta).max(0.25);
+                            }
+                            s.tracks_dirty = true;
+                        }
+                    }
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_delete_region(move |track, region| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let t = track.max(0) as usize;
+                let r = region.max(0) as usize;
+                let removed = s
+                    .project
+                    .tracks
+                    .get_mut(t)
+                    .is_some_and(|tr| r < tr.regions.len() && {
+                        tr.regions.remove(r);
+                        true
+                    });
+                if removed {
+                    s.sel_region = -1;
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_split_region(move |track, region| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let t = track.max(0) as usize;
+                let r = region.max(0) as usize;
+                let beat = s.project.position_beats;
+                if crate::region_edit::split_at(&mut s.project, t, r, beat).is_some() {
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
             }
         });
     }

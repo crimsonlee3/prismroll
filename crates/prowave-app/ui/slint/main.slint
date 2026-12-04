@@ -138,6 +138,7 @@ component Lane inherits Rectangle {
     callback select-region(int);
     callback region-moved(int, float);
     callback region-released(int);
+    callback region-trim(int, int, float);
     height: 64px;
     background: t.selected ? Theme.accent.with-alpha(0.035) : transparent;
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
@@ -162,6 +163,20 @@ component Lane inherits Rectangle {
                 if (e.kind == PointerEventKind.up) { root.region-released(idx); }
             }
             moved => { if (self.pressed) { root.region-moved(idx, (self.mouse-x - self.pressed-x) / bar-px); } }
+        }
+        // Trim handles: eight pixels on each edge, drawn over the body drag.
+        for side in [0, 1]: Rectangle {
+            x: side == 0 ? 0 : parent.width - 8px;
+            y: 0; width: 8px; height: parent.height;
+            background: side == 0 ? #ffffff00 : #ffffff00;
+            TouchArea {
+                mouse-cursor: ew-resize;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { root.select-region(idx); }
+                    if (e.kind == PointerEventKind.up) { root.region-released(idx); }
+                }
+                moved => { if (self.pressed) { root.region-trim(idx, side, (self.mouse-x - self.pressed-x) / bar-px); } }
+            }
         }
     }
 }
@@ -534,6 +549,9 @@ export component MainWindow inherits Window {
     callback select-region(int, int);
     callback region-moved(int, int, float);
     callback region-released(int, int);
+    callback region-trim(int, int, int, float);
+    callback delete-region(int, int);
+    callback split-region(int, int);
     callback open-settings();
     callback open-import-report();
     in property <bool> has-import-report;
@@ -545,8 +563,9 @@ export component MainWindow inherits Window {
         key-pressed(e) => {
             if (e.text == " ") { if (root.playing) { root.stop(); } else { root.play(); } return accept; }
             if (e.text == "x" || e.text == "X") { root.show-mixer = !root.show-mixer; return accept; }
-            // Command (macOS) or Control: save, save as, undo, redo.
+            // Command (macOS) or Control: save, save as, undo, redo, split.
             if (e.modifiers.control || e.modifiers.meta) {
+                if (e.text == "t" || e.text == "T") { if (root.sel-track >= 0 && root.sel-region >= 0) { root.split-region(root.sel-track, root.sel-region); } return accept; }
                 if (e.modifiers.shift && (e.text == "s" || e.text == "S")) { root.save-as(); return accept; }
                 if (e.text == "s" || e.text == "S") { root.save(); return accept; }
                 if (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.redo(); return accept; }
@@ -628,6 +647,7 @@ export component MainWindow inherits Window {
                         select-region(k) => { root.select-region(i, k); }
                         region-moved(k, d) => { root.region-moved(i, k, d); }
                         region-released(k) => { root.region-released(i, k); }
+                        region-trim(k, side, d) => { root.region-trim(i, k, side, d); }
                     }
                     Rectangle { x: (root.playhead - 1) * root.bar-px - 1px; y: 0; width: 2px; height: parent.content-height; background: Theme.text;
                         Rectangle { x: -5px; y: 0; width: 12px; height: 10px; border-radius: 3px; background: Theme.text; } }
@@ -703,6 +723,14 @@ export component MainWindow inherits Window {
             Rectangle { height: 1px; background: Theme.line; }
             MenuItem { label: "Undo"; key: "Cmd-Z"; picked => { root.menu-open = false; root.undo(); } }
             MenuItem { label: "Redo"; key: "Shift-Cmd-Z"; picked => { root.menu-open = false; root.redo(); } }
+            MenuItem { label: "Split at Playhead"; key: "Cmd-T"; picked => {
+                root.menu-open = false;
+                if (root.sel-track >= 0 && root.sel-region >= 0) { root.split-region(root.sel-track, root.sel-region); }
+            } }
+            MenuItem { label: "Delete Region"; key: "Del"; picked => {
+                root.menu-open = false;
+                if (root.sel-track >= 0 && root.sel-region >= 0) { root.delete-region(root.sel-track, root.sel-region); }
+            } }
             Rectangle { height: 1px; background: Theme.line; }
             MenuItem { label: "Settings..."; key: ""; picked => { root.menu-open = false; root.open-settings(); } }
             if root.has-import-report: MenuItem { label: "Import Report"; key: ""; picked => { root.menu-open = false; root.open-import-report(); } }
