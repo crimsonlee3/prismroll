@@ -68,6 +68,8 @@ struct State {
     sel_track: i32,
     sel_region: i32,
     wave_poll: u32,
+    /// How many tracks up/down the dragged region has been taken.
+    region_drag_tracks: i32,
     /// The selected note in the piano roll and the note being dragged:
     /// (track, region, index, start, len, pitch) at the drag's start.
     note_sel: i32,
@@ -1395,6 +1397,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         sel_track: -1,
         sel_region: -1,
         wave_poll: 0,
+        region_drag_tracks: 0,
         note_sel: -1,
         note_drag: None,
         tracks_dirty: false,
@@ -2141,6 +2144,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 s.sel_track = t as i32;
                 s.sel_region = r as i32;
+                s.region_drag_tracks = 0;
                 s.tracks_dirty = true;
                 if let Some(ui) = weak.upgrade() {
                     ui.set_selected(t as i32);
@@ -2150,7 +2154,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             }
         });
         let st = state.clone();
-        ui.on_region_moved(move |track, region, delta| {
+        ui.on_region_moved(move |track, region, delta, tracks| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
                 let t = track.max(0) as usize;
@@ -2176,7 +2180,32 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_region_released(move |_track, _region| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
-                s.region_drag = None;
+                let drag = s.region_drag.take();
+                let tracks = std::mem::take(&mut s.region_drag_tracks);
+                // A drag that went up or down moves the region to that track on release.
+                if tracks != 0 {
+                    if let Some((from, r, _, _)) = drag {
+                        let target =
+                            (from as i32 + tracks).clamp(0, s.project.tracks.len().max(1) as i32 - 1)
+                                as usize;
+                        if target != from {
+                            let region = s
+                                .project
+                                .tracks
+                                .get_mut(from)
+                                .and_then(|t| (r < t.regions.len()).then(|| t.regions.remove(r)));
+                            if let Some(region) = region {
+                                if let Some(t) = s.project.tracks.get_mut(target) {
+                                    let at = t.regions.len();
+                                    t.regions.push(region);
+                                    s.sel_track = target as i32;
+                                    s.sel_region = at as i32;
+                                    s.tracks_dirty = true;
+                                }
+                            }
+                        }
+                    }
+                }
                 s.history.record(&s.project);
             }
         });

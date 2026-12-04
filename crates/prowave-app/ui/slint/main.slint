@@ -142,7 +142,7 @@ component Lane inherits Rectangle {
     in property <length> bar-px;
     in property <int> sel-region: -1;
     callback select-region(int);
-    callback region-moved(int, float);
+    callback region-moved(int, float, int);
     callback region-released(int);
     callback region-trim(int, int, float);
     height: 64px;
@@ -180,7 +180,7 @@ component Lane inherits Rectangle {
                 if (e.kind == PointerEventKind.down) { root.select-region(idx); }
                 if (e.kind == PointerEventKind.up) { root.region-released(idx); }
             }
-            moved => { if (self.pressed) { root.region-moved(idx, (self.mouse-x - self.pressed-x) / bar-px); } }
+            moved => { if (self.pressed) { root.region-moved(idx, (self.mouse-x - self.pressed-x) / bar-px, round((self.mouse-y - self.pressed-y) / 64px)); } }
         }
         // Trim handles: eight pixels on each edge, drawn over the body drag.
         for side in [0, 1]: Rectangle {
@@ -585,7 +585,7 @@ export component MainWindow inherits Window {
     callback pick-output(int);
     callback add-send(int);
     callback select-region(int, int);
-    callback region-moved(int, int, float);
+    callback region-moved(int, int, float, int);
     callback region-released(int, int);
     callback region-trim(int, int, int, float);
     callback delete-region(int, int);
@@ -701,7 +701,7 @@ export component MainWindow inherits Window {
                         y: 34px + i * 64px; width: parent.content-width; t: t; bar-px: root.bar-px;
                         sel-region: root.sel-track == i ? root.sel-region : -1;
                         select-region(k) => { root.select-region(i, k); }
-                        region-moved(k, d) => { root.region-moved(i, k, d); }
+                        region-moved(k, d, t) => { root.region-moved(i, k, d, t); }
                         region-released(k) => { root.region-released(i, k); }
                         region-trim(k, side, d) => { root.region-trim(i, k, side, d); }
                     }
