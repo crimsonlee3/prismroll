@@ -39,6 +39,15 @@ everything; both build from the same crate.
 - Markup: `crates/prowave-app/ui/slint/main.slint` (compiled by `build.rs`)
 - Feature flag: `slint-ui` (off by default, so the normal `--offline` build is unchanged)
 
+Pictures for QA (no sound card, one frame, then quit; Horizon by default):
+```sh
+"$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/shot.png
+PROWAVE_PALETTE=light "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/light.png
+PROWAVE_SLINT_OPEN=settings PROWAVE_SLINT_PAGE=audio "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tmp/audio.png
+```
+`PROWAVE_PALETTE` takes `horizon|dark|light|black|classic`; `PROWAVE_SLINT_OPEN=settings`
+opens the Settings window for the shot and `PROWAVE_SLINT_PAGE=audio` picks its page.
+
 Build and test (from `pw-slint`):
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"

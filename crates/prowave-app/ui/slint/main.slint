@@ -410,6 +410,7 @@ export component MainWindow inherits Window {
     in property <float> playhead: 1.0;
     in property <int> bars: 32;
     in property <int> look: 0;
+    in property <[string]> look-names;
     in property <string> status;
     in property <bool> mute-all-on;
     in property <bool> solo-all-on;
@@ -473,8 +474,8 @@ export component MainWindow inherits Window {
                 }
                 HorizontalLayout { spacing: 8px; alignment: end; horizontal-stretch: 1;
                     Text { text: "LOOK"; color: Theme.muted; font-size: 9px; font-weight: 600; letter-spacing: 1.2px; vertical-alignment: center; }
-                    Pill { label: "Horizon"; y: 15px; on: root.look == 0; clicked => { root.set-look(0); } }
-                    Pill { label: "Classic"; y: 15px; on: root.look == 1; clicked => { root.set-look(1); } }
+                    Pill { label: root.look-names.length > 0 ? root.look-names[root.look] : "Horizon"; y: 15px; on: root.look != 0;
+                        clicked => { root.set-look(Math.mod(root.look + 1, 5)); } }
                     Rectangle { width: 6px; }
                     Pill { label: root.show-mixer ? "Hide Dock (X)" : "Dock (X)"; y: 15px; on: root.show-mixer; clicked => { root.show-mixer = !root.show-mixer; } }
                     if root.has-import-report: Pill { label: "Import Report"; y: 15px; tint: Theme.warn; on: true; clicked => { root.open-import-report(); } }
@@ -617,6 +618,34 @@ export component FxWindow inherits Window {
 
 
 // ---------------------------------------------------------------- settings window
+// One look card in Settings > Appearance: a miniature of the palette on its own ground.
+component LookCard inherits Rectangle {
+    in property <string> name;
+    in property <color> ground;
+    in property <color> panel;
+    in property <color> accent;
+    in property <color> ink;
+    in property <bool> current;
+    callback clicked;
+    width: 178px;
+    height: 104px;
+    border-radius: 12px;
+    background: ground;
+    border-width: current ? 2px : 1px;
+    border-color: current ? Theme.accent : Theme.line-strong;
+    Rectangle { x: 8px; y: 8px; width: parent.width - 16px; height: 12px; border-radius: 4px; background: panel; }
+    Rectangle { x: 8px; y: 26px; width: 94px; height: 42px; border-radius: 6px; background: panel;
+        Rectangle { x: 8px; y: 9px; width: 46px; height: 8px; border-radius: 4px; background: accent.with-alpha(0.85); }
+        Rectangle { x: 8px; y: 23px; width: 66px; height: 6px; border-radius: 3px; background: accent.with-alpha(0.35); }
+    }
+    Rectangle { x: 108px; y: 26px; width: parent.width - 116px; height: 42px; border-radius: 6px; background: panel; }
+    Text { x: 10px; y: parent.height - 28px; width: parent.width - 20px; height: 18px; text: name;
+        color: ink; font-size: 11.5px; font-weight: 600; overflow: elide; vertical-alignment: center; }
+    if current: Text { x: 10px; y: parent.height - 28px; width: parent.width - 20px; height: 18px; text: "IN USE";
+        color: accent; font-size: 9px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+    TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
 export component SettingsWindow inherits Window {
     title: "Settings";
     preferred-width: 980px;
@@ -624,6 +653,19 @@ export component SettingsWindow inherits Window {
     background: Theme.ground;
     in-out property <int> page: 1;
     in property <int> look;
+    in property <[string]> look-names;
+    in property <[color]> look-ground;
+    in property <[color]> look-panel;
+    in property <[color]> look-accent;
+    in property <[color]> look-ink;
+    // Settings > Audio (Team F): the device and buffer the engine runs on.
+    in property <string> audio-device;
+    in property <string> audio-buffer;
+    in property <string> audio-rate;
+    in property <string> audio-latency;
+    in property <string> audio-error;
+    callback cycle-device();
+    callback cycle-buffer();
     callback set-look(int);
     property <[string]> pages: ["General", "Appearance", "Audio", "MIDI", "Mixer", "Plug-ins", "Import", "Recording", "Shortcuts"];
     property <[string]> sources: ["project_settings.rs (General)", "project_settings.rs::appearance, palette.rs", "project_settings.rs (Audio), audio_prefs.rs", "project_settings.rs (MIDI), midi_in.rs", "mixer.rs panel_prefs", "plugin_manager.rs, hosted_plugins.rs", "file_commands.rs, logic_project.rs", "audio_rec.rs", "key_commands.rs"];
@@ -641,21 +683,43 @@ export component SettingsWindow inherits Window {
             if root.page == 1: VerticalLayout { padding: 26px; spacing: 16px; alignment: start;
                 Text { text: "Appearance"; color: Theme.text; font-size: 19px; font-weight: 600; }
                 Text { text: "Look"; color: Theme.muted; font-size: 11px; font-weight: 600; }
-                HorizontalLayout { spacing: 12px; alignment: start;
-                    for nm[i] in ["Horizon", "Classic"]: Rectangle { width: 200px; height: 120px; border-radius: 12px;
-                        background: i == 0 ? #07080b : #333333;
-                        border-width: root.look == i ? 2px : 1px; border-color: root.look == i ? Theme.accent : Theme.line-strong;
-                        Rectangle { x: 10px; y: 10px; width: parent.width - 20px; height: 14px; border-radius: i == 0 ? 5px : 2px; background: i == 0 ? #0f1116 : #474747; }
-                        Rectangle { x: 10px; y: 30px; width: 110px; height: 56px; border-radius: i == 0 ? 8px : 2px; background: i == 0 ? #0f1116 : #3a3a3c; }
-                        Rectangle { x: 126px; y: 30px; width: 64px; height: 56px; border-radius: i == 0 ? 8px : 2px; background: i == 0 ? #0f1116 : #3e3e3e; }
-                        Text { x: 10px; y: 94px; text: nm; color: #e9ecf2; font-size: 13px; font-weight: 600; }
-                        TouchArea { clicked => { root.set-look(i); } mouse-cursor: pointer; }
-                    }
+                HorizontalLayout { spacing: 10px; alignment: start;
+                    for i in [0, 1, 2]: LookCard { name: root.look-names[i]; ground: root.look-ground[i];
+                        panel: root.look-panel[i]; accent: root.look-accent[i]; ink: root.look-ink[i];
+                        current: root.look == i; clicked => { root.set-look(i); } }
                 }
-                Text { text: "Dark, Light and Black (the egui palettes in palette.rs) are not in the Slint window yet: Team F adds them as Theme values in slint_ui.rs::apply_look."; color: Theme.warn; font-size: 11.5px; wrap: word-wrap; }
+                HorizontalLayout { spacing: 10px; alignment: start;
+                    for i in [3, 4]: LookCard { name: root.look-names[i]; ground: root.look-ground[i];
+                        panel: root.look-panel[i]; accent: root.look-accent[i]; ink: root.look-ink[i];
+                        current: root.look == i; clicked => { root.set-look(i); } }
+                }
+                Text { text: "The look is saved and shared with the egui window. Inserts on strips, pan display, GR meter, interface size and track colours follow with Teams C and A."; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
                 Placeholder { height: 150px; title: "Inserts · Pan display · GR meter · Interface size · Track colours"; owner: "Team F · Settings"; source: "project_settings.rs (design: docs/slint/design/R3-Settings-Appearance.png)"; }
             }
-            if root.page != 1: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
+            if root.page == 2: VerticalLayout { padding: 26px; spacing: 14px; alignment: start;
+                Text { text: "Audio"; color: Theme.text; font-size: 19px; font-weight: 600; }
+                Text { text: "The output the engine runs on. A change restarts it; playback stops and the playhead stays."; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Output Device"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Pill { label: root.audio-device; y: 1px; clicked => { root.cycle-device(); } }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "I/O Buffer Size"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Pill { label: root.audio-buffer; y: 1px; clicked => { root.cycle-buffer(); } }
+                    Text { text: "Samples (click to cycle)"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Sample Rate"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.audio-rate; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Resulting Latency"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.audio-latency; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+                if root.audio-error != "": Text { text: root.audio-error; color: Theme.rec; font-size: 11.5px; wrap: word-wrap; }
+            }
+            if root.page != 1 && root.page != 2: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
                 title: root.pages[root.page]; owner: "Team F · Settings"; source: root.sources[root.page]; }
         }
     }

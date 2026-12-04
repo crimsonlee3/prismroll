@@ -10,7 +10,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `analog_ui.rs` | 5334 | D · Plug-in windows | Not started |
 | `apple_loops.rs` | 461 | — (logic, reused as is) | Reused unchanged |
 | `arp_ui.rs` | 1099 | D · Plug-in windows | Not started |
-| `audio_prefs.rs` | 204 | F · Dialogs & settings | Not started |
+| `audio_prefs.rs` | 204 | F · Dialogs & settings | Works: Settings > Audio reads and saves device/buffer; a change reopens the engine |
 | `audio_rec.rs` | 838 | F · Dialogs & settings | Not started |
 | `auto_sampler.rs` | 4494 | — (logic, reused as is) | Reused unchanged |
 | `automation.rs` | 1534 | B · Arrange | Not started |
@@ -49,7 +49,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `ir_files.rs` | 250 | — (logic, reused as is) | Reused unchanged |
 | `library.rs` | 724 | A · Shell | Not started |
 | `logic_project.rs` | 2968 | F · Dialogs & settings | Works: import + colour-coded Import Report window (levels guessed from words; give lines a status) |
-| `main.rs` | 4287 | A · Shell | Partial: transport, frame loop, Open. Missing: menus, save, recording, bounce, MIDI in/out, updater |
+| `main.rs` | 4287 | A · Shell | Partial: transport, frame loop, Open, `--slint-shot`. Missing: menus, save, recording, bounce, MIDI in/out, updater |
 | `marker_track.rs` | 225 | — (logic, reused as is) | Reused unchanged |
 | `menus.rs` | 1974 | A · Shell | Not started |
 | `midi_file.rs` | 1518 | — (logic, reused as is) | Reused unchanged |
@@ -65,7 +65,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `native_menu.rs` | 433 | A · Shell | Not started |
 | `new_track_dialog.rs` | 152 | B · Arrange | Not started |
 | `note_edit.rs` | 272 | E · Editors | Not started |
-| `palette.rs` | 996 | A · Shell | Partial: Horizon + Classic in Slint Theme; add Dark, Light, Black |
+| `palette.rs` | 996 | A · Shell | Works: all five palettes drive the Slint Theme; the choice is saved and shared with the egui window |
 | `patches.rs` | 513 | — (logic, reused as is) | Reused unchanged |
 | `pattern.rs` | 1426 | — (logic, reused as is) | Reused unchanged |
 | `piano_roll.rs` | 5201 | E · Editors | Placeholder tab in the dock |
@@ -75,7 +75,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `plugin_status.rs` | 79 | — (logic, reused as is) | Reused unchanged |
 | `plugins.rs` | 1602 | D · Plug-in windows | Not started |
 | `project_io.rs` | 4193 | — (logic, reused as is) | Reused unchanged |
-| `project_settings.rs` | 689 | F · Dialogs & settings | Shell: Settings window with Appearance (Horizon/Classic). Other pages are placeholders |
+| `project_settings.rs` | 689 | F · Dialogs & settings | Appearance (five look cards) and Audio (device, buffer, rate, latency) work; other pages are placeholders |
 | `quick_sampler_ui.rs` | 1793 | D/E/F (check) | Not started |
 | `recent_files.rs` | 164 | A · Shell | Not started |
 | `recorder.rs` | 886 | — (logic, reused as is) | Reused unchanged |
@@ -90,7 +90,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `scripter.rs` | 322 | — (logic, reused as is) | Reused unchanged |
 | `side_panes.rs` | 81 | A · Shell | Not started |
 | `signature_track.rs` | 251 | — (logic, reused as is) | Reused unchanged |
-| `slint_ui.rs` | 917 | D/E/F (check) | Not started |
+| `slint_ui.rs` | 917 | D/E/F (check) | Partial: five looks, Settings Appearance + Audio, `--slint-shot` pictures. Missing: plug-in faces (D), dock screens (E/C) |
 | `smart_tempo.rs` | 873 | B · Arrange | Not started |
 | `soundfonts.rs` | 166 | — (logic, reused as is) | Reused unchanged |
 | `space_designer_ui.rs` | 2118 | D/E/F (check) | Not started |

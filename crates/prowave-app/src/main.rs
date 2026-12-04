@@ -3344,8 +3344,19 @@ fn main() -> eframe::Result {
     // `--slint [project]`: the round-3 test front end, drawn by Slint instead of egui.
     #[cfg(feature = "slint-ui")]
     if let Some(at) = all_args.iter().position(|a| a == "--slint") {
-        let path = all_args.get(at + 1).map(std::path::PathBuf::from);
-        std::process::exit(slint_ui::run(path));
+        let arg = |k: usize| {
+            all_args
+                .get(k)
+                .filter(|a| !a.to_string_lossy().starts_with("--"))
+                .map(std::path::PathBuf::from)
+        };
+        let path = arg(at + 1);
+        // `--slint-shot <png>`: draw one frame, save it, quit (Team QA's picture check).
+        let shot = all_args
+            .iter()
+            .position(|a| a == "--slint-shot")
+            .and_then(|k| arg(k + 1));
+        std::process::exit(slint_ui::run(path, shot));
     }
     project_io::remove_stale_media(std::time::Duration::from_secs(7 * 24 * 3600));
     let mut viewport = egui::ViewportBuilder::default()

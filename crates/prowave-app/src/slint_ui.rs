@@ -38,6 +38,12 @@ struct State {
     reports: Vec<ImportReportWindow>,
     settings: Option<SettingsWindow>,
     name: String,
+    /// Settings > Audio (Team F): the devices and buffer sizes to cycle through, the choice in
+    /// use, and the last restart error (shown in the page and in the status line).
+    devices: Vec<prowave_engine::OutputDevice>,
+    buffers: Vec<u32>,
+    audio_prefs: crate::audio_prefs::AudioPrefs,
+    audio_error: Option<String>,
 }
 
 /// The insert a strip index (`-1` = Stereo Out) and slot name.
@@ -364,45 +370,104 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
     rows
 }
 
+/// The Slint look ids follow `palette.rs`'s `PaletteId::ALL` order: Horizon, Dark, Light,
+/// Black, Pro Wave Classic. The egui window and the Slint one share the same choice (and the
+/// same `appearance.txt` line), so switching here switches the whole app.
+fn look_id(look: i32) -> crate::palette::PaletteId {
+    crate::palette::PaletteId::ALL[(look.max(0) as usize).min(LOOK_COUNT - 1)]
+}
+
+/// The index of `id` in the look list.
+fn look_index(id: crate::palette::PaletteId) -> i32 {
+    crate::palette::PaletteId::ALL
+        .iter()
+        .position(|p| *p == id)
+        .unwrap_or(0) as i32
+}
+
+/// The number of looks the Slint window offers (all of `palette.rs`).
+const LOOK_COUNT: usize = 5;
+
+fn look_colour(c: egui::Color32) -> Color {
+    Color::from_argb_u8(c.a(), c.r(), c.g(), c.b())
+}
+
+fn look_names() -> ModelRc<slint::SharedString> {
+    ModelRc::new(VecModel::from(
+        crate::palette::PaletteId::ALL
+            .iter()
+            .map(|p| slint::SharedString::from(p.name()))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// Ink for a look card: light text on a dark ground, dark text on a light one.
+fn look_ink() -> ModelRc<Color> {
+    let mut out = Vec::new();
+    for id in crate::palette::PaletteId::ALL {
+        let a = crate::palette::palette_for(id).app;
+        let lum = (0.2126 * a.r() as f32 + 0.7152 * a.g() as f32 + 0.0722 * a.b() as f32) / 255.0;
+        out.push(if lum > 0.55 {
+            Color::from_rgb_u8(0x0b, 0x10, 0x18)
+        } else {
+            Color::from_rgb_u8(0xee, 0xf2, 0xf8)
+        });
+    }
+    ModelRc::new(VecModel::from(out))
+}
+
+fn look_swatches() -> (ModelRc<Color>, ModelRc<Color>, ModelRc<Color>) {
+    let mut ground = Vec::new();
+    let mut panel = Vec::new();
+    let mut accent = Vec::new();
+    for id in crate::palette::PaletteId::ALL {
+        let p = crate::palette::palette_for(id);
+        ground.push(look_colour(p.app));
+        panel.push(look_colour(p.panel));
+        accent.push(look_colour(p.accent));
+    }
+    (
+        ModelRc::new(VecModel::from(ground)),
+        ModelRc::new(VecModel::from(panel)),
+        ModelRc::new(VecModel::from(accent)),
+    )
+}
+
 macro_rules! apply_look_to {
     ($ui:expr, $look:expr) => {{
     let look: i32 = $look;
+    let id = look_id(look);
+    let p = crate::palette::palette_for(id);
     let th = $ui.global::<Theme>();
-    let c = |x: u32| Color::from_argb_encoded(0xff00_0000 | x);
-    if look == 1 {
-        // Classic: the grey, flat look Pro Wave had before the design rounds.
-        th.set_ground(c(0x2b2b2b));
-        th.set_panel(c(0x3a3a3c));
-        th.set_panel2(c(0x3e3e3e));
-        th.set_raised(c(0x474747));
-        th.set_control(c(0x5a5a5c));
-        th.set_control_hi(c(0x6a6a6c));
-        th.set_line(Color::from_argb_u8(255, 0x22, 0x22, 0x22));
-        th.set_line_strong(Color::from_argb_u8(255, 0x55, 0x55, 0x55));
-        th.set_text(c(0xdcdcdc));
-        th.set_muted(c(0x969696));
-        th.set_faint(c(0x7a7a7a));
-        th.set_accent(c(0x2f6fd8));
-        th.set_accent_ink(c(0xdcdcdc));
-        th.set_radius(4.0);
-        th.set_gutter(4.0);
+    th.set_ground(look_colour(p.app));
+    th.set_panel(look_colour(p.panel));
+    th.set_panel2(look_colour(p.bar));
+    th.set_raised(look_colour(p.raise_));
+    th.set_control(look_colour(p.ctrl));
+    th.set_control_hi(look_colour(p.ctrl_hi));
+    th.set_line(look_colour(p.hair));
+    th.set_line_strong(look_colour(p.hair2));
+    th.set_text(look_colour(p.text));
+    th.set_muted(look_colour(p.label));
+    th.set_faint(look_colour(p.dim));
+    th.set_accent(look_colour(p.accent));
+    // Ink on an accent fill: dark on a light accent (Horizon), white on a dark one (Light's
+    // deeper blue and the rest).
+    let a = p.accent;
+    let lum = (0.2126 * a.r() as f32 + 0.7152 * a.g() as f32 + 0.0722 * a.b() as f32) / 255.0;
+    th.set_accent_ink(if lum > 0.55 {
+        Color::from_rgb_u8(0x06, 0x10, 0x1f)
     } else {
-        th.set_ground(c(0x07080b));
-        th.set_panel(c(0x0f1116));
-        th.set_panel2(c(0x12151b));
-        th.set_raised(c(0x161920));
-        th.set_control(c(0x1d2129));
-        th.set_control_hi(c(0x262b35));
-        th.set_line(Color::from_argb_u8(0x14, 255, 255, 255));
-        th.set_line_strong(Color::from_argb_u8(0x24, 255, 255, 255));
-        th.set_text(c(0xe9ecf2));
-        th.set_muted(c(0x8b93a5));
-        th.set_faint(c(0x5a6172));
-        th.set_accent(c(0x6ea8ff));
-        th.set_accent_ink(c(0x06101f));
-        th.set_radius(14.0);
-        th.set_gutter(10.0);
-    }
+        Color::from_rgb_u8(0xff, 0xff, 0xff)
+    });
+    // Horizon floats (14 px), Classic is square (4 px), the older palettes sit between.
+    let (radius, gutter) = match id {
+        crate::palette::PaletteId::Horizon => (14.0, 10.0),
+        crate::palette::PaletteId::Classic => (4.0, 4.0),
+        _ => (12.0, 10.0),
+    };
+    th.set_radius(radius);
+    th.set_gutter(gutter);
     }};
 }
 
@@ -431,16 +496,99 @@ fn position_text(p: &Project) -> String {
     format!("{bar} . {beat} . {sixteenth} . {ticks:03}")
 }
 
-pub fn run(path: Option<PathBuf>) -> i32 {
+/// What Settings > Audio shows: the device and buffer in use, the rate and latency from the
+/// running engine, and the last error from a restart.
+fn fill_audio_props(w: &SettingsWindow, s: &mut State) {
+    let info = s.sync.as_mut().map(|sync| sync.audio_info());
+    let device_name = s
+        .audio_prefs
+        .device
+        .as_deref()
+        .and_then(|id| s.devices.iter().find(|d| d.id == id))
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| "System Default".to_string());
+    let buffer = info
+        .as_ref()
+        .and_then(|i| i.buffer_frames)
+        .or(s.audio_prefs.buffer)
+        .map_or_else(|| "Default".to_string(), |n| n.to_string());
+    let rate = info
+        .as_ref()
+        .map_or_else(|| "—".to_string(), |i| format!("{} Hz", i.sample_rate));
+    let latency = info
+        .as_ref()
+        .and_then(|i| i.output_latency_us)
+        .map_or_else(|| "—".to_string(), |us| format!("{:.1} ms", us as f64 / 1000.0));
+    w.set_audio_device(device_name.into());
+    w.set_audio_buffer(buffer.into());
+    w.set_audio_rate(rate.into());
+    w.set_audio_latency(latency.into());
+    w.set_audio_error(s.audio_error.clone().unwrap_or_default().into());
+}
+
+/// Reopens the output on `prefs` (Settings > Audio), keeping the project. The old engine is
+/// dropped after the new one opens, so a refused device leaves the current one playing.
+fn restart_audio(s: &mut State, prefs: &crate::audio_prefs::AudioPrefs) {
+    match crate::open_output(prefs) {
+        Ok((engine, _)) => {
+            s.project.playing = false;
+            s.holds.iter_mut().for_each(|h| *h = 0.0);
+            s.sync = Some(EngineSync::new(engine, &s.project));
+            s.audio_prefs = prefs.clone();
+            prefs.save();
+            s.devices = prowave_engine::output_devices();
+            s.buffers = prowave_engine::buffer_choices(prowave_engine::buffer_range(
+                prefs.device.as_deref(),
+            ));
+            s.audio_error = None;
+        }
+        Err(e) => {
+            s.audio_error = Some(format!(
+                "Cannot use that audio output: {e}. The current output keeps playing."
+            ));
+        }
+    }
+}
+
+/// Saves one window's picture for the QA runs (Teams check a screen against the boards).
+fn save_window_png(window: &slint::Window, out: &std::path::Path) {
+    match window.take_snapshot() {
+        Ok(buf) => {
+            let pixels: Vec<u8> = buf
+                .as_slice()
+                .iter()
+                .flat_map(|p| [p.r, p.g, p.b, p.a])
+                .collect();
+            if let Err(e) = image::save_buffer(
+                out,
+                &pixels,
+                buf.width(),
+                buf.height(),
+                image::ColorType::Rgba8,
+            ) {
+                eprintln!("snapshot not saved: {e}");
+            }
+        }
+        Err(e) => eprintln!("snapshot failed: {e}"),
+    }
+}
+
+pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     crate::hosted_plugins::scan(false);
     let ctx = egui::Context::default();
     let (project, name, mut status) = load(path, &ctx);
+    // A picture run (Team QA) needs no sound card: it only holds the window still for one
+    // snapshot, so it never opens the output and never makes noise.
     let prefs = crate::audio_prefs::AudioPrefs::load();
-    let sync = match crate::open_output(&prefs) {
-        Ok((engine, _)) => Some(EngineSync::new(engine, &project)),
-        Err(e) => {
-            status = format!("No sound: {e}. The window still works.");
-            None
+    let sync = if shot.is_some() {
+        None
+    } else {
+        match crate::open_output(&prefs) {
+            Ok((engine, _)) => Some(EngineSync::new(engine, &project)),
+            Err(e) => {
+                status = format!("No sound: {e}. The window still works.");
+                None
+            }
         }
     };
     let ui = match MainWindow::new() {
@@ -459,13 +607,22 @@ pub fn run(path: Option<PathBuf>) -> i32 {
         solo_all: None,
         bypass_all: None,
         disable_all: None,
-        look: 0,
+        look: look_index(crate::palette::current()),
         fx_windows: Vec::new(),
         reports: Vec::new(),
         settings: None,
         name: name.clone(),
+        devices: prowave_engine::output_devices(),
+        buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
+            prefs.device.as_deref(),
+        )),
+        audio_prefs: prefs.clone(),
+        audio_error: None,
     }));
-    apply_look_main(&ui, 0);
+    let look = state.borrow().look;
+    apply_look_main(&ui, look);
+    ui.set_look_names(look_names());
+    ui.set_look(look);
     ui.set_project_name(name.into());
     ui.set_status(status.into());
     ui.set_has_import_report(LAST_REPORT.with(|r| r.borrow().is_some()));
@@ -498,6 +655,8 @@ pub fn run(path: Option<PathBuf>) -> i32 {
                     if let Ok(mut s) = st2.try_borrow_mut() {
                         s.look = l;
                     }
+                    // The same choice as the egui window's Settings > Appearance, saved.
+                    crate::palette::set(look_id(l));
                     if let Some(ui) = weak2.upgrade() {
                         apply_look_main(&ui, l);
                         ui.set_look(l);
@@ -509,6 +668,46 @@ pub fn run(path: Option<PathBuf>) -> i32 {
                 });
                 apply_look_settings(&w, look);
                 w.set_look(look);
+                let (ground, panel, accent) = look_swatches();
+                w.set_look_names(look_names());
+                w.set_look_ground(ground);
+                w.set_look_panel(panel);
+                w.set_look_accent(accent);
+                w.set_look_ink(look_ink());
+                fill_audio_props(&w, &mut s);
+                // Settings > Audio: click a value to step through the choices; each one
+                // reopens the output (the engine restarts, as the egui Settings does).
+                let ww_dev = w.as_weak();
+                let st_dev = st.clone();
+                w.on_cycle_device(move || {
+                    let mut s = st_dev.borrow_mut();
+                    let prefs = s.audio_prefs.clone();
+                    let mut ids: Vec<Option<String>> = vec![None];
+                    ids.extend(s.devices.iter().map(|d| Some(d.id.clone())));
+                    let cur = ids.iter().position(|id| *id == prefs.device).unwrap_or(0);
+                    let next = ids[(cur + 1) % ids.len()].clone();
+                    let range = prowave_engine::buffer_range(next.as_deref());
+                    let new_prefs = prefs.with_device(next, range);
+                    restart_audio(&mut s, &new_prefs);
+                    if let Some(w) = ww_dev.upgrade() {
+                        fill_audio_props(&w, &mut s);
+                    }
+                });
+                let ww_buf = w.as_weak();
+                let st_buf = st.clone();
+                w.on_cycle_buffer(move || {
+                    let mut s = st_buf.borrow_mut();
+                    let prefs = s.audio_prefs.clone();
+                    let mut choices: Vec<Option<u32>> = vec![None];
+                    choices.extend(s.buffers.iter().copied().map(Some));
+                    let cur = choices.iter().position(|b| *b == prefs.buffer).unwrap_or(0);
+                    let next = choices[(cur + 1) % choices.len()];
+                    let new_prefs = prefs.with_buffer(next);
+                    restart_audio(&mut s, &new_prefs);
+                    if let Some(w) = ww_buf.upgrade() {
+                        fill_audio_props(&w, &mut s);
+                    }
+                });
                 s.settings = Some(w);
             }
             if let Some(w) = &s.settings {
@@ -551,6 +750,7 @@ pub fn run(path: Option<PathBuf>) -> i32 {
         let weak = ui.as_weak();
         ui.on_set_look(move |look| {
             st.borrow_mut().look = look;
+            crate::palette::set(look_id(look));
             if let Some(ui) = weak.upgrade() {
                 apply_look_main(&ui, look);
                 ui.set_look(look);
@@ -908,6 +1108,48 @@ pub fn run(path: Option<PathBuf>) -> i32 {
                 ui.set_tracks(tracks_model(&s.project, sel));
             }
         });
+    }
+    // `--slint-shot <png>`: one frame, saved, then quit. Used to compare a screen against the
+    // round-3 boards in both Horizon and Classic (and the Dark, Light and Black palettes).
+    // `PROWAVE_SLINT_OPEN=settings`: open the Settings window before the shot, so Team F's
+    // boards can be checked without a hand on the mouse.
+    let open = std::env::var("PROWAVE_SLINT_OPEN").ok();
+    if open.as_deref() == Some("settings") {
+        ui.invoke_open_settings();
+        if std::env::var("PROWAVE_SLINT_PAGE").as_deref() == Ok("audio") {
+            if let Ok(s) = state.try_borrow() {
+                if let Some(w) = s.settings.as_ref() {
+                    w.set_page(2);
+                }
+            }
+        }
+    }
+    if let Some(out) = shot {
+        let weak = ui.as_weak();
+        let shot_state = state.clone();
+        let timer = Timer::default();
+        timer.start(
+            TimerMode::SingleShot,
+            std::time::Duration::from_millis(900),
+            move || {
+                let settings_shot = open.as_deref() == Some("settings");
+                if let Ok(s) = shot_state.try_borrow() {
+                    if settings_shot {
+                        if let Some(w) = s.settings.as_ref() {
+                            save_window_png(w.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
+                    }
+                }
+                if let Some(ui) = weak.upgrade() {
+                    save_window_png(ui.window(), &out);
+                }
+                let _ = slint::quit_event_loop();
+            },
+        );
+        // The timer lives in this scope; leaking it keeps it firing after the event loop starts.
+        std::mem::forget(timer);
     }
     match ui.run() {
         Ok(()) => 0,
