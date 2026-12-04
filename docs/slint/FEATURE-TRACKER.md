@@ -49,7 +49,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `ir_files.rs` | 250 | — (logic, reused as is) | Reused unchanged |
 | `library.rs` | 724 | A · Shell | Not started |
 | `logic_project.rs` | 2968 | F · Dialogs & settings | Works: import + colour-coded Import Report window (levels guessed from words; give lines a status) |
-| `main.rs` | 4287 | A · Shell | Partial: transport, frame loop, Open, Save / Save As (Cmd-S, Shift-Cmd-S, Save pill), undo/redo (Cmd-Z, Shift-Cmd-Z), a Menu button with File/Edit/View/Look entries, `--slint-shot`. Missing: a native macOS menu bar, recording, bounce, MIDI in/out, updater |
+| `main.rs` | 4287 | A · Shell | Partial: transport, frame loop, Open, Save / Save As (Cmd-S, Shift-Cmd-S, Save pill), undo/redo (Cmd-Z, Shift-Cmd-Z), a Menu button with File/Edit/View/Look entries, Bounce Project (Cmd-B: asks where, runs bounce::Bounce, writes WAV/FLAC through the same code as the egui window, status line reports the file), `--slint-shot`. Missing: a native macOS menu bar, recording, MIDI in/out, updater |
 | `marker_track.rs` | 225 | — (logic, reused as is) | Reused unchanged |
 | `menus.rs` | 1974 | A · Shell | Not started |
 | `midi_file.rs` | 1518 | — (logic, reused as is) | Reused unchanged |

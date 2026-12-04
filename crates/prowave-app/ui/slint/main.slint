@@ -583,6 +583,7 @@ export component MainWindow inherits Window {
     callback save-as();
     callback undo();
     callback redo();
+    callback bounce();
     callback open-plug(int, int);
     callback insert-menu(int, int);
     callback insert-action(int, int);
@@ -619,6 +620,7 @@ export component MainWindow inherits Window {
                 if (e.text == "t" || e.text == "T") { if (root.sel-track >= 0 && root.sel-region >= 0) { root.split-region(root.sel-track, root.sel-region); } return accept; }
                 if (e.modifiers.shift && (e.text == "s" || e.text == "S")) { root.save-as(); return accept; }
                 if (e.text == "s" || e.text == "S") { root.save(); return accept; }
+                if (e.text == "b" || e.text == "B") { root.bounce(); return accept; }
                 if (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.redo(); return accept; }
                 if (e.text == "z" || e.text == "Z") { root.undo(); return accept; }
             }
@@ -823,6 +825,7 @@ export component MainWindow inherits Window {
             MenuItem { label: "Open..."; key: "Cmd-O"; picked => { root.menu-open = false; root.open-file(); } }
             MenuItem { label: "Save"; key: "Cmd-S"; picked => { root.menu-open = false; root.save(); } }
             MenuItem { label: "Save As..."; key: "Shift-Cmd-S"; picked => { root.menu-open = false; root.save-as(); } }
+            MenuItem { label: "Bounce Project..."; key: "Cmd-B"; picked => { root.menu-open = false; root.bounce(); } }
             Rectangle { height: 1px; background: Theme.line; }
             MenuItem { label: "Undo"; key: "Cmd-Z"; picked => { root.menu-open = false; root.undo(); } }
             MenuItem { label: "Redo"; key: "Shift-Cmd-Z"; picked => { root.menu-open = false; root.redo(); } }

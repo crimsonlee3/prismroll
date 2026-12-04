@@ -40,7 +40,8 @@ everything; both build from the same crate.
 - Feature flag: `slint-ui` (off by default, so the normal `--offline` build is unchanged)
 
 Shell keys in the Slint window: Space play/stop, X dock, Cmd-S Save, Shift-Cmd-S Save As,
-Cmd-Z undo, Shift-Cmd-Z redo (the egui window's same history).
+Cmd-Z undo, Shift-Cmd-Z redo (the egui window's same history), Cmd-B Bounce Project (needs an
+audio output, so not from a --slint-shot run).
 
 Pictures for QA: [`QA-PICTURES.md`](QA-PICTURES.md) lists the current set and how to retake them.
 The switches (no sound card, one frame, then quit; Horizon by default):

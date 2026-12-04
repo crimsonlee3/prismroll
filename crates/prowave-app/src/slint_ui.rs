@@ -72,6 +72,8 @@ struct State {
     sel_track: i32,
     sel_region: i32,
     wave_poll: u32,
+    /// The bounce in progress, if any.
+    bounce: Option<crate::bounce::Bounce>,
     /// How many tracks up/down the dragged region has been taken.
     region_drag_tracks: i32,
     /// The selected note in the piano roll and the note being dragged:
@@ -1539,6 +1541,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         sel_track: -1,
         sel_region: -1,
         wave_poll: 0,
+        bounce: None,
         region_drag_tracks: 0,
         note_sel: -1,
         note_drag: None,
@@ -2288,6 +2291,69 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             s.tracks_dirty = true;
         });
         let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_bounce(move || {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                if s.bounce.is_some() {
+                    return;
+                }
+                // The section: the cycle, or the whole project to the last region's end.
+                let (start, end) = if s.project.cycle {
+                    (s.project.cycle_start, s.project.cycle_end)
+                } else {
+                    let end = s
+                        .project
+                        .tracks
+                        .iter()
+                        .flat_map(|t| t.regions.iter())
+                        .map(|r| s.project.region_end_beats(r))
+                        .fold(0.0, f64::max);
+                    (0.0, end)
+                };
+                if end <= start {
+                    return;
+                }
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("WAV", &["wav", "WAV"])
+                    .add_filter("FLAC", &["flac", "FLAC"])
+                    .set_file_name(format!("{}.wav", s.project.name))
+                    .save_file()
+                else {
+                    return;
+                };
+                let path = if path.extension().is_none() {
+                    path.with_extension("wav")
+                } else {
+                    path
+                };
+                let Some(sync) = s.sync.as_mut() else {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_status("cannot bounce: there is no audio output".into());
+                    }
+                    return;
+                };
+                match crate::bounce::Bounce::start(&mut sync.engine, &mut s.project, start, end, path)
+                {
+                    Ok(running) => {
+                        s.bounce = Some(running);
+                        if let Some(sync) = s.sync.as_mut() {
+                            sync.set_live_suspended(true);
+                            sync.sync(&mut s.project);
+                        }
+                        if let Some(ui) = weak.upgrade() {
+                            ui.set_status("bouncing...".into());
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.set_status(e.into());
+                        }
+                    }
+                }
+            }
+        });
+        let st = state.clone();
         ui.on_redo(move || {
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
@@ -2925,6 +2991,31 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                     None => {
                         s.eq_windows.remove(e);
+                    }
+                }
+            }
+            // A bounce stops when the transport reaches its end; then the file is written.
+            if s.bounce.is_some() {
+                let done = !s
+                    .bounce
+                    .as_ref()
+                    .is_some_and(|b| b.poll(&s.project));
+                if done {
+                    let finished = s.bounce.take();
+                    if let Some(bounce) = finished {
+                        let result = match s.sync.as_mut() {
+                            Some(sync) => bounce.finish(&mut sync.engine, &mut s.project, true),
+                            None => Ok(None),
+                        };
+                        if let Some(sync) = s.sync.as_mut() {
+                            sync.set_live_suspended(false);
+                        }
+                        let message = match result {
+                            Ok(Some(f)) => format!("bounced {}", f.path.display()),
+                            Ok(None) => "bounce stopped".to_string(),
+                            Err(e) => e,
+                        };
+                        ui.set_status(message.into());
                     }
                 }
             }
