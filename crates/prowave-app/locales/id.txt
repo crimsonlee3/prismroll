@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = Resolusi spektral {}, {} sampel
 Appearance = Tampilan
 Black = Hitam
 Pro Wave Classic = Pro Wave Classic
+Horizon = Horizon
 Colour Mixer Strips by Track = Warnai strip mixer sesuai warna track
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Badan strip memakai warna track 13%, pelat nama 25%. Aktif secara bawaan di Hitam.
 Key = Nada

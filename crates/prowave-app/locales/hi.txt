@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = स्पेक्ट्रल 
 Appearance = रूप-रंग
 Black = काला
 Pro Wave Classic = प्रो वेव क्लासिक
+Horizon = होराइज़न
 Colour Mixer Strips by Track = ट्रैक रंग के अनुसार मिक्सर स्ट्रिप रंगें
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = स्ट्रिप बॉडी ट्रैक रंग का 13%, नेम प्लेट 25% लेती है। काला में डिफ़ॉल्ट रूप से चालू।
 Key = कुंजी

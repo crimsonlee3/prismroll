@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = Spektrale {} Auflösung, {} Sam
 Appearance = Darstellung
 Black = Schwarz
 Pro Wave Classic = Pro Wave Classic
+Horizon = Horizon
 Colour Mixer Strips by Track = Mixer-Kanalzüge nach Tonspurfarbe einfärben
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Der Kanalzug nimmt die Tonspurfarbe zu 13 %, das Namensschild zu 25 %. In Schwarz standardmäßig an.
 Key = Tonart

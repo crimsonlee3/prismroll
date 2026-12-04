@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = Спектральна розд
 Appearance = Вигляд
 Black = Чорний
 Pro Wave Classic = Pro Wave Classic
+Horizon = Горизонт
 Colour Mixer Strips by Track = Забарвлювати смуги мікшера за кольором доріжки
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Тіло смуги бере колір доріжки на 13 %, табличка назви — на 25 %. У чорній темі ввімкнено за замовчуванням.
 Key = Тональність

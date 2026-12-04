@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = Rozdzielczość spektralna {}, 
 Appearance = Wygląd
 Black = Czarny
 Pro Wave Classic = Pro Wave Classic
+Horizon = Horizon
 Colour Mixer Strips by Track = Koloruj paski miksera według koloru ścieżki
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Korpus paska przyjmuje kolor ścieżki w 13 %, tabliczka nazwy w 25 %. Domyślnie włączone w Czarnym.
 Key = Tonacja

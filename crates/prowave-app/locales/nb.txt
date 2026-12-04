@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = Spektral {} oppløsning, {} sam
 Appearance = Utseende
 Black = Svart
 Pro Wave Classic = Pro Wave Classic
+Horizon = Horizon
 Colour Mixer Strips by Track = Fargelegg mikserstriper etter sporfarge
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Stripens kropp tar sporfargen ved 13 %, navneplaten 25 %. På som standard i Svart.
 Key = Toneart

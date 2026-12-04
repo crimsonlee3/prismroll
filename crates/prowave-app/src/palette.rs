@@ -1,6 +1,6 @@
-//! The main window's four palettes — Dark, Light, Black (night mode) and **Pro Wave Classic**
-//! (the app's own look before the design pass) — and the coloured mixer setting (design handoff
-//! 2, §2 and §8b E9).
+//! The main window's five palettes — Dark, Light, Black (night mode), **Pro Wave Classic**
+//! (the app's own look before the design pass) and **Horizon** (the round-3 design) — and the
+//! coloured mixer setting (design handoff 2, §2 and §8b E9).
 //!
 //! The three design palettes' numbers are the design's, token for token (`claude/plugin-design/
 //! round2/generators/gen4_main.py`, `PAL`): the generator wins where the handoff's table and the
@@ -21,7 +21,7 @@ use egui::Color32;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Once;
 
-/// Which of the four palettes the app draws in. "Night mode" is [`PaletteId::Black`];
+/// Which of the five palettes the app draws in. "Night mode" is [`PaletteId::Black`];
 /// [`PaletteId::Classic`] is the app's own look from before the design pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaletteId {
@@ -30,10 +30,14 @@ pub enum PaletteId {
     Black,
     /// The original Pro Wave look (the app before the design rounds), recovered from git.
     Classic,
+    /// The round-3 look: graphite surfaces, panels floating on a 12 px gutter, one blue accent.
+    /// Declared last so the number saved for the older palettes does not change.
+    Horizon,
 }
 
 impl PaletteId {
-    pub const ALL: [PaletteId; 4] = [
+    pub const ALL: [PaletteId; 5] = [
+        PaletteId::Horizon,
         PaletteId::Dark,
         PaletteId::Light,
         PaletteId::Black,
@@ -47,6 +51,7 @@ impl PaletteId {
             Self::Light => "Light",
             Self::Black => "Black",
             Self::Classic => "Pro Wave Classic",
+            Self::Horizon => "Horizon",
         }
     }
 
@@ -57,6 +62,7 @@ impl PaletteId {
             Self::Light => "light",
             Self::Black => "black",
             Self::Classic => "classic",
+            Self::Horizon => "horizon",
         }
     }
 
@@ -68,6 +74,8 @@ impl PaletteId {
             "black" | "night" => Some(Self::Black),
             // "og" is how Traven asks for the original look; the picture scripts may pass it.
             "classic" | "og" | "pro wave classic" => Some(Self::Classic),
+            // The round-3 boards call it Horizon; "round 3" and "r3" are how the design notes do.
+            "horizon" | "round 3" | "round3" | "r3" => Some(Self::Horizon),
             _ => None,
         }
     }
@@ -334,6 +342,42 @@ pub const CLASSIC: Palette = Palette {
     shadow: rgba(255, 255, 255, 0),
 };
 
+/// **Horizon**, the round-3 look (`claude/plugin-design/round3`, `common.py`): near-black
+/// graphite ground, panels one step up, controls two steps up, one hairline per edge, a single
+/// blue accent. Text and label keep the design system's contrast: label on a panel is 6.1:1,
+/// and on every tinted coloured-mixer body it stays above 5.2:1 (see the strip test below).
+pub const HORIZON: Palette = Palette {
+    app: rgb(0x07, 0x08, 0x0b),
+    bar: rgb(0x0f, 0x11, 0x16),
+    panel: rgb(0x0f, 0x11, 0x16),
+    raise_: rgb(0x16, 0x19, 0x20),
+    ctrl: rgb(0x1d, 0x21, 0x29),
+    ctrl_hi: rgb(0x26, 0x2b, 0x35),
+    well: rgb(0x07, 0x08, 0x0b),
+    hair: rgba(255, 255, 255, 18),
+    hair2: rgba(255, 255, 255, 31),
+    text: rgb(0xe9, 0xec, 0xf2),
+    label: rgb(0x8b, 0x93, 0xa5),
+    dim: rgb(0x5a, 0x61, 0x72),
+    accent: rgb(0x6e, 0xa8, 0xff),
+    accent_text: rgb(0xa9, 0xcb, 0xff),
+    sel: rgba(110, 168, 255, 36),
+    hover: rgba(255, 255, 255, 9),
+    lane: rgb(0x0b, 0x0d, 0x12),
+    lane_alt: rgb(0x0d, 0x0f, 0x14),
+    lcd_top: rgb(0x07, 0x08, 0x0b),
+    lcd_bottom: rgb(0x0b, 0x0d, 0x12),
+    region_a: 0.24,
+    region_h: 0.60,
+    region_txt: rgb(0x07, 0x08, 0x0b),
+    slot: rgba(110, 168, 255, 46),
+    slot_bd: rgba(110, 168, 255, 97),
+    slot_e: rgba(255, 255, 255, 9),
+    read_text: rgb(0x5e, 0xe3, 0xa8),
+    monitor_text: rgb(0xff, 0xc1, 0x5e),
+    shadow: rgba(255, 255, 255, 8),
+};
+
 /// The colour set of `id` (also how tests reach a palette without touching the global).
 pub fn palette_for(id: PaletteId) -> &'static Palette {
     match id {
@@ -341,6 +385,7 @@ pub fn palette_for(id: PaletteId) -> &'static Palette {
         PaletteId::Light => &LIGHT,
         PaletteId::Black => &BLACK,
         PaletteId::Classic => &CLASSIC,
+        PaletteId::Horizon => &HORIZON,
     }
 }
 
@@ -390,6 +435,7 @@ pub fn current() -> PaletteId {
         1 => PaletteId::Light,
         2 => PaletteId::Black,
         3 => PaletteId::Classic,
+        4 => PaletteId::Horizon,
         _ => PaletteId::Dark,
     }
 }
@@ -417,7 +463,7 @@ pub fn set(id: PaletteId) {
         PALETTE.store(id as u8, Ordering::Relaxed);
         GENERATION.fetch_add(1, Ordering::Relaxed);
         // The plug-in windows follow the application theme. The plug-in family has a dark and
-        // a light theme; Dark, Black and Classic are all dark, so they map to the dark one
+        // a light theme; Dark, Black, Classic and Horizon are all dark, so they map to the dark one
         // (the original Pro Wave look was a dark app).
         crate::fx_look::theme::set(id.plugin_theme());
         save();
@@ -517,7 +563,7 @@ pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
 // ---------------------------------------------------------------- the saved choice
 
 const APPEARANCE_FILE: &str = "appearance.txt";
-/// Which palette: 0 = Dark, 1 = Light, 2 = Black, 3 = Classic (the discriminant).
+/// Which palette: 0 = Dark, 1 = Light, 2 = Black, 3 = Classic, 4 = Horizon (the discriminant).
 static PALETTE: AtomicU8 = AtomicU8::new(0);
 /// "Colour strips by track": 0 = let the palette decide, 1 = on, 2 = off.
 static COLOUR_STRIPS: AtomicU8 = AtomicU8::new(0);
@@ -640,7 +686,7 @@ fn keeping(existing: &str, palette: PaletteId, strips: Option<bool>) -> String {
 mod tests {
     use super::*;
 
-    /// The persisted palette round-trips: each of the four ids writes its key and reads back,
+    /// The persisted palette round-trips: each of the five ids writes its key and reads back,
     /// with every colour-strips state, and the old names keep parsing.
     #[test]
     fn the_saved_appearance_reads_back() {
@@ -697,8 +743,8 @@ mod tests {
 
     #[test]
     fn every_palette_has_a_saved_key_and_a_name() {
-        // Four palettes in Settings, each with its own saved key; nothing collides.
-        assert_eq!(PaletteId::ALL.len(), 4);
+        // Five palettes in Settings, each with its own saved key; nothing collides.
+        assert_eq!(PaletteId::ALL.len(), 5);
         for (i, a) in PaletteId::ALL.iter().enumerate() {
             assert_eq!(PaletteId::from_key(a.key()), Some(*a), "{a:?}");
             assert!(!a.name().is_empty());
@@ -708,6 +754,20 @@ mod tests {
             }
         }
         assert_eq!(PaletteId::Classic.name(), "Pro Wave Classic");
+        assert_eq!(PaletteId::Horizon.name(), "Horizon");
+        assert_eq!(PaletteId::from_key("R3"), Some(PaletteId::Horizon));
+        // The saved number of the four older palettes must not move when one is added.
+        assert_eq!(
+            [
+                PaletteId::Dark,
+                PaletteId::Light,
+                PaletteId::Black,
+                PaletteId::Classic,
+                PaletteId::Horizon,
+            ]
+            .map(|p| p as u8),
+            [0, 1, 2, 3, 4]
+        );
     }
 
     #[test]
@@ -854,7 +914,12 @@ mod tests {
     /// app had no coloured strips); its own strips are checked below.
     #[test]
     fn coloured_strips_keep_their_text_readable() {
-        for palette in [PaletteId::Dark, PaletteId::Light, PaletteId::Black] {
+        for palette in [
+            PaletteId::Dark,
+            PaletteId::Light,
+            PaletteId::Black,
+            PaletteId::Horizon,
+        ] {
             let p = palette_for(palette);
             for track in TRACK_COLOURS.iter().copied().chain([AUX, OUT, MASTER, VCA]) {
                 let body = mix_over(track, 0.13, p.app);

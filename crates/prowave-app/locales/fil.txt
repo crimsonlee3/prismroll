@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = {} na resolusyong spectral, {} 
 Appearance = Itsura
 Black = Itim
 Pro Wave Classic = Pro Wave Classic
+Horizon = Horizon
 Colour Mixer Strips by Track = Kulayan ang mga strip ng mixer ayon sa kulay ng track
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = Kinukuha ng katawan ng strip ang kulay ng track sa 13%, ang name plate sa 25%. Naka-on bilang default sa Itim.
 Key = Susi

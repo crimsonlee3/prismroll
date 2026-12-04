@@ -1049,6 +1049,7 @@ Spectral {} resolution, {} samples of latency. = Resolución espectral {}, {} mu
 Appearance = Apariencia
 Black = Negro
 Pro Wave Classic = Pro Wave Clásico
+Horizon = Horizon
 Colour Mixer Strips by Track = Colorear las tiras del mezclador según el color de la pista
 The strip body takes the track colour at 13 %, the name plate 25 %. On by default in Black. = El cuerpo de la tira toma el color de la pista al 13 % y la placa de nombre al 25 %. Activado por defecto en Negro.
 Key = Tonalidad
