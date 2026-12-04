@@ -651,7 +651,8 @@ export component MainWindow inherits Window {
                             Pill { label: "+"; y: 7px; clicked => { root.zoom(1); } }
                         }
                     }
-                    Flickable { content-height: root.tracks.length * 64px;
+                    headers := Flickable { content-height: root.tracks.length * 64px;
+                        flicked => { lanes.content-y = self.content-y; }
                         for t[i] in root.tracks: TrackHeader { y: i * 64px; width: 260px; t: t; index: i;
                             mute => { root.toggle-mute(i); } solo => { root.toggle-solo(i); } rec => { root.toggle-rec(i); } select => { root.selected = i; } }
                     }
@@ -660,6 +661,9 @@ export component MainWindow inherits Window {
                 lanes := Flickable {
                     content-width: root.bars * root.bar-px + 40px;
                     content-height: root.tracks.length * 64px + 34px;
+                    // One scroll for the headers and the lanes (Team B): either one moves both,
+                    // so a track's name stays beside its regions.
+                    flicked => { headers.content-y = self.content-y; }
                     for b in root.bars: Rectangle { x: b * root.bar-px; y: 34px; width: 1px; height: parent.content-height; background: mod(b, 4) == 0 ? #ffffff0e : #ffffff06; }
                     Rectangle { x: 0; y: 0; height: 34px; width: parent.content-width; background: Theme.panel;
                         for b in root.bars: Text { x: b * root.bar-px + 4px; y: 12px; text: b + 1; font-size: 10px; font-family: Theme.mono; color: mod(b, 4) == 0 ? Theme.muted : Theme.faint; }
