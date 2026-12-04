@@ -868,6 +868,19 @@ fn step_rows(p: &Project, sel_track: i32, sel_region: i32) -> (Vec<StepRow>, i32
         )
     });
     let steps = ((beats * 4.0).ceil() as i32).clamp(16, 64);
+    // A Drum Machine track names its lanes by the kit's pads (keys 36..=51), the way Logic's
+    // step editor does; anything else keeps the note name.
+    let kit = p.tracks.get(sel_track.max(0) as usize).and_then(|t| t.drums.clone());
+    let pad_name = |pitch: u8| {
+        kit.as_ref()
+            .and_then(|kit| {
+                (pitch as usize)
+                    .checked_sub(36)
+                    .filter(|i| *i < prowave_engine::drum_machine::PADS)
+                    .map(|i| kit.pads[i].settings.kind.name())
+            })
+            .map_or_else(|| note_name(pitch), str::to_string)
+    };
     let rows = pitches
         .iter()
         .map(|&pitch| {
@@ -882,7 +895,7 @@ fn step_rows(p: &Project, sel_track: i32, sel_region: i32) -> (Vec<StepRow>, i32
                 })
                 .collect::<Vec<bool>>();
             StepRow {
-                name: slint::SharedString::from(note_name(pitch)),
+                name: slint::SharedString::from(pad_name(pitch)),
                 on: ModelRc::new(VecModel::from(on)),
             }
         })
