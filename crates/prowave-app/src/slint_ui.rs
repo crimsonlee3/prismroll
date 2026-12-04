@@ -532,6 +532,8 @@ fn strip_row(
     menu_slot: i32,
     out_name: String,
     sends: Vec<SendView>,
+    auto_mode: i32,
+    auto_text: String,
 ) -> StripData {
     let frac = |x: f32| crate::mixer::db_to_frac(lin_to_db(x).max(-60.0));
     let n = plugs.len();
@@ -542,6 +544,8 @@ fn strip_row(
         menu_slot,
         out_name: out_name.into(),
         sends: ModelRc::new(VecModel::from(sends)),
+        auto_mode,
+        auto_text: auto_text.into(),
         name: name.into(),
         colour: col,
         mono,
@@ -573,6 +577,18 @@ fn strip_row(
         } else {
             format!("R{pan_i}").into()
         },
+    }
+}
+
+/// The one-letter automation mode the strip's pill shows.
+fn auto_short(mode: crate::model::AutoMode) -> &'static str {
+    use crate::model::AutoMode;
+    match mode {
+        AutoMode::Off => "—",
+        AutoMode::Read => "R",
+        AutoMode::Touch => "T",
+        AutoMode::Latch => "L",
+        AutoMode::Write => "W",
     }
 }
 
@@ -654,6 +670,11 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
             menu_for(s, i as i32),
             track_sends(t).0,
             track_sends(t).1,
+            crate::model::AutoMode::ALL
+                .iter()
+                .position(|m| *m == t.auto.mode)
+                .unwrap_or(1) as i32,
+            auto_short(t.auto.mode).to_string(),
         ));
     }
     let m = p.tracks.len();
@@ -676,6 +697,8 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         menu_for(s, -1),
         "Stereo Out".to_string(),
         Vec::new(),
+        0,
+        "—".to_string(),
     ));
     rows
 }
@@ -1740,6 +1763,25 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_send_released(move |_strip, _slot| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
+                s.history.record(&s.project);
+            }
+        });
+    }
+
+    // ---- automation mode (Team C): the strip's pill cycles Off/Read/Touch/Latch/Write
+    {
+        let st = state.clone();
+        ui.on_auto_mode(move |strip| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                    use crate::model::AutoMode;
+                    let index = AutoMode::ALL
+                        .iter()
+                        .position(|m| *m == t.auto.mode)
+                        .unwrap_or(1);
+                    t.auto.mode = AutoMode::ALL[(index + 1) % AutoMode::ALL.len()];
+                }
                 s.history.record(&s.project);
             }
         });

@@ -26,6 +26,7 @@ export struct StripData {
     menu-slot: int,
     plugs: [PlugData], plug-h: length,
     out-name: string, sends: [SendView],
+    auto-mode: int, auto-text: string,
     fader: float, pan: float, mute: bool, solo: bool,
     l: float, r: float, grv: float, balance: float, energy: float,
     vol-text: string, gr-text: string, pk-text: string, rms-text: string, pan-text: string,
@@ -298,6 +299,7 @@ component Strip inherits Rectangle {
     callback send-moved(int, float);
     callback send-pre(int);
     callback send-released(int);
+    callback auto-mode();
     width: 116px;
     border-radius: Theme.radius;
     background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
@@ -410,6 +412,12 @@ component Strip inherits Rectangle {
             Rectangle { width: 30px; height: 20px; border-radius: 6px; background: d.solo ? Theme.solo : Theme.control; border-width: 1px; border-color: Theme.line;
                 Text { text: "S"; font-size: 10px; font-weight: 700; color: d.solo ? #1a1400 : Theme.muted; }
                 TouchArea { clicked => { root.solo(); } mouse-cursor: pointer; } }
+            // Automation mode (Team C): Off, Read, Touch, Latch, Write; click cycles.
+            Rectangle { width: 24px; height: 20px; border-radius: 6px; background: Theme.control; border-width: 1px; border-color: Theme.line;
+                property <color> tint: d.auto-mode == 0 ? Theme.faint : d.auto-mode == 1 ? Theme.ok : d.auto-mode == 2 ? Theme.warn : d.auto-mode == 3 ? Theme.rec : Theme.accent;
+                Text { text: d.auto-text; font-size: 9px; font-weight: 700; color: tint; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                TouchArea { clicked => { root.auto-mode(); } mouse-cursor: pointer; }
+            }
         }
         Rectangle { height: 28px; border-radius: 9px; background: d.colour.with-alpha(0.16);
             HorizontalLayout { padding-left: 9px; padding-right: 6px; spacing: 7px;
@@ -481,6 +489,7 @@ export component MainWindow inherits Window {
     callback send-moved(int, int, float);
     callback send-pre(int, int);
     callback send-released(int, int);
+    callback auto-mode(int);
     callback open-settings();
     callback open-import-report();
     in property <bool> has-import-report;
@@ -618,6 +627,7 @@ export component MainWindow inherits Window {
                         send-moved(k, v) => { root.send-moved(s.index, k, v); }
                         send-pre(k) => { root.send-pre(s.index, k); }
                         send-released(k) => { root.send-released(s.index, k); }
+                        auto-mode => { root.auto-mode(s.index); }
                     }
                 }
             }
