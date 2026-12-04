@@ -1033,7 +1033,7 @@ fn reduction_from(track: &mut ReductionTrack, norm: f32) -> Option<f32> {
 }
 
 /// Gain reduction reported by a hosted compressor, in dB.
-fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
+pub(crate) fn hosted_reduction(p: &Project, i: usize) -> Option<f32> {
     let track = p.tracks.get(i)?;
     for fx in &track.inserts {
         if fx.hosted == 0 || fx.bypass {

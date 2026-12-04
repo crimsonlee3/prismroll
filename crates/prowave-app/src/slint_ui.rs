@@ -345,7 +345,10 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
             t.solo,
             peak,
             lv.rms.get(i).copied().unwrap_or((0.0, 0.0)),
-            lv.gr.get(i).copied().unwrap_or(0.0),
+            // Team C: the stock effects' reduction plus what the hosted plug-ins report, as the
+            // egui mixer adds them.
+            lv.gr.get(i).copied().unwrap_or(0.0)
+                + crate::mixer::hosted_reduction(p, i).unwrap_or(0.0).max(0.0),
             s.holds[i],
         ));
     }
