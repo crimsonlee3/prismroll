@@ -2,6 +2,38 @@
 // curve with eq_response_db; this file is only the face and the drags.
 import { Theme } from "../theme.slint";
 
+// A band value with a slider under it: drag anywhere on the bar to set frequency, gain or Q
+// for the selected band (kind 0, 1, 2 in that order).
+component BandValue inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <float> norm: 0.5;
+    callback step(int, float);
+    height: 58px;
+    VerticalLayout { spacing: 3px; alignment: center;
+        Text { text: root.label; color: Theme.muted; font-size: 9px; font-weight: 600; }
+        Text { text: root.value; color: Theme.text; font-size: 14px; font-family: Theme.mono; }
+        Rectangle { height: 8px; border-radius: 4px; background: Theme.control;
+            Rectangle { width: parent.width * max(0.0, min(1.0, root.norm)); height: parent.height; border-radius: 4px; background: Theme.accent; }
+            TouchArea {
+                mouse-cursor: ew-resize;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        let kind = root.label == "FREQ" ? 0 : (root.label == "GAIN" ? 1 : 2);
+                        root.step(kind, max(0.0, min(1.0, self.mouse-x / self.width)));
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        let kind = root.label == "FREQ" ? 0 : (root.label == "GAIN" ? 1 : 2);
+                        root.step(kind, max(0.0, min(1.0, self.mouse-x / self.width)));
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component ChannelEqWindow inherits Window {
     title: "Channel EQ · " + root.track-name;
     preferred-width: 1160px;
@@ -11,6 +43,9 @@ export component ChannelEqWindow inherits Window {
     in property <bool> bypass;
     in property <int> range: 12;
     in property <string> band-info;
+    in property <float> freq-norm;
+    in property <float> gain-norm;
+    in property <float> q-norm;
     in property <[string]> node-label;
     in property <[float]> node-x;
     in property <[float]> node-y;
@@ -24,6 +59,7 @@ export component ChannelEqWindow inherits Window {
     in property <string> q-text;
     callback select-band(int);
     callback node-moved(int, float, float);
+    callback band-value(int, float);
     callback graph-pressed(float, float);
     callback toggle-bypass();
     callback set-range(int);
@@ -95,18 +131,9 @@ export component ChannelEqWindow inherits Window {
         }
         Rectangle { height: 96px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
             HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 28px; alignment: start;
-                VerticalLayout { width: 200px; spacing: 2px; alignment: center;
-                    Text { text: "FREQ"; color: Theme.muted; font-size: 9px; font-weight: 600; }
-                    Text { text: root.freq-text; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
-                }
-                VerticalLayout { width: 160px; spacing: 2px; alignment: center;
-                    Text { text: "GAIN"; color: Theme.muted; font-size: 9px; font-weight: 600; }
-                    Text { text: root.gain-text; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
-                }
-                VerticalLayout { width: 140px; spacing: 2px; alignment: center;
-                    Text { text: "Q"; color: Theme.muted; font-size: 9px; font-weight: 600; }
-                    Text { text: root.q-text; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
-                }
+                BandValue { width: 200px; label: "FREQ"; value: root.freq-text; norm: root.freq-norm; step(k, v) => { root.band-value(k, v); } }
+                BandValue { width: 160px; label: "GAIN"; value: root.gain-text; norm: root.gain-norm; step(k, v) => { root.band-value(k, v); } }
+                BandValue { width: 140px; label: "Q"; value: root.q-text; norm: root.q-norm; step(k, v) => { root.band-value(k, v); } }
                 Rectangle { horizontal-stretch: 1; }
                 Text { text: "drag a node: frequency and gain · click the graph: pick or add a band"; color: Theme.faint; font-size: 10.5px; vertical-alignment: center; }
             }

@@ -549,7 +549,7 @@ fn refresh_eq(w: &ChannelEqWindow, fx: &crate::model::Insert, ui: &EqUi, sr: f32
             .map(slint::SharedString::from)
             .collect::<Vec<_>>(),
     )));
-    let band = ui.selected.min(slint_fx::BANDS - 1);
+    let band = ui.selected.min(crate::slint_fx::BANDS - 1);
     let base = prowave_engine::eq::index(band, prowave_engine::eq::field::FREQ);
     let gain_base = prowave_engine::eq::index(band, prowave_engine::eq::field::GAIN);
     let q_base = prowave_engine::eq::index(band, prowave_engine::eq::field::Q);
@@ -557,6 +557,9 @@ fn refresh_eq(w: &ChannelEqWindow, fx: &crate::model::Insert, ui: &EqUi, sr: f32
     w.set_freq_text(slint_fx::freq_text(fx.params[base]).into());
     w.set_gain_text(slint_fx::gain_text(fx.params[gain_base]).into());
     w.set_q_text(slint_fx::q_text(fx.params[q_base]).into());
+    w.set_freq_norm(slint_fx::field_norm(prowave_engine::eq::field::FREQ, fx.params[base]));
+    w.set_gain_norm(slint_fx::field_norm(prowave_engine::eq::field::GAIN, fx.params[gain_base]));
+    w.set_q_norm(slint_fx::field_norm(prowave_engine::eq::field::Q, fx.params[q_base]));
     w.set_selected(band as i32);
     w.set_range(ui.range as i32);
     w.set_bypass(fx.bypass);
@@ -2407,6 +2410,27 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         }
                     }
                     repaint_eq(&st_nm, strip, slot, &ui_nm, &ww);
+                });
+                // The FREQ / GAIN / Q sliders under the graph drive the selected band.
+                let ww = w.as_weak();
+                let st_bv = st.clone();
+                let ui_bv = ui.clone();
+                w.on_band_value(move |kind, norm| {
+                    if let Ok(mut s) = st_bv.try_borrow_mut() {
+                        let band = ui_bv.borrow().selected.min(crate::slint_fx::BANDS - 1);
+                        let field = match kind {
+                            0 => prowave_engine::eq::field::FREQ,
+                            1 => prowave_engine::eq::field::GAIN,
+                            _ => prowave_engine::eq::field::Q,
+                        };
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.params[prowave_engine::eq::index(band, field)] =
+                                crate::slint_fx::field_value(field, norm);
+                            fx.params[prowave_engine::eq::index(band, prowave_engine::eq::field::ON)] =
+                                1.0;
+                        }
+                    }
+                    repaint_eq(&st_bv, strip, slot, &ui_bv, &ww);
                 });
                 // Click the graph: select a node under the pointer, else take the first free
                 // band there (a band gains, as the board's add-a-band does).
