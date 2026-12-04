@@ -15,7 +15,7 @@ export { RoutePickerWindow } from "dialogs/route_picker.slint";
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
 
-export struct RegionData { start: float, len: float, name: string }
+export struct RegionData { start: float, len: float, name: string, wave: [float] }
 export struct TrackData {
     name: string, colour: color, kind: string,
     mute: bool, solo: bool, rec: bool, selected: bool,
@@ -158,6 +158,18 @@ component Lane inherits Rectangle {
         for k in 6: Rectangle {
             x: 6px + k * (parent.width - 12px) / 6; y: 22px + mod(k * 7, 14) * 1px;
             width: (parent.width - 12px) / 9; height: 3px; border-radius: 1.5px; background: t.colour.with-alpha(0.7);
+        }
+        // A real waveform for audio regions (Team B): amplitude bars from the file's peak
+        // overview, mirrored around the middle of the region.
+        if rg.wave.length > 0: Rectangle {
+            x: 3px; y: 17px; width: parent.width - 6px; height: parent.height - 21px;
+            for a[k] in rg.wave: Rectangle {
+                x: k * (parent.width / rg.wave.length);
+                width: max(1px, parent.width / rg.wave.length - 0.5px);
+                y: parent.height / 2 - parent.height / 2 * a;
+                height: max(1px, parent.height * a);
+                background: t.colour.with-alpha(0.8);
+            }
         }
         TouchArea {
             mouse-cursor: pointer;

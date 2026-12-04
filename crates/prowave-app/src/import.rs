@@ -4,7 +4,7 @@ use prowave_engine::{AudioError, AudioFile};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-const PEAK_BINS: usize = 4096;
+pub(crate) const PEAK_BINS: usize = 4096;
 
 pub fn is_audio_path(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {

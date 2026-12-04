@@ -58,6 +58,8 @@ saves it; `PROWAVE_SLINT_MENU=<strip>:<slot>` leaves an insert menu open for the
 `PROWAVE_SLINT_OPEN=menu` opens the application menu for one;
 `PROWAVE_SLINT_ROUTE=<strip>:output|send` opens the route picker;
 `PROWAVE_SLINT_SELECT=<track>:<region>` selects a region;
+`PROWAVE_SLINT_NO_DOCK=1` hides the dock and `PROWAVE_SLINT_SHOT_MS=<ms>` waits longer before
+the picture (Logic projects need a few seconds to compute their audio overviews);
 `PROWAVE_SLINT_ADD=<strip>` opens the insert picker for it. The `Theme` global now lives in `ui/slint/theme.slint` so every window can import it
 without a cycle; `main.slint` re-exports it.
 

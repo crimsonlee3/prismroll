@@ -67,6 +67,7 @@ struct State {
     /// The selected region, for the keyboard commands.
     sel_track: i32,
     sel_region: i32,
+    wave_poll: u32,
     tracks_dirty: bool,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
@@ -461,6 +462,53 @@ fn open_import_report(name: &str, keep: &mut Vec<ImportReportWindow>, look: i32)
     keep.push(w);
 }
 
+/// Logic projects arrive with their audio regions' peak overviews empty (the drag-and-drop
+/// importer fills them, the Logic reader does not); start the same background computation for
+/// every region that has a file, so the arrangement can draw a waveform.
+fn fill_missing_peaks(p: &Project) {
+    for t in &p.tracks {
+        for r in &t.regions {
+            let Some(audio) = r.audio.as_ref() else {
+                continue;
+            };
+            if audio.peaks.get().is_some() {
+                continue;
+            }
+            let peaks = audio.peaks.clone();
+            let file = audio.file.clone();
+            std::thread::spawn(move || {
+                if let Ok(v) = file.peaks(crate::import::PEAK_BINS) {
+                    let _ = peaks.set(v);
+                }
+            });
+        }
+    }
+}
+
+/// An audio region's waveform as amplitudes (0..1) across its played part, from the file's
+/// peak overview. Empty until the background overview thread has filled it; the arrangement
+/// draws one bar per amplitude, mirrored around the region's middle.
+fn region_wave(r: &crate::model::Region) -> Vec<f32> {
+    let Some(audio) = r.audio.as_ref() else {
+        return Vec::new();
+    };
+    let Some(peaks) = audio.peaks.get() else {
+        return Vec::new();
+    };
+    let part = r.audio_peaks_part(peaks);
+    if part.is_empty() {
+        return Vec::new();
+    }
+    let n = 120.min(part.len());
+    (0..n)
+        .map(|k| {
+            let i = (k * part.len() / n).min(part.len() - 1);
+            let (lo, hi) = part[i];
+            lo.abs().max(hi.abs()).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
 /// The tracks list for the arrangement. Rebuilt when the project's shape changes.
 fn tracks_model(p: &Project, selected: usize) -> ModelRc<TrackData> {
     let rows: Vec<TrackData> = p
@@ -482,6 +530,7 @@ fn tracks_model(p: &Project, selected: usize) -> ModelRc<TrackData> {
                         start: r.start_bar,
                         len: r.len_bars,
                         name: r.name.as_str().into(),
+                        wave: ModelRc::new(VecModel::from(region_wave(r))),
                     })
                     .collect::<Vec<_>>(),
             )),
@@ -1176,6 +1225,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             }
         }
     };
+    fill_missing_peaks(&project);
     let sample_rate = sync
         .as_mut()
         .map_or(48_000.0, |s| s.audio_info().sample_rate as f32);
@@ -1215,6 +1265,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         region_drag: None,
         sel_track: -1,
         sel_region: -1,
+        wave_poll: 0,
         tracks_dirty: false,
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
@@ -2359,6 +2410,12 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 .flat_map(|t| t.regions.iter().map(|r| r.start_bar + r.len_bars))
                 .fold(16.0f32, f32::max);
             ui.set_bars((end.ceil() as i32 + 4).max(16));
+            // The waveform overviews fill on a background thread after import; a rebuild once a
+            // second lets them appear without a selection change.
+            s.wave_poll = s.wave_poll.wrapping_add(1);
+            if s.wave_poll % 60 == 0 {
+                s.tracks_dirty = true;
+            }
             let sel = ui.get_selected().max(0) as usize;
             if sel != last_selected || s.tracks_dirty {
                 last_selected = sel;
@@ -2414,6 +2471,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let slot: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         ui.invoke_open_plug(strip, slot);
     }
+    if std::env::var_os("PROWAVE_SLINT_NO_DOCK").is_some() {
+        ui.set_show_mixer(false);
+    }
     if open.as_deref() == Some("menu") {
         ui.set_menu_open(true);
     }
@@ -2431,9 +2491,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let weak = ui.as_weak();
         let shot_state = state.clone();
         let timer = Timer::default();
+        let wait = std::env::var("PROWAVE_SLINT_SHOT_MS")
+            .ok()
+            .and_then(|ms| ms.trim().parse::<u64>().ok())
+            .filter(|ms| *ms >= 100)
+            .unwrap_or(900);
         timer.start(
             TimerMode::SingleShot,
-            std::time::Duration::from_millis(900),
+            std::time::Duration::from_millis(wait),
             move || {
                 let settings_shot = open.as_deref() == Some("settings");
                 if let Ok(s) = shot_state.try_borrow() {
