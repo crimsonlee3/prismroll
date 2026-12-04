@@ -58,9 +58,10 @@ struct State {
     comp_windows: Vec<CompOpen>,
     /// The insert whose menu is open (strip, slot), if any.
     insert_menu: Option<(i32, usize)>,
-    /// The insert picker window, and the strip it will insert into.
+    /// The insert picker window, the strip it will insert into, and its rows.
     picker: Option<InsertPickerWindow>,
     picker_strip: Option<i32>,
+    picker_items: Vec<PickerItem>,
     /// The output/send picker and which strip and choice it is for.
     route_picker: Option<RoutePickerWindow>,
     route_target: Option<(i32, RouteKind)>,
@@ -1521,6 +1522,13 @@ fn save_project(s: &mut State, save_as: bool) -> Option<String> {
     }
 }
 
+/// One row of the insert picker: a stock effect, or a hosted plug-in from the scan's catalogue.
+#[derive(Clone)]
+enum PickerItem {
+    Stock(prowave_engine::FxKind),
+    Hosted(crate::hosted_plugins::PluginInfo),
+}
+
 /// What the route picker is choosing for a strip.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RouteKind {
@@ -1832,6 +1840,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         insert_menu: None,
         picker: None,
         picker_strip: None,
+        picker_items: Vec::new(),
         route_picker: None,
         route_target: None,
         plate_windows: Vec::new(),
@@ -3669,12 +3678,28 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             if s.picker.is_none() {
                 let Ok(w) = InsertPickerWindow::new() else { return };
                 apply_look_picker(&w, s.look);
-                w.set_names(ModelRc::new(VecModel::from(
-                    stock_kinds()
+                // The picker offers the stock effects, then the hosted plug-ins the scan found
+                // (effects only: an instrument belongs on a track, not in an FX slot).
+                let mut items: Vec<PickerItem> = stock_kinds()
+                    .into_iter()
+                    .map(PickerItem::Stock)
+                    .collect();
+                let mut hosted: Vec<crate::hosted_plugins::PluginInfo> =
+                    crate::hosted_plugins::catalog()
                         .into_iter()
-                        .map(|k| slint::SharedString::from(k.name()))
-                        .collect::<Vec<_>>(),
-                )));
+                        .filter(|p| !p.instrument)
+                        .collect();
+                hosted.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                items.extend(hosted.into_iter().map(PickerItem::Hosted));
+                let names: Vec<slint::SharedString> = items
+                    .iter()
+                    .map(|item| match item {
+                        PickerItem::Stock(k) => slint::SharedString::from(k.name()),
+                        PickerItem::Hosted(p) => slint::SharedString::from(p.name.clone()),
+                    })
+                    .collect();
+                s.picker_items = items;
+                w.set_names(ModelRc::new(VecModel::from(names)));
                 let st2 = st.clone();
                 let weak2 = weak.clone();
                 let ww = w.as_weak();
@@ -3682,7 +3707,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     let mut guard = st2.borrow_mut();
                     let s = &mut *guard;
                     let Some(strip) = s.picker_strip else { return };
-                    let Some(kind) = stock_kinds().get(index.max(0) as usize).copied() else {
+                    let Some(item) = s.picker_items.get(index.max(0) as usize).cloned() else {
                         return;
                     };
                     let inserts = if strip < 0 {
@@ -3696,7 +3721,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     if inserts.len() >= prowave_engine::MAX_INSERTS {
                         return;
                     }
-                    inserts.push(crate::model::Insert::new(kind));
+                    let insert = match item {
+                        PickerItem::Stock(kind) => crate::model::Insert::new(kind),
+                        PickerItem::Hosted(info) => {
+                            crate::model::Insert::new_hosted(crate::hosted_plugins::add(&info, None))
+                        }
+                    };
+                    inserts.push(insert);
                     let slot = inserts.len() as i32 - 1;
                     s.history.record(&s.project);
                     if let Some(w) = ww.upgrade() {
