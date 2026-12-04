@@ -76,6 +76,8 @@ export component CompressorWindow inherits Window {
     in property <[string]> knob-needle;
     in property <float> threshold-y: 0.25;
     in property <float> gr;
+    // The reduction trace: a polyline from the last seconds of gain reduction (Team D).
+    in property <string> trace-path;
     in property <float> in-peak;
     in property <float> out-peak;
     callback set-knob(int, float);
@@ -107,6 +109,12 @@ export component CompressorWindow inherits Window {
             for i in [0, 1, 2, 3]: Rectangle { x: 0; y: parent.height * (i + 1) / 5; width: parent.width; height: 1px; background: Theme.line; }
             // The gain reduction the compressor is applying now: a red band at the top.
             Rectangle { x: 0; y: 0; width: parent.width; height: parent.height * root.gr * 0.45; background: @linear-gradient(180deg, #ff5c6c66 0%, #ff5c6c22 100%); }
+            Path {
+                x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                viewbox-width: 100; viewbox-height: 100;
+                commands: root.trace-path;
+                stroke: Theme.rec; stroke-width: 1.5px;
+            }
             // The threshold: everything above it is compressed.
             Rectangle { x: 0; y: parent.height * root.threshold-y; width: parent.width; height: 1px; background: Theme.warn; }
             Text { x: 8px; y: parent.height * root.threshold-y - 16px; text: "Threshold " + root.threshold-text; color: Theme.warn; font-size: 10px; font-family: Theme.mono; }

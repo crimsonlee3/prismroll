@@ -142,6 +142,8 @@ struct CompOpen {
     strip: i32,
     slot: usize,
     window: CompressorWindow,
+    /// The last gain-reduction values, newest last (0..=1 of 60 dB).
+    trace: Vec<f32>,
 }
 
 /// The part of a Channel EQ face that is not in the project: the selected band and the
@@ -2576,7 +2578,12 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     refresh_comp(&w, fx);
                 }
                 let _ = w.show();
-                s.comp_windows.push(CompOpen { strip, slot, window: w });
+                s.comp_windows.push(CompOpen {
+                    strip,
+                    slot,
+                    window: w,
+                    trace: Vec::new(),
+                });
                 return;
             }
             if fx.kind == prowave_engine::FxKind::Fet76 {
@@ -3929,7 +3936,31 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         let makeup = 10f32.powf(fx.params[4] / 20.0);
                         w.set_in_peak(peak.clamp(0.0, 1.0) as f32);
                         w.set_out_peak((peak * makeup).clamp(0.0, 1.0) as f32);
-                        w.set_gr((gr_db / 60.0).clamp(0.0, 1.0) as f32);
+                        let gr_norm = (gr_db / 60.0).clamp(0.0, 1.0) as f32;
+                        w.set_gr(gr_norm);
+                        // Keep ~four seconds of reduction (60 Hz ticks) and redraw the trace.
+                        if let Some(entry) = s.comp_windows.get_mut(c) {
+                            entry.trace.push(gr_norm);
+                            if entry.trace.len() > 240 {
+                                entry.trace.remove(0);
+                            }
+                            let n = entry.trace.len();
+                            let mut path = String::with_capacity(n * 14);
+                            for (i, v) in entry.trace.iter().enumerate() {
+                                let x = if n > 1 {
+                                    100.0 * i as f32 / (n - 1) as f32
+                                } else {
+                                    0.0
+                                };
+                                let y = 100.0 - v.clamp(0.0, 1.0) * 100.0;
+                                if i == 0 {
+                                    path.push_str(&format!("M {x:.1} {y:.1}"));
+                                } else {
+                                    path.push_str(&format!(" L {x:.1} {y:.1}"));
+                                }
+                            }
+                            entry.window.set_trace_path(path.into());
+                        }
                         c += 1;
                     }
                     None => {
