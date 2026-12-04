@@ -19,9 +19,12 @@ export component PianoRoll inherits Rectangle {
     callback note-resize(int, float);
     callback note-release(int);
     callback note-erase(int);
+    callback note-velocity(int, float);
+    callback zoom-step(int);
 
     property <int> rows: high - low + 1;
-    property <length> px: 34px;
+    in-out property <float> zoom: 1.0;
+    property <length> px: 34px * zoom;
     property <length> keys: 54px;
     property <length> lane-h: 13px;
 
@@ -39,9 +42,32 @@ export component PianoRoll inherits Rectangle {
                 Rectangle { width: 26px; height: 20px; border-radius: 6px; background: root.tool == 1 ? Theme.accent : Theme.control;
                     Text { text: "+"; color: root.tool == 1 ? Theme.accent-ink : Theme.muted; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
                     TouchArea { clicked => { root.tool = 1; } mouse-cursor: pointer; } }
+                Rectangle { width: 22px; height: 20px; border-radius: 6px; background: Theme.control;
+                    Text { text: "-"; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.zoom-step(-1); } mouse-cursor: pointer; } }
+                Rectangle { width: 22px; height: 20px; border-radius: 6px; background: Theme.control;
+                    Text { text: "+"; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.zoom-step(1); } mouse-cursor: pointer; } }
                 Rectangle { width: 26px; height: 20px; border-radius: 6px; background: root.tool == 2 ? Theme.rec : Theme.control;
                     Text { text: "x"; color: root.tool == 2 ? #ffffff : Theme.muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
                     TouchArea { clicked => { root.tool = 2; } mouse-cursor: pointer; } }
+            }
+        }
+        Rectangle { height: 46px;
+            Rectangle { y: 0; height: 1px; background: Theme.line; }
+            Text { x: 8px; y: 3px; text: "VELOCITY"; color: Theme.muted; font-size: 8px; font-weight: 600; letter-spacing: 1px; }
+            for n[i] in root.notes: Rectangle {
+                x: root.keys + n.start * root.px;
+                y: 16px + (1 - n.vel / 127.0) * 22px;
+                width: 7px; height: 4px; border-radius: 2px;
+                background: n.sel ? Theme.text : Theme.accent;
+                TouchArea {
+                    mouse-cursor: ns-resize;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.up) { root.note-release(i); }
+                    }
+                    moved => { if (self.pressed) { root.note-velocity(i, max(0.0, min(1.0, 1 - (self.mouse-y - 16px) / 22px))); } }
+                }
             }
         }
         Rectangle { vertical-stretch: 1; clip: true; background: Theme.ground;

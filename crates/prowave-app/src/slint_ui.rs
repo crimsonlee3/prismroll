@@ -2335,6 +2335,31 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             }
         });
         let st = state.clone();
+        ui.on_note_velocity(move |index, v| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let (t, r) = (s.sel_track.max(0) as usize, s.sel_region.max(0) as usize);
+                let i = index.max(0) as usize;
+                if let Some(note) = s
+                    .project
+                    .tracks
+                    .get_mut(t)
+                    .and_then(|tr| tr.regions.get_mut(r))
+                    .and_then(|rg| rg.notes.get_mut(i))
+                {
+                    note.vel = (v.clamp(0.0, 1.0) * 127.0).round() as u8;
+                    s.tracks_dirty = true;
+                }
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_piano_zoom_the_tab(move |dir| {
+            if let Some(ui) = weak.upgrade() {
+                let z = ui.get_piano_zoom() + dir as f32 * 0.15;
+                ui.set_piano_zoom(z.clamp(0.5, 3.0));
+            }
+        });
+        let st = state.clone();
         ui.on_note_erase(move |index| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;

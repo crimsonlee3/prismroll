@@ -546,6 +546,7 @@ export component MainWindow inherits Window {
     in property <int> piano-high: 72;
     in property <string> piano-name: "-";
     in-out property <int> note-tool: 0;
+    in-out property <float> piano-zoom: 1.0;
     callback piano-seek(float);
     callback piano-add(float, int);
     callback note-press(int);
@@ -553,6 +554,8 @@ export component MainWindow inherits Window {
     callback note-resize(int, float);
     callback note-release(int);
     callback note-erase(int);
+    callback note-velocity(int, float);
+    callback piano-zoom-the-tab(int);
     in-out property <bool> show-mixer: true;
     in-out property <bool> menu-open: false;
     callback play(); callback stop(); callback rewind(); callback toggle-cycle();
@@ -729,6 +732,7 @@ export component MainWindow inherits Window {
                     high: root.piano-high;
                     name: root.piano-name;
                     tool: root.note-tool;
+                    zoom: root.piano-zoom;
                     seek(v) => { root.piano-seek(v); }
                     add(v, p) => { root.piano-add(v, p); }
                     note-press(i) => { root.note-press(i); }
@@ -736,6 +740,8 @@ export component MainWindow inherits Window {
                     note-resize(i, dl) => { root.note-resize(i, dl); }
                     note-release(i) => { root.note-release(i); }
                     note-erase(i) => { root.note-erase(i); }
+                    note-velocity(i, v) => { root.note-velocity(i, v); }
+                    zoom-step(d) => { root.piano-zoom-the-tab(d); }
                 }
                 if root.dock != 0 && root.dock != 1: Placeholder {
                     title: ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"][root.dock];
