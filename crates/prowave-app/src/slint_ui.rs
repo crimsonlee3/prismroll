@@ -513,6 +513,21 @@ fn region_wave(r: &crate::model::Region) -> Vec<f32> {
         .collect()
 }
 
+/// Settings > General: the open project's facts.
+fn fill_general(settings: &SettingsWindow, s: &State) {
+    let p = &s.project;
+    let path = s
+        .path
+        .as_ref()
+        .map_or_else(|| "not saved yet".to_string(), |p| p.display().to_string());
+    settings.set_info_project(p.name.clone().into());
+    settings.set_info_path(path.into());
+    settings.set_info_tempo(format!("{:.2}", p.tempo).into());
+    settings.set_info_sig(format!("{}/{}", p.sig.0, p.sig.1).into());
+    settings.set_info_tracks(format!("{}", p.tracks.len()).into());
+    settings.set_info_rate(format!("{} Hz", s.sample_rate).into());
+}
+
 /// A note name for a pitch number (middle C is C4).
 fn note_name(pitch: u8) -> String {
     const NAMES: [&str; 12] = [
@@ -2774,6 +2789,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 let (rows, steps, _) = step_rows(&s.project, s.sel_track, s.sel_region);
                 ui.set_step_rows(ModelRc::new(VecModel::from(rows)));
                 ui.set_step_count(steps);
+                if let Some(settings) = &s.settings {
+                    fill_general(settings, &s);
+                }
                 s.tracks_dirty = false;
             }
         });
@@ -2838,6 +2856,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     }
     if open.as_deref() == Some("settings") {
         ui.invoke_open_settings();
+        if let Some(settings) = &state.borrow().settings {
+            if let Ok(page) = std::env::var("PROWAVE_SLINT_SETTINGS_PAGE") {
+                if let Ok(n) = page.trim().parse::<i32>() {
+                    settings.set_page(n);
+                }
+            }
+            fill_general(settings, &state.borrow());
+        }
         if std::env::var("PROWAVE_SLINT_PAGE").as_deref() == Ok("audio") {
             if let Ok(s) = state.try_borrow() {
                 if let Some(w) = s.settings.as_ref() {

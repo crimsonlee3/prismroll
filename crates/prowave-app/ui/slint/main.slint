@@ -931,10 +931,19 @@ export component SettingsWindow inherits Window {
     in property <string> audio-rate;
     in property <string> audio-latency;
     in property <string> audio-error;
+    // Settings > General: what the open project is.
+    in property <string> info-project;
+    in property <string> info-path;
+    in property <string> info-tempo;
+    in property <string> info-sig;
+    in property <string> info-tracks;
+    in property <string> info-rate;
     callback cycle-device();
     callback cycle-buffer();
     callback set-look(int);
     property <[string]> pages: ["General", "Appearance", "Audio", "MIDI", "Mixer", "Plug-ins", "Import", "Recording", "Shortcuts"];
+    property <[string]> shortcut-actions: ["Play / Stop", "Show / hide the dock", "Open a project", "Save", "Save As", "Undo", "Redo", "Split the selected region", "Close the menu"];
+    property <[string]> shortcut-keys: ["Space", "X", "Cmd-O", "Cmd-S", "Shift-Cmd-S", "Cmd-Z", "Shift-Cmd-Z", "Cmd-T", "Esc"];
     property <[string]> sources: ["project_settings.rs (General)", "project_settings.rs::appearance, palette.rs", "project_settings.rs (Audio), audio_prefs.rs", "project_settings.rs (MIDI), midi_in.rs", "mixer.rs panel_prefs", "plugin_manager.rs, hosted_plugins.rs", "file_commands.rs, logic_project.rs", "audio_rec.rs", "key_commands.rs"];
     HorizontalLayout { padding: Theme.gutter; spacing: Theme.gutter;
         Rectangle { width: 210px; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
@@ -947,6 +956,46 @@ export component SettingsWindow inherits Window {
             }
         }
         Rectangle { horizontal-stretch: 1; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            if root.page == 0: VerticalLayout { padding: 26px; spacing: 14px; alignment: start;
+                Text { text: "General"; color: Theme.text; font-size: 19px; font-weight: 600; }
+                Text { text: "The project this window has open. Saving, recent files and the chooser live in the egui window."; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Project"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.info-project; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "File"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.info-path; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Tempo"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.info-tempo; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Signature"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.info-sig; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Tracks"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.info-tracks; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Sample rate"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Text { text: root.info-rate; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+            if root.page == 8: VerticalLayout { padding: 26px; spacing: 8px; alignment: start;
+                Text { text: "Shortcuts"; color: Theme.text; font-size: 19px; font-weight: 600; }
+                Text { text: "The keys this Slint window handles today; the menu carries the same commands."; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Theme.line; }
+                for a[i] in root.shortcut-actions: Rectangle { height: 24px;
+                    HorizontalLayout { spacing: 12px;
+                        Text { text: a; color: Theme.text; font-size: 12px; width: 300px; vertical-alignment: center; }
+                        Text { text: root.shortcut-keys[i]; color: Theme.accent; font-size: 11.5px; font-family: Theme.mono; vertical-alignment: center; }
+                    }
+                }
+            }
             if root.page == 1: VerticalLayout { padding: 26px; spacing: 16px; alignment: start;
                 Text { text: "Appearance"; color: Theme.text; font-size: 19px; font-weight: 600; }
                 Text { text: "Look"; color: Theme.muted; font-size: 11px; font-weight: 600; }
@@ -986,7 +1035,7 @@ export component SettingsWindow inherits Window {
                 }
                 if root.audio-error != "": Text { text: root.audio-error; color: Theme.rec; font-size: 11.5px; wrap: word-wrap; }
             }
-            if root.page != 1 && root.page != 2: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
+            if root.page != 0 && root.page != 1 && root.page != 2 && root.page != 8: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
                 title: root.pages[root.page]; owner: "Team F · Settings"; source: root.sources[root.page]; }
         }
     }
