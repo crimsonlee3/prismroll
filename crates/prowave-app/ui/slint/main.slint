@@ -653,7 +653,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Text { text: "Dark, Light and Black (the egui palettes in palette.rs) are not in the Slint window yet: Team F adds them as Theme values in slint_ui.rs::apply_look."; color: Theme.warn; font-size: 11.5px; wrap: word-wrap; }
-                Placeholder { height: 150px; title: "Inserts · Pan display · GR meter · Interface size · Track colours"; owner: "Team F · Settings"; source: "board R3 · Settings · Appearance"; }
+                Placeholder { height: 150px; title: "Inserts · Pan display · GR meter · Interface size · Track colours"; owner: "Team F · Settings"; source: "project_settings.rs (design: docs/slint/design/R3-Settings-Appearance.png)"; }
             }
             if root.page != 1: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
                 title: root.pages[root.page]; owner: "Team F · Settings"; source: root.sources[root.page]; }

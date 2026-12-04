@@ -58,8 +58,10 @@ fn param_rows(fx: &crate::model::Insert) -> Vec<ParamRow> {
         .filter(|(_, info)| !info.name.is_empty())
         .map(|(k, info)| {
             let v = fx.params[k];
-            let text = if info.max - info.min <= 1.0 && info.unit.is_empty() && info.min == 0.0 {
-                if v >= 0.5 { "On".to_string() } else { "Off".to_string() }
+            // ParamInfo has no "switch" flag, so a unitless 0..1 value reads as a percentage
+            // (a switch shows 0 % / 100 %). Team D: give switches and choices their own labels.
+            let text = if info.unit.is_empty() && info.min == 0.0 && info.max == 1.0 {
+                format!("{:.0} %", v * 100.0)
             } else if v.abs() >= 100.0 {
                 format!("{v:.0} {}", info.unit)
             } else {
