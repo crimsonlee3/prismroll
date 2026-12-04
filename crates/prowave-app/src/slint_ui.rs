@@ -2093,6 +2093,27 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             }
         });
         let st = state.clone();
+        ui.on_send_remove(move |strip, slot| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let removed = s
+                    .project
+                    .tracks
+                    .get_mut(strip.max(0) as usize)
+                    .is_some_and(|t| {
+                        let i = slot.max(0) as usize;
+                        i < t.sends.len() && {
+                            t.sends.remove(i);
+                            true
+                        }
+                    });
+                if removed {
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
+            }
+        });
+        let st = state.clone();
         ui.on_send_released(move |_strip, _slot| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;

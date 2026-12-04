@@ -1,0 +1,47 @@
+// The Score dock (Team E, first slice): the selected region's notes as notation — a five-line
+// staff, bar lines, note heads placed by pitch and time and stems by length. It shows the
+// notes; it does not edit them (the piano roll does).
+import { Theme } from "../theme.slint";
+import { PianoNote } from "piano_roll.slint";
+
+export component Score inherits Rectangle {
+    in property <[PianoNote]> notes;
+    in property <float> beats: 8.0;
+    in property <int> low: 48;
+    in property <int> high: 72;
+    in property <string> name;
+
+    property <length> bar-w: 150px;
+    property <int> bars: max(1, ceil(beats / 4.0));
+    property <float> span: max(1.0, high - low);
+    VerticalLayout { spacing: 0;
+        Rectangle { height: 34px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+            HorizontalLayout { padding-left: 12px; padding-right: 10px; spacing: 8px;
+                Text { text: name; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                Text { text: notes.length + " notes"; color: Theme.muted; font-size: 10.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Notation view · the notes are edited in the piano roll"; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; clip: true; background: Theme.ground;
+            Flickable {
+                content-width: 40px + root.bars * root.bar-w + 20px;
+                content-height: 150px;
+                // Staff lines.
+                for l in 5: Rectangle { x: 40px; y: 30px + l * 12px; width: root.bars * root.bar-w; height: 1px; background: #ffffff26; }
+                for b in root.bars: Rectangle { x: 40px + b * root.bar-w; y: 18px; width: 1px; height: 84px; background: Theme.line; }
+                Text { x: 4px; y: 52px; text: "TREBLE"; color: Theme.muted; font-size: 8px; font-weight: 600; letter-spacing: 1px; }
+                // Notes: x by beat, y by pitch between the staff's top and bottom lines.
+                for n[i] in root.notes: Rectangle {
+                    x: 40px + n.start * (root.bar-w / 4.0) - 3px;
+                    y: 30px + (root.high - n.pitch) / root.span * 48px;
+                    width: 8px; height: 6px; border-radius: 4px;
+                    background: Theme.text;
+                    // A stem for anything shorter than a whole note.
+                    if n.len < 4.0: Rectangle { x: 7px; y: -18px; width: 1px; height: 18px; background: Theme.text; }
+                }
+            }
+        }
+    }
+}

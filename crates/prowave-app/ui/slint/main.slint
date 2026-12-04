@@ -14,6 +14,7 @@ export { RoutePickerWindow } from "dialogs/route_picker.slint";
 import { PianoRoll, PianoNote } from "dock/piano_roll.slint";
 import { EventList } from "dock/event_list.slint";
 import { StepSequencer, StepRow } from "dock/step_sequencer.slint";
+import { Score } from "dock/score.slint";
 // The project model and the engine are the egui app's own (see src/slint_ui.rs); this file is
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
@@ -360,6 +361,7 @@ component Strip inherits Rectangle {
     callback send-moved(int, float);
     callback send-pre(int);
     callback send-released(int);
+    callback send-remove(int);
     callback auto-mode();
     callback pick-output();
     callback add-send();
@@ -423,7 +425,8 @@ component Strip inherits Rectangle {
                         TouchArea {
                             mouse-cursor: ew-resize;
                             pointer-event(e) => {
-                                if (e.kind == PointerEventKind.down) { root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width))); }
+                                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.send-remove(k); }
+                                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width))); }
                                 if (e.kind == PointerEventKind.up) { root.send-released(k); }
                             }
                             moved => { if (self.pressed) { root.send-moved(k, max(0.0, min(1.0, self.mouse-x / self.width))); } }
@@ -581,6 +584,7 @@ export component MainWindow inherits Window {
     callback send-moved(int, int, float);
     callback send-pre(int, int);
     callback send-released(int, int);
+    callback send-remove(int, int);
     callback auto-mode(int);
     callback pick-output(int);
     callback add-send(int);
@@ -754,12 +758,19 @@ export component MainWindow inherits Window {
                     name: root.piano-name;
                     toggle(l, c) => { root.step-toggle(l, c); }
                 }
+                if root.dock == 4: Score {
+                    notes: root.piano-notes;
+                    beats: root.piano-beats;
+                    low: root.piano-low;
+                    high: root.piano-high;
+                    name: root.piano-name;
+                }
                 if root.dock == 3: EventList {
                     notes: root.piano-notes;
                     name: root.piano-name;
                     seek(v) => { root.piano-seek(v); }
                 }
-                if root.dock != 0 && root.dock != 1 && root.dock != 2 && root.dock != 3: Placeholder {
+                if root.dock != 0 && root.dock != 1 && root.dock != 2 && root.dock != 3 && root.dock != 4: Placeholder {
                     title: ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"][root.dock];
                     owner: "Team E · Editors";
                     source: ["", "piano_roll.rs, note_edit.rs", "step_editor.rs", "event_list.rs", "score.rs", "smart_controls.rs"][root.dock];
@@ -783,6 +794,7 @@ export component MainWindow inherits Window {
                         send-moved(k, v) => { root.send-moved(s.index, k, v); }
                         send-pre(k) => { root.send-pre(s.index, k); }
                         send-released(k) => { root.send-released(s.index, k); }
+                        send-remove(k) => { root.send-remove(s.index, k); }
                         auto-mode => { root.auto-mode(s.index); }
                         pick-output => { root.pick-output(s.index); }
                         add-send => { root.add-send(s.index); }
