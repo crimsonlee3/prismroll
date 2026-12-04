@@ -963,6 +963,9 @@ export component SettingsWindow inherits Window {
     callback cycle-buffer();
     callback set-look(int);
     property <[string]> pages: ["General", "Appearance", "Audio", "MIDI", "Mixer", "Plug-ins", "Import", "Recording", "Shortcuts"];
+    in property <string> midi-choice: "Automatic";
+    in property <int> midi-port-count: 0;
+    callback cycle-midi();
     property <[string]> shortcut-actions: ["Play / Stop", "Show / hide the dock", "Open a project", "Save", "Save As", "Undo", "Redo", "Split the selected region", "Close the menu"];
     property <[string]> shortcut-keys: ["Space", "X", "Cmd-O", "Cmd-S", "Shift-Cmd-S", "Cmd-Z", "Shift-Cmd-Z", "Cmd-T", "Esc"];
     property <[string]> sources: ["project_settings.rs (General)", "project_settings.rs::appearance, palette.rs", "project_settings.rs (Audio), audio_prefs.rs", "project_settings.rs (MIDI), midi_in.rs", "mixer.rs panel_prefs", "plugin_manager.rs, hosted_plugins.rs", "file_commands.rs, logic_project.rs", "audio_rec.rs", "key_commands.rs"];
@@ -1005,6 +1008,17 @@ export component SettingsWindow inherits Window {
                     Text { text: "Sample rate"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
                     Text { text: root.info-rate; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                 }
+            }
+            if root.page == 3: VerticalLayout { padding: 26px; spacing: 14px; alignment: start;
+                Text { text: "MIDI"; color: Theme.text; font-size: 19px; font-weight: 600; }
+                Text { text: "The input the window listens to for live notes. Automatic takes the first port that opens; the setting is saved with the project."; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "MIDI Input"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Pill { label: root.midi-choice; y: 1px; clicked => { root.cycle-midi(); } }
+                    Text { text: "Click to cycle"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                }
+                Text { text: root.midi-port-count + " MIDI ports seen"; color: Theme.faint; font-size: 11.5px; }
             }
             if root.page == 8: VerticalLayout { padding: 26px; spacing: 8px; alignment: start;
                 Text { text: "Shortcuts"; color: Theme.text; font-size: 19px; font-weight: 600; }
@@ -1056,7 +1070,7 @@ export component SettingsWindow inherits Window {
                 }
                 if root.audio-error != "": Text { text: root.audio-error; color: Theme.rec; font-size: 11.5px; wrap: word-wrap; }
             }
-            if root.page != 0 && root.page != 1 && root.page != 2 && root.page != 8: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
+            if root.page != 0 && root.page != 1 && root.page != 2 && root.page != 3 && root.page != 8: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
                 title: root.pages[root.page]; owner: "Team F · Settings"; source: root.sources[root.page]; }
         }
     }

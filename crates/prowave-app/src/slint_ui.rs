@@ -658,6 +658,14 @@ fn fill_general(settings: &SettingsWindow, s: &State) {
     settings.set_info_sig(format!("{}/{}", p.sig.0, p.sig.1).into());
     settings.set_info_tracks(format!("{}", p.tracks.len()).into());
     settings.set_info_rate(format!("{} Hz", s.sample_rate).into());
+    let ports = crate::mtc_in::ports();
+    settings.set_midi_port_count(ports.len() as i32);
+    settings.set_midi_choice(
+        p.midi_in_port
+            .clone()
+            .unwrap_or_else(|| "Automatic".to_string())
+            .into(),
+    );
 }
 
 /// A note name for a pitch number (middle C is C4).
@@ -1614,6 +1622,23 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 fill_audio_props(&w, &mut s);
                 // Settings > Audio: click a value to step through the choices; each one
                 // reopens the output (the engine restarts, as the egui Settings does).
+                // Settings > MIDI: click the input to step through Automatic and the ports.
+                let ww_midi = w.as_weak();
+                let st_midi = st.clone();
+                w.on_cycle_midi(move || {
+                    let mut s = st_midi.borrow_mut();
+                    let mut choices: Vec<Option<String>> = vec![None];
+                    choices.extend(crate::mtc_in::ports().into_iter().map(Some));
+                    let current = choices
+                        .iter()
+                        .position(|c| *c == s.project.midi_in_port)
+                        .unwrap_or(0);
+                    let next = (current + 1) % choices.len();
+                    s.project.midi_in_port = choices[next].clone();
+                    if let Some(w) = ww_midi.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
                 let ww_dev = w.as_weak();
                 let st_dev = st.clone();
                 w.on_cycle_device(move || {
