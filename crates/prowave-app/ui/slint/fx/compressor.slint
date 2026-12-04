@@ -1,0 +1,136 @@
+// Compressor, round-3 face (Team D). The knobs are the engine's own COMP_PARAMS
+// (Threshold, Ratio, Attack, Release, Make-up, Oversampling, Auto gain, Input): the face shows
+// what the compressor runs, and the threshold line and GR bar follow what it is doing.
+import { Theme } from "../theme.slint";
+
+component Knob inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <float> norm: 0.5;
+    in property <string> needle;
+    in property <length> dial: 92px;
+    callback changed(float);
+    width: dial;
+    height: dial + 30px;
+    property <length> drag-start: 0px;
+    property <float> norm-start: 0.0;
+    Rectangle {
+        width: parent.width;
+        height: root.dial;
+        Rectangle {
+            x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px;
+            border-radius: (parent.width - 10px) / 2;
+            background: @linear-gradient(180deg, Theme.control-hi 0%, Theme.control 55%, Theme.raised 100%);
+            border-width: 1px; border-color: Theme.line-strong;
+        }
+        Path {
+            width: parent.width; height: parent.height;
+            viewbox-width: 100; viewbox-height: 100;
+            commands: root.needle; stroke: Theme.text; stroke-width: 3px;
+        }
+        TouchArea {
+            mouse-cursor: n-resize;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) {
+                root.drag-start = self.mouse-y;
+                root.norm-start = root.norm;
+            } }
+            moved => { if (self.pressed) {
+                root.changed(max(0.0, min(1.0, root.norm-start + (root.drag-start - self.mouse-y) / 90px)));
+            } }
+        }
+    }
+    Text { y: root.dial + 2px; width: parent.width; text: root.label; color: Theme.muted; font-size: 9px; font-weight: 600; horizontal-alignment: center; }
+    Text { y: root.dial + 13px; width: parent.width; text: root.value; color: Theme.text; font-size: 10.5px; font-family: Theme.mono; horizontal-alignment: center; }
+}
+
+component Level inherits Rectangle {
+    in property <float> level;
+    in property <color> tint;
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.control;
+    Rectangle { x: 0; y: 0; width: parent.width * max(0.0, min(1.0, root.level)); height: parent.height; border-radius: 4px; background: tint; }
+}
+
+export component CompressorWindow inherits Window {
+    title: "Compressor · " + root.track-name;
+    preferred-width: 920px;
+    preferred-height: 580px;
+    background: Theme.ground;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <float> threshold-norm;
+    in property <float> ratio-norm;
+    in property <float> attack-norm;
+    in property <float> release-norm;
+    in property <float> makeup-norm;
+    in property <float> input-norm;
+    in property <string> threshold-text;
+    in property <string> ratio-text;
+    in property <string> attack-text;
+    in property <string> release-text;
+    in property <string> makeup-text;
+    in property <string> input-text;
+    in property <string> oversampling-text;
+    in property <bool> auto-gain;
+    in property <[string]> knob-needle;
+    in property <float> threshold-y: 0.25;
+    in property <float> gr;
+    in property <float> in-peak;
+    in property <float> out-peak;
+    callback set-knob(int, float);
+    callback cycle-oversampling();
+    callback toggle-autogain();
+    callback toggle-bypass();
+
+    VerticalLayout { padding: 10px; spacing: 8px;
+        Rectangle { height: 54px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 16px; padding-right: 12px; spacing: 12px;
+                Text { text: "Compressor"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
+                }
+                Rectangle { width: 96px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: "OS " + root.oversampling-text; color: Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.cycle-oversampling(); } mouse-cursor: pointer; }
+                }
+                Rectangle { width: 96px; height: 24px; border-radius: 6px; background: root.auto-gain ? Theme.accent : Theme.control;
+                    Text { text: "Auto gain"; color: root.auto-gain ? Theme.accent-ink : Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.toggle-autogain(); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { height: 300px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
+            for i in [0, 1, 2, 3]: Rectangle { x: 0; y: parent.height * (i + 1) / 5; width: parent.width; height: 1px; background: Theme.line; }
+            // The gain reduction the compressor is applying now: a red band at the top.
+            Rectangle { x: 0; y: 0; width: parent.width; height: parent.height * root.gr * 0.45; background: @linear-gradient(180deg, #ff5c6c66 0%, #ff5c6c22 100%); }
+            // The threshold: everything above it is compressed.
+            Rectangle { x: 0; y: parent.height * root.threshold-y; width: parent.width; height: 1px; background: Theme.warn; }
+            Text { x: 8px; y: parent.height * root.threshold-y - 16px; text: "Threshold " + root.threshold-text; color: Theme.warn; font-size: 10px; font-family: Theme.mono; }
+            Text { x: 8px; y: 8px; text: "Gain reduction " + root.gr * 60.0 + " dB"; color: Theme.rec; font-size: 10px; font-family: Theme.mono; }
+        }
+        Rectangle { height: 150px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 18px; padding-right: 18px; spacing: 18px; alignment: start;
+                Knob { dial: 104px; label: "THRESHOLD"; value: root.threshold-text; norm: root.threshold-norm; needle: root.knob-needle[0]; changed(v) => { root.set-knob(0, v); } }
+                Knob { dial: 104px; label: "RATIO"; value: root.ratio-text; norm: root.ratio-norm; needle: root.knob-needle[1]; changed(v) => { root.set-knob(1, v); } }
+                Knob { label: "ATTACK"; value: root.attack-text; norm: root.attack-norm; needle: root.knob-needle[2]; changed(v) => { root.set-knob(2, v); } }
+                Knob { label: "RELEASE"; value: root.release-text; norm: root.release-norm; needle: root.knob-needle[3]; changed(v) => { root.set-knob(3, v); } }
+                Knob { label: "MAKE-UP"; value: root.makeup-text; norm: root.makeup-norm; needle: root.knob-needle[4]; changed(v) => { root.set-knob(4, v); } }
+                Knob { label: "INPUT"; value: root.input-text; norm: root.input-norm; needle: root.knob-needle[5]; changed(v) => { root.set-knob(7, v); } }
+            }
+        }
+        Rectangle { height: 62px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 12px; alignment: center;
+                Text { text: "IN"; color: Theme.muted; font-size: 10px; width: 24px; vertical-alignment: center; }
+                Level { width: 300px; level: root.in-peak; tint: Theme.ok; y: 0; }
+                Text { text: "GR"; color: Theme.muted; font-size: 10px; width: 24px; vertical-alignment: center; }
+                Level { width: 120px; level: root.gr; tint: Theme.rec; }
+                Text { text: "OUT"; color: Theme.muted; font-size: 10px; width: 30px; vertical-alignment: center; }
+                Level { width: 240px; level: root.out-peak; tint: Theme.ok; }
+            }
+        }
+    }
+}

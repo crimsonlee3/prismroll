@@ -34,7 +34,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `fx_blocks.rs` | 2104 | — (logic, reused as is) | Reused unchanged |
 | `fx_look.rs` | 3407 | D · Plug-in windows | Not started |
 | `fx_presets.rs` | 2237 | D · Plug-in windows | Not started |
-| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: the Channel EQ opens its round-3 face (`slint_fx.rs`); every other stock plug-in still gets the generic parameter window |
+| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: the Channel EQ and the Compressor open their round-3 faces (`slint_fx.rs`); the rest of the stock plug-ins still get the generic parameter window |
 | `garageband.rs` | 124 | — (logic, reused as is) | Reused unchanged |
 | `graphics.rs` | 302 | A · Shell | Not started |
 | `groove.rs` | 342 | B · Arrange | Not started |
@@ -90,7 +90,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `scripter.rs` | 322 | — (logic, reused as is) | Reused unchanged |
 | `side_panes.rs` | 81 | A · Shell | Not started |
 | `signature_track.rs` | 251 | — (logic, reused as is) | Reused unchanged |
-| `slint_fx.rs` | — | D · Plug-in windows | New: the Channel EQ face (curve from `eq_response_db`, nodes from `eq::index`, drag = frequency/gain, click = pick or add a band) |
+| `slint_fx.rs` | — | D · Plug-in windows | New: the Channel EQ face (curve from `eq_response_db`, nodes from `eq::index`, drag = frequency/gain, click = pick or add a band) and the Compressor face (knobs = COMP_PARAMS, threshold line, live GR/IN/OUT). The Compressor's Character / Knee / Mix controls are not drawn: the engine's compressor has no such parameters |
 | `slint_ui.rs` | 1100 | D/E/F (check) | Partial: five looks, Settings Appearance + Audio, Channel EQ windows, `--slint-shot` pictures. Missing: the other faces (D), dock screens (E/C) |
 | `smart_tempo.rs` | 873 | B · Arrange | Not started |
 | `soundfonts.rs` | 166 | — (logic, reused as is) | Reused unchanged |

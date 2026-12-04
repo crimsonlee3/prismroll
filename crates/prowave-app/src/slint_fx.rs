@@ -37,6 +37,15 @@ pub fn x_freq(x: f32) -> f32 {
     20.0 * 10f32.powf(x * (20_000f32.log10() - 20f32.log10()))
 }
 
+/// A knob's needle as Slint `Path` commands in a 100×100 viewbox: a line from the centre out
+/// to the angle `norm` (0 → -135°, 1 → +135°, 0 at the top).
+pub fn needle(norm: f32) -> String {
+    let angle = (-135.0 + 270.0 * norm.clamp(0.0, 1.0)).to_radians();
+    let x = 50.0 + 37.0 * angle.sin();
+    let y = 50.0 - 37.0 * angle.cos();
+    format!("M 50 50 L {x:.1} {y:.1}")
+}
+
 /// The graph's vertical grid: (x, label) at 50 Hz … 10 kHz.
 pub fn grid() -> (Vec<f32>, Vec<String>) {
     let freqs = [50.0f32, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0];

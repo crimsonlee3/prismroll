@@ -46,6 +46,8 @@ struct State {
     sample_rate: f32,
     /// Open Channel EQ faces (Team D): the strip, the slot, the window and its selection.
     eq_windows: Vec<EqOpen>,
+    /// Open Compressor faces (Team D).
+    comp_windows: Vec<CompOpen>,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
 }
@@ -58,11 +60,86 @@ struct EqOpen {
     ui: Rc<RefCell<EqUi>>,
 }
 
+/// One open Compressor face.
+struct CompOpen {
+    strip: i32,
+    slot: usize,
+    window: CompressorWindow,
+}
+
 /// The part of a Channel EQ face that is not in the project: the selected band and the
 /// graph's dB range.
 struct EqUi {
     selected: usize,
     range: f32,
+}
+
+/// The Compressor's parameters, as the face indexes them.
+const COMP_KNOBS: [usize; 6] = [0, 1, 2, 3, 4, 7];
+
+/// A value from a compressor `ParamInfo` as the face shows it.
+fn comp_text(fx: &crate::model::Insert, index: usize) -> String {
+    let info = fx.kind.params()[index];
+    let v = fx.params[index];
+    if info.unit.is_empty() {
+        format!("{v:.0}")
+    } else if v.abs() >= 100.0 {
+        format!("{v:.0} {}", info.unit)
+    } else {
+        format!("{v:.2} {}", info.unit)
+    }
+}
+
+/// Draws a Compressor face from its insert.
+fn refresh_comp(w: &CompressorWindow, fx: &crate::model::Insert) {
+    let info = fx.kind.params();
+    let norm = |index: usize| info[index].to_norm(fx.params[index]);
+    w.set_threshold_norm(norm(0) as f32);
+    w.set_ratio_norm(norm(1) as f32);
+    w.set_attack_norm(norm(2) as f32);
+    w.set_release_norm(norm(3) as f32);
+    w.set_makeup_norm(norm(4) as f32);
+    w.set_input_norm(norm(7) as f32);
+    w.set_threshold_text(comp_text(fx, 0).into());
+    w.set_ratio_text(comp_text(fx, 1).into());
+    w.set_attack_text(comp_text(fx, 2).into());
+    w.set_release_text(comp_text(fx, 3).into());
+    w.set_makeup_text(comp_text(fx, 4).into());
+    w.set_input_text(comp_text(fx, 7).into());
+    let os = fx.params[5].round().clamp(0.0, 4.0) as usize;
+    w.set_oversampling_text(
+        prowave_engine::OVERSAMPLING_NAMES
+            .get(os)
+            .copied()
+            .unwrap_or("Off")
+            .into(),
+    );
+    w.set_auto_gain(fx.params[6] > 0.5);
+    let needles: Vec<slint::SharedString> = COMP_KNOBS
+        .iter()
+        .map(|k| slint::SharedString::from(crate::slint_fx::needle(norm(*k))))
+        .collect();
+    w.set_knob_needle(ModelRc::new(VecModel::from(needles)));
+    // The threshold sits where it does on the dB scale: -60 dB at the bottom, 0 at the top.
+    let th = fx.params[0].clamp(-60.0, 0.0);
+    w.set_threshold_y(((-th) / 60.0) as f32);
+    w.set_bypass(fx.bypass);
+}
+
+/// Redraws one compressor face after a callback changed the project.
+fn repaint_comp(
+    st: &Rc<RefCell<State>>,
+    strip: i32,
+    slot: usize,
+    ww: &slint::Weak<CompressorWindow>,
+) {
+    if let Some(w) = ww.upgrade() {
+        if let Ok(s) = st.try_borrow() {
+            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                refresh_comp(&w, fx);
+            }
+        }
+    }
 }
 
 /// The insert a strip index (`-1` = Stereo Out) and slot name; read-only twin of
@@ -568,6 +645,19 @@ fn apply_look_fx(w: &FxWindow, look: i32) {
 fn apply_look_eq(w: &ChannelEqWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_comp(w: &CompressorWindow, look: i32) {
+    apply_look_to!(w, look)
+}
+
+/// Every open face gets the new look too (each Slint window has its own Theme copy).
+fn apply_look_faces(s: &State, look: i32) {
+    for e in &s.eq_windows {
+        apply_look_eq(&e.window, look);
+    }
+    for c in &s.comp_windows {
+        apply_look_comp(&c.window, look);
+    }
+}
 fn apply_look_report(w: &ImportReportWindow, look: i32) {
     apply_look_to!(w, look)
 }
@@ -708,6 +798,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         name: name.clone(),
         sample_rate,
         eq_windows: Vec::new(),
+        comp_windows: Vec::new(),
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
             prefs.device.as_deref(),
@@ -750,6 +841,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 w.on_set_look(move |l| {
                     if let Ok(mut s) = st2.try_borrow_mut() {
                         s.look = l;
+                    }
+                    if let Ok(s) = st2.try_borrow() {
+                        apply_look_faces(&s, l);
                     }
                     // The same choice as the egui window's Settings > Appearance, saved.
                     crate::palette::set(look_id(l));
@@ -846,6 +940,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let weak = ui.as_weak();
         ui.on_set_look(move |look| {
             st.borrow_mut().look = look;
+            if let Ok(s) = st.try_borrow() {
+                apply_look_faces(&s, look);
+            }
             crate::palette::set(look_id(look));
             if let Some(ui) = weak.upgrade() {
                 apply_look_main(&ui, look);
@@ -1174,6 +1271,66 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 });
                 return;
             }
+            if fx.kind == prowave_engine::FxKind::Compressor {
+                if let Some(e) = s.comp_windows.iter().find(|e| e.strip == strip && e.slot == slot) {
+                    let _ = e.window.show();
+                    return;
+                }
+                let Ok(w) = CompressorWindow::new() else { return };
+                apply_look_comp(&w, s.look);
+                w.set_track_name(track_name.into());
+                let ww = w.as_weak();
+                let st_k = st.clone();
+                w.on_set_knob(move |index, norm| {
+                    if let Ok(mut s) = st_k.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let k = COMP_KNOBS
+                                .get(index.max(0) as usize)
+                                .copied()
+                                .unwrap_or(0);
+                            let info = fx.kind.params()[k];
+                            fx.params[k] = info.from_norm(norm.clamp(0.0, 1.0));
+                        }
+                    }
+                    repaint_comp(&st_k, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_os = st.clone();
+                w.on_cycle_oversampling(move || {
+                    if let Ok(mut s) = st_os.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.params[5] = (fx.params[5].round() + 1.0) % 5.0;
+                        }
+                    }
+                    repaint_comp(&st_os, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_ag = st.clone();
+                w.on_toggle_autogain(move || {
+                    if let Ok(mut s) = st_ag.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.params[6] = if fx.params[6] > 0.5 { 0.0 } else { 1.0 };
+                        }
+                    }
+                    repaint_comp(&st_ag, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_by = st.clone();
+                w.on_toggle_bypass(move || {
+                    if let Ok(mut s) = st_by.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.bypass = !fx.bypass;
+                        }
+                    }
+                    repaint_comp(&st_by, strip, slot, &ww);
+                });
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_comp(&w, fx);
+                }
+                let _ = w.show();
+                s.comp_windows.push(CompOpen { strip, slot, window: w });
+                return;
+            }
             if let Some((_, _, w)) = s.fx_windows.iter().find(|(t, k, _)| *t == track && *k == slot) {
                 let _ = w.show();
                 return;
@@ -1267,6 +1424,39 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                     None => {
                         s.eq_windows.remove(e);
+                    }
+                }
+            }
+            // Open Compressor faces: their meters come from the strip's levels.
+            let mut c = 0;
+            while c < s.comp_windows.len() {
+                let (strip, slot) = (s.comp_windows[c].strip, s.comp_windows[c].slot);
+                if !s.comp_windows[c].window.window().is_visible() {
+                    s.comp_windows.remove(c);
+                    continue;
+                }
+                match insert_ref(&s.project, strip, slot) {
+                    Some(fx) => {
+                        let w = &s.comp_windows[c].window;
+                        refresh_comp(w, fx);
+                        let (peak, gr_db) = if strip < 0 {
+                            (lv.master.0.max(lv.master.1), 0.0)
+                        } else {
+                            let i = strip as usize;
+                            let p = lv.peaks.get(i).copied().unwrap_or((0.0, 0.0));
+                            (
+                                p.0.max(p.1),
+                                lv.gr.get(i).copied().unwrap_or(0.0),
+                            )
+                        };
+                        let makeup = 10f32.powf(fx.params[4] / 20.0);
+                        w.set_in_peak(peak.clamp(0.0, 1.0) as f32);
+                        w.set_out_peak((peak * makeup).clamp(0.0, 1.0) as f32);
+                        w.set_gr((gr_db / 60.0).clamp(0.0, 1.0) as f32);
+                        c += 1;
+                    }
+                    None => {
+                        s.comp_windows.remove(c);
                     }
                 }
             }
@@ -1374,6 +1564,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         if let Some(e) = s.eq_windows.iter().find(|e| e.window.window().is_visible())
                         {
                             save_window_png(e.window.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
+                        if let Some(c) =
+                            s.comp_windows.iter().find(|c| c.window.window().is_visible())
+                        {
+                            save_window_png(c.window.window(), &out);
                             let _ = slint::quit_event_loop();
                             return;
                         }
