@@ -80,6 +80,8 @@ struct State {
     bounce: Option<crate::bounce::Bounce>,
     /// File > Open Recent.
     recent: crate::recent_files::Recent,
+    /// The fade being dragged: (track, region, side 0 in / 1 out, value when the drag began).
+    fade_drag: Option<(usize, usize, i32, f32)>,
     /// How many tracks up/down the dragged region has been taken.
     region_drag_tracks: i32,
     /// The selected note in the piano roll and the note being dragged:
@@ -957,6 +959,8 @@ fn tracks_model(p: &Project, selected: usize) -> ModelRc<TrackData> {
                         len: r.len_bars,
                         name: r.name.as_str().into(),
                         wave: ModelRc::new(VecModel::from(region_wave(r))),
+                        fade_in: r.params.fade_in,
+                        fade_out: r.params.fade_out,
                     })
                     .collect::<Vec<_>>(),
             )),
@@ -1465,6 +1469,7 @@ fn open_project_file(st: &Rc<RefCell<State>>, ui: &MainWindow, path: PathBuf) {
     ui.set_project_name(name.into());
     ui.set_status(status.into());
     ui.set_bars(bars_for(&s.project));
+    ui.set_beats_per_bar(s.project.sig.0.max(1) as i32);
     fill_recent(ui, &s);
     if let Some(settings) = &s.settings {
         fill_general(settings, &s);
@@ -1822,6 +1827,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         wave_poll: 0,
         bounce: None,
         recent: crate::recent_files::Recent::load(),
+        fade_drag: None,
         region_drag_tracks: 0,
         note_sel: -1,
         note_drag: None,
@@ -1840,6 +1846,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     ui.set_project_name(name.into());
     ui.set_status(status.into());
     ui.set_bars(bars_for(&state.borrow().project));
+    ui.set_beats_per_bar(state.borrow().project.sig.0.max(1) as i32);
     fill_recent(&ui, &state.borrow());
     {
         let mut s = state.borrow_mut();
@@ -3189,6 +3196,55 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- arrangement: fades (Team B) — drag the corner handles of the selected region
+    {
+        let st = state.clone();
+        ui.on_fade_press(move |track, region, side| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let t = track.max(0) as usize;
+                let r = region.max(0) as usize;
+                if let Some(region) = s.project.tracks.get(t).and_then(|tr| tr.regions.get(r)) {
+                    let value = if side == 0 {
+                        region.params.fade_in
+                    } else {
+                        region.params.fade_out
+                    };
+                    s.fade_drag = Some((t, r, side, value));
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_fade_drag(move |track, region, side, delta| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let t = track.max(0) as usize;
+                let r = region.max(0) as usize;
+                if let Some((drag_t, drag_r, drag_side, origin)) = s.fade_drag {
+                    if drag_t == t && drag_r == r && drag_side == side {
+                        let len = s
+                            .project
+                            .tracks
+                            .get(t)
+                            .and_then(|tr| tr.regions.get(r))
+                            .map_or(0.0, |region| s.project.region_len_beats(region) as f32);
+                        if let Some(region) =
+                            s.project.tracks.get_mut(t).and_then(|tr| tr.regions.get_mut(r))
+                        {
+                            let value = (origin + delta).clamp(0.0, len);
+                            if side == 0 {
+                                region.params.fade_in = value;
+                            } else {
+                                region.params.fade_out = value;
+                            }
+                            s.tracks_dirty = true;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     // ---- arrangement: trim handles, Delete and Cmd-T split (Team B)
     {
         let st = state.clone();
@@ -3918,6 +3974,22 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             };
             if let Some(slot) = slot {
                 ui.invoke_open_plug(0, slot);
+            }
+        }
+    }
+    // `PROWAVE_SLINT_FADE=<track>:<region>:<in beats>:<out beats>`: give a region its fades, so
+    // the ramps can be seen in a picture.
+    if let Ok(spec) = std::env::var("PROWAVE_SLINT_FADE") {
+        let mut parts = spec.split(':');
+        let t: usize = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let r: usize = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let fin: f32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
+        let fout: f32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
+        if let Ok(mut s) = state.try_borrow_mut() {
+            if let Some(region) = s.project.tracks.get_mut(t).and_then(|tr| tr.regions.get_mut(r)) {
+                region.params.fade_in = fin;
+                region.params.fade_out = fout;
+                s.tracks_dirty = true;
             }
         }
     }

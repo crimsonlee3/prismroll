@@ -27,7 +27,7 @@ import { Score } from "dock/score.slint";
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
 
-export struct RegionData { start: float, len: float, name: string, wave: [float] }
+export struct RegionData { start: float, len: float, name: string, wave: [float], fade-in: float, fade-out: float }
 export struct TrackData {
     name: string, colour: color, kind: string,
     mute: bool, solo: bool, rec: bool, selected: bool,
@@ -149,11 +149,14 @@ component TrackHeader inherits Rectangle {
 component Lane inherits Rectangle {
     in property <TrackData> t;
     in property <length> bar-px;
+    in property <int> beats-per-bar: 4;
     in property <int> sel-region: -1;
     callback select-region(int);
     callback region-moved(int, float, int);
     callback region-released(int);
     callback region-trim(int, int, float);
+    callback fade-press(int, int);
+    callback fade-drag(int, int, float);
     height: 64px;
     background: t.selected ? Theme.accent.with-alpha(0.035) : transparent;
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
@@ -181,6 +184,36 @@ component Lane inherits Rectangle {
                 y: parent.height / 2 - parent.height / 2 * a;
                 height: max(1px, parent.height * a);
                 background: t.colour.with-alpha(0.8);
+            }
+        }
+        // Fades: a translucent ramp where the region fades, and a handle on the top corner of
+        // the selected region to drag it.
+        if rg.fade-in > 0.01: Path {
+            x: 1px; y: 0; width: max(2px, rg.fade-in * bar-px / root.beats-per-bar); height: parent.height;
+            viewbox-width: 1; viewbox-height: 1;
+            commands: "M 0 1 L 1 0 L 1 1 Z";
+            fill: #00000055;
+        }
+        if rg.fade-out > 0.01: Path {
+            x: parent.width - max(2px, rg.fade-out * bar-px / root.beats-per-bar); y: 0;
+            width: max(2px, rg.fade-out * bar-px / root.beats-per-bar); height: parent.height;
+            viewbox-width: 1; viewbox-height: 1;
+            commands: "M 0 0 L 1 1 L 0 1 Z";
+            fill: #00000055;
+        }
+        for side in [0, 1]: Rectangle {
+            if idx == root.sel-region && (side == 0 ? rg.fade-in >= 0.0 : rg.fade-out >= 0.0): Rectangle {
+                x: side == 0 ? max(2px, rg.fade-in * bar-px / root.beats-per-bar) - 4px : parent.width - max(2px, rg.fade-out * bar-px / root.beats-per-bar) - 4px;
+                y: 1px; width: 8px; height: 8px; border-radius: 4px;
+                background: Theme.accent; border-width: 1px; border-color: Theme.ground;
+                TouchArea {
+                    mouse-cursor: ew-resize;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) { root.select-region(idx); root.fade-press(idx, side); }
+                        if (e.kind == PointerEventKind.up) { root.region-released(idx); }
+                    }
+                    moved => { if (self.pressed) { root.fade-drag(idx, side, (self.mouse-x - self.pressed-x) / (bar-px / root.beats-per-bar)); } }
+                }
             }
         }
         TouchArea {
@@ -659,6 +692,9 @@ export component MainWindow inherits Window {
     callback region-moved(int, int, float, int);
     callback region-released(int, int);
     callback region-trim(int, int, int, float);
+    callback fade-press(int, int, int);
+    callback fade-drag(int, int, int, float);
+    in property <int> beats-per-bar: 4;
     callback delete-region(int, int);
     callback split-region(int, int);
     callback open-settings();
@@ -770,12 +806,14 @@ export component MainWindow inherits Window {
                         }
                     }
                     for t[i] in root.tracks: Lane {
-                        y: 34px + i * 64px; width: parent.content-width; t: t; bar-px: root.bar-px;
+                        y: 34px + i * 64px; width: parent.content-width; t: t; bar-px: root.bar-px; beats-per-bar: root.beats-per-bar;
                         sel-region: root.sel-track == i ? root.sel-region : -1;
                         select-region(k) => { root.select-region(i, k); }
                         region-moved(k, d, t) => { root.region-moved(i, k, d, t); }
                         region-released(k) => { root.region-released(i, k); }
                         region-trim(k, side, d) => { root.region-trim(i, k, side, d); }
+                        fade-press(k, side) => { root.fade-press(i, k, side); }
+                        fade-drag(k, side, d) => { root.fade-drag(i, k, side, d); }
                     }
                     Rectangle { x: (root.playhead - 1) * root.bar-px - 1px; y: 0; width: 2px; height: parent.content-height; background: Theme.text;
                         Rectangle { x: -5px; y: 0; width: 12px; height: 10px; border-radius: 3px; background: Theme.text; } }
