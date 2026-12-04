@@ -267,3 +267,22 @@ DECISIONS NEEDED
 1. **Adopt `delivery/main` as programme state, and let this office rebase governance + `claude/**` onto it?** Recommend yes — 230 commits of separation makes this office's reports second-hand by construction.
 2. **QC the 0.5.x line before more features?** Recommend yes: eighteen ungated builds, two new DSP units unheard, and a hosting strategy that changed three times.
 3. **Where does KARDEAA run** (JUCE AU/VST3 vs Pro Wave stock plug-in) and **what should KARDEAA 73 sound like?** Both still block that programme entirely.
+
+## 2026-12-04T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No commits in 30 hours** on either line: `origin/delivery/main` still `55c08f9` (0.5.11, 230 commits ahead of `pro-wave`), `pro-wave` still `879a8c2`. No new builds since 0.5.11 on 2 Dec 20:39. The delivery session is idle or paused — nothing is in flight.
+- Nothing to verify today; no claim below rests on new work.
+- Disk unchanged and healthy: 97 GB free, disk 89 % used (post-cleanup baseline).
+
+**ISSUES**
+- **The delivery line's own governance docs are twelve days stale.** `origin/delivery/main` carries `claude/QC-AUDIT.md` whose last entry is **build 45** (SHIP, 0 A findings) and a `claude/COMMS/DAILY.md` whose newest block is **2026-11-23**. Eighteen releases have shipped since with no audit entry and no daily record on the branch that carries them. This is the concrete proof of the gate being bypassed, not an inference.
+- **Ownership gap, day four** (230 commits). `pro-wave` is documentation-only; the live line is `delivery/main`.
+- **Eighteen ungated builds** (0.4.3 → 0.5.11); last signed artefact is build 45 (`0c512ce`, `05502d30…`).
+- **Unheard DSP continues to accumulate**: De-esser and Spreader (0.5.10/0.5.11) plus the four round-3 units — five units no ear has judged.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — and it would let me put DAILY/QC-AUDIT back on the branch that actually ships.
+2. **QC the 0.5.x line before further features?** Recommend yes — eighteen ungated builds and five unheard DSP units.
+3. **Where does KARDEAA run**, and **what should KARDEAA 73 sound like?** Both still block that programme.
