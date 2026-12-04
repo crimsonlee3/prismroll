@@ -49,6 +49,8 @@ const MIN_FADER_H: f32 = 72.0;
 /// The strip at the very top of the Mixer that drags the panel taller or shorter. The toolbar's
 /// own buttons start 6 points down, so the strip overlaps nothing.
 const RESIZE_HANDLE_H: f32 = 6.0;
+/// The strip's read-out block: VOL · GR over PK · RMS, two 14 px rows and a 2 px gap.
+const READOUT_H: f32 = 30.0;
 
 fn toolbar_bg() -> Color32 {
     palette::palette().bar
@@ -881,6 +883,20 @@ fn value_slot(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32) {
     }
 }
 
+/// The amber of the gain-reduction meter column and its read-out.
+const GR_AMBER: Color32 = Color32::from_rgb(0xe6, 0xa0, 0x2a);
+
+/// A strip read-out (round 3): [`value_slot`] with a 2 px key mark down its left edge in the
+/// colour of the meter it belongs to, so VOL, GR, PK and RMS are told apart without labels.
+fn readout(g: &Painter, r: Rect, text: &str, fill: Color32, color: Color32, key: Color32) {
+    value_slot(g, r, text, fill, color);
+    let mark = Rect::from_min_max(
+        pos2(r.left() + 1.0, r.top() + 3.0),
+        pos2(r.left() + 3.0, r.bottom() - 3.0),
+    );
+    g.rect_filled(mark, 1.0, key);
+}
+
 /// Quiet until touched: an interactive slot gets the palette's hover wash and the pointing
 /// hand under the pointer, so a slot that opens something says so before it is clicked.
 fn hover_wash(ui: &Ui, r: Rect, resp: &egui::Response) {
@@ -1171,6 +1187,7 @@ fn fader_and_meter(
     peaks: (f32, f32),
     reduction: f32,
     inactive: bool,
+    mono: bool,
 ) -> Moved {
     let top = area.top() + 8.0;
     let bottom = area.bottom() - 6.0;
@@ -1224,7 +1241,7 @@ fn fader_and_meter(
     ui.ctx().data_mut(|d| d.insert_temp(hold_id, hold));
     // One dark housing holds both bars (Logic draws L and R side by side in one well).
     let housing = Rect::from_min_max(
-        pos2(meter_left - 7.0, top - 1.0),
+        pos2(meter_left - 12.0, top - 1.0),
         pos2(meter_left + 2.0 * bar_w + 3.0, bottom + 1.0),
     );
     g.rect_filled(housing, 2.5, palette::palette().well);
@@ -1236,7 +1253,8 @@ fn fader_and_meter(
     );
     // Gain reduction is part of the meter well, left of L/R: inside the strip (to its right it
     // overflowed into the next strip) and clear of the dB scale.
-    let gr = Rect::from_min_max(pos2(meter_left - 6.0, top), pos2(meter_left - 2.0, bottom));
+    // Round 3: set 5 px apart from L/R so the GR, L and R names over the columns can be read.
+    let gr = Rect::from_min_max(pos2(meter_left - 10.0, top), pos2(meter_left - 5.0, bottom));
     g.rect_filled(gr, 0.5, palette::palette().well);
     if reduction > 0.05 && !inactive {
         let f = crate::fx_look::GrBallistics::fraction(reduction);
@@ -1244,13 +1262,35 @@ fn fader_and_meter(
         g.rect_filled(
             Rect::from_min_max(pos2(gr.left(), top), pos2(gr.right(), top + h)),
             0.5,
-            Color32::from_rgb(0xe6, 0xa0, 0x2a),
+            GR_AMBER,
         );
     }
-    for (i, (lvl, hd)) in [(levels.0, hold.0), (levels.1, hold.1)]
-        .into_iter()
-        .enumerate()
-    {
+    // Round 3: the columns are named over the meter — GR, then L and R, or GR and M on a mono
+    // channel, which has one meter as wide as the pair.
+    let col_label = |x: f32, t: &str, c: Color32| {
+        g.text(
+            pos2(x, area.top() + 3.5),
+            Align2::CENTER_CENTER,
+            t,
+            FontId::proportional(6.5),
+            c,
+        );
+    };
+    col_label(gr.center().x, "GR", GR_AMBER);
+    if mono {
+        col_label(meter_left + bar_w + 0.5, "M", scale_col);
+    } else {
+        col_label(meter_left + bar_w / 2.0 - 0.5, "L", scale_col);
+        col_label(meter_left + bar_w * 1.5 + 1.5, "R", scale_col);
+    }
+    let bars: &[(f32, f32)] = if mono {
+        &[(levels.0.max(levels.1), hold.0.max(hold.1))]
+    } else {
+        &[(levels.0, hold.0), (levels.1, hold.1)]
+    };
+    let one_w = if mono { 2.0 * bar_w + 1.0 } else { bar_w };
+    for (i, &(lvl, hd)) in bars.iter().enumerate() {
+        let bar_w = one_w;
         let x0 = meter_left + i as f32 * (bar_w + 1.0);
         let bar = Rect::from_min_max(pos2(x0, top), pos2(x0 + bar_w, bottom));
         g.rect_filled(bar, 0.5, palette::palette().well);
@@ -1310,7 +1350,7 @@ fn fader_and_meter(
     // (and, in a wide enough strip, left of the fader). JetBrains Mono at one size for every
     // mark, so the scale reads as a column and the digits never wobble.
     let gap_l = fader_x + 3.0;
-    let gap_w = (meter_left - 8.0 - gap_l).max(0.0);
+    let gap_w = (meter_left - 13.0 - gap_l).max(0.0);
     for (y, mark) in meter_marks {
         let text = format!("{}", mark.abs() as i32);
         let size = crate::fonts::fit_size(g, &text, egui::FontFamily::Monospace, 9.0, 7.0, gap_w);
@@ -1337,11 +1377,11 @@ fn fader_and_meter(
         );
     }
 
-    // Fader cap: light grey block with a dark centre groove and fine ridges.
+    // Round 3: a console fader cap — a dark, ridged block with a white index line, like a
+    // modern desk's long-throw fader (our own drawing). 20 × 24 so that at +6 dB it stays
+    // inside the 4 px between the read-outs and the fader.
     let cap_y = y_of(db_to_frac(db));
-    // Handoff §1: a 19 × 16 cap, radius 4, near white with a 15 × 2 accent line (the track
-    // colour in the coloured mixer).
-    let cap = Rect::from_center_size(pos2(fader_x, cap_y), vec2(19.0, 16.0));
+    let cap = Rect::from_center_size(pos2(fader_x, cap_y), vec2(20.0, 24.0));
     let mut out = Moved::default();
     if editable {
         let hit = Rect::from_min_max(
@@ -1369,34 +1409,64 @@ fn fader_and_meter(
         out.started |= resp.drag_started();
         out.stopped |= resp.drag_stopped();
     }
-    // The design's cap: near white, radius 4, a soft drop shadow and the 15 × 2 line that is
-    // the accent in Dark/Light and the track colour in the coloured mixer.
-    let tint = strip_tint();
+    draw_console_cap(g, cap, strip_tint());
+    out
+}
+
+/// The console fader cap (round 3): a drop shadow, a near-black body with lit top and bottom
+/// bevels, fine grip ridges, and the white index line across its middle. In the coloured mixer
+/// a 2 px track-colour stripe sits at the cap's top edge.
+pub(crate) fn draw_console_cap(g: &Painter, cap: Rect, tint: Option<Color32>) {
     g.rect_filled(
-        cap.translate(vec2(0.5, 1.5)),
-        4.0,
-        Color32::from_black_alpha(110),
+        cap.translate(vec2(0.5, 2.0)),
+        3.5,
+        Color32::from_black_alpha(140),
     );
-    g.rect_filled(cap, 4.0, Color32::from_rgb(0xe9, 0xed, 0xf4));
+    g.rect_filled(cap, 3.5, Color32::from_rgb(0x15, 0x16, 0x1a));
+    let bevel = 5.0;
+    g.rect_filled(
+        Rect::from_min_max(cap.min, pos2(cap.right(), cap.top() + bevel)),
+        3.5,
+        Color32::from_rgb(0x3a, 0x3d, 0x44),
+    );
+    g.rect_filled(
+        Rect::from_min_max(pos2(cap.left(), cap.bottom() - bevel), cap.max),
+        3.5,
+        Color32::from_rgb(0x2b, 0x2e, 0x34),
+    );
+    let ridge = Stroke::new(1.0, Color32::from_white_alpha(16));
+    for dy in [-7.0, -4.5, 4.5, 7.0] {
+        let y = cap.center().y + dy;
+        g.line_segment([pos2(cap.left() + 3.0, y), pos2(cap.right() - 3.0, y)], ridge);
+    }
     g.rect_stroke(
         cap,
-        4.0,
-        Stroke::new(1.0, Color32::from_rgb(0x6a, 0x6a, 0x70)),
+        3.5,
+        Stroke::new(1.0, Color32::from_black_alpha(230)),
         StrokeKind::Inside,
     );
-    let line = tint.unwrap_or(palette::palette().accent);
-    g.rect_filled(
-        Rect::from_center_size(pos2(fader_x, cap_y), vec2(15.0, 2.0)),
-        1.0,
-        line,
+    g.line_segment(
+        [
+            pos2(cap.left() + 2.0, cap.center().y),
+            pos2(cap.right() - 2.0, cap.center().y),
+        ],
+        Stroke::new(2.0, Color32::from_rgb(0xf4, 0xf5, 0xf7)),
     );
-    out
+    if let Some(t) = tint {
+        g.rect_filled(
+            Rect::from_min_max(
+                pos2(cap.left() + 3.0, cap.top() + 1.0),
+                pos2(cap.right() - 3.0, cap.top() + 3.0),
+            ),
+            1.0,
+            t,
+        );
+    }
 }
 
 /// Vertical positions of the strip rows (shared by every strip so rows line up).
 pub struct Rows {
     setting: f32,
-    gain_red: f32,
     eq: f32,
     comp: f32,
     input: f32,
@@ -1416,8 +1486,9 @@ pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
     let fx_rows = fx_rows.max(2);
     let send_rows = send_rows.clamp(1, MAX_SENDS);
     let setting = top + 6.0;
-    let gain_red = setting + 20.0;
-    let eq = gain_red + 12.0;
+    // Round 3: no GR mini bar under Setting any more; the meter's GR column and the GR
+    // read-out under the strip show it.
+    let eq = setting + 20.0;
     let comp = eq + 28.0;
     let input = comp + 20.0;
     let fx = input + 22.0;
@@ -1429,7 +1500,6 @@ pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
     let db = pan + 30.0;
     Rows {
         setting,
-        gain_red,
         eq,
         comp,
         input,
@@ -1442,7 +1512,8 @@ pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
         automation,
         pan,
         db,
-        fader_top: db + 18.0,
+        // The read-outs are two rows now (VOL · GR over PK · RMS).
+        fader_top: db + READOUT_H + 4.0,
     }
 }
 
@@ -2843,13 +2914,11 @@ pub fn channel_strip(
     };
     let raw_reduction = match key {
         StripKey::Track(i) => {
-            let stock = meters.reduction.get(i).copied().unwrap_or(0.0);
-            if stock > 0.01 {
-                stock
-            } else {
-                // A third-party compressor does not report to the engine; read its meter knob.
-                hosted_reduction(p, i).unwrap_or(0.0)
-            }
+            // Round 3: the strip's GR is the whole chain's — the stock compressors the engine
+            // reports plus any third-party one read from its meter parameter (a third-party
+            // compressor does not report to the engine). In series, reductions in dB add.
+            let stock = meters.reduction.get(i).copied().unwrap_or(0.0).max(0.0);
+            stock + hosted_reduction(p, i).unwrap_or(0.0).max(0.0)
         }
         _ => 0.0,
     };
@@ -2922,23 +2991,6 @@ pub fn channel_strip(
             if hover.clicked() {
                 auto_gain(p, v, i);
             }
-        }
-        // The GR mini bar (handoff §1: 4 px, right under Setting, E8's per-strip value). It
-        // grows from the right in the monitor orange; a silent strip shows it at 45 %.
-        let gr_bar = row(r.gain_red + 1.0, 4.0);
-        g.rect_filled(gr_bar, 2.0, slot_empty());
-        if reduction > 0.05 {
-            let w = gr_bar.width() * crate::fx_look::GrBallistics::fraction(reduction);
-            let colour = if inactive {
-                alpha(palette::MONITOR, 45)
-            } else {
-                palette::MONITOR
-            };
-            g.rect_filled(
-                Rect::from_min_max(pos2(gr_bar.right() - w, gr_bar.top()), gr_bar.max),
-                2.0,
-                colour,
-            );
         }
         let eq_r = row(r.eq, 24.0);
         eq_thumb(g, eq_r, eq_params);
@@ -3357,21 +3409,33 @@ pub fn channel_strip(
     };
     let hold = v.peak_hold.entry(key).or_insert(0.0);
     *hold = hold.max(peaks.0.max(peaks.1));
+    // Round 3 read-outs: VOL · GR over PK · RMS, each keyed to its meter by colour (GR amber
+    // like the meter's GR column, PK the meter's green or red, RMS the quiet label colour), so
+    // the four numbers are told apart at a glance. Click PK to clear the hold.
     let half = (inner_w - 2.0) / 2.0;
     let vol_r = Rect::from_min_size(pos2(sx, r.db), vec2(half, 14.0));
-    let pk_r = Rect::from_min_size(pos2(sx + half + 4.0, r.db), vec2(half, 14.0));
+    let gr_r = Rect::from_min_size(pos2(sx + half + 2.0, r.db), vec2(half, 14.0));
+    let pk_r = Rect::from_min_size(pos2(sx, r.db + 16.0), vec2(half, 14.0));
+    let rms_r = Rect::from_min_size(pos2(sx + half + 2.0, r.db + 16.0), vec2(half, 14.0));
     let well = if coloured {
         palette::strip_well()
     } else {
         palette::palette().well
     };
-    value_slot(
+    readout(
         g,
         vol_r,
         &format!("{vol_db:.1}"),
         well,
         palette::palette().text,
+        palette::palette().text,
     );
+    let gr_text = if reduction > 0.05 {
+        format!("-{reduction:.1}")
+    } else {
+        "0.0".to_owned()
+    };
+    readout(g, gr_r, &gr_text, well, GR_AMBER, GR_AMBER);
     let hold_db = lin_to_db(*hold);
     let pk_text = if *hold <= 1e-5 {
         String::new()
@@ -3383,13 +3447,37 @@ pub fn channel_strip(
     } else {
         read_green()
     };
-    value_slot(g, pk_r, &pk_text, well, pk_col);
-    if ui
-        .interact(pk_r, id(ns, (key, "peak")), Sense::click())
-        .clicked()
-    {
+    readout(g, pk_r, &pk_text, well, pk_col, read_green());
+    let rms = match key {
+        StripKey::Track(i) => meters.track_rms.get(i).map(|(l, r)| l.max(*r)),
+        _ => None,
+    };
+    let rms_text = match rms {
+        Some(x) if x > 1e-5 => format!("{:.1}", lin_to_db(x)),
+        _ => String::new(),
+    };
+    readout(
+        g,
+        rms_r,
+        &rms_text,
+        well,
+        palette::palette().label,
+        palette::palette().label,
+    );
+    let _ = ui
+        .interact(gr_r, id(ns, (key, "gr_readout")), Sense::hover())
+        .on_hover_text(tr("Gain Reduction"));
+    let _ = ui
+        .interact(vol_r, id(ns, (key, "vol_readout")), Sense::hover())
+        .on_hover_text(tr("Volume"));
+    let _ = ui
+        .interact(rms_r, id(ns, (key, "rms_readout")), Sense::hover())
+        .on_hover_text("RMS");
+    let pk_resp = ui.interact(pk_r, id(ns, (key, "peak")), Sense::click());
+    if pk_resp.clicked() {
         *hold = 0.0;
     }
+    let _ = pk_resp.on_hover_text(tr("Peak"));
 
     // Fader + scale + meter.
     let name_h = 22.0;
@@ -3406,6 +3494,10 @@ pub fn channel_strip(
         StripKey::StereoOut => true,
         StripKey::Master => false,
     };
+    let strip_is_mono = match key {
+        StripKey::Track(i) => p.tracks[i].channel_format() == Some(ChannelFormat::Mono),
+        _ => false,
+    };
     let moved = fader_and_meter(
         ui,
         g,
@@ -3416,6 +3508,7 @@ pub fn channel_strip(
         peaks,
         reduction,
         inactive,
+        strip_is_mono,
     );
     // Q23: a fader drag that began on a strip in a multi-selection moves the whole selection,
     // each strip by the same relative dB. Sends-on-Faders and trim drags keep their own rules;
@@ -4973,7 +5066,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         );
     };
     label_at(r.setting, 16.0, tr("Setting"));
-    label_at(r.gain_red, 8.0, tr("Gain Reduction"));
     label_at(r.eq, 24.0, "EQ");
     label_at(r.input, 16.0, tr("Input"));
     label_at(r.fx, 15.0, tr("Audio FX"));
@@ -4982,7 +5074,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     label_at(r.group, 16.0, tr("Group"));
     label_at(r.automation, 16.0, tr("Automation"));
     label_at(r.pan, 24.0, tr("Pan"));
-    label_at(r.db, 14.0, "dB");
+    label_at(r.db, READOUT_H, "dB");
 
     let gs = ui.painter_at(strips_area);
     for (n, key) in keys.iter().enumerate() {
