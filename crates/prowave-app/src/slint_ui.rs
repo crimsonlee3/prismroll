@@ -660,6 +660,11 @@ fn fill_general(settings: &SettingsWindow, s: &State) {
     settings.set_info_rate(format!("{} Hz", s.sample_rate).into());
     let ports = crate::mtc_in::ports();
     settings.set_midi_port_count(ports.len() as i32);
+    settings.set_metronome(p.metronome);
+    settings.set_click_level(format!("{:.1} dB", p.click_volume_db).into());
+    settings.set_tuning(format!("{:.1} Hz", p.tuning_hz).into());
+    settings.set_count_in(p.count_in);
+    settings.set_count_in_bars(p.count_in_bars as i32);
     settings.set_midi_choice(
         p.midi_in_port
             .clone()
@@ -1622,6 +1627,70 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 fill_audio_props(&w, &mut s);
                 // Settings > Audio: click a value to step through the choices; each one
                 // reopens the output (the engine restarts, as the egui Settings does).
+                // Settings > Metronome / Tuning / Recording: the project's own fields.
+                let st_met = st.clone();
+                let ww_met = w.as_weak();
+                w.on_toggle_metronome(move || {
+                    let mut s = st_met.borrow_mut();
+                    s.project.metronome = !s.project.metronome;
+                    if let Some(w) = ww_met.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_click = st.clone();
+                let ww_click = w.as_weak();
+                w.on_click_step(move |dir| {
+                    let mut s = st_click.borrow_mut();
+                    s.project.click_volume_db = (s.project.click_volume_db + dir as f32)
+                        .clamp(crate::model::MIN_CLICK_DB, 0.0);
+                    if let Some(w) = ww_click.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_tune = st.clone();
+                let ww_tune = w.as_weak();
+                w.on_tuning_step(move |dir| {
+                    let mut s = st_tune.borrow_mut();
+                    s.project.tuning_hz = (s.project.tuning_hz + dir as f32 * 0.5).clamp(
+                        crate::model::MIN_TUNING_HZ,
+                        crate::model::MAX_TUNING_HZ,
+                    );
+                    if let Some(w) = ww_tune.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_reset = st.clone();
+                let ww_reset = w.as_weak();
+                w.on_tuning_reset(move || {
+                    let mut s = st_reset.borrow_mut();
+                    s.project.tuning_hz = 440.0;
+                    if let Some(w) = ww_reset.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_ci = st.clone();
+                let ww_ci = w.as_weak();
+                w.on_toggle_count_in(move || {
+                    let mut s = st_ci.borrow_mut();
+                    s.project.count_in = !s.project.count_in;
+                    if let Some(w) = ww_ci.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
+                let st_cib = st.clone();
+                let ww_cib = w.as_weak();
+                w.on_count_in_step(move || {
+                    let mut s = st_cib.borrow_mut();
+                    let max = crate::model::MAX_COUNT_IN_BARS;
+                    s.project.count_in_bars = if s.project.count_in_bars >= max {
+                        1
+                    } else {
+                        s.project.count_in_bars + 1
+                    };
+                    if let Some(w) = ww_cib.upgrade() {
+                        fill_general(&w, &s);
+                    }
+                });
                 // Settings > MIDI: click the input to step through Automatic and the ports.
                 let ww_midi = w.as_weak();
                 let st_midi = st.clone();
