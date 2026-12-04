@@ -50,6 +50,9 @@ struct State {
     comp_windows: Vec<CompOpen>,
     /// The insert whose menu is open (strip, slot), if any.
     insert_menu: Option<(i32, usize)>,
+    /// The insert picker window, and the strip it will insert into.
+    picker: Option<InsertPickerWindow>,
+    picker_strip: Option<i32>,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
 }
@@ -662,6 +665,9 @@ fn apply_look_eq(w: &ChannelEqWindow, look: i32) {
 fn apply_look_comp(w: &CompressorWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_picker(w: &InsertPickerWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 
 /// Every open face gets the new look too (each Slint window has its own Theme copy).
 fn apply_look_faces(s: &State, look: i32) {
@@ -670,6 +676,9 @@ fn apply_look_faces(s: &State, look: i32) {
     }
     for c in &s.comp_windows {
         apply_look_comp(&c.window, look);
+    }
+    if let Some(p) = &s.picker {
+        apply_look_picker(p, look);
     }
 }
 fn apply_look_report(w: &ImportReportWindow, look: i32) {
@@ -685,6 +694,15 @@ fn position_text(p: &Project) -> String {
     let sixteenth = ((b.fract()) * 4.0).floor() as i64 + 1;
     let ticks = (((b * 4.0).fract()) * 240.0).floor() as i64 + 1;
     format!("{bar} . {beat} . {sixteenth} . {ticks:03}")
+}
+
+/// The stock effects the picker offers: the engine's own effects, not the hosted plug-in slot.
+fn stock_kinds() -> Vec<prowave_engine::FxKind> {
+    prowave_engine::FxKind::ALL
+        .iter()
+        .copied()
+        .filter(|k| *k != prowave_engine::FxKind::Plugin)
+        .collect()
 }
 
 /// An action from an insert's menu (Team C): 0 bypass, 1 disable, 2 remove, 3 move left,
@@ -856,6 +874,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         eq_windows: Vec::new(),
         comp_windows: Vec::new(),
         insert_menu: None,
+        picker: None,
+        picker_strip: None,
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
             prefs.device.as_deref(),
@@ -1447,6 +1467,71 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- insert picker (Team F): the empty slot's plus adds a stock effect
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_add_insert(move |strip| {
+            let mut s = st.borrow_mut();
+            let name = if strip < 0 {
+                "Stereo Out".to_string()
+            } else {
+                s.project
+                    .tracks
+                    .get(strip as usize)
+                    .map_or(String::new(), |t| t.name.clone())
+            };
+            if s.picker.is_none() {
+                let Ok(w) = InsertPickerWindow::new() else { return };
+                apply_look_picker(&w, s.look);
+                w.set_names(ModelRc::new(VecModel::from(
+                    stock_kinds()
+                        .into_iter()
+                        .map(|k| slint::SharedString::from(k.name()))
+                        .collect::<Vec<_>>(),
+                )));
+                let st2 = st.clone();
+                let weak2 = weak.clone();
+                let ww = w.as_weak();
+                w.on_choose(move |index| {
+                    let mut s = st2.borrow_mut();
+                    let Some(strip) = s.picker_strip else { return };
+                    let Some(kind) = stock_kinds().get(index.max(0) as usize).copied() else {
+                        return;
+                    };
+                    let inserts = if strip < 0 {
+                        &mut s.project.master_inserts
+                    } else {
+                        match s.project.tracks.get_mut(strip as usize) {
+                            Some(t) => &mut t.inserts,
+                            None => return,
+                        }
+                    };
+                    if inserts.len() >= prowave_engine::MAX_INSERTS {
+                        return;
+                    }
+                    inserts.push(crate::model::Insert::new(kind));
+                    let slot = inserts.len() as i32 - 1;
+                    if let Some(w) = ww.upgrade() {
+                        let _ = w.hide();
+                    }
+                    s.picker = None;
+                    s.picker_strip = None;
+                    drop(s);
+                    if let Some(ui) = weak2.upgrade() {
+                        ui.invoke_open_plug(strip, slot);
+                    }
+                });
+                s.picker = Some(w);
+            }
+            s.picker_strip = Some(strip);
+            if let Some(w) = &s.picker {
+                w.set_strip_name(name.into());
+                let _ = w.show();
+            }
+        });
+    }
+
     // ---- the frame loop: push to the engine, pull the playhead and the meters back
     let strips = Rc::new(VecModel::<StripData>::default());
     ui.set_strips(ModelRc::from(strips.clone()));
@@ -1502,6 +1587,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         s.eq_windows.remove(e);
                     }
                 }
+            }
+            // A picker the user closed is forgotten (the strip it aimed at too).
+            if s.picker
+                .as_ref()
+                .is_some_and(|w| !w.window().is_visible())
+            {
+                s.picker = None;
+                s.picker_strip = None;
             }
             // Open Compressor faces: their meters come from the strip's levels.
             let mut c = 0;
@@ -1601,6 +1694,12 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // `PROWAVE_SLINT_OPEN=settings`: open the Settings window before the shot, so Team F's
     // boards can be checked without a hand on the mouse.
     let open = std::env::var("PROWAVE_SLINT_OPEN").ok();
+    // `PROWAVE_SLINT_ADD=<strip>`: open the insert picker for that strip for the shot.
+    let add_shot = std::env::var("PROWAVE_SLINT_ADD").ok();
+    if let Some(spec) = add_shot.as_deref() {
+        let strip: i32 = spec.trim().parse().unwrap_or(0);
+        ui.invoke_add_insert(strip);
+    }
     // `PROWAVE_SLINT_MENU=<strip>:<slot>`: leave that insert's menu open for the shot.
     if let Ok(spec) = std::env::var("PROWAVE_SLINT_MENU") {
         let mut parts = spec.split(':');
@@ -1640,6 +1739,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 if let Ok(s) = shot_state.try_borrow() {
                     if settings_shot {
                         if let Some(w) = s.settings.as_ref() {
+                            save_window_png(w.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
+                    }
+                    if add_shot.is_some() {
+                        if let Some(w) = s.picker.as_ref() {
                             save_window_png(w.window(), &out);
                             let _ = slint::quit_event_loop();
                             return;

@@ -70,7 +70,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `pattern.rs` | 1426 | — (logic, reused as is) | Reused unchanged |
 | `piano_roll.rs` | 5201 | E · Editors | Placeholder tab in the dock |
 | `plugin_manager.rs` | 794 | F · Dialogs & settings | Not started |
-| `plugin_picker.rs` | 1494 | F · Dialogs & settings | Not started |
+| `plugin_picker.rs` | 1494 | F · Dialogs & settings | Partial: the empty insert slot's + opens a picker of the engine's stock effects (choosing adds it and opens its face). Third-party plug-ins still come from the egui window |
 | `plugin_products.rs` | 961 | D · Plug-in windows | Not started |
 | `plugin_status.rs` | 79 | — (logic, reused as is) | Reused unchanged |
 | `plugins.rs` | 1602 | D · Plug-in windows | Not started |

@@ -1,0 +1,35 @@
+// Insert picker for an empty insert slot (Team F): the engine's stock effects by name, as the
+// egui plug-in picker lists them. Choosing one adds it to the strip and opens its face.
+import { Theme } from "../theme.slint";
+
+export component InsertPickerWindow inherits Window {
+    title: "Insert";
+    preferred-width: 360px;
+    preferred-height: 500px;
+    background: Theme.ground;
+    in property <string> strip-name;
+    in property <[string]> names;
+    callback choose(int);
+
+    VerticalLayout { padding: 12px; spacing: 8px;
+        Rectangle { height: 46px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            VerticalLayout { padding: 8px; spacing: 1px; alignment: center;
+                Text { text: "Insert a plug-in"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                Text { text: root.strip-name; color: Theme.muted; font-size: 11px; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
+            Flickable {
+                content-height: root.names.length * 26px + 12px;
+                VerticalLayout { padding: 6px; spacing: 2px; alignment: start;
+                    for n[i] in root.names: Rectangle {
+                        height: 24px; border-radius: 6px; background: Theme.control;
+                        Text { x: 10px; text: n; color: Theme.text; font-size: 12px; vertical-alignment: center; height: parent.height; }
+                        TouchArea { clicked => { root.choose(i); } mouse-cursor: pointer; }
+                    }
+                }
+            }
+        }
+        Text { text: "Stock effects. Third-party plug-ins are added from the egui window until Team D's host picker lands."; color: Theme.faint; font-size: 10.5px; wrap: word-wrap; }
+    }
+}
