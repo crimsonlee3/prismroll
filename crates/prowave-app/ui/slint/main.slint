@@ -11,6 +11,7 @@ import { InsertPickerWindow } from "dialogs/insert_picker.slint";
 export { InsertPickerWindow } from "dialogs/insert_picker.slint";
 import { RoutePickerWindow } from "dialogs/route_picker.slint";
 export { RoutePickerWindow } from "dialogs/route_picker.slint";
+import { PianoRoll, PianoNote } from "dock/piano_roll.slint";
 // The project model and the engine are the egui app's own (see src/slint_ui.rs); this file is
 // only the drawing. Colours come from the Theme global so Horizon and Classic share the layout.
 
@@ -538,6 +539,14 @@ export component MainWindow inherits Window {
     in-out property <int> selected: 0;
     in-out property <int> sel-track: -1;
     in-out property <int> sel-region: -1;
+    // The piano roll (Team E): the selected region's notes and its pitch span.
+    in property <[PianoNote]> piano-notes;
+    in property <float> piano-beats: 8.0;
+    in property <int> piano-low: 48;
+    in property <int> piano-high: 72;
+    in property <string> piano-name: "-";
+    callback piano-seek(float);
+    callback piano-add(float, int);
     in-out property <bool> show-mixer: true;
     in-out property <bool> menu-open: false;
     callback play(); callback stop(); callback rewind(); callback toggle-cycle();
@@ -707,7 +716,16 @@ export component MainWindow inherits Window {
                         if root.dock == 0: Pill { y: 10px; label: "Disable all"; key: "⊘"; key-colour: Theme.rec; on: root.disable-all-on; tint: Theme.rec; clicked => { root.disable-all(); } }
                     }
                 }
-                if root.dock != 0: Placeholder {
+                if root.dock == 1: PianoRoll {
+                    notes: root.piano-notes;
+                    beats: root.piano-beats;
+                    low: root.piano-low;
+                    high: root.piano-high;
+                    name: root.piano-name;
+                    seek(v) => { root.piano-seek(v); }
+                    add(v, p) => { root.piano-add(v, p); }
+                }
+                if root.dock != 0 && root.dock != 1: Placeholder {
                     title: ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"][root.dock];
                     owner: "Team E · Editors";
                     source: ["", "piano_roll.rs, note_edit.rs", "step_editor.rs", "event_list.rs", "score.rs", "smart_controls.rs"][root.dock];

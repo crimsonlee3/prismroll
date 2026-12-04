@@ -1,0 +1,69 @@
+// The piano roll dock (Team E, first slice): the selected region's notes over a pitch grid,
+// with a keyboard column. Clicking sets the playhead inside the region; double-clicking adds a
+// quarter-beat note at that pitch. Note editing (drag, resize, velocity, tools) comes next.
+import { Theme } from "../theme.slint";
+
+export struct PianoNote { start: float, len: float, pitch: int, vel: int }
+
+export component PianoRoll inherits Rectangle {
+    in property <[PianoNote]> notes;
+    in property <float> beats: 8.0;
+    in property <int> low: 48;
+    in property <int> high: 72;
+    in property <string> name;
+    callback seek(float);
+    callback add(float, int);
+
+    property <int> rows: high - low + 1;
+    property <length> px: 34px;
+    property <length> keys: 54px;
+    property <length> lane-h: 13px;
+
+    VerticalLayout { spacing: 0;
+        Rectangle { height: 34px;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+            HorizontalLayout { padding-left: 12px; padding-right: 10px; spacing: 8px;
+                Text { text: name; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                Text { text: notes.length + " notes"; color: Theme.muted; font-size: 10.5px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Double-click a lane to add a note · click to place the playhead"; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; clip: true; background: Theme.ground;
+            body := Flickable {
+                content-width: root.keys + root.beats * root.px + 20px;
+                content-height: root.rows * root.lane-h;
+                // Pitch lanes: black keys darker, C lanes labelled.
+                for r in root.rows: Rectangle {
+                    y: r * root.lane-h; x: 0; height: root.lane-h; width: parent.content-width;
+                    property <int> pitch: root.high - r;
+                    property <bool> black: mod(pitch, 12) == 1 || mod(pitch, 12) == 3 || mod(pitch, 12) == 6 || mod(pitch, 12) == 8 || mod(pitch, 12) == 10;
+                    background: black ? #ffffff06 : #ffffff00;
+                    Rectangle { x: 0; width: root.keys; height: parent.height; background: black ? Theme.ground : Theme.panel; border-width: 1px; border-color: Theme.line; }
+                    if mod(pitch, 12) == 0: Text { x: 6px; width: root.keys - 10px; height: parent.height; text: "C" + (pitch / 12 - 1); color: Theme.muted; font-size: 8.5px; font-family: Theme.mono; vertical-alignment: center; }
+                }
+                // Beat lines.
+                for b in 128: Rectangle {
+                    if b <= root.beats: Rectangle {
+                        x: root.keys + b * root.px; y: 0; width: 1px; height: body.content-height;
+                        background: mod(b, 4) == 0 ? #ffffff1a : #ffffff08;
+                    }
+                }
+                // Notes.
+                for n[i] in root.notes: Rectangle {
+                    x: root.keys + n.start * root.px; y: (root.high - n.pitch) * root.lane-h + 1px;
+                    width: max(4px, n.len * root.px); height: root.lane-h - 2px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                    border-width: 1px; border-color: Theme.accent-ink.with-alpha(0.35);
+                }
+                TouchArea {
+                    pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.seek(max(0.0, (self.mouse-x - root.keys) / root.px)); } }
+                    double-clicked => {
+                        root.add(max(0.0, (self.mouse-x - root.keys) / root.px), root.high - floor(self.mouse-y / root.lane-h));
+                    }
+                }
+            }
+        }
+    }
+}

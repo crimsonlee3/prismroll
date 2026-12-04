@@ -509,6 +509,49 @@ fn region_wave(r: &crate::model::Region) -> Vec<f32> {
         .collect()
 }
 
+/// A beat inside the selected region (the region's start plus `offset` beats).
+fn selected_region_beat(p: &Project, sel_track: i32, sel_region: i32, offset: f32) -> Option<f64> {
+    let region = p
+        .tracks
+        .get(sel_track.max(0) as usize)?
+        .regions
+        .get(sel_region.max(0) as usize)?;
+    let beats = p.sig.0.max(1) as f64;
+    Some((region.start_bar as f64 - 1.0) * beats + offset.max(0.0) as f64)
+}
+
+/// The piano roll's content for the selected region: its notes, how many beats it spans, and
+/// the pitch range to draw (the notes' range with a little air; middle C's octave when empty).
+fn piano_model(p: &Project, sel_track: i32, sel_region: i32) -> (Vec<PianoNote>, f32, i32, i32, String) {
+    let region = (sel_track >= 0)
+        .then(|| p.tracks.get(sel_track as usize))
+        .flatten()
+        .and_then(|t| (sel_region >= 0).then(|| t.regions.get(sel_region as usize)).flatten());
+    let Some(region) = region else {
+        return (Vec::new(), 8.0, 48, 72, "-".to_string());
+    };
+    let beats = (region.len_bars * p.sig.0.max(1) as f32).max(1.0);
+    let notes: Vec<PianoNote> = region
+        .notes
+        .iter()
+        .map(|n| PianoNote {
+            start: n.start.max(0.0),
+            len: n.len.max(0.05),
+            pitch: n.pitch as i32,
+            vel: n.vel as i32,
+        })
+        .collect();
+    let (mut low, mut high) = (48, 72);
+    if let (Some(min), Some(max)) = (
+        notes.iter().map(|n| n.pitch).min(),
+        notes.iter().map(|n| n.pitch).max(),
+    ) {
+        low = (min - 2).clamp(0, 127);
+        high = (max + 2).clamp(low + 4, 127);
+    }
+    (notes, beats, low, high, region.name.clone())
+}
+
 /// The tracks list for the arrangement. Rebuilt when the project's shape changes.
 fn tracks_model(p: &Project, selected: usize) -> ModelRc<TrackData> {
     let rows: Vec<TrackData> = p
@@ -2147,6 +2190,49 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- piano roll (Team E): the playhead and a new note in the selected region
+    {
+        let st = state.clone();
+        ui.on_piano_seek(move |offset| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                let beat = selected_region_beat(&s.project, s.sel_track, s.sel_region, offset);
+                if let Some(beat) = beat {
+                    s.project.position_beats = beat;
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_piano_add(move |offset, pitch| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let (t, r) = (s.sel_track.max(0) as usize, s.sel_region.max(0) as usize);
+                let beats = s.project.sig.0.max(1) as f32;
+                let mut added = false;
+                if let Some(region) = s
+                    .project
+                    .tracks
+                    .get_mut(t)
+                    .and_then(|tr| tr.regions.get_mut(r))
+                {
+                    let span = (region.len_bars * beats).max(0.25);
+                    let start = offset.clamp(0.0, span - 0.25);
+                    region.notes.push(crate::model::Note {
+                        start,
+                        len: 0.25,
+                        pitch: pitch.clamp(0, 127) as u8,
+                        vel: 100,
+                        muted: false,
+                    });
+                    added = true;
+                }
+                if added {
+                    s.tracks_dirty = true;
+                    s.history.record(&s.project);
+                }
+            }
+        });
+    }
+
     // ---- insert menus (Team C): right-click an insert picture in the mixer
     {
         let st = state.clone();
@@ -2420,6 +2506,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             if sel != last_selected || s.tracks_dirty {
                 last_selected = sel;
                 ui.set_tracks(tracks_model(&s.project, sel));
+                let (notes, beats, low, high, name) =
+                    piano_model(&s.project, s.sel_track, s.sel_region);
+                ui.set_piano_notes(ModelRc::new(VecModel::from(notes)));
+                ui.set_piano_beats(beats);
+                ui.set_piano_low(low);
+                ui.set_piano_high(high);
+                ui.set_piano_name(name.into());
                 s.tracks_dirty = false;
             }
         });
@@ -2470,6 +2563,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         let slot: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         ui.invoke_open_plug(strip, slot);
+    }
+    if let Ok(dock) = std::env::var("PROWAVE_SLINT_DOCK") {
+        if let Ok(n) = dock.trim().parse::<i32>() {
+            ui.set_dock(n);
+        }
     }
     if std::env::var_os("PROWAVE_SLINT_NO_DOCK").is_some() {
         ui.set_show_mixer(false);
