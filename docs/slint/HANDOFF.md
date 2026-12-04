@@ -1,76 +1,135 @@
-# Slint front end — handoff and team plan (branch `team/slint`, worktree `pw-slint`)
+# Slint front end — handoff for DeepSeek (branch `team/slint`, worktree `pw-slint`)
 
-Written by Claude, 4 Dec 2026. Read this whole file before touching the Slint code.
+Written by Claude (Opus 5.5) on 4 Dec 2026 at the end of its session. Everything you need is in
+this repo and in `default-workspace`; nothing lives on Claude's side. Read this whole file, then
+`docs/slint/FEATURE-TRACKER.md`, then look at the pictures in `docs/slint/design/`.
+
+## 0. Where things are (absolute paths on Traven's Mac)
+
+| What | Where |
+|---|---|
+| Workspace | `/Users/travenlee/Documents/deepseek-harness/default-workspace` |
+| Git repo (root worktree) | `…/default-workspace/prismroll` |
+| **This work** (Slint) | worktree `…/default-workspace/pw-slint`, branch **`team/slint`** |
+| Earlier Claude work (egui) | worktree `…/default-workspace/pw-ui`, branch **`team/ui`** |
+| Your engine / release lines | `pw-logicimport2`, `pw-delivery` — **do not touch from this work** |
+| Design references (round 3) | `pw-slint/docs/slint/design/*.png` (+ the `.html` source of each board: exact colours, sizes, fonts) |
+| Build/run script | `…/default-workspace/claude-slint.sh` (build + push + open), `claude-slint.sh open [project]` |
+| egui check script | `…/default-workspace/claude-verify.sh` (`test`, `build`, `push` steps; for `pw-ui`) |
+| Logs and screenshots | `…/default-workspace/claude-logs/` |
+
+Branch state at handoff:
+- `team/ui` — `b16f8df` Horizon palette (**pushed**), `b960b46` mixer read-outs/GR/console caps
+  (**local, not pushed**; its last GR/L/R spacing tweak was not re-tested: run
+  `claude-verify.sh` then `claude-verify.sh push`).
+- `team/slint` — branched from `team/ui`: the Slint front end, this handoff, the tracker and the
+  design pictures. Pushed by `claude-slint.sh` (it pushes after a good build).
+- Nothing is merged into `delivery/main`. Merge only when Traven asks for a build.
 
 ## 1. What this is
 
-`prowave --slint [project]` opens Pro Wave drawn by **Slint 1.18** instead of egui (round-3
-"Horizon" design, boards in the Claude design canvas "Pro Wave design: rounds 1 + 2 (Copy)",
-section *Round 3*). It is the **same app**: the same `Project` model (`src/model.rs`), the same
-Logic import / `.prowave` loading, the same `EngineSync` (`src/engine_sync.rs`). Only the
-drawing changes. The egui window stays the shipping app until the Slint one covers everything.
+`prowave --slint [project]` opens Pro Wave drawn by **Slint 1.18** instead of egui, in the
+round-3 "Horizon" design. It is the **same app**: the same `Project` model (`src/model.rs`), Logic
+import / `.prowave` loading, and `EngineSync` (`src/engine_sync.rs`), so it plays the same sound.
+Only the drawing differs. The egui window stays the shipping app until the Slint one covers
+everything; both build from the same crate.
 
 - Rust glue: `crates/prowave-app/src/slint_ui.rs`
 - Markup: `crates/prowave-app/ui/slint/main.slint` (compiled by `build.rs`)
-- Feature: `slint-ui` (off by default, so the usual `--offline` build is unchanged)
-- Build/run on the Mac: `bash ~/Documents/deepseek-harness/default-workspace/claude-slint.sh`
-  (`open` to reopen, `open "/path/Song.logicx"` with a project). Builds into `.target-slint`.
+- Feature flag: `slint-ui` (off by default, so the normal `--offline` build is unchanged)
 
-## 2. How it is wired (copy this pattern)
+Build and test (from `pw-slint`):
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_HOME=/Users/travenlee/Documents/deepseek-harness/default-workspace/.cargo-home
+export CARGO_TARGET_DIR=/Users/travenlee/Documents/deepseek-harness/default-workspace/.target-slint
+export CARGO_INCREMENTAL=0
+cargo build -p prowave-app --release --features slint-ui      # first time needs the network
+"$CARGO_TARGET_DIR"/release/prowave --slint                    # demo project
+"$CARGO_TARGET_DIR"/release/prowave --slint "/path/Song.logicx"
+cargo test -p prowave-app --offline                            # egui + shared code, must stay green
+git checkout -- Cargo.lock                                     # the Slint build rewrites it
+```
+Push (never print the auth file): `AUTH=$("$HOME/.config/prismroll/auth-header"); git -c http.extraheader="$AUTH" push origin team/slint`
 
-1. `slint_ui::run` builds `State { project, sync, ... }` in an `Rc<RefCell<_>>`.
-2. A 16 ms `slint::Timer` does what the egui frame loop does: `sync.sync(&mut project)`, then
-   reads `track_meters / track_rms / gain_reduction / master_peaks`, rebuilds the strip rows
-   (`set_row_data`, not a new model, so nothing flickers), sets playhead / LCD.
+## 2. How it is wired (copy this pattern for every screen)
+
+1. `slint_ui::run` builds `State { project, sync, … }` in an `Rc<RefCell<_>>`.
+2. A 16 ms `slint::Timer` does what the egui frame loop does: `sync.sync(&mut project)`,
+   `sync.sync_effects(&project)`, then reads `track_meters / track_rms / gain_reduction /
+   master_peaks`, updates rows with `set_row_data` (never a new model per frame), sets the
+   playhead and LCD, and refreshes open plug-in windows.
 3. The UI never touches the engine. A Slint `callback` → a closure in `run` → edits `Project`
-   the same way the egui code does (e.g. `crate::automation::moved / released` for fader and
-   pan) → the next timer tick pushes it to the engine.
-4. Colours come from the `Theme` global (`apply_look`): Horizon and Classic share one layout.
+   the **same way the egui code does** (e.g. `crate::automation::moved / released` for fader and
+   pan) → the next tick pushes it to the engine.
+4. Colours come from the `Theme` global. **Each Slint window has its own copy of the global**:
+   call the matching `apply_look_*` when you create a window (see `apply_look_to!`).
+5. Extra windows (plug-ins, Settings, Import Report) are separate `export component … inherits
+   Window` in `main.slint`, created in Rust and kept alive in `State` while open.
 
-**To port an egui screen:** find where the egui module changes `Project` (or calls a helper
-like `automation::moved`, `open_or_insert`, `apply_insert`), call the **same** functions from
-a Slint callback, and draw it in `main.slint` (or a new `ui/slint/<screen>.slint` imported by
-`main.slint`). Do not reimplement logic that already exists; move shared logic out of the egui
-file into a plain function if it is tangled with drawing, and make both front ends call it.
+**Porting an egui screen:** find where the egui module changes `Project` (or calls helpers like
+`automation::moved`, `mixer::open_or_insert`, `apply_insert`), call the same functions from a
+Slint callback, and draw it in a new `ui/slint/<screen>.slint` imported by `main.slint`. Do not
+reimplement logic that exists. If logic is tangled with egui drawing, move it into a plain
+function both front ends call (and keep the egui tests green).
 
 ## 3. Rules that bite
 
 - **No allocation on the audio thread**; never touch `prowave-engine`'s `process()` path.
 - **i18n:** every `tr("…")` in Rust needs a line in all 16 `crates/prowave-app/locales/*.txt`
-  (test `i18n::tests::every_language_translates_every_text`). Slint text is not translated yet;
-  keep new user-facing words few and list them in your commit message.
-- **Cargo.lock:** the Slint build rewrites it; `git checkout -- Cargo.lock` before committing.
-- **Slint is pinned to `=1.18.0`** (1.19 needs `muda ^0.21.1`, the app pins `=0.21.0`).
-- **Slint gotchas:** Flickable uses `content-width/height`; put `x: 0; y: 0` on children of a
-  Flickable you want at the top; colours with an `e` followed by digits are fine in `.slint`
-  files but not inside the `slint!` macro (that is why the markup is a separate file).
-- Tests: `cargo test -p prowave-app --offline` must stay at 0 failures (egui code included).
-- Verify every change with a picture: build with `claude-slint.sh`, open, screenshot.
+  (test `i18n::tests::every_language_translates_every_text`). Text inside `.slint` is not
+  translated yet — Team A: add Slint's `@tr()` + a bridge to `i18n.rs` before release.
+- **Cargo.lock:** `git checkout -- Cargo.lock` before every commit (only version bumps commit it).
+- **Slint is pinned to `=1.18.0`**: 1.19 needs `muda ^0.21.1`, the app pins `muda =0.21.0`.
+- **Slint markup:** Flickable uses `content-width/height` (not `viewport-*`); give children of a
+  Flickable `x: 0; y: 0` when they must sit at the top; keep markup in `.slint` files (the
+  `slint!` macro chokes on colours like `#0e10ff`).
+- **Linux builds** of the crate fail at `prowave-plugin-host/src/lib.rs` (`mod au;` is not gated
+  on macOS) and `hosted_plugins.rs::intel_only` (uses `host::arch`). Not a Mac problem; gate both
+  with `#[cfg(target_os = "macos")]` if you build on Linux.
+- Verify every screen with a picture against `docs/slint/design/` in **Horizon and Classic**.
 
-## 4. Team split (by file ownership, so teams do not collide)
+## 4. Done in Slint at handoff
 
-Each team works in its **own** new `.slint` file and its **own** section of `slint_ui.rs`
-(or a new `src/slint_<screen>.rs` module). Only Team A edits `main.slint`'s window layout.
+- Window shell: top bar (Open…, transport, LCD, Look Horizon/Classic, Dock, Import Report,
+  Settings), Space = play/stop, X = show/hide the dock.
+- Tracks: headers (M/S, select) and read-only lanes with regions and playhead.
+- Dock tabs: **Mixer** (working) + Piano Roll, Step Sequencer, Event List, Score, Smart Controls
+  (placeholders that name their team and egui source file).
+- Mixer: console fader caps (drag, double-click = 0 dB), pan scope (drag, double-click =
+  centre), inserts as plug-in pictures that get thinner as more are added (3P = third-party),
+  GR + L/R meters (GR + M on mono), VOL · GR · PK · RMS read-outs, M/S, Mute all / Solo all /
+  Bypass all / Disable all (each puts back what was there when pressed again).
+- Plug-in windows: click an insert picture → a third-party plug-in opens **its own editor**
+  (`hosted_plugins::open_editor`); a stock plug-in opens the **generic parameter window**
+  (`FxWindow`: one slider per `ParamInfo`, bypass) — every stock effect is editable now.
+- Settings window: page list; **Appearance** works (Horizon/Classic); other pages are
+  placeholders naming their egui source.
+- Import Report window: opens after a Logic import, colour-coded green/yellow/red with counts.
 
-| Team | Owns | Port from (egui) | Notes |
+## 5. Team split (by file ownership, so teams do not collide)
+
+Each team works in its **own** `.slint` file and its **own** Rust module
+(`src/slint_<area>.rs`, declared next to `slint_ui` in `main.rs` behind the same feature). Only
+Team A edits `main.slint`'s `MainWindow` layout and `slint_ui.rs::run`.
+
+| Team | Owns | Port from (egui) | First tasks |
 |---|---|---|---|
-| **A · Shell** | `main.slint` layout, menus, key commands, window/panel resizing, Open/Save/Save As/recent, undo/redo wiring | `main.rs`, `menus.rs`, `native_menu.rs`, `file_commands.rs`, `undo.rs` | Integrator: merges the other teams' screens into the window. |
-| **B · Arrange** | `ui/slint/arrange.slint`, `src/slint_arrange.rs` | `tracks_area.rs`, `inspector.rs` | One scroll for headers + lanes; select, move, trim, split regions; waveforms/notes in regions; track header controls. **Claude does the first drag/select pattern.** |
-| **C · Mixer** | `ui/slint/mixer.slint` (move the strip out of main.slint), `src/slint_mixer.rs` | `mixer.rs` | Sends, I/O, group, automation mode, insert menus (add / bypass / reorder / open), third-party GR (`mixer::hosted_reduction` — make it `pub(crate)` and call it), Inserts "Fit to strip / Always pictures" setting. |
-| **D · Plug-in windows** | `ui/slint/fx/*.slint`, `src/slint_fx.rs` | `fx_ui.rs`, `analog_ui.rs` | **Claude builds the window pattern + Channel EQ (with Regions) first**; D then ports the rest of the stock plug-ins on that pattern, one per commit, matching the round-3 boards. |
-| **E · Editors** | `ui/slint/editors/*.slint`, `src/slint_editors.rs` | `piano_roll.rs`, `step_editor.rs`, `event_list.rs`, `score.rs` | Piano roll first. Claude reviews the first one. |
-| **F · Dialogs & settings** | `ui/slint/dialogs/*.slint`, `src/slint_dialogs.rs` | `project_settings.rs` (Appearance with Horizon/Classic/Dark/Light/Black), `plugin_manager.rs`, `plugin_picker.rs`, `new_track_dialog.rs`, import report (colour-coded green/yellow/red, board *R3 · Import report*) | Easiest team: start here. |
-| **QA** | — | — | After each merge: full test suite, a picture of every ported screen in Horizon and Classic, and a short "works / broken" list per screen against the egui app. |
+| **A · Shell** | `MainWindow`, `slint_ui.rs::run`, menus, key commands, Save/Save As/recent, undo/redo, window/panel sizes, translations in Slint | `main.rs`, `menus.rs`, `native_menu.rs`, `file_commands.rs`, `undo.rs`, `recent_files.rs` | Save (Cmd-S) via `file_commands`; macOS menu bar (`native_menu.rs`); undo/redo (`undo::History`); one shared scroll for headers + lanes; resizable dock. |
+| **B · Arrange** | `ui/slint/arrange.slint`, `src/slint_arrange.rs` | `tracks_area.rs`, `inspector.rs`, `new_track_dialog.rs`, `track_dialogs.rs` | Select / move / trim / split regions (copy the egui maths), waveforms and notes in regions, zoom, track header controls, the Inspector (board R3 · Main window). |
+| **C · Mixer** | `ui/slint/mixer.slint` (move `Strip` & friends out of `main.slint`), `src/slint_mixer.rs` | `mixer.rs` | Third-party GR: make `mixer::hosted_reduction` `pub(crate)` and add it to the strip's GR (stock + 3P add); sends, I/O, group, automation mode; insert add / remove / reorder / bypass menus; "Fit to strip / Always pictures" setting; real goniometer dots (needs an engine tap — keep the audio thread alloc-free). |
+| **D · Plug-in windows** | `ui/slint/fx/*.slint`, `src/slint_fx.rs` | `fx_ui.rs`, `analog_ui.rs`, `fx_look.rs` | Replace the generic `FxWindow` per plug-in with its round-3 face, **Channel EQ first** (boards `R3-Channel-EQ.png`, `R3-Channel-EQ-Region.png`): curve from `prowave_engine::eq_response_db`, nodes = `eq::index(band, field::…)` params, click curve = add band, drag node = freq/gain, wheel = Q, floating band panel; then Compressor (`R3-Compressor.png`), then the rest. |
+| **E · Editors** | `ui/slint/editors/*.slint`, `src/slint_editors.rs` | `piano_roll.rs`, `note_edit.rs`, `step_editor.rs`, `event_list.rs`, `score.rs`, `smart_controls.rs` | Piano roll first (replace the dock placeholder). |
+| **F · Dialogs & settings** | `ui/slint/dialogs/*.slint`, `src/slint_dialogs.rs` | `project_settings.rs`, `palette.rs`, `plugin_manager.rs`, `plugin_picker.rs`, `audio_prefs.rs`, `logic_project.rs` | Fill the Settings pages (Audio first: device, buffer); add Dark / Light / Black looks to `apply_look_to!` from `palette.rs`; Appearance options from `R3-Settings-Appearance.png`; give each import-report line a real status in `logic_project::Imported` instead of the word guess in `slint_ui.rs::report_level`; plug-in picker for empty insert slots. |
+| **QA** | — | — | After every merge into `team/slint`: `cargo test -p prowave-app --offline`, a picture of every ported screen in Horizon and Classic, and a works / broken list per screen versus the egui window. |
 
-Order: F and C can start now. A integrates daily. B, D, E start after Claude lands their first
-pattern (arrange drag/select, EQ window, piano roll review).
+Order: **F and C start now**, A integrates daily. B, D and E start with the first task in their
+row. Mark progress in `docs/slint/FEATURE-TRACKER.md` in the same commit as the work.
 
-## 5. Status at handoff
+## 6. Known gaps (so nobody thinks they are bugs)
 
-Done in Slint: transport + LCD, tracks list with regions and playhead (read-only), mixer strips
-(console faders, pan scope, insert pictures that get thinner as more are added, GR + L/R or
-GR + M meters, VOL · GR · PK · RMS read-outs, M/S), Mute all / Solo all / Bypass all /
-Disable all, Horizon/Classic, Open…, Space = play/stop, X = mixer.
-
-Known gaps: third-party GR not added yet; headers and lanes scroll separately; no plug-in
-windows, editors, settings, recording or saving in the Slint window yet.
+- No recording, saving, bounce, MIDI in/out, undo, menus, editing of regions yet (Team A/B).
+- Third-party GR not in the Slint strip yet (Team C, one function call).
+- Headers and lanes scroll separately (Team A).
+- The pan scope's cloud follows the live L/R balance, not true goniometer samples (Team C).
+- Text in `.slint` is English only (Team A).

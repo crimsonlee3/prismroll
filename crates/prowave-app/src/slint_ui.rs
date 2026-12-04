@@ -32,6 +32,42 @@ struct State {
     bypass_all: Option<Vec<Vec<bool>>>,
     disable_all: Option<Vec<Vec<bool>>>,
     look: i32,
+    /// Open plug-in windows: (track, or `None` for the Stereo Out; insert slot; the window).
+    fx_windows: Vec<(Option<usize>, usize, FxWindow)>,
+    /// Other windows kept alive while open (Settings, Import Report).
+    reports: Vec<ImportReportWindow>,
+    settings: Option<SettingsWindow>,
+    name: String,
+}
+
+/// The insert a strip index (`-1` = Stereo Out) and slot name.
+fn insert_mut(p: &mut Project, strip: i32, slot: usize) -> Option<&mut crate::model::Insert> {
+    if strip < 0 {
+        p.master_inserts.get_mut(slot)
+    } else {
+        p.tracks.get_mut(strip as usize)?.inserts.get_mut(slot)
+    }
+}
+
+/// The parameter rows of a stock plug-in's generic window.
+fn param_rows(fx: &crate::model::Insert) -> Vec<ParamRow> {
+    fx.kind
+        .params()
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| !info.name.is_empty())
+        .map(|(k, info)| {
+            let v = fx.params[k];
+            let text = if info.max - info.min <= 1.0 && info.unit.is_empty() && info.min == 0.0 {
+                if v >= 0.5 { "On".to_string() } else { "Off".to_string() }
+            } else if v.abs() >= 100.0 {
+                format!("{v:.0} {}", info.unit)
+            } else {
+                format!("{v:.2} {}", info.unit)
+            };
+            ParamRow { name: info.name.into(), norm: info.to_norm(v), text: text.trim().into() }
+        })
+        .collect()
 }
 
 fn colour(c: egui::Color32) -> Color {
@@ -77,7 +113,15 @@ fn lin_to_db(x: f32) -> f32 {
     }
 }
 
+/// What a Logic import reported: (headline, sections), for the Import Report window.
+type Report = Option<(String, Vec<(String, Vec<String>)>)>;
+
+thread_local! {
+    static LAST_REPORT: RefCell<Report> = const { RefCell::new(None) };
+}
+
 fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String) {
+    LAST_REPORT.with(|r| *r.borrow_mut() = None);
     let Some(path) = path else {
         return (Project::demo(), "Demo project".into(), String::new());
     };
@@ -89,6 +133,7 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
         return match crate::logic_project::import(&mut p, &path, ctx) {
             Ok(done) => {
                 crate::channel_format::derive_missing_formats(&mut p);
+                LAST_REPORT.with(|r| *r.borrow_mut() = Some((done.headline(), done.sections())));
                 (p, name, format!("imported {}", done.headline()))
             }
             Err(e) => (Project::demo(), "Demo project".into(), format!("cannot open {}: {e}", path.display())),
@@ -105,6 +150,46 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
         }
         Err(e) => (Project::demo(), "Demo project".into(), format!("cannot open {}: {e}", path.display())),
     }
+}
+
+/// 0 imported, 1 partial, 2 failed — from the section title the importer gives (it orders them
+/// "did not come across", "came across differently", "came across whole"). Team F: give the
+/// importer a status per line instead of guessing from words.
+fn report_level(text: &str) -> i32 {
+    let t = text.to_lowercase();
+    if ["not ", "missing", "could not", "failed", "unmatched", "no ", "unplaced"].iter().any(|k| t.contains(k)) {
+        2
+    } else if ["differ", "approx", "instead", "changed", "converted", "partial", "as "].iter().any(|k| t.contains(k)) {
+        1
+    } else {
+        0
+    }
+}
+
+fn open_import_report(name: &str, keep: &mut Vec<ImportReportWindow>, look: i32) {
+    let Some((headline, sections)) = LAST_REPORT.with(|r| r.borrow().clone()) else { return };
+    let Ok(w) = ImportReportWindow::new() else { return };
+    apply_look_report(&w, look);
+    let (mut counts, mut rows) = ([0i32; 3], Vec::new());
+    for (title, lines) in sections {
+        let level = report_level(&title);
+        counts[level as usize] += lines.len() as i32;
+        rows.push(ReportSection {
+            title: title.into(),
+            level,
+            lines: ModelRc::new(VecModel::from(
+                lines.into_iter().map(|l| ReportLine { text: l.into(), level }).collect::<Vec<_>>(),
+            )),
+        });
+    }
+    w.set_project(name.into());
+    w.set_headline(headline.into());
+    w.set_ok_count(counts[0]);
+    w.set_part_count(counts[1]);
+    w.set_fail_count(counts[2]);
+    w.set_sections(ModelRc::new(VecModel::from(rows)));
+    let _ = w.show();
+    keep.push(w);
 }
 
 /// The tracks list for the arrangement. Rebuilt when the project's shape changes.
@@ -277,8 +362,10 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
     rows
 }
 
-fn apply_look(ui: &MainWindow, look: i32) {
-    let th = ui.global::<Theme>();
+macro_rules! apply_look_to {
+    ($ui:expr, $look:expr) => {{
+    let look: i32 = $look;
+    let th = $ui.global::<Theme>();
     let c = |x: u32| Color::from_argb_encoded(0xff00_0000 | x);
     if look == 1 {
         // Classic: the grey, flat look Pro Wave had before the design rounds.
@@ -314,6 +401,21 @@ fn apply_look(ui: &MainWindow, look: i32) {
         th.set_radius(14.0);
         th.set_gutter(10.0);
     }
+    }};
+}
+
+// Every Slint window has its own copy of the Theme global, so each one is set.
+fn apply_look_main(w: &MainWindow, look: i32) {
+    apply_look_to!(w, look)
+}
+fn apply_look_settings(w: &SettingsWindow, look: i32) {
+    apply_look_to!(w, look)
+}
+fn apply_look_fx(w: &FxWindow, look: i32) {
+    apply_look_to!(w, look)
+}
+fn apply_look_report(w: &ImportReportWindow, look: i32) {
+    apply_look_to!(w, look)
 }
 
 fn position_text(p: &Project) -> String {
@@ -356,10 +458,62 @@ pub fn run(path: Option<PathBuf>) -> i32 {
         bypass_all: None,
         disable_all: None,
         look: 0,
+        fx_windows: Vec::new(),
+        reports: Vec::new(),
+        settings: None,
+        name: name.clone(),
     }));
-    apply_look(&ui, 0);
+    apply_look_main(&ui, 0);
     ui.set_project_name(name.into());
     ui.set_status(status.into());
+    ui.set_has_import_report(LAST_REPORT.with(|r| r.borrow().is_some()));
+    {
+        let mut s = state.borrow_mut();
+        let s = &mut *s;
+        let name = s.name.clone();
+        open_import_report(&name, &mut s.reports, s.look);
+    }
+    {
+        let st = state.clone();
+        ui.on_open_import_report(move || {
+            let mut s = st.borrow_mut();
+            let s = &mut *s;
+            let name = s.name.clone();
+            open_import_report(&name, &mut s.reports, s.look);
+        });
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_open_settings(move || {
+            let mut s = st.borrow_mut();
+            if s.settings.is_none() {
+                let Ok(w) = SettingsWindow::new() else { return };
+                // The Slint windows share one Theme global per window; copy the look.
+                let look = s.look;
+                let weak2 = weak.clone();
+                let st2 = st.clone();
+                let ww = w.as_weak();
+                w.on_set_look(move |l| {
+                    if let Ok(mut s) = st2.try_borrow_mut() {
+                        s.look = l;
+                    }
+                    if let Some(ui) = weak2.upgrade() {
+                        apply_look_main(&ui, l);
+                        ui.set_look(l);
+                    }
+                    if let Some(w) = ww.upgrade() {
+                        apply_look_settings(&w, l);
+                        w.set_look(l);
+                    }
+                });
+                apply_look_settings(&w, look);
+                w.set_look(look);
+                s.settings = Some(w);
+            }
+            if let Some(w) = &s.settings {
+                let _ = w.show();
+            }
+        });
+    }
     {
         let s = state.borrow();
         ui.set_tracks(tracks_model(&s.project, 0));
@@ -396,7 +550,7 @@ pub fn run(path: Option<PathBuf>) -> i32 {
         ui.on_set_look(move |look| {
             st.borrow_mut().look = look;
             if let Some(ui) = weak.upgrade() {
-                apply_look(&ui, look);
+                apply_look_main(&ui, look);
                 ui.set_look(look);
             }
         });
@@ -584,12 +738,75 @@ pub fn run(path: Option<PathBuf>) -> i32 {
             s.solo_all = None;
             s.bypass_all = None;
             s.disable_all = None;
+            s.name = name.clone();
+            let (name2, look) = (name.clone(), s.look);
+            open_import_report(&name2, &mut s.reports, look);
             if let Some(ui) = weak.upgrade() {
+                ui.set_has_import_report(LAST_REPORT.with(|r| r.borrow().is_some()));
                 ui.set_project_name(name.into());
                 ui.set_status(status.into());
                 ui.set_selected(0);
                 ui.set_tracks(tracks_model(&s.project, 0));
             }
+        });
+    }
+
+    // ---- plug-in windows: a third-party plug-in opens its own editor; a stock one opens the
+    // generic parameter window (Team D replaces it with each plug-in's round-3 face)
+    {
+        let st = state.clone();
+        ui.on_open_plug(move |strip, slot| {
+            let mut guard = st.borrow_mut();
+            let s = &mut *guard;
+            let slot = slot.max(0) as usize;
+            let track = (strip >= 0).then_some(strip as usize);
+            let track_name = match track {
+                Some(i) => s.project.tracks.get(i).map_or(String::new(), |t| t.name.clone()),
+                None => "Stereo Out".into(),
+            };
+            let Some(fx) = insert_mut(&mut s.project, strip, slot) else { return };
+            if fx.hosted != 0 {
+                let title = format!("{} · {track_name}", crate::hosted_plugins::name(fx.hosted));
+                crate::hosted_plugins::open_editor(fx.hosted, &title, fx.bypass);
+                return;
+            }
+            if let Some((_, _, w)) = s.fx_windows.iter().find(|(t, k, _)| *t == track && *k == slot) {
+                let _ = w.show();
+                return;
+            }
+            let Ok(w) = FxWindow::new() else { return };
+            apply_look_fx(&w, s.look);
+            w.set_fx_name(fx.name().into());
+            w.set_track_name(track_name.into());
+            w.set_bypass(fx.bypass);
+            w.set_params(ModelRc::new(VecModel::from(param_rows(fx))));
+            let st2 = st.clone();
+            w.on_set_param(move |row, norm| {
+                if let Ok(mut s) = st2.try_borrow_mut() {
+                    if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                        // The row is the n-th named parameter; map it back to its index.
+                        let infos = fx.kind.params();
+                        if let Some((k, info)) = infos
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, i)| !i.name.is_empty())
+                            .nth(row.max(0) as usize)
+                        {
+                            fx.params[k] = info.from_norm(norm.clamp(0.0, 1.0));
+                        }
+                    }
+                }
+            });
+            let st3 = st.clone();
+            w.on_toggle_bypass(move || {
+                if let Ok(mut s) = st3.try_borrow_mut() {
+                    if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                        fx.bypass = !fx.bypass;
+                    }
+                }
+            });
+            let _ = w.show();
+            s.fx_windows.push((track, slot, w));
         });
     }
 
@@ -613,6 +830,8 @@ pub fn run(path: Option<PathBuf>) -> i32 {
             let lv = match s.sync.as_mut() {
                 Some(sync) => {
                     sync.sync(&mut s.project);
+                    // Effect settings go to the engine at once, as the egui window does.
+                    sync.sync_effects(&s.project);
                     Levels {
                         peaks: sync.track_meters(n),
                         rms: sync.track_rms(n),
@@ -630,6 +849,30 @@ pub fn run(path: Option<PathBuf>) -> i32 {
             };
             // GR from third-party compressors read from their meter parameter is added by the
             // egui mixer; here the engine's stock GR is shown until that is shared.
+            // Open plug-in windows follow the project (automation, bypass from the mixer).
+            let mut i = 0;
+            while i < s.fx_windows.len() {
+                let (track, slot) = (s.fx_windows[i].0, s.fx_windows[i].1);
+                let strip = track.map_or(-1, |t| t as i32);
+                let rows = insert_mut(&mut s.project, strip, slot).map(|fx| (fx.bypass, param_rows(fx)));
+                match rows {
+                    Some((bypass, rows)) if s.fx_windows[i].2.window().is_visible() => {
+                        let w = &s.fx_windows[i].2;
+                        w.set_bypass(bypass);
+                        let model = w.get_params();
+                        for (k, r) in rows.into_iter().enumerate() {
+                            if k < model.row_count() {
+                                model.set_row_data(k, r);
+                            }
+                        }
+                        i += 1;
+                    }
+                    // Closed, or its insert is gone: forget the window.
+                    _ => {
+                        s.fx_windows.remove(i);
+                    }
+                }
+            }
             let rows = strips_model(s, &lv);
             if strips.row_count() != rows.len() {
                 strips.set_vec(rows);

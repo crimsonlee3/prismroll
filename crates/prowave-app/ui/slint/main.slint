@@ -164,6 +164,7 @@ component Lane inherits Rectangle {
 component Faceplate inherits Rectangle {
     in property <PlugData> p;
     in property <color> tint;
+    callback open;
     height: 30px;
     border-radius: 5px;
     border-width: 1px;
@@ -212,6 +213,7 @@ component Faceplate inherits Rectangle {
     }
     if p.disabled: Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 30;
         commands: "M4 26 L96 4"; stroke: #ff5c6c; stroke-width: 1px; }
+    TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
 }
 
 component Readout inherits Rectangle {
@@ -293,6 +295,7 @@ component Strip inherits Rectangle {
     callback pan-moved(float);
     callback pan-released;
     callback mute; callback solo; callback select;
+    callback open-plug(int);
     width: 116px;
     border-radius: Theme.radius;
     background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
@@ -311,7 +314,7 @@ component Strip inherits Rectangle {
         }
         Rectangle { height: 128px; clip: true;
             VerticalLayout { spacing: 3px; alignment: start;
-                for pl in d.plugs: Faceplate { p: pl; height: d.plug-h; }
+                for pl[k] in d.plugs: Faceplate { p: pl; height: d.plug-h; open => { root.open-plug(k); } }
                 Rectangle { height: 14px; border-radius: 4px; border-width: 1px; border-color: Theme.line-strong;
                     Text { text: "+"; color: Theme.faint; font-size: 10px; } }
             }
@@ -374,6 +377,23 @@ component Strip inherits Rectangle {
     }
 }
 
+// ---------------------------------------------------------------- placeholders
+// A screen that is laid out but not ported yet: it says which team owns it and which egui file
+// holds the logic to call. Replace it, never delete it without a replacement.
+component Placeholder inherits Rectangle {
+    in property <string> title;
+    in property <string> owner;
+    in property <string> source;
+    border-radius: 12px;
+    background: Theme.ground;
+    border-width: 1px; border-color: Theme.line-strong;
+    VerticalLayout { alignment: center; spacing: 6px;
+        Text { text: title; color: Theme.text; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
+        Text { text: "Not ported to Slint yet · " + owner; color: Theme.warn; font-size: 12px; horizontal-alignment: center; }
+        if source != "": Text { text: "Logic to call: crates/prowave-app/src/" + source; color: Theme.muted; font-size: 11px; horizontal-alignment: center; font-family: Theme.mono; }
+    }
+}
+
 // ---------------------------------------------------------------- window
 
 export component MainWindow inherits Window {
@@ -406,6 +426,11 @@ export component MainWindow inherits Window {
     callback toggle-mute(int); callback toggle-solo(int);
     callback mute-all(); callback solo-all(); callback bypass-all(); callback disable-all();
     callback open-file();
+    callback open-plug(int, int);
+    callback open-settings();
+    callback open-import-report();
+    in property <bool> has-import-report;
+    in-out property <int> dock: 0;   // 0 Mixer, 1 Piano Roll, 2 Step Sequencer, 3 Event List, 4 Score, 5 Smart Controls
     property <length> bar-px: 44px;
 
     forward-focus: keys;
@@ -451,7 +476,9 @@ export component MainWindow inherits Window {
                     Pill { label: "Horizon"; y: 15px; on: root.look == 0; clicked => { root.set-look(0); } }
                     Pill { label: "Classic"; y: 15px; on: root.look == 1; clicked => { root.set-look(1); } }
                     Rectangle { width: 6px; }
-                    Pill { label: root.show-mixer ? "Hide Mixer (X)" : "Mixer (X)"; y: 15px; on: root.show-mixer; clicked => { root.show-mixer = !root.show-mixer; } }
+                    Pill { label: root.show-mixer ? "Hide Dock (X)" : "Dock (X)"; y: 15px; on: root.show-mixer; clicked => { root.show-mixer = !root.show-mixer; } }
+                    if root.has-import-report: Pill { label: "Import Report"; y: 15px; tint: Theme.warn; on: true; clicked => { root.open-import-report(); } }
+                    Pill { label: "Settings"; y: 15px; clicked => { root.open-settings(); } }
                 }
             }
         }
@@ -494,17 +521,23 @@ export component MainWindow inherits Window {
             VerticalLayout {
                 Rectangle { height: 50px;
                     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                    HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 8px;
-                        Text { text: "Mixer"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                    HorizontalLayout { padding-left: 10px; padding-right: 14px; spacing: 4px;
+                        for tab[t] in ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"]: Pill {
+                            y: 10px; label: tab; on: root.dock == t; clicked => { root.dock = t; } }
                         Rectangle { horizontal-stretch: 1; }
-                        Pill { y: 10px; label: "Mute all"; key: "M"; key-colour: Theme.warn; on: root.mute-all-on; tint: Theme.warn; clicked => { root.mute-all(); } }
-                        Pill { y: 10px; label: "Solo all"; key: "S"; key-colour: Theme.accent; on: root.solo-all-on; clicked => { root.solo-all(); } }
-                        Rectangle { width: 1px; background: Theme.line; }
-                        Pill { y: 10px; label: "Bypass all"; key: "⏻"; key-colour: Theme.warn; on: root.bypass-all-on; tint: Theme.warn; clicked => { root.bypass-all(); } }
-                        Pill { y: 10px; label: "Disable all"; key: "⊘"; key-colour: Theme.rec; on: root.disable-all-on; tint: Theme.rec; clicked => { root.disable-all(); } }
+                        if root.dock == 0: Pill { y: 10px; label: "Mute all"; key: "M"; key-colour: Theme.warn; on: root.mute-all-on; tint: Theme.warn; clicked => { root.mute-all(); } }
+                        if root.dock == 0: Pill { y: 10px; label: "Solo all"; key: "S"; key-colour: Theme.accent; on: root.solo-all-on; clicked => { root.solo-all(); } }
+                        if root.dock == 0: Rectangle { width: 1px; background: Theme.line; }
+                        if root.dock == 0: Pill { y: 10px; label: "Bypass all"; key: "⏻"; key-colour: Theme.warn; on: root.bypass-all-on; tint: Theme.warn; clicked => { root.bypass-all(); } }
+                        if root.dock == 0: Pill { y: 10px; label: "Disable all"; key: "⊘"; key-colour: Theme.rec; on: root.disable-all-on; tint: Theme.rec; clicked => { root.disable-all(); } }
                     }
                 }
-                Flickable {
+                if root.dock != 0: Placeholder {
+                    title: ["Mixer", "Piano Roll", "Step Sequencer", "Event List", "Score", "Smart Controls"][root.dock];
+                    owner: "Team E · Editors";
+                    source: ["", "piano_roll.rs, note_edit.rs", "step_editor.rs", "event_list.rs", "score.rs", "smart_controls.rs"][root.dock];
+                }
+                if root.dock == 0: Flickable {
                     content-width: root.strips.length * 124px + 20px;
                     for s[i] in root.strips: Strip {
                         x: 10px + i * 124px; y: 10px; height: parent.height - 20px;
@@ -516,10 +549,171 @@ export component MainWindow inherits Window {
                         mute => { root.toggle-mute(s.index); }
                         solo => { root.toggle-solo(s.index); }
                         select => { if (s.index >= 0) { root.selected = s.index; } }
+                        open-plug(k) => { root.open-plug(s.index, k); }
                     }
                 }
             }
         }
         if root.status != "": Text { text: root.status; color: Theme.muted; font-size: 11px; height: 14px; }
+    }
+}
+
+
+// ---------------------------------------------------------------- plug-in window
+// The generic window every stock plug-in gets until its own round-3 face is drawn (Team D
+// replaces these one by one, starting with the Channel EQ board). One row per parameter.
+
+export struct ParamRow { name: string, norm: float, text: string }
+
+component ParamSlider inherits Rectangle {
+    in property <ParamRow> r;
+    callback changed(float);
+    height: 34px;
+    HorizontalLayout { spacing: 12px;
+        Text { text: r.name; color: Theme.text; font-size: 12px; width: 150px; vertical-alignment: center; overflow: elide; }
+        track := Rectangle { horizontal-stretch: 1; height: 6px; y: 14px; border-radius: 3px; background: Theme.control;
+            Rectangle { x: 0; width: parent.width * r.norm; height: parent.height; border-radius: 3px; background: Theme.accent; }
+            Rectangle { x: parent.width * r.norm - 7px; y: -4px; width: 14px; height: 14px; border-radius: 7px; background: Theme.text;
+                drop-shadow-color: #00000080; drop-shadow-blur: 4px; }
+            TouchArea { y: -12px; height: 30px;
+                mouse-cursor: ew-resize;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.changed(max(0.0, min(1.0, self.mouse-x / self.width))); } }
+                moved => { if (self.pressed) { root.changed(max(0.0, min(1.0, self.mouse-x / self.width))); } }
+            }
+        }
+        Text { text: r.text; color: Theme.muted; font-size: 11.5px; font-family: Theme.mono; width: 92px; horizontal-alignment: right; vertical-alignment: center; }
+    }
+}
+
+export component FxWindow inherits Window {
+    title: root.fx-name + " · " + root.track-name;
+    preferred-width: 560px;
+    preferred-height: 620px;
+    background: Theme.ground;
+    in property <string> fx-name;
+    in property <string> track-name;
+    in property <bool> bypass;
+    in property <[ParamRow]> params;
+    callback set-param(int, float);
+    callback toggle-bypass();
+    VerticalLayout { padding: Theme.gutter; spacing: Theme.gutter;
+        Rectangle { height: 56px; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 16px; padding-right: 12px; spacing: 10px;
+                VerticalLayout { alignment: center; spacing: 1px;
+                    Text { text: root.fx-name; color: Theme.text; font-size: 15px; font-weight: 600; }
+                    Text { text: root.track-name; color: Theme.muted; font-size: 11px; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Pill { y: 13px; label: root.bypass ? "Bypassed" : "On"; on: !root.bypass; tint: Theme.ok; clicked => { root.toggle-bypass(); } }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
+            Flickable { content-height: root.params.length * 38px + 20px;
+                for r[i] in root.params: ParamSlider { x: 16px; y: 10px + i * 38px; width: parent.width - 32px; r: r; changed(v) => { root.set-param(i, v); } }
+            }
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------- settings window
+export component SettingsWindow inherits Window {
+    title: "Settings";
+    preferred-width: 980px;
+    preferred-height: 640px;
+    background: Theme.ground;
+    in-out property <int> page: 1;
+    in property <int> look;
+    callback set-look(int);
+    property <[string]> pages: ["General", "Appearance", "Audio", "MIDI", "Mixer", "Plug-ins", "Import", "Recording", "Shortcuts"];
+    property <[string]> sources: ["project_settings.rs (General)", "project_settings.rs::appearance, palette.rs", "project_settings.rs (Audio), audio_prefs.rs", "project_settings.rs (MIDI), midi_in.rs", "mixer.rs panel_prefs", "plugin_manager.rs, hosted_plugins.rs", "file_commands.rs, logic_project.rs", "audio_rec.rs", "key_commands.rs"];
+    HorizontalLayout { padding: Theme.gutter; spacing: Theme.gutter;
+        Rectangle { width: 210px; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            VerticalLayout { padding: 12px; spacing: 2px; alignment: start;
+                Text { text: "Settings"; color: Theme.text; font-size: 15px; font-weight: 600; height: 34px; }
+                for pg[i] in root.pages: Rectangle { height: 32px; border-radius: 8px;
+                    background: root.page == i ? Theme.accent.with-alpha(0.14) : transparent;
+                    Text { x: 10px; text: pg; color: root.page == i ? Theme.accent : Theme.text; font-size: 12.5px; vertical-alignment: center; height: parent.height; }
+                    TouchArea { clicked => { root.page = i; } mouse-cursor: pointer; } }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            if root.page == 1: VerticalLayout { padding: 26px; spacing: 16px; alignment: start;
+                Text { text: "Appearance"; color: Theme.text; font-size: 19px; font-weight: 600; }
+                Text { text: "Look"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                HorizontalLayout { spacing: 12px; alignment: start;
+                    for nm[i] in ["Horizon", "Classic"]: Rectangle { width: 200px; height: 120px; border-radius: 12px;
+                        background: i == 0 ? #07080b : #333333;
+                        border-width: root.look == i ? 2px : 1px; border-color: root.look == i ? Theme.accent : Theme.line-strong;
+                        Rectangle { x: 10px; y: 10px; width: parent.width - 20px; height: 14px; border-radius: i == 0 ? 5px : 2px; background: i == 0 ? #0f1116 : #474747; }
+                        Rectangle { x: 10px; y: 30px; width: 110px; height: 56px; border-radius: i == 0 ? 8px : 2px; background: i == 0 ? #0f1116 : #3a3a3c; }
+                        Rectangle { x: 126px; y: 30px; width: 64px; height: 56px; border-radius: i == 0 ? 8px : 2px; background: i == 0 ? #0f1116 : #3e3e3e; }
+                        Text { x: 10px; y: 94px; text: nm; color: #e9ecf2; font-size: 13px; font-weight: 600; }
+                        TouchArea { clicked => { root.set-look(i); } mouse-cursor: pointer; }
+                    }
+                }
+                Text { text: "Dark, Light and Black (the egui palettes in palette.rs) are not in the Slint window yet: Team F adds them as Theme values in slint_ui.rs::apply_look."; color: Theme.warn; font-size: 11.5px; wrap: word-wrap; }
+                Placeholder { height: 150px; title: "Inserts · Pan display · GR meter · Interface size · Track colours"; owner: "Team F · Settings"; source: "board R3 · Settings · Appearance"; }
+            }
+            if root.page != 1: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;
+                title: root.pages[root.page]; owner: "Team F · Settings"; source: root.sources[root.page]; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- import report window
+export struct ReportLine { text: string, level: int }   // 0 imported (green), 1 partial (yellow), 2 failed (red)
+export struct ReportSection { title: string, level: int, lines: [ReportLine] }
+
+export component ImportReportWindow inherits Window {
+    title: "Import Report";
+    preferred-width: 900px;
+    preferred-height: 700px;
+    background: Theme.ground;
+    in property <string> project;
+    in property <string> headline;
+    in property <[ReportSection]> sections;
+    in property <int> ok-count; in property <int> part-count; in property <int> fail-count;
+    property <[color]> level-colours: [Theme.ok, Theme.warn, Theme.rec];
+    property <[string]> level-names: ["Imported", "Partial", "Failed"];
+    property <[string]> level-glyphs: ["✓", "!", "✕"];
+    VerticalLayout { padding: Theme.gutter; spacing: Theme.gutter;
+        Rectangle { height: 150px; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            VerticalLayout { padding: 18px; spacing: 10px;
+                Text { text: "IMPORT REPORT"; color: Theme.muted; font-size: 10px; font-weight: 600; letter-spacing: 1.2px; }
+                Text { text: root.project; color: Theme.text; font-size: 19px; font-weight: 600; }
+                Text { text: root.headline; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+                HorizontalLayout { spacing: 10px;
+                    for n[i] in [root.ok-count, root.part-count, root.fail-count]: Rectangle { height: 34px; border-radius: 9px;
+                        background: root.level-colours[i].with-alpha(0.12); border-width: 1px; border-color: root.level-colours[i].with-alpha(0.4);
+                        HorizontalLayout { padding-left: 12px; spacing: 8px;
+                            Text { text: root.level-glyphs[i]; color: root.level-colours[i]; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: n + " " + root.level-names[i]; color: Theme.text; font-size: 12.5px; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
+            Flickable {
+                VerticalLayout { padding: 14px; spacing: 6px; alignment: start;
+                    for sec in root.sections: VerticalLayout { spacing: 4px;
+                        HorizontalLayout { spacing: 8px; height: 26px;
+                            Rectangle { width: 9px; height: 9px; y: 9px; border-radius: 2px; background: root.level-colours[sec.level]; }
+                            Text { text: sec.title; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        for ln in sec.lines: Rectangle { min-height: 30px; border-radius: 8px;
+                            background: ln.level == 0 ? transparent : root.level-colours[ln.level].with-alpha(0.07);
+                            HorizontalLayout { padding-left: 10px; padding-right: 10px; spacing: 10px;
+                                Rectangle { width: 18px; height: 18px; y: 6px; border-radius: 9px; background: root.level-colours[ln.level].with-alpha(0.18);
+                                    Text { text: root.level-glyphs[ln.level]; color: root.level-colours[ln.level]; font-size: 10px; font-weight: 700; } }
+                                Text { text: ln.text; color: ln.level == 2 ? root.level-colours[2] : Theme.text; font-size: 12px; wrap: word-wrap; vertical-alignment: center; }
+                                Text { text: root.level-names[ln.level]; color: root.level-colours[ln.level]; font-size: 9.5px; font-weight: 600; width: 64px; vertical-alignment: center; horizontal-alignment: right; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
