@@ -27,9 +27,29 @@ Branch state at handoff:
   origin, app opens.** Commit this handoff edit and push again before you start.
 - Nothing is merged into `delivery/main`. Merge only when Traven asks for a build.
 
+## 0b. Where the Slint front end is now (DeepSeek's session, 5 Dec 2026)
+
+Branch `team/slint` is pushed after every green build; `team/ui` is pushed at `b960b46`. Tests:
+`cargo test -p prowave-app --offline` (1251 pass) after every commit; the Slint release build is
+the check for markup.
+
+| Team | Covered now | Still open |
+|---|---|---|
+| A · Shell | transport, Open, Open Recent, Save / Save As, undo/redo over the egui `History`, Menu (File/Edit/View/Look), Bounce Project (⌘B), five looks, Settings, Import Report, `--slint-shot` | the native macOS menu bar (`muda`), recording, MIDI in/out wiring, updater, the Delete key (this Slint build's `KeyEvent` has text/modifiers but no key code) |
+| B · Arrange | regions: select, move (in time and across tracks), trim both edges, split at playhead (⌘T), delete (menu); waveforms from the peak overview (the Slint front end computes overviews for Logic imports, which the reader leaves empty); click-to-position playhead; zoom; record-arm; shared header/lane scroll | multi-select/marquee, fades, region inspector, tool menus |
+| C · Mixer | strips, meters, readouts, pan, M/S, automation mode, all-buttons, third-party GR, insert menu and pickers, OUTPUT picker, SENDS add/remove/level/pre-post/reorder | groups, insert reorder by drag, per-strip stereo/mono |
+| D · Plug-ins | Channel EQ, Compressor, FET 76, Opto 2A, Console EQ and Tube EQ hand-drawn; every other stock unit on the scrolling plate; hosted plug-ins open their own editors | hosted plug-in picker (the egui one is still used), a few more hand-drawn boards, EQ band-popup knobs, Compressor's red GR trace |
+| E · Editors | Piano Roll (notes, tools, velocity lane, zoom), Step Sequencer (pitch lanes, 16ths), Event List (table), Score (staff view) | Smart Controls needs an instrument-parameter API that does not exist yet; drum-kit lane names; notation depth (beams/accidentals) |
+| F · Settings | all nine pages wired: General, Appearance, Audio, MIDI, Metronome, Synchronization, Tuning, Recording, Shortcuts | nothing placeholder left |
+
+Smoke test before merging: build with `--features slint-ui`, then run
+`PROWAVE_SLINT_NO_DOCK=1 PROWAVE_SLINT_SHOT_MS=6000 prowave --slint "<a Logic project>" --slint-shot /tmp/a.png`
+and look at `docs/slint/QA-PICTURES.md` for the expected shapes; the picture set covers all five
+looks, the menu, the piano roll and Settings.
+
 ## 1. What this is
 
-`prowave --slint [project]` opens Pro Wave drawn by **Slint 1.18** instead of egui, in the
+`prowave --slint [project]` opens Pro Wave drawn by **Slint 1.19.1** instead of egui, in the
 round-3 "Horizon" design. It is the **same app**: the same `Project` model (`src/model.rs`), Logic
 import / `.prowave` loading, and `EngineSync` (`src/engine_sync.rs`), so it plays the same sound.
 Only the drawing differs. The egui window stays the shipping app until the Slint one covers
@@ -55,8 +75,7 @@ PROWAVE_SLINT_ADD=0 "$CARGO_TARGET_DIR"/release/prowave --slint --slint-shot /tm
 ```
 `PROWAVE_PALETTE` takes `horizon|dark|light|black|classic`; `PROWAVE_SLINT_OPEN=settings`
 opens the Settings window for the shot and `PROWAVE_SLINT_PAGE=audio` picks its page;
-`PROWAVE_SLINT_FX=<strip>:<slot>` opens that insert's face (the Channel EQ today) and the shot
-saves it; `PROWAVE_SLINT_MENU=<strip>:<slot>` leaves an insert menu open for the shot;
+`PROWAVE_SLINT_FX=<strip>:<slot>` opens that insert's face and the shot saves it; `PROWAVE_SLINT_MENU=<strip>:<slot>` leaves an insert menu open for the shot;
 `PROWAVE_SLINT_OPEN=menu` opens the application menu for one;
 `PROWAVE_SLINT_ROUTE=<strip>:output|send` opens the route picker;
 `PROWAVE_SLINT_ADDKIND="<effect name>"` appends that stock effect to the first track and opens
