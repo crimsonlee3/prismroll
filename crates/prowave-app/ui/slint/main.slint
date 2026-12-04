@@ -39,7 +39,7 @@ export struct StripData {
     index: int, name: string, colour: color, mono: bool, master: bool,
     menu-slot: int,
     plugs: [PlugData], plug-h: length,
-    out-name: string, sends: [SendView],
+    out-name: string, sends: [SendView], group-name: string,
     auto-mode: int, auto-text: string,
     fader: float, pan: float, mute: bool, solo: bool,
     l: float, r: float, grv: float, balance: float, energy: float,
@@ -371,6 +371,7 @@ component Strip inherits Rectangle {
     callback send-released(int);
     callback send-remove(int);
     callback send-reorder(int, int);
+    callback group-cycle();
     callback auto-mode();
     callback pick-output();
     callback add-send();
@@ -463,6 +464,13 @@ component Strip inherits Rectangle {
                         TouchArea { clicked => { root.send-pre(k); } mouse-cursor: pointer; }
                     }
                 }
+            }
+                   Rectangle { height: 13px;
+                HorizontalLayout {
+                    Text { text: "GRP"; color: Theme.muted; font-size: 7.5px; font-weight: 600; letter-spacing: 1px; }
+                    Text { text: d.group-name; color: Theme.faint; font-size: 8px; horizontal-alignment: right; }
+                }
+                TouchArea { clicked => { root.group-cycle(); } mouse-cursor: pointer; }
             }
         }
         GridLayout { spacing: 3px;
@@ -615,6 +623,7 @@ export component MainWindow inherits Window {
     callback send-released(int, int);
     callback send-remove(int, int);
     callback send-reorder(int, int, int);
+    callback group-cycle(int);
     callback auto-mode(int);
     callback pick-output(int);
     callback add-send(int);
@@ -827,6 +836,7 @@ export component MainWindow inherits Window {
                         send-released(k) => { root.send-released(s.index, k); }
                         send-remove(k) => { root.send-remove(s.index, k); }
                         send-reorder(k, d) => { root.send-reorder(s.index, k, d); }
+                        group-cycle => { root.group-cycle(s.index); }
                         auto-mode => { root.auto-mode(s.index); }
                         pick-output => { root.pick-output(s.index); }
                         add-send => { root.add-send(s.index); }

@@ -1017,6 +1017,7 @@ fn strip_row(
     menu_slot: i32,
     out_name: String,
     sends: Vec<SendView>,
+    group_name: String,
     auto_mode: i32,
     auto_text: String,
 ) -> StripData {
@@ -1029,6 +1030,7 @@ fn strip_row(
         menu_slot,
         out_name: out_name.into(),
         sends: ModelRc::new(VecModel::from(sends)),
+        group_name: group_name.into(),
         auto_mode,
         auto_text: auto_text.into(),
         name: name.into(),
@@ -1155,6 +1157,9 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
             menu_for(s, i as i32),
             track_sends(t).0,
             track_sends(t).1,
+            t.group
+                .and_then(|g| s.project.groups.get(g))
+                .map_or("—".to_string(), |g| g.name.clone()),
             crate::model::AutoMode::ALL
                 .iter()
                 .position(|m| *m == t.auto.mode)
@@ -1182,6 +1187,7 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         menu_for(s, -1),
         "Stereo Out".to_string(),
         Vec::new(),
+        "—".to_string(),
         0,
         "—".to_string(),
     ));
@@ -3474,6 +3480,33 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     s.tracks_dirty = true;
                     s.history.record(&s.project);
                 }
+            }
+        });
+    }
+
+    // ---- mix groups (Team C): the strip's GRP row cycles None and the project's groups,
+    // making a group the first time it is needed.
+    {
+        let st = state.clone();
+        ui.on_group_cycle(move |strip| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                if s.project.groups.is_empty() {
+                    let name = format!("Group {}", s.project.groups.len() + 1);
+                    s.project.groups.push(crate::model::MixGroup::new(name));
+                }
+                let count = s.project.groups.len();
+                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                    let current = t.group.map_or(-1, |g| g as i32);
+                    let next = (current + 1) % (count as i32 + 1);
+                    t.group = if next == 0 {
+                        None
+                    } else {
+                        Some((next - 1) as usize)
+                    };
+                }
+                s.tracks_dirty = true;
+                s.history.record(&s.project);
             }
         });
     }
