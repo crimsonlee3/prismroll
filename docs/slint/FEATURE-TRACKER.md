@@ -34,7 +34,7 @@ needs no screen; check it is really UI-free before skipping it.
 | `fx_blocks.rs` | 2104 | — (logic, reused as is) | Reused unchanged |
 | `fx_look.rs` | 3407 | D · Plug-in windows | Not started |
 | `fx_presets.rs` | 2237 | D · Plug-in windows | Not started |
-| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: the Channel EQ and the Compressor open their round-3 faces (`slint_fx.rs`); the rest of the stock plug-ins still get the generic parameter window |
+| `fx_ui.rs` | 12420 | D · Plug-in windows | Partial: the Channel EQ and the Compressor have bespoke faces; every other stock effect opens the shared knob face (`fx/knob_face.slint`), one knob per engine parameter. The old slider window is only the fallback |
 | `garageband.rs` | 124 | — (logic, reused as is) | Reused unchanged |
 | `graphics.rs` | 302 | A · Shell | Not started |
 | `groove.rs` | 342 | B · Arrange | Not started |

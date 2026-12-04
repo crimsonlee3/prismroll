@@ -53,6 +53,8 @@ struct State {
     /// The insert picker window, and the strip it will insert into.
     picker: Option<InsertPickerWindow>,
     picker_strip: Option<i32>,
+    /// Open shared knob faces (Team D) for the stock effects without a bespoke face.
+    knob_windows: Vec<KnobOpen>,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
 }
@@ -63,6 +65,13 @@ struct EqOpen {
     slot: usize,
     window: ChannelEqWindow,
     ui: Rc<RefCell<EqUi>>,
+}
+
+/// One open shared knob face.
+struct KnobOpen {
+    strip: i32,
+    slot: usize,
+    window: KnobFaceWindow,
 }
 
 /// One open Compressor face.
@@ -142,6 +151,82 @@ fn repaint_comp(
         if let Ok(s) = st.try_borrow() {
             if let Some(fx) = insert_ref(&s.project, strip, slot) {
                 refresh_comp(&w, fx);
+            }
+        }
+    }
+}
+
+/// The insert's parameters that have a name, in the order its face draws them.
+fn named_params(fx: &crate::model::Insert) -> Vec<usize> {
+    fx.kind
+        .params()
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| !info.name.is_empty())
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// One parameter as the shared face shows it.
+fn param_text(fx: &crate::model::Insert, index: usize) -> String {
+    let info = fx.kind.params()[index];
+    let v = fx.params[index];
+    if info.unit.is_empty() {
+        format!("{v:.0}")
+    } else if v.abs() >= 100.0 {
+        format!("{v:.0} {}", info.unit)
+    } else {
+        format!("{v:.2} {}", info.unit)
+    }
+}
+
+/// Draws the shared knob face from the insert's parameters.
+fn refresh_knob(w: &KnobFaceWindow, fx: &crate::model::Insert) {
+    let indices = named_params(fx);
+    let specs: Vec<KnobSpec> = indices
+        .iter()
+        .map(|&k| {
+            let info = fx.kind.params()[k];
+            KnobSpec {
+                name: slint::SharedString::from(info.name),
+                value: slint::SharedString::from(param_text(fx, k)),
+                norm: info.to_norm(fx.params[k]),
+                on: true,
+            }
+        })
+        .collect();
+    // The face draws whole rows of six; the spare places are inert knobs.
+    let mut specs = specs;
+    while specs.len() % 6 != 0 {
+        specs.push(KnobSpec {
+            name: "".into(),
+            value: "".into(),
+            norm: 0.0,
+            on: false,
+        });
+    }
+    let needles: Vec<slint::SharedString> = specs
+        .iter()
+        .map(|s| slint::SharedString::from(crate::slint_fx::needle(s.norm)))
+        .collect();
+    w.set_fx_name(fx.name().into());
+    w.set_rows(specs.len() as i32 / 6);
+    w.set_knobs(ModelRc::new(VecModel::from(specs)));
+    w.set_needles(ModelRc::new(VecModel::from(needles)));
+    w.set_bypass(fx.bypass);
+}
+
+/// Redraws one shared face after a callback changed the project.
+fn repaint_knob(
+    st: &Rc<RefCell<State>>,
+    strip: i32,
+    slot: usize,
+    ww: &slint::Weak<KnobFaceWindow>,
+) {
+    if let Some(w) = ww.upgrade() {
+        if let Ok(s) = st.try_borrow() {
+            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                refresh_knob(&w, fx);
             }
         }
     }
@@ -668,6 +753,9 @@ fn apply_look_comp(w: &CompressorWindow, look: i32) {
 fn apply_look_picker(w: &InsertPickerWindow, look: i32) {
     apply_look_to!(w, look)
 }
+fn apply_look_knob(w: &KnobFaceWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 
 /// Every open face gets the new look too (each Slint window has its own Theme copy).
 fn apply_look_faces(s: &State, look: i32) {
@@ -676,6 +764,9 @@ fn apply_look_faces(s: &State, look: i32) {
     }
     for c in &s.comp_windows {
         apply_look_comp(&c.window, look);
+    }
+    for k in &s.knob_windows {
+        apply_look_knob(&k.window, look);
     }
     if let Some(p) = &s.picker {
         apply_look_picker(p, look);
@@ -876,6 +967,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         insert_menu: None,
         picker: None,
         picker_strip: None,
+        knob_windows: Vec::new(),
         devices: prowave_engine::output_devices(),
         buffers: prowave_engine::buffer_choices(prowave_engine::buffer_range(
             prefs.device.as_deref(),
@@ -1408,6 +1500,55 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 s.comp_windows.push(CompOpen { strip, slot, window: w });
                 return;
             }
+            // Every other stock effect: the shared knob face (each bespoke face lands in its
+            // own time; nothing opens a slider list any more).
+            {
+                if let Some(e) = s
+                    .knob_windows
+                    .iter()
+                    .find(|e| e.strip == strip && e.slot == slot)
+                {
+                    let _ = e.window.show();
+                    return;
+                }
+                let Ok(w) = KnobFaceWindow::new() else { return };
+                apply_look_knob(&w, s.look);
+                w.set_track_name(track_name.into());
+                let ww = w.as_weak();
+                let st_k = st.clone();
+                w.on_set_knob(move |index, norm| {
+                    if let Ok(mut s) = st_k.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            let indices = named_params(fx);
+                            if let Some(&k) = indices.get(index.max(0) as usize) {
+                                let info = fx.kind.params()[k];
+                                fx.params[k] = info.from_norm(norm.clamp(0.0, 1.0));
+                            }
+                        }
+                    }
+                    repaint_knob(&st_k, strip, slot, &ww);
+                });
+                let ww = w.as_weak();
+                let st_by = st.clone();
+                w.on_toggle_bypass(move || {
+                    if let Ok(mut s) = st_by.try_borrow_mut() {
+                        if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                            fx.bypass = !fx.bypass;
+                        }
+                    }
+                    repaint_knob(&st_by, strip, slot, &ww);
+                });
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_knob(&w, fx);
+                }
+                let _ = w.show();
+                s.knob_windows.push(KnobOpen {
+                    strip,
+                    slot,
+                    window: w,
+                });
+                return;
+            }
             if let Some((_, _, w)) = s.fx_windows.iter().find(|(t, k, _)| *t == track && *k == slot) {
                 let _ = w.show();
                 return;
@@ -1588,6 +1729,24 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                 }
             }
+            // Open shared knob faces follow the project (automation moves their values).
+            let mut k = 0;
+            while k < s.knob_windows.len() {
+                let (strip, slot) = (s.knob_windows[k].strip, s.knob_windows[k].slot);
+                if !s.knob_windows[k].window.window().is_visible() {
+                    s.knob_windows.remove(k);
+                    continue;
+                }
+                let alive = insert_ref(&s.project, strip, slot).is_some();
+                if !alive {
+                    s.knob_windows.remove(k);
+                    continue;
+                }
+                if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                    refresh_knob(&s.knob_windows[k].window, fx);
+                }
+                k += 1;
+            }
             // A picker the user closed is forgotten (the strip it aimed at too).
             if s.picker
                 .as_ref()
@@ -1752,6 +1911,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         }
                     }
                     if fx_shot.is_some() {
+                        if let Some(n) =
+                            s.knob_windows.iter().find(|n| n.window.window().is_visible())
+                        {
+                            save_window_png(n.window.window(), &out);
+                            let _ = slint::quit_event_loop();
+                            return;
+                        }
                         if let Some(e) = s.eq_windows.iter().find(|e| e.window.window().is_visible())
                         {
                             save_window_png(e.window.window(), &out);
