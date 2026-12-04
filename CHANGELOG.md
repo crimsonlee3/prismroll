@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.12
+
+### Changed
+
+✅ **The mixer works a device block at a time.** Every strip's source is still summed per sample in
+64-bit, but it now lands in a batch buffer and the strip's inserts run over the whole block in one
+call per effect; the fader, pan, sends, delay compensation, meters and the bounce capture still run
+per sample, in the same order, so old projects sound identical (the offline bounce probe is
+bit-identical to 0.5.11).
+
+✅ **The strips' effects run on several threads.** A held 22-track, 51-insert project that needed
+about 3.3× the audio callback on one core now runs at about 0.5 of it, with the effects spread over
+one thread per core (capped at eight). Settings > Audio > Processing Threads chooses the count.
+
+✅ **A slow project says where its time goes.** `--bench-song` now reports, for the steady part of
+the run, how much of the callback was sources, the strip chains, the Aux strips, the rest of the
+mix, the master effects and the write.
+
 ## 0.5.1
 
 ### Added
