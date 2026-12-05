@@ -911,10 +911,29 @@ export component MainWindow inherits Window {
                 // The editors are the egui app's own (embed.rs draws them here): the Piano Roll
                 // with its Score / Step Sequencer / Drummer tabs, and the Event List.
                 if root.dock != 0: Rectangle { vertical-stretch: 1; }
-                if root.dock == 0: mix-flick := Flickable {
-                    content-width: root.strips.length * 120px + 20px;
+                // The mixer scrolls like Logic's: the wheel (Shift for sideways, or a trackpad's
+                // sideways swipe) and the scroll bar along the bottom; dragging a control never
+                // moves the mixer.
+                if root.dock == 0: mix-area := TouchArea {
+                    vertical-stretch: 1;
+                    scroll-event(e) => {
+                        let over-w = max(0px, mix-flick.content-width - mix-flick.width);
+                        let over-h = max(0px, mix-flick.content-height - mix-flick.height);
+                        let sideways = e.modifiers.shift || abs(e.delta-x) > abs(e.delta-y) || over-h <= 0px;
+                        if (sideways) {
+                            let d = abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : e.delta-y;
+                            mix-flick.viewport-x = max(-over-w, min(0px, mix-flick.viewport-x + d));
+                        } else {
+                            mix-flick.viewport-y = max(-over-h, min(0px, mix-flick.viewport-y + e.delta-y));
+                        }
+                        accept
+                    }
+                mix-flick := Flickable {
+                    interactive: false;
+                    x: 0; y: 0; width: parent.width; height: parent.height - 16px;
+                    viewport-width: root.strips.length * 120px + 20px;
                     // A short window scrolls the strips instead of cutting their faders off.
-                    content-height: max(self.height, 680px);
+                    viewport-height: max(self.height, 680px);
                     for s[i] in root.strips: Strip {
                         x: 10px + i * 120px; y: 10px; height: mix-flick.content-height - 20px;
                         d: s; selected: s.index == root.selected;
@@ -947,6 +966,41 @@ export component MainWindow inherits Window {
                         toggle-format => { root.strip-format(s.index); }
                         bounce => { root.strip-bounce(); }
                     }
+                }
+                // The scroll bar.
+                Rectangle {
+                    property <length> track: self.width;
+                    property <length> over: max(0px, mix-flick.viewport-width - mix-flick.width);
+                    property <length> thumb-w: over <= 0px ? track : max(40px, track * mix-flick.width / mix-flick.viewport-width);
+                    x: 10px; y: parent.height - 12px; width: parent.width - 20px; height: 8px;
+                    border-radius: 4px; background: Theme.control;
+                    visible: over > 0px;
+                    thumb := Rectangle {
+                        x: over <= 0px ? 0 : (-mix-flick.viewport-x / over) * (parent.track - parent.thumb-w);
+                        width: parent.thumb-w; height: parent.height; border-radius: 4px;
+                        background: bar-ta.pressed || bar-ta.has-hover ? Theme.muted : Theme.faint;
+                    }
+                    bar-ta := TouchArea {
+                        property <length> from;
+                        mouse-cursor: pointer;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) {
+                                // A click beside the thumb jumps there; on it, it grabs.
+                                if (self.mouse-x < thumb.x || self.mouse-x > thumb.x + thumb.width) {
+                                    let f = max(0, min(1, (self.mouse-x - parent.thumb-w / 2) / max(1px, parent.track - parent.thumb-w)));
+                                    mix-flick.viewport-x = -f * parent.over;
+                                }
+                                self.from = mix-flick.viewport-x;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && parent.over > 0px) {
+                                let dx = self.mouse-x - self.pressed-x;
+                                mix-flick.viewport-x = max(-parent.over, min(0px, self.from - dx * parent.over / max(1px, parent.track - parent.thumb-w)));
+                            }
+                        }
+                    }
+                }
                 }
             }
             // Drag the top edge to resize the dock.

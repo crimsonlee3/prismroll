@@ -5372,24 +5372,19 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
             } else {
                 p.tracks.get(pop.strip as usize).map_or(0, |t| t.inserts.len())
             };
-            let area = egui::Area::new(egui::Id::unique("slint-slot-menu"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(pop.at)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::menu(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(170.0);
-                        ui.set_max_width(260.0);
-                        act = slot_menu(ui, have.as_ref(), pop.slot.unwrap_or(0), count, &mut pop.search).map(|a| (pop.strip, pop.slot, a));
-                    });
+            // An egui menu popup, as the mixer's slot menu is: its submenus (categories,
+            // manufacturers) open on hover, and a click outside closes it.
+            let mut open = true;
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("slint-slot-menu-layer"));
+            egui::Popup::new(egui::Id::unique("slint-slot-menu"), ui.ctx().clone(), egui::PopupAnchor::Position(pop.at), layer)
+                .kind(egui::PopupKind::Menu)
+                .open_bool(&mut open)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_min_width(170.0);
+                    act = slot_menu(ui, have.as_ref(), pop.slot.unwrap_or(0), count, &mut pop.search).map(|a| (pop.strip, pop.slot, a));
                 });
-            // A click outside the menu (and its submenus) closes it, as egui's popups do.
-            let clicked_out = ui.input(|i| i.pointer.any_pressed())
-                && !ui.ctx().is_pointer_over_egui()
-                || (ui.input(|i| i.pointer.any_pressed())
-                    && ui.input(|i| i.pointer.interact_pos())
-                        .is_some_and(|pt| !area.response.rect.contains(pt))
-                    && !egui::Popup::is_any_open(ui.ctx()));
-            if (clicked_out && pop.frames > 2) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if (!open && pop.frames > 2) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 *popup = None;
             }
         }

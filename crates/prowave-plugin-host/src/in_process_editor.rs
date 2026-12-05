@@ -45,6 +45,7 @@ fn key(instance: &Instance) -> Option<usize> {
 
 const TITLED: u64 = 1 << 0;
 const CLOSABLE: u64 = 1 << 1;
+#[allow(dead_code)]
 const RESIZABLE: u64 = 1 << 3;
 /// `NSBackingStoreBuffered`: the window owns its backing store. What every plug-in window uses.
 const BACKING: u64 = 2;
@@ -101,7 +102,9 @@ pub fn open(instance: &Instance, title: &str) -> bool {
         let alloc = msg!(Id, cls, "alloc");
         let window = msg!(Id, alloc, "initWithContentRect:styleMask:backing:defer:",
             Rect: Rect { x: 0.0, y: 0.0, w: 640.0, h: 420.0 },
-            u64: TITLED | CLOSABLE | RESIZABLE,
+            // Not resizable: the plug-in draws at its own size, and a free border let the
+            // window be dragged down to a sliver that cut the plug-in off (Traven, Acustica).
+            u64: TITLED | CLOSABLE | (1 << 2),
             u64: BACKING,
             bool: false);
         if window.is_null() {
@@ -130,6 +133,14 @@ pub fn open(instance: &Instance, title: &str) -> bool {
             Some((w, h)) => {
                 let (w, h) = (f64::from(w.max(120)), f64::from(h.max(80)));
                 msg!((), window, "setContentSize:", Size: Size { w, h });
+                // The whole plug-in, always: the window cannot be made smaller (or larger)
+                // than the view the plug-in built.
+                msg!((), window, "setContentMinSize:", Size: Size { w, h });
+                msg!((), window, "setContentMaxSize:", Size: Size { w, h });
+                // Pro Wave's dark frame around it, as the other plug-in windows have.
+                let dark = msg!(Id, class("NSAppearance"), "appearanceNamed:",
+                    Id: crate::mac::ns_string("NSAppearanceNameDarkAqua"));
+                msg!((), window, "setAppearance:", Id: dark);
                 // The content view's own frame follows the window's content size.
                 msg!((), content, "setFrame:",
                     Rect: Rect { x: 0.0, y: 0.0, w, h });
