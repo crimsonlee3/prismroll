@@ -307,6 +307,22 @@ pub fn default_dir() -> Result<PathBuf, String> {
             return Ok(PathBuf::from(dir));
         }
     }
+    // 1. The engine that ships inside Pro Wave itself (model built in, works offline).
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| bundled_dir_for_exe(&exe))
+        .filter(|dir| dir.join(RUN_SCRIPT).is_file())
+    {
+        return Ok(dir);
+    }
+    // 2. The engine from the TrueMIDI installer (.pkg), also with the model built in.
+    if cfg!(target_os = "macos") {
+        let system = PathBuf::from("/Library/Application Support/TrueMIDI/engine");
+        if system.join(RUN_SCRIPT).is_file() && system.join("models").is_dir() {
+            return Ok(system);
+        }
+    }
+    // 3. A per-user install (TrueMIDI's install_engine.sh, developer setups).
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|h| !h.as_os_str().is_empty());
@@ -325,6 +341,17 @@ pub fn default_dir() -> Result<PathBuf, String> {
     } else {
         Err("the TrueMIDI engine is installed for macOS and Linux only".to_string())
     }
+}
+
+/// Where an engine bundled with Pro Wave lives, given the path of the running program:
+/// `Pro Wave.app/Contents/Resources/TrueMIDI/engine` on macOS (the program is in
+/// `Contents/MacOS`), and a `TrueMIDI/engine` folder next to the program elsewhere.
+pub fn bundled_dir_for_exe(exe: &std::path::Path) -> Option<PathBuf> {
+    let bin_dir = exe.parent()?;
+    if cfg!(target_os = "macos") && bin_dir.file_name() == Some(std::ffi::OsStr::new("MacOS")) {
+        return Some(bin_dir.parent()?.join("Resources/TrueMIDI/engine"));
+    }
+    Some(bin_dir.join("TrueMIDI/engine"))
 }
 
 /// The last `count` lines of a text file, without reading a huge log whole.
@@ -1301,5 +1328,18 @@ mod tests {
         assert!(lc
             .failure()
             .is_some_and(|f| f.sentence().contains("port 8765")));
+    }
+
+    #[test]
+    fn bundled_engine_sits_inside_the_app() {
+        let exe = std::path::Path::new("/Applications/Pro Wave.app/Contents/MacOS/prowave");
+        let dir = bundled_dir_for_exe(exe).unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(dir, PathBuf::from("/Applications/Pro Wave.app/Contents/Resources/TrueMIDI/engine"));
+        } else {
+            assert_eq!(dir, PathBuf::from("/Applications/Pro Wave.app/Contents/MacOS/TrueMIDI/engine"));
+        }
+        let plain = std::path::Path::new("/opt/prowave/prowave");
+        assert_eq!(bundled_dir_for_exe(plain).unwrap(), PathBuf::from("/opt/prowave/TrueMIDI/engine"));
     }
 }
