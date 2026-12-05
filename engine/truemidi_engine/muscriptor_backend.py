@@ -68,7 +68,18 @@ def _pick_device() -> str:
     return dev
 
 
+def _any_bundled():
+    for s in ("medium", "large", "small"):
+        if bundled_weights(s):
+            return s
+    return None
+
+
 def load_model(size: str = "medium"):
+    # A size that isn't built in falls back to the built-in model instead of downloading.
+    if not bundled_weights(size) and _any_bundled():
+        log.warning("MuScriptor %s is not built in; using the built-in %s model", size, _any_bundled())
+        size = _any_bundled()
     if size not in _MODELS:
         from muscriptor import TranscriptionModel
         from muscriptor.utils.download import ModelDownloadError

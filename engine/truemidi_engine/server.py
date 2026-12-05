@@ -57,6 +57,8 @@ def health():
         "version": __version__,
         "engines": {"muscriptor": muscriptor_backend.available(), "classic": separation.available()},
         "busy": any(j["status"] == "running" for j in _jobs.values()),
+        "engine_dir": str(__import__("pathlib").Path(__file__).resolve().parent.parent),
+        "builtin_model": muscriptor_backend._any_bundled() if muscriptor_backend.available() else None,
     }
 
 

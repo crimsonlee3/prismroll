@@ -75,7 +75,13 @@ EngineClient::~EngineClient()
 
 File EngineClient::engineFolder()
 {
-    // a per-user install (install_engine.sh) wins; otherwise the system-wide one from the .pkg installer
+#if JUCE_MAC
+    // The .pkg installer's engine ships the models built in: always prefer it.
+    File system ("/Library/Application Support/TrueMIDI/engine");
+    if (system.getChildFile ("run.sh").existsAsFile() && system.getChildFile ("models").isDirectory())
+        return system;
+#endif
+    // a per-user install (install_engine.sh, developer builds)
     auto user = File::getSpecialLocation (File::userApplicationDataDirectory)
 #if JUCE_MAC
         .getChildFile ("Application Support")
@@ -84,7 +90,6 @@ File EngineClient::engineFolder()
     if (user.getChildFile ("run.sh").existsAsFile())
         return user;
 #if JUCE_MAC
-    File system ("/Library/Application Support/TrueMIDI/engine");
     if (system.getChildFile ("run.sh").existsAsFile())
         return system;
 #endif
