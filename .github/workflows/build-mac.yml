@@ -100,6 +100,14 @@ jobs:
           "$PY" -c "import json; r=json.load(open('/tmp/smoke2.json')); print('MuScriptor:', r['separation'], r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['separation'].startswith('muscriptor') and r['parts']"
           rm -rf ~/Music/TrueMIDI /tmp/smoke_out
 
+      - name: Package the engine for Pro Wave
+        run: |
+          # Same engine folder the .pkg installs, as a tarball another app (Pro Wave) can bundle:
+          # extract it into Pro Wave.app/Contents/Resources/TrueMIDI/ to get .../TrueMIDI/engine
+          tar -C "$(dirname "$ENG")" -czf TrueMIDI-Engine-macOS-arm64.tar.gz engine
+          shasum -a 256 TrueMIDI-Engine-macOS-arm64.tar.gz | tee TrueMIDI-Engine-macOS-arm64.tar.gz.sha256
+          ls -lh TrueMIDI-Engine-macOS-arm64.tar.gz
+
       - name: Build .pkg
         run: |
           VERSION="0.1.${{ github.run_number }}"
@@ -117,5 +125,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "truemidi-v$VERSION" "TrueMIDI-Installer.pkg" --target "$GITHUB_SHA" --title "TrueMIDI $VERSION" \
+          gh release create "truemidi-v$VERSION" "TrueMIDI-Installer.pkg" TrueMIDI-Engine-macOS-arm64.tar.gz TrueMIDI-Engine-macOS-arm64.tar.gz.sha256 --target "$GITHUB_SHA" --title "TrueMIDI $VERSION" \
             --notes "Double-click TrueMIDI-Installer.pkg to install (Apple Silicon Macs). See README for first-run steps."
