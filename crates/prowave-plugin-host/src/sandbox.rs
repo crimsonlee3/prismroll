@@ -5,12 +5,13 @@
 //! Two halves, both here. [`Remote`] is the side inside Pro Wave. [`serve`] is the plug-in's
 //! process: it loads the plug-in the ordinary way ([`crate::load`]) and answers.
 //!
-//! **Sound** crosses in shared memory. The audio thread writes a block, raises a semaphore and
-//! spins until the other process has answered (about the time of a thread switch). If the
-//! answer does not come in [`WAIT`], that block passes dry and no more are sent until the
-//! plug-in has caught up, so a plug-in that hangs costs one late block and is then out of the
-//! way. Nothing on the audio thread allocates or takes a lock; raising the semaphore is its one
-//! system call for each block.
+//! **Sound** crosses in shared memory. The audio thread writes a block and raises a semaphore;
+//! it then *sleeps* until the plug-in's process has answered (about the time of a thread
+//! switch) instead of spinning — a spin here burns a whole core on a project with a sandboxed
+//! plug-in, which is the high-CPU symptom a session showed with Korg Trident + Cymatics Quake. If the answer does not come in [`WAIT`], that block passes dry and no more
+//! are sent until the plug-in has caught up, so a plug-in that hangs costs one late block and
+//! is then out of the way. Nothing on the audio thread allocates or takes a lock; waiting and
+//! waking are the block's two system calls.
 //!
 //! **Everything else** (parameters, state, the window) is lines of text on the process's pipes:
 //! a request gets one answer (`r` lines), and the process reports what changes on its own (`e`
@@ -141,6 +142,8 @@ impl Drop for Map {
 }
 
 /// The named semaphore that wakes the plug-in's audio thread.
+/// The named semaphore that wakes the plug-in's audio thread (and, in the other direction, the
+/// answer semaphore that lets the audio thread sleep until the block is done).
 struct Wake {
     sem: *mut libc::sem_t,
     name: CString,
@@ -188,6 +191,27 @@ impl Wake {
             if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
                 break;
             }
+        }
+    }
+
+    /// Waits up to `timeout` for a post. `true` when one came (the count is taken), `false`
+    /// when the time ran out — the audio thread then lets its block pass dry.
+    ///
+    /// macOS has no cross-process semaphore wait with a timeout that we can link here, so the
+    /// thread naps 50 µs between `sem_trywait` checks instead of spinning: a sleeping thread
+    /// costs no CPU while it waits, which the spin this replaced did not.
+    fn wait_for(&self, timeout: Duration) -> bool {
+        const NAP: Duration = Duration::from_micros(50);
+        let deadline = Instant::now() + timeout;
+        loop {
+            // SAFETY: `sem` is open until `drop`.
+            if unsafe { libc::sem_trywait(self.sem) } == 0 {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(NAP);
         }
     }
 }
@@ -264,6 +288,8 @@ pub(crate) struct Remote {
     pipes: Mutex<Pipes>,
     map: Map,
     wake: Wake,
+    /// Posted by the plug-in's process when a block is done; the audio thread sleeps on it.
+    answered: Wake,
     audio: UnsafeCell<AudioSide>,
 }
 
@@ -291,8 +317,11 @@ impl Remote {
         // macOS allows 31 characters in these names.
         let tag = format!("{}-{}", std::process::id(), next_number());
         let (map_name, wake_name) = (format!("/pwm-{tag}"), format!("/pws-{tag}"));
+        let answered_name = format!("/pwa-{tag}");
         let map = Map::open(&map_name, true).ok_or_else(|| fail("no shared memory"))?;
         let wake = Wake::open(&wake_name, true).ok_or_else(|| fail("no semaphore"))?;
+        let answered =
+            Wake::open(&answered_name, true).ok_or_else(|| fail("no answer semaphore"))?;
         let mut child = Command::new(program)
             .arg(crate::HOST_ARG)
             .arg(info.format.name())
@@ -301,6 +330,7 @@ impl Remote {
             .arg(block.to_string())
             .arg(&map_name)
             .arg(&wake_name)
+            .arg(&answered_name)
             .arg(&info.name)
             .arg(&info.path)
             .arg(if info.instrument {
@@ -392,6 +422,7 @@ impl Remote {
             pipes: Mutex::new(pipes),
             map,
             wake,
+            answered,
             audio: UnsafeCell::new(AudioSide {
                 transport: crate::Transport::default(),
                 behind: false,
@@ -654,13 +685,17 @@ impl RemoteProcessor {
         shared.asked.store(asked, Ordering::Release);
         remote.wake.post();
 
-        // The answer takes about a thread switch: spin, looking at the clock now and then.
-        let started = Instant::now();
-        let mut spins = 0u32;
+        // The answer takes about a thread switch: sleep on the answer semaphore rather than
+        // spin, so a project with a sandboxed plug-in does not burn a core waiting. Each post
+        // is one answered block; a late or missing answer lets this block pass dry.
+        let deadline = Instant::now() + WAIT;
         while shared.done.load(Ordering::Acquire) != asked {
-            std::hint::spin_loop();
-            spins = spins.wrapping_add(1);
-            if spins.is_multiple_of(256) && (started.elapsed() > WAIT || remote.crashed()) {
+            if remote.crashed() {
+                audio.behind = true;
+                return;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || !remote.answered.wait_for(left) {
                 audio.behind = true;
                 return;
             }
@@ -731,7 +766,7 @@ impl Out {
 }
 
 /// The plug-in's audio thread: a block each time Pro Wave raises the semaphore.
-fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, block: usize) {
+fn serve_audio(map: &Map, wake: &Wake, answered: &Wake, mut processor: crate::LocalProcessor, block: usize) {
     // SAFETY: a plain request to the scheduler about the calling thread.
     #[cfg(target_os = "macos")]
     unsafe {
@@ -790,6 +825,7 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, blo
             shared.audio[1][i].store(right[i].to_bits(), Ordering::Relaxed);
         }
         shared.done.store(asked, Ordering::Release);
+        answered.post();
     }
 }
 
@@ -960,15 +996,19 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     let info = PluginInfo {
         format,
         id: text(1),
-        name: text(6),
+        name: text(7),
         vendor: String::new(),
         path: args
-            .get(7)
+            .get(8)
             .map(std::path::PathBuf::from)
             .unwrap_or_default(),
-        instrument: text(8) == "instrument",
+        instrument: text(9) == "instrument",
     };
-    let (Some(map), Some(wake)) = (Map::open(&text(4), false), Wake::open(&text(5), false)) else {
+    let (Some(map), Some(wake), Some(answered)) = (
+        Map::open(&text(4), false),
+        Wake::open(&text(5), false),
+        Wake::open(&text(6), false),
+    ) else {
         fail("the shared memory is not there")
     };
     let instance = match crate::load(&info, rate, block) {
@@ -992,7 +1032,7 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     out.line("r\tend");
 
     let processor = local.processor();
-    std::thread::spawn(move || serve_audio(&map, &wake, processor, block));
+    std::thread::spawn(move || serve_audio(&map, &wake, &answered, processor, block));
     let (tx, requests) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -1022,5 +1062,35 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     loop {
         server.tick();
         std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    /// A post wakes a wait at once, and a wait with nothing posted gives up after its time
+    /// instead of sleeping forever — the two halves the audio thread relies on.
+    #[test]
+    fn a_post_wakes_a_wait_and_a_timeout_lets_go() {
+        let tag = format!("{}-{}", std::process::id(), next_number());
+        let name = format!("/pwt-{tag}");
+        let Some(waiter) = Wake::open(&name, true) else {
+            return; // a system without named semaphores: nothing to test here
+        };
+        let Some(poster) = Wake::open(&name, false) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            poster.post();
+        });
+        assert!(waiter.wait_for(Duration::from_secs(1)), "the post is taken");
+        let started = Instant::now();
+        assert!(!waiter.wait_for(Duration::from_millis(30)), "nothing left to take");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the wait slept for its timeout, not forever"
+        );
     }
 }
