@@ -15,12 +15,11 @@ use std::cell::RefCell;
 /// Where the Slint window leaves room for egui this frame, in points.
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
-    /// The dock's body when it shows an egui editor (the Piano Roll and its tabs).
+    /// The dock's body when it shows the egui editors (the Piano Roll and its tabs).
     pub editor: Option<Rect>,
-    /// The dock's body when it shows the Event List.
-    pub lists: Option<Rect>,
-    /// The tracks area, for the side panes (File Browser, Notes) along its right edge.
-    pub body: Rect,
+    /// The main area under the top bar (none while the mixer fills it): the egui Library,
+    /// Inspector, toolbar, side panes and Tracks area, laid out as the egui window lays them.
+    pub body: Option<Rect>,
 }
 
 thread_local! {
@@ -44,7 +43,8 @@ pub fn menubar_height() -> f32 {
     }
 }
 
-pub fn panels(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, lay: &Layout) {
+pub fn panels(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer::Meters, lay: &Layout) {
+    use crate::{event_list, file_browser, inspector, library, side_panes, tracks_area};
     if crate::menus::IN_WINDOW {
         let frame = egui::Frame::side_top_panel(ui.style()).fill(crate::menus::bar_fill(s.light_menus));
         egui::Panel::top("menu")
@@ -58,35 +58,56 @@ pub fn panels(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, lay: &Layout)
             crate::piano_roll::show(ui, p, s);
         });
     }
-    if let Some(r) = lay.lists {
-        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
-            ui.set_clip_rect(r);
-            crate::event_list::show(ui, p, s);
-        });
-    }
-    let mut right = lay.body.right();
-    if s.browser.open.is_some() {
-        let w = crate::file_browser::fitted_width(s.browser.width, lay.body.width());
-        let r = Rect::from_min_max(egui::pos2(right - w, lay.body.top()), egui::pos2(right, lay.body.bottom()));
-        right -= w;
-        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
-            ui.painter().rect_filled(r, 0.0, crate::palette::palette().panel);
-            crate::file_browser::show(ui, s);
-        });
-    }
-    if s.show_notes {
-        let w = crate::side_panes::NOTES_WIDTH;
-        let r = Rect::from_min_max(egui::pos2(right - w, lay.body.top()), egui::pos2(right, lay.body.bottom()));
-        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
-            ui.painter().rect_filled(r, 0.0, crate::palette::palette().panel);
-            crate::side_panes::note_pad(ui, p);
-        });
-    }
+    let Some(body) = lay.body else { return };
+    // The egui window's own panels (main.rs), in its order, inside the body.
+    ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+        ui.set_clip_rect(body);
+        ui.painter().rect_filled(body, 0.0, crate::palette::palette().panel);
+        if s.show_library {
+            egui::Panel::left("library")
+                .exact_size(232.0)
+                .frame(egui::Frame::new())
+                .show(ui, |ui| library::show(ui, p, s));
+        }
+        if s.show_inspector {
+            egui::Panel::left("inspector")
+                .exact_size(inspector::WIDTH)
+                .frame(egui::Frame::new())
+                .show(ui, |ui| inspector::show(ui, p, s, meters));
+        }
+        if s.show_toolbar {
+            egui::Panel::top("toolbar")
+                .exact_size(side_panes::TOOLBAR_HEIGHT)
+                .show(ui, |ui| side_panes::toolbar(ui, p, s));
+        }
+        if s.browser.open.is_some() {
+            let room = ui.available_width();
+            s.browser.room = room;
+            s.browser.width = file_browser::fitted_width(s.browser.width, room);
+            egui::Panel::right("browser")
+                .exact_size(s.browser.width)
+                .show(ui, |ui| file_browser::show(ui, s));
+        }
+        if s.show_notes {
+            egui::Panel::right("notes")
+                .exact_size(side_panes::NOTES_WIDTH)
+                .show(ui, |ui| side_panes::note_pad(ui, p));
+        }
+        if s.show_lists {
+            egui::Panel::right("lists")
+                .exact_size(event_list::WIDTH)
+                .frame(egui::Frame::new())
+                .show(ui, |ui| event_list::show(ui, p, s));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| tracks_area::show(ui, p, s, meters));
+    });
 }
 
 /// The rectangles egui is drawing on this frame that should take the pointer: windows,
 /// menus and popups (any layer above the background), plus the regions the layout hands it.
-pub fn hit_rects(ctx: &egui::Context, lay: &Layout, s: &UiState) -> Vec<Rect> {
+pub fn hit_rects(ctx: &egui::Context, lay: &Layout, _s: &UiState) -> Vec<Rect> {
     let mut out: Vec<Rect> = ctx.memory(|m| {
         m.areas()
             .visible_layer_ids()
@@ -100,16 +121,6 @@ pub fn hit_rects(ctx: &egui::Context, lay: &Layout, s: &UiState) -> Vec<Rect> {
         out.push(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10_000.0, mb)));
     }
     out.extend(lay.editor);
-    out.extend(lay.lists);
-    let mut right = lay.body.right();
-    if s.browser.open.is_some() {
-        let w = crate::file_browser::fitted_width(s.browser.width, lay.body.width());
-        out.push(Rect::from_min_max(egui::pos2(right - w, lay.body.top()), egui::pos2(right, lay.body.bottom())));
-        right -= w;
-    }
-    if s.show_notes {
-        let w = crate::side_panes::NOTES_WIDTH;
-        out.push(Rect::from_min_max(egui::pos2(right - w, lay.body.top()), egui::pos2(right, lay.body.bottom())));
-    }
+    out.extend(lay.body);
     out
 }

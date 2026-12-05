@@ -4296,6 +4296,51 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- the egui control bar's buttons (transport.rs), on the Slint top bar
+    {
+        let st = state.clone();
+        ui.on_ui_cmd(move |cmd| {
+            let Ok(mut guard) = st.try_borrow_mut() else { return };
+            let s = &mut *guard;
+            let p = &mut s.project;
+            let Some(app) = s.app.as_mut() else { return };
+            let u = &mut app.ui;
+            match cmd.as_str() {
+                "library" => u.show_library = !u.show_library,
+                "inspector" => u.show_inspector = !u.show_inspector,
+                "help" => u.show_quick_help = !u.show_quick_help,
+                "toolbar" => u.show_toolbar = !u.show_toolbar,
+                "light" => u.light_menus = !u.light_menus,
+                "lists" => u.show_lists = !u.show_lists,
+                "notes" => u.show_notes = !u.show_notes,
+                "loops" => u.browser.toggle(crate::file_browser::Tab::Loops),
+                "files" => u.browser.toggle(crate::file_browser::Tab::Files),
+                "rew" => {
+                    let bar = p.beats_to_bar(p.position_beats);
+                    let back = if bar.fract() < 1e-6 { bar - 1.0 } else { bar.floor() };
+                    p.position_beats = p.bar_to_beats(back.max(0.0));
+                }
+                "ff" => p.position_beats = p.next_bar_start(p.position_beats),
+                "start" => p.position_beats = 0.0,
+                "play" => p.playing = !p.playing,
+                "rec" => {
+                    p.recording = !p.recording;
+                    if p.recording {
+                        p.playing = true;
+                    }
+                }
+                "capture" => u.capture_cmd = true,
+                "cycle" => p.cycle = !p.cycle,
+                "countin" => p.count_in = !p.count_in,
+                "metronome" => p.metronome = !p.metronome,
+                _ => {}
+            }
+            if let Some(h) = s.overlay.as_mut() {
+                h.mark_dirty();
+            }
+        });
+    }
+
     // ---- the egui layer's input (embed.rs)
     {
         ui.set_menubar_h(crate::embed::menubar_height());
@@ -5222,13 +5267,13 @@ fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
     let dock = ui.get_dock();
     let dock_bottom = wh - g - 36.0 - g;
     let dock_top = dock_bottom - dock_h;
-    let body_rect = egui::Rect::from_min_max(egui::pos2(g, dock_top + 46.0), egui::pos2(ww - g, dock_bottom - 1.0));
-    let tracks_top = g + mb + 58.0 + g + 46.0;
-    let tracks_bottom = if show && dock != 0 { dock_top - g } else if show { tracks_top } else { dock_bottom };
+    let editor = egui::Rect::from_min_max(egui::pos2(g, dock_top + 46.0), egui::pos2(ww - g, dock_bottom - 1.0));
+    let top = g + mb + 58.0 + g;
+    let bottom = if show && dock != 0 { dock_top - g } else { dock_bottom };
     crate::embed::Layout {
-        editor: (show && dock == 1).then_some(body_rect),
-        lists: (show && dock == 2).then_some(body_rect),
-        body: egui::Rect::from_min_max(egui::pos2(g, tracks_top), egui::pos2(ww - g, tracks_bottom.max(tracks_top + 1.0))),
+        editor: (show && dock != 0).then_some(editor),
+        body: (!(show && dock == 0) && bottom > top + 20.0)
+            .then(|| egui::Rect::from_min_max(egui::pos2(g, top), egui::pos2(ww - g, bottom))),
     }
 }
 
@@ -5356,6 +5401,20 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     }
     s.overlay_rects = rects;
     s.overlay_popup_open = popup_open;
+    if let Some(app) = s.app.as_ref() {
+        let u = &app.ui;
+        ui.set_lib_on(u.show_library);
+        ui.set_insp_on(u.show_inspector);
+        ui.set_help_on(u.show_quick_help);
+        ui.set_toolbar_on(u.show_toolbar);
+        ui.set_light_on(u.light_menus);
+        ui.set_lists_on(u.show_lists);
+        ui.set_notes_on(u.show_notes);
+        ui.set_loops_on(u.browser.open == Some(crate::file_browser::Tab::Loops));
+        ui.set_files_on(u.browser.open == Some(crate::file_browser::Tab::Files));
+        ui.set_recording(s.project.recording);
+        ui.set_count_in(s.project.count_in);
+    }
     s.tracks_dirty = true;
     true
 }

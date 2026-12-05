@@ -760,6 +760,12 @@ export component MainWindow inherits Window {
     callback lib-load(int);
     callback lib-revert();
     callback open-or-insert(int, int);
+    // The egui control bar's toggles and transport (transport.rs), run by the egui app.
+    callback ui-cmd(string);
+    in property <bool> lib-on; in property <bool> insp-on; in property <bool> help-on;
+    in property <bool> toolbar-on; in property <bool> light-on; in property <bool> lists-on;
+    in property <bool> notes-on; in property <bool> loops-on; in property <bool> files-on;
+    in property <bool> recording; in property <bool> count-in;
     callback strip-slot(int, int, length, length, length, length);
     callback strip-auto-gain(int);
     callback strip-freeze(int);
@@ -820,25 +826,33 @@ export component MainWindow inherits Window {
                         Text { text: "Pro Wave · Tracks"; color: Theme.muted; font-size: 10.5px; }
                     }
                     Rectangle { width: 1px; height: 28px; y: 15px; background: Theme.line; }
-                    WIconButton { icon: "library"; y: 13px; on: root.show-library; clicked => { root.show-library = !root.show-library; } }
-                    WIconButton { icon: "inspector"; y: 13px; on: root.show-inspector; clicked => { root.show-inspector = !root.show-inspector; } }
+                    WIconButton { icon: "library"; y: 13px; on: root.lib-on; clicked => { root.ui-cmd("library"); } }
+                    WIconButton { icon: "inspector"; y: 13px; on: root.insp-on; clicked => { root.ui-cmd("inspector"); } }
+                    Pill { label: "?"; y: 15px; on: root.help-on; clicked => { root.ui-cmd("help"); } }
+                    WIconButton { icon: "menu"; y: 13px; on: root.toolbar-on; clicked => { root.ui-cmd("toolbar"); } }
+                    Pill { label: root.light-on ? "☀" : "☾"; y: 15px; on: root.light-on; clicked => { root.ui-cmd("light"); } }
                     WIconButton { icon: "mixer"; y: 13px; on: root.show-mixer && root.dock == 0; clicked => { root.show-dock(0); } }
                     WIconButton { icon: "editor"; y: 13px; on: root.show-mixer && root.dock == 1; clicked => { root.show-dock(1); } }
                 }
                 HorizontalLayout { spacing: 6px; alignment: center;
-                    WIconButton { icon: "rew"; y: 13px; clicked => { root.seek-bar(max(0, root.playhead - 2)); } }
-                    WIconButton { icon: "ff"; y: 13px; clicked => { root.seek-bar(root.playhead); } }
-                    WIconButton { icon: "stop"; y: 13px; solid-icon: true; clicked => { root.stop(); } }
+                    WIconButton { icon: "rew"; y: 13px; clicked => { root.ui-cmd("rew"); } }
+                    WIconButton { icon: "ff"; y: 13px; clicked => { root.ui-cmd("ff"); } }
+                    WIconButton { icon: "start"; y: 13px; clicked => { root.ui-cmd("start"); } }
                     WIconButton { icon: "play"; size: 42px; icon-size: 18px; y: 8px; filled: true; solid-icon: true; tint: root.playing ? Theme.ok : Theme.accent;
-                        clicked => { if (root.playing) { root.stop(); } else { root.play(); } } }
-                    WIconButton { icon: "rec"; y: 13px; solid-icon: true; tint: Theme.rec; on: root.selected >= 0 && root.selected < root.tracks.length && root.tracks[root.selected].rec;
-                        clicked => { if (root.selected >= 0) { root.toggle-rec(root.selected); } } }
-                    WIconButton { icon: "cycle"; y: 13px; on: root.cycle; tint: Theme.warn; clicked => { root.toggle-cycle(); } }
-                    WIconButton { icon: "metro"; y: 13px; on: root.metronome; clicked => { root.toggle-metronome(); } }
+                        clicked => { root.ui-cmd("play"); } }
+                    WIconButton { icon: "rec"; y: 13px; solid-icon: true; tint: Theme.rec; on: root.recording; clicked => { root.ui-cmd("rec"); } }
+                    Pill { label: "Capture"; y: 15px; clicked => { root.ui-cmd("capture"); } }
+                    WIconButton { icon: "cycle"; y: 13px; on: root.cycle; tint: Theme.warn; clicked => { root.ui-cmd("cycle"); } }
+                    Pill { label: "1234"; y: 15px; on: root.count-in; clicked => { root.ui-cmd("countin"); } }
+                    WIconButton { icon: "metro"; y: 13px; on: root.metronome; clicked => { root.ui-cmd("metronome"); } }
                     Rectangle { width: 6px; }
                     Lcd { y: 7px; position: root.position; tempo: root.tempo; signature: root.signature; }
                 }
                 HorizontalLayout { spacing: 6px; alignment: end; horizontal-stretch: 1;
+                    Pill { label: "Lists"; y: 15px; on: root.lists-on; clicked => { root.ui-cmd("lists"); } }
+                    Pill { label: "Notes"; y: 15px; on: root.notes-on; clicked => { root.ui-cmd("notes"); } }
+                    Pill { label: "Loops"; y: 15px; on: root.loops-on; clicked => { root.ui-cmd("loops"); } }
+                    WIconButton { icon: "folder"; y: 13px; on: root.files-on; clicked => { root.ui-cmd("files"); } }
                     if root.has-import-report: Pill { label: "Import Report"; y: 15px; tint: Theme.warn; on: true; clicked => { root.open-import-report(); } }
                     Pill { label: root.look-names.length > 0 ? root.look-names[root.look] : "Horizon"; y: 15px;
                         clicked => { root.set-look(Math.mod(root.look + 1, max(1, root.look-names.length))); } }
@@ -849,171 +863,9 @@ export component MainWindow inherits Window {
             }
         }
         // ------------------------------------------------ body
-        if !root.mixer-full: HorizontalLayout { spacing: Theme.gutter; vertical-stretch: 1;
-            // Library
-            if root.show-library: Rectangle { width: 236px; border-radius: Theme.radius; background: Theme.panel;
-                border-width: 1px; border-color: Theme.line; clip: true;
-                VerticalLayout { padding: 14px; spacing: 8px;
-                    Text { text: "Library"; color: Theme.text; font-size: 15px; font-weight: 600; }
-                    Text { text: root.selected >= 0 && root.selected < root.tracks.length ? "Patches for " + root.tracks[root.selected].name : "Select a track";
-                        color: Theme.muted; font-size: 10.5px; overflow: elide; }
-                    Rectangle { vertical-stretch: 1;
-                        Flickable { content-height: max(self.height, (root.lib-cat < 0 ? root.lib-categories.length : root.lib-patches.length + 2) * 32px);
-                            VerticalLayout { alignment: start; spacing: 2px;
-                                if root.lib-cat >= 0: Rectangle { height: 30px; border-radius: 7px; background: bta.has-hover ? Theme.control : transparent;
-                                    HorizontalLayout { padding-left: 6px; spacing: 6px;
-                                        Icon { name: "chev-left"; width: 12px; height: 12px; y: 9px; }
-                                        Text { text: root.lib-categories[root.lib-cat]; color: Theme.accent; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                    }
-                                    bta := TouchArea { clicked => { root.lib-pick-category(root.lib-cat); } mouse-cursor: pointer; }
-                                }
-                                if root.lib-cat < 0: VerticalLayout { spacing: 2px;
-                                for c[i] in root.lib-categories: Rectangle { height: 30px; border-radius: 7px;
-                                    background: root.lib-cat == i ? Theme.accent.with-alpha(0.16) : (cta.has-hover ? Theme.control : transparent);
-                                    HorizontalLayout { padding-left: 10px; padding-right: 8px;
-                                        Text { text: c; color: root.lib-cat == i ? Theme.accent : Theme.text; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
-                                        Icon { name: root.lib-cat == i ? "chev-down" : "chev-right"; width: 12px; height: 12px; y: 9px; }
-                                    }
-                                    cta := TouchArea { clicked => { root.lib-pick-category(i); } mouse-cursor: pointer; }
-                                }
-                                }
-                                if root.lib-patches.length > 0: Rectangle { height: 1px; background: Theme.line; }
-                                for pt[i] in root.lib-patches: Rectangle { height: 28px; border-radius: 7px;
-                                    background: root.lib-loaded == i ? Theme.accent.with-alpha(0.16) : (pta.has-hover ? Theme.control : transparent);
-                                    HorizontalLayout { padding-left: 12px; spacing: 8px;
-                                        Rectangle { width: 5px; height: 5px; y: 11.5px; border-radius: 3px; background: root.lib-loaded == i ? Theme.accent : Theme.faint; }
-                                        Text { text: pt; color: root.lib-loaded == i ? Theme.text : Theme.muted; font-size: 11.5px; vertical-alignment: center; }
-                                    }
-                                    pta := TouchArea { clicked => { root.lib-load(i); } mouse-cursor: pointer; }
-                                }
-                            }
-                        }
-                    }
-                    if root.lib-loaded >= 0: HorizontalLayout { alignment: start; Pill { label: "Revert"; clicked => { root.lib-revert(); } } }
-                }
-            }
-            // Inspector: the selected region, then the selected track's own strip.
-            if root.show-inspector: Rectangle { width: 228px; border-radius: Theme.radius; background: Theme.panel;
-                border-width: 1px; border-color: Theme.line; clip: true;
-                property <RegionData> rg: root.sel-track >= 0 && root.sel-region >= 0 ? root.tracks[root.sel-track].regions[root.sel-region] : { name: "" };
-                VerticalLayout { padding: 12px; spacing: 6px;
-                    Text { text: "REGION"; color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1.2px; }
-                    Text { text: rg.name == "" ? "No region selected" : rg.name; color: rg.name == "" ? Theme.faint : Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
-                    if rg.name != "": GridLayout { spacing-vertical: 4px;
-                        Row { Text { text: "Start"; color: Theme.muted; font-size: 11px; } Text { text: "bar " + round((rg.start + 1) * 100) / 100; color: Theme.text; font-size: 11px; font-family: Theme.mono; horizontal-alignment: right; } }
-                        Row { Text { text: "Length"; color: Theme.muted; font-size: 11px; } Text { text: round(rg.len * 100) / 100 + " bars"; color: Theme.text; font-size: 11px; font-family: Theme.mono; horizontal-alignment: right; } }
-                        Row { Text { text: "Fades"; color: Theme.muted; font-size: 11px; } Text { text: round(rg.fade-in * 100) / 100 + " / " + round(rg.fade-out * 100) / 100; color: Theme.text; font-size: 11px; font-family: Theme.mono; horizontal-alignment: right; } }
-                    }
-                    Rectangle { height: 1px; background: Theme.line; }
-                    Text { text: "TRACK"; color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1.2px; }
-                    Rectangle { vertical-stretch: 1;
-                        for s in root.strips: Rectangle { if s.index == root.selected: Strip {
-                            x: 0; y: 0; width: parent.width; height: parent.height;
-                            d: s; selected: false;
-                            fader-moved(v) => { root.fader-moved(s.index, v); }
-                            fader-released => { root.fader-released(s.index); }
-                            pan-moved(v) => { root.pan-moved(s.index, v); }
-                            pan-released => { root.pan-released(s.index); }
-                            mute => { root.toggle-mute(s.index); }
-                            solo => { root.toggle-solo(s.index); }
-                            open-plug(k) => { root.open-plug(s.index, k); }
-                            insert-menu(k) => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 120px + k * 20px; root.insert-menu(s.index, k); }
-                            insert-action(k, a) => { root.insert-action(k, a); }
-                            add-insert => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 150px; root.add-insert(s.index); }
-                            send-moved(k, v) => { root.send-moved(s.index, k, v); }
-                            send-pre(k) => { root.send-pre(s.index, k); }
-                            send-released(k) => { root.send-released(s.index, k); }
-                            send-remove(k) => { root.send-remove(s.index, k); }
-                            send-reorder(k, dd) => { root.send-reorder(s.index, k, dd); }
-                            group-cycle => { root.group-cycle(s.index); }
-                            insert-move(k, dd) => { root.insert-move(s.index, k, dd); }
-                            auto-mode => { root.auto-mode(s.index); }
-                            pick-output => { root.pick-output(s.index); }
-                            add-send => { root.add-send(s.index); }
-                            eq-clicked => { root.open-or-insert(s.index, 0); }
-                            comp-clicked => { root.open-or-insert(s.index, 1); }
-                            slot-clicked(w, x, y, ww, hh) => { root.strip-slot(s.index, w, x, y, ww, hh); }
-                            auto-gain => { root.strip-auto-gain(s.index); }
-                            freeze => { root.strip-freeze(s.index); }
-                            toggle-format => { root.strip-format(s.index); }
-                            bounce => { root.strip-bounce(); }
-                        } }
-                    }
-                }
-            }
-            // Tracks
-            Rectangle {
-                horizontal-stretch: 1;
-                border-radius: Theme.radius; background: Theme.panel;
-                border-width: 1px; border-color: Theme.line;
-                clip: true;
-                VerticalLayout {
-                    // Toolbar
-                    Rectangle { height: 46px;
-                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                        HorizontalLayout { padding-left: 10px; padding-right: 12px; spacing: 6px;
-                            for m in ["Edit", "Functions", "View"]: Rectangle { width: self.preferred-width; 
-                                HorizontalLayout { padding-left: 10px; padding-right: 10px; Text { text: m; color: Theme.muted; font-size: 12px; vertical-alignment: center; } }
-                                TouchArea { clicked => { root.menu-open = !root.menu-open; } mouse-cursor: pointer; } }
-                            Rectangle { width: 1px; height: 22px; y: 12px; background: Theme.line; }
-                            Text { text: "SNAP"; color: Theme.faint; font-size: 8.5px; font-weight: 600; letter-spacing: 1.2px; vertical-alignment: center; }
-                            Text { text: "¼ bar"; color: Theme.text; font-size: 11.5px; vertical-alignment: center; }
-                            Rectangle { horizontal-stretch: 1; }
-                            Pill { y: 8px; label: "Mute all"; key: "M"; key-colour: Theme.warn; on: root.mute-all-on; tint: Theme.warn; clicked => { root.mute-all(); } }
-                            Pill { y: 8px; label: "Solo all"; key: "S"; key-colour: Theme.accent; on: root.solo-all-on; clicked => { root.solo-all(); } }
-                            Pill { y: 8px; label: "Bypass all"; key: "⏻"; key-colour: Theme.warn; on: root.bypass-all-on; tint: Theme.warn; clicked => { root.bypass-all(); } }
-                            Pill { y: 8px; label: "Disable all"; key: "⊘"; key-colour: Theme.rec; on: root.disable-all-on; tint: Theme.rec; clicked => { root.disable-all(); } }
-                            Rectangle { width: 1px; height: 22px; y: 12px; background: Theme.line; }
-                            WIconButton { icon: "minus"; size: 28px; y: 9px; clicked => { root.zoom(-1); } }
-                            WIconButton { icon: "plus"; size: 28px; y: 9px; clicked => { root.zoom(1); } }
-                        }
-                    }
-                    HorizontalLayout { vertical-stretch: 1;
-                        VerticalLayout { width: 236px;
-                            Rectangle { height: 34px; Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                                HorizontalLayout { padding-left: 14px; padding-right: 8px;
-                                    Text { text: root.tracks.length + " tracks"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
-                                }
-                            }
-                            headers := Flickable { content-height: root.tracks.length * 64px;
-                                flicked => { lanes.content-y = self.content-y; }
-                                for t[i] in root.tracks: TrackHeader { y: i * 64px; width: 236px; t: t; index: i;
-                                    mute => { root.toggle-mute(i); } solo => { root.toggle-solo(i); } rec => { root.toggle-rec(i); } select => { root.selected = i; } }
-                            }
-                        }
-                        Rectangle { width: 1px; background: Theme.line; }
-                        lanes := Flickable {
-                            content-width: root.bars * root.bar-px + 40px;
-                            content-height: root.tracks.length * 64px + 34px;
-                            flicked => { headers.content-y = self.content-y; }
-                            for b in root.bars: Rectangle { x: b * root.bar-px; y: 34px; width: 1px; height: parent.content-height; background: mod(b, 4) == 0 ? #ffffff0e : #ffffff06; }
-                            Rectangle { x: 0; y: 0; height: 34px; width: parent.content-width; background: Theme.panel;
-                                for b in root.bars: Text { x: b * root.bar-px + 4px; y: 12px; text: b + 1; font-size: 10px; font-family: Theme.mono; color: mod(b, 4) == 0 ? Theme.muted : Theme.faint; }
-                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                                TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.seek-bar(self.mouse-x / root.bar-px); } } }
-                            }
-                            Rectangle { x: 0; y: 34px; width: parent.content-width; height: max(1px, parent.content-height - 34px); background: transparent;
-                                TouchArea {
-                                    pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.seek-bar(self.mouse-x / root.bar-px); } }
-                                }
-                            }
-                            for t[i] in root.tracks: Lane {
-                                y: 34px + i * 64px; width: parent.content-width; t: t; bar-px: root.bar-px; beats-per-bar: root.beats-per-bar;
-                                sel-region: root.sel-track == i ? root.sel-region : -1;
-                                select-region(k) => { root.select-region(i, k); }
-                                region-moved(k, dd, tt) => { root.region-moved(i, k, dd, tt); }
-                                region-released(k) => { root.region-released(i, k); }
-                                region-trim(k, side, dd) => { root.region-trim(i, k, side, dd); }
-                                fade-press(k, side) => { root.fade-press(i, k, side); }
-                                fade-drag(k, side, dd) => { root.fade-drag(i, k, side, dd); }
-                            }
-                            Rectangle { x: (root.playhead - 1) * root.bar-px - 1px; y: 0; width: 2px; height: parent.content-height; background: Theme.text;
-                                Rectangle { x: -5px; y: 0; width: 12px; height: 10px; border-radius: 3px; background: Theme.text; } }
-                        }
-                    }
-                }
-            }
-        }
+        // The Library, Inspector, toolbar, side panes and Tracks area are the egui app's
+        // own (embed.rs draws them here, with all their editing).
+        if !root.mixer-full: Rectangle { vertical-stretch: 1; }
         // ------------------------------------------------ dock (resizable from its top edge)
         if root.show-mixer: Rectangle {
             // The mixer takes the whole body (round-3 Mixer board); editors dock under the tracks.
@@ -1027,10 +879,14 @@ export component MainWindow inherits Window {
                 Rectangle { height: 46px;
                     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
                     HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 6px;
-                        Text { text: ["Mixer", "Editors", "Event List"][root.dock];
+                        Text { text: ["Mixer", "Editors"][min(root.dock, 1)];
                             color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
 
                         Rectangle { horizontal-stretch: 1; }
+                        if root.dock == 0: Pill { y: 8px; label: "Mute all"; key: "M"; key-colour: Theme.warn; on: root.mute-all-on; tint: Theme.warn; clicked => { root.mute-all(); } }
+                        if root.dock == 0: Pill { y: 8px; label: "Solo all"; key: "S"; key-colour: Theme.accent; on: root.solo-all-on; clicked => { root.solo-all(); } }
+                        if root.dock == 0: Pill { y: 8px; label: "Bypass all"; key: "⏻"; key-colour: Theme.warn; on: root.bypass-all-on; tint: Theme.warn; clicked => { root.bypass-all(); } }
+                        if root.dock == 0: Pill { y: 8px; label: "Disable all"; key: "⊘"; key-colour: Theme.rec; on: root.disable-all-on; tint: Theme.rec; clicked => { root.disable-all(); } }
                         if root.dock == 0: Pill { y: 8px; label: "Groups"; clicked => { root.open-groups(); } }
                         WIconButton { icon: "close"; size: 28px; y: 9px; clicked => { root.show-mixer = false; } }
                     }
@@ -1084,7 +940,7 @@ export component MainWindow inherits Window {
         // ------------------------------------------------ bottom bar: dock tabs + status
         Rectangle { height: 36px; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
             HorizontalLayout { padding-left: 8px; padding-right: 14px; spacing: 2px;
-                for tab[t] in ["Mixer", "Editors", "Event List"]: Rectangle {
+                for tab[t] in ["Mixer", "Editors"]: Rectangle {
                     width: tl.preferred-width + 20px;
                     property <bool> on: root.show-mixer && root.dock == t;
                     Rectangle { x: 4px; y: 5px; width: parent.width - 8px; height: parent.height - 10px; border-radius: 7px;

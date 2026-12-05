@@ -1996,7 +1996,7 @@ impl App {
             // mixer, Library, Inspector); this pass draws only what keeps its egui form:
             // the menu bar where menus live in the window, the editors in the dock's place,
             // the side panes, and (below) every window, dialog and menu.
-            embed::panels(ui, p, s, &lay);
+            embed::panels(ui, p, s, &meters, &lay);
         } else {
             top_bar(ui, p, s);
             // Handoff §1: the control bar is 54 px tall, in the palette's `bar` colour.
