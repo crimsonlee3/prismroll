@@ -66,7 +66,8 @@ private:
     juce::TextButton saveTokenButton { "Save token" };
 
     juce::TextButton browseButton { "Choose file..." }, recordButton { "Record" }, transcribeButton { "Transcribe again" },
-                     playButton { "Play preview" }, openFolderButton { "Show files" };
+                     playButton { "Play preview" }, openFolderButton { "Show files" },
+                     stopEngineButton { "Stop engine" };
     juce::ToggleButton armToggle { "Record when DAW plays" };
     juce::Label recLabel;
 

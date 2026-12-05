@@ -50,6 +50,7 @@ Developers can still build from source with `bash install_mac.sh`.
 - **Record when DAW plays**: arm it, press play in your DAW and play along, then press stop. Each take is transcribed.
 - **Model**: *Small* is fastest, *Medium* is the default, *Large* is the most accurate but slow without a strong GPU.
 - **Only these instruments**: if the model guesses wrong, list what's really there, e.g. `distorted_electric_guitar, electric_bass, drums`. Full list: `.venv/bin/muscriptor list-instruments` in the engine folder.
+- **Engine sleep:** the background engine stops itself after 10 minutes without work and starts again when you transcribe. **Stop engine** (top right) stops it right away.
 - Results are saved in `~/Music/TrueMIDI/<file name> <date>/` (*Show files* opens the folder).
 
 ## How it works

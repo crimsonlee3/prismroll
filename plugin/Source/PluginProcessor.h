@@ -52,6 +52,7 @@ public:
 
     EngineClient::Snapshot getEngineSnapshot() const { return engine.getSnapshot(); }
     void saveHfToken (const juce::String& token) { engine.saveHfToken (token); }
+    void stopEngine() { engine.stopEngine(); }
     const JobResult& getResult() const noexcept { return result; }
     juce::File getLastInput() const { return lastInput; }
 

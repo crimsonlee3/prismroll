@@ -123,6 +123,15 @@ void EngineClient::saveHfToken (const String& token)
     wake.signal();
 }
 
+void EngineClient::stopEngine()
+{
+    {
+        const ScopedLock sl (lock);
+        pendingStop = true;
+    }
+    wake.signal();
+}
+
 void EngineClient::runTokenSave (const String& token)
 {
     auto fail = [this] (const String& msg)
@@ -231,10 +240,13 @@ void EngineClient::run()
         File input;
         JobOptions options;
         String token;
+        bool doStop = false;
         {
             const ScopedLock sl (lock);
             token = pendingToken;
             pendingToken.clear();
+            doStop = pendingStop && ! state.jobRunning;
+            pendingStop = false;
             if (hasPending)
             {
                 doJob = true;
@@ -244,6 +256,14 @@ void EngineClient::run()
             }
         }
 
+        if (doStop)
+        {
+            request ("/shutdown", "{}", 2000); // network call outside the lock
+            const ScopedLock sl (lock);
+            state.status = Status::sleeping;
+            state.message = "Engine stopped";
+            continue;
+        }
         if (token.isNotEmpty())
         {
             runTokenSave (token);
@@ -260,7 +280,8 @@ void EngineClient::run()
         {
             const ScopedLock sl (lock);
             if (! state.jobRunning && state.status != Status::starting)
-                state.status = ok ? Status::ready : Status::offline;
+                state.status = ok ? Status::ready
+                                  : (launcherScript().existsAsFile() ? Status::sleeping : Status::offline);
         }
         wake.wait (ok ? 3000 : 5000);
     }

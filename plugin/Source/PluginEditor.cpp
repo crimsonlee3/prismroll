@@ -99,6 +99,10 @@ TrueMIDIEditor::TrueMIDIEditor (TrueMIDIProcessor& p) : AudioProcessorEditor (&p
     styleLabel (statusText, 12.0f, dim);
     addAndMakeVisible (title);
     addAndMakeVisible (statusText);
+    stopEngineButton.setTooltip ("Stops the background engine to free memory and CPU. It starts again when you "
+                                 "transcribe. It also stops by itself after 10 minutes without work.");
+    stopEngineButton.onClick = [this] { proc.stopEngine(); };
+    addAndMakeVisible (stopEngineButton);
 
     // --- settings
     engineBox.addItem ("Engine: Auto (best available)", 1);
@@ -283,6 +287,7 @@ void TrueMIDIEditor::resized()
 
     auto header = r.removeFromTop (34);
     title.setBounds (header.removeFromLeft (140));
+    stopEngineButton.setBounds (header.removeFromRight (110).reduced (0, 4));
     statusText.setBounds (header.removeFromLeft (420).withTrimmedLeft (20));
 
     r.removeFromTop (6);
@@ -469,6 +474,7 @@ void TrueMIDIEditor::timerCallback()
         case S::ready:    statusColour = good;   status = snap.muscriptorInstalled ? "Engine ready" : "Engine ready (classic only)"; break;
         case S::busy:     statusColour = accent; status = "Working..."; break;
         case S::starting: statusColour = warn;   status = "Starting engine..."; break;
+        case S::sleeping: statusColour = dim;    status = "Engine asleep - starts when you transcribe"; break;
         case S::offline:  statusColour = rec;    status = "Engine offline - " + snap.message; break;
         default:          statusColour = Colours::grey; status = "Connecting..."; break;
     }
@@ -482,6 +488,7 @@ void TrueMIDIEditor::timerCallback()
                                                                  : String ("Drop a file, record, or arm and press play")),
                           dontSendNotification);
     transcribeButton.setEnabled (! snap.jobRunning && proc.getLastInput().existsAsFile());
+    stopEngineButton.setEnabled (snap.status == S::ready && ! snap.jobRunning);
     browseButton.setEnabled (! snap.jobRunning);
 
     const bool recNow = proc.isRecording();

@@ -42,7 +42,7 @@ struct JobResult
 class EngineClient : private juce::Thread
 {
 public:
-    enum class Status { unknown, starting, ready, busy, offline };
+    enum class Status { unknown, starting, ready, busy, sleeping, offline };
 
     EngineClient();
     ~EngineClient() override;
@@ -50,6 +50,8 @@ public:
     void submit (const juce::File& input, const JobOptions& options);
     /** Saves a Hugging Face token in the engine (unlocks the MuScriptor model download). */
     void saveHfToken (const juce::String& token);
+    /** Stops the engine now to free memory; it starts again on the next job. */
+    void stopEngine();
 
     struct Snapshot
     {
@@ -84,6 +86,7 @@ private:
     juce::File pendingInput;
     JobOptions pendingOptions;
     juce::String pendingToken;
+    bool pendingStop = false;
     juce::WaitableEvent wake;
     juce::uint32 lastLaunchAttempt = 0;
 };
