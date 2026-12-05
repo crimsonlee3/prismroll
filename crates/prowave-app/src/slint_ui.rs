@@ -1112,6 +1112,7 @@ fn plug_height(n: usize) -> f32 {
 struct Levels {
     peaks: Vec<(f32, f32)>,
     rms: Vec<(f32, f32)>,
+    width: Vec<f32>,
     gr: Vec<f32>,
     master: (f32, f32),
 }
@@ -1149,6 +1150,7 @@ fn strip_row(
         eq_path: Default::default(),
         input_name: Default::default(),
         input_kind: 0,
+        width: 0.0,
         can_freeze: false,
         frozen: false,
         stereo: !mono,
@@ -1313,6 +1315,7 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
                 _ => (String::new(), 0),
             };
             row.input_name = input_name.into();
+            row.width = lv.width.get(i).copied().unwrap_or(0.0);
             row.input_kind = input_kind;
             row.can_freeze = matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer);
             row.frozen = crate::freeze::strip_state(p, i).frozen;
@@ -4447,6 +4450,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     Levels {
                         peaks: sync.track_meters(n),
                         rms: sync.track_rms(n),
+                        width: sync.track_width(n),
                         gr: sync.gain_reduction(n),
                         master: sync.master_peaks(),
                     }
@@ -4456,7 +4460,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         let map = s.project.tempo_map();
                         s.project.position_beats = map.advance(s.project.position_beats, dt);
                     }
-                    Levels { peaks: vec![], rms: vec![], gr: vec![], master: (0.0, 0.0) }
+                    Levels { peaks: vec![], rms: vec![], width: vec![], gr: vec![], master: (0.0, 0.0) }
                 }
             };
             // Auto Gain's measurement, as the egui mixer keeps it (mixer.rs).

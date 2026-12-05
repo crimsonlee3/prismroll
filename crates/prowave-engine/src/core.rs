@@ -917,6 +917,10 @@ pub struct EngineState {
     /// Post-fader stereo **RMS** per track (linear), over the last block: the level the
     /// Auto Gain button turns into a gain change so a track sits at 0 VU (−18 dBFS).
     pub track_rms: [(f32, f32); MAX_TRACKS],
+    /// Stereo width per track over the last block, 0 (mono: L and R the same signal, wherever
+    /// it is panned) to 1 (unrelated or opposite L and R): one minus the L/R correlation. The
+    /// mixer's pan scope draws a track's stereo image with it.
+    pub track_width: [f32; MAX_TRACKS],
     /// Gain reduction in dB (0 or more) of the compressors of each strip, for the mixer's
     /// Gain Reduction meter.
     pub gain_reduction: [f32; MAX_TRACKS],
@@ -942,6 +946,7 @@ impl Default for EngineState {
             peaks: (0.0, 0.0),
             track_peaks: [(0.0, 0.0); MAX_TRACKS],
             track_rms: [(0.0, 0.0); MAX_TRACKS],
+            track_width: [0.0; MAX_TRACKS],
             gain_reduction: [0.0; MAX_TRACKS],
             fx_input: [0.0; MAX_TRACKS],
             master_reduction: 0.0,
@@ -982,6 +987,11 @@ impl EngineState {
     /// out of range.
     pub fn track_rms(&self, track: usize) -> (f32, f32) {
         self.track_rms.get(track).copied().unwrap_or((0.0, 0.0))
+    }
+
+    /// Stereo width of `track` (0 mono … 1 wide), see [`EngineState::track_width`].
+    pub fn track_width(&self, track: usize) -> f32 {
+        self.track_width.get(track).copied().unwrap_or(0.0)
     }
 }
 
@@ -1372,6 +1382,8 @@ pub struct EngineCore {
     /// Sum of squared samples per track over the current block, for the RMS meters.
     track_sq_l: Vec<f64>,
     track_sq_r: Vec<f64>,
+    /// Sum of L·R per track over the block, for the stereo width (correlation).
+    track_lr: Vec<f64>,
     track_pk_r: Vec<f32>,
     track_audible: Vec<bool>,
     track_patch: Vec<SynthPatch>,
@@ -1654,6 +1666,7 @@ impl EngineCore {
             track_pk_l: vec![0.0; MAX_TRACKS],
             track_sq_l: vec![0.0; MAX_TRACKS],
             track_sq_r: vec![0.0; MAX_TRACKS],
+            track_lr: vec![0.0; MAX_TRACKS],
             track_pk_r: vec![0.0; MAX_TRACKS],
             track_audible: vec![true; MAX_TRACKS],
             instrument_off: vec![false; MAX_TRACKS],
@@ -2358,6 +2371,7 @@ impl EngineCore {
             self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
             self.track_sq_l[t] += yl * yl;
             self.track_sq_r[t] += yr * yr;
+            self.track_lr[t] += yl * yr;
         }
         // The compensation after the fader keeps running while the strip is silent, so its
         // timing is right the moment it is heard.
@@ -2451,6 +2465,7 @@ impl EngineCore {
             self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
             self.track_sq_l[t] += yl * yl;
             self.track_sq_r[t] += yr * yr;
+            self.track_lr[t] += yl * yr;
         }
         self.dirty.clear();
         for k in 0..self.complex.len() {
@@ -3221,6 +3236,7 @@ impl EngineCore {
         self.track_pk_r.fill(0.0);
         self.track_sq_l.fill(0.0);
         self.track_sq_r.fill(0.0);
+        self.track_lr.fill(0.0);
         if let Some(feed) = self.input.as_mut() {
             feed.trim(self.monitor_count > 0);
         }
@@ -3283,6 +3299,15 @@ impl EngineCore {
                 (self.track_sq_l[t] / rms_frames).sqrt() as f32,
                 (self.track_sq_r[t] / rms_frames).sqrt() as f32,
             );
+            // Width = 1 - correlation; a side that is silent (hard-panned mono) counts as mono.
+            let (sl, sr) = (self.track_sq_l[t], self.track_sq_r[t]);
+            let width = if sl > 1e-12 && sr > 1e-12 {
+                (1.0 - self.track_lr[t] / (sl * sr).sqrt()).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            // Smoothed a little, as the peaks are, so the picture does not flicker.
+            shown.track_width[t] = shown.track_width[t] * 0.8 + width * 0.2;
         }
         for &t in self.complex.iter().chain(self.aux.iter()) {
             let t = t as usize;
@@ -3809,6 +3834,7 @@ impl EngineCore {
         self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
         self.track_sq_l[t] += yl * yl;
         self.track_sq_r[t] += yr * yr;
+        self.track_lr[t] += yl * yr;
     }
 
     /// A complex strip at one frame: its chain output is already in its row (and delay

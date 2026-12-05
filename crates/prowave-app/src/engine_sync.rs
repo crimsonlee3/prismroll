@@ -2169,6 +2169,12 @@ impl EngineSync {
         (0..n).map(|i| state.track_rms(i)).collect()
     }
 
+    /// Stereo width of each track (0 mono … 1 wide), for the pan scope.
+    pub fn track_width(&mut self, n: usize) -> Vec<f32> {
+        let state = self.engine.state();
+        (0..n).map(|i| state.track_width(i)).collect()
+    }
+
     /// Post-fader stereo peaks of one track (linear), from the same state the mixer's meters
     /// read: a window that shows a track's own meter (the Auto Sampler's IN) takes it here
     /// rather than through a second path. Read-only and lock-free.
