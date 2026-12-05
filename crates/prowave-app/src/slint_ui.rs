@@ -105,6 +105,7 @@ struct State {
     /// The GPU painter's frame (set up by Slint's rendering notifier); none: the CPU picture.
     gl: Rc<RefCell<GlOverlay>>,
     overlay_wait: u32,
+    last_selected: i32,
     overlay_rects: Vec<egui::Rect>,
     overlay_popup_open: bool,
     /// The insert-slot menu opened from a Slint strip, drawn by egui at the click.
@@ -2006,6 +2007,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         overlay: None,
         gl: Rc::new(RefCell::new(GlOverlay::default())),
         overlay_wait: 0,
+        last_selected: -1,
         overlay_rects: Vec::new(),
         overlay_popup_open: false,
         slot_popup: None,
@@ -4386,6 +4388,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // ---- the egui layer's input (embed.rs)
     {
         ui.set_menubar_h(crate::embed::menubar_height());
+        ui.set_lcd_w(crate::transport::LCD_WIDTH);
         let st = state.clone();
         ui.on_egui_pointer(move |kind, x, y, button, sh, c, m, a| {
             if let Ok(mut s) = st.try_borrow_mut() {
@@ -4739,7 +4742,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 s.tracks_dirty = true;
             }
             let sel = ui.get_selected().max(0) as usize;
-            if sel != last_selected || s.tracks_dirty {
+            // The Slint tracks / piano models are not drawn while the egui app runs (its Tracks
+            // area and editors are): no rebuild then.
+            if s.app.is_none() && (sel != last_selected || s.tracks_dirty) {
                 last_selected = sel;
                 ui.set_tracks(tracks_model(&s.project, sel));
                 let (notes, beats, low, high, name) =
@@ -5312,7 +5317,12 @@ fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
     let editor = egui::Rect::from_min_max(egui::pos2(g, dock_top + 46.0), egui::pos2(ww - g, dock_bottom - 1.0));
     let top = g + mb + 58.0 + g;
     let bottom = if show && dock != 0 { dock_top - g } else { dock_bottom };
+    let lcd = Some(egui::Rect::from_min_size(
+        egui::pos2(ui.get_lcd_x(), ui.get_lcd_y()),
+        egui::vec2(ui.get_lcd_w(), 44.0),
+    ));
     crate::embed::Layout {
+        lcd,
         editor: (show && dock != 0).then_some(editor),
         body: (!(show && dock == 0) && bottom > top + 20.0)
             .then(|| egui::Rect::from_min_max(egui::pos2(g, top), egui::pos2(ww - g, bottom))),
@@ -5348,9 +5358,11 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     std::mem::swap(&mut s.sync, &mut app.sync);
     std::mem::swap(&mut s.history, &mut app.history);
     std::mem::swap(&mut s.path, &mut app.path);
-    app.project.selected_track = ui.get_selected().max(0) as usize;
-    if s.sel_track >= 0 && s.sel_region >= 0 {
-        app.ui.tracks.selected = Some((s.sel_track as usize, s.sel_region as usize));
+    // The selection belongs to the egui app (its Tracks area and Inspector); a strip clicked in
+    // the Slint mixer selects that track there too.
+    let slint_sel = ui.get_selected();
+    if slint_sel != s.last_selected && slint_sel >= 0 {
+        app.project.selected_track = slint_sel as usize;
     }
     crate::embed::set_layout(Some(lay));
     let mut act = None;
@@ -5458,6 +5470,11 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     }
     s.overlay_rects = rects;
     s.overlay_popup_open = popup_open;
+    let sel = s.project.selected_track as i32;
+    if ui.get_selected() != sel {
+        ui.set_selected(sel);
+    }
+    s.last_selected = sel;
     if let Some(app) = s.app.as_ref() {
         let u = &app.ui;
         ui.set_lib_on(u.show_library);
@@ -5474,7 +5491,6 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
         ui.set_cpu_load(u.cpu_load.clamp(0.0, 1.0));
         ui.set_dsk_load(u.hd_load.clamp(0.0, 1.0));
     }
-    s.tracks_dirty = true;
     true
 }
 

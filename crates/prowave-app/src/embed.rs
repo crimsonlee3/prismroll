@@ -20,6 +20,9 @@ pub struct Layout {
     /// The main area under the top bar (none while the mixer fills it): the egui Library,
     /// Inspector, toolbar, side panes and Tracks area, laid out as the egui window lays them.
     pub body: Option<Rect>,
+    /// Where the Slint top bar leaves the LCD's place: the egui LCD goes there (tempo, signature,
+    /// key and position edit as they did; CPU / disk meters).
+    pub lcd: Option<Rect>,
 }
 
 thread_local! {
@@ -35,17 +38,15 @@ pub fn layout() -> Option<Layout> {
 }
 
 /// The menu bar's height in the window (0 where the menus are the system's, on macOS).
+/// The menus are always drawn in the window here: inside the Slint front end the system menu
+/// bar only gets the app menu (macOS), so Settings and every other menu would be unreachable.
 pub fn menubar_height() -> f32 {
-    if crate::menus::IN_WINDOW {
-        26.0
-    } else {
-        0.0
-    }
+    26.0
 }
 
 pub fn panels(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer::Meters, lay: &Layout) {
     use crate::{event_list, file_browser, inspector, library, side_panes, tracks_area};
-    if crate::menus::IN_WINDOW {
+    {
         let frame = egui::Frame::side_top_panel(ui.style()).fill(crate::menus::bar_fill(s.light_menus));
         egui::Panel::top("menu")
             .exact_size(26.0)
@@ -56,6 +57,13 @@ pub fn panels(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, meters: &crat
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
             crate::piano_roll::show(ui, p, s);
+        });
+    }
+    if let Some(r) = lay.lcd {
+        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+            let g = ui.painter().clone();
+            let (cpu, hd) = (s.cpu_load, s.hd_load);
+            crate::transport::lcd(ui, &g, p, s, r, cpu, hd);
         });
     }
     let Some(body) = lay.body else { return };
@@ -121,6 +129,7 @@ pub fn hit_rects(ctx: &egui::Context, lay: &Layout, _s: &UiState) -> Vec<Rect> {
         out.push(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10_000.0, mb)));
     }
     out.extend(lay.editor);
+    out.extend(lay.lcd);
     out.extend(lay.body);
     out
 }

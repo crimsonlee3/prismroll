@@ -3141,7 +3141,17 @@ fn volume_slider(
     if resp.double_clicked() {
         t.volume_db = 0.0;
     }
-    g.rect_filled(sl, SLIDER_H / 2.0, palette::palette().well);
+    // Round 3: a slim track with the level filled in the accent up to the cap, the meters
+    // as two hairlines under it, and an SSL-style cap (below).
+    let pal = palette::palette();
+    let track_r = Rect::from_center_size(sl.center(), vec2(sl.width(), 4.0));
+    g.rect_filled(track_r, 2.0, pal.well);
+    let cap_x = travel.0 + (travel.1 - travel.0) * db_to_slider(t.volume_db);
+    g.rect_filled(
+        Rect::from_min_max(track_r.min, pos2(cap_x, track_r.max.y)),
+        2.0,
+        pal.accent.gamma_multiply(if t.mute || silenced { 0.35 } else { 0.85 }),
+    );
     // Level meter inside the pill, as in Logic: two thin bars (L over R) that follow the
     // slider's own scale, green, yellow from -6 dB and red above 0 dB.
     let silent = t.mute || silenced;
@@ -3150,14 +3160,14 @@ fn volume_slider(
         if db <= -60.0 {
             continue;
         }
-        let y = sl.center().y - 3.0 + k as f32 * 3.5;
+        let y = sl.bottom() - 1.0 + k as f32 * 2.5;
         let x0 = sl.left() + 3.0;
         let x_at = |db: f32| x0 + (sl.right() - 3.0 - x0) * db_to_slider(db);
         let mut from = -60.0f32;
         for edge in [-6.0f32, 0.0, 6.0] {
             let to = db.min(edge);
             if to > from {
-                let r = Rect::from_min_max(pos2(x_at(from), y), pos2(x_at(to), y + 2.5));
+                let r = Rect::from_min_max(pos2(x_at(from), y), pos2(x_at(to), y + 1.5));
                 let color = if silent {
                     Color32::from_gray(0x70)
                 } else {
@@ -3177,17 +3187,17 @@ fn volume_slider(
     );
     // It has to read as a meter at rest: a dark well with a visible outline, not a dark tick
     // on a dark header (which is why it looked missing).
-    g.rect_filled(gr, 1.0, Color32::from_gray(0x14));
+    g.rect_filled(gr, 2.0, Color32::from_gray(0x14));
     g.rect_stroke(
         gr,
-        1.0,
-        Stroke::new(1.0, Color32::from_gray(0x6a)),
+        2.0,
+        Stroke::new(1.0, Color32::from_white_alpha(28)),
         StrokeKind::Inside,
     );
     // A hairline at the top marks full scale, so an empty meter still shows where it starts.
     g.line_segment(
-        [pos2(gr.left(), gr.top()), pos2(gr.right(), gr.top())],
-        Stroke::new(1.0, Color32::from_gray(0x8a)),
+        [pos2(gr.left() + 1.0, gr.top() + 1.0), pos2(gr.right() - 1.0, gr.top() + 1.0)],
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xe6, 0xa0, 0x2a, 90)),
     );
     let pushed = reduction.max(0.0);
     if pushed > 0.05 {
@@ -3208,16 +3218,30 @@ fn volume_slider(
             Color32::from_rgb(0xe6, 0xa0, 0x2a),
         );
     }
-    let knob = pos2(
-        travel.0 + (travel.1 - travel.0) * db_to_slider(t.volume_db),
-        sl.center().y,
+    // The cap: a small console fader cap (dark body, grip lines, white index line).
+    let cap = Rect::from_center_size(pos2(cap_x, sl.center().y), vec2(9.0, SLIDER_H + 2.0));
+    g.rect_filled(cap.translate(vec2(0.0, 1.0)), 2.5, Color32::from_black_alpha(110));
+    g.rect_filled(cap, 2.5, Color32::from_rgb(0x2b, 0x2f, 0x37));
+    g.rect_stroke(cap, 2.5, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
+    for dy in [-4.5f32, -2.5, 2.5, 4.5] {
+        g.line_segment(
+            [pos2(cap.left() + 2.0, cap.center().y + dy), pos2(cap.right() - 2.0, cap.center().y + dy)],
+            Stroke::new(1.0, Color32::from_white_alpha(22)),
+        );
+    }
+    g.line_segment(
+        [pos2(cap.left() + 1.5, cap.center().y), pos2(cap.right() - 1.5, cap.center().y)],
+        Stroke::new(1.5, Color32::from_gray(0xf2)),
     );
-    g.circle_filled(knob, SLIDER_H / 2.0 - 1.0, Color32::from_rgb(136, 134, 135));
-    g.circle_stroke(
-        knob,
-        SLIDER_H / 2.0 - 1.0,
-        Stroke::new(1.0, Color32::from_rgb(98, 97, 97)),
-    );
+    if resp.hovered() || resp.dragged() {
+        g.text(
+            pos2(sl.center().x, sl.top() - 5.0),
+            Align2::CENTER_CENTER,
+            format!("{:+.1} dB", t.volume_db),
+            FontId::monospace(8.5),
+            pal.text,
+        );
+    }
 }
 
 /// The pan knob of a track header (drag up or down; double-click centres it).
@@ -3234,7 +3258,35 @@ fn pan_knob(ui: &Ui, g: &Painter, t: &mut Track, i: usize, hdr: Rect) {
     if kresp.double_clicked() {
         t.pan = 0.0;
     }
-    crate::widgets::draw_knob(g, kc, 9.0, t.pan);
+    // Round 3: a ring knob, the arc from centre to the pan position in the accent.
+    let pal = palette::palette();
+    let r = 9.0f32;
+    let ring = |from: f32, to: f32| -> Vec<Pos2> {
+        let n = 24;
+        (0..=n)
+            .map(|k| {
+                let a = (from + (to - from) * k as f32 / n as f32).to_radians();
+                kc + vec2(a.cos(), a.sin()) * r
+            })
+            .collect()
+    };
+    g.add(egui::Shape::line(ring(135.0, 405.0), Stroke::new(2.0, Color32::from_white_alpha(24))));
+    let now = 270.0 + 135.0 * t.pan;
+    if t.pan.abs() > 0.005 {
+        g.add(egui::Shape::line(ring(270.0f32.min(now), 270.0f32.max(now)), Stroke::new(2.0, pal.accent)));
+    }
+    g.circle_filled(kc, r - 3.5, Color32::from_rgb(0x22, 0x26, 0x2e));
+    g.circle_stroke(kc, r - 3.5, Stroke::new(1.0, Color32::from_white_alpha(30)));
+    let a = now.to_radians();
+    g.line_segment(
+        [kc + vec2(a.cos(), a.sin()) * 1.5, kc + vec2(a.cos(), a.sin()) * (r - 4.0)],
+        Stroke::new(1.5, pal.text),
+    );
+    if kresp.hovered() || kresp.dragged() {
+        let pan_i = (t.pan * 64.0).round() as i32;
+        let txt = if pan_i == 0 { "C".to_string() } else if pan_i < 0 { format!("L{}", -pan_i) } else { format!("R{pan_i}") };
+        g.text(pos2(kc.x, kc.y - r - 6.0), Align2::CENTER_CENTER, txt, FontId::monospace(8.5), pal.text);
+    }
 }
 
 /// The lane band of a track stack: the span, in quarter notes, of the regions of the tracks

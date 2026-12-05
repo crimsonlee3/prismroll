@@ -497,7 +497,7 @@ fn take_steps(leftover: &mut f32, delta_px: f32, px_per_step: f32) -> i32 {
 /// inner shadow; cells split by `hair`, 12 px side padding (design handoff §1). Position is
 /// 20 px mono over the 10.5 px time; tempo, signature and key are 15 px mono over a 9.5 px
 /// caps label; CPU and DSK are 46 × 4 bars.
-fn lcd(
+pub(crate) fn lcd(
     ui: &mut Ui,
     g: &Painter,
     p: &mut Project,
@@ -884,7 +884,7 @@ const PANES_LEFT: f32 = 12.0;
 const PANES_WIDTH: f32 = 194.0;
 /// The LCD's width, and how far the transport buttons reach to its left (the Rewind button's
 /// left edge is 274 points before the LCD: seven 34-point buttons, 4 apart, 12 from the LCD).
-const LCD_WIDTH: f32 = 550.0;
+pub(crate) const LCD_WIDTH: f32 = 550.0;
 const TRANSPORT_REACH: f32 = 274.0;
 /// The least space between the view toggles and the Rewind button.
 const PANES_GAP: f32 = 16.0;
