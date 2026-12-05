@@ -38,7 +38,8 @@ const TOP: f32 = 44.0;
 
 /// The three audio units the round-3 screens draw (the Arpeggiator is a MIDI effect and has its
 /// own window; see `arp_ui`).
-pub(crate) const ROUND3_KINDS: [FxKind; 3] = [FxKind::ColourVerb, FxKind::SilkVerb, FxKind::Flanger];
+pub(crate) const ROUND3_KINDS: [FxKind; 4] =
+    [FxKind::ColourVerb, FxKind::SilkVerb, FxKind::Flanger, FxKind::Compressor];
 
 /// Whether `kind` gets one of the round-3 screens.
 pub(crate) fn is_round3(kind: FxKind) -> bool {
@@ -51,6 +52,9 @@ pub(crate) fn window_size(kind: FxKind) -> egui::Vec2 {
         FxKind::ColourVerb => vec2(900.0, 584.0),
         FxKind::SilkVerb => vec2(860.0, 500.0),
         FxKind::Flanger => vec2(860.0, 548.0),
+        // The round-3 Compressor board (920 wide): display, meters and knobs, then the
+        // Character strip, between the design system's bars.
+        FxKind::Compressor => vec2(920.0, 620.0),
         _ => vec2(900.0, 584.0),
     }
 }
@@ -60,6 +64,9 @@ pub(crate) fn window_size(kind: FxKind) -> egui::Vec2 {
 /// the user cannot reach, and a listed one that a screen forgets is caught by the draw test.
 pub(crate) fn drawn_params(kind: FxKind) -> &'static [usize] {
     match kind {
+        // Threshold, Ratio, Attack, Release and Make-up on the board, Auto Gain in the
+        // Character strip; Oversampling is the bottom bar's OS (and Input its I/O entry).
+        FxKind::Compressor => &[0, 1, 2, 3, 4, 5, 6],
         FxKind::ColourVerb => &[
             colour_idx::ROOM,
             colour_idx::ATTACK,
@@ -231,6 +238,11 @@ struct Plate<'a> {
     edits: &'a mut Vec<Edit>,
     /// The newest analyzer snapshot (the insert's own tap while the window is open).
     live: fx_look::analysis::Live,
+    /// The insert's gain reduction (dB) and its input / output peaks (linear), for the
+    /// dynamics boards.
+    reduction: f32,
+    in_peak: f32,
+    out_peak: f32,
 }
 
 impl<'a> Plate<'a> {
@@ -674,6 +686,14 @@ fn param_label(kind: FxKind, param: usize) -> &'static str {
             silk_idx::MOD_INTENSITY => tr("Mod Intensity"),
             silk_idx::DRY => tr("Dry"),
             silk_idx::WET => tr("Wet"),
+            _ => "",
+        },
+        FxKind::Compressor => match param {
+            0 => tr("Threshold"),
+            1 => tr("Ratio"),
+            2 => tr("Attack"),
+            3 => tr("Release"),
+            4 => tr("Makeup"),
             _ => "",
         },
         FxKind::Flanger => match param {
@@ -1474,6 +1494,160 @@ fn flanger(plate: &mut Plate<'_>) {
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Compressor (round-3 board: docs/slint/design/R3-Compressor.png)
+// ---------------------------------------------------------------------------------------------
+
+/// A board control the engine cannot run yet: drawn in place, dimmed, with the reason.
+fn coming(ui: &mut Ui, rect: Rect, id: egui::Id) {
+    ui.interact(rect, id, Sense::hover())
+        .on_hover_text(tr("Coming: this needs a new engine feature."));
+}
+
+fn compressor(plate: &mut Plate<'_>) {
+    let painter = plate.painter.clone();
+    let top = TOP;
+    let thr = plate.value(0);
+    // -- the level display -----------------------------------------------------------------
+    let disp = plate.rect(18.0, top + 16.0, 520.0, 300.0);
+    glass_panel(&painter, disp, 14);
+    // ~4 s of input, output and reduction, kept per window in egui's memory.
+    let key = egui::Id::unique(("r3_comp_hist", plate.ti, plate.slot));
+    let db = |x: f32| if x > 1e-6 { 20.0 * x.log10() } else { -120.0 };
+    let mut hist: Vec<[f32; 3]> = plate.ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
+    hist.push([db(plate.in_peak), db(plate.out_peak), plate.reduction.max(0.0)]);
+    if hist.len() > 240 {
+        hist.remove(0);
+    }
+    plate.ui.ctx().data_mut(|d| d.insert_temp(key, hist.clone()));
+    let inner = disp.shrink(2.0);
+    let mid = inner.center().y;
+    let half = inner.height() * 0.5 - 6.0;
+    let h_of = |d: f32| ((d + 60.0) / 60.0).clamp(0.0, 1.0) * half;
+    let x_of = |i: usize, n: usize| inner.left() + inner.width() * i as f32 / (n.max(2) - 1) as f32;
+    let n = hist.len();
+    if n >= 2 {
+        for (which, colour) in [(0usize, Color32::from_white_alpha(34)), (1, Color32::from_rgb(0x5a, 0x7f, 0xc0))] {
+            // A level shape is not convex: draw it as vertical bars per sample.
+            for i in 0..n - 1 {
+                let h = h_of(hist[i][which]);
+                let r = Rect::from_min_max(pos2(x_of(i, n), mid - h), pos2(x_of(i + 1, n) + 0.5, mid + h));
+                painter.rect_filled(r, 0.0, colour);
+            }
+        }
+        // Gain reduction from the top, 20 dB across 40 % of the display.
+        let gr: Vec<Pos2> = (0..n)
+            .map(|i| pos2(x_of(i, n), inner.top() + 4.0 + (hist[i][2] / 20.0).clamp(0.0, 1.0) * inner.height() * 0.4))
+            .collect();
+        polyline(&painter, &gr, Color32::from_rgb(0xf2, 0x5c, 0x6a), 1.8);
+    }
+    // The threshold, mirrored.
+    let ty = h_of(thr);
+    let dash = |y: f32, c: Color32| {
+        let mut x = inner.left();
+        while x < inner.right() {
+            painter.line_segment([pos2(x, y), pos2((x + 6.0).min(inner.right()), y)], Stroke::new(1.0, c));
+            x += 10.0;
+        }
+    };
+    dash(mid - ty, Color32::from_rgb(0xf5, 0xb8, 0x4a));
+    dash(mid + ty, Color32::from_white_alpha(70));
+    // Legend.
+    let mut lx = disp.left() + 14.0;
+    for (name, c) in [
+        (tr("Input"), Color32::from_white_alpha(90)),
+        (tr("Output"), Color32::from_rgb(0x6e, 0xa8, 0xff)),
+        (tr("Gain Reduction"), Color32::from_rgb(0xf2, 0x5c, 0x6a)),
+        (tr("Threshold"), Color32::from_rgb(0xf5, 0xb8, 0x4a)),
+    ] {
+        let r = Rect::from_min_size(pos2(lx, disp.top() + 14.0), vec2(8.0, 8.0));
+        painter.rect_filled(r, 2.0, c);
+        let g = painter.layout_no_wrap(name.to_string(), FontId::proportional(11.0), fx_look::tokens::label());
+        let w = g.size().x;
+        painter.galley(pos2(lx + 13.0, disp.top() + 11.0), g, fx_look::tokens::label());
+        lx += 13.0 + w + 16.0;
+    }
+    // -- IN / GR / OUT meters ------------------------------------------------------------------
+    let meters = [
+        ("IN", (h_of(db(plate.in_peak)) / half).clamp(0.0, 1.0), db(plate.in_peak), Color32::from_rgb(0x5f, 0xd6, 0x8a)),
+        ("GR", (plate.reduction / 20.0).clamp(0.0, 1.0), -plate.reduction, Color32::from_rgb(0xf2, 0x5c, 0x6a)),
+        ("OUT", (h_of(db(plate.out_peak)) / half).clamp(0.0, 1.0), db(plate.out_peak), Color32::from_rgb(0x5f, 0xd6, 0x8a)),
+    ];
+    for (k, (name, frac, value, c)) in meters.iter().enumerate() {
+        let y = top + 356.0 + k as f32 * 30.0;
+        painter.text(plate.pos(22.0, y), egui::Align2::LEFT_CENTER, *name, FontId::proportional(9.5), fx_look::tokens::label());
+        let track = plate.rect(44.0, y - 3.0, 438.0, 6.0);
+        painter.rect_filled(track, 3.0, Color32::from_white_alpha(14));
+        let fill = Rect::from_min_size(track.min, vec2(track.width() * frac, track.height()));
+        painter.rect_filled(fill, 3.0, *c);
+        let text = if *value <= -119.0 { "−∞".to_string() } else if value.abs() < 0.05 { "0.0".to_string() } else { format!("{:.1}", value) };
+        painter.text(plate.pos(536.0, y), egui::Align2::RIGHT_CENTER, text, FontId::monospace(11.0), fx_look::tokens::text());
+    }
+    // -- knobs -----------------------------------------------------------------------------------
+    plate.knob(0, 660.0, top + 110.0, 84.0);
+    plate.knob(1, 797.0, top + 110.0, 84.0);
+    plate.knob(2, 598.0, top + 250.0, 44.0);
+    plate.knob(3, 685.0, top + 250.0, 44.0);
+    // KNEE: no knee in the engine yet.
+    {
+        let mut v = 6.0f32;
+        let spec = fx_look::KnobSpec::new(tr("Knee"), &mut v, 0.0, 12.0, 6.0)
+            .unit("dB")
+            .size(44.0)
+            .width(84.0)
+            .enabled(false)
+            .accent(fx_look::tokens::accent());
+        let cell = Rect::from_center_size(plate.pos(772.0, top + 250.0), vec2(84.0, 71.0));
+        plate.ui.scope_builder(egui::UiBuilder::new().max_rect(cell), |ui| {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| fx_look::knob(ui, spec));
+        });
+        coming(plate.ui, cell, egui::Id::unique(("r3_comp_knee", plate.ti, plate.slot)));
+    }
+    plate.knob(4, 859.0, top + 250.0, 44.0);
+    // -- the Character strip ------------------------------------------------------------------
+    let sy = top + 462.0;
+    painter.line_segment([plate.pos(0.0, sy), plate.pos(920.0, sy)], Stroke::new(1.0, Color32::from_white_alpha(16)));
+    caps(&painter, plate.pos(22.0, sy + 38.0), tr("Character"), egui::Align2::LEFT_CENTER, fx_look::tokens::label());
+    let names = [tr("Clean"), tr("Punch"), tr("Opto"), tr("Vari-Mu"), tr("Bus")];
+    // Clean is this circuit; Punch, Opto and Bus are the FET, opto and bus circuits behind the
+    // model menu; Vari-Mu has no circuit yet.
+    if let Some(i) = plate.segmented("comp_character", plate.rect(100.0, sy + 22.0, 320.0, 32.0), &names, 0) {
+        let to = match i {
+            1 => Some(FxKind::Fet76),
+            2 => Some(FxKind::Opto2a),
+            4 => Some(FxKind::BusVca),
+            _ => None,
+        };
+        if let Some(to) = to {
+            if plate.insert.switch_compressor(to) {
+                crate::fx_ui::preset_api::set_preset_name(plate.ti, plate.slot, None);
+            }
+        }
+    }
+    // Auto Gain (the engine's), then the board's chips that wait on the engine.
+    let ag_on = plate.value(6) >= 0.5;
+    let ag = plate.rect(540.0, sy + 24.0, 90.0, 28.0);
+    let resp = plate.ui.interact(ag, plate.id("r3_comp_autogain", 6), Sense::click());
+    painter.rect(ag, 14.0, if ag_on { fx_look::tokens::accent().gamma_multiply(0.3) } else { Color32::from_white_alpha(10) },
+        Stroke::new(1.0, if ag_on { fx_look::tokens::accent() } else { Color32::from_white_alpha(30) }), StrokeKind::Inside);
+    painter.text(ag.center(), egui::Align2::CENTER_CENTER, tr("Auto Gain"), FontId::proportional(11.0),
+        if ag_on { fx_look::tokens::text() } else { fx_look::tokens::label() });
+    if resp.clicked() && plate.editable(6) {
+        plate.push(6, if ag_on { 0.0 } else { 1.0 }, true);
+    }
+    let mut cx = 640.0;
+    for (k, name) in [tr("Auto release"), tr("Sidechain"), tr("Lookahead")].into_iter().enumerate() {
+        let g = painter.layout_no_wrap(name.to_string(), FontId::proportional(11.0), fx_look::tokens::label());
+        let w = g.size().x + 22.0;
+        let r = plate.rect(cx, sy + 24.0, w, 28.0);
+        painter.rect(r, 14.0, Color32::from_white_alpha(6), Stroke::new(1.0, Color32::from_white_alpha(20)), StrokeKind::Inside);
+        painter.galley(pos2(r.left() + 11.0, r.center().y - g.size().y / 2.0), g, fx_look::tokens::label().gamma_multiply(0.6));
+        coming(plate.ui, r, egui::Id::unique(("r3_comp_chip", plate.ti, plate.slot, k)));
+        cx += w + 8.0;
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Entry point and tests
 // ---------------------------------------------------------------------------------------------
@@ -1492,6 +1666,9 @@ pub(crate) fn faceplate(
     bpm: f32,
     sample_rate: f32,
     edits: &mut Vec<Edit>,
+    reduction: f32,
+    in_peak: f32,
+    out_peak: f32,
 ) {
     let kind = insert.kind;
     if !is_round3(kind) {
@@ -1513,11 +1690,15 @@ pub(crate) fn faceplate(
         sample_rate,
         edits,
         live,
+        reduction,
+        in_peak,
+        out_peak,
     };
     match kind {
         FxKind::ColourVerb => colour_verb(&mut plate),
         FxKind::SilkVerb => silk_verb(&mut plate),
         FxKind::Flanger => flanger(&mut plate),
+        FxKind::Compressor => compressor(&mut plate),
         _ => {}
     }
 }
@@ -1536,7 +1717,7 @@ mod tests {
         let mut edits: Vec<Edit> = Vec::new();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let win = Rect::from_min_size(pos2(0.0, 0.0), window_size(kind));
-            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 120.0, 48_000.0, &mut edits);
+            faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 120.0, 48_000.0, &mut edits, 0.0, 0.0, 0.0);
         });
         out.textures_delta.clear();
     }
@@ -1559,7 +1740,7 @@ mod tests {
                 let mut edits = Vec::new();
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                     let win = Rect::from_min_size(pos2(0.0, 0.0), window_size(FxKind::ColourVerb));
-                    faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 120.0, 48_000.0, &mut edits);
+                    faceplate(ui, win, &mut insert, &track, 0, 0, 0.0, 120.0, 48_000.0, &mut edits, 0.0, 0.0, 0.0);
                 });
                 out.textures_delta.clear();
             }

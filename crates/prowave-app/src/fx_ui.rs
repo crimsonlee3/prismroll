@@ -301,6 +301,9 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                         bpm,
                         sample_rate,
                         &mut edits,
+                        reduction,
+                        face_in_peak,
+                        face_out_peak,
                     );
                 } else if crate::analog_ui::is_analog(edited.kind) {
                     // The analog set's window: the board's hardware faceplate, whose controls
@@ -10263,7 +10266,8 @@ mod tests {
         assert!(win.width() > 700.0, "the window laid out: {win:?}");
         // The selector follows MIDI Learn, Channel/Stereo and the "OS" label: track at
         // win.left + 270, and the 2× item is centred about 60 px into it.
-        let two_times = pos2(win.left() + 330.0, win.bottom() - 17.0);
+        // The round-3 Compressor's bar also carries the In / Out entry before the selector.
+        let two_times = pos2(win.left() + 553.0, win.bottom() - 17.0);
         let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -11967,6 +11971,9 @@ mod tests {
             // dynamics, the bottom bar's Auto Gain item for the EQs.
             let switch = if matches!(kind, FxKind::ChannelEq | FxKind::MultiEq) {
                 pos2(win.left() + 310.0, win.bottom() - 17.0)
+            } else if kind == FxKind::Compressor {
+                // The round-3 board: the Auto Gain chip in the Character strip.
+                pos2(win.left() + 585.0, win.top() + 44.0 + 462.0 + 38.0)
             } else {
                 let panel_top = win.bottom() - 48.0 - fx_look::CONTROL_PANEL_H;
                 pos2(win.right() - 14.0 - 135.0, panel_top + 20.0)
