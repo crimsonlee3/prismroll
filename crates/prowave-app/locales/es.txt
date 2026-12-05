@@ -1499,3 +1499,4 @@ Below = Debajo
 LFO = LFO
 Thresh = Umbral
 Remove this band. = Quitar esta banda.
+Hide this panel (select a band to show it again). = Ocultar este panel (selecciona una banda para volver a mostrarlo).

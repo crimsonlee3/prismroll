@@ -1499,3 +1499,4 @@ Below = Sous
 LFO = LFO
 Thresh = Seuil
 Remove this band. = Supprimer cette bande.
+Hide this panel (select a band to show it again). = Masquer ce panneau (sélectionnez une bande pour le réafficher).

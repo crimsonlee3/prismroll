@@ -1499,3 +1499,4 @@ Below = Žemiau
 LFO = LFO
 Thresh = Slenkstis
 Remove this band. = Pašalinti šią juostą.
+Hide this panel (select a band to show it again). = Slėpti šį skydelį (pasirinkite juostą, kad vėl rodytų).

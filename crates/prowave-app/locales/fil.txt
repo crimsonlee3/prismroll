@@ -1499,3 +1499,4 @@ Below = Ibaba
 LFO = LFO
 Thresh = Threshold
 Remove this band. = Alisin ang band na ito.
+Hide this panel (select a band to show it again). = Itago ang panel na ito (pumili ng band para ipakita muli).

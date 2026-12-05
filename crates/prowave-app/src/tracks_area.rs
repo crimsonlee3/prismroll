@@ -3993,7 +3993,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
 
     // ---- wheel: scroll; Shift = horizontal; Ctrl/Cmd = horizontal zoom around the pointer
     let hover = ui.input(|i| i.pointer.hover_pos());
-    if hover.is_some_and(|pt| lanes.contains(pt) || headers.contains(pt) || ruler.contains(pt)) {
+    // Only when nothing is in front of the Tracks area at the pointer: a plug-in window or menu
+    // over it takes its own wheel (turning the EQ's Q no longer scrolls the tracks).
+    let on_top = |pt: egui::Pos2| ui.ctx().layer_id_at(pt) == Some(ui.layer_id());
+    if hover.is_some_and(|pt| on_top(pt) && (lanes.contains(pt) || headers.contains(pt) || ruler.contains(pt))) {
         let (delta, mods) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
         if mods.command && delta.y != 0.0 {
             let pointer_x = hover.map_or(lanes.left(), |p| p.x);

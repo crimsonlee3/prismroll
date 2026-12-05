@@ -3117,7 +3117,7 @@ pub fn channel_strip(
             let rack = Rect::from_min_size(pos2(sx, r.fx), vec2(inner_w, r.fx_rows as f32 * 17.0));
             if ui
                 .input(|i| i.pointer.hover_pos())
-                .is_some_and(|pt| rack.contains(pt))
+                .is_some_and(|pt| rack.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
             {
                 let dy = ui.input(|i| i.smooth_scroll_delta.y);
                 if dy != 0.0 {
@@ -5022,7 +5022,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         && !menu_open
         && ui
             .input(|i| i.pointer.hover_pos())
-            .is_some_and(|pt| strips_area.contains(pt))
+            .is_some_and(|pt| strips_area.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
     {
         let d = ui.input(|i| i.smooth_scroll_delta);
         v.scroll_x -= d.x + d.y;

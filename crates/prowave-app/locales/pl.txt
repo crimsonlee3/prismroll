@@ -1499,3 +1499,4 @@ Below = Poniżej
 LFO = LFO
 Thresh = Próg
 Remove this band. = Usuń to pasmo.
+Hide this panel (select a band to show it again). = Ukryj ten panel (wybierz pasmo, aby go pokazać).

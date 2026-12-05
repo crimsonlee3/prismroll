@@ -604,7 +604,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 
     if ui
         .input(|i| i.pointer.hover_pos())
-        .is_some_and(|pt| panel.contains(pt))
+        .is_some_and(|pt| panel.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
     {
         s.inspector.scroll_y -= ui.input(|i| i.smooth_scroll_delta.y);
     }

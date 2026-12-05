@@ -5316,7 +5316,7 @@ fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
     let dock_top = dock_bottom - dock_h;
     let editor = egui::Rect::from_min_max(egui::pos2(g, dock_top + 46.0), egui::pos2(ww - g, dock_bottom - 1.0));
     let top = g + mb + 58.0 + g;
-    let bottom = if show && dock != 0 { dock_top - g } else { dock_bottom };
+    let bottom = if show { dock_top - g } else { dock_bottom };
     let lcd = Some(egui::Rect::from_min_size(
         egui::pos2(ui.get_lcd_x(), ui.get_lcd_y()),
         egui::vec2(ui.get_lcd_w(), 44.0),
@@ -5324,7 +5324,7 @@ fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
     crate::embed::Layout {
         lcd,
         editor: (show && dock != 0).then_some(editor),
-        body: (!(show && dock == 0) && bottom > top + 20.0)
+        body: (bottom > top + 20.0)
             .then(|| egui::Rect::from_min_max(egui::pos2(g, top), egui::pos2(ww - g, bottom))),
     }
 }

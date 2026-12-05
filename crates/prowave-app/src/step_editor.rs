@@ -391,7 +391,7 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
     let overflow = (pat.rows.len() as f32 * ROW_H - area.height() + 8.0).max(0.0);
     if ui
         .input(|i| i.pointer.hover_pos())
-        .is_some_and(|pt| area.contains(pt))
+        .is_some_and(|pt| area.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
     {
         v.scroll_y -= ui.input(|i| i.smooth_scroll_delta.y);
     }

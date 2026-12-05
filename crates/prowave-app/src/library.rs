@@ -365,7 +365,7 @@ fn column(
 ) -> Option<usize> {
     if ui
         .input(|i| i.pointer.hover_pos())
-        .is_some_and(|pt| rect.contains(pt))
+        .is_some_and(|pt| rect.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
     {
         *scroll -= ui.input(|i| i.smooth_scroll_delta.y);
     }

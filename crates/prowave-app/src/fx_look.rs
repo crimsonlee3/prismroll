@@ -773,10 +773,10 @@ pub mod analysis {
     /// on screen and through the gaps between words.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub enum Speed {
-        /// 3 dB/s: the default. A 6 dB drop takes 2 s to fall, so a phrase stays readable.
-        #[default]
+        /// The slowest release (0.55 s half-life): a phrase stays readable.
         Slow,
-        /// 4.5 dB/s: a middle release, for watching a phrase change.
+        /// The default (0.27 s half-life, EQuart's Normal): fluid, follows the music.
+        #[default]
         Medium,
         /// 6 dB/s: the fastest release; dynamic changes read most clearly.
         Fast,
@@ -833,11 +833,11 @@ pub mod analysis {
     pub fn speed() -> Speed {
         SPEED_INIT.call_once(|| {
             let start = if cfg!(test) {
-                Speed::Slow
+                Speed::default()
             } else {
                 match std::env::var("PROWAVE_FX_SPECTRUM_SPEED").ok().as_deref() {
-                    Some(code) => Speed::from_code(code).unwrap_or(Speed::Slow),
-                    None => saved_speed().unwrap_or(Speed::Slow),
+                    Some(code) => Speed::from_code(code).unwrap_or(Speed::default()),
+                    None => saved_speed().unwrap_or(Speed::default()),
                 }
             };
             SPEED.store(start as u8, Ordering::Relaxed);
@@ -914,15 +914,26 @@ pub mod analysis {
                 } else {
                     Speed::SLOW_DB_PER_S
                 };
+                // EQuart-style: instant attack and an exponential release with a half-life,
+                // so the curve follows the music fluidly instead of sinking at a fixed slow rate.
+                // Slow / Medium / Fast are half-lives of 0.55 / 0.27 / 0.14 s (EQuart's Slow,
+                // Normal, Fast); the dB/s figure is still the floor of the fall.
+                let half_life = if release <= Speed::SLOW_DB_PER_S + 0.01 {
+                    0.55
+                } else if release <= Speed::MEDIUM_DB_PER_S + 0.01 {
+                    0.27
+                } else {
+                    0.14
+                };
+                let k = 1.0 - 0.5f32.powf(dt / half_life);
                 let sink = release * dt;
                 for (smooth, &level) in self.bins.iter_mut().zip(raw.bins()) {
                     let level = if level.is_finite() { level } else { *smooth };
-                    // Instant attack, release-limited fall: the rise is immediate, the fall is
-                    // linear dB per second and never drops below the newest measured level.
                     *smooth = if level >= *smooth {
                         level
                     } else {
-                        (*smooth - sink).max(level)
+                        let eased = *smooth + k * (level - *smooth);
+                        eased.min(*smooth - sink).max(level)
                     };
                 }
             }
@@ -1492,32 +1503,19 @@ pub mod analysis {
         }
 
         #[test]
-        fn a_six_db_step_falls_at_the_stated_rate_over_one_second() {
+        fn a_six_db_step_falls_at_least_its_floor_rate_and_never_past_the_new_level() {
+            // EQuart-style release: exponential with a half-life, never slower than the speed's
+            // dB/s floor and never below the new level.
             for speed in Speed::ALL {
                 let fall = fall_after_six_db_step(speed, 1.0, 60);
-                let want = speed.release_db_per_s();
-                assert!(
-                    (fall - want).abs() < 0.05,
-                    "{speed:?} fell {fall:.3} dB in 1 s, its release is {want:.2} dB/s"
-                );
-                // The rate is the same over any window: half a second is half the fall.
-                let half = fall_after_six_db_step(speed, 0.5, 60);
-                assert!(
-                    (half - want / 2.0).abs() < 0.05,
-                    "{speed:?} fell {half:.3} dB in 0.5 s"
-                );
-                // The slow and medium releases hold the curve: a 6 dB step is still on screen
-                // a second later. (The fast release is 6 dB/s, so it just reaches the new level
-                // in that second.)
-                assert!(
-                    fall <= 6.0 + 0.05,
-                    "{speed:?} fell {fall:.3} dB in 1 s, more than the 6 dB step"
-                );
-                assert!(
-                    speed != Speed::Slow || fall < 6.0,
-                    "the slow release should hold the step"
-                );
+                let floor = speed.release_db_per_s();
+                assert!(fall >= floor - 0.05, "{speed:?} fell {fall:.3} dB in 1 s, floor {floor:.2}");
+                assert!(fall <= 6.0 + 0.05, "{speed:?} fell {fall:.3} dB, past the 6 dB step");
             }
+            // Faster speeds fall further in the same time.
+            let slow = fall_after_six_db_step(Speed::Slow, 0.3, 60);
+            let fast = fall_after_six_db_step(Speed::Fast, 0.3, 60);
+            assert!(fast > slow, "fast fell {fast:.2} dB, slow {slow:.2} dB in 0.3 s");
         }
 
         #[test]
@@ -1533,29 +1531,19 @@ pub mod analysis {
         }
 
         #[test]
-        fn the_slow_release_holds_a_300_ms_silence_gap_above_97_percent_of_its_peak() {
+        fn the_default_release_halves_a_gap_in_its_half_life() {
+            // Medium (the default) has EQuart Normal's 0.27 s half-life: a stopped tone's bin is
+            // about halfway down to the floor after that long, so the curve follows the music.
             let peak_db = -24.0;
             let speed = Speed::default();
             let mut s = settled(peak_db, speed);
-            let peak = frame(&mut s, &flat(peak_db), DT, speed);
-            assert!((peak - peak_db).abs() < 1e-3, "peak was {peak} dB");
-            // A tone stops: the engine publishes its floor (-120 dB) for 300 ms.
-            let after_gap = run(&mut s, &flat(-120.0), 18, DT, speed);
-            // The drawn level (0 at the floor of the default 90 dB window, 1 at the top) keeps at
-            // least 97 % of its peak fraction: 3 dB/s over 0.3 s is 0.9 dB of a 90 dB window.
-            let level =
-                |db: f32| analyzer_level(db, 1_000.0, Range::Db90.db(), Tilt::Off.db_per_oct());
-            let kept = level(after_gap) / level(peak);
+            let _ = frame(&mut s, &flat(peak_db), DT, speed);
+            let after = run(&mut s, &flat(-120.0), 16, DT, speed);
+            let halfway = (peak_db + -120.0) / 2.0;
             assert!(
-                kept > 0.97,
-                "after a 300 ms gap the bin fell to {after_gap:.2} dB ({kept:.3} of its peak)"
+                (after - halfway).abs() < 12.0,
+                "after one half-life the bin is at {after:.1} dB, about {halfway:.1} expected"
             );
-            assert!(
-                peak - after_gap <= 1.0,
-                "the 300 ms gap cost {:.2} dB, want at most 1.0",
-                peak - after_gap
-            );
-            assert!(after_gap > -40.0, "the bin dropped to {after_gap} dB");
         }
 
         #[test]
@@ -1581,11 +1569,12 @@ pub mod analysis {
                 .update(&flat(-30.0), DT, speed.release_db_per_s(), true)
                 .bins()[0];
             assert_eq!(loudest, -30.0, "freeze should keep the loudest bin seen");
-            // Cleared: the release resumes from the accumulated maximum at the stated rate.
+            // Cleared: the release resumes from the accumulated maximum and falls toward the
+            // floor (a second is several half-lives).
             let released = run(&mut s, &flat(-120.0), 60, DT, speed);
             assert!(
-                (released - (-33.0)).abs() < 0.05,
-                "one second after clearing freeze the bin is at {released:.2} dB, want -33"
+                released < -90.0 && released >= -120.0,
+                "one second after clearing freeze the bin is at {released:.2} dB"
             );
         }
 
@@ -1602,14 +1591,14 @@ pub mod analysis {
         }
 
         #[test]
-        fn the_default_speed_is_the_slow_release() {
-            assert_eq!(Speed::default(), Speed::Slow);
+        fn the_default_speed_is_the_medium_release() {
+            assert_eq!(Speed::default(), Speed::Medium);
             assert!(
                 Speed::SLOW_DB_PER_S < Speed::MEDIUM_DB_PER_S
                     && Speed::MEDIUM_DB_PER_S < Speed::FAST_DB_PER_S
             );
-            // Tests always start at Slow, whatever a developer saved for the app.
-            assert_eq!(speed(), Speed::Slow);
+            // Tests always start at the default, whatever a developer saved for the app.
+            assert_eq!(speed(), Speed::Medium);
         }
 
         #[test]

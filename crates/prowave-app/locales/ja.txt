@@ -1499,3 +1499,4 @@ Below = 下
 LFO = LFO
 Thresh = スレッショルド
 Remove this band. = このバンドを削除します。
+Hide this panel (select a band to show it again). = このパネルを隠す（バンドを選ぶと再表示）。

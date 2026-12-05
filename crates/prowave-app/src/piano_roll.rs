@@ -1696,7 +1696,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     // Wheel: vertical scroll; Shift = horizontal; Ctrl/Cmd = horizontal zoom.
     if ui
         .input(|i| i.pointer.hover_pos())
-        .is_some_and(|pt| editor.contains(pt))
+        .is_some_and(|pt| editor.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
     {
         let (d, m) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
         if m.command && d.y != 0.0 {
@@ -3602,7 +3602,7 @@ fn truemidi_dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, dock: Rect, lk: 
     if lay.scroll_max > 0.0
         && ui
             .input(|i| i.pointer.hover_pos())
-            .is_some_and(|pt| dock.contains(pt))
+            .is_some_and(|pt| dock.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
     {
         let d = ui.input(|i| i.smooth_scroll_delta.y);
         if d != 0.0 {

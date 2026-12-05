@@ -4055,7 +4055,13 @@ fn eq_display(
             y_of_db((gain_now + dyn_range).clamp(-range, range), plot, range),
         );
         if dynamic {
-            painter.line_segment([c, range_end], Stroke::new(2.0, colour.gamma_multiply(0.8)));
+            // FabFilter-style: the ring around the node is the handle (hover shows the up/down
+            // cursor, drag sets the range); the stem to the range's end only shows while the ring
+            // is hovered or dragged, so a dynamic band is not a node with a stick through it.
+            let dragging_ring = ui.ctx().is_being_dragged(egui::Id::unique(("fx_band_ring", slot, kind.name(), index)));
+            if ring_hover || dragging_ring {
+                painter.line_segment([c, range_end], Stroke::new(1.5, colour.gamma_multiply(0.55)));
+            }
             let moved = live_dyn(dyn_range, moved_now[spec.number]);
             if moved.abs() > 0.05 {
                 let now_at = pos2(
@@ -4064,8 +4070,8 @@ fn eq_display(
                 );
                 painter.line_segment([c, now_at], Stroke::new(3.5, fx_look::tokens::warn()));
             }
-            painter.circle_filled(range_end, 4.0, colour);
-            painter.circle_stroke(range_end, 4.0, Stroke::new(1.0, win_bg()));
+            painter.circle_filled(range_end, 3.0, colour.gamma_multiply(0.85));
+            painter.circle_stroke(range_end, 3.0, Stroke::new(1.0, win_bg()));
         }
         if can_dyn && (dynamic || selected || ring_hover) {
             let (width, alpha) = if ring_hover {
@@ -4142,6 +4148,7 @@ fn eq_display(
                 }
                 if resp.clicked() || resp.drag_started() {
                     view.selected_band = Some(index);
+                    view.band_panel_hidden = None;
                 }
                 if resp.dragged() {
                     let dy = resp.drag_delta().y;
@@ -4196,6 +4203,7 @@ fn eq_display(
         if view.eq_tool == EqTool::Grab {
             if resp.clicked() || resp.drag_started() {
                 view.selected_band = Some(index);
+                    view.band_panel_hidden = None;
             }
             if resp.double_clicked() {
                 band_reset(view, spec, infos, edits);
@@ -4908,23 +4916,23 @@ fn band_panel(
     };
     let index = index.min(specs.len() - 1);
     let spec = specs[index];
-    // Round 3: the panel floats by its band's node (below it, or above when the node is low),
-    // as on the approved board; the readout line across the display's top says what it edits.
+    // The panel docks in a bottom corner of the display, away from the band being edited:
+    // bottom left, or bottom right while the band is on the left half (Traven: a panel that
+    // follows the node hides what you are pulling). Its ⋯ button hides it until another band
+    // is selected.
+    if view.band_panel_hidden == Some(index) {
+        return;
+    }
+    view.band_panel_hidden = None;
     let plot = display_rect(win);
     let node = band_point(&spec, params, plot, view.eq_range);
     let (pw, ph) = (500.0f32, 232.0f32);
-    let mut px = (node.x - pw * 0.5).clamp(plot.left() + 8.0, (plot.right() - pw - 8.0).max(plot.left() + 8.0));
-    let below = node.y + 22.0;
-    let above = node.y - 22.0 - ph;
-    let py = if below + ph <= plot.bottom() - 4.0 {
-        below
-    } else if above >= plot.top() + 40.0 {
-        above
+    let px = if node.x < plot.center().x {
+        plot.right() - pw - 10.0
     } else {
-        // Neither fits: beside the node, at the bottom of the display, so the node stays free.
-        px = if node.x + 30.0 + pw <= plot.right() - 8.0 { node.x + 30.0 } else { (node.x - 30.0 - pw).max(plot.left() + 8.0) };
-        plot.bottom() - ph - 8.0
+        plot.left() + 10.0
     };
+    let py = plot.bottom() - ph - 10.0;
     let panel = Rect::from_min_size(pos2(px, py), egui::vec2(pw, ph));
     if plot.width() < pw + 16.0 {
         return;
@@ -5019,14 +5027,16 @@ fn band_panel(
     pui.interact(stereo_rect, pui.make_persistent_id(("fx_band_stereo", slot)), Sense::hover())
         .on_hover_text(tr("Per-band stereo placement is not in the engine yet: both EQ windows process stereo."));
     // Solo, On, More (delete).
-    let solo_rect = Rect::from_min_size(pos2(panel.right() - 112.0, hy), egui::vec2(30.0, 26.0));
-    let power = Rect::from_min_size(pos2(panel.right() - 78.0, hy), egui::vec2(30.0, 26.0));
+    let solo_rect = Rect::from_min_size(pos2(panel.right() - 146.0, hy), egui::vec2(30.0, 26.0));
+    let power = Rect::from_min_size(pos2(panel.right() - 112.0, hy), egui::vec2(30.0, 26.0));
+    let remove = Rect::from_min_size(pos2(panel.right() - 78.0, hy), egui::vec2(30.0, 26.0));
     let more = Rect::from_min_size(pos2(panel.right() - 44.0, hy), egui::vec2(30.0, 26.0));
     let on = spec.on(params);
     for (rect, label, lit, why) in [
         (solo_rect, "S", view.solo == Some(spec.number), tr("Solo: turns every other band off.")),
         (power, "⏻", on, tr("Band on or off: an off band keeps its settings.")),
-        (more, "⋯", false, tr("Remove this band.")),
+        (remove, "×", false, tr("Remove this band.")),
+        (more, "⋯", false, tr("Hide this panel (select a band to show it again).")),
     ] {
         chip(&painter, rect, lit);
         let ink = if lit { txt() } else { dim() };
@@ -5065,11 +5075,14 @@ fn band_panel(
                     band_off(view, &spec, params, edits);
                     record_change(view, insert.params, now);
                 }
-                _ => {
+                "×" => {
                     // Remove: the band goes back to its unused state and the panel closes.
                     band_reset(view, &spec, infos, edits);
                     record_change(view, insert.params, now);
                     view.selected_band = None;
+                }
+                _ => {
+                    view.band_panel_hidden = Some(index);
                 }
             }
         }
@@ -9454,6 +9467,8 @@ struct FxView {
     solo_saved: [bool; MAX_VIEW_BANDS],
     /// The band's dynamics knobs are open above the band panel.
     band_dyn_open: bool,
+    /// The band panel was hidden from its ⋯ button (for this band; selecting another shows it).
+    band_panel_hidden: Option<usize>,
     /// The EQ display's tool (Grab or Sketch).
     eq_tool: EqTool,
     /// The target curve drawn with Sketch, in (Hz, dB). Kept after the release so the drawn
@@ -9502,6 +9517,7 @@ impl Default for FxView {
             solo: None,
             solo_saved: [false; MAX_VIEW_BANDS],
             band_dyn_open: false,
+            band_panel_hidden: None,
             eq_tool: EqTool::Grab,
             sketch: Vec::new(),
             sketch_fit: None,

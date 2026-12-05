@@ -1499,3 +1499,4 @@ Below = Abaixo
 LFO = LFO
 Thresh = Limiar
 Remove this band. = Remover esta banda.
+Hide this panel (select a band to show it again). = Ocultar este painel (selecione uma banda para mostrá-lo de novo).

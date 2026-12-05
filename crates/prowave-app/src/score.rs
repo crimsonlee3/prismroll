@@ -563,7 +563,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     let v = &mut s.score;
     if ui
         .input(|i| i.pointer.hover_pos())
-        .is_some_and(|pt| body.contains(pt))
+        .is_some_and(|pt| body.contains(pt) && ui.ctx().layer_id_at(pt) == Some(ui.layer_id()))
     {
         let (d, m) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
         if m.command && d.y != 0.0 {

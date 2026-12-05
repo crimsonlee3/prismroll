@@ -764,8 +764,10 @@ export component MainWindow inherits Window {
     in-out property <bool> show-inspector: true;
     in property <bool> metronome;
     callback toggle-metronome();
-    in-out property <length> dock-h: 380px;
-    property <bool> mixer-full: root.show-mixer && root.dock == 0;
+    in-out property <length> dock-h: 460px;
+    // The mixer docks under the tracks like the editors and resizes from its top edge (drag it up
+    // to fill the window, down to leave room for the tracks).
+    property <bool> mixer-full: false;
     in property <[string]> lib-categories;
     in property <[string]> lib-patches;
     in property <int> lib-cat: -1;
@@ -1011,7 +1013,7 @@ export component MainWindow inherits Window {
             if !root.mixer-full: TouchArea { y: 0; height: 6px; mouse-cursor: ns-resize;
                 property <length> from;
                 pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.from = root.dock-h; } }
-                moved => { if (self.pressed) { root.dock-h = max(260px, min(root.height - 260px, self.from - (self.mouse-y - self.pressed-y))); } }
+                moved => { if (self.pressed) { root.dock-h = max(200px, min(root.height - 150px, self.from - (self.mouse-y - self.pressed-y))); } }
             }
         }
         // ------------------------------------------------ bottom bar: dock tabs + status

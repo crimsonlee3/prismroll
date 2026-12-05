@@ -1499,3 +1499,4 @@ Below = Unterhalb
 LFO = LFO
 Thresh = Schwelle
 Remove this band. = Dieses Band entfernen.
+Hide this panel (select a band to show it again). = Dieses Feld ausblenden (ein Band wählen, um es wieder zu zeigen).

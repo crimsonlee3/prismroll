@@ -1499,3 +1499,4 @@ Below = 低于
 LFO = LFO
 Thresh = 阈值
 Remove this band. = 移除此频段。
+Hide this panel (select a band to show it again). = 隐藏此面板（选择一个频段可再次显示）。

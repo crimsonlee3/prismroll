@@ -1499,3 +1499,4 @@ Below = Alapuolella
 LFO = LFO
 Thresh = Kynnys
 Remove this band. = Poista tämä kaista.
+Hide this panel (select a band to show it again). = Piilota tämä paneeli (valitse kaista näyttääksesi sen taas).

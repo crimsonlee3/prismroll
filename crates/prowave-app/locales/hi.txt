@@ -1499,3 +1499,4 @@ Below = नीचे
 LFO = LFO
 Thresh = थ्रेशोल्ड
 Remove this band. = यह बैंड हटाएँ।
+Hide this panel (select a band to show it again). = यह पैनल छिपाएँ (फिर दिखाने के लिए कोई बैंड चुनें)।

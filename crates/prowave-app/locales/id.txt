@@ -1499,3 +1499,4 @@ Below = Di bawah
 LFO = LFO
 Thresh = Ambang
 Remove this band. = Hapus band ini.
+Hide this panel (select a band to show it again). = Sembunyikan panel ini (pilih band untuk menampilkannya lagi).

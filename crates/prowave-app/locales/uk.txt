@@ -1499,3 +1499,4 @@ Below = Нижче
 LFO = LFO
 Thresh = Поріг
 Remove this band. = Вилучити цю смугу.
+Hide this panel (select a band to show it again). = Сховати цю панель (виберіть смугу, щоб показати знову).

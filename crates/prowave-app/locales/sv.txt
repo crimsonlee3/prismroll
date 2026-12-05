@@ -1499,3 +1499,4 @@ Below = Under
 LFO = LFO
 Thresh = Tröskel
 Remove this band. = Ta bort det här bandet.
+Hide this panel (select a band to show it again). = Dölj den här panelen (välj ett band för att visa den igen).
