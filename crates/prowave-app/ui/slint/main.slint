@@ -1,6 +1,7 @@
 // Pro Wave — round-3 test front end ("Horizon"), drawn by Slint.
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
+export { EguiWindow } from "egui_view.slint";
 import { ChannelEqWindow } from "fx/channel_eq.slint";
 export { ChannelEqWindow } from "fx/channel_eq.slint";
 import { CompressorWindow } from "fx/compressor.slint";
@@ -41,6 +42,7 @@ export struct SendView { name: string, level: float, pre: bool, text: string }
 export struct StripData {
     index: int, name: string, colour: color, mono: bool, master: bool,
     menu-slot: int,
+    eq-path: string, comp-name: string,
     plugs: [PlugData], plug-h: length,
     out-name: string, sends: [SendView], group-name: string,
     auto-mode: int, auto-text: string,
@@ -438,6 +440,8 @@ component Strip inherits Rectangle {
     callback auto-mode();
     callback pick-output();
     callback add-send();
+    callback eq-clicked();
+    callback comp-clicked();
     width: 112px;
     border-radius: Theme.radius;
     background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
@@ -446,10 +450,19 @@ component Strip inherits Rectangle {
     TouchArea { clicked => { root.select(); } }
     VerticalLayout {
         padding: 9px; spacing: 6px;
-        // EQ thumbnail
-        Rectangle { height: 22px; border-radius: 7px; background: Theme.ground;
-            Path { width: parent.width; height: parent.height; viewbox-width: 96; viewbox-height: 24;
-                commands: "M0 18 C 10 18 14 12 30 11 S 54 15 66 7 S 86 11 96 11"; stroke: d.colour; stroke-width: 1.5px; }
+        // EQ slot: the strip's Channel EQ curve; a click opens it (inserting one if needed).
+        if !d.master: Rectangle { height: 22px; border-radius: 7px; background: eq-ta.has-hover ? Theme.control : Theme.ground;
+            if d.eq-path != "": Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: 250;
+                commands: d.eq-path; stroke: d.colour; stroke-width: 1.5px; }
+            if d.eq-path == "": Text { text: "EQ"; color: Theme.faint; font-size: 9px; font-weight: 600; letter-spacing: 1px; }
+            eq-ta := TouchArea { clicked => { root.eq-clicked(); } mouse-cursor: pointer; }
+        }
+        // Compressor slot: the strip's compressor (any model), or an empty "Compressor" slot.
+        if !d.master: Rectangle { height: 18px; border-radius: 6px;
+            background: d.comp-name != "" ? Theme.accent.with-alpha(0.14) : (cp-ta.has-hover ? Theme.control : transparent);
+            border-width: 1px; border-color: d.comp-name != "" ? Theme.accent.with-alpha(0.35) : Theme.line;
+            Text { text: d.comp-name != "" ? d.comp-name : "Compressor"; color: d.comp-name != "" ? Theme.text : Theme.faint; font-size: 9.5px; }
+            cp-ta := TouchArea { clicked => { root.comp-clicked(); } mouse-cursor: pointer; }
         }
         // Input / output selector
         if !d.master: Rectangle { height: 20px; border-radius: 6px; background: Theme.ground; border-width: 1px; border-color: Theme.line;
@@ -711,6 +724,7 @@ export component MainWindow inherits Window {
     callback lib-pick-category(int);
     callback lib-load(int);
     callback lib-revert();
+    callback open-or-insert(int, int);
     function show-dock(t: int) { if (root.show-mixer && root.dock == t) { root.show-mixer = false; } else { root.dock = t; root.show-mixer = true; } }
 
     forward-focus: keys;
@@ -789,7 +803,7 @@ export component MainWindow inherits Window {
                     Text { text: root.selected >= 0 && root.selected < root.tracks.length ? "Patches for " + root.tracks[root.selected].name : "Select a track";
                         color: Theme.muted; font-size: 10.5px; overflow: elide; }
                     Rectangle { vertical-stretch: 1;
-                        Flickable { viewport-height: max(self.height, (root.lib-cat < 0 ? root.lib-categories.length : root.lib-patches.length + 2) * 32px);
+                        Flickable { content-height: max(self.height, (root.lib-cat < 0 ? root.lib-categories.length : root.lib-patches.length + 2) * 32px);
                             VerticalLayout { alignment: start; spacing: 2px;
                                 if root.lib-cat >= 0: Rectangle { height: 30px; border-radius: 7px; background: bta.has-hover ? Theme.control : transparent;
                                     HorizontalLayout { padding-left: 6px; spacing: 6px;
@@ -861,6 +875,8 @@ export component MainWindow inherits Window {
                             auto-mode => { root.auto-mode(s.index); }
                             pick-output => { root.pick-output(s.index); }
                             add-send => { root.add-send(s.index); }
+                            eq-clicked => { root.open-or-insert(s.index, 0); }
+                            comp-clicked => { root.open-or-insert(s.index, 1); }
                         } }
                     }
                 }
@@ -899,30 +915,30 @@ export component MainWindow inherits Window {
                                     Text { text: root.tracks.length + " tracks"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
                                 }
                             }
-                            headers := Flickable { viewport-height: root.tracks.length * 64px;
-                                flicked => { lanes.viewport-y = self.viewport-y; }
+                            headers := Flickable { content-height: root.tracks.length * 64px;
+                                flicked => { lanes.content-y = self.content-y; }
                                 for t[i] in root.tracks: TrackHeader { y: i * 64px; width: 236px; t: t; index: i;
                                     mute => { root.toggle-mute(i); } solo => { root.toggle-solo(i); } rec => { root.toggle-rec(i); } select => { root.selected = i; } }
                             }
                         }
                         Rectangle { width: 1px; background: Theme.line; }
                         lanes := Flickable {
-                            viewport-width: root.bars * root.bar-px + 40px;
-                            viewport-height: root.tracks.length * 64px + 34px;
-                            flicked => { headers.viewport-y = self.viewport-y; }
-                            for b in root.bars: Rectangle { x: b * root.bar-px; y: 34px; width: 1px; height: parent.viewport-height; background: mod(b, 4) == 0 ? #ffffff0e : #ffffff06; }
-                            Rectangle { x: 0; y: 0; height: 34px; width: parent.viewport-width; background: Theme.panel;
+                            content-width: root.bars * root.bar-px + 40px;
+                            content-height: root.tracks.length * 64px + 34px;
+                            flicked => { headers.content-y = self.content-y; }
+                            for b in root.bars: Rectangle { x: b * root.bar-px; y: 34px; width: 1px; height: parent.content-height; background: mod(b, 4) == 0 ? #ffffff0e : #ffffff06; }
+                            Rectangle { x: 0; y: 0; height: 34px; width: parent.content-width; background: Theme.panel;
                                 for b in root.bars: Text { x: b * root.bar-px + 4px; y: 12px; text: b + 1; font-size: 10px; font-family: Theme.mono; color: mod(b, 4) == 0 ? Theme.muted : Theme.faint; }
                                 Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
                                 TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.seek-bar(self.mouse-x / root.bar-px); } } }
                             }
-                            Rectangle { x: 0; y: 34px; width: parent.viewport-width; height: max(1px, parent.viewport-height - 34px); background: transparent;
+                            Rectangle { x: 0; y: 34px; width: parent.content-width; height: max(1px, parent.content-height - 34px); background: transparent;
                                 TouchArea {
                                     pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.seek-bar(self.mouse-x / root.bar-px); } }
                                 }
                             }
                             for t[i] in root.tracks: Lane {
-                                y: 34px + i * 64px; width: parent.viewport-width; t: t; bar-px: root.bar-px; beats-per-bar: root.beats-per-bar;
+                                y: 34px + i * 64px; width: parent.content-width; t: t; bar-px: root.bar-px; beats-per-bar: root.beats-per-bar;
                                 sel-region: root.sel-track == i ? root.sel-region : -1;
                                 select-region(k) => { root.select-region(i, k); }
                                 region-moved(k, dd, tt) => { root.region-moved(i, k, dd, tt); }
@@ -931,7 +947,7 @@ export component MainWindow inherits Window {
                                 fade-press(k, side) => { root.fade-press(i, k, side); }
                                 fade-drag(k, side, dd) => { root.fade-drag(i, k, side, dd); }
                             }
-                            Rectangle { x: (root.playhead - 1) * root.bar-px - 1px; y: 0; width: 2px; height: parent.viewport-height; background: Theme.text;
+                            Rectangle { x: (root.playhead - 1) * root.bar-px - 1px; y: 0; width: 2px; height: parent.content-height; background: Theme.text;
                                 Rectangle { x: -5px; y: 0; width: 12px; height: 10px; border-radius: 3px; background: Theme.text; } }
                         }
                     }
@@ -1002,7 +1018,7 @@ export component MainWindow inherits Window {
                     source: "smart_controls.rs";
                 }
                 if root.dock == 0: Flickable {
-                    viewport-width: root.strips.length * 120px + 20px;
+                    content-width: root.strips.length * 120px + 20px;
                     for s[i] in root.strips: Strip {
                         x: 10px + i * 120px; y: 10px; height: parent.height - 20px;
                         d: s; selected: s.index == root.selected;
@@ -1027,6 +1043,8 @@ export component MainWindow inherits Window {
                         auto-mode => { root.auto-mode(s.index); }
                         pick-output => { root.pick-output(s.index); }
                         add-send => { root.add-send(s.index); }
+                        eq-clicked => { root.open-or-insert(s.index, 0); }
+                        comp-clicked => { root.open-or-insert(s.index, 1); }
                     }
                 }
             }

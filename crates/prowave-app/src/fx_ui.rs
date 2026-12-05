@@ -9799,9 +9799,17 @@ pub fn shot_open_dynamics(ctx: &egui::Context, ti: usize, slot: usize) {
 }
 
 /// The window position a layout picture asks for with `PROWAVE_SHOT_FX_POS=x,y` (points).
+/// Set by the Slint front end, which shows each effect window as its own OS window: the egui
+/// window then sits at the canvas origin (see `egui_host`).
+pub(crate) static EMBEDDED_AT_ORIGIN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn shot_window_pos() -> Option<egui::Pos2> {
     if cfg!(test) {
         return None;
+    }
+    if EMBEDDED_AT_ORIGIN.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some(egui::Pos2::ZERO);
     }
     let text = std::env::var("PROWAVE_SHOT_FX_POS").ok()?;
     let (x, y) = text.split_once(',')?;

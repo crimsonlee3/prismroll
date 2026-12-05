@@ -94,6 +94,30 @@ struct State {
     tracks_dirty: bool,
     audio_prefs: crate::audio_prefs::AudioPrefs,
     audio_error: Option<String>,
+    /// The egui app's own view state, for the windows that run the original egui code
+    /// (`egui_host`): analog faceplates, the other stock effects, the plug-in picker.
+    egui_ui: Option<Box<crate::UiState>>,
+    egui_wins: Vec<EguiWin>,
+    egui_next_id: u64,
+}
+
+/// What an egui-hosted window shows.
+enum EguiKind {
+    /// The original effect window of insert `slot` on strip `strip` (-1 Stereo Out).
+    Fx { strip: i32, slot: usize },
+    /// The original insert-slot menu for strip `strip`: on a used slot (`slot`) No Plug-in /
+    /// Open / Bypass / Move / Replace With / Remove; on the empty slot the plug-in picker
+    /// (categories and manufacturers, then their plug-ins), as the egui mixer had it.
+    Picker { strip: i32, slot: Option<usize>, search: String },
+}
+
+struct EguiWin {
+    id: u64,
+    kind: EguiKind,
+    window: EguiWindow,
+    host: crate::egui_host::EguiHost,
+    sized: bool,
+    close: bool,
 }
 
 /// One open Channel EQ face and what the user is doing in it.
@@ -1089,6 +1113,8 @@ fn strip_row(
     StripData {
         index,
         menu_slot,
+        comp_name: Default::default(),
+        eq_path: Default::default(),
         out_name: out_name.into(),
         sends: ModelRc::new(VecModel::from(sends)),
         group_name: group_name.into(),
@@ -1227,6 +1253,24 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
                 .unwrap_or(1) as i32,
             auto_short(t.auto.mode).to_string(),
         ));
+        // The egui strip's EQ and Compressor slots: the EQ thumbnail is the strip's Channel
+        // EQ curve; the Compressor slot names the compressor the strip has (any model).
+        if let Some(row) = rows.last_mut() {
+            row.eq_path = t
+                .inserts
+                .iter()
+                .find(|fx| crate::slint_fx::is_channel_eq(fx))
+                .map(|fx| crate::slint_fx::curve_in(&fx.params, 12.0, s.sample_rate, 250.0))
+                .unwrap_or_default()
+                .into();
+            row.comp_name = t
+                .inserts
+                .iter()
+                .find(|fx| crate::model::is_compressor(fx.kind))
+                .map(|fx| fx.name().to_string())
+                .unwrap_or_default()
+                .into();
+        }
     }
     let m = p.tracks.len();
     s.holds[m] = s.holds[m].max(lv.master.0.max(lv.master.1));
@@ -1903,6 +1947,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         picker: None,
         picker_strip: None,
         picker_items: Vec::new(),
+        egui_ui: None,
+        egui_wins: Vec::new(),
+        egui_next_id: 1,
         groups_window: None,
         route_picker: None,
         route_target: None,
@@ -2516,6 +2563,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             if fx.hosted != 0 {
                 let title = format!("{} · {track_name}", crate::hosted_plugins::name(fx.hosted));
                 crate::hosted_plugins::open_editor(fx.hosted, &title, fx.bypass);
+                return;
+            }
+            // Only the approved round-3 faces (Channel EQ, Compressor) are drawn in Slint;
+            // every other effect opens its original egui window, unchanged (egui_host).
+            if !crate::slint_fx::is_channel_eq(fx) && fx.kind != prowave_engine::FxKind::Compressor {
+                let title = format!("{} · {track_name}", fx.kind.name());
+                open_egui_window(&st, s, EguiKind::Fx { strip, slot }, title, 1300.0, 900.0);
                 return;
             }
             if crate::slint_fx::is_channel_eq(fx) {
@@ -3952,7 +4006,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let st = state.clone();
         ui.on_insert_menu(move |strip, slot| {
             if let Ok(mut s) = st.try_borrow_mut() {
-                s.insert_menu = Some((strip, slot.max(0) as usize));
+                let slot = Some(slot.max(0) as usize);
+                open_egui_window(&st, &mut s, EguiKind::Picker { strip, slot, search: String::new() }, "Audio FX".into(), 620.0, 520.0);
             }
         });
         let st = state.clone();
@@ -3968,12 +4023,54 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- the strip's EQ and Compressor slots (egui mixer `open_or_insert`): open the strip's
+    // Channel EQ / compressor, inserting the stock one when the strip has none.
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_open_or_insert(move |strip, which| {
+            let kind = if which == 0 { prowave_engine::FxKind::ChannelEq } else { prowave_engine::FxKind::Compressor };
+            let slot = {
+                let Ok(mut guard) = st.try_borrow_mut() else { return };
+                let s = &mut *guard;
+                let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) else { return };
+                let same = |k: prowave_engine::FxKind| {
+                    k == kind
+                        || (kind == prowave_engine::FxKind::ChannelEq && k == prowave_engine::FxKind::MultiEq)
+                        || (kind == prowave_engine::FxKind::Compressor && crate::model::is_compressor(k))
+                };
+                match t.inserts.iter().position(|fx| same(fx.kind)) {
+                    Some(k) => k,
+                    None => {
+                        if t.inserts.len() >= prowave_engine::MAX_INSERTS {
+                            return;
+                        }
+                        t.inserts.push(crate::model::Insert::new(kind));
+                        let k = t.inserts.len() - 1;
+                        s.history.record(&s.project);
+                        s.tracks_dirty = true;
+                        k
+                    }
+                }
+            };
+            if let Some(m) = weak.upgrade() {
+                m.invoke_open_plug(strip, slot as i32);
+            }
+        });
+    }
+
     // ---- insert picker (Team F): the empty slot's plus adds a stock effect
     {
         let st = state.clone();
         let weak = ui.as_weak();
         ui.on_add_insert(move |strip| {
             let mut s = st.borrow_mut();
+            // The original picker: manufacturers, then their plug-ins (egui_host).
+            if !s.egui_wins.is_empty() || strip > -1000 {
+                let title = "Add Plug-in".to_string();
+                open_egui_window(&st, &mut s, EguiKind::Picker { strip, slot: None, search: String::new() }, title, 620.0, 520.0);
+                return;
+            }
             let name = if strip < 0 {
                 "Stereo Out".to_string()
             } else {
@@ -4094,6 +4191,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     Levels { peaks: vec![], rms: vec![], gr: vec![], master: (0.0, 0.0) }
                 }
             };
+            pump_egui(s, &lv, &ui);
             // Open Channel EQ faces follow the project (automation, bypass from the strip).
             let mut e = 0;
             while e < s.eq_windows.len() {
@@ -4618,4 +4716,302 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             1
         }
     }
+}
+
+
+// ---------------------------------------------------------------- original egui windows
+// See src/egui_host.rs: the windows that keep their old look and behaviour run the egui code
+// itself; Slint shows the picture and forwards the input.
+
+fn egui_mods(shift: bool, ctrl: bool, meta: bool, alt: bool) -> egui::Modifiers {
+    let mac = cfg!(target_os = "macos");
+    egui::Modifiers {
+        alt,
+        ctrl,
+        shift,
+        mac_cmd: mac && meta,
+        command: if mac { meta } else { ctrl },
+    }
+}
+
+fn same_egui_kind(a: &EguiKind, b: &EguiKind) -> bool {
+    match (a, b) {
+        (EguiKind::Fx { strip: s1, slot: k1 }, EguiKind::Fx { strip: s2, slot: k2 }) => s1 == s2 && k1 == k2,
+        (EguiKind::Picker { .. }, EguiKind::Picker { .. }) => true,
+        _ => false,
+    }
+}
+
+fn open_egui_window(st: &Rc<RefCell<State>>, s: &mut State, kind: EguiKind, title: String, w: f32, h: f32) {
+    if let Some(e) = s.egui_wins.iter_mut().find(|e| same_egui_kind(&e.kind, &kind)) {
+        // The picker follows the strip it was opened from.
+        if let (EguiKind::Picker { strip, slot, .. }, EguiKind::Picker { strip: to, slot: to_slot, .. }) = (&mut e.kind, &kind) {
+            *strip = *to;
+            *slot = *to_slot;
+        }
+        e.host.mark_dirty();
+        let _ = e.window.show();
+        return;
+    }
+    let Ok(window) = EguiWindow::new() else { return };
+    window.set_window_title(title.into());
+    window.window().set_size(slint::LogicalSize::new(w, h));
+    let id = s.egui_next_id;
+    s.egui_next_id += 1;
+    let with = move |st: &Rc<RefCell<State>>, f: &dyn Fn(&mut crate::egui_host::EguiHost)| {
+        if let Ok(mut guard) = st.try_borrow_mut() {
+            if let Some(e) = guard.egui_wins.iter_mut().find(|e| e.id == id) {
+                f(&mut e.host);
+            }
+        }
+    };
+    let st1 = st.clone();
+    window.on_pointer(move |kind, x, y, button, sh, c, m, a| {
+        with(&st1, &|h| h.pointer(kind, x, y, button, egui_mods(sh, c, m, a)));
+    });
+    let st2 = st.clone();
+    window.on_wheel(move |dx, dy, sh, c, m, a| {
+        with(&st2, &|h| h.wheel(dx, dy, egui_mods(sh, c, m, a)));
+    });
+    let st3 = st.clone();
+    window.on_key(move |text, pressed, sh, c, m, a| {
+        with(&st3, &|h| h.key(text.as_str(), pressed, egui_mods(sh, c, m, a)));
+    });
+    let st4 = st.clone();
+    window.window().on_close_requested(move || {
+        if let Ok(mut guard) = st4.try_borrow_mut() {
+            if let Some(e) = guard.egui_wins.iter_mut().find(|e| e.id == id) {
+                e.close = true;
+            }
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+    let ppp = window.window().scale_factor();
+    let _ = window.show();
+    s.egui_wins.push(EguiWin {
+        id,
+        kind,
+        window,
+        host: crate::egui_host::EguiHost::new(w, h, ppp),
+        sized: false,
+        close: false,
+    });
+}
+
+/// One frame of every open egui window: run its drawing if something changed (input, an
+/// animation, live meters while playing), show the picture, and apply what the user chose.
+fn pump_egui(s: &mut State, lv: &Levels, main: &MainWindow) {
+    if s.egui_wins.is_empty() {
+        return;
+    }
+    let mut wins = std::mem::take(&mut s.egui_wins);
+    let ui_state = s.egui_ui.get_or_insert_with(|| {
+        crate::fx_ui::EMBEDDED_AT_ORIGIN.store(true, std::sync::atomic::Ordering::Relaxed);
+        Box::new(crate::UiState::new())
+    });
+    let meters = crate::mixer::Meters {
+        tracks: lv.peaks.clone(),
+        track_rms: lv.rms.clone(),
+        reduction: lv.gr.clone(),
+        fx_input: Vec::new(),
+        master_reduction: 0.0,
+        master_fx_input: 0.0,
+        master: lv.master,
+    };
+    let bg = egui::Color32::from_rgb(12, 14, 19);
+    let mut picks: Vec<(i32, Option<usize>, SlotAct)> = Vec::new();
+    let playing = s.project.playing;
+    for win in wins.iter_mut() {
+        if win.close {
+            continue;
+        }
+        let live = playing && matches!(win.kind, EguiKind::Fx { .. });
+        if !(win.host.is_dirty() || live || !win.sized) {
+            continue;
+        }
+        win.host.ppp = win.window.window().scale_factor().max(1.0);
+        let project = &mut s.project;
+        let buf = match &mut win.kind {
+            EguiKind::Fx { strip, slot } => {
+                let ti = if *strip < 0 { crate::mixer::MASTER_STRIP } else { *strip as usize };
+                let slot = *slot;
+                let mut still = true;
+                let buf = win.host.run(bg, |ui| {
+                    let ctx = ui.ctx().clone();
+                    ui_state.mixer.fx_window = Some((ti, slot));
+                    crate::fx_ui::show(&ctx, project, ui_state, &meters);
+                    still = ui_state.mixer.fx_window == Some((ti, slot));
+                });
+                if !still {
+                    win.close = true;
+                }
+                buf
+            }
+            EguiKind::Picker { strip, slot, search } => {
+                let (strip, slot) = (*strip, *slot);
+                let have = slot.and_then(|k| insert_ref(project, strip, k).copied());
+                let count = if strip < 0 {
+                    project.master_inserts.len()
+                } else {
+                    project.tracks.get(strip as usize).map_or(0, |t| t.inserts.len())
+                };
+                let mut act = None;
+                let buf = win.host.run(bg, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        egui::Frame::menu(ui.style()).show(ui, |ui| {
+                            ui.set_min_width(170.0);
+                            ui.set_max_width(260.0);
+                            act = slot_menu(ui, have.as_ref(), slot.unwrap_or(0), count, search);
+                        });
+                    });
+                });
+                if let Some(a) = act {
+                    picks.push((strip, slot, a));
+                    win.close = true;
+                }
+                buf
+            }
+        };
+        win.window.set_frame(slint::Image::from_rgba8_premultiplied(buf));
+        if !win.sized {
+            // Fit the OS window to what the egui code drew.
+            win.sized = true;
+            if matches!(win.kind, EguiKind::Fx { .. }) {
+                let used = win.host.ctx.globally_used_rect();
+                if used.is_finite() && used.width() > 50.0 {
+                    let (w, h) = (used.max.x.ceil(), used.max.y.ceil());
+                    win.host.resize(w, h);
+                    win.window.window().set_size(slint::LogicalSize::new(w, h));
+                    win.host.mark_dirty();
+                }
+            }
+        }
+    }
+    for win in wins.iter() {
+        if win.close {
+            let _ = win.window.hide();
+            if matches!(win.kind, EguiKind::Fx { .. }) {
+                ui_state.mixer.fx_window = None;
+            }
+        }
+    }
+    wins.retain(|w| !w.close);
+    s.egui_wins = wins;
+    // What the slot menu chose, applied as the egui mixer did (InsertAct).
+    for (strip, slot, act) in picks {
+        let mut open = None;
+        match act {
+            SlotAct::Open => open = slot,
+            SlotAct::Bypass => {
+                if let Some(k) = slot {
+                    apply_insert_action(&mut s.project, strip, k, 0);
+                }
+            }
+            SlotAct::Remove => {
+                if let Some(k) = slot {
+                    apply_insert_action(&mut s.project, strip, k, 2);
+                }
+            }
+            SlotAct::Move(d) => {
+                if let Some(k) = slot {
+                    apply_insert_action(&mut s.project, strip, k, if d < 0 { 3 } else { 4 });
+                }
+            }
+            SlotAct::Pick(pick) => {
+                let insert = match pick {
+                    crate::plugin_picker::Pick::Effect(kind) => crate::model::Insert::new(kind),
+                    crate::plugin_picker::Pick::Plugin(id) => crate::model::Insert::new_plugin(id),
+                    crate::plugin_picker::Pick::Hosted(info) => {
+                        crate::model::Insert::new_hosted(crate::hosted_plugins::add(&info, None))
+                    }
+                };
+                let inserts = if strip < 0 {
+                    &mut s.project.master_inserts
+                } else {
+                    match s.project.tracks.get_mut(strip as usize) {
+                        Some(t) => &mut t.inserts,
+                        None => continue,
+                    }
+                };
+                match slot {
+                    // Replace With: the new plug-in takes the slot.
+                    Some(k) if k < inserts.len() => {
+                        inserts[k] = insert;
+                        open = Some(k);
+                    }
+                    _ => {
+                        if inserts.len() >= prowave_engine::MAX_INSERTS {
+                            continue;
+                        }
+                        inserts.push(insert);
+                        open = Some(inserts.len() - 1);
+                    }
+                }
+            }
+        }
+        s.history.record(&s.project);
+        s.tracks_dirty = true;
+        if let Some(k) = open {
+            let weak = main.as_weak();
+            Timer::single_shot(std::time::Duration::from_millis(0), move || {
+                if let Some(m) = weak.upgrade() {
+                    m.invoke_open_plug(strip, k as i32);
+                }
+            });
+        }
+    }
+}
+
+enum SlotAct {
+    Open,
+    Bypass,
+    Move(i32),
+    Remove,
+    Pick(crate::plugin_picker::Pick),
+}
+
+/// The egui mixer's insert-slot menu (mixer.rs `insert_slot`), item for item.
+fn slot_menu(
+    ui: &mut egui::Ui,
+    have: Option<&crate::model::Insert>,
+    k: usize,
+    count: usize,
+    search: &mut String,
+) -> Option<SlotAct> {
+    use crate::i18n::tr;
+    let mut act = None;
+    if let Some(fx) = have {
+        if ui.button(tr("No Plug-in")).clicked() {
+            act = Some(SlotAct::Remove);
+        }
+        ui.separator();
+        if ui.button(tr("Open")).clicked() {
+            act = Some(SlotAct::Open);
+        }
+        if ui.selectable_label(fx.bypass, tr("Bypass")).clicked() {
+            act = Some(SlotAct::Bypass);
+        }
+        ui.add_enabled_ui(k > 0, |ui| {
+            if ui.button(tr("Move Up")).clicked() {
+                act = Some(SlotAct::Move(-1));
+            }
+        });
+        ui.add_enabled_ui(k + 1 < count, |ui| {
+            if ui.button(tr("Move Down")).clicked() {
+                act = Some(SlotAct::Move(1));
+            }
+        });
+        ui.separator();
+        ui.menu_button(tr("Replace With"), |ui| {
+            if let Some(pick) = crate::plugin_picker::show(ui, search) {
+                act = Some(SlotAct::Pick(pick));
+            }
+        });
+        if ui.button(tr("Remove")).clicked() {
+            act = Some(SlotAct::Remove);
+        }
+    } else if let Some(pick) = crate::plugin_picker::show(ui, search) {
+        act = Some(SlotAct::Pick(pick));
+    }
+    act
 }

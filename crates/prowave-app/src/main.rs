@@ -61,6 +61,8 @@ mod mixer;
 mod slint_fx;
 #[cfg(feature = "slint-ui")]
 mod slint_ui;
+#[cfg(feature = "slint-ui")]
+mod egui_host;
 mod model;
 mod mtc_in;
 mod musical_typing;
