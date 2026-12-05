@@ -29,6 +29,8 @@ pub struct PassOut {
     ppp: f32,
     free: Vec<TextureId>,
     pub wants_paint: bool,
+    /// This pass's texture changes, for a GPU painter (the CPU textures are already updated).
+    pub textures: egui::TexturesDelta,
     pub background: Color32,
     /// The app asked to close its window (File > Quit, Cmd-Q).
     pub close: bool,
@@ -189,6 +191,7 @@ impl EguiHost {
             .get(&egui::ViewportId::ROOT)
             .is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)));
         let textures_changed = !out.textures_delta.set.is_empty();
+        let textures = out.textures_delta.clone();
         for (id, deltas) in std::mem::take(&mut out.textures_delta.set) {
             for d in deltas {
                 self.apply_texture(id, d);
@@ -206,9 +209,19 @@ impl EguiHost {
             ppp: out.pixels_per_point,
             free,
             wants_paint,
+            textures,
             background: Color32::TRANSPARENT,
             close,
         }
+    }
+
+    /// The pass's shapes as GPU meshes (for `egui_glow`), and its texture changes.
+    pub fn tessellate(&mut self, out: PassOut) -> (Vec<ClippedPrimitive>, egui::TexturesDelta) {
+        let prims = self.ctx.tessellate(out.shapes, out.ppp);
+        for id in &out.free {
+            self.textures.remove(id);
+        }
+        (prims, out.textures)
     }
 
     pub fn paint(&mut self, out: PassOut) -> SharedPixelBuffer<Rgba8Pixel> {

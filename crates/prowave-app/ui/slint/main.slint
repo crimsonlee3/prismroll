@@ -96,6 +96,8 @@ component Pill inherits Rectangle {
 // ---------------------------------------------------------------- top bar
 
 component Lcd inherits Rectangle {
+    in property <float> cpu;
+    in property <float> dsk;
     in property <string> position;
     in property <string> tempo;
     in property <string> signature;
@@ -117,6 +119,16 @@ component Lcd inherits Rectangle {
         VerticalLayout { alignment: center; spacing: 2px;
             Text { text: "SIG"; color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1.2px; }
             Text { text: signature; color: Theme.text; font-size: 15px; font-family: Theme.mono; }
+        }
+        Rectangle { width: 1px; background: Theme.line; }
+        // CPU and disk load, as the egui control bar showed them.
+        VerticalLayout { alignment: center; spacing: 5px; width: 64px;
+            for m in [{t: "CPU", v: root.cpu}, {t: "DSK", v: root.dsk}]: HorizontalLayout { spacing: 5px; height: 8px;
+                Text { text: m.t; color: Theme.muted; font-size: 7.5px; font-weight: 600; width: 20px; vertical-alignment: center; }
+                Rectangle { border-radius: 2px; background: Theme.control;
+                    Rectangle { x: 0; width: parent.width * max(0, min(1, m.v)); border-radius: 2px;
+                        background: m.v > 0.85 ? Theme.rec : m.v > 0.6 ? Theme.warn : Theme.ok; } }
+            }
         }
     }
 }
@@ -652,9 +664,11 @@ component Placeholder inherits Rectangle {
 // ---------------------------------------------------------------- window
 
 export component MainWindow inherits Window {
-    title: "Pro Wave · Slint test";
-    preferred-width: 1500px;
-    preferred-height: 960px;
+    title: "Pro Wave";
+    preferred-width: 1440px;
+    preferred-height: 860px;
+    min-width: 1000px;
+    min-height: 600px;
     background: Theme.ground;
     in property <string> project-name;
     in property <bool> playing;
@@ -766,6 +780,7 @@ export component MainWindow inherits Window {
     in property <bool> toolbar-on; in property <bool> light-on; in property <bool> lists-on;
     in property <bool> notes-on; in property <bool> loops-on; in property <bool> files-on;
     in property <bool> recording; in property <bool> count-in;
+    in property <float> cpu-load; in property <float> dsk-load;
     callback strip-slot(int, int, length, length, length, length);
     callback strip-auto-gain(int);
     callback strip-freeze(int);
@@ -821,7 +836,7 @@ export component MainWindow inherits Window {
                         Path { width: 30px; height: 30px; viewbox-width: 24; viewbox-height: 24;
                             commands: "M4 12 C 6 6.5 7.8 6.5 9.6 12 S 13.4 17.5 15.2 12 S 18.4 7.4 20 10.4";
                             stroke: #06101f; stroke-width: 2px; } }
-                    VerticalLayout { alignment: center; spacing: 1px; min-width: 110px;
+                    VerticalLayout { alignment: center; spacing: 1px; min-width: 60px; max-width: 150px;
                         Text { text: root.project-name; color: Theme.text; font-size: 13.5px; font-weight: 600; overflow: elide; }
                         Text { text: "Pro Wave · Tracks"; color: Theme.muted; font-size: 10.5px; }
                     }
@@ -841,23 +856,25 @@ export component MainWindow inherits Window {
                     WIconButton { icon: "play"; size: 42px; icon-size: 18px; y: 8px; filled: true; solid-icon: true; tint: root.playing ? Theme.ok : Theme.accent;
                         clicked => { root.ui-cmd("play"); } }
                     WIconButton { icon: "rec"; y: 13px; solid-icon: true; tint: Theme.rec; on: root.recording; clicked => { root.ui-cmd("rec"); } }
-                    Pill { label: "Capture"; y: 15px; clicked => { root.ui-cmd("capture"); } }
+                    WIconButton { icon: "spark"; y: 13px; tip: "Capture as Recording"; clicked => { root.ui-cmd("capture"); } }
                     WIconButton { icon: "cycle"; y: 13px; on: root.cycle; tint: Theme.warn; clicked => { root.ui-cmd("cycle"); } }
                     Pill { label: "1234"; y: 15px; on: root.count-in; clicked => { root.ui-cmd("countin"); } }
                     WIconButton { icon: "metro"; y: 13px; on: root.metronome; clicked => { root.ui-cmd("metronome"); } }
                     Rectangle { width: 6px; }
-                    Lcd { y: 7px; position: root.position; tempo: root.tempo; signature: root.signature; }
+                    Lcd { y: 7px; position: root.position; tempo: root.tempo; signature: root.signature; cpu: root.cpu-load; dsk: root.dsk-load; }
                 }
                 HorizontalLayout { spacing: 6px; alignment: end; horizontal-stretch: 1;
-                    Pill { label: "Lists"; y: 15px; on: root.lists-on; clicked => { root.ui-cmd("lists"); } }
-                    Pill { label: "Notes"; y: 15px; on: root.notes-on; clicked => { root.ui-cmd("notes"); } }
-                    Pill { label: "Loops"; y: 15px; on: root.loops-on; clicked => { root.ui-cmd("loops"); } }
-                    WIconButton { icon: "folder"; y: 13px; on: root.files-on; clicked => { root.ui-cmd("files"); } }
+                    if root.width > 1350px: WIconButton { icon: "dots"; y: 13px; tip: "List Editors"; on: root.lists-on; clicked => { root.ui-cmd("lists"); } }
+                    if root.width > 1350px: WIconButton { icon: "pencil"; y: 13px; tip: "Note Pad"; on: root.notes-on; clicked => { root.ui-cmd("notes"); } }
+                    if root.width > 1350px: WIconButton { icon: "wave"; y: 13px; tip: "Loops"; on: root.loops-on; clicked => { root.ui-cmd("loops"); } }
+                    if root.width > 1350px: WIconButton { icon: "folder"; y: 13px; on: root.files-on; clicked => { root.ui-cmd("files"); } }
                     if root.has-import-report: Pill { label: "Import Report"; y: 15px; tint: Theme.warn; on: true; clicked => { root.open-import-report(); } }
-                    Pill { label: root.look-names.length > 0 ? root.look-names[root.look] : "Horizon"; y: 15px;
-                        clicked => { root.set-look(Math.mod(root.look + 1, max(1, root.look-names.length))); } }
-                    WIconButton { icon: "undo"; y: 13px; clicked => { root.undo(); } }
-                    WIconButton { icon: "redo"; y: 13px; clicked => { root.redo(); } }
+                    // The look, compact (the full list is in Settings > Appearance).
+                    look-pill := Rectangle { width: 92px; height: 30px; y: 14px; border-radius: 9px; background: lk-ta.has-hover ? Theme.control-hi : Theme.control; border-width: 1px; border-color: Theme.line;
+                        Text { x: 8px; width: parent.width - 16px; text: root.look-names.length > 0 ? root.look-names[root.look] : "Horizon"; color: Theme.text; font-size: 11px; overflow: elide; horizontal-alignment: center; vertical-alignment: center; height: parent.height; }
+                        lk-ta := TouchArea { clicked => { root.set-look(Math.mod(root.look + 1, max(1, root.look-names.length))); } mouse-cursor: pointer; } }
+                    if root.width > 1220px: WIconButton { icon: "undo"; y: 13px; clicked => { root.undo(); } }
+                    if root.width > 1220px: WIconButton { icon: "redo"; y: 13px; clicked => { root.redo(); } }
                     WIconButton { icon: "gear"; y: 13px; clicked => { root.open-settings(); } }
                 }
             }
@@ -894,10 +911,12 @@ export component MainWindow inherits Window {
                 // The editors are the egui app's own (embed.rs draws them here): the Piano Roll
                 // with its Score / Step Sequencer / Drummer tabs, and the Event List.
                 if root.dock != 0: Rectangle { vertical-stretch: 1; }
-                if root.dock == 0: Flickable {
+                if root.dock == 0: mix-flick := Flickable {
                     content-width: root.strips.length * 120px + 20px;
+                    // A short window scrolls the strips instead of cutting their faders off.
+                    content-height: max(self.height, 680px);
                     for s[i] in root.strips: Strip {
-                        x: 10px + i * 120px; y: 10px; height: parent.height - 20px;
+                        x: 10px + i * 120px; y: 10px; height: mix-flick.content-height - 20px;
                         d: s; selected: s.index == root.selected;
                         fader-moved(v) => { root.fader-moved(s.index, v); }
                         fader-released => { root.fader-released(s.index); }

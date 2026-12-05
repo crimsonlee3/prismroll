@@ -279,6 +279,13 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     base.y +=
                         crate::analog_ui::drawer_window_extra(ui.ctx(), ti, slot, edited.kind);
                 }
+                // The compressor circuits carry the round-3 Character strip under their
+                // faceplate, so the model can be changed where the Compressor's board has it.
+                let character = crate::analog_ui::is_analog(edited.kind)
+                    && crate::model::is_compressor(edited.kind);
+                if character {
+                    base.y += CHARACTER_H;
+                }
                 let scale = view.size_scale();
                 let (win, _) = ui.allocate_exact_size(base, Sense::hover());
                 win_rect = win;
@@ -309,9 +316,17 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     // The analog set's window: the board's hardware faceplate, whose controls
                     // are the effect's parameters (the design system's chrome stays above and
                     // below it). There is no knob rack: the faceplate is the rack.
+                    let plate_win = if character {
+                        Rect::from_min_max(win.min, pos2(win.right(), win.bottom() - CHARACTER_H))
+                    } else {
+                        win
+                    };
+                    if character {
+                        character_strip(ui, win, &mut edited, ti, slot, &mut view, ui.input(|i| i.time));
+                    }
                     crate::analog_ui::faceplate(
                         ui,
-                        win,
+                        plate_win,
                         &mut edited,
                         track,
                         ti,
@@ -422,6 +437,49 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
 /// What the merged Compressor's model menu calls a circuit. The four analog names are the
 /// model names printed on the faceplates and stay English in every language; "Compressor" is
 /// the plug-in's common name and is translated.
+/// The height of the Character strip under an analog compressor's faceplate.
+const CHARACTER_H: f32 = 56.0;
+
+/// The round-3 Character strip on the analog compressor windows: the model menu's circuits by
+/// name (Compressor, FET 76, Opto 2A, Bus VCA, Classic VCA), the current one lit; a choice
+/// switches the circuit, as the model menu does.
+fn character_strip(ui: &mut Ui, win: Rect, edited: &mut Insert, ti: usize, slot: usize, view: &mut FxView, now: f64) {
+    let strip = Rect::from_min_max(
+        pos2(win.left(), win.bottom() - fx_look::BOTTOM_BAR_H - CHARACTER_H),
+        pos2(win.right(), win.bottom() - fx_look::BOTTOM_BAR_H),
+    );
+    let painter = ui.painter_at(strip);
+    painter.line_segment([strip.left_top(), strip.right_top()], Stroke::new(1.0, Color32::from_white_alpha(16)));
+    fx_look::tracked_text(
+        &painter,
+        pos2(strip.left() + 22.0, strip.center().y),
+        &tr("Character").to_uppercase(),
+        FontId::proportional(9.0),
+        fx_look::tokens::label(),
+        fx_look::SECTION_TRACKING,
+        fx_look::TrackAlign::Left,
+    );
+    let models = crate::model::COMPRESSOR_VARIANTS;
+    let names: Vec<&str> = models.iter().map(|k| compressor_model_name(*k)).collect();
+    let lit = models.iter().position(|k| *k == edited.kind).unwrap_or(0);
+    let mut picked = None;
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(strip.left() + 100.0, strip.center().y - 15.0), egui::vec2(440.0, 30.0))),
+        |ui| {
+            picked = fx_look::segmented(ui, ui.make_persistent_id(("analog_character", ti, slot)), &names, lit);
+        },
+    );
+    if let Some(i) = picked {
+        let to = models[i.min(models.len() - 1)];
+        if to != edited.kind && edited.switch_compressor(to) {
+            preset_api::set_preset_name(ti, slot, None);
+            view.undo.clear();
+            view.redo.clear();
+            view.last_edit = now;
+        }
+    }
+}
+
 pub(crate) fn compressor_model_name(kind: FxKind) -> &'static str {
     match kind {
         FxKind::Compressor => tr("Compressor"),

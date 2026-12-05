@@ -102,6 +102,9 @@ struct State {
     /// The egui app itself (embed.rs), drawing into the transparent layer over the window.
     app: Option<Box<crate::App>>,
     overlay: Option<crate::egui_host::EguiHost>,
+    /// The GPU painter's frame (set up by Slint's rendering notifier); none: the CPU picture.
+    gl: Rc<RefCell<GlOverlay>>,
+    overlay_wait: u32,
     overlay_rects: Vec<egui::Rect>,
     overlay_popup_open: bool,
     /// The insert-slot menu opened from a Slint strip, drawn by egui at the click.
@@ -2001,6 +2004,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         egui_next_id: 1,
         app: None,
         overlay: None,
+        gl: Rc::new(RefCell::new(GlOverlay::default())),
+        overlay_wait: 0,
         overlay_rects: Vec::new(),
         overlay_popup_open: false,
         slot_popup: None,
@@ -4296,6 +4301,43 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- the egui layer on the GPU: drawn with egui_glow in Slint's OpenGL context, after
+    // Slint's scene, so the original windows are as quick as they were in the egui app.
+    {
+        let gl = state.borrow().gl.clone();
+        let weak = ui.as_weak();
+        let _ = ui.window().set_rendering_notifier(move |rs, api| {
+            use slint::{GraphicsAPI, RenderingState};
+            match rs {
+                RenderingState::RenderingSetup => {
+                    if let GraphicsAPI::NativeOpenGL { get_proc_address } = api {
+                        let ctx = unsafe { glow::Context::from_loader_function_cstr(|name| get_proc_address(name)) };
+                        match egui_glow::Painter::new(std::sync::Arc::new(ctx), "", None, false) {
+                            Ok(p) => gl.borrow_mut().painter = Some(p),
+                            Err(e) => eprintln!("egui layer: no OpenGL painter ({e}); drawing on the CPU"),
+                        }
+                    }
+                }
+                RenderingState::AfterRendering => {
+                    let Some(ui) = weak.upgrade() else { return };
+                    let size = ui.window().size();
+                    let mut g = gl.borrow_mut();
+                    let GlOverlay { painter, prims, textures, ppp } = &mut *g;
+                    if let Some(p) = painter.as_mut() {
+                        p.paint_and_update_textures([size.width, size.height], *ppp, prims, textures);
+                        *textures = egui::TexturesDelta::default();
+                    }
+                }
+                RenderingState::RenderingTeardown => {
+                    if let Some(mut p) = gl.borrow_mut().painter.take() {
+                        p.destroy();
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+
     // ---- the egui control bar's buttons (transport.rs), on the Slint top bar
     {
         let st = state.clone();
@@ -5279,6 +5321,12 @@ fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
 
 /// One frame of the egui app; returns whether it ran (and so already synced the engine).
 fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
+    // The egui context is made once the GPU painter is up (its first frame uploads the font
+    // atlas, which the painter must see); after half a second without one, the CPU draws.
+    if s.app.is_none() && s.gl.borrow().painter.is_none() && s.overlay_wait < 30 {
+        s.overlay_wait += 1;
+        return false;
+    }
     if s.app.is_none() {
         crate::fx_ui::EMBEDDED_AT_ORIGIN.store(false, std::sync::atomic::Ordering::Relaxed);
         let ppp = ui.window().scale_factor();
@@ -5387,7 +5435,21 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     let changed = rects.len() != rects_before || rects.iter().zip(&s.overlay_rects).any(|(a, b)| a != b);
     let live = s.project.playing && !rects.is_empty();
     let host = s.overlay.as_mut().expect("overlay");
-    if (out.wants_paint && !rects.is_empty()) || changed || live || s.overlay_rects.is_empty() && !rects.is_empty() {
+    let ready = s.gl.borrow().painter.is_some();
+    if ready {
+        // GPU: hand the meshes to the painter in Slint's OpenGL context (drawn after Slint's
+        // own scene, every frame), and every texture change, painted or not.
+        let repaint = out.wants_paint || changed || live;
+        let (prims, textures) = host.tessellate(out);
+        let mut gl = s.gl.borrow_mut();
+        gl.textures.append(textures);
+        if repaint || gl.ppp != host.ppp {
+            gl.prims = prims;
+            gl.ppp = host.ppp;
+            drop(gl);
+            ui.window().request_redraw();
+        }
+    } else if (out.wants_paint && !rects.is_empty()) || changed || live || s.overlay_rects.is_empty() && !rects.is_empty() {
         let buf = host.paint(out);
         ui.set_overlay(slint::Image::from_rgba8_premultiplied(buf));
     }
@@ -5414,6 +5476,8 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
         ui.set_files_on(u.browser.open == Some(crate::file_browser::Tab::Files));
         ui.set_recording(s.project.recording);
         ui.set_count_in(s.project.count_in);
+        ui.set_cpu_load(u.cpu_load.clamp(0.0, 1.0));
+        ui.set_dsk_load(u.hd_load.clamp(0.0, 1.0));
     }
     s.tracks_dirty = true;
     true
@@ -5523,4 +5587,12 @@ fn draw_strip_widget(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState,
                 _ => crate::mixer::automation_slot(ui, &g, rect, p, v, i, id),
             }
         });
+}
+
+#[derive(Default)]
+struct GlOverlay {
+    painter: Option<egui_glow::Painter>,
+    prims: Vec<egui::ClippedPrimitive>,
+    textures: egui::TexturesDelta,
+    ppp: f32,
 }
