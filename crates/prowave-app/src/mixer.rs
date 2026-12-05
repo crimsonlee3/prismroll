@@ -3984,7 +3984,10 @@ pub(crate) fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView,
         let paste = egui::Button::new(tr("Paste Channel Strip"));
         if ui.add_enabled(v.copied.is_some(), paste).clicked() {
             if let Some(c) = v.copied.clone() {
-                t.inserts = c.inserts;
+                // A hosted plug-in in the copied strip becomes an instance of its own: two
+                // strips sharing one instance share its buffers and its state, and a GPU-drawn
+                // one (Cymatics Quake) crackles as soon as both are fed (item 3).
+                t.inserts = c.inserts.iter().map(duplicate_insert).collect();
                 t.sends = c.sends;
                 t.volume_db = c.volume_db;
                 t.pan = c.pan;
@@ -8456,5 +8459,31 @@ mod signal_flow_tests {
             Some(200),
             "the new send was created on Bus 200"
         );
+    }
+
+    #[test]
+    fn a_copied_strip_gives_its_hosted_plugin_a_new_instance() {
+        // Item 3: copying a strip with Cymatics Quake onto another track used to share the one
+        // plug-in instance; two strips then fed the same buffers. A copy takes an instance of
+        // its own, with the settings the original had.
+        let info = crate::hosted_plugins::PluginInfo {
+            format: crate::hosted_plugins::Format::Vst3,
+            id: "quake-test".into(),
+            name: "Quake".into(),
+            vendor: "Cymatics".into(),
+            path: std::path::PathBuf::from("/nonexistent/Cymatics Quake.vst3"),
+            instrument: false,
+        };
+        let original = Insert::new_hosted(crate::hosted_plugins::add(&info, None));
+        let copy = duplicate_insert(&original);
+        assert_ne!(copy.hosted, original.hosted, "a new instance number");
+        assert_eq!(
+            crate::hosted_plugins::info(copy.hosted).map(|i| i.name),
+            Some("Quake".to_string()),
+            "the copy is the same plug-in"
+        );
+        // A stock effect is copied as it is.
+        let eq = Insert::new(prowave_engine::FxKind::ChannelEq);
+        assert_eq!(duplicate_insert(&eq), eq);
     }
 }
