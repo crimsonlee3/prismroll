@@ -49,30 +49,38 @@ jobs:
           chmod +x "$ENG/run.sh" "$ENG/stop_engine.sh"
           cd "$ENG" && "$PY" -c "import truemidi_engine.pipeline, truemidi_engine.server, muscriptor, demucs, basic_pitch; print('engine imports OK')"
 
-      - name: Embed models (MuScriptor medium, beat tracker, Demucs)
+      - name: Embed models (copied from the last installer, no Hugging Face)
         env:
+          GH_TOKEN: ${{ github.token }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          if [ -z "$HF_TOKEN" ]; then echo "::error::HF_TOKEN secret is missing"; exit 1; fi
           PY="$ENG/python/bin/python3"
-          mkdir -p "$ENG/models/muscriptor-medium" "$ENG/models/torch"
-          "$PY" - <<'PYEOF'
-          import os, shutil
-          from huggingface_hub import hf_hub_download
-          dst = os.path.join(os.environ["ENG"], "models", "muscriptor-medium")
-          for f in ["model.safetensors", "config.json"]:
-              try:
-                  shutil.copy(hf_hub_download("MuScriptor/muscriptor-medium", f, token=os.environ["HF_TOKEN"]), dst)
-                  print("got", f)
-              except Exception as e:
-                  if f == "model.safetensors":
-                      raise
-                  print("no", f, e)
-          PYEOF
-          export TORCH_HOME="$ENG/models/torch"
-          "$PY" -c "from beat_this.inference import load_checkpoint; load_checkpoint('final0'); from demucs.pretrained import get_model; get_model('htdemucs_6s'); print('torch models OK')"
+          mkdir -p /tmp/prev
+          # newest earlier release that has the built-in model
+          for TAG in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName --jq '.[].tagName' | grep '^truemidi-v'); do
+            if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p TrueMIDI-Installer.pkg -D /tmp/prev --clobber 2>/dev/null; then
+              SIZE=$(stat -f%z /tmp/prev/TrueMIDI-Installer.pkg)
+              if [ "$SIZE" -gt 800000000 ]; then echo "Using models from $TAG ($SIZE bytes)"; break; fi
+            fi
+            rm -f /tmp/prev/TrueMIDI-Installer.pkg
+          done
+          if [ -f /tmp/prev/TrueMIDI-Installer.pkg ]; then
+            pkgutil --expand-full /tmp/prev/TrueMIDI-Installer.pkg /tmp/prevx
+            SRC=$(find /tmp/prevx -type d -path "*TrueMIDI/engine/models" | head -1)
+            echo "models at: $SRC"
+            cp -R "$SRC" "$ENG/"
+            rm -rf /tmp/prev /tmp/prevx
+          elif [ -n "$HF_TOKEN" ]; then
+            echo "No earlier installer with models; downloading once from Hugging Face"
+            mkdir -p "$ENG/models/muscriptor-medium" "$ENG/models/torch"
+            "$PY" -c "import os,shutil; from huggingface_hub import hf_hub_download as d; shutil.copy(d('MuScriptor/muscriptor-medium','model.safetensors',token=os.environ['HF_TOKEN']), os.environ['ENG']+'/models/muscriptor-medium')"
+            TORCH_HOME="$ENG/models/torch" "$PY" -c "from beat_this.inference import load_checkpoint; load_checkpoint('final0'); from demucs.pretrained import get_model; get_model('htdemucs_6s')"
+            rm -rf ~/.cache/huggingface
+          else
+            echo "::error::No models available"; exit 1
+          fi
+          test -f "$ENG/models/muscriptor-medium/model.safetensors"
           du -sh "$ENG/models"/*
-          rm -rf ~/.cache/huggingface   # never ship or keep the token cache
 
       - name: Smoke test (classic engine on a generated clip)
         run: |
@@ -87,7 +95,7 @@ jobs:
           PYEOF
           "$PY" -m truemidi_engine.cli /tmp/smoke.wav --engine classic --out /tmp/smoke_out > /tmp/smoke.json
           "$PY" -c "import json; r=json.load(open('/tmp/smoke.json')); print(r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['parts']"
-          export TORCH_HOME="$ENG/models/torch"
+          export TORCH_HOME="$ENG/models/torch" HF_HUB_OFFLINE=1
           PYTHONFAULTHANDLER=1 "$PY" -X faulthandler -m truemidi_engine.cli /tmp/smoke.wav --engine muscriptor --model medium --out /tmp/smoke_out > /tmp/smoke2.json
           "$PY" -c "import json; r=json.load(open('/tmp/smoke2.json')); print('MuScriptor:', r['separation'], r['key']['key'], r['bpm'], [(p['name'], p['notes']) for p in r['parts']]); assert r['separation'].startswith('muscriptor') and r['parts']"
           rm -rf ~/Music/TrueMIDI /tmp/smoke_out
