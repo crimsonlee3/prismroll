@@ -810,7 +810,6 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 padding-left: 12px; padding-right: 12px; spacing: 6px;
                 HorizontalLayout { spacing: 6px; alignment: start; horizontal-stretch: 1;
-                    WIconButton { icon: "menu"; y: 13px; on: root.menu-open; clicked => { root.menu-open = !root.menu-open; } }
                     Rectangle { width: 30px; height: 30px; y: 14px; border-radius: 9px;
                         background: @linear-gradient(135deg, #9cc3ff 0%, #4a7fe0 100%);
                         Path { width: 30px; height: 30px; viewbox-width: 24; viewbox-height: 24;

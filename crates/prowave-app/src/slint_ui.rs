@@ -2626,9 +2626,10 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 crate::hosted_plugins::open_editor(fx.hosted, &title, fx.bypass);
                 return;
             }
-            // Only the approved round-3 faces (Channel EQ, Compressor) are drawn in Slint;
-            // every other effect opens its original egui window, unchanged (egui_host).
-            if !crate::slint_fx::is_channel_eq(fx) && fx.kind != prowave_engine::FxKind::Compressor {
+            // Every effect opens its egui window, the one Pro Wave had before the facelift
+            // (Traven: the stock plug-ins, Channel EQ and Compressor included, keep the look
+            // that was built for them).
+            if s.app.is_some() {
                 let _ = &track_name;
                 if let Some(app) = s.app.as_mut() {
                     let ti = if strip < 0 { crate::mixer::MASTER_STRIP } else { strip as usize };
