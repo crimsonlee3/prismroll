@@ -123,7 +123,19 @@ pub fn update(rec: &mut Recorder, p: &mut Project, input: &[LiveNote]) -> Outcom
     }
     match (rec.target, want) {
         (None, false) => Outcome::Nothing,
-        (None, true) => start(rec, p, pedal_before),
+        (None, true) => {
+            let outcome = start(rec, p, pedal_before);
+            // The frame the count-in ends is the frame bar 1 begins: the notes that arrive
+            // with it (the downbeat chord, played exactly as the last click sounds) belong in
+            // the new region, at its start. Starting and returning would drop them — that is
+            // the first bar of an after-count-in take going missing.
+            if let Some((t, r)) = rec.target {
+                if is_recording_region(p, t, r) {
+                    record(rec, p, t, r, input);
+                }
+            }
+            outcome
+        }
         (Some(_), false) => finish(rec, p),
         (Some((t, r)), true) => {
             // The region being recorded has a name that starts with `*`. If it is not there
@@ -869,6 +881,40 @@ mod tests {
         assert_eq!(region.notes[0].pitch, 60);
         assert_eq!(p.song_rev, rev + 1);
         assert_eq!(capture(&mut rec, &mut p), None, "captured once");
+    }
+
+    #[test]
+    fn a_note_played_as_the_count_in_ends_is_kept() {
+        // The downbeat of bar 1 arrives in the frame the count-in stops being counted in;
+        // starting the region and returning used to drop that frame's notes, so a take
+        // recorded after a count-in began a note (or a whole chord) short.
+        let mut p = project();
+        let mut rec = Recorder::default();
+        p.recording = true;
+        p.playing = true;
+        p.position_beats = 0.0;
+        p.counting_in = true;
+        assert_eq!(update(&mut rec, &mut p, &[on(60)]), Outcome::Nothing);
+        assert!(!rec.active(), "still counting in");
+
+        // The count-in is over: the same frame carries the downbeat note.
+        p.counting_in = false;
+        assert!(matches!(
+            update(&mut rec, &mut p, &[on(60)]),
+            Outcome::Started(..)
+        ));
+        let region = &p.tracks[0].regions[0];
+        assert_eq!(region.notes.len(), 1, "the downbeat was recorded");
+        assert_eq!(region.notes[0].pitch, 60);
+        assert_eq!(region.notes[0].start, 0.0);
+
+        // And the rest of the bar follows into the same region.
+        p.position_beats = 1.0;
+        assert_eq!(
+            update(&mut rec, &mut p, &[off(60)]),
+            Outcome::Nothing
+        );
+        assert_eq!(p.tracks[0].regions[0].notes[0].len, 1.0);
     }
 
     #[test]
