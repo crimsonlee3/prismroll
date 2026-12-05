@@ -133,10 +133,13 @@ def search_roots() -> list[Path]:
     return roots + [Path.home()]
 
 
-def priority_dirs(flp: Path, roots: list[Path]) -> list[Path]:
+def priority_dirs(flp: Path, roots: list[Path], configured: list[Path] | None = None) -> list[Path]:
     """Where to look by file name when a stored sample path is stale: the project's own folder
-    first, then FL's own folders (Image-Line / FL Studio user data) on every drive."""
+    first, then the user's chosen FL/sample folders, then common FL locations on every drive."""
     dirs = [flp.parent]
+    for d in configured or []:
+        if d.is_dir() and d not in dirs:
+            dirs.append(d)
     for r in roots:
         for rel in ("Image-Line", "FL Studio", "Documents/Image-Line", "C Drive DownLoads", "Downloads",
                     "More Downloads", "Google Downloads", "ALL POWERFUL", "Samples", "Sample Packs", "Drum Kits"):
@@ -176,11 +179,13 @@ def au_inventory_file() -> Path:
 
 
 def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda stage, detail="", pct=None: None) -> tuple[bool, str]:
-    import subprocess, zipfile, shutil, json
+    import subprocess, zipfile, shutil, json, hashlib
     pkg_dir.mkdir(parents=True, exist_ok=True)
     # Scratch work on the Mac's internal SSD (much faster than NTFS-for-Mac drives); deleted after each song.
     work_root = Path.home() / "Library" / "Caches" / "FL2Logic"
     roots = search_roots()
+    configured = [d for p in load_settings().get("search_dirs", [])
+                  if (d := Path(p).expanduser()).is_dir()]
     cmd = [sys.executable, str(FLPACK), str(flp), "--out", str(pkg_dir)]
     for r in roots:
         cmd += ["--root", str(r)]
@@ -189,9 +194,11 @@ def convert_one(flp: Path, out_dir: Path, pkg_dir: Path, log, progress=lambda st
             cmd += ["--letter", f"F={r.name}"]
         if r.name == "Ultimate Powerful":
             cmd += ["--letter", f"A={r.name}"]
-    for d in priority_dirs(flp, roots):
+    for d in priority_dirs(flp, roots, configured):
         cmd += ["--priority", str(d)]
-    cmd += ["--index-cache", str(Path.home() / "Library" / "Caches" / "FL2Logic" / "sample-index.json")]
+    # A folder-specific cache prevents an old index from hiding newly selected search folders.
+    cache_key = hashlib.sha1("\n".join(map(str, configured)).encode()).hexdigest()[:10]
+    cmd += ["--index-cache", str(Path.home() / "Library" / "Caches" / "FL2Logic" / f"sample-index-{cache_key}.json")]
     log.write(f"\n== {flp}\n$ {' '.join(cmd)}\n"); log.flush()
     progress("Gathering samples", "reading the project and finding its samples on your drives", 2)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

@@ -11,10 +11,12 @@ from tkinter import filedialog, ttk
 def run(app):
     root = tk.Tk()
     root.title("FL2Logic — FL Studio → Logic Pro")
-    root.geometry("900x560")
+    root.geometry("900x620")
     st = app.load_settings()
     pkg_var = tk.StringVar(value=st.get("packages_dir", ""))
     out_var = tk.StringVar(value=st.get("output_dir", ""))
+    search_dirs = list(dict.fromkeys(str(Path(p).expanduser()) for p in st.get("search_dirs", [])))
+    search_var = tk.StringVar()
     step_var = tk.StringVar(value="Add FL projects, choose folders, then press Start.")
     q: "queue.Queue" = queue.Queue()
     items: dict[str, Path] = {}
@@ -68,11 +70,60 @@ def run(app):
         ttk.Button(ff, text="Change…", command=lambda: var.set(filedialog.askdirectory(title=title) or var.get())).grid(row=r, column=2)
     folder_row(0, "FL packages (keep on external drive):", pkg_var, "Where to keep FL packages")
     folder_row(1, "Logic projects go to:", out_var, "Where the Logic projects go")
+    def refresh_search_summary():
+        if not search_dirs:
+            search_var.set("Not set — automatic common locations only")
+        elif len(search_dirs) == 1:
+            search_var.set(search_dirs[0])
+        else:
+            search_var.set(f"{len(search_dirs)} folders — " + "; ".join(search_dirs))
+
+    def edit_search_folders(first_run=False):
+        w = tk.Toplevel(root)
+        w.title("FL Studio file locations")
+        w.geometry("720x390")
+        w.transient(root)
+        w.grab_set()
+        intro = ("Tell FL2Logic where you keep FL Studio projects, samples, recordings, and sample packs.\n"
+                 "Every folder listed here is searched recursively when an FL project refers to a missing file.")
+        if first_run:
+            intro = "First-time setup\n\n" + intro
+        ttk.Label(w, text=intro, padding=10, justify="left").pack(anchor="w")
+        box = tk.Listbox(w, height=10, selectmode="extended")
+        box.pack(fill="both", expand=True, padx=10)
+        for p in search_dirs:
+            box.insert("end", p)
+
+        buttons = ttk.Frame(w, padding=10); buttons.pack(fill="x")
+        def add_folder():
+            p = filedialog.askdirectory(parent=w, title="Choose a folder containing FL Studio files or samples")
+            if p and p not in box.get(0, "end"):
+                box.insert("end", p)
+        def remove_selected():
+            for i in reversed(box.curselection()):
+                box.delete(i)
+        def save_and_close():
+            search_dirs[:] = list(box.get(0, "end"))
+            st["search_dirs"] = search_dirs
+            app.save_settings(st)
+            refresh_search_summary()
+            w.destroy()
+        ttk.Button(buttons, text="Add folder…", command=add_folder).pack(side="left")
+        ttk.Button(buttons, text="Remove selected", command=remove_selected).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Save", command=save_and_close).pack(side="right")
+        if first_run:
+            ttk.Button(buttons, text="Not now", command=w.destroy).pack(side="right", padx=6)
+            w.after(100, add_folder)
+
+    ttk.Label(ff, text="Folders to search for FL files:").grid(row=2, column=0, sticky="w", pady=(4, 0))
+    ttk.Entry(ff, textvariable=search_var, width=80, state="readonly").grid(row=2, column=1, sticky="we", padx=6, pady=(4, 0))
+    ttk.Button(ff, text="Set folders…", command=edit_search_folders).grid(row=2, column=2, pady=(4, 0))
+    refresh_search_summary()
     RATES = {"48 kHz (recommended for mixing)": "48000", "44.1 kHz": "44100", "Match the song (most-used rate)": "auto"}
     rate_var = tk.StringVar(value=next((k for k, v in RATES.items() if v == str(st.get("sample_rate", "48000"))), "48 kHz (recommended for mixing)"))
-    ttk.Label(ff, text="Logic project sample rate:").grid(row=2, column=0, sticky="w", pady=(4, 0))
+    ttk.Label(ff, text="Logic project sample rate:").grid(row=3, column=0, sticky="w", pady=(4, 0))
     rate_box = ttk.Combobox(ff, textvariable=rate_var, values=list(RATES), state="readonly", width=34)
-    rate_box.grid(row=2, column=1, sticky="w", padx=6, pady=(4, 0))
+    rate_box.grid(row=3, column=1, sticky="w", padx=6, pady=(4, 0))
     def save_rate(_e=None):
         st.update(sample_rate=RATES[rate_var.get()]); app.save_settings(st)
     rate_box.bind("<<ComboboxSelected>>", save_rate)
@@ -80,8 +131,10 @@ def run(app):
     def save_copy():
         st.update(copy_plugin_settings=bool(copy_var.get())); app.save_settings(st)
     ttk.Checkbutton(ff, text="Copy my FL plugin settings into Logic (off = plugins load at default settings)",
-                    variable=copy_var, command=save_copy).grid(row=3, column=1, sticky="w", padx=6, pady=(4, 0))
+                    variable=copy_var, command=save_copy).grid(row=4, column=1, sticky="w", padx=6, pady=(4, 0))
     ff.columnconfigure(1, weight=1)
+    if "search_dirs" not in st:
+        root.after(200, lambda: edit_search_folders(first_run=True))
 
     # --- progress
     pf = ttk.Frame(root, padding=(8, 0, 8, 8)); pf.pack(fill="x")
