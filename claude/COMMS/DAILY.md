@@ -286,3 +286,29 @@ DECISIONS NEEDED
 1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — and it would let me put DAILY/QC-AUDIT back on the branch that actually ships.
 2. **QC the 0.5.x line before further features?** Recommend yes — eighteen ungated builds and five unheard DSP units.
 3. **Where does KARDEAA run**, and **what should KARDEAA 73 sound like?** Both still block that programme.
+
+## 2026-12-05T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **The delivery session resumed and is doing the perf work** — but its commits are **local only**. `pw-delivery` holds **5 unpushed commits** on top of `origin/delivery/main` (`55c08f9`), HEAD `91f81f7` **0.5.12**, written 4 Dec 19:45:
+  - `8e37eba` Engine: **strips run a block at a time** (block strips, steps 2–4)
+  - `31189b0` Engine: **spread the complex strips over worker threads** — *this is the multi-core graph*
+  - `84d520e` Settings: **Processing Threads** chooses the strips' thread count
+  - `077772a` Engine: **time the stages of a callback**, reported in `--bench-song`
+  - `91f81f7` 0.5.12
+- That is exactly the step-2 perf programme this office specified in `docs/PERF-STEP1.md` (live-track buffer shipped earlier; multi-core next). No measurements are on the remote yet, so the CPU claim is **unverified**.
+- Worktree clean, so nothing is sitting as uncommitted work — but **5 commits of the most important engine change in months are not on any remote**.
+- No new builds since 0.5.11 (2 Dec 20:39).
+
+**ISSUES**
+- **Unpushed work is the new top risk**: 0.5.12 + the multi-core engine exist only on this disk, one `rm -rf` or disk failure from gone. Push is the fix and it costs nothing.
+- **Ownership gap, day five** (230 commits; `pro-wave` documentation-only).
+- **Eighteen ungated builds** (0.4.3 → 0.5.11); last signed artefact build 45. The delivery branch's own `QC-AUDIT.md` and `DAILY.md` are still frozen at build 45 / 23 Nov.
+- **Perf change is untested by this office**: worker threads introduced into the DSP path with no null test reported, no CPU numbers on the remote, and the class of bug it can produce (races, dropouts) is the expensive kind.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; five DSP units unheard (De-esser, Spreader, four round-3).
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Push `pw-delivery` to `delivery/main` now** — 5 commits including the multi-core engine are unsaved to the remote. Recommend yes, immediately; this office can push it if you authorise.
+2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
+3. **QC the 0.5.x line, with the threaded engine as the priority** (null test + CPU numbers) **before more features?** Recommend yes.
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
