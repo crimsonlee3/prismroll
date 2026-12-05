@@ -1151,6 +1151,8 @@ fn strip_row(
         input_name: Default::default(),
         input_kind: 0,
         width: 0.0,
+        kind_text: Default::default(),
+        full_name: name.into(),
         can_freeze: false,
         frozen: false,
         stereo: !mono,
@@ -1315,6 +1317,19 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
                 _ => (String::new(), 0),
             };
             row.input_name = input_name.into();
+            // What the strip is, on its name plate; an Aux (bus return) strip gets the bus colour
+            // so buses read at a glance.
+            row.kind_text = match t.kind {
+                TrackKind::Aux => format!("BUS {}", p.aux_bus_of(i)),
+                TrackKind::Instrument => "INST".to_string(),
+                TrackKind::Drummer => "DRUM".to_string(),
+                TrackKind::Audio => "AUDIO".to_string(),
+                _ => String::new(),
+            }
+            .into();
+            if t.kind == TrackKind::Aux {
+                row.colour = Color::from_rgb_u8(0x2e, 0xc4, 0xb6);
+            }
             row.width = lv.width.get(i).copied().unwrap_or(0.0);
             row.input_kind = input_kind;
             row.can_freeze = matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer);
@@ -3513,7 +3528,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_pick_output(move |strip| open_route(&st, &weak, strip, RouteKind::Output));
         let st = state.clone();
         let weak = ui.as_weak();
-        ui.on_add_send(move |strip| open_route(&st, &weak, strip, RouteKind::Send));
+        ui.on_add_send(move |strip| { let _ = RouteKind::Send; let at = weak.upgrade().map_or((200.0, 200.0), |u| (u.get_click_x(), u.get_click_y())); if let Ok(mut s) = st.try_borrow_mut() { if strip >= 0 { s.strip_widget = Some(StripWidget { strip: strip as usize, which: 5, rect: egui::Rect::from_min_size(egui::pos2(at.0, at.1), egui::vec2(96.0, 16.0)), frames: 0, opened: false }); } } });
     }
 
     // ---- arrangement: pick a region and drag it (Team B, first slice)
@@ -4231,6 +4246,22 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             if let Some(w) = &s.picker {
                 w.set_strip_name(name.into());
                 let _ = w.show();
+            }
+        });
+    }
+
+    // ---- rename a track from its strip's name plate (double-click)
+    {
+        let st = state.clone();
+        ui.on_strip_rename(move |strip, name| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                let name = name.trim();
+                if let (Some(t), false) = (s.project.tracks.get_mut(strip.max(0) as usize), name.is_empty()) {
+                    t.name = name.to_string();
+                    s.history.record(&s.project);
+                    s.tracks_dirty = true;
+                }
             }
         });
     }
@@ -5599,6 +5630,18 @@ fn draw_strip_widget(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState,
                     crate::mixer::output_slot(ui, &g, rect, p, v, i, "St Out", id, &mut nav);
                 }
                 3 => crate::mixer::group_slot(ui, &g, rect, p, i, id),
+                5 => {
+                    // A new send: the egui strip's empty send slot, whose menu lists the buses.
+                    let aux_buses: Vec<u16> = (0..p.tracks.len())
+                        .filter(|&j| p.tracks[j].kind == TrackKind::Aux)
+                        .map(|j| p.aux_bus_of(j))
+                        .collect();
+                    let used = p.tracks[i].sends.iter().filter(|x| x.bus.is_some()).count();
+                    let mut nav = None;
+                    let top = rect.top() - used as f32 * 17.0;
+                    let area = egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(rect.width(), (used + 1) as f32 * 17.0));
+                    crate::mixer::send_slots(ui, &g, area, top, used + 1, &mut p.tracks[i].sends, i, v, id, false, &aux_buses, &mut nav);
+                }
                 _ => crate::mixer::automation_slot(ui, &g, rect, p, v, i, id),
             }
         });

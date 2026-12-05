@@ -1801,7 +1801,7 @@ pub mod panel_prefs {
 /// `x`, `w` and `top` place the rows (see [`Rows`]).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn send_slots(
+pub(crate) fn send_slots(
     ui: &Ui,
     g: &Painter,
     area: Rect,
