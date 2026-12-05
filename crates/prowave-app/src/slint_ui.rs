@@ -99,6 +99,34 @@ struct State {
     egui_ui: Option<Box<crate::UiState>>,
     egui_wins: Vec<EguiWin>,
     egui_next_id: u64,
+    /// The egui app itself (embed.rs), drawing into the transparent layer over the window.
+    app: Option<Box<crate::App>>,
+    overlay: Option<crate::egui_host::EguiHost>,
+    overlay_rects: Vec<egui::Rect>,
+    overlay_popup_open: bool,
+    /// The insert-slot menu opened from a Slint strip, drawn by egui at the click.
+    slot_popup: Option<SlotPopup>,
+    strip_widget: Option<StripWidget>,
+    /// Where the last strip click was (window points), for the menus it opens.
+    click_pos: (f32, f32),
+}
+
+/// An egui strip slot (Setting, Input/Instrument, Output, Group, Automation) drawn over the
+/// Slint one and clicked for the user, so its own menu opens exactly as it did.
+struct StripWidget {
+    strip: usize,
+    which: i32,
+    rect: egui::Rect,
+    frames: u32,
+    opened: bool,
+}
+
+struct SlotPopup {
+    strip: i32,
+    slot: Option<usize>,
+    at: egui::Pos2,
+    search: String,
+    frames: u32,
 }
 
 /// What an egui-hosted window shows.
@@ -1115,6 +1143,11 @@ fn strip_row(
         menu_slot,
         comp_name: Default::default(),
         eq_path: Default::default(),
+        input_name: Default::default(),
+        input_kind: 0,
+        can_freeze: false,
+        frozen: false,
+        stereo: !mono,
         out_name: out_name.into(),
         sends: ModelRc::new(VecModel::from(sends)),
         group_name: group_name.into(),
@@ -1263,6 +1296,22 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
                 .map(|fx| crate::slint_fx::curve_in(&fx.params, 12.0, s.sample_rate, 250.0))
                 .unwrap_or_default()
                 .into();
+            let (input_name, input_kind) = match t.kind {
+                TrackKind::Instrument => (
+                    match t.plugin_instrument {
+                        Some(n) => crate::hosted_plugins::name(n).to_string(),
+                        None => t.instrument.unwrap_or("").to_string(),
+                    },
+                    1,
+                ),
+                TrackKind::Drummer => (t.instrument.unwrap_or("").to_string(), 1),
+                TrackKind::Audio => (crate::audio_rec::input_label(t.input), 2),
+                _ => (String::new(), 0),
+            };
+            row.input_name = input_name.into();
+            row.input_kind = input_kind;
+            row.can_freeze = matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer);
+            row.frozen = crate::freeze::strip_state(p, i).frozen;
             row.comp_name = t
                 .inserts
                 .iter()
@@ -1278,7 +1327,7 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         -1,
         "Stereo Out",
         Color::from_rgb_u8(0x8f, 0x7b, 0xff),
-        false,
+        p.master_format() == crate::channel_format::ChannelFormat::Mono,
         true,
         plugs_of(&p.master_inserts, hosted_name),
         lin_to_db(p.master_vol).max(-60.0),
@@ -1950,6 +1999,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         egui_ui: None,
         egui_wins: Vec::new(),
         egui_next_id: 1,
+        app: None,
+        overlay: None,
+        overlay_rects: Vec::new(),
+        overlay_popup_open: false,
+        slot_popup: None,
+        strip_widget: None,
+        click_pos: (200.0, 200.0),
         groups_window: None,
         route_picker: None,
         route_target: None,
@@ -2016,6 +2072,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let weak = ui.as_weak();
         ui.on_open_settings(move || {
             let mut s = st.borrow_mut();
+            // The egui app's own Settings (every page, as before).
+            if let Some(app) = s.app.as_mut() {
+                app.ui.settings_tab = Some(crate::project_settings::SettingsTab::General);
+                return;
+            }
             if s.settings.is_none() {
                 let Ok(w) = SettingsWindow::new() else { return };
                 // The Slint windows share one Theme global per window; copy the look.
@@ -2568,8 +2629,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             // Only the approved round-3 faces (Channel EQ, Compressor) are drawn in Slint;
             // every other effect opens its original egui window, unchanged (egui_host).
             if !crate::slint_fx::is_channel_eq(fx) && fx.kind != prowave_engine::FxKind::Compressor {
-                let title = format!("{} · {track_name}", fx.kind.name());
-                open_egui_window(&st, s, EguiKind::Fx { strip, slot }, title, 1300.0, 900.0);
+                let _ = &track_name;
+                if let Some(app) = s.app.as_mut() {
+                    let ti = if strip < 0 { crate::mixer::MASTER_STRIP } else { strip as usize };
+                    app.ui.mixer.fx_window = Some((ti, slot));
+                }
                 return;
             }
             if crate::slint_fx::is_channel_eq(fx) {
@@ -3927,6 +3991,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let st = state.clone();
         ui.on_open_groups(move || {
             let mut s = st.borrow_mut();
+            // The egui app's own Groups window.
+            if let Some(app) = s.app.as_mut() {
+                app.ui.show_groups = true;
+                return;
+            }
             if s.groups_window.is_none() {
                 let Ok(w) = GroupsWindow::new() else { return };
                 apply_look_groups(&w, s.look);
@@ -4007,7 +4076,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_insert_menu(move |strip, slot| {
             if let Ok(mut s) = st.try_borrow_mut() {
                 let slot = Some(slot.max(0) as usize);
-                open_egui_window(&st, &mut s, EguiKind::Picker { strip, slot, search: String::new() }, "Audio FX".into(), 620.0, 520.0);
+                let at = egui::pos2(s.click_pos.0, s.click_pos.1);
+                s.slot_popup = Some(SlotPopup { strip, slot, at, search: String::new(), frames: 0 });
             }
         });
         let st = state.clone();
@@ -4065,10 +4135,10 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let weak = ui.as_weak();
         ui.on_add_insert(move |strip| {
             let mut s = st.borrow_mut();
-            // The original picker: manufacturers, then their plug-ins (egui_host).
-            if !s.egui_wins.is_empty() || strip > -1000 {
-                let title = "Add Plug-in".to_string();
-                open_egui_window(&st, &mut s, EguiKind::Picker { strip, slot: None, search: String::new() }, title, 620.0, 520.0);
+            // The original picker: manufacturers, then their plug-ins, as the egui slot menu.
+            if strip > -1000 {
+                let at = egui::pos2(s.click_pos.0, s.click_pos.1);
+                s.slot_popup = Some(SlotPopup { strip, slot: None, at, search: String::new(), frames: 0 });
                 return;
             }
             let name = if strip < 0 {
@@ -4154,6 +4224,108 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- the egui strip controls the round-3 strip keeps (Setting, A, Input, Output, Group,
+    // Automation, format, Freeze, Bnc): they run the egui mixer's own code.
+    {
+        let st = state.clone();
+        ui.on_strip_slot(move |strip, which, x, y, w, h| {
+            if strip < 0 {
+                return;
+            }
+            if let Ok(mut s) = st.try_borrow_mut() {
+                s.strip_widget = Some(StripWidget {
+                    strip: strip as usize,
+                    which,
+                    rect: egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)),
+                    frames: 0,
+                    opened: false,
+                });
+            }
+        });
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_strip_auto_gain(move |strip| {
+            let Ok(mut guard) = st.try_borrow_mut() else { return };
+            let s = &mut *guard;
+            let Some(app) = s.app.as_mut() else { return };
+            crate::mixer::auto_gain(&mut s.project, &mut app.ui.mixer, strip.max(0) as usize);
+            if let Some(note) = app.ui.mixer.notice.take() {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_status(note.into());
+                }
+            }
+            s.history.record(&s.project);
+            s.tracks_dirty = true;
+        });
+        let st = state.clone();
+        ui.on_strip_freeze(move |strip| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                if let Some(app) = s.app.as_mut() {
+                    app.ui.mixer.freeze_cmd = Some((strip.max(0) as usize, crate::freeze::FreezeCmd::Toggle));
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_strip_format(move |strip| {
+            use crate::channel_format::ChannelFormat;
+            let Ok(mut guard) = st.try_borrow_mut() else { return };
+            let s = &mut *guard;
+            let flip = |f: ChannelFormat| match f {
+                ChannelFormat::Mono => ChannelFormat::Stereo,
+                ChannelFormat::Stereo => ChannelFormat::Mono,
+            };
+            if strip < 0 {
+                let f = s.project.master_format();
+                s.project.output_format = Some(flip(f));
+            } else if let Some(t) = s.project.tracks.get_mut(strip as usize) {
+                if let Some(f) = t.channel_format() {
+                    t.format = Some(flip(f));
+                }
+            }
+            s.history.record(&s.project);
+            s.tracks_dirty = true;
+        });
+        let st = state.clone();
+        ui.on_strip_bounce(move || {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                if let Some(app) = s.app.as_mut() {
+                    app.ui.bounce_cmd = true;
+                }
+            }
+        });
+    }
+
+    // ---- the egui layer's input (embed.rs)
+    {
+        ui.set_menubar_h(crate::embed::menubar_height());
+        let st = state.clone();
+        ui.on_egui_pointer(move |kind, x, y, button, sh, c, m, a| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                if let Some(h) = s.overlay.as_mut() {
+                    h.pointer(kind, x, y, button, egui_mods(sh, c, m, a));
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_egui_wheel(move |dx, dy, sh, c, m, a| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                if let Some(h) = s.overlay.as_mut() {
+                    h.wheel(dx, dy, egui_mods(sh, c, m, a));
+                }
+            }
+        });
+        let st = state.clone();
+        ui.on_egui_key(move |text, pressed, sh, c, m, a| {
+            if let Ok(mut s) = st.try_borrow_mut() {
+                if let Some(h) = s.overlay.as_mut() {
+                    h.key(text.as_str(), pressed, egui_mods(sh, c, m, a));
+                    return true;
+                }
+            }
+            false
+        });
+    }
+
     // ---- the frame loop: push to the engine, pull the playhead and the meters back
     let strips = Rc::new(VecModel::<StripData>::default());
     ui.set_strips(ModelRc::from(strips.clone()));
@@ -4170,12 +4342,17 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             last = now;
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
+            // The egui app's frame: it syncs the engine, runs the transport, MIDI, recording,
+            // file commands and every egui window (embed.rs).
+            let app_ran = run_overlay(s, &ui);
             let n = s.project.tracks.len();
             let lv = match s.sync.as_mut() {
                 Some(sync) => {
-                    sync.sync(&mut s.project);
-                    // Effect settings go to the engine at once, as the egui window does.
-                    sync.sync_effects(&s.project);
+                    if !app_ran {
+                        sync.sync(&mut s.project);
+                        // Effect settings go to the engine at once, as the egui window does.
+                        sync.sync_effects(&s.project);
+                    }
                     Levels {
                         peaks: sync.track_meters(n),
                         rms: sync.track_rms(n),
@@ -4184,14 +4361,23 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                 }
                 None => {
-                    if s.project.playing {
+                    if s.project.playing && !app_ran {
                         let map = s.project.tempo_map();
                         s.project.position_beats = map.advance(s.project.position_beats, dt);
                     }
                     Levels { peaks: vec![], rms: vec![], gr: vec![], master: (0.0, 0.0) }
                 }
             };
-            pump_egui(s, &lv, &ui);
+            // Auto Gain's measurement, as the egui mixer keeps it (mixer.rs).
+            if let Some(app) = s.app.as_mut() {
+                let v = &mut app.ui.mixer;
+                v.auto_hold_db.resize(s.project.tracks.len(), -120.0);
+                for (i, &(l, r)) in lv.rms.iter().enumerate().take(s.project.tracks.len()) {
+                    let db = crate::mixer::lin_to_db(l.max(r));
+                    let hold = &mut v.auto_hold_db[i];
+                    *hold = (*hold - 0.02).max(db);
+                }
+            }
             // Open Channel EQ faces follow the project (automation, bypass from the strip).
             let mut e = 0;
             while e < s.eq_windows.len() {
@@ -4742,6 +4928,7 @@ fn same_egui_kind(a: &EguiKind, b: &EguiKind) -> bool {
     }
 }
 
+#[allow(dead_code)]
 fn open_egui_window(st: &Rc<RefCell<State>>, s: &mut State, kind: EguiKind, title: String, w: f32, h: f32) {
     if let Some(e) = s.egui_wins.iter_mut().find(|e| same_egui_kind(&e.kind, &kind)) {
         // The picker follows the strip it was opened from.
@@ -4800,6 +4987,7 @@ fn open_egui_window(st: &Rc<RefCell<State>>, s: &mut State, kind: EguiKind, titl
 
 /// One frame of every open egui window: run its drawing if something changed (input, an
 /// animation, live meters while playing), show the picture, and apply what the user chose.
+#[allow(dead_code)]
 fn pump_egui(s: &mut State, lv: &Levels, main: &MainWindow) {
     if s.egui_wins.is_empty() {
         return;
@@ -5014,4 +5202,265 @@ fn slot_menu(
         act = Some(SlotAct::Pick(pick));
     }
     act
+}
+
+
+// ---------------------------------------------------------------- the egui layer
+// One transparent layer over the whole main window, drawn by the egui app (embed.rs). Slint
+// only takes the pointer where egui draws (its windows, menus, the editor in the dock): the
+// rectangles go to `egui-rects`, and their TouchAreas forward the input here.
+
+/// Where the Slint layout leaves room for egui (window points); mirrors main.slint's layout.
+fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
+    let w = ui.window().size().to_logical(ui.window().scale_factor());
+    let (ww, wh) = (w.width, w.height);
+    let g = 10.0f32; // Theme.gutter
+    let mb = crate::embed::menubar_height();
+    let dock_h = ui.get_dock_h();
+    let show = ui.get_show_mixer();
+    let dock = ui.get_dock();
+    let dock_bottom = wh - g - 36.0 - g;
+    let dock_top = dock_bottom - dock_h;
+    let body_rect = egui::Rect::from_min_max(egui::pos2(g, dock_top + 46.0), egui::pos2(ww - g, dock_bottom - 1.0));
+    let tracks_top = g + mb + 58.0 + g + 46.0;
+    let tracks_bottom = if show && dock != 0 { dock_top - g } else if show { tracks_top } else { dock_bottom };
+    crate::embed::Layout {
+        editor: (show && dock == 1).then_some(body_rect),
+        lists: (show && dock == 2).then_some(body_rect),
+        body: egui::Rect::from_min_max(egui::pos2(g, tracks_top), egui::pos2(ww - g, tracks_bottom.max(tracks_top + 1.0))),
+    }
+}
+
+/// One frame of the egui app; returns whether it ran (and so already synced the engine).
+fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
+    if s.app.is_none() {
+        crate::fx_ui::EMBEDDED_AT_ORIGIN.store(false, std::sync::atomic::Ordering::Relaxed);
+        let ppp = ui.window().scale_factor();
+        let size = ui.window().size().to_logical(ppp);
+        let host = crate::egui_host::EguiHost::new(size.width, size.height, ppp);
+        let app = crate::App::new_embedded(&host.ctx, s.project.clone());
+        s.overlay = Some(host);
+        s.app = Some(Box::new(app));
+    }
+    let lay = overlay_layout(ui);
+    let (Some(app), Some(host)) = (s.app.as_mut(), s.overlay.as_mut()) else { return false };
+    let ppp = ui.window().scale_factor().max(1.0);
+    let size = ui.window().size().to_logical(ppp);
+    host.ppp = ppp;
+    host.resize(size.width, size.height);
+    // The Slint side owns the project, engine, history and file path; the app borrows them
+    // for its frame.
+    std::mem::swap(&mut s.project, &mut app.project);
+    std::mem::swap(&mut s.sync, &mut app.sync);
+    std::mem::swap(&mut s.history, &mut app.history);
+    std::mem::swap(&mut s.path, &mut app.path);
+    app.project.selected_track = ui.get_selected().max(0) as usize;
+    if s.sel_track >= 0 && s.sel_region >= 0 {
+        app.ui.tracks.selected = Some((s.sel_track as usize, s.sel_region as usize));
+    }
+    crate::embed::set_layout(Some(lay));
+    let mut act = None;
+    let click = egui::pos2(ui.get_click_x(), ui.get_click_y());
+    let popup = &mut s.slot_popup;
+    let widget = s.strip_widget.as_ref().map(|w| (w.strip, w.which, w.rect));
+    let rects_before = s.overlay_rects.len();
+    let out = host.pass(|ui| {
+        app.frame_ui(ui);
+        if let Some(pop) = popup.as_mut() {
+            if pop.frames == 0 {
+                pop.at = click;
+            }
+            pop.frames += 1;
+            let p = &app.project;
+            let have = pop.slot.and_then(|k| insert_ref(p, pop.strip, k).copied());
+            let count = if pop.strip < 0 {
+                p.master_inserts.len()
+            } else {
+                p.tracks.get(pop.strip as usize).map_or(0, |t| t.inserts.len())
+            };
+            let area = egui::Area::new(egui::Id::unique("slint-slot-menu"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pop.at)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::menu(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(170.0);
+                        ui.set_max_width(260.0);
+                        act = slot_menu(ui, have.as_ref(), pop.slot.unwrap_or(0), count, &mut pop.search).map(|a| (pop.strip, pop.slot, a));
+                    });
+                });
+            // A click outside the menu (and its submenus) closes it, as egui's popups do.
+            let clicked_out = ui.input(|i| i.pointer.any_pressed())
+                && !ui.ctx().is_pointer_over_egui()
+                || (ui.input(|i| i.pointer.any_pressed())
+                    && ui.input(|i| i.pointer.interact_pos())
+                        .is_some_and(|pt| !area.response.rect.contains(pt))
+                    && !egui::Popup::is_any_open(ui.ctx()));
+            if (clicked_out && pop.frames > 2) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                *popup = None;
+            }
+        }
+        if let Some(wd) = widget {
+            draw_strip_widget(ui, &mut app.project, &mut app.ui, wd);
+        }
+    });
+    crate::embed::set_layout(None);
+    let rects = crate::embed::hit_rects(&host.ctx, &lay, &app.ui);
+    // An egui strip slot: drawn over the Slint one; the first frames click it for the user,
+    // then it stays while its menu (or the window it opened) is up.
+    if let Some(wd) = s.strip_widget.as_mut() {
+        wd.frames += 1;
+        let c = wd.rect.center();
+        match wd.frames {
+            2 => host.pointer(0, c.x, c.y, 0, egui::Modifiers::default()),
+            3 => host.pointer(1, c.x, c.y, 0, egui::Modifiers::default()),
+            4 => host.pointer(2, c.x, c.y, 0, egui::Modifiers::default()),
+            _ => {}
+        }
+        let any_popup = egui::Popup::is_any_open(&host.ctx);
+        if any_popup {
+            wd.opened = true;
+        }
+        if wd.frames > 8 && !any_popup {
+            s.strip_widget = None;
+            host.mark_dirty();
+        }
+    }
+    let popup_open = egui::Popup::is_any_open(&host.ctx) || s.slot_popup.is_some();
+    std::mem::swap(&mut s.project, &mut app.project);
+    std::mem::swap(&mut s.sync, &mut app.sync);
+    std::mem::swap(&mut s.history, &mut app.history);
+    std::mem::swap(&mut s.path, &mut app.path);
+    if out.close {
+        let _ = slint::quit_event_loop();
+    }
+    if let Some(a) = act {
+        s.slot_popup.take();
+        apply_slot_act(s, ui, a);
+    }
+    // Paint when something changed: input, an animation, live meters, or the layer's shape.
+    let changed = rects.len() != rects_before || rects.iter().zip(&s.overlay_rects).any(|(a, b)| a != b);
+    let live = s.project.playing && !rects.is_empty();
+    let host = s.overlay.as_mut().expect("overlay");
+    if (out.wants_paint && !rects.is_empty()) || changed || live || s.overlay_rects.is_empty() && !rects.is_empty() {
+        let buf = host.paint(out);
+        ui.set_overlay(slint::Image::from_rgba8_premultiplied(buf));
+    }
+    if changed || popup_open != s.overlay_popup_open {
+        let model: Vec<EguiRect> = rects
+            .iter()
+            .map(|r| EguiRect { x: r.min.x, y: r.min.y, w: r.width(), h: r.height() })
+            .collect();
+        ui.set_egui_rects(ModelRc::new(VecModel::from(model)));
+        ui.set_egui_modal(popup_open);
+    }
+    s.overlay_rects = rects;
+    s.overlay_popup_open = popup_open;
+    s.tracks_dirty = true;
+    true
+}
+
+fn apply_slot_act(s: &mut State, main: &MainWindow, a: (i32, Option<usize>, SlotAct)) {
+    let (strip, slot, act) = a;
+    let mut open = None;
+    match act {
+        SlotAct::Open => open = slot,
+        SlotAct::Bypass => {
+            if let Some(k) = slot {
+                apply_insert_action(&mut s.project, strip, k, 0);
+            }
+        }
+        SlotAct::Remove => {
+            if let Some(k) = slot {
+                apply_insert_action(&mut s.project, strip, k, 2);
+            }
+        }
+        SlotAct::Move(d) => {
+            if let Some(k) = slot {
+                apply_insert_action(&mut s.project, strip, k, if d < 0 { 3 } else { 4 });
+            }
+        }
+        SlotAct::Pick(pick) => {
+            let insert = match pick {
+                crate::plugin_picker::Pick::Effect(kind) => crate::model::Insert::new(kind),
+                crate::plugin_picker::Pick::Plugin(id) => crate::model::Insert::new_plugin(id),
+                crate::plugin_picker::Pick::Hosted(info) => {
+                    crate::model::Insert::new_hosted(crate::hosted_plugins::add(&info, None))
+                }
+            };
+            let inserts = if strip < 0 {
+                &mut s.project.master_inserts
+            } else {
+                match s.project.tracks.get_mut(strip as usize) {
+                    Some(t) => &mut t.inserts,
+                    None => return,
+                }
+            };
+            match slot {
+                Some(k) if k < inserts.len() => {
+                    inserts[k] = insert;
+                    open = Some(k);
+                }
+                _ => {
+                    if inserts.len() >= prowave_engine::MAX_INSERTS {
+                        return;
+                    }
+                    inserts.push(insert);
+                    open = Some(inserts.len() - 1);
+                }
+            }
+        }
+    }
+    s.history.record(&s.project);
+    s.tracks_dirty = true;
+    if let Some(k) = open {
+        let weak = main.as_weak();
+        Timer::single_shot(std::time::Duration::from_millis(0), move || {
+            if let Some(m) = weak.upgrade() {
+                m.invoke_open_plug(strip, k as i32);
+            }
+        });
+    }
+}
+
+/// One egui strip slot, as mixer.rs draws it on the egui strip.
+fn draw_strip_widget(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState, (i, which, r): (usize, i32, egui::Rect)) {
+    if i >= p.tracks.len() {
+        return;
+    }
+    egui::Area::new(egui::Id::unique(("slint-strip-widget", i, which)))
+        .order(egui::Order::Middle)
+        .fixed_pos(r.min)
+        .show(ui.ctx(), |ui| {
+            let (rect, _) = ui.allocate_exact_size(r.size(), egui::Sense::hover());
+            let g = ui.painter().clone();
+            let id = egui::Id::unique(("slint-strip-slot", i, which));
+            let v = &mut s.mixer;
+            match which {
+                0 => crate::mixer::setting_menu(ui, rect, p, v, i, id),
+                1 => match p.tracks[i].kind {
+                    TrackKind::Audio => crate::mixer::input_slot(ui, &g, rect, p, &mut v.inputs, i, id),
+                    _ => crate::mixer::instrument_slot(
+                        ui,
+                        &g,
+                        rect,
+                        p,
+                        &mut v.instrument_search,
+                        &mut v.quick_sampler,
+                        &mut v.auto_sampler,
+                        &mut v.sampler_view,
+                        i,
+                        id,
+                        crate::mixer::slot_gray(),
+                        crate::palette::palette().text,
+                        &mut v.notice,
+                    ),
+                },
+                2 => {
+                    let mut nav = None;
+                    crate::mixer::output_slot(ui, &g, rect, p, v, i, "St Out", id, &mut nav);
+                }
+                3 => crate::mixer::group_slot(ui, &g, rect, p, i, id),
+                _ => crate::mixer::automation_slot(ui, &g, rect, p, v, i, id),
+            }
+        });
 }

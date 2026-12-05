@@ -36,6 +36,13 @@ fn settling(now: f64, changed_at: f64) -> bool {
 
 /// Sets egui's zoom for the current window size. Call once per frame.
 pub fn apply(ctx: &egui::Context, size: f32) {
+    // Inside the Slint front end egui's points must be the window's (embed.rs).
+    if crate::embed::layout().is_some() {
+        if (ctx.zoom_factor() - 1.0).abs() > 0.001 {
+            ctx.set_zoom_factor(1.0);
+        }
+        return;
+    }
     // The window's width at 100 %, from the scale this frame was laid out with (the zoom just
     // set takes effect next frame, so `zoom_factor()` would not match the window's size yet).
     let (width, now) = ctx.input(|i| {

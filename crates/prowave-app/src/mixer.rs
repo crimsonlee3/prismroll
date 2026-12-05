@@ -66,7 +66,7 @@ fn strip_bg() -> Color32 {
 fn slot_empty() -> Color32 {
     palette::palette().slot_e
 }
-fn slot_gray() -> Color32 {
+pub(crate) fn slot_gray() -> Color32 {
     palette::palette().ctrl
 }
 fn plugin_blue() -> Color32 {
@@ -2122,7 +2122,7 @@ fn crashed_note(plugin: u32) -> String {
 /// gain rather than the fader: that is a real gain stage for MIDI regions too, it leaves the
 /// fader free for mixing, and the arrangement's waveforms show the change (a thicker or
 /// thinner clip). Measured while playing; the app's meters carry the RMS.
-fn auto_gain(p: &mut Project, v: &mut MixerView, i: usize) {
+pub(crate) fn auto_gain(p: &mut Project, v: &mut MixerView, i: usize) {
     /// 0 VU, Logic's reference level.
     const TARGET_DB: f32 = -18.0;
     /// The most one press moves a track: enough for a quiet stem, not enough to wreck it.
@@ -2744,7 +2744,7 @@ fn mode_colour(mode: AutoMode, held: bool) -> Color32 {
 
 /// The strip's Automation slot: the mode, in its colour. Click to pick the mode or open the
 /// Automation editor.
-fn automation_slot(
+pub(crate) fn automation_slot(
     ui: &Ui,
     g: &Painter,
     r: Rect,
@@ -3885,7 +3885,7 @@ fn set_send_level(sends: &mut Vec<SendSlot>, bus: u16, db: f32) {
 /// (empty for none). Click to pick a mix group, make a new one, change what the group moves
 /// together, or pick one of the project's VCA tracks.
 /// A strip's Setting slot: copy, paste or clear what is on the strip.
-fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, id: egui::Id) {
+pub(crate) fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, id: egui::Id) {
     let resp = ui.interact(r, id, Sense::click());
     hover_wash(ui, r, &resp);
     egui::Popup::menu(&resp).show(|ui| {
@@ -3943,7 +3943,7 @@ fn fit_bus_menu<'a>(popup: egui::Popup<'a>, ctx: &egui::Context, left: f32) -> e
 /// slot is never dead. An Aux can now feed a bus as well as listen to one; a change that would
 /// close a bus loop is refused and the status line says so, instead of building a loop the
 /// engine would silently clear.
-fn output_slot(
+pub(crate) fn output_slot(
     ui: &Ui,
     g: &Painter,
     r: Rect,
@@ -4036,7 +4036,7 @@ fn output_slot(
 /// the plug-in's window, the installed instrument plug-ins by maker, and back to the built-in
 /// instrument.
 #[allow(clippy::too_many_arguments)]
-fn instrument_slot(
+pub(crate) fn instrument_slot(
     ui: &Ui,
     g: &Painter,
     r: Rect,
@@ -4305,7 +4305,7 @@ pub(crate) fn toggled_format(source: prowave_engine::InputSource) -> prowave_eng
     }
 }
 
-fn input_slot(
+pub(crate) fn input_slot(
     ui: &Ui,
     g: &Painter,
     r: Rect,
@@ -4450,7 +4450,7 @@ fn aux_input_slot(
     resp.on_hover_text(tr("Click to choose the bus this Aux listens to."));
 }
 
-fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui::Id) {
+pub(crate) fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui::Id) {
     let group = p.tracks[i].group.filter(|g| *g < p.groups.len());
     let name = match group {
         Some(g) => p.groups[g].name.clone(),

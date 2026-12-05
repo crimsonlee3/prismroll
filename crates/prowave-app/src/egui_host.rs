@@ -24,10 +24,23 @@ struct Tex {
     linear: bool,
 }
 
+pub struct PassOut {
+    shapes: Vec<egui::epaint::ClippedShape>,
+    ppp: f32,
+    free: Vec<TextureId>,
+    pub wants_paint: bool,
+    pub background: Color32,
+    /// The app asked to close its window (File > Quit, Cmd-Q).
+    pub close: bool,
+}
+
 pub struct EguiHost {
     pub ctx: egui::Context,
     textures: HashMap<TextureId, Tex>,
     events: Vec<Event>,
+    /// A release that came in the same frame as its press waits a frame, so a quick click
+    /// is seen as a press and then a release (egui's menus open on the press).
+    deferred: Vec<Event>,
     /// The canvas in points.
     pub size: Vec2,
     /// Pixels per point of the buffer (2 on a Retina screen).
@@ -48,6 +61,7 @@ impl EguiHost {
             ctx,
             textures: HashMap::new(),
             events: Vec::new(),
+            deferred: Vec::new(),
             size: Vec2::new(w, h),
             ppp: ppp.max(1.0),
             modifiers: Modifiers::default(),
@@ -85,8 +99,15 @@ impl EguiHost {
         match kind {
             0 => self.events.push(Event::PointerMoved(pos)),
             1 | 2 => {
-                self.events.push(Event::PointerMoved(pos));
-                self.events.push(Event::PointerButton { pos, button, pressed: kind == 1, modifiers: mods });
+                let ev = Event::PointerButton { pos, button, pressed: kind == 1, modifiers: mods };
+                let pressed_now = self.events.iter().any(|e| matches!(e, Event::PointerButton { pressed: true, .. }));
+                if kind == 2 && (pressed_now || !self.deferred.is_empty()) {
+                    self.deferred.push(Event::PointerMoved(pos));
+                    self.deferred.push(ev);
+                } else {
+                    self.events.push(Event::PointerMoved(pos));
+                    self.events.push(ev);
+                }
             }
             _ => self.events.push(Event::PointerGone),
         }
@@ -134,6 +155,16 @@ impl EguiHost {
 
     /// One pass of `draw`, painted into a buffer of `size * ppp` pixels.
     pub fn run(&mut self, background: Color32, draw: impl FnMut(&mut egui::Ui)) -> SharedPixelBuffer<Rgba8Pixel> {
+        let mut out = self.pass(draw);
+        out.background = background;
+        self.paint(out)
+    }
+
+    /// One pass of `draw` without painting: the caller decides from `wants_paint` (input
+    /// this frame, or egui asking for a repaint) whether the picture must be redrawn.
+    pub fn pass(&mut self, draw: impl FnMut(&mut egui::Ui)) -> PassOut {
+        let had_events = !self.events.is_empty();
+        let deferred = std::mem::take(&mut self.deferred);
         let mut raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.start.elapsed().as_secs_f64()),
@@ -149,26 +180,49 @@ impl EguiHost {
         crate::theme::apply_if_needed(&self.ctx);
         let mut out = self.ctx.run_ui(raw, draw);
         self.cursor = out.platform_output.cursor_icon;
-        self.dirty = out
+        let repaint = out
             .viewport_output
             .get(&egui::ViewportId::ROOT)
             .is_some_and(|v| v.repaint_delay < std::time::Duration::from_millis(100));
+        let close = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)));
+        let textures_changed = !out.textures_delta.set.is_empty();
         for (id, deltas) in std::mem::take(&mut out.textures_delta.set) {
             for d in deltas {
                 self.apply_texture(id, d);
             }
         }
-        let prims = self.ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+        self.events.extend(deferred);
+        if !self.events.is_empty() {
+            self.dirty = true;
+        }
+        let free: Vec<TextureId> = std::mem::take(&mut out.textures_delta.free).into_iter().collect();
+        let wants_paint = had_events || repaint || textures_changed || self.dirty;
+        self.dirty = !self.events.is_empty();
+        PassOut {
+            shapes: std::mem::take(&mut out.shapes),
+            ppp: out.pixels_per_point,
+            free,
+            wants_paint,
+            background: Color32::TRANSPARENT,
+            close,
+        }
+    }
+
+    pub fn paint(&mut self, out: PassOut) -> SharedPixelBuffer<Rgba8Pixel> {
+        let prims = self.ctx.tessellate(out.shapes, out.ppp);
         let pw = (self.size.x * self.ppp).round().max(1.0) as u32;
         let ph = (self.size.y * self.ppp).round().max(1.0) as u32;
         let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(pw, ph);
         {
             let px = buf.make_mut_slice();
-            let bg = Rgba8Pixel { r: background.r(), g: background.g(), b: background.b(), a: background.a() };
-            px.fill(bg);
-            self.paint(px, pw as usize, ph as usize, out.pixels_per_point, &prims);
+            let b = out.background;
+            px.fill(Rgba8Pixel { r: b.r(), g: b.g(), b: b.b(), a: b.a() });
+            self.paint_into(px, pw as usize, ph as usize, out.ppp, &prims);
         }
-        for id in std::mem::take(&mut out.textures_delta.free) {
+        for id in out.free {
             self.textures.remove(&id);
         }
         buf
@@ -197,7 +251,7 @@ impl EguiHost {
         }
     }
 
-    fn paint(&self, px: &mut [Rgba8Pixel], pw: usize, ph: usize, ppp: f32, prims: &[ClippedPrimitive]) {
+    fn paint_into(&self, px: &mut [Rgba8Pixel], pw: usize, ph: usize, ppp: f32, prims: &[ClippedPrimitive]) {
         for cp in prims {
             let Primitive::Mesh(mesh) = &cp.primitive else { continue };
             let tex = self.textures.get(&mesh.texture_id);

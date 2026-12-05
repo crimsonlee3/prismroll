@@ -63,6 +63,7 @@ mod slint_fx;
 mod slint_ui;
 #[cfg(feature = "slint-ui")]
 mod egui_host;
+mod embed;
 mod model;
 mod mtc_in;
 mod musical_typing;
@@ -1601,6 +1602,65 @@ fn mic_probe(app: &mut App, ctx: &egui::Context) {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame_ui(ui);
+    }
+
+    fn on_exit(&mut self) {
+        self.exit();
+    }
+}
+
+impl App {
+    /// The egui app for the Slint front end (`embed`): the same state the window app starts
+    /// with, around a project and engine the Slint side owns (swapped in for each frame).
+    #[cfg(feature = "slint-ui")]
+    fn new_embedded(ctx: &egui::Context, project: Project) -> App {
+        hosted_plugins::set_repaint(ctx);
+        let mut ui = UiState::new();
+        ui.audio_prefs = audio_prefs::AudioPrefs::load();
+        ui.mixer.height = mixer::panel_prefs::PanelPrefs::load().height;
+        let mut app = App {
+            saved: file_commands::content(&project),
+            watchdog: recovery::Watchdog::default(),
+            snapshots: recovery::Snapshots::default(),
+            history: undo::History::new(&project),
+            project,
+            ui,
+            sync: None,
+            bounce: None,
+            region_bounce: None,
+            path: None,
+            native_menu: None,
+            bench: None,
+            play_bench: None,
+            shots: None,
+            shot: None,
+            shot_exit: std::sync::Arc::new(std::sync::atomic::AtomicI32::new(0)),
+            frames_since_record: 0,
+            midi: Some(midi_in::MidiIn::new()),
+            midi_out: None,
+            mtc_in: Some(mtc_in::MtcIn::new(ctx.clone())),
+            clock_in: clock_in::ClockIn::default(),
+            clock_follow: clock_follow::ClockFollower::default(),
+            chase: mtc_in::Chase::default(),
+            updater: updater::Updater::new(),
+            watched_analyzer: None,
+        };
+        if let Some(notice) = hosted_plugins::recover_load_guard() {
+            app.ui.status = Some(notice);
+        }
+        app.ui.update_auto = updater::auto_enabled();
+        app.updater.check_at_startup();
+        app.ui.piano.truemidi_engine.start_at_launch();
+        #[cfg(target_os = "macos")]
+        {
+            app.native_menu = Some(native_menu::NativeMenu::install(ctx));
+        }
+        app
+    }
+
+    /// One frame of the whole app (the window's `ui`, and the Slint front end's egui layer).
+    fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         #[cfg(debug_assertions)]
         if std::env::var_os("PROWAVE_MIC_PROBE").is_some() {
@@ -1931,114 +1991,122 @@ impl eframe::App for App {
         let p = &mut self.project;
         let s = &mut self.ui;
 
-        top_bar(ui, p, s);
-        // Handoff §1: the control bar is 54 px tall, in the palette's `bar` colour.
-        egui::Panel::top("control")
-            .exact_size(54.0)
-            .frame(egui::Frame::new().fill(crate::palette::palette().bar))
-            .show(ui, |ui| transport::control_bar(ui, p, s, master_peaks));
-        if s.show_library {
-            // Handoff §1: the Library is 232 px wide.
-            egui::Panel::left("library")
-                .exact_size(232.0)
-                .frame(egui::Frame::new())
-                .show(ui, |ui| library::show(ui, p, s));
-        }
-        if s.show_inspector {
-            egui::Panel::left("inspector")
-                .exact_size(inspector::WIDTH)
-                .frame(egui::Frame::new())
-                .show(ui, |ui| inspector::show(ui, p, s, &meters));
-        }
-        if s.show_toolbar {
-            egui::Panel::top("toolbar")
-                .exact_size(side_panes::TOOLBAR_HEIGHT)
-                .show(ui, |ui| side_panes::toolbar(ui, p, s));
-        }
-        if s.browser.open.is_some() {
-            // The pane's divider (Q13): its width is the user's, clamped so the Tracks area
-            // keeps its minimum, and written when the pointer lets go.
-            let room = ui.available_width();
-            s.browser.room = room;
-            s.browser.width = file_browser::fitted_width(s.browser.width, room);
-            egui::Panel::right("browser")
-                .exact_size(s.browser.width)
-                .show(ui, |ui| file_browser::show(ui, s));
-            if s.browser.width_dirty && !ctx.input(|i| i.pointer.any_down()) {
-                s.browser.width_dirty = false;
-                view_prefs::set_browser_width(s.browser.width);
+        if let Some(lay) = embed::layout() {
+            // The Slint front end draws the restyled screens itself (main window, tracks,
+            // mixer, Library, Inspector); this pass draws only what keeps its egui form:
+            // the menu bar where menus live in the window, the editors in the dock's place,
+            // the side panes, and (below) every window, dialog and menu.
+            embed::panels(ui, p, s, &lay);
+        } else {
+            top_bar(ui, p, s);
+            // Handoff §1: the control bar is 54 px tall, in the palette's `bar` colour.
+            egui::Panel::top("control")
+                .exact_size(54.0)
+                .frame(egui::Frame::new().fill(crate::palette::palette().bar))
+                .show(ui, |ui| transport::control_bar(ui, p, s, master_peaks));
+            if s.show_library {
+                // Handoff §1: the Library is 232 px wide.
+                egui::Panel::left("library")
+                    .exact_size(232.0)
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| library::show(ui, p, s));
             }
-        }
-        if s.show_notes {
-            egui::Panel::right("notes")
-                .exact_size(side_panes::NOTES_WIDTH)
-                .show(ui, |ui| side_panes::note_pad(ui, p));
-        }
-        if s.show_lists {
-            egui::Panel::right("lists")
-                .exact_size(event_list::WIDTH)
-                .frame(egui::Frame::new())
-                .show(ui, |ui| event_list::show(ui, p, s));
-        }
-        if s.show_mixer || s.bottom == Bottom::PianoRoll {
-            // The Mixer is a resizable bottom panel (Traven: shorter or taller, up to the whole
-            // view): its top edge is the drag handle in `mixer::show`, and `MixerView::height`
-            // is the height the user dragged it to (persisted in `mixer.txt`). With no height
-            // set it takes about half of the space under the control bar (500 points at most),
-            // so the Tracks area keeps room on short screens, but never less than a whole
-            // channel strip tall: a shorter panel cut every strip's fader off at the bottom
-            // (issue #36). The Tracks area under the panel reflows through the layout, and the
-            // panel follows the window, so it is never outside its range when the window
-            // shrinks. The Piano Roll keeps its own resizable panel.
-            let room = ui.available_height();
-            let usual = (room * 0.48).clamp(160.0, 500.0);
-            s.mixer.room = room;
-            // Layout pictures of the Mixer at a chosen height: `PROWAVE_MIXER_HEIGHT`
-            // (`min`, `mid`, `max` or points) sets the height for a `--layout-shots` run.
-            #[cfg(not(test))]
-            {
-                if let Ok(spec) = std::env::var("PROWAVE_MIXER_HEIGHT") {
-                    let min = mixer::min_panel_height(p, &s.mixer);
-                    let height = match spec.trim().to_ascii_lowercase().as_str() {
-                        "min" | "short" => Some(min),
-                        "max" | "full" => Some(room),
-                        "mid" | "half" => Some(((min + room) / 2.0).clamp(min, room)),
-                        other => other.trim().parse::<f32>().ok().map(|h| h.clamp(min, room)),
-                    };
-                    if let Some(height) = height {
-                        s.mixer.height = Some(height);
+            if s.show_inspector {
+                egui::Panel::left("inspector")
+                    .exact_size(inspector::WIDTH)
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| inspector::show(ui, p, s, &meters));
+            }
+            if s.show_toolbar {
+                egui::Panel::top("toolbar")
+                    .exact_size(side_panes::TOOLBAR_HEIGHT)
+                    .show(ui, |ui| side_panes::toolbar(ui, p, s));
+            }
+            if s.browser.open.is_some() {
+                // The pane's divider (Q13): its width is the user's, clamped so the Tracks area
+                // keeps its minimum, and written when the pointer lets go.
+                let room = ui.available_width();
+                s.browser.room = room;
+                s.browser.width = file_browser::fitted_width(s.browser.width, room);
+                egui::Panel::right("browser")
+                    .exact_size(s.browser.width)
+                    .show(ui, |ui| file_browser::show(ui, s));
+                if s.browser.width_dirty && !ctx.input(|i| i.pointer.any_down()) {
+                    s.browser.width_dirty = false;
+                    view_prefs::set_browser_width(s.browser.width);
+                }
+            }
+            if s.show_notes {
+                egui::Panel::right("notes")
+                    .exact_size(side_panes::NOTES_WIDTH)
+                    .show(ui, |ui| side_panes::note_pad(ui, p));
+            }
+            if s.show_lists {
+                egui::Panel::right("lists")
+                    .exact_size(event_list::WIDTH)
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| event_list::show(ui, p, s));
+            }
+            if s.show_mixer || s.bottom == Bottom::PianoRoll {
+                // The Mixer is a resizable bottom panel (Traven: shorter or taller, up to the whole
+                // view): its top edge is the drag handle in `mixer::show`, and `MixerView::height`
+                // is the height the user dragged it to (persisted in `mixer.txt`). With no height
+                // set it takes about half of the space under the control bar (500 points at most),
+                // so the Tracks area keeps room on short screens, but never less than a whole
+                // channel strip tall: a shorter panel cut every strip's fader off at the bottom
+                // (issue #36). The Tracks area under the panel reflows through the layout, and the
+                // panel follows the window, so it is never outside its range when the window
+                // shrinks. The Piano Roll keeps its own resizable panel.
+                let room = ui.available_height();
+                let usual = (room * 0.48).clamp(160.0, 500.0);
+                s.mixer.room = room;
+                // Layout pictures of the Mixer at a chosen height: `PROWAVE_MIXER_HEIGHT`
+                // (`min`, `mid`, `max` or points) sets the height for a `--layout-shots` run.
+                #[cfg(not(test))]
+                {
+                    if let Ok(spec) = std::env::var("PROWAVE_MIXER_HEIGHT") {
+                        let min = mixer::min_panel_height(p, &s.mixer);
+                        let height = match spec.trim().to_ascii_lowercase().as_str() {
+                            "min" | "short" => Some(min),
+                            "max" | "full" => Some(room),
+                            "mid" | "half" => Some(((min + room) / 2.0).clamp(min, room)),
+                            other => other.trim().parse::<f32>().ok().map(|h| h.clamp(min, room)),
+                        };
+                        if let Some(height) = height {
+                            s.mixer.height = Some(height);
+                        }
                     }
                 }
-            }
-            // Q14: the footer's face follows the preference (the symbol by default). Read here,
-            // once per frame, so the settings window's toggle takes effect at once; the tests
-            // set the field directly.
-            s.mixer.format_symbols = view_prefs::format_as_symbols();
-            let panel = egui::Panel::bottom("bottom").frame(egui::Frame::new());
-            let panel = if s.bottom == Bottom::Mixer {
-                panel
-                    .resizable(false)
-                    .exact_size(mixer::panel_height(room, p, &s.mixer))
-            } else {
-                panel.resizable(true).default_size(usual)
-            };
-            panel.show(ui, |ui| match s.bottom {
-                Bottom::Mixer => mixer::show(ui, p, s, &meters),
-                Bottom::PianoRoll => piano_roll::show(ui, p, s),
-            });
-            // The Mixer's drag handle changed the panel's height: write the user's choice as
-            // soon as the pointer lets go, so the next session opens the same layout.
-            if s.mixer.height_dirty && !ctx.input(|i| i.pointer.any_down()) {
-                s.mixer.height_dirty = false;
-                mixer::panel_prefs::PanelPrefs {
-                    height: s.mixer.height,
+                // Q14: the footer's face follows the preference (the symbol by default). Read here,
+                // once per frame, so the settings window's toggle takes effect at once; the tests
+                // set the field directly.
+                s.mixer.format_symbols = view_prefs::format_as_symbols();
+                let panel = egui::Panel::bottom("bottom").frame(egui::Frame::new());
+                let panel = if s.bottom == Bottom::Mixer {
+                    panel
+                        .resizable(false)
+                        .exact_size(mixer::panel_height(room, p, &s.mixer))
+                } else {
+                    panel.resizable(true).default_size(usual)
+                };
+                panel.show(ui, |ui| match s.bottom {
+                    Bottom::Mixer => mixer::show(ui, p, s, &meters),
+                    Bottom::PianoRoll => piano_roll::show(ui, p, s),
+                });
+                // The Mixer's drag handle changed the panel's height: write the user's choice as
+                // soon as the pointer lets go, so the next session opens the same layout.
+                if s.mixer.height_dirty && !ctx.input(|i| i.pointer.any_down()) {
+                    s.mixer.height_dirty = false;
+                    mixer::panel_prefs::PanelPrefs {
+                        height: s.mixer.height,
+                    }
+                    .save();
                 }
-                .save();
             }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new())
+                .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new())
-            .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
         fx_ui::show(&ctx, p, s, &meters);
         // The effect windows have just written their knob moves into the project, after this
         // frame's engine sync: push them now, so a sweep is heard in the frame it is made
@@ -2220,7 +2288,7 @@ impl eframe::App for App {
 
     /// Called once on shutdown: the TrueMIDI engine this run started stops with the app, so
     /// quitting does not leave a Python server running in the background.
-    fn on_exit(&mut self) {
+    fn exit(&mut self) {
         self.ui.piano.truemidi_engine.shutdown();
     }
 }
