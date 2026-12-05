@@ -597,12 +597,23 @@ enum Drag {
         anchor_beat: f32,
         orig: Vec<(usize, f32)>,
     },
+    /// The left edge: the start moves and the end stays (each note's start and length).
+    ResizeStart {
+        anchor_beat: f32,
+        orig: Vec<(usize, f32, f32)>,
+    },
     Marquee {
         from: Pos2,
     },
 }
 
 pub struct PianoView {
+    /// Where a loop-range drag on the ruler started (region beats).
+    ruler_from: Option<f32>,
+    /// Where the editor was drawn and in which pass (Space over it loops its region).
+    pub area: Option<(Rect, u64)>,
+    /// Pattern play in progress (Space over the editor): the cycle as it was, to put back.
+    pub pattern_play: Option<(bool, f64, f64, f64)>,
     /// Design v4: the three panel buttons at the top right (⌥O / ⌥E / ⌥T).
     pub show_ruler: bool,
     pub show_events: bool,
@@ -664,6 +675,9 @@ pub struct PianoView {
 impl Default for PianoView {
     fn default() -> Self {
         Self {
+            ruler_from: None,
+            area: None,
+            pattern_play: None,
             show_ruler: true,
             show_events: true,
             show_truemidi: false,
@@ -942,6 +956,53 @@ fn pitch_name(pitch: i32) -> String {
 }
 
 /// The region the editor shows: the selected MIDI region, else the first one of the track.
+/// Space with the pointer over the Piano Roll (FL Studio's pattern mode): play its region from
+/// the start and loop it — or the loop range drawn inside it — and on the second press stop and
+/// put the cycle back as it was. Returns false when Space should do what it always did.
+pub(crate) fn pattern_space(ctx: &egui::Context, p: &mut Project, s: &mut UiState) -> bool {
+    if let Some((cycle, a, b, start)) = s.piano.pattern_play.take() {
+        if p.playing {
+            p.playing = false;
+            p.cycle = cycle;
+            p.cycle_start = a;
+            p.cycle_end = b;
+            p.position_beats = start;
+            return true;
+        }
+        // Stopped some other way: put the cycle back and treat this press as a fresh one.
+        p.cycle = cycle;
+        p.cycle_start = a;
+        p.cycle_end = b;
+    }
+    if p.playing || !crate::view_prefs::space_loops_region() {
+        return false;
+    }
+    let Some((area, pass)) = s.piano.area else { return false };
+    if pass + 2 < ctx.cumulative_pass_nr() {
+        return false;
+    }
+    let over = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|pt| area.contains(pt));
+    if !over {
+        return false;
+    }
+    let Some((t, r)) = target_region(p, s) else { return false };
+    let reg = &p.tracks[t].regions[r];
+    let (rs, re) = (p.region_start_beats(reg), p.region_end_beats(reg));
+    if re <= rs {
+        return false;
+    }
+    // A loop range already drawn inside the region is the one played.
+    let inside = p.cycle && p.cycle_start >= rs - 1e-6 && p.cycle_end <= re + 1e-6 && p.cycle_end > p.cycle_start;
+    let (a, b) = if inside { (p.cycle_start, p.cycle_end) } else { (rs, re) };
+    s.piano.pattern_play = Some((p.cycle, p.cycle_start, p.cycle_end, a));
+    p.cycle = true;
+    p.cycle_start = a;
+    p.cycle_end = b;
+    p.position_beats = a;
+    p.playing = true;
+    true
+}
+
 pub(crate) fn target_region(p: &Project, s: &UiState) -> Option<(usize, usize)> {
     if let Some((t, r)) = s.tracks.selected {
         if p.tracks
@@ -1776,6 +1837,35 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         scroll_x / beat_px,
         (scroll_x + grid.width()) / beat_px,
     );
+    // The ruler: drag across it to draw a loop range (the cycle) inside the region, click it to
+    // move the playhead there. Space over the editor then loops that range (`pattern_space`).
+    if ruler.height() > 1.0 {
+        let rr = ui.interact(ruler, egui::Id::unique("pr_ruler_loop"), Sense::click_and_drag());
+        let snap = |b: f32| ((b / step).round() * step).clamp(0.0, len_beats);
+        if rr.drag_started() {
+            let press = ui.input(|i| i.pointer.press_origin()).or(rr.interact_pointer_pos());
+            v.ruler_from = press.map(|pt| snap(beat_at(pt.x)));
+        }
+        if rr.dragged() {
+            if let (Some(a), Some(pt)) = (v.ruler_from, rr.interact_pointer_pos()) {
+                let b = snap(beat_at(pt.x));
+                if (b - a).abs() >= step * 0.5 {
+                    p.cycle = true;
+                    p.cycle_start = origin + f64::from(a.min(b));
+                    p.cycle_end = origin + f64::from(a.max(b));
+                }
+            }
+        }
+        if rr.drag_stopped() {
+            v.ruler_from = None;
+        }
+        if rr.clicked() {
+            if let Some(pt) = rr.interact_pointer_pos() {
+                p.position_beats = origin + f64::from(snap(beat_at(pt.x)));
+            }
+        }
+        rr.on_hover_text(tr("Drag to set a loop range in this region; click to move the playhead. Space over the Piano Roll loops it."));
+    }
 
     // ---- Grid background: the lanes and lines only separate things; the notes must be the
     // brightest thing on screen. Black-key lanes are a quiet step away from the white ones,
@@ -1905,9 +1995,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     if let Some(pt) = hover.filter(|pt| grid.contains(*pt) && resp.hovered()) {
         let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
         let over_note = note_edit::hit_note(notes, beat, pitch as u8, edge_beats);
-        let on_edge = over_note.is_some_and(|(_, e)| e) && tool.moves_notes();
+        let on_left = over_note
+            .is_some_and(|(i, e)| !e && note_edit::on_left_edge(notes, i, beat, edge_beats))
+            && tool.moves_notes();
+        let on_edge = (over_note.is_some_and(|(_, e)| e) || on_left) && tool.moves_notes();
         ui.ctx()
-            .set_cursor_icon(if on_edge || matches!(v.drag, Drag::Resize { .. }) {
+            .set_cursor_icon(if on_edge || matches!(v.drag, Drag::Resize { .. } | Drag::ResizeStart { .. }) {
                 egui::CursorIcon::ResizeHorizontal
             } else {
                 tool.cursor()
@@ -1964,6 +2057,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     }
                 }
                 (_, Some((i, on_edge))) => {
+                    let on_left = !on_edge && note_edit::on_left_edge(notes, i, beat, edge_beats);
                     audition(
                         &mut s.audition,
                         &mut v.held,
@@ -1978,7 +2072,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     if !v.selected.contains(&i) {
                         v.selected = vec![i];
                     }
-                    if shift && !on_edge {
+                    if shift && !on_edge && !on_left {
                         // FL: Shift-drag moves a copy and leaves the originals in place.
                         let copies: Vec<Note> = v.selected.iter().map(|&k| notes[k]).collect();
                         let first = notes.len();
@@ -1990,6 +2084,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                         Drag::Resize {
                             anchor_beat: beat,
                             orig: v.selected.iter().map(|&k| (k, notes[k].len)).collect(),
+                        }
+                    } else if on_left {
+                        Drag::ResizeStart {
+                            anchor_beat: beat,
+                            orig: v.selected.iter().map(|&k| (k, notes[k].start, notes[k].len)).collect(),
                         }
                     } else {
                         Drag::Move {
@@ -2075,6 +2174,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     for &(i, len) in orig.iter() {
                         if let Some(n) = notes.get_mut(i) {
                             n.len = (len + delta).max(1.0 / 64.0);
+                            v.last_len = n.len;
+                        }
+                    }
+                }
+                Drag::ResizeStart { anchor_beat, orig } => {
+                    let delta = snap_to((beat - *anchor_beat) as f64, step as f64) as f32;
+                    for &(i, start, len) in orig.iter() {
+                        if let Some(n) = notes.get_mut(i) {
+                            let end = start + len;
+                            let new_start = (start + delta).max(0.0).min(end - 1.0 / 64.0);
+                            n.start = new_start;
+                            n.len = end - new_start;
                             v.last_len = n.len;
                         }
                     }
@@ -2993,6 +3104,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     );
     if gold.width() > 0.0 {
         gr.rect_filled(gold, 0.0, ruler_gold);
+    }
+    // The loop range (cycle), where it falls in view.
+    if p.cycle && p.cycle_end > p.cycle_start {
+        let (c0, c1) = (
+            x_of((p.cycle_start - origin) as f32),
+            x_of((p.cycle_end - origin) as f32),
+        );
+        let band = Rect::from_min_max(
+            pos2(c0.max(grid.left()), ruler.top() + 2.0),
+            pos2(c1.min(grid.right()), ruler.bottom() - 2.0),
+        );
+        if band.width() > 0.0 {
+            let warn = Color32::from_rgb(0xf2, 0xb2, 0x3a);
+            gr.rect_filled(band, 3.0, warn.gamma_multiply(0.45));
+            gr.rect_stroke(band, 3.0, Stroke::new(1.0, warn), StrokeKind::Inside);
+        }
     }
     // Bar numbers in the mono face (so they do not wobble while the song plays), every bar
     // where there is room, thicker at the labels.

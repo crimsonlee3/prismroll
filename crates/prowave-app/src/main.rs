@@ -1739,7 +1739,10 @@ impl App {
             self.chooser_ui(ui, &ctx);
             return;
         }
-        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+        if !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Space))
+            && !piano_roll::pattern_space(&ctx, &mut self.project, &mut self.ui)
+        {
             self.project.playing = !self.project.playing;
         }
         // Logic: Return starts the song from the beginning (not while typing).

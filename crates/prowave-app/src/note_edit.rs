@@ -99,6 +99,12 @@ pub fn hit_note(notes: &[Note], beat: f32, pitch: u8, edge: f32) -> Option<(usiz
         .map(|(i, n)| (i, beat >= n.start + n.len - edge.min(n.len * 0.5)))
 }
 
+/// Whether `beat` is on note `i`'s left edge (the smart tool's start resize), `edge` beats wide
+/// at most and never more than a third of a short note, so its body still moves it.
+pub fn on_left_edge(notes: &[Note], i: usize, beat: f32, edge: f32) -> bool {
+    notes.get(i).is_some_and(|n| beat <= n.start + edge.min(n.len * 0.3))
+}
+
 /// FL Studio Slice tool: cut every note between `pitch0` and `pitch1` that crosses `beat` into
 /// two notes at that beat. Returns how many notes were cut.
 pub fn slice(notes: &mut Vec<Note>, beat: f32, pitch0: u8, pitch1: u8) -> usize {

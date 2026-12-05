@@ -46,3 +46,19 @@ Items marked (auto) should get an automated test before beta.
 - [ ] Record audio and MIDI, with count-in and cycle; punch in/out.
 - [ ] Bounce / export; freeze and unfreeze.
 - [ ] CPU use of real projects compared with Logic (DeepSeek engine work).
+
+## Keys, mouse and editors (0.5.16)
+- [ ] Cmd+A, Cmd+C/V/X, Cmd+Z, Cmd+↑/↓ transpose in the Piano Roll; FL Piano Roll keys.
+- [ ] Option-drag copies a region; Cmd-click on an empty MIDI lane makes a region (Pencil).
+- [ ] Double-click an empty MIDI lane: a one-bar region opens in the Piano Roll.
+- [ ] Double-click a region / right-click › Open in Piano Roll opens the Editors dock.
+- [ ] Piano Roll: ↔ cursor on both note edges; drag either edge; the middle moves the note.
+- [ ] Piano Roll ruler: drag sets a loop range; Space over the Piano Roll loops the region
+      (or the range), Space again stops and returns to its start (Settings can turn it off).
+- [ ] Quick grab-and-pull drags work (dividers, faders, notes), no click landing elsewhere.
+- [ ] File browser divider drags; long names readable when widened.
+- [ ] Every top-bar button is there at 1440 wide (13-14" laptop).
+- [ ] Slot menu: Disable Plug-in (unloaded, no CPU) and Enable; instrument menu too.
+- [ ] Auto Gain: the A lights while it listens (~3 s of sound), then sets once; pressing
+      again re-measures instead of stacking.
+- [ ] Region right-click: Cut/Copy/Paste, Split, Join, Bounce in Place, Quantize, Transpose.

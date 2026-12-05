@@ -45,6 +45,9 @@ pub struct ViewPrefs {
     pub import_stretch: bool,
     /// The remembered answer: convert to the project sample rate. On by default.
     pub import_convert: bool,
+    /// Space over the Piano Roll plays its region from the start, in a loop (FL Studio's
+    /// pattern mode). On by default.
+    pub space_loops_region: bool,
 }
 
 impl Default for ViewPrefs {
@@ -57,6 +60,7 @@ impl Default for ViewPrefs {
             import_ask: true,
             import_stretch: true,
             import_convert: true,
+            space_loops_region: true,
         }
     }
 }
@@ -109,6 +113,9 @@ impl ViewPrefs {
                 "import_convert" => {
                     prefs.import_convert = !matches!(value, "off" | "false" | "0");
                 }
+                "space_loops_region" => {
+                    prefs.space_loops_region = !matches!(value, "off" | "false" | "0");
+                }
                 _ => {}
             }
         }
@@ -137,6 +144,9 @@ impl ViewPrefs {
             if self.import_stretch { "on" } else { "off" },
             if self.import_convert { "on" } else { "off" },
         ));
+        if !self.space_loops_region {
+            out.push_str("space_loops_region = off\n");
+        }
         out
     }
 
@@ -286,6 +296,20 @@ pub fn set_format_as_symbols(on: bool) {
     prefs.save();
 }
 
+/// Whether Space over the Piano Roll loops its region (FL pattern mode).
+pub fn space_loops_region() -> bool {
+    global().space_loops_region
+}
+
+pub fn set_space_loops_region(on: bool) {
+    let mut prefs = global();
+    if prefs.space_loops_region == on {
+        return;
+    }
+    prefs.space_loops_region = on;
+    prefs.save();
+}
+
 /// Whether the import question is asked (the settings window turns it back on).
 pub fn import_ask() -> bool {
     global().import_ask
@@ -347,6 +371,7 @@ mod tests {
             import_ask: false,
             import_stretch: false,
             import_convert: true,
+            space_loops_region: true,
         };
         let text = prefs.to_text();
         assert!(text.contains("browser_width = 321.5"), "{text:?}");
@@ -373,6 +398,7 @@ mod tests {
             import_ask: false,
             import_stretch: false,
             import_convert: true,
+            space_loops_region: true,
         }
         .save_to(&path)
         .unwrap();
@@ -392,6 +418,7 @@ mod tests {
                 import_ask: false,
                 import_stretch: false,
                 import_convert: true,
+                space_loops_region: true,
             }
         );
     }

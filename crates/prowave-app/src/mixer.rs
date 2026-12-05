@@ -168,6 +168,11 @@ pub struct MixerView {
     /// opened, in dBFS, with a slow release. The strip's Auto button turns it into a region
     /// gain change so the track sits at 0 VU (−18 dBFS).
     pub auto_hold_db: Vec<f32>,
+    /// Auto Gain presses still listening: each measures the track's RMS over a few seconds of
+    /// playback, then sets the gain once (`auto_gain_feed`).
+    pub auto_listen: Vec<AutoListen>,
+    /// Set when a listening press changed the gain (the caller records undo).
+    pub auto_gain_applied: bool,
     /// The effect whose window is open: (track, slot).
     pub fx_window: Option<(usize, usize)>,
     /// The Automation editor window.
@@ -638,6 +643,8 @@ impl Default for MixerView {
             strip_drop: None,
             peak_hold: HashMap::new(),
             auto_hold_db: Vec::new(),
+            auto_listen: Vec::new(),
+            auto_gain_applied: false,
             fx_window: None,
             auto_editor: Default::default(),
             sends_on_faders: None,
@@ -2122,12 +2129,25 @@ fn crashed_note(plugin: u32) -> String {
 /// gain rather than the fader: that is a real gain stage for MIDI regions too, it leaves the
 /// fader free for mixing, and the arrangement's waveforms show the change (a thicker or
 /// thinner clip). Measured while playing; the app's meters carry the RMS.
+/// One Auto Gain press listening to its track: the mean power of the meter's RMS while the
+/// track sounds, and how long it has heard it.
+#[derive(Clone, Debug)]
+pub struct AutoListen {
+    pub track: usize,
+    sum: f64,
+    n: u32,
+    heard: f32,
+    last: Option<std::time::Instant>,
+}
+
+/// How much sound Auto Gain hears before it sets the gain: long enough for the RMS of a
+/// phrase, not just its loudest hit.
+pub(crate) const AUTO_LISTEN_SECS: f32 = 3.0;
+
+/// The Auto button: start listening to track `i` (a second press restarts it, so pressing
+/// again never stacks a change on the old measurement).
 pub(crate) fn auto_gain(p: &mut Project, v: &mut MixerView, i: usize) {
-    /// 0 VU, Logic's reference level.
-    const TARGET_DB: f32 = -18.0;
-    /// The most one press moves a track: enough for a quiet stem, not enough to wreck it.
-    const MOST_DB: f32 = 24.0;
-    let Some(track) = p.tracks.get_mut(i) else {
+    let Some(track) = p.tracks.get(i) else {
         return;
     };
     if track.regions.is_empty() {
@@ -2137,7 +2157,65 @@ pub(crate) fn auto_gain(p: &mut Project, v: &mut MixerView, i: usize) {
         ));
         return;
     }
-    let measured = v.auto_hold_db.get(i).copied().unwrap_or(-120.0);
+    v.auto_listen.retain(|l| l.track != i);
+    v.auto_listen.push(AutoListen { track: i, sum: 0.0, n: 0, heard: 0.0, last: None });
+    v.notice = Some(trf(
+        "{}: Auto Gain is listening — play the track for a few seconds.",
+        &[&track.name],
+    ));
+}
+
+/// Whether track `i` has an Auto Gain press still listening (the strip's A lights).
+pub(crate) fn auto_listening(v: &MixerView, i: usize) -> bool {
+    v.auto_listen.iter().any(|l| l.track == i)
+}
+
+/// Each frame's meter RMS (linear, per track) to the listening presses; a press that has
+/// heard enough sets the gain. Silence and stopped playback do not count toward the time.
+pub(crate) fn auto_gain_feed(p: &mut Project, v: &mut MixerView, rms: &[(f32, f32)]) {
+    if v.auto_listen.is_empty() {
+        return;
+    }
+    let now = std::time::Instant::now();
+    let playing = p.playing;
+    let mut done = Vec::new();
+    v.auto_listen.retain_mut(|l| {
+        if l.track >= p.tracks.len() {
+            return false;
+        }
+        let (a, b) = rms.get(l.track).copied().unwrap_or((0.0, 0.0));
+        let lvl = a.max(b);
+        let sounding = playing && lin_to_db(lvl) > -60.0;
+        if sounding {
+            if let Some(t) = l.last {
+                l.heard += now.duration_since(t).as_secs_f32().min(0.1);
+            }
+            l.last = Some(now);
+            l.sum += (lvl as f64) * (lvl as f64);
+            l.n += 1;
+        } else {
+            l.last = None;
+        }
+        if l.heard >= AUTO_LISTEN_SECS && l.n > 0 {
+            done.push((l.track, (10.0 * (l.sum / l.n as f64).log10()) as f32));
+            return false;
+        }
+        true
+    });
+    for (i, db) in done {
+        apply_auto_gain(p, v, i, db);
+    }
+}
+
+/// Set track `i`'s region gain so a measured RMS of `measured` dBFS sits at 0 VU.
+pub(crate) fn apply_auto_gain(p: &mut Project, v: &mut MixerView, i: usize, measured: f32) {
+    /// 0 VU, Logic's reference level.
+    const TARGET_DB: f32 = -18.0;
+    /// The most one press moves a track: enough for a quiet stem, not enough to wreck it.
+    const MOST_DB: f32 = 24.0;
+    let Some(track) = p.tracks.get_mut(i) else {
+        return;
+    };
     if !measured.is_finite() || measured < -70.0 {
         v.notice = Some(trf(
             "{}: no level measured yet — play the track for a few seconds, then press Auto Gain.",
@@ -2146,7 +2224,7 @@ pub(crate) fn auto_gain(p: &mut Project, v: &mut MixerView, i: usize) {
         return;
     }
     let delta = (TARGET_DB - measured).clamp(-MOST_DB, MOST_DB);
-    if delta.abs() < 0.05 {
+    if delta.abs() < 0.25 {
         v.notice = Some(trf(
             "{}: already at 0 VU ({} dBFS).",
             &[&track.name, &format!("{measured:.1}")],
@@ -2164,6 +2242,7 @@ pub(crate) fn auto_gain(p: &mut Project, v: &mut MixerView, i: usize) {
         "{}: region gain {} dB, so it sits at 0 VU (−18 dBFS).",
         &[&name, &format!("{delta:+.1}")],
     ));
+    v.auto_gain_applied = true;
 }
 
 /// What the hover text of a slot whose plug-in refused to start says: that, which plug-in it is,
@@ -2978,7 +3057,9 @@ pub fn channel_strip(
                 g,
                 auto_r,
                 "A",
-                if hover.hovered() {
+                if auto_listening(v, i) {
+                    palette::palette().accent
+                } else if hover.hovered() {
                     palette::mix_over(slot_gray(), 0.12, palette::palette().text)
                 } else {
                     slot_gray()
@@ -2986,7 +3067,7 @@ pub fn channel_strip(
                 palette::palette().text,
             );
             hover.clone().on_hover_text(tr(
-                "Auto Gain: measure this track while it plays, then set its gain so it sits at 0 VU (−18 dBFS).",
+                "Auto Gain: listens to a few seconds of this track while it plays, then sets its gain so its RMS sits at 0 VU (−18 dBFS).",
             ));
             if hover.clicked() {
                 auto_gain(p, v, i);
@@ -4104,7 +4185,9 @@ pub(crate) fn instrument_slot(
     } else {
         tr("Turn the instrument off, so it leaves memory")
     });
-    if power_resp.clicked() {
+    let power_clicked = power_resp.clicked();
+    let mut toggle_power = false;
+    if power_clicked {
         // The editor goes with the instrument: there is nothing loaded to draw. Its settings
         // stay in the project (a hosted instrument keeps its own state in the rack).
         if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
@@ -4154,8 +4237,14 @@ pub(crate) fn instrument_slot(
                 picked = Some(None);
                 ui.close();
             }
-            ui.separator();
         }
+        // Disable: the instrument leaves memory and takes no CPU; its settings stay.
+        let label = if off { tr("Enable Instrument") } else { tr("Disable Instrument") };
+        if ui.button(label).clicked() {
+            toggle_power = true;
+            ui.close();
+        }
+        ui.separator();
         ui.add(
             egui::TextEdit::singleline(search)
                 // A fixed id: the rows above the list (Pro Wave's own instruments) go away when
@@ -4236,6 +4325,16 @@ pub(crate) fn instrument_slot(
         ui.separator();
         crate::plugin_products::toggle(ui);
     });
+    if toggle_power {
+        if let Some(old) = plugin.and_then(crate::hosted_plugins::instance) {
+            old.close_editor();
+        }
+        if let Some(old) = plugin {
+            crate::hosted_plugins::cancel_pending_editor(old);
+        }
+        p.tracks[i].instrument_off = !off;
+        return;
+    }
     if show_window {
         if let Some(plugin) = plugin {
             crate::hosted_plugins::open_editor(plugin, &p.tracks[i].name, false);
@@ -4979,6 +5078,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         let hold = &mut v.auto_hold_db[i];
         *hold = (*hold - 0.02).max(db);
     }
+    auto_gain_feed(p, v, &meters.track_rms);
 
     let body = Rect::from_min_max(pos2(area.left(), bar.bottom()), area.max);
     let labels = Rect::from_min_max(body.min, pos2(body.left() + LABEL_W, body.bottom()));
@@ -5313,6 +5413,8 @@ mod tests {
         let r = rows_for(&p);
         let auto = pos2(strip_left_at(0) + 4.0 + (72.0 - 8.0) - 9.0, r.setting + 8.0);
         h.click(auto, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        assert!(auto_listening(&s.mixer, 0), "the press listens first");
+        apply_auto_gain(&mut p, &mut s.mixer, 0, -24.0);
         // −24 dBFS measured, target −18: +6 dB of region gain on top of the region's own 2.
         assert!(
             (p.tracks[0].regions[0].params.gain_db - 8.0).abs() < 0.01,

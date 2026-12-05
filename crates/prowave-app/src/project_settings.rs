@@ -228,6 +228,16 @@ fn appearance(ui: &mut egui::Ui) {
         }
     });
     ui.horizontal(|ui| {
+        let mut on = crate::view_prefs::space_loops_region();
+        if ui
+            .checkbox(&mut on, tr("Space in the Piano Roll Loops the Region"))
+            .on_hover_text(tr("With the pointer over the Piano Roll, Space plays the region from its start and loops it, like FL Studio's pattern mode; Space again stops and goes back to its start."))
+            .changed()
+        {
+            crate::view_prefs::set_space_loops_region(on);
+        }
+    });
+    ui.horizontal(|ui| {
         ui.label(tr("Language"));
         let current = crate::i18n::current();
         egui::ComboBox::from_id_salt("settings_language")

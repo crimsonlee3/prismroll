@@ -108,6 +108,8 @@ struct State {
     last_selected: i32,
     overlay_rects: Vec<egui::Rect>,
     overlay_popup_open: bool,
+    /// The Slint dock (tab, shown) last frame, to tell which side moved it.
+    last_dock: (i32, bool),
     /// The insert-slot menu opened from a Slint strip, drawn by egui at the click.
     slot_popup: Option<SlotPopup>,
     strip_widget: Option<StripWidget>,
@@ -1152,6 +1154,7 @@ fn strip_row(
         input_kind: 0,
         width: 0.0,
         kind_text: Default::default(),
+        auto_listen: false,
         full_name: name.into(),
         can_freeze: false,
         frozen: false,
@@ -1264,6 +1267,7 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         }
         let peak = lv.peaks.get(i).copied().unwrap_or((0.0, 0.0));
         s.holds[i] = s.holds[i].max(peak.0.max(peak.1));
+        let listening = s.app.as_ref().is_some_and(|a| crate::mixer::auto_listening(&a.ui.mixer, i));
         rows.push(strip_row(
             i as i32,
             &t.name,
@@ -1294,6 +1298,9 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
                 .unwrap_or(1) as i32,
             auto_short(t.auto.mode).to_string(),
         ));
+        if let Some(row) = rows.last_mut() {
+            row.auto_listen = listening;
+        }
         // The egui strip's EQ and Compressor slots: the EQ thumbnail is the strip's Channel
         // EQ curve; the Compressor slot names the compressor the strip has (any model).
         if let Some(row) = rows.last_mut() {
@@ -2028,6 +2035,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         last_selected: -1,
         overlay_rects: Vec::new(),
         overlay_popup_open: false,
+        last_dock: (-1, false),
         slot_popup: None,
         strip_widget: None,
         click_pos: (200.0, 200.0),
@@ -4526,6 +4534,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     let hold = &mut v.auto_hold_db[i];
                     *hold = (*hold - 0.02).max(db);
                 }
+                crate::mixer::auto_gain_feed(&mut s.project, v, &lv.rms);
+                if std::mem::take(&mut v.auto_gain_applied) {
+                    if let Some(note) = v.notice.take() {
+                        ui.set_status(note.into());
+                    }
+                    s.history.record(&s.project);
+                    s.tracks_dirty = true;
+                }
             }
             // Open Channel EQ faces follow the project (automation, bypass from the strip).
             let mut e = 0;
@@ -5241,6 +5257,11 @@ fn pump_egui(s: &mut State, lv: &Levels, main: &MainWindow) {
         let mut open = None;
         match act {
             SlotAct::Open => open = slot,
+            SlotAct::Disable => {
+                if let Some(fx) = slot.and_then(|k| insert_mut(&mut s.project, strip, k)) {
+                    fx.disabled = !fx.disabled;
+                }
+            }
             SlotAct::Bypass => {
                 if let Some(k) = slot {
                     apply_insert_action(&mut s.project, strip, k, 0);
@@ -5304,6 +5325,7 @@ fn pump_egui(s: &mut State, lv: &Levels, main: &MainWindow) {
 enum SlotAct {
     Open,
     Bypass,
+    Disable,
     Move(i32),
     Remove,
     Pick(crate::plugin_picker::Pick),
@@ -5329,6 +5351,11 @@ fn slot_menu(
         }
         if ui.selectable_label(fx.bypass, tr("Bypass")).clicked() {
             act = Some(SlotAct::Bypass);
+        }
+        // Disable: the plug-in leaves memory and takes no CPU — not the same as Bypass.
+        let label = if fx.disabled { tr("Enable Plug-in") } else { tr("Disable Plug-in") };
+        if ui.button(label).clicked() {
+            act = Some(SlotAct::Disable);
         }
         ui.add_enabled_ui(k > 0, |ui| {
             if ui.button(tr("Move Up")).clicked() {
@@ -5422,6 +5449,15 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     if slint_sel != s.last_selected && slint_sel >= 0 {
         app.project.selected_track = slint_sel as usize;
     }
+    // The dock: the Slint tabs and the egui app's Mixer / Piano Roll choice follow each other.
+    let dock_now = (ui.get_dock(), ui.get_show_mixer());
+    if dock_now != s.last_dock && s.last_dock.0 >= 0 {
+        if dock_now.1 {
+            app.ui.bottom = if dock_now.0 == 0 { crate::Bottom::Mixer } else { crate::Bottom::PianoRoll };
+        }
+        app.ui.show_mixer = dock_now.1 && dock_now.0 == 0;
+    }
+    let bottom_before = (app.ui.bottom, app.ui.show_mixer);
     crate::embed::set_layout(Some(lay));
     let mut act = None;
     let click = egui::pos2(ui.get_click_x(), ui.get_click_y());
@@ -5463,6 +5499,19 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
         }
     });
     crate::embed::set_layout(None);
+    if (app.ui.bottom, app.ui.show_mixer) != bottom_before {
+        match app.ui.bottom {
+            crate::Bottom::PianoRoll if app.ui.bottom != bottom_before.0 || !app.ui.show_mixer => {
+                ui.set_dock(1);
+                ui.set_show_mixer(true);
+            }
+            _ => {
+                ui.set_dock(0);
+                ui.set_show_mixer(app.ui.show_mixer);
+            }
+        }
+    }
+    s.last_dock = (ui.get_dock(), ui.get_show_mixer());
     let rects = crate::embed::hit_rects(&host.ctx, &lay, &app.ui);
     // An egui strip slot: drawn over the Slint one; the first frames click it for the user,
     // then it stays while its menu (or the window it opened) is up.
@@ -5500,6 +5549,10 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     let changed = rects.len() != rects_before || rects.iter().zip(&s.overlay_rects).any(|(a, b)| a != b);
     let live = s.project.playing && !rects.is_empty();
     let host = s.overlay.as_mut().expect("overlay");
+    let cursor = crate::egui_host::cursor_code(host.cursor);
+    if ui.get_egui_cursor() != cursor {
+        ui.set_egui_cursor(cursor);
+    }
     let ready = s.gl.borrow().painter.is_some();
     if ready {
         // GPU: hand the meshes to the painter in Slint's OpenGL context (drawn after Slint's
@@ -5556,7 +5609,25 @@ fn apply_slot_act(s: &mut State, main: &MainWindow, a: (i32, Option<usize>, Slot
     let (strip, slot, act) = a;
     let mut open = None;
     match act {
-        SlotAct::Open => open = slot,
+        SlotAct::Open => {
+            if slot.and_then(|k| insert_ref(&s.project, strip, k)).is_some_and(|fx| fx.disabled) {
+                main.set_status(crate::i18n::tr("That plug-in is disabled; enable it to open its window.").into());
+            } else {
+                open = slot;
+            }
+        }
+        SlotAct::Disable => {
+            if let Some(fx) = slot.and_then(|k| insert_mut(&mut s.project, strip, k)) {
+                fx.disabled = !fx.disabled;
+                if fx.hosted != 0 {
+                    if fx.disabled {
+                        crate::hosted_plugins::disable(fx.hosted);
+                    } else {
+                        crate::hosted_plugins::enable(fx.hosted);
+                    }
+                }
+            }
+        }
         SlotAct::Bypass => {
             if let Some(k) = slot {
                 apply_insert_action(&mut s.project, strip, k, 0);

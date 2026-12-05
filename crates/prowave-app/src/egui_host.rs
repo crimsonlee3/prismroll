@@ -42,7 +42,10 @@ pub struct EguiHost {
     events: Vec<Event>,
     /// A release that came in the same frame as its press waits a frame, so a quick click
     /// is seen as a press and then a release (egui's menus open on the press).
-    deferred: Vec<Event>,
+    /// Input held for later passes: a press ends its pass, so egui sees the press where it
+    /// happened before the pointer moves on (a quick grab-and-pull would otherwise be hit-tested
+    /// at the end of the pull, on whatever is under it there).
+    deferred: Vec<Vec<Event>>,
     /// The canvas in points.
     pub size: Vec2,
     /// Pixels per point of the buffer (2 on a Retina screen).
@@ -90,8 +93,34 @@ impl EguiHost {
 
     /// Pointer events from the Slint image, in points. `kind`: 0 move, 1 down, 2 up, 3 gone.
     /// `button`: 0 left, 1 right, 2 middle.
+    /// egui 0.37 keeps the held modifiers from `ModifiersChanged` events (RawInput has no
+    /// modifiers field), so every input path reports a change here first.
+    fn set_mods(&mut self, mods: Modifiers) {
+        if mods != self.modifiers {
+            self.modifiers = mods;
+            self.push(Event::ModifiersChanged(mods));
+        }
+    }
+
+    fn push(&mut self, ev: Event) {
+        let has_press = |b: &Vec<Event>| b.iter().any(|e| matches!(e, Event::PointerButton { pressed: true, .. }));
+        let target = self.deferred.last().unwrap_or(&self.events);
+        // A release also waits for the moves before it to be seen as a drag.
+        let release = matches!(ev, Event::PointerButton { pressed: false, .. });
+        let moved = target.iter().any(|e| matches!(e, Event::PointerMoved(_)));
+        if has_press(target) || (release && moved) {
+            self.deferred.push(vec![ev]);
+        } else if let Some(last) = self.deferred.last_mut() {
+            last.push(ev);
+        } else {
+            self.events.push(ev);
+        }
+    }
+
     pub fn pointer(&mut self, kind: i32, x: f32, y: f32, button: i32, mods: Modifiers) {
-        self.modifiers = mods;
+        if kind != 3 {
+            self.set_mods(mods);
+        }
         let pos = Pos2::new(x, y);
         let button = match button {
             1 => egui::PointerButton::Secondary,
@@ -99,25 +128,21 @@ impl EguiHost {
             _ => egui::PointerButton::Primary,
         };
         match kind {
-            0 => self.events.push(Event::PointerMoved(pos)),
+            0 => self.push(Event::PointerMoved(pos)),
             1 | 2 => {
-                let ev = Event::PointerButton { pos, button, pressed: kind == 1, modifiers: mods };
-                let pressed_now = self.events.iter().any(|e| matches!(e, Event::PointerButton { pressed: true, .. }));
-                if kind == 2 && (pressed_now || !self.deferred.is_empty()) {
-                    self.deferred.push(Event::PointerMoved(pos));
-                    self.deferred.push(ev);
-                } else {
-                    self.events.push(Event::PointerMoved(pos));
-                    self.events.push(ev);
+                if kind == 1 {
+                    self.push(Event::PointerMoved(pos));
                 }
+                self.push(Event::PointerButton { pos, button, pressed: kind == 1, modifiers: mods });
             }
-            _ => self.events.push(Event::PointerGone),
+            _ => self.push(Event::PointerGone),
         }
         self.dirty = true;
     }
 
     pub fn wheel(&mut self, dx: f32, dy: f32, mods: Modifiers) {
-        self.events.push(Event::MouseWheel {
+        self.set_mods(mods);
+        self.push(Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: Vec2::new(dx, dy),
             phase: egui::TouchPhase::Move,
@@ -128,28 +153,69 @@ impl EguiHost {
     }
 
     /// A key from Slint's FocusScope: printable text goes in as text, the named keys as keys.
-    pub fn key(&mut self, text: &str, pressed: bool, mods: Modifiers) {
-        self.modifiers = mods;
+    pub fn key(&mut self, text: &str, pressed: bool, mut mods: Modifiers) {
+        // A modifier key on its own: Slint reports it as a key whose modifiers may not
+        // include it yet (press) or still include it (release).
+        let mac = cfg!(target_os = "macos");
+        let modifier = match text {
+            "\u{10}" | "\u{15}" => { mods.shift = pressed; true }
+            "\u{11}" | "\u{16}" => { mods.ctrl = pressed; if !mac { mods.command = pressed; } true }
+            "\u{12}" | "\u{13}" => { mods.alt = pressed; true }
+            "\u{17}" | "\u{18}" => { if mac { mods.mac_cmd = pressed; mods.command = pressed; } true }
+            "\u{14}" => true,
+            _ => false,
+        };
+        self.set_mods(mods);
+        if modifier {
+            self.dirty = true;
+            return;
+        }
         let named = match text {
             "\u{8}" => Some(egui::Key::Backspace),
             "\u{7f}" => Some(egui::Key::Delete),
             "\n" | "\r" => Some(egui::Key::Enter),
-            "\t" => Some(egui::Key::Tab),
+            "\t" | "\u{19}" => Some(egui::Key::Tab),
             "\u{1b}" => Some(egui::Key::Escape),
             "\u{F700}" => Some(egui::Key::ArrowUp),
             "\u{F701}" => Some(egui::Key::ArrowDown),
             "\u{F702}" => Some(egui::Key::ArrowLeft),
             "\u{F703}" => Some(egui::Key::ArrowRight),
+            "\u{F727}" => Some(egui::Key::Insert),
+            "\u{F729}" => Some(egui::Key::Home),
+            "\u{F72B}" => Some(egui::Key::End),
+            "\u{F72C}" => Some(egui::Key::PageUp),
+            "\u{F72D}" => Some(egui::Key::PageDown),
             " " => Some(egui::Key::Space),
             _ => None,
         };
-        let key = named.or_else(|| egui::Key::from_name(&text.to_uppercase()));
+        // F1..F20 are U+F704.. in Slint.
+        let fkey = text.chars().next().filter(|_| text.chars().count() == 1).and_then(|c| {
+            let n = c as u32;
+            (0xF704..0xF718).contains(&n).then(|| egui::Key::from_name(&format!("F{}", n - 0xF704 + 1))).flatten()
+        });
+        // Shifted digits and symbols still name their key (Shift+1 is still "1" to a shortcut).
+        let unshift = |t: &str| -> Option<&'static str> {
+            Some(match t {
+                "!" => "1", "@" => "2", "#" => "3", "$" => "4", "%" => "5",
+                "^" => "6", "&" => "7", "*" => "8", "(" => "9", ")" => "0",
+                "_" => "-", "<" => ",", ">" => ".", "~" => "`", "\"" => "'",
+                _ => return None,
+            })
+        };
+        let key = named.or(fkey).or_else(|| {
+            if mods.shift {
+                if let Some(u) = unshift(text) {
+                    return egui::Key::from_name(u);
+                }
+            }
+            egui::Key::from_name(&text.to_uppercase())
+        });
         if let Some(key) = key {
-            self.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: mods });
+            self.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: mods });
         }
-        if pressed && named.is_none() && !text.is_empty() && !mods.command && !mods.ctrl {
-            if text.chars().all(|c| !c.is_control()) {
-                self.events.push(Event::Text(text.to_string()));
+        if pressed && named.is_none() && fkey.is_none() && !text.is_empty() && !mods.command && !mods.ctrl {
+            if text.chars().all(|c| !c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(&c)) {
+                self.push(Event::Text(text.to_string()));
             }
         }
         self.dirty = true;
@@ -166,7 +232,6 @@ impl EguiHost {
     /// this frame, or egui asking for a repaint) whether the picture must be redrawn.
     pub fn pass(&mut self, draw: impl FnMut(&mut egui::Ui)) -> PassOut {
         let had_events = !self.events.is_empty();
-        let deferred = std::mem::take(&mut self.deferred);
         let mut raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.start.elapsed().as_secs_f64()),
@@ -197,7 +262,10 @@ impl EguiHost {
                 self.apply_texture(id, d);
             }
         }
-        self.events.extend(deferred);
+        if !self.deferred.is_empty() {
+            let next = self.deferred.remove(0);
+            self.events.extend(next);
+        }
         if !self.events.is_empty() {
             self.dirty = true;
         }
@@ -379,4 +447,31 @@ fn sample(t: &Tex, u: f32, v: f32) -> [f32; 4] {
         o[k] = top * (1.0 - ay) + bot * ay;
     }
     o
+}
+
+/// egui's cursor as the MainWindow's `egui-cursor` code (main.slint `cursor-for`).
+pub fn cursor_code(c: egui::CursorIcon) -> i32 {
+    use egui::CursorIcon as C;
+    match c {
+        C::PointingHand => 1,
+        C::Text | C::VerticalText => 2,
+        C::ResizeHorizontal | C::ResizeEast | C::ResizeWest => 3,
+        C::ResizeVertical | C::ResizeNorth | C::ResizeSouth => 4,
+        C::Move | C::AllScroll => 5,
+        C::Grab => 6,
+        C::Grabbing => 7,
+        C::Crosshair | C::Cell => 8,
+        C::NotAllowed => 9,
+        C::ResizeNwSe | C::ResizeNorthWest | C::ResizeSouthEast => 10,
+        C::ResizeNeSw | C::ResizeNorthEast | C::ResizeSouthWest => 11,
+        C::Copy => 12,
+        C::Help | C::ContextMenu => 13,
+        C::Wait | C::Progress => 14,
+        C::None => 15,
+        C::Alias => 16,
+        C::NoDrop => 17,
+        C::ResizeColumn => 18,
+        C::ResizeRow => 19,
+        _ => 0,
+    }
 }

@@ -1755,6 +1755,12 @@ enum CtxAction {
     /// Makes the track the Groove Track, or (if it is) no track.
     ToggleGrooveTrack(usize),
     ToggleFollowGroove(usize),
+    /// A main-menu command (menus.rs), for the region menu's Cut / Copy / Split / Bounce…
+    Menu(&'static str),
+    /// MIDI region: set (or clear) its Quantize.
+    Quantize(usize, usize, Option<f32>),
+    /// MIDI region: add semitones to its Transpose.
+    Transpose(usize, usize, i8),
 }
 
 /// What the track menu needs to know about the track that was right-clicked.
@@ -1804,6 +1810,40 @@ fn region_items(
     ri: usize,
     picked: &mut Option<CtxAction>,
 ) {
+    // The edit commands first, as in Logic and Studio One (the main menu's own commands).
+    let key = |k: Key| ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(Modifiers::COMMAND, k));
+    let (kx, kc, kv, kt, kj) = (key(Key::X), key(Key::C), key(Key::V), key(Key::T), key(Key::J));
+    pick(ui, tr("Cut"), &kx, CtxAction::Menu("Cut"), picked);
+    pick(ui, tr("Copy"), &kc, CtxAction::Menu("Copy"), picked);
+    pick(ui, tr("Paste"), &kv, CtxAction::Menu("Paste"), picked);
+    ui.separator();
+    pick(ui, tr("Split at Playhead"), &kt, CtxAction::Menu("Split at Playhead"), picked);
+    pick(ui, tr("Join"), &kj, CtxAction::Menu("Join"), picked);
+    pick(ui, tr("Bounce and Join"), "", CtxAction::Menu("Bounce and Join"), picked);
+    pick(ui, tr("Bounce Regions in Place…"), "", CtxAction::Menu("Regions in Place…"), picked);
+    ui.separator();
+    if !is_audio && !generated {
+        ui.menu_button(tr("Quantize"), |ui| {
+            for (label, q) in [
+                ("Off", None),
+                ("1/4 Note", Some(1.0)),
+                ("1/8 Note", Some(0.5)),
+                ("1/16 Note", Some(0.25)),
+                ("1/32 Note", Some(0.125)),
+                ("1/8 Triplet", Some(1.0 / 3.0)),
+                ("1/16 Triplet", Some(1.0 / 6.0)),
+            ] {
+                pick(ui, tr(label), "", CtxAction::Quantize(ti, ri, q), picked);
+            }
+        });
+        ui.menu_button(tr("Transpose"), |ui| {
+            for (label, st) in [("+1 Octave", 12i8), ("+1 Semitone", 1), ("−1 Semitone", -1), ("−1 Octave", -12)] {
+                pick(ui, tr(label), "", CtxAction::Transpose(ti, ri, st), picked);
+            }
+        });
+        pick(ui, tr("Export as MIDI File…"), "", CtxAction::Menu("Selection as MIDI File…"), picked);
+        ui.separator();
+    }
     if !is_audio {
         let open = if generated {
             tr("Open Editor")
@@ -2111,6 +2151,19 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
         CtxAction::RepeatRegion => repeat_selected(p, v),
         CtxAction::LocatorsByRegion => set_locators_by_region(p, v),
         CtxAction::DeleteRegion => delete_selected(p, v),
+        CtxAction::Menu(label) => crate::menus::apply(label, p, s),
+        CtxAction::Quantize(t, r, q) => {
+            if let Some(reg) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
+                reg.params.quantize = q;
+                p.song_rev += 1;
+            }
+        }
+        CtxAction::Transpose(t, r, st) => {
+            if let Some(reg) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
+                reg.params.transpose = reg.params.transpose.saturating_add(st).clamp(-96, 96);
+                p.song_rev += 1;
+            }
+        }
         CtxAction::CreateStack(_) => s.stack_dialog.open(),
         CtxAction::ReleaseStack(i) => {
             if p.release_track_stack(i) {
@@ -4155,6 +4208,25 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 if let Some(ri) = p.add_generated_region(row, true, bar) {
                     p.selected_track = row;
                     v.select_only(row, ri);
+                }
+            }
+            // A MIDI lane (Studio One, FL Studio): an empty one-bar region, opened in the
+            // Piano Roll.
+            let midi_row = row_at(&rows, pt.y - lanes.top() + scroll_y)
+                .filter(|row| p.tracks[*row].kind == TrackKind::Instrument);
+            if let Some(row) = midi_row {
+                let bar = p.beats_to_bar(beat_of(pt.x)).floor() as f32 + 1.0;
+                let empty = !p.tracks[row].regions.iter().any(|r| {
+                    let (a, b) = (p.region_start_beats(r), p.region_end_beats(r));
+                    let at = beat_of(pt.x);
+                    at >= a && at < b
+                });
+                if empty {
+                    if let Some(ri) = crate::track_tools::pencil(p, row, bar) {
+                        p.selected_track = row;
+                        v.select_only(row, ri);
+                        s.bottom = Bottom::PianoRoll;
+                    }
                 }
             }
         }

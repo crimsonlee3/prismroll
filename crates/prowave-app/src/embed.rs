@@ -109,7 +109,13 @@ pub fn panels(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, meters: &crat
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show(ui, |ui| tracks_area::show(ui, p, s, meters));
+            .show(ui, |ui| {
+                // Its regions run on past the visible lanes: clip the input to the area too, or
+                // a region under the side panes takes their clicks (the browser's divider).
+                let r = ui.max_rect().intersect(ui.clip_rect());
+                ui.set_clip_rect(r);
+                tracks_area::show(ui, p, s, meters)
+            });
     });
 }
 

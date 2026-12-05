@@ -215,15 +215,33 @@ pub fn trf(text: &str, args: &[&dyn Display]) -> String {
 }
 
 fn fill(pattern: &str, args: &[&dyn Display]) -> String {
+    // `{}` and `{:.N}` (a number's decimals: several strings ask for them).
     let mut out = String::with_capacity(pattern.len() + 16);
     let mut args = args.iter();
     let mut rest = pattern;
-    while let Some(at) = rest.find("{}") {
+    while let Some(at) = rest.find('{') {
         out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let (len, prec) = if tail.starts_with("{}") {
+            (2, None)
+        } else if let Some(n) = tail
+            .strip_prefix("{:.")
+            .and_then(|t| t.find('}').map(|e| &t[..e]))
+            .filter(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
+        {
+            (4 + n.len(), n.parse::<usize>().ok())
+        } else {
+            out.push('{');
+            rest = &tail[1..];
+            continue;
+        };
         if let Some(a) = args.next() {
-            out.push_str(&a.to_string());
+            match prec {
+                Some(p) => out.push_str(&format!("{a:.p$}")),
+                None => out.push_str(&a.to_string()),
+            }
         }
-        rest = &rest[at + 2..];
+        rest = &tail[len..];
     }
     out.push_str(rest);
     out
