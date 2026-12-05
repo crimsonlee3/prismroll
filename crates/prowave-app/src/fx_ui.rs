@@ -422,7 +422,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
 /// What the merged Compressor's model menu calls a circuit. The four analog names are the
 /// model names printed on the faceplates and stay English in every language; "Compressor" is
 /// the plug-in's common name and is translated.
-fn compressor_model_name(kind: FxKind) -> &'static str {
+pub(crate) fn compressor_model_name(kind: FxKind) -> &'static str {
     match kind {
         FxKind::Compressor => tr("Compressor"),
         FxKind::Fet76 => tr("FET 76"),

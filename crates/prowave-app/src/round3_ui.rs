@@ -1609,20 +1609,15 @@ fn compressor(plate: &mut Plate<'_>) {
     let sy = top + 462.0;
     painter.line_segment([plate.pos(0.0, sy), plate.pos(920.0, sy)], Stroke::new(1.0, Color32::from_white_alpha(16)));
     caps(&painter, plate.pos(22.0, sy + 38.0), tr("Character"), egui::Align2::LEFT_CENTER, fx_look::tokens::label());
-    let names = [tr("Clean"), "FET", tr("Opto"), tr("Vari-Mu"), tr("Bus")];
-    // Clean is this circuit; FET, Opto and Bus are the FET, opto and bus circuits behind the
-    // model menu; Vari-Mu has no circuit yet.
-    if let Some(i) = plate.segmented("comp_character", plate.rect(100.0, sy + 22.0, 320.0, 32.0), &names, 0) {
-        let to = match i {
-            1 => Some(FxKind::Fet76),
-            2 => Some(FxKind::Opto2a),
-            4 => Some(FxKind::BusVca),
-            _ => None,
-        };
-        if let Some(to) = to {
-            if plate.insert.switch_compressor(to) {
-                crate::fx_ui::preset_api::set_preset_name(plate.ti, plate.slot, None);
-            }
+    // The Character choices are the model menu's own circuits, by the same names: this one,
+    // then the FET, opto and two VCA circuits (each opens its faceplate).
+    let models = crate::model::COMPRESSOR_VARIANTS;
+    let names: Vec<&str> = models.iter().map(|k| crate::fx_ui::compressor_model_name(*k)).collect();
+    let lit = models.iter().position(|k| *k == plate.insert.kind).unwrap_or(0);
+    if let Some(i) = plate.segmented("comp_character", plate.rect(100.0, sy + 22.0, 420.0, 32.0), &names, lit) {
+        let to = models[i.min(models.len() - 1)];
+        if to != plate.insert.kind && plate.insert.switch_compressor(to) {
+            crate::fx_ui::preset_api::set_preset_name(plate.ti, plate.slot, None);
         }
     }
     // Auto Gain (the engine's), then the board's chips that wait on the engine.
