@@ -1,0 +1,316 @@
+// Shared round-3 controls (Claude, design: docs/slint/design/R3-Horizon-design-language.png).
+// Every window uses these so the controls look the same everywhere. Do not draw your own knob.
+import { Theme } from "theme.slint";
+
+// The ring knob: a thin track ring, one bright arc for the value (from the bottom-left, or from
+// the top for a bipolar knob), a small dark disc with a pointer, and the label + value under it.
+// Drag up/down to change (Shift-free fine drag: hold the pointer still, small moves are small),
+// double-click for the default.
+export component RingKnob inherits Rectangle {
+    in property <float> value;          // 0..1
+    in property <bool> bipolar;
+    in property <string> label;
+    in property <string> text;
+    in property <color> tint: Theme.accent;
+    in property <length> size: 48px;
+    in property <float> default-value: bipolar ? 0.5 : 0.0;
+    in property <bool> enabled: true;
+    callback changed(float);
+    callback released();
+    width: max(size, 64px);
+    height: size + 30px;
+    property <float> start-angle: 135;       // degrees, bottom-left
+    property <float> sweep: 270;
+    property <float> base: bipolar ? 270 : start-angle;
+    property <float> now: start-angle + sweep * max(0, min(1, value));
+    property <float> a0: min(base, now);
+    property <float> a1: max(base, now) + (abs(now - base) < 0.5 ? 0.5 : 0);
+    property <float> r: 44;                  // in the 100-unit viewbox
+    property <color> arc-colour: enabled ? tint : Theme.faint;
+    dial := Rectangle {
+        x: (parent.width - size) / 2; y: 0; width: size; height: size;
+        Path {
+            width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+            stroke: #ffffff17; stroke-width: max(2px, size * 0.045);
+            commands: "M " + (50 + r * cos(135deg)) + " " + (50 + r * sin(135deg))
+                + " A " + r + " " + r + " 0 1 1 " + (50 + r * cos(45deg)) + " " + (50 + r * sin(45deg));
+        }
+        Path {
+            width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+            stroke: arc-colour; stroke-width: max(2px, size * 0.05);
+            commands: "M " + (50 + r * cos(a0 * 1deg)) + " " + (50 + r * sin(a0 * 1deg))
+                + " A " + r + " " + r + " 0 " + (a1 - a0 > 180 ? 1 : 0) + " 1 "
+                + (50 + r * cos(a1 * 1deg)) + " " + (50 + r * sin(a1 * 1deg));
+        }
+        Rectangle {
+            x: parent.width * 0.5 - size * 0.04; y: 0; width: size * 0.08; height: size * 0.08;
+            border-radius: size * 0.04; background: transparent;
+        }
+        disc := Rectangle {
+            x: parent.width * 0.18; y: parent.height * 0.18;
+            width: parent.width * 0.64; height: parent.height * 0.64;
+            border-radius: self.width / 2;
+            background: @radial-gradient(circle, #2e3440 0%, #171a21 100%);
+            border-width: 1px; border-color: ta.has-hover ? tint.with-alpha(0.5) : #ffffff1c;
+            drop-shadow-color: #00000090; drop-shadow-blur: 4px; drop-shadow-offset-y: 2px;
+        }
+        Path {
+            width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+            stroke: enabled ? Theme.text : Theme.faint; stroke-width: max(1.6px, size * 0.035);
+            commands: "M " + (50 + 12 * cos(now * 1deg)) + " " + (50 + 12 * sin(now * 1deg))
+                + " L " + (50 + 27 * cos(now * 1deg)) + " " + (50 + 27 * sin(now * 1deg));
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: ns-resize;
+            property <float> from;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { self.from = root.value; }
+                if (e.kind == PointerEventKind.up) { root.released(); }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.changed(max(0.0, min(1.0, self.from - (self.mouse-y - self.pressed-y) / 180px)));
+                }
+            }
+            double-clicked => { root.changed(root.default-value); root.released(); }
+            scroll-event(e) => {
+                root.changed(max(0.0, min(1.0, root.value + (e.delta-y > 0 ? 0.01 : -0.01))));
+                accept
+            }
+        }
+    }
+    if ta.pressed: Rectangle {
+        x: (parent.width - 64px) / 2; y: -22px; width: 64px; height: 18px; border-radius: 6px;
+        background: Theme.text;
+        Text { text: root.text; color: Theme.ground; font-size: 10px; font-weight: 700; font-family: Theme.mono; }
+    }
+    Text { y: size + 3px; width: parent.width; horizontal-alignment: center; text: label;
+        color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1px; }
+    Text { y: size + 15px; width: parent.width; horizontal-alignment: center; text: root.text;
+        color: enabled ? Theme.text : Theme.faint; font-size: 11px; font-family: Theme.mono; }
+}
+
+// Line icons (stroke paths in a 24-unit box) so no control depends on a font's glyphs.
+export component Icon inherits Path {
+    in property <string> name;
+    in property <color> colour: Theme.muted;
+    in property <bool> solid;
+    viewbox-width: 24; viewbox-height: 24;
+    width: 16px; height: 16px;
+    stroke: solid ? transparent : colour;
+    fill: solid ? colour : transparent;
+    stroke-width: 1.7px;
+    commands:
+        name == "play" ? "M7 5 L19 12 L7 19 Z" :
+        name == "stop" ? "M6 6 L18 6 L18 18 L6 18 Z" :
+        name == "rec" ? "M12 6 A6 6 0 1 1 11.99 6 Z" :
+        name == "rew" ? "M11 6 L4 12 L11 18 Z M20 6 L13 12 L20 18 Z" :
+        name == "ff" ? "M13 6 L20 12 L13 18 Z M4 6 L11 12 L4 18 Z" :
+        name == "start" ? "M6 6 L6 18 M19 6 L9 12 L19 18 Z" :
+        name == "cycle" ? "M4 12 A6 6 0 0 1 10 6 L18 6 M20 12 A6 6 0 0 1 14 18 L6 18 M15 3 L18 6 L15 9 M9 21 L6 18 L9 15" :
+        name == "metro" ? "M9 3 L15 3 L19 21 L5 21 Z M12 15 L17 6" :
+        name == "library" ? "M4 4 L20 4 L20 20 L4 20 Z M10 4 L10 20" :
+        name == "inspector" ? "M4 4 L20 4 L20 20 L4 20 Z M4 10 L20 10" :
+        name == "mixer" ? "M6 4 L6 20 M12 4 L12 20 M18 4 L18 20 M4 15 L8 15 M10 9 L14 9 M16 13 L20 13" :
+        name == "editor" ? "M4 4 L20 4 L20 20 L4 20 Z M4 14 L20 14" :
+        name == "search" ? "M11 5 A6 6 0 1 1 10.99 5 Z M20 20 L15.5 15.5" :
+        name == "plus" ? "M12 5 L12 19 M5 12 L19 12" :
+        name == "minus" ? "M5 12 L19 12" :
+        name == "chev-down" ? "M6 9 L12 15 L18 9" :
+        name == "chev-left" ? "M15 6 L9 12 L15 18" :
+        name == "chev-right" ? "M9 6 L15 12 L9 18" :
+        name == "power" ? "M12 4 L12 12 M7 7 A7 7 0 1 0 17 7" :
+        name == "gear" ? "M12 9 A3 3 0 1 1 11.99 9 Z M12 3 L12 6 M12 18 L12 21 M3 12 L6 12 M18 12 L21 12 M5.6 5.6 L7.7 7.7 M16.3 16.3 L18.4 18.4 M5.6 18.4 L7.7 16.3 M16.3 7.7 L18.4 5.6" :
+        name == "headphones" ? "M4 15 L4 12 A8 8 0 0 1 20 12 L20 15 M3 14 L7 14 L7 20 L3 20 Z M17 14 L21 14 L21 20 L17 20 Z" :
+        name == "dots" ? "M5 12 L7 12 M11 12 L13 12 M17 12 L19 12" :
+        name == "wave" ? "M3 12 L5 12 L7 7 L10 17 L13 3 L16 15 L18 9 L21 9" :
+        name == "pointer" ? "M6 4 L18 11 L12.5 12.5 L10 18 Z" :
+        name == "pencil" ? "M5 19 L6 15 L16 5 L19 8 L9 18 Z" :
+        name == "scissors" ? "M7 14.5 A2.5 2.5 0 1 1 6.99 14.5 Z M17 14.5 A2.5 2.5 0 1 1 16.99 14.5 Z M8.5 15 L17 4 M15.5 15 L7 4" :
+        name == "sketch" ? "M3 17 C 6 11 8 8 10 11 S 12 17 15 14 S 19 7 21 6" :
+        name == "grab" ? "M12 5 A7 7 0 1 1 11.99 5 Z M12 2 L12 5 M12 19 L12 22 M2 12 L5 12 M19 12 L22 12" :
+        name == "undo" ? "M9 7 L4 12 L9 17 M4 12 L14 12 A6 6 0 0 1 14 24" :
+        name == "redo" ? "M15 7 L20 12 L15 17 M20 12 L10 12 A6 6 0 0 0 10 24" :
+        name == "folder" ? "M3 7 L9 7 L11 9 L21 9 L21 19 L3 19 Z" :
+        name == "save" ? "M5 4 L17 4 L20 7 L20 20 L5 20 Z M8 4 L8 9 L15 9 L15 4 M8 20 L8 14 L16 14 L16 20" :
+        name == "menu" ? "M4 7 L20 7 M4 12 L20 12 M4 17 L20 17" :
+        name == "close" ? "M6 6 L18 18 M18 6 L6 18" :
+        name == "ban" ? "M12 4 A8 8 0 1 1 11.99 4 Z M6.5 6.5 L17.5 17.5" :
+        name == "spark" ? "M12 3 L14 9 L20 11 L14 13 L12 19 L10 13 L4 11 L10 9 Z" :
+        "M5 12 L19 12";
+}
+
+// A square icon button (32 px). `on` lights it in its tint; `filled` is the primary (Play).
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> on;
+    in property <bool> filled;
+    in property <bool> solid-icon;
+    in property <color> tint: Theme.accent;
+    in property <length> size: 32px;
+    in property <length> icon-size: 16px;
+    in property <string> tip;
+    callback clicked;
+    width: size; height: size;
+    border-radius: 10px;
+    background: filled ? tint : on ? tint.with-alpha(0.16) : ta.has-hover ? Theme.control-hi : transparent;
+    border-width: (filled || on) ? 0 : 1px;
+    border-color: Theme.line;
+    Icon { name: root.icon; solid: root.solid-icon; width: icon-size; height: icon-size;
+        colour: filled ? Theme.accent-ink : on ? tint : (ta.has-hover ? Theme.text : Theme.muted); }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+// A segmented control: one of several labels lit.
+export component Segmented inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected;
+    in property <length> item-padding: 11px;
+    callback picked(int);
+    height: 30px;
+    border-radius: 10px;
+    background: Theme.ground;
+    border-width: 1px; border-color: Theme.line;
+    HorizontalLayout { padding: 3px; spacing: 2px;
+        for it[i] in items: Rectangle {
+            border-radius: 8px;
+            background: i == selected ? Theme.control-hi : transparent;
+            min-width: t.preferred-width + item-padding * 2;
+            t := Text { text: it; color: i == selected ? Theme.text : Theme.muted; font-size: 11.5px; font-weight: 500;
+                horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { clicked => { root.picked(i); } mouse-cursor: pointer; }
+        }
+    }
+}
+
+// A small rounded chip/toggle with an optional coloured key square.
+export component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    in property <color> tint: Theme.accent;
+    callback clicked;
+    height: 26px;
+    min-width: t.preferred-width + 22px;
+    border-radius: 13px;
+    background: on ? tint.with-alpha(0.14) : (ta.has-hover ? Theme.control : transparent);
+    border-width: 1px; border-color: on ? tint.with-alpha(0.4) : Theme.line;
+    t := Text { text: label; color: on ? tint : Theme.muted; font-size: 11px; font-weight: 500;
+        horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+// A dropdown-looking button (the menu itself is the caller's).
+export component DropButton inherits Rectangle {
+    in property <string> label;
+    in property <string> caption;
+    callback clicked;
+    height: 28px;
+    min-width: t.preferred-width + 34px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.control : Theme.ground;
+    border-width: 1px; border-color: Theme.line;
+    HorizontalLayout { padding-left: 10px; padding-right: 8px; spacing: 6px;
+        t := Text { text: label; color: Theme.text; font-size: 11.5px; font-weight: 500; vertical-alignment: center; }
+        Icon { name: "chev-down"; width: 11px; height: 11px; y: (parent.height - 11px) / 2; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+// A level meter: green to amber to red, from the bottom (or from the top for gain reduction).
+export component Meter inherits Rectangle {
+    in property <float> level;
+    in property <bool> gr;
+    border-radius: 2px; background: #ffffff0d; clip: true;
+    if !gr: Rectangle {
+        y: parent.height * (1 - max(0, min(1, level))); height: parent.height * max(0, min(1, level)); width: parent.width;
+        background: @linear-gradient(0deg, #5ee3a8 0%, #5ee3a8 72%, #ffc15e 86%, #ff5c6c 100%);
+    }
+    if gr: Rectangle { y: 0; height: parent.height * max(0, min(1, level)); width: parent.width;
+        background: @linear-gradient(180deg, #ffc15e 0%, #e6a02a 100%); }
+}
+
+// A horizontal meter bar with a label and value (plug-in footers).
+export component HMeter inherits Rectangle {
+    in property <string> label;
+    in property <float> level;
+    in property <string> text;
+    in property <color> tint: Theme.ok;
+    height: 16px;
+    HorizontalLayout { spacing: 10px;
+        Text { text: label; color: Theme.muted; font-size: 9px; font-weight: 600; letter-spacing: 1px; width: 26px; vertical-alignment: center; }
+        Rectangle { y: 5px; height: 6px; border-radius: 3px; background: #ffffff10; horizontal-stretch: 1;
+            Rectangle { x: 0; width: parent.width * max(0, min(1, level)); height: parent.height; border-radius: 3px; background: tint; } }
+        Text { text: root.text; color: Theme.text; font-size: 11px; font-family: Theme.mono; width: 48px; horizontal-alignment: right; vertical-alignment: center; }
+    }
+}
+
+// A plug-in window's header: logo, name, preset button, undo/redo, A/B, settings, bypass.
+export component PluginHeader inherits Rectangle {
+    in property <string> name;
+    in property <string> subtitle;
+    in property <string> preset: "Default";
+    in property <bool> bypass;
+    in property <string> extra-label;
+    callback toggle-bypass();
+    callback preset-clicked();
+    callback extra-clicked();
+    height: 56px;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    HorizontalLayout { padding-left: 18px; padding-right: 14px; spacing: 10px;
+        Rectangle { width: 22px; height: 22px; y: 17px; border-radius: 7px;
+            background: @linear-gradient(135deg, #9cc3ff 0%, #4a7fe0 100%);
+            Path { width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+                commands: "M4 12 C 6 6.5 7.8 6.5 9.6 12 S 13.4 17.5 15.2 12 S 18.4 7.4 20 10.4";
+                stroke: #06101f; stroke-width: 2px; } }
+        VerticalLayout { alignment: center; spacing: 0px;
+            Text { text: root.name; color: Theme.text; font-size: 15px; font-weight: 600; }
+            if root.subtitle != "": Text { text: root.subtitle; color: Theme.muted; font-size: 10.5px; }
+        }
+        Rectangle { width: 1px; height: 20px; y: 18px; background: Theme.line; }
+        DropButton { y: 14px; label: root.preset; width: 200px; clicked => { root.preset-clicked(); } }
+        Rectangle { horizontal-stretch: 1; }
+        if root.extra-label != "": Chip { y: 15px; label: root.extra-label; clicked => { root.extra-clicked(); } }
+        IconButton { y: 12px; icon: "power"; on: !root.bypass; tint: Theme.ok; tip: "Bypass"; clicked => { root.toggle-bypass(); } }
+    }
+}
+
+// A small send/trim dial for the channel strip: arc + pointer, no label. Drag up/down,
+// double-click restores the default, right-click is passed on (remove a send).
+export component MiniKnob inherits Rectangle {
+    in property <float> value;
+    in property <color> tint: Theme.accent;
+    in property <float> default-value: 0.75;
+    in property <bool> dim;
+    callback changed(float);
+    callback released();
+    callback right-clicked();
+    width: 18px; height: 18px;
+    property <float> r: 40;
+    property <float> now: 135 + 270 * max(0, min(1, value));
+    Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: #ffffff1c; stroke-width: 2px;
+        commands: "M " + (50 + r * cos(135deg)) + " " + (50 + r * sin(135deg))
+            + " A " + r + " " + r + " 0 1 1 " + (50 + r * cos(45deg)) + " " + (50 + r * sin(45deg)); }
+    Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: dim ? Theme.faint : tint; stroke-width: 2px;
+        commands: "M " + (50 + r * cos(135deg)) + " " + (50 + r * sin(135deg))
+            + " A " + r + " " + r + " 0 " + (root.now - 135 > 180 ? 1 : 0) + " 1 "
+            + (50 + r * cos(root.now * 1deg)) + " " + (50 + r * sin(root.now * 1deg)); }
+    Rectangle { x: 4px; y: 4px; width: 10px; height: 10px; border-radius: 5px; background: #20242c; border-width: 1px; border-color: #ffffff20; }
+    Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: dim ? Theme.faint : Theme.text; stroke-width: 1.5px;
+        commands: "M 50 50 L " + (50 + 26 * cos(root.now * 1deg)) + " " + (50 + 26 * sin(root.now * 1deg)); }
+    TouchArea {
+        mouse-cursor: ns-resize;
+        property <float> from;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.right-clicked(); }
+            if (e.kind == PointerEventKind.down) { self.from = root.value; }
+            if (e.kind == PointerEventKind.up) { root.released(); }
+        }
+        moved => { if (self.pressed) { root.changed(max(0.0, min(1.0, self.from - (self.mouse-y - self.pressed-y) / 150px))); } }
+        double-clicked => { root.changed(root.default-value); root.released(); }
+        scroll-event(e) => { root.changed(max(0.0, min(1.0, root.value + (e.delta-y > 0 ? 0.01 : -0.01)))); root.released(); accept }
+    }
+}

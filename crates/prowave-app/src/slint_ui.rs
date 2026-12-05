@@ -13,7 +13,7 @@
 
 use crate::engine_sync::EngineSync;
 use crate::model::{AutoTarget, Project, TrackKind};
-use slint::{Color, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
+use slint::{Color, SharedString, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -62,6 +62,8 @@ struct State {
     picker: Option<InsertPickerWindow>,
     picker_strip: Option<i32>,
     picker_items: Vec<PickerItem>,
+    /// The mix-groups editor window.
+    groups_window: Option<GroupsWindow>,
     /// The output/send picker and which strip and choice it is for.
     route_picker: Option<RoutePickerWindow>,
     route_target: Option<(i32, RouteKind)>,
@@ -144,6 +146,8 @@ struct CompOpen {
     window: CompressorWindow,
     /// The last gain-reduction values, newest last (0..=1 of 60 dB).
     trace: Vec<f32>,
+    /// The last input and output peaks (linear, 0..=1), newest last, for the level display.
+    levels: Vec<(f32, f32)>,
 }
 
 /// The part of a Channel EQ face that is not in the project: the selected band and the
@@ -533,7 +537,8 @@ fn insert_ref(p: &Project, strip: i32, slot: usize) -> Option<&crate::model::Ins
 /// Draws the face from the insert's parameters: curve, nodes, read-out and panel values.
 fn refresh_eq(w: &ChannelEqWindow, fx: &crate::model::Insert, ui: &EqUi, sr: f32) {
     use crate::slint_fx;
-    w.set_curve(slint_fx::curve(&fx.params, ui.range, sr).into());
+    let vh = w.get_graph_vh().max(1.0);
+    w.set_curve(slint_fx::curve_in(&fx.params, ui.range, sr, vh).into());
     let (x, y, on) = slint_fx::nodes(&fx.params, ui.range);
     w.set_node_x(ModelRc::new(VecModel::from(x)));
     w.set_node_y(ModelRc::new(VecModel::from(y)));
@@ -566,6 +571,39 @@ fn refresh_eq(w: &ChannelEqWindow, fx: &crate::model::Insert, ui: &EqUi, sr: f32
     w.set_selected(band as i32);
     w.set_range(ui.range as i32);
     w.set_bypass(fx.bypass);
+    // Round-3 band panel, dynamics and bottom bar.
+    use prowave_engine::eq::{field, index};
+    let info = fx.kind.params();
+    let at = |f: usize| index(band, f);
+    let kind = fx.params[at(field::TYPE)];
+    w.set_shape_text(slint_fx::shape_label(kind).into());
+    w.set_slope_used(slint_fx::uses_slope(kind));
+    w.set_slope_text(format!("{:.0} dB/oct", fx.params[at(field::SLOPE)]).into());
+    w.set_band_on(fx.params[at(field::ON)] > 0.5);
+    let dr = fx.params[at(field::DYN_RANGE)];
+    w.set_dyn_active(dr.abs() > 0.01);
+    w.set_dyn_range_norm(info[at(field::DYN_RANGE)].to_norm(dr));
+    w.set_dyn_range_text(format!("{dr:+.1} dB").into());
+    let thr = fx.params[at(field::DYN_THRESHOLD)];
+    w.set_dyn_thr_norm(info[at(field::DYN_THRESHOLD)].to_norm(thr));
+    w.set_dyn_thr_text(if prowave_engine::eq::is_auto_threshold(thr) { "Auto".into() } else { format!("{thr:.1} dB").into() });
+    let att = fx.params[at(field::DYN_ATTACK)];
+    w.set_dyn_att_norm(info[at(field::DYN_ATTACK)].to_norm(att));
+    w.set_dyn_att_text(format!("{att:.0} ms").into());
+    let rel = fx.params[at(field::DYN_RELEASE)];
+    w.set_dyn_rel_norm(info[at(field::DYN_RELEASE)].to_norm(rel));
+    w.set_dyn_rel_text(format!("{rel:.0} ms").into());
+    let out = fx.params[prowave_engine::eq::OUTPUT];
+    w.set_output_norm(info[prowave_engine::eq::OUTPUT].to_norm(out));
+    w.set_output_text(format!("{out:+.1} dB").into());
+    w.set_auto_gain(fx.params[prowave_engine::eq::AUTO_GAIN] > 0.5);
+    w.set_linear_phase(fx.params[prowave_engine::eq::LINEAR_PHASE] > 0.5);
+    w.set_used_text(slint_fx::used_text(&fx.params).into());
+    w.set_band_curve(if slint_fx::band_active(&fx.params, band) {
+        slint_fx::band_curve(&fx.params, band, ui.range, sr, vh).into()
+    } else {
+        "".into()
+    });
 }
 
 /// Redraws one face after a callback changed the project (or the selection).
@@ -1346,6 +1384,25 @@ fn apply_look_fet(w: &Fet76Window, look: i32) {
 fn apply_look_comp(w: &CompressorWindow, look: i32) {
     apply_look_to!(w, look)
 }
+/// Draws the groups editor from the project's mix groups.
+fn fill_groups(w: &GroupsWindow, p: &Project) {
+    let rows: Vec<GroupRow> = p
+        .groups
+        .iter()
+        .map(|g| GroupRow {
+            name: slint::SharedString::from(g.name.clone()),
+            volume: g.volume,
+            pan: g.pan,
+            mute: g.mute,
+            solo: g.solo,
+        })
+        .collect();
+    w.set_groups(ModelRc::new(VecModel::from(rows)));
+}
+
+fn apply_look_groups(w: &GroupsWindow, look: i32) {
+    apply_look_to!(w, look)
+}
 fn apply_look_picker(w: &InsertPickerWindow, look: i32) {
     apply_look_to!(w, look)
 }
@@ -1384,6 +1441,9 @@ fn apply_look_faces(s: &State, look: i32) {
     }
     if let Some(r) = &s.route_picker {
         apply_look_route(r, look);
+    }
+    if let Some(g) = &s.groups_window {
+        apply_look_groups(g, look);
     }
 }
 fn apply_look_report(w: &ImportReportWindow, look: i32) {
@@ -1843,6 +1903,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         picker: None,
         picker_strip: None,
         picker_items: Vec::new(),
+        groups_window: None,
         route_picker: None,
         route_target: None,
         plate_windows: Vec::new(),
@@ -2158,6 +2219,68 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             let mut s = st.borrow_mut();
             s.project.cycle = !s.project.cycle;
         });
+        let st = state.clone();
+        ui.on_toggle_metronome(move || {
+            let mut s = st.borrow_mut();
+            s.project.metronome = !s.project.metronome;
+        });
+    }
+
+    // ---- library (Claude): the egui Library's categories and patches; loading a patch renames
+    // the selected track and gives it the category's inserts, Revert puts the track back.
+    {
+        let lib = Rc::new(RefCell::new(crate::library::LibraryView::default()));
+        let names: Vec<SharedString> = crate::library::CATEGORIES
+            .iter()
+            .map(|c| SharedString::from(c.name))
+            .collect();
+        ui.set_lib_categories(ModelRc::from(Rc::new(VecModel::from(names))));
+        let weak = ui.as_weak();
+        let l = lib.clone();
+        ui.on_lib_pick_category(move |i| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut v = l.borrow_mut();
+            let pick = if v.category == Some(i as usize) { None } else { Some(i as usize) };
+            v.category = pick;
+            let patches: Vec<SharedString> = pick
+                .and_then(|c| crate::library::CATEGORIES.get(c))
+                .map(|c| c.patches.iter().map(|p| SharedString::from(*p)).collect())
+                .unwrap_or_default();
+            ui.set_lib_patches(ModelRc::from(Rc::new(VecModel::from(patches))));
+            ui.set_lib_cat(pick.map_or(-1, |c| c as i32));
+            let loaded = match (v.loaded, pick) {
+                (Some((c, p)), Some(k)) if c == k => p as i32,
+                _ => -1,
+            };
+            ui.set_lib_loaded(loaded);
+        });
+        let st = state.clone();
+        let weak = ui.as_weak();
+        let l = lib.clone();
+        ui.on_lib_load(move |i| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut v = l.borrow_mut();
+            let Some(cat) = v.category else { return };
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                crate::library::load_patch(&mut s.project, &mut v, cat, i as usize);
+                s.tracks_dirty = true;
+                s.history.record(&s.project);
+            }
+            ui.set_lib_loaded(v.loaded.map_or(-1, |(_, p)| p as i32));
+        });
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_lib_revert(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                crate::library::revert(&mut s.project, &mut lib.borrow_mut());
+                s.tracks_dirty = true;
+                s.history.record(&s.project);
+            }
+            ui.set_lib_loaded(-1);
+        });
     }
     // ---- look
     {
@@ -2379,6 +2502,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // generic parameter window (Team D replaces it with each plug-in's round-3 face)
     {
         let st = state.clone();
+        let main_weak = ui.as_weak();
         ui.on_open_plug(move |strip, slot| {
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
@@ -2411,8 +2535,25 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 let st_sel = st.clone();
                 let ui_sel = ui.clone();
                 w.on_select_band(move |band| {
-                    ui_sel.borrow_mut().selected =
-                        (band.max(0) as usize).min(crate::slint_fx::BANDS - 1);
+                    if band.abs() >= 1000 {
+                        // The panel's ‹ › arrows: the previous / next band that is drawn.
+                        if let Ok(s) = st_sel.try_borrow() {
+                            if let Some(fx) = insert_ref(&s.project, strip, slot) {
+                                let n = crate::slint_fx::BANDS;
+                                let cur = ui_sel.borrow().selected;
+                                let step = if band > 0 { 1 } else { n - 1 };
+                                let next = (1..=n)
+                                    .map(|k| (cur + k * step) % n)
+                                    .find(|&b| crate::slint_fx::band_active(&fx.params, b));
+                                if let Some(b) = next {
+                                    ui_sel.borrow_mut().selected = b;
+                                }
+                            }
+                        }
+                    } else {
+                        ui_sel.borrow_mut().selected =
+                            (band.max(0) as usize).min(crate::slint_fx::BANDS - 1);
+                    }
                     repaint_eq(&st_sel, strip, slot, &ui_sel, &ww);
                 });
                 // Drag a node: frequency on the log axis, gain up the y axis.
@@ -2428,7 +2569,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                             fx.params[at(prowave_engine::eq::field::FREQ)] =
                                 crate::slint_fx::x_freq(x);
                             fx.params[at(prowave_engine::eq::field::GAIN)] =
-                                (0.5 - y) * 2.0 * range;
+                                (y - 0.5) * 2.0 * range;
                             fx.params[at(prowave_engine::eq::field::ON)] = 1.0;
                             ui_nm.borrow_mut().selected = b;
                         }
@@ -2466,6 +2607,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         let range = ui_gp.borrow().range;
                         if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
                             let (xs, ys, ons) = crate::slint_fx::nodes(&fx.params, range);
+                            // `ons` marks the bands that are drawn; a free band is any other.
                             let hit = (0..crate::slint_fx::BANDS).find(|&b| {
                                 ons[b] > 0.5
                                     && (xs[b] - x).abs() < 0.045
@@ -2481,10 +2623,16 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                             if hit.is_none() {
                                 let at = |f: usize| prowave_engine::eq::index(b, f);
                                 fx.params[at(prowave_engine::eq::field::ON)] = 1.0;
+                                // A new band is a bell with a musical Q; a click on the 0 dB line
+                                // still places it, nudged so it is drawn.
+                                fx.params[at(prowave_engine::eq::field::TYPE)] = 0.0;
+                                fx.params[at(prowave_engine::eq::field::Q)] = 1.0;
+                                fx.params[at(prowave_engine::eq::field::DYN_RANGE)] = 0.0;
                                 fx.params[at(prowave_engine::eq::field::FREQ)] =
                                     crate::slint_fx::x_freq(x);
+                                let g = (y - 0.5) * 2.0 * range;
                                 fx.params[at(prowave_engine::eq::field::GAIN)] =
-                                    (0.5 - y) * 2.0 * range;
+                                    if g.abs() < 0.1 { 0.1_f32.copysign(if g == 0.0 { 1.0 } else { g }) } else { g };
                             }
                             ui_gp.borrow_mut().selected = b;
                         }
@@ -2508,6 +2656,76 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 w.on_set_range(move |range| {
                     ui_rg.borrow_mut().range = if range == 30 { 30.0 } else { 12.0 };
                     repaint_eq(&st_rg, strip, slot, &ui_rg, &ww);
+                });
+                // Round-3 band panel: shape, slope, band on, delete, dynamics, Q by wheel.
+                macro_rules! eq_edit {
+                    ($cb:ident, |$fx:ident, $band:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
+                        let ww = w.as_weak();
+                        let st_e = st.clone();
+                        let ui_e = ui.clone();
+                        w.$cb(move |$($arg),*| {
+                            if let Ok(mut s) = st_e.try_borrow_mut() {
+                                let $band = ui_e.borrow().selected.min(crate::slint_fx::BANDS - 1);
+                                if let Some($fx) = insert_mut(&mut s.project, strip, slot) {
+                                    $body
+                                }
+                            }
+                            repaint_eq(&st_e, strip, slot, &ui_e, &ww);
+                        });
+                    }};
+                }
+                use prowave_engine::eq::{field as eqf, index as eqi};
+                eq_edit!(on_cycle_shape, |fx, band, dir: i32| {
+                    let k = eqi(band, eqf::TYPE);
+                    let n = 9.0;
+                    fx.params[k] = (fx.params[k].round() + if dir < 0 { n - 1.0 } else { 1.0 }) % n;
+                });
+                eq_edit!(on_cycle_slope, |fx, band| {
+                    let k = eqi(band, eqf::SLOPE);
+                    let steps = [6.0f32, 12.0, 18.0, 24.0, 48.0];
+                    let cur = fx.params[k];
+                    let at = steps.iter().position(|s| (s - cur).abs() < 0.5).unwrap_or(1);
+                    fx.params[k] = steps[(at + 1) % steps.len()];
+                });
+                eq_edit!(on_toggle_band_on, |fx, band| {
+                    let k = eqi(band, eqf::ON);
+                    fx.params[k] = if fx.params[k] > 0.5 { 0.0 } else { 1.0 };
+                });
+                eq_edit!(on_delete_band, |fx, band| {
+                    // Back to a free band: flat bell, no dynamics (hidden from the graph).
+                    fx.params[eqi(band, eqf::TYPE)] = 0.0;
+                    fx.params[eqi(band, eqf::GAIN)] = 0.0;
+                    fx.params[eqi(band, eqf::DYN_RANGE)] = 0.0;
+                });
+                eq_edit!(on_dyn_value, |fx, band, which: i32, norm: f32| {
+                    let f = match which {
+                        0 => eqf::DYN_RANGE,
+                        1 => eqf::DYN_THRESHOLD,
+                        2 => eqf::DYN_ATTACK,
+                        _ => eqf::DYN_RELEASE,
+                    };
+                    let k = eqi(band, f);
+                    fx.params[k] = fx.kind.params()[k].from_norm(norm.clamp(0.0, 1.0));
+                });
+                eq_edit!(on_wheel_q, |fx, band, b: i32, step: f32| {
+                    let _ = band;
+                    let b = (b.max(0) as usize).min(crate::slint_fx::BANDS - 1);
+                    let k = eqi(b, eqf::Q);
+                    fx.params[k] = (fx.params[k] * if step > 0.0 { 1.08 } else { 1.0 / 1.08 }).clamp(0.1, 40.0);
+                });
+                eq_edit!(on_set_output, |fx, band, norm: f32| {
+                    let _ = band;
+                    let k = prowave_engine::eq::OUTPUT;
+                    fx.params[k] = fx.kind.params()[k].from_norm(norm.clamp(0.0, 1.0));
+                });
+                eq_edit!(on_toggle_auto_gain, |fx, band| {
+                    let _ = band;
+                    let k = prowave_engine::eq::AUTO_GAIN;
+                    fx.params[k] = if fx.params[k] > 0.5 { 0.0 } else { 1.0 };
+                });
+                eq_edit!(on_set_phase, |fx, band, linear: bool| {
+                    let _ = band;
+                    fx.params[prowave_engine::eq::LINEAR_PHASE] = if linear { 1.0 } else { 0.0 };
                 });
                 if let Some(fx) = insert_ref(&s.project, strip, slot) {
                     refresh_eq(&w, fx, &ui.borrow(), s.sample_rate);
@@ -2574,6 +2792,35 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                     repaint_comp(&st_by, strip, slot, &ww);
                 });
+                // Character: switch the merged compressor to another circuit in the same slot
+                // (`Insert::switch_compressor` keeps the matching settings), then open that
+                // circuit's own face in place of this one.
+                let ww = w.as_weak();
+                let st_md = st.clone();
+                let mw = main_weak.clone();
+                w.on_set_model(move |i| {
+                    let to = crate::model::COMPRESSOR_VARIANTS
+                        .get(i.max(0) as usize)
+                        .copied()
+                        .unwrap_or(prowave_engine::FxKind::Compressor);
+                    let switched = st_md
+                        .try_borrow_mut()
+                        .ok()
+                        .and_then(|mut s| insert_mut(&mut s.project, strip, slot).map(|fx| fx.switch_compressor(to)))
+                        .unwrap_or(false);
+                    if switched {
+                        if let Some(w) = ww.upgrade() {
+                            let _ = w.hide();
+                        }
+                        let mw = mw.clone();
+                        slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
+                            if let Some(m) = mw.upgrade() {
+                                m.invoke_open_plug(strip, slot as i32);
+                            }
+                        });
+                    }
+                });
+                w.set_model(0);
                 if let Some(fx) = insert_ref(&s.project, strip, slot) {
                     refresh_comp(&w, fx);
                 }
@@ -2583,6 +2830,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     slot,
                     window: w,
                     trace: Vec::new(),
+                    levels: Vec::new(),
                 });
                 return;
             }
@@ -3620,6 +3868,58 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- mix groups editor (Team C)
+    {
+        let st = state.clone();
+        ui.on_open_groups(move || {
+            let mut s = st.borrow_mut();
+            if s.groups_window.is_none() {
+                let Ok(w) = GroupsWindow::new() else { return };
+                apply_look_groups(&w, s.look);
+                let st2 = st.clone();
+                let ww = w.as_weak();
+                w.on_toggle(move |group, attr| {
+                    if let Ok(mut guard) = st2.try_borrow_mut() {
+                        let s = &mut *guard;
+                        if let Some(g) = s.project.groups.get_mut(group.max(0) as usize) {
+                            match attr {
+                                0 => g.volume = !g.volume,
+                                1 => g.pan = !g.pan,
+                                2 => g.mute = !g.mute,
+                                _ => g.solo = !g.solo,
+                            }
+                        }
+                        if let Some(w) = ww.upgrade() {
+                            fill_groups(&w, &s.project);
+                        }
+                        s.history.record(&s.project);
+                    }
+                });
+                let st3 = st.clone();
+                let ww3 = w.as_weak();
+                w.on_add_group(move || {
+                    if let Ok(mut guard) = st3.try_borrow_mut() {
+                        let s = &mut *guard;
+                        if s.project.groups.len() < crate::model::MAX_GROUPS {
+                            let name = format!("Group {}", s.project.groups.len() + 1);
+                            s.project.groups.push(crate::model::MixGroup::new(name));
+                            if let Some(w) = ww3.upgrade() {
+                                fill_groups(&w, &s.project);
+                            }
+                            s.tracks_dirty = true;
+                            s.history.record(&s.project);
+                        }
+                    }
+                });
+                s.groups_window = Some(w);
+            }
+            if let Some(w) = &s.groups_window {
+                fill_groups(w, &s.project);
+                let _ = w.show();
+            }
+        });
+    }
+
     // ---- insert rows: a vertical drag on a faceplate moves the insert up or down
     {
         let st = state.clone();
@@ -3864,6 +4164,14 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 c += 1;
             }
+            // The groups editor follows the project and forgets itself when closed.
+            if let Some(w) = &s.groups_window {
+                if !w.window().is_visible() {
+                    s.groups_window = None;
+                } else {
+                    fill_groups(w, &s.project);
+                }
+            }
             // Open Opto faces follow the project.
             let mut o = 0;
             while o < s.opto_windows.len() {
@@ -3939,7 +4247,36 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         let gr_norm = (gr_db / 60.0).clamp(0.0, 1.0) as f32;
                         w.set_gr(gr_norm);
                         // Keep ~four seconds of reduction (60 Hz ticks) and redraw the trace.
+                        let out_lin = (peak * makeup).clamp(0.0, 1.0);
                         if let Some(entry) = s.comp_windows.get_mut(c) {
+                            entry.levels.push((peak.clamp(0.0, 1.0), out_lin));
+                            if entry.levels.len() > 240 {
+                                entry.levels.remove(0);
+                            }
+                            // Level shapes, symmetric around the middle line, on a dB scale so
+                            // quiet material still shows (−60 dB at the middle, 0 dB at the edge).
+                            let k = entry.window.get_disp_vh().max(1.0) / 100.0;
+                            let shape = |pick: fn(&(f32, f32)) -> f32, levels: &[(f32, f32)]| {
+                                let n = levels.len();
+                                if n < 2 {
+                                    return String::new();
+                                }
+                                let h = |v: f32| ((20.0 * v.max(1e-6).log10() + 60.0) / 60.0).clamp(0.0, 1.0) * 48.0;
+                                let mut top = String::with_capacity(n * 14);
+                                let mut bottom = Vec::with_capacity(n);
+                                for (i, l) in levels.iter().enumerate() {
+                                    let x = 100.0 * i as f32 / (n - 1) as f32;
+                                    let a = h(pick(l));
+                                    top.push_str(&format!("{} {x:.1} {:.1}", if i == 0 { "M" } else { " L" }, (50.0 - a) * k));
+                                    bottom.push(format!(" L {x:.1} {:.1}", (50.0 + a) * k));
+                                }
+                                bottom.reverse();
+                                top.push_str(&bottom.concat());
+                                top.push_str(" Z");
+                                top
+                            };
+                            entry.window.set_in_path(shape(|l| l.0, &entry.levels).into());
+                            entry.window.set_out_path(shape(|l| l.1, &entry.levels).into());
                             entry.trace.push(gr_norm);
                             if entry.trace.len() > 240 {
                                 entry.trace.remove(0);
@@ -3952,7 +4289,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                                 } else {
                                     0.0
                                 };
-                                let y = 100.0 - v.clamp(0.0, 1.0) * 100.0;
+                                // From the top down, 20 dB across the display (round-3 board).
+                                let y = (v.clamp(0.0, 1.0) * 300.0).min(100.0) * k;
                                 if i == 0 {
                                     path.push_str(&format!("M {x:.1} {y:.1}"));
                                 } else {
@@ -4010,6 +4348,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             ui.set_signature(format!("{num}/{den}").into());
             ui.set_playing(s.project.playing);
             ui.set_cycle(s.project.cycle);
+            ui.set_metronome(s.project.metronome);
             ui.set_mute_all_on(s.mute_all.is_some());
             ui.set_solo_all_on(s.solo_all.is_some());
             ui.set_bypass_all_on(s.bypass_all.is_some());
@@ -4145,6 +4484,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     }
     if open.as_deref() == Some("menu") {
         ui.set_menu_open(true);
+    }
+    if open.as_deref() == Some("groups") {
+        ui.invoke_open_groups();
     }
     if open.as_deref() == Some("settings") {
         ui.invoke_open_settings();

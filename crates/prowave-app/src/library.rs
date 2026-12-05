@@ -273,7 +273,7 @@ fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("library", key))
 }
 
-fn load_patch(p: &mut Project, v: &mut LibraryView, cat: usize, patch: usize) {
+pub(crate) fn load_patch(p: &mut Project, v: &mut LibraryView, cat: usize, patch: usize) {
     let Some(c) = CATEGORIES.get(cat) else { return };
     let Some(name) = c.patches.get(patch) else {
         return;
@@ -300,7 +300,7 @@ fn load_patch(p: &mut Project, v: &mut LibraryView, cat: usize, patch: usize) {
     v.loaded = Some((cat, patch));
 }
 
-fn revert(p: &mut Project, v: &mut LibraryView) {
+pub(crate) fn revert(p: &mut Project, v: &mut LibraryView) {
     if let Some(s) = v.saved.take() {
         if let Some(t) = p.tracks.get_mut(s.track) {
             t.name = s.name;

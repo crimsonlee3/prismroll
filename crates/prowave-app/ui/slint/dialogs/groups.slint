@@ -1,0 +1,48 @@
+// Mix groups (Team C): the project's groups and which controls each one moves together, the
+// egui group editor's four attributes as toggle pills. A strip joins one from its GRP row.
+import { Theme } from "../theme.slint";
+
+export struct GroupRow { name: string, volume: bool, pan: bool, mute: bool, solo: bool }
+
+export component GroupsWindow inherits Window {
+    title: "Mix Groups";
+    preferred-width: 460px;
+    preferred-height: 420px;
+    background: Theme.ground;
+    in property <[GroupRow]> groups;
+    callback toggle(int, int);
+    callback add-group();
+
+    VerticalLayout { padding: 12px; spacing: 8px;
+        Rectangle { height: 44px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            HorizontalLayout { padding-left: 12px; padding-right: 10px; spacing: 10px;
+                Text { text: "Mix Groups"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                Text { text: groups.length + " groups"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle { width: 88px; height: 24px; border-radius: 6px; background: Theme.control;
+                    Text { text: "+ Group"; color: Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                    TouchArea { clicked => { root.add-group(); } mouse-cursor: pointer; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
+            Flickable {
+                content-height: groups.length * 30px + 12px;
+                VerticalLayout { padding: 6px; spacing: 2px; alignment: start;
+                    for g[i] in root.groups: Rectangle {
+                        height: 30px; border-radius: 6px; background: Theme.control;
+                        HorizontalLayout { padding-left: 10px; padding-right: 8px; spacing: 6px;
+                            Text { text: g.name; color: Theme.text; font-size: 12px; width: 160px; vertical-alignment: center; }
+                            for a in [0, 1, 2, 3]: Rectangle {
+                                width: 26px; height: 18px; border-radius: 5px;
+                                background: (a == 0 ? g.volume : (a == 1 ? g.pan : (a == 2 ? g.mute : g.solo))) ? Theme.accent : Theme.ground;
+                                Text { text: (a == 0 ? "V" : (a == 1 ? "P" : (a == 2 ? "M" : "S"))); color: (a == 0 ? g.volume : (a == 1 ? g.pan : (a == 2 ? g.mute : g.solo))) ? Theme.accent-ink : Theme.muted; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                                TouchArea { clicked => { root.toggle(i, a); } mouse-cursor: pointer; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

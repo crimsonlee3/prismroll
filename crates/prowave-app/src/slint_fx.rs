@@ -59,6 +59,11 @@ pub fn grid() -> (Vec<f32>, Vec<String>) {
 /// The curve as Slint `Path` commands in the [`GRAPH_W`]×[`GRAPH_H`] viewbox: `range` dB above
 /// and below the middle line.
 pub fn curve(params: &[f32; prowave_engine::MAX_FX_PARAMS], range: f32, sr: f32) -> String {
+    curve_in(params, range, sr, GRAPH_H)
+}
+
+/// [`curve`] in a viewbox `height` tall (the face's `graph-vh`, so the curve fills the graph).
+pub fn curve_in(params: &[f32; prowave_engine::MAX_FX_PARAMS], range: f32, sr: f32, height: f32) -> String {
     let n = 160;
     let freqs: Vec<f32> = (0..n)
         .map(|k| x_freq(k as f32 / (n - 1) as f32))
@@ -67,7 +72,7 @@ pub fn curve(params: &[f32; prowave_engine::MAX_FX_PARAMS], range: f32, sr: f32)
     let mut out = String::with_capacity(n * 16);
     for (k, level) in db.iter().enumerate() {
         let x = GRAPH_W * (k as f32 / (n - 1) as f32);
-        let y = GRAPH_H * (range - level.clamp(-range, range)) / (2.0 * range);
+        let y = height * (range - level.clamp(-range, range)) / (2.0 * range);
         out.push_str(if k == 0 { "M " } else { " L " });
         out.push_str(&format!("{x:.1} {y:.1}"));
     }
@@ -86,7 +91,7 @@ pub fn nodes(
         let gain = params[band_index(b, field::GAIN)];
         x.push(freq_x(params[band_index(b, field::FREQ)]));
         y.push(0.5 + gain.clamp(-range, range) / (2.0 * range));
-        on.push(if params[band_index(b, field::ON)] > 0.5 { 1.0 } else { 0.0 });
+        on.push(if band_active(params, b) { 1.0 } else { 0.0 });
     }
     (x, y, on)
 }
@@ -175,4 +180,57 @@ pub fn field_value(field_index: usize, norm: f32) -> f32 {
         field::Q => 0.1 * 10f32.powf(n * (40f32.log10() - 0.1f32.log10())),
         _ => 0.0,
     }
+}
+
+
+/// Whether band `b` is drawn as a node: it is on and does something. A bell or shelf at 0 dB is
+/// a free band (the Channel EQ's default has every band on and flat), so it stays hidden until
+/// the user clicks the curve to place it — the Pro-Q way the round-3 board draws.
+pub fn band_active(params: &[f32; prowave_engine::MAX_FX_PARAMS], b: usize) -> bool {
+    let on = params[band_index(b, field::ON)] > 0.5;
+    let kind = params[band_index(b, field::TYPE)].round() as i32;
+    let gain = params[band_index(b, field::GAIN)];
+    let dynamic = params[band_index(b, field::DYN_RANGE)].abs() > 0.01;
+    on && (matches!(kind, 3 | 4 | 5 | 6 | 8) || gain.abs() > 0.05 || dynamic)
+}
+
+/// Whether a shape uses the Slope field (cuts and shelves).
+pub fn uses_slope(kind: f32) -> bool {
+    matches!(kind.round() as i32, 1..=4)
+}
+
+/// The shape name as the band panel writes it.
+pub fn shape_label(kind: f32) -> &'static str {
+    match kind.round() as i32 {
+        1 => "Low Shelf",
+        2 => "High Shelf",
+        3 => "Low Cut",
+        4 => "High Cut",
+        5 => "Notch",
+        6 => "Band Pass",
+        7 => "Tilt",
+        8 => "All Pass",
+        _ => "Bell",
+    }
+}
+
+/// The selected band's own response as Path commands (the dashed curve under the sum).
+pub fn band_curve(params: &[f32; prowave_engine::MAX_FX_PARAMS], band: usize, range: f32, sr: f32, height: f32) -> String {
+    let mut solo = *params;
+    for b in 0..BANDS {
+        if b != band {
+            solo[band_index(b, field::ON)] = 0.0;
+        }
+    }
+    // Trims, auto gain and phase do not belong to the band's shape.
+    solo[prowave_engine::eq::INPUT] = 0.0;
+    solo[prowave_engine::eq::OUTPUT] = 0.0;
+    solo[prowave_engine::eq::AUTO_GAIN] = 0.0;
+    curve_in(&solo, range, sr, height)
+}
+
+/// How many bands are drawn, as the bottom bar writes it.
+pub fn used_text(params: &[f32; prowave_engine::MAX_FX_PARAMS]) -> String {
+    let used = (0..BANDS).filter(|&b| band_active(params, b)).count();
+    format!("{used} / {BANDS} bands")
 }

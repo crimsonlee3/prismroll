@@ -1,44 +1,16 @@
-// Channel EQ, round-3 face (Team D). The Rust half lives in src/slint_fx.rs and draws the
-// curve with eq_response_db; this file is only the face and the drags.
+// Channel EQ, round-3 face (Claude; design: docs/slint/design/R3-Channel-EQ.png).
+// The Rust half is src/slint_ui.rs (refresh_eq / the ChannelEqWindow callbacks) and
+// src/slint_fx.rs (curve, nodes, texts). Work like Pro-Q: click the curve to add a band, click a
+// node to edit it in the floating panel, drag a node for frequency and gain, wheel for Q.
 import { Theme } from "../theme.slint";
-
-// A band value with a slider under it: drag anywhere on the bar to set frequency, gain or Q
-// for the selected band (kind 0, 1, 2 in that order).
-component BandValue inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-    in property <float> norm: 0.5;
-    callback step(int, float);
-    height: 58px;
-    VerticalLayout { spacing: 3px; alignment: center;
-        Text { text: root.label; color: Theme.muted; font-size: 9px; font-weight: 600; }
-        Text { text: root.value; color: Theme.text; font-size: 14px; font-family: Theme.mono; }
-        Rectangle { height: 8px; border-radius: 4px; background: Theme.control;
-            Rectangle { width: parent.width * max(0.0, min(1.0, root.norm)); height: parent.height; border-radius: 4px; background: Theme.accent; }
-            TouchArea {
-                mouse-cursor: ew-resize;
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) {
-                        let kind = root.label == "FREQ" ? 0 : (root.label == "GAIN" ? 1 : 2);
-                        root.step(kind, max(0.0, min(1.0, self.mouse-x / self.width)));
-                    }
-                }
-                moved => {
-                    if (self.pressed) {
-                        let kind = root.label == "FREQ" ? 0 : (root.label == "GAIN" ? 1 : 2);
-                        root.step(kind, max(0.0, min(1.0, self.mouse-x / self.width)));
-                    }
-                }
-            }
-        }
-    }
-}
+import { RingKnob, Icon, IconButton, Segmented, Chip, DropButton, Meter, PluginHeader } from "../widgets.slint";
 
 export component ChannelEqWindow inherits Window {
     title: "Channel EQ · " + root.track-name;
     preferred-width: 1160px;
-    preferred-height: 620px;
+    preferred-height: 660px;
     background: Theme.ground;
+    // ---- data (set by Rust)
     in property <string> track-name;
     in property <bool> bypass;
     in property <int> range: 12;
@@ -52,90 +24,192 @@ export component ChannelEqWindow inherits Window {
     in property <[float]> node-on;
     in property <int> selected;
     in property <string> curve;
+    in property <string> band-curve;        // the selected band's own response (dashed)
+    in property <string> spectrum;          // live analyzer fill, same viewbox (empty = none)
     in property <[float]> grid-x;
     in property <[string]> grid-label;
     in property <string> freq-text;
     in property <string> gain-text;
     in property <string> q-text;
+    in property <string> shape-text: "Bell";
+    in property <string> slope-text: "12 dB/oct";
+    in property <bool> slope-used;
+    in property <bool> band-on: true;
+    in property <bool> dyn-active;          // the band has a dynamic range
+    in property <float> dyn-range-norm: 0.5;
+    in property <string> dyn-range-text: "0.0 dB";
+    in property <float> dyn-thr-norm: 1.0;
+    in property <string> dyn-thr-text: "Auto";
+    in property <float> dyn-att-norm;
+    in property <string> dyn-att-text;
+    in property <float> dyn-rel-norm;
+    in property <string> dyn-rel-text;
+    in property <float> output-norm: 0.5;
+    in property <string> output-text: "0.0 dB";
+    in property <bool> auto-gain;
+    in property <bool> linear-phase;
+    in property <float> out-l;
+    in property <float> out-r;
+    in property <string> used-text;         // "5 / 12 bands"
+    // ---- face-only state
+    in-out property <bool> dyn-open;
+    // The graph's viewbox height for a 1000-wide viewbox, so the curve fills the graph exactly
+    // (Rust draws the curve in this space; a Path keeps its aspect ratio).
+    out property <float> graph-vh: graph.width > 0 ? 1000 * graph.height / graph.width : 300;
+    property <[color]> band-colours: [#4fd1e0, #5ee3a8, #b6e35e, #ffc15e, #ff9a5e, #ff7a85, #e07cf0, #a18bff, #6ea8ff, #4fd1e0, #5ee3a8, #ffc15e];
+    property <color> sel-colour: band-colours[max(0, min(11, selected))];
+    // ---- callbacks
     callback select-band(int);
     callback node-moved(int, float, float);
-    callback band-value(int, float);
+    callback band-value(int, float);        // 0 freq, 1 gain, 2 q
     callback graph-pressed(float, float);
     callback toggle-bypass();
     callback set-range(int);
+    callback cycle-shape(int);              // +1 / -1
+    callback cycle-slope();
+    callback toggle-band-on();
+    callback delete-band();
+    callback dyn-value(int, float);         // 0 range, 1 threshold, 2 attack, 3 release
+    callback set-output(float);
+    callback toggle-auto-gain();
+    callback set-phase(bool);
+    callback wheel-q(int, float);           // band, +/- step
 
-    VerticalLayout { padding: 10px; spacing: 8px;
-        Rectangle { height: 54px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
-            HorizontalLayout { padding-left: 16px; padding-right: 12px; spacing: 12px;
-                Text { text: "Channel EQ"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
-                Text { text: root.track-name; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-                Rectangle { width: 74px; height: 24px; border-radius: 6px; background: Theme.control;
-                    Text { text: root.bypass ? "Bypassed" : "On"; color: root.bypass ? Theme.muted : Theme.ok; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
-                    TouchArea { clicked => { root.toggle-bypass(); } mouse-cursor: pointer; }
-                }
-                Rectangle { width: 54px; height: 24px; border-radius: 6px; background: Theme.control;
-                    Text { text: "±" + (root.range == 12 ? "12" : "30"); color: Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
-                    TouchArea { clicked => { root.set-range(root.range == 12 ? 30 : 12); } mouse-cursor: pointer; }
-                }
-            }
+    VerticalLayout {
+        PluginHeader {
+            name: "Channel EQ"; subtitle: root.track-name; preset: "Default"; bypass: root.bypass;
+            extra-label: root.linear-phase ? "Linear phase" : "Natural phase";
+            toggle-bypass => { root.toggle-bypass(); }
+            extra-clicked => { root.set-phase(!root.linear-phase); }
         }
-        Rectangle { height: 26px; border-radius: 8px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
-            Text { x: 12px; text: root.band-info; color: Theme.muted; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; height: parent.height; }
-        }
-        graph := Rectangle { vertical-stretch: 1; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
-            // vertical grid at 50 Hz .. 10 kHz, horizontal at 0 dB and the quarter lines
-            for i in root.grid-x.length: Rectangle {
-                x: parent.width * root.grid-x[i]; y: 0; width: 1px; height: parent.height;
-                background: Theme.control-hi;
-            }
-            for i in root.grid-x.length: Text {
-                x: parent.width * root.grid-x[i] - 24px; width: 48px; y: parent.height - 18px;
-                text: root.grid-label[i]; color: Theme.faint; font-size: 9px; font-family: Theme.mono;
-                horizontal-alignment: center;
-            }
-            for gy in [0.25, 0.75]:
-                Rectangle { x: 0; y: parent.height * gy; width: parent.width; height: 1px; background: Theme.line; }
-            Rectangle { x: 0; y: parent.height / 2; width: parent.width; height: 1px; background: Theme.line-strong; }
-            Text { x: parent.width - 38px; y: 4px; width: 32px; text: "+" + (root.range == 12 ? "12" : "30"); color: Theme.faint; font-size: 9px; font-family: Theme.mono; horizontal-alignment: right; }
-            Text { x: parent.width - 38px; y: parent.height / 2 - 14px; width: 32px; text: "0"; color: Theme.faint; font-size: 9px; font-family: Theme.mono; horizontal-alignment: right; }
-            Text { x: parent.width - 38px; y: parent.height - 20px; width: 32px; text: "-" + (root.range == 12 ? "12" : "30"); color: Theme.faint; font-size: 9px; font-family: Theme.mono; horizontal-alignment: right; }
-            Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: 300;
-                commands: root.curve; stroke: Theme.text; stroke-width: 2px; fill: transparent; }
-            TouchArea {
-                pointer-event(e) => { if (e.kind == PointerEventKind.down) {
-                    root.graph-pressed(max(0.0, min(1.0, self.mouse-x / self.width)), max(0.0, min(1.0, 1.0 - self.mouse-y / self.height)));
-                } }
-            }
-            for i in root.node-x.length: Rectangle {
-                if root.node-on[i] > 0.5: Rectangle {
-                    x: graph.width * root.node-x[i] - 11px;
-                    y: graph.height * (1.0 - root.node-y[i]) - 11px;
-                    width: 22px; height: 22px; border-radius: 11px;
-                    background: i == root.selected ? Theme.accent : Theme.panel;
-                    border-width: 2px; border-color: Theme.accent;
-                    Text { text: root.node-label[i]; color: i == root.selected ? Theme.accent-ink : Theme.text;
-                        font-size: 10.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
-                        width: parent.width; height: parent.height; }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.select-band(i); }
-                        moved => { if (self.pressed) {
-                            root.node-moved(i,
-                                max(0.0, min(1.0, (self.mouse-x + parent.x) / graph.width)),
-                                max(0.0, min(1.0, 1.0 - (self.mouse-y + parent.y) / graph.height)));
-                        } }
+        HorizontalLayout { padding: 14px; padding-bottom: 0px; spacing: 12px;
+            graph := Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 14px; background: Theme.ground; border-width: 1px; border-color: Theme.line;
+                clip: true;
+                // grid
+                for i in root.grid-x.length: Rectangle {
+                    x: parent.width * root.grid-x[i]; y: 0; width: 1px; height: parent.height; background: #ffffff0b; }
+                for i in root.grid-x.length: Text {
+                    x: parent.width * root.grid-x[i] + 4px; y: parent.height - 16px;
+                    text: root.grid-label[i]; color: Theme.faint; font-size: 9.5px; font-family: Theme.mono; }
+                for gy in [0.25, 0.75]: Rectangle { x: 0; y: parent.height * gy; width: parent.width; height: 1px; background: #ffffff0b; }
+                Rectangle { x: 0; y: parent.height / 2; width: parent.width; height: 1px; background: #ffffff1a; }
+                Text { x: parent.width - 40px; y: 6px; width: 32px; text: "+" + root.range; color: Theme.faint; font-size: 9.5px; font-family: Theme.mono; horizontal-alignment: right; }
+                Text { x: parent.width - 40px; y: parent.height - 34px; width: 32px; text: "-" + root.range; color: Theme.faint; font-size: 9.5px; font-family: Theme.mono; horizontal-alignment: right; }
+                // live spectrum, then the selected band's own curve, then the sum
+                if root.spectrum != "": Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: root.graph-vh;
+                    commands: root.spectrum;
+                    fill: @linear-gradient(180deg, Theme.accent.with-alpha(0.22) 0%, Theme.accent.with-alpha(0.02) 100%); stroke: transparent; }
+                if root.band-curve != "": Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: root.graph-vh;
+                    commands: root.band-curve; stroke: sel-colour.with-alpha(0.8); stroke-width: 1.2px; fill: transparent; }
+                Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: root.graph-vh;
+                    commands: root.curve; stroke: Theme.text; stroke-width: 2.2px; fill: transparent; }
+                // read-out line, top left
+                Text { x: 16px; y: 12px; text: root.band-info; color: Theme.muted; font-size: 11px; font-family: Theme.mono; }
+                // click empty curve space: add a band there (or pick the node under the pointer)
+                bg := TouchArea {
+                    mouse-cursor: crosshair;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            root.graph-pressed(max(0.0, min(1.0, self.mouse-x / self.width)), max(0.0, min(1.0, 1.0 - self.mouse-y / self.height)));
+                        }
+                    }
+                }
+                if bg.has-hover: Rectangle {
+                    x: bg.mouse-x - 9px; y: bg.mouse-y - 9px; width: 18px; height: 18px; border-radius: 9px;
+                    border-width: 1.5px; border-color: Theme.muted; background: transparent;
+                    Icon { name: "plus"; width: 10px; height: 10px; x: 4px; y: 4px; colour: Theme.muted; }
+                }
+                // nodes (only bands that do something)
+                for i in root.node-x.length: Rectangle {
+                    if root.node-on[i] > 0.5: Rectangle {
+                        property <bool> sel: i == root.selected;
+                        x: graph.width * root.node-x[i] - (sel ? 11px : 9px);
+                        y: graph.height * (1.0 - root.node-y[i]) - (sel ? 11px : 9px);
+                        width: sel ? 22px : 18px; height: self.width; border-radius: self.width / 2;
+                        background: sel ? root.band-colours[i] : Theme.ground;
+                        border-width: 2px; border-color: root.band-colours[i];
+                        drop-shadow-color: sel ? root.band-colours[i].with-alpha(0.35) : transparent; drop-shadow-blur: 10px;
+                        Text { text: root.node-label[i]; color: sel ? Theme.accent-ink : root.band-colours[i];
+                            font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                            width: parent.width; height: parent.height; }
+                        TouchArea {
+                            mouse-cursor: move;
+                            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.select-band(i); } }
+                            moved => { if (self.pressed) {
+                                root.node-moved(i,
+                                    max(0.0, min(1.0, (self.mouse-x + parent.x) / graph.width)),
+                                    max(0.0, min(1.0, 1.0 - (self.mouse-y + parent.y) / graph.height)));
+                            } }
+                            scroll-event(e) => { root.wheel-q(i, e.delta-y > 0 ? 1 : -1); accept }
+                        }
+                    }
+                }
+                // the floating band panel, under the selected node
+                if root.selected >= 0 && root.node-on[root.selected] > 0.5: panel := Rectangle {
+                    property <length> pw: 520px;
+                    property <length> nx: graph.width * root.node-x[root.selected];
+                    property <length> ny: graph.height * (1.0 - root.node-y[root.selected]);
+                    x: max(12px, min(graph.width - pw - 12px, nx - pw / 2));
+                    y: ny + 24px + self.height > graph.height - 8px ? max(8px, ny - 24px - self.height) : ny + 24px;
+                    width: pw;
+                    height: root.dyn-open ? 214px : 132px;
+                    border-radius: 14px;
+                    background: Theme.raised.with-alpha(0.96);
+                    border-width: 1px; border-color: Theme.line-strong;
+                    drop-shadow-color: #0000008c; drop-shadow-blur: 24px; drop-shadow-offset-y: 10px;
+                    TouchArea { }  // keep clicks on the panel off the graph
+                    VerticalLayout { padding: 10px; spacing: 8px;
+                        HorizontalLayout { spacing: 6px; height: 26px;
+                            IconButton { size: 26px; icon: "chev-left"; icon-size: 12px; clicked => { root.select-band(-1000); } }
+                            Rectangle { width: 26px; height: 26px; border-radius: 8px; background: sel-colour;
+                                Text { text: root.selected + 1; color: Theme.accent-ink; font-size: 12px; font-weight: 700; } }
+                            IconButton { size: 26px; icon: "chev-right"; icon-size: 12px; clicked => { root.select-band(1000); } }
+                            DropButton { label: root.shape-text; height: 26px; clicked => { root.cycle-shape(1); } }
+                            if root.slope-used: DropButton { label: root.slope-text; height: 26px; clicked => { root.cycle-slope(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            IconButton { size: 26px; icon: "wave"; icon-size: 13px; on: root.dyn-open || root.dyn-active; tint: Theme.warn; clicked => { root.dyn-open = !root.dyn-open; } }
+                            IconButton { size: 26px; icon: "power"; icon-size: 13px; on: root.band-on; tint: Theme.ok; clicked => { root.toggle-band-on(); } }
+                            IconButton { size: 26px; icon: "close"; icon-size: 12px; clicked => { root.delete-band(); } }
+                        }
+                        HorizontalLayout { spacing: 4px; alignment: space-around;
+                            RingKnob { size: 40px; label: "FREQ"; text: root.freq-text; value: root.freq-norm; tint: sel-colour; changed(v) => { root.band-value(0, v); } }
+                            RingKnob { size: 40px; label: "GAIN"; text: root.gain-text; value: root.gain-norm; bipolar: true; tint: sel-colour; changed(v) => { root.band-value(1, v); } }
+                            RingKnob { size: 40px; label: "Q"; text: root.q-text; value: root.q-norm; tint: sel-colour; default-value: 0.33; changed(v) => { root.band-value(2, v); } }
+                            RingKnob { size: 40px; label: "DYN"; text: root.dyn-range-text; value: root.dyn-range-norm; bipolar: true; tint: Theme.warn; changed(v) => { root.dyn-value(0, v); } }
+                        }
+                        if root.dyn-open: HorizontalLayout { spacing: 4px; alignment: space-around;
+                            Rectangle { width: 1px; }
+                            RingKnob { size: 36px; label: "THRESH"; text: root.dyn-thr-text; value: root.dyn-thr-norm; tint: Theme.warn; default-value: 1.0; changed(v) => { root.dyn-value(1, v); } }
+                            RingKnob { size: 36px; label: "ATTACK"; text: root.dyn-att-text; value: root.dyn-att-norm; tint: Theme.warn; changed(v) => { root.dyn-value(2, v); } }
+                            RingKnob { size: 36px; label: "RELEASE"; text: root.dyn-rel-text; value: root.dyn-rel-norm; tint: Theme.warn; changed(v) => { root.dyn-value(3, v); } }
+                            Rectangle { width: 1px; }
+                        }
                     }
                 }
             }
+            // output meter
+            Rectangle { width: 48px; border-radius: 14px; background: Theme.ground; border-width: 1px; border-color: Theme.line;
+                VerticalLayout { padding-top: 12px; padding-bottom: 12px; spacing: 8px; alignment: stretch;
+                    Text { text: "OUT"; color: Theme.muted; font-size: 8.5px; font-weight: 600; letter-spacing: 1px; horizontal-alignment: center; }
+                    HorizontalLayout { alignment: center; spacing: 4px; vertical-stretch: 1;
+                        Meter { width: 5px; level: root.out-l; }
+                        Meter { width: 5px; level: root.out-r; }
+                    }
+                    Text { text: root.output-text; color: Theme.text; font-size: 9.5px; font-family: Theme.mono; horizontal-alignment: center; }
+                }
+            }
         }
-        Rectangle { height: 96px; border-radius: 10px; background: Theme.panel; border-width: 1px; border-color: Theme.line;
-            HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 28px; alignment: start;
-                BandValue { width: 200px; label: "FREQ"; value: root.freq-text; norm: root.freq-norm; step(k, v) => { root.band-value(k, v); } }
-                BandValue { width: 160px; label: "GAIN"; value: root.gain-text; norm: root.gain-norm; step(k, v) => { root.band-value(k, v); } }
-                BandValue { width: 140px; label: "Q"; value: root.q-text; norm: root.q-norm; step(k, v) => { root.band-value(k, v); } }
+        // bottom bar
+        Rectangle { height: 62px;
+            HorizontalLayout { padding-left: 18px; padding-right: 16px; spacing: 12px; alignment: start;
+                Segmented { y: 16px; items: ["±12", "±30"]; selected: root.range == 30 ? 1 : 0; picked(i) => { root.set-range(i == 1 ? 30 : 12); } }
+                Segmented { y: 16px; items: ["Natural", "Linear"]; selected: root.linear-phase ? 1 : 0; picked(i) => { root.set-phase(i == 1); } }
+                Text { text: root.used-text; color: Theme.faint; font-size: 10.5px; font-family: Theme.mono; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: "drag a node: frequency and gain · click the graph: pick or add a band"; color: Theme.faint; font-size: 10.5px; vertical-alignment: center; }
+                Chip { y: 18px; label: "Auto gain"; on: root.auto-gain; clicked => { root.toggle-auto-gain(); } }
+                RingKnob { y: 2px; size: 28px; label: "OUTPUT"; text: root.output-text; value: root.output-norm; bipolar: true; changed(v) => { root.set-output(v); } }
             }
         }
     }
