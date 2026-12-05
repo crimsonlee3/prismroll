@@ -21,6 +21,7 @@
 //! buffers are sized for [`PLUGIN_BLOCK`] when the chain is built, off the audio thread.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// The largest block a hosted effect processes at a time, and the block a background track's
 /// effects run at (1024: 21.3 ms at 48 kHz of latency, compensated by the mixer's PDC).
@@ -30,6 +31,127 @@ use std::fmt;
 /// per-block overhead. The cost is this many samples of latency, which the mixer's delay
 /// compensation makes up for; the trade is the same one Logic's Process Buffer Range offers.
 pub const PLUGIN_BLOCK: usize = 1024;
+
+/// The host's transport, handed to a plug-in with every block: tempo, playhead in quarter
+/// notes (0 at bar 1 beat 1), the start of the playhead's bar, the time signature and whether
+/// the transport is rolling. The mixer fills it once per callback from the same `TempoMap`
+/// the transport advances by, and every hosted plug-in reads it before its next block, so a
+/// tempo-following plug-in (Cymatics Halftime, a delay in sync) runs in time with the song.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transport {
+    pub tempo: f64,
+    pub ppq: f64,
+    pub bar_start: f64,
+    pub signature_num: u8,
+    pub signature_den: u8,
+    pub playing: bool,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            tempo: 120.0,
+            ppq: 0.0,
+            bar_start: 0.0,
+            signature_num: 4,
+            signature_den: 4,
+            playing: false,
+        }
+    }
+}
+
+impl Transport {
+    /// The same transport with impossible numbers brought into range, so a plug-in never gets
+    /// a NaN tempo or a zero denominator.
+    pub fn sane(self) -> Self {
+        let den = match self.signature_den {
+            1 | 2 | 4 | 8 | 16 | 32 => self.signature_den,
+            _ => 4,
+        };
+        Self {
+            tempo: if self.tempo.is_finite() {
+                self.tempo.clamp(20.0, 999.0)
+            } else {
+                120.0
+            },
+            ppq: if self.ppq.is_finite() {
+                self.ppq.max(0.0)
+            } else {
+                0.0
+            },
+            bar_start: if self.bar_start.is_finite() {
+                self.bar_start.max(0.0).min(self.ppq.max(0.0))
+            } else {
+                0.0
+            },
+            signature_num: self.signature_num.clamp(1, 32),
+            signature_den: den,
+            playing: self.playing,
+        }
+    }
+}
+
+/// The snapshot every hosted slot reads: set by the mixer once per callback, on the audio
+/// thread, and read by each slot just before it runs its plug-in's block. Atomics, no lock, no
+/// allocation — the plug-in side (`BlockEffect::set_transport`) only stores it.
+struct TransportCell {
+    /// Tempo, ppq and bar start as `f64` bits.
+    tempo: AtomicU64,
+    ppq: AtomicU64,
+    bar_start: AtomicU64,
+    /// Numerator in the high 16 bits, denominator in the low 16.
+    signature: AtomicU32,
+    playing: AtomicU32,
+}
+
+impl TransportCell {
+    /// 120 bpm in `f64` bits: the cell's value until the first callback sets one.
+    const TEMPO_120: u64 = 0x405E_0000_0000_0000;
+
+    fn set(&self, transport: Transport) {
+        let t = transport.sane();
+        self.tempo.store(t.tempo.to_bits(), Ordering::Relaxed);
+        self.ppq.store(t.ppq.to_bits(), Ordering::Relaxed);
+        self.bar_start.store(t.bar_start.to_bits(), Ordering::Relaxed);
+        self.signature.store(
+            (u32::from(t.signature_num) << 16) | u32::from(t.signature_den),
+            Ordering::Relaxed,
+        );
+        self.playing
+            .store(u32::from(t.playing), Ordering::Relaxed);
+    }
+
+    fn get(&self) -> Transport {
+        let signature = self.signature.load(Ordering::Relaxed);
+        Transport {
+            tempo: f64::from_bits(self.tempo.load(Ordering::Relaxed)),
+            ppq: f64::from_bits(self.ppq.load(Ordering::Relaxed)),
+            bar_start: f64::from_bits(self.bar_start.load(Ordering::Relaxed)),
+            signature_num: (signature >> 16) as u8,
+            signature_den: (signature & 0xFFFF) as u8,
+            playing: self.playing.load(Ordering::Relaxed) != 0,
+        }
+    }
+}
+
+static TRANSPORT: TransportCell = TransportCell {
+    tempo: AtomicU64::new(TransportCell::TEMPO_120),
+    ppq: AtomicU64::new(0),
+    bar_start: AtomicU64::new(0),
+    signature: AtomicU32::new((4 << 16) | 4),
+    playing: AtomicU32::new(0),
+};
+
+/// Sets the transport the next blocks run with. Called by the mixer once per callback on the
+/// audio thread (it only stores atomics).
+pub fn set_transport(transport: Transport) {
+    TRANSPORT.set(transport);
+}
+
+/// The transport as last set.
+pub fn transport() -> Transport {
+    TRANSPORT.get()
+}
 
 /// An effect plug-in, as the engine sees it. Stereo in, stereo out.
 pub trait BlockEffect: Send {
@@ -41,6 +163,10 @@ pub trait BlockEffect: Send {
     /// Processes `in_l.len()` frames (always [`PLUGIN_BLOCK`]; the four slices have equal
     /// length). Called on the audio thread.
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]);
+
+    /// The transport the block after this one runs with. Called on the audio thread just
+    /// before `process`; the default ignores it (an effect that does not follow tempo).
+    fn set_transport(&mut self, _transport: Transport) {}
 
     /// The delay the plug-in itself reports, in samples, on top of [`PLUGIN_BLOCK`].
     fn latency_samples(&self) -> usize {
@@ -174,12 +300,17 @@ impl PluginSlot {
             self.pos = 0;
             let b = self.block;
             match self.plugin.as_mut() {
-                Some(p) => p.process(
-                    &self.in_l[..b],
-                    &self.in_r[..b],
-                    &mut self.out_l[..b],
-                    &mut self.out_r[..b],
-                ),
+                Some(p) => {
+                    // The transport goes with the block: a tempo-following plug-in must see
+                    // the song where the block starts, not where the chain was built.
+                    p.set_transport(crate::plugin::transport());
+                    p.process(
+                        &self.in_l[..b],
+                        &self.in_r[..b],
+                        &mut self.out_l[..b],
+                        &mut self.out_r[..b],
+                    );
+                }
                 None => {
                     self.out_l[..b].copy_from_slice(&self.in_l[..b]);
                     self.out_r[..b].copy_from_slice(&self.in_r[..b]);
@@ -367,5 +498,69 @@ mod tests {
             slot.reset();
         });
         assert_eq!(slot.block(), 1);
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// A plug-in that remembers the last transport it was given, and fills the output with it.
+    struct Remembers(Arc<Mutex<Option<Transport>>>);
+
+    impl BlockEffect for Remembers {
+        fn set_param(&mut self, _index: usize, _norm: f32) {}
+
+        fn set_transport(&mut self, transport: Transport) {
+            if let Ok(mut slot) = self.0.lock() {
+                *slot = Some(transport);
+            }
+        }
+
+        fn process(&mut self, _in_l: &[f32], _in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+            out_l.fill(0.0);
+            out_r.fill(0.0);
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_slot_gives_its_plugin_the_transport_of_each_block() {
+        let seen = Arc::new(Mutex::new(None));
+        let mut slot = PluginSlot::with_block(4);
+        slot.set_plugin(Box::new(Remembers(Arc::clone(&seen))));
+        let transport = Transport {
+            tempo: 93.5,
+            ppq: 20.25,
+            bar_start: 16.0,
+            signature_num: 7,
+            signature_den: 8,
+            playing: true,
+        };
+        set_transport(transport);
+        for _ in 0..8 {
+            let _ = slot.tick(0.1, -0.1);
+        }
+        let recorded = *seen.lock().expect("the test's own mutex");
+        assert_eq!(recorded, Some(transport), "the plug-in saw the song's transport");
+    }
+
+    #[test]
+    fn the_transport_is_kept_sane() {
+        let fixed = Transport {
+            tempo: f64::NAN,
+            ppq: -4.0,
+            bar_start: 9.0,
+            signature_num: 0,
+            signature_den: 3,
+            playing: false,
+        }
+        .sane();
+        assert_eq!(fixed.tempo, 120.0);
+        assert_eq!(fixed.ppq, 0.0);
+        assert_eq!(fixed.bar_start, 0.0);
+        assert_eq!((fixed.signature_num, fixed.signature_den), (1, 4));
     }
 }

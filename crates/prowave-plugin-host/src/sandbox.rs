@@ -23,7 +23,7 @@ use std::ffi::{CString, OsString};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -56,6 +56,13 @@ struct Shared {
     /// Our DAW: the block's MIDI events for an instrument: frame, then the three bytes packed.
     event_count: AtomicU32,
     events: [[AtomicU32; 2]; MAX_EVENTS],
+    /// The transport of the block: tempo and the three quarter-note positions as `f64` bits,
+    /// signature packed `num << 8 | den`, and 1 while the transport rolls.
+    tempo: AtomicU64,
+    ppq: AtomicU64,
+    bar_start: AtomicU64,
+    signature: AtomicU32,
+    playing: AtomicU32,
 }
 
 /// The shared memory, mapped. `owner` made it and takes its name away at the end.
@@ -238,6 +245,8 @@ struct Pipes {
 
 /// What the audio thread keeps for the plug-in.
 struct AudioSide {
+    /// The transport the next block runs with (written to the shared memory before asking).
+    transport: crate::Transport,
     /// A block was not answered in time; none is sent until the plug-in has caught up.
     behind: bool,
     pending: usize,
@@ -384,6 +393,7 @@ impl Remote {
             map,
             wake,
             audio: UnsafeCell::new(AudioSide {
+                transport: crate::Transport::default(),
                 behind: false,
                 pending: 0,
                 changes: [(0, 0.0); MAX_CHANGES],
@@ -574,6 +584,12 @@ impl RemoteProcessor {
         Self(Arc::clone(remote))
     }
 
+    /// The transport the following blocks run with; the plug-in's process reads it from the
+    /// shared memory at the start of each block.
+    pub(crate) fn set_transport(&mut self, transport: crate::Transport) {
+        self.audio().transport = transport.sane();
+    }
+
     fn audio(&mut self) -> &mut AudioSide {
         // SAFETY: only the audio thread reaches `audio`, through the one handle being played
         // (see `Remote`), and `&mut self` keeps this handle to one caller.
@@ -590,6 +606,19 @@ impl RemoteProcessor {
         if frames == 0 || remote.crashed() {
             return;
         }
+        let transport = audio.transport;
+        shared.tempo.store(transport.tempo.to_bits(), Ordering::Relaxed);
+        shared.ppq.store(transport.ppq.to_bits(), Ordering::Relaxed);
+        shared
+            .bar_start
+            .store(transport.bar_start.to_bits(), Ordering::Relaxed);
+        shared.signature.store(
+            (u32::from(transport.signature_num) << 8) | u32::from(transport.signature_den),
+            Ordering::Relaxed,
+        );
+        shared
+            .playing
+            .store(u32::from(transport.playing), Ordering::Relaxed);
         let asked = shared.asked.load(Ordering::Relaxed);
         if audio.behind {
             if shared.done.load(Ordering::Acquire) != asked {
@@ -724,6 +753,15 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, blo
         if shared.reset.swap(0, Ordering::AcqRel) != 0 {
             processor.reset();
         }
+        let signature = shared.signature.load(Ordering::Relaxed);
+        processor.set_transport(crate::Transport {
+            tempo: f64::from_bits(shared.tempo.load(Ordering::Relaxed)),
+            ppq: f64::from_bits(shared.ppq.load(Ordering::Relaxed)),
+            bar_start: f64::from_bits(shared.bar_start.load(Ordering::Relaxed)),
+            signature_num: (signature >> 8) as u8,
+            signature_den: (signature & 0xFF) as u8,
+            playing: shared.playing.load(Ordering::Relaxed) != 0,
+        });
         let changes = (shared.change_count.load(Ordering::Relaxed) as usize).min(MAX_CHANGES);
         for slot in &shared.changes[..changes] {
             processor.set_param_norm(

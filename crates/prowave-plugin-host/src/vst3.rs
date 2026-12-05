@@ -184,6 +184,40 @@ struct BusBuffers {
     buffers: *mut *mut f32,
 }
 
+// `ProcessContext::state` flags (VST3 `ProcessContext::StatesAndFlags`), the ones we set.
+/// The transport is rolling.
+const STATE_PLAYING: u32 = 1 << 1;
+/// `project_music` is valid (the playhead in quarter notes).
+const STATE_PROJECT_MUSIC_VALID: u32 = 1 << 9;
+/// `tempo` is valid.
+const STATE_TEMPO_VALID: u32 = 1 << 10;
+/// `bar_music` is valid (the bar's start in quarter notes).
+const STATE_BAR_POSITION_VALID: u32 = 1 << 11;
+/// `numerator` and `denominator` are valid.
+const STATE_TIME_SIG_VALID: u32 = 1 << 13;
+
+/// Writes a transport into the process context the plug-in is given, with the flags that say
+/// which of its fields are valid. Separated from `process` so the mapping can be tested
+/// without loading a plug-in.
+fn apply_transport(context: &mut Context, transport: crate::Transport, continuous_samples: i64) {
+    let transport = transport.sane();
+    context.state = STATE_PROJECT_MUSIC_VALID
+        | STATE_TEMPO_VALID
+        | STATE_BAR_POSITION_VALID
+        | STATE_TIME_SIG_VALID
+        | if transport.playing {
+            STATE_PLAYING
+        } else {
+            0
+        };
+    context.tempo = transport.tempo;
+    context.project_music = transport.ppq;
+    context.bar_music = transport.bar_start;
+    context.numerator = i32::from(transport.signature_num);
+    context.denominator = i32::from(transport.signature_den);
+    context.project_samples = continuous_samples;
+}
+
 /// `ProcessContext`: the transport. Only the rate and a tempo are given.
 #[repr(C)]
 struct Context {
@@ -1286,6 +1320,8 @@ struct Audio {
     in_changes: Box<Changes>,
     out_changes: Box<Changes>,
     context: Context,
+    /// The transport the next block runs with (the engine sets it before each block).
+    transport: crate::Transport,
     mono_out: bool,
 }
 
@@ -1617,6 +1653,7 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
             in_changes: Box::new(Changes::new()),
             out_changes: Box::new(Changes::new()),
             context: std::mem::zeroed(),
+            transport: crate::Transport::default(),
             mono_out: outs.first() == Some(&1),
             edits: edits_rx,
         };
@@ -1691,6 +1728,13 @@ impl Vst3Backend {
 impl Backend for Vst3Backend {
     fn params(&self) -> Vec<ParamInfo> {
         self.names.clone()
+    }
+
+    fn set_transport(&self, transport: crate::Transport) {
+        // SAFETY: the audio thread owns `audio` (see the type's note); this runs on it.
+        unsafe {
+            (*self.audio.get()).transport = transport.sane();
+        }
     }
 
     fn main_param(&self, index: usize) -> f32 {
@@ -1825,6 +1869,8 @@ impl Backend for Vst3Backend {
         audio.in_changes.count = count as i32;
         audio.input[0][..frames].copy_from_slice(&left[..frames]);
         audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        let continuous = audio.context.continuous_samples;
+        apply_transport(&mut audio.context, audio.transport, continuous);
         let mut data = ProcessData {
             mode: 0,
             sample_size: 0,
@@ -1961,8 +2007,52 @@ impl Drop for Vst3Backend {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod bundle_library_tests {
-    use super::library_in;
+    use super::{apply_transport, library_in, Context, STATE_PLAYING};
+    use super::{
+        STATE_BAR_POSITION_VALID, STATE_PROJECT_MUSIC_VALID, STATE_TEMPO_VALID,
+        STATE_TIME_SIG_VALID,
+    };
     use std::ffi::OsStr;
+
+    #[test]
+    fn the_transport_reaches_the_process_context() {
+        // SAFETY: `Context` is plain C data; all-zero is a valid value.
+        let mut context: Context = unsafe { std::mem::zeroed() };
+        apply_transport(
+            &mut context,
+            crate::Transport {
+                tempo: 93.5,
+                ppq: 20.25,
+                bar_start: 16.0,
+                signature_num: 7,
+                signature_den: 8,
+                playing: true,
+            },
+            4_800,
+        );
+        assert_eq!(context.tempo, 93.5);
+        assert_eq!(context.project_music, 20.25);
+        assert_eq!(context.bar_music, 16.0);
+        assert_eq!((context.numerator, context.denominator), (7, 8));
+        assert_eq!(context.project_samples, 4_800);
+        let flags = STATE_PLAYING
+            | STATE_PROJECT_MUSIC_VALID
+            | STATE_TEMPO_VALID
+            | STATE_BAR_POSITION_VALID
+            | STATE_TIME_SIG_VALID;
+        assert_eq!(context.state & flags, flags, "every field we filled is marked valid");
+        // A stopped transport clears only the playing flag.
+        apply_transport(
+            &mut context,
+            crate::Transport {
+                playing: false,
+                ..crate::Transport::default()
+            },
+            0,
+        );
+        assert_eq!(context.state & STATE_PLAYING, 0);
+        assert_ne!(context.state & STATE_TEMPO_VALID, 0);
+    }
 
     /// A bundle whose library is named after something else (upstream issue #163): the old
     /// lookup only tried the bundle's own name, missed this library, and the scan skipped the

@@ -8,7 +8,7 @@ use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 type OsStatus = i32;
 type Component = *mut c_void;
@@ -38,6 +38,9 @@ const PROP_PARAMETER_LIST: u32 = 3;
 const PROP_PARAMETER_INFO: u32 = 4;
 const PROP_STREAM_FORMAT: u32 = 8;
 const PROP_LATENCY: u32 = 12;
+/// `kAudioUnitProperty_HostCallbacks`: the unit asks us for the beat, the tempo, the signature
+/// and whether the transport rolls, from inside its render function.
+const PROP_HOST_CALLBACKS: u32 = 27;
 const PROP_MAX_FRAMES: u32 = 14;
 const PROP_RENDER_CALLBACK: u32 = 23;
 const PROP_COCOA_UI: u32 = 31;
@@ -610,6 +613,178 @@ struct Param {
     max: f32,
 }
 
+/// The transport the unit's host callbacks read. The audio thread writes it before every
+/// block; the unit may call the callbacks (on that same thread) any number of times inside its
+/// render. Plain atomics, so a callback never waits.
+#[derive(Default)]
+struct TransportCell {
+    tempo: AtomicU64,
+    ppq: AtomicU64,
+    bar_start: AtomicU64,
+    /// Numerator in the high 16 bits, denominator in the low 16.
+    signature: AtomicU32,
+    playing: AtomicU32,
+}
+
+impl TransportCell {
+    fn set(&self, transport: crate::Transport) {
+        let t = transport.sane();
+        self.tempo.store(t.tempo.to_bits(), Ordering::Relaxed);
+        self.ppq.store(t.ppq.to_bits(), Ordering::Relaxed);
+        self.bar_start.store(t.bar_start.to_bits(), Ordering::Relaxed);
+        self.signature.store(
+            (u32::from(t.signature_num) << 16) | u32::from(t.signature_den),
+            Ordering::Relaxed,
+        );
+        self.playing
+            .store(u32::from(t.playing), Ordering::Relaxed);
+    }
+
+    fn transport(&self) -> crate::Transport {
+        let signature = self.signature.load(Ordering::Relaxed);
+        crate::Transport {
+            tempo: f64::from_bits(self.tempo.load(Ordering::Relaxed)),
+            ppq: f64::from_bits(self.ppq.load(Ordering::Relaxed)),
+            bar_start: f64::from_bits(self.bar_start.load(Ordering::Relaxed)),
+            signature_num: (signature >> 16) as u8,
+            signature_den: (signature & 0xFFFF) as u8,
+            playing: self.playing.load(Ordering::Relaxed) != 0,
+        }
+    }
+}
+
+/// `HostCallbackInfo`: what the host hands to `kAudioUnitProperty_HostCallbacks`.
+#[repr(C)]
+struct HostCallbackInfo {
+    host_user_data: *mut c_void,
+    beat_and_tempo: Option<
+        unsafe extern "C" fn(*mut c_void, *mut f64, *mut f64) -> OsStatus,
+    >,
+    musical_time_location: Option<
+        unsafe extern "C" fn(*mut c_void, *mut u32, *mut f32, *mut u32, *mut f64) -> OsStatus,
+    >,
+    transport_state: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *mut u8,
+            *mut u8,
+            *mut f64,
+            *mut u8,
+            *mut f64,
+            *mut f64,
+        ) -> OsStatus,
+    >,
+    transport_state2: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *mut u8,
+            *mut u8,
+            *mut u8,
+            *mut u8,
+            *mut f64,
+            *mut u8,
+            *mut f64,
+            *mut f64,
+        ) -> OsStatus,
+    >,
+}
+
+/// `HostCallback_GetBeatAndTempo`.
+unsafe extern "C" fn beat_and_tempo(
+    data: *mut c_void,
+    beat: *mut f64,
+    tempo: *mut f64,
+) -> OsStatus {
+    if data.is_null() {
+        return -50;
+    }
+    // SAFETY: `data` is the `TransportCell` the backend set as `hostUserData`, alive as long as
+    // the unit.
+    let t = unsafe { &*data.cast::<TransportCell>() }.transport();
+    if !beat.is_null() {
+        // SAFETY: the unit gave a writable `Float64`, as the API says.
+        unsafe { *beat = t.ppq };
+    }
+    if !tempo.is_null() {
+        // SAFETY: as above.
+        unsafe { *tempo = t.tempo };
+    }
+    0
+}
+
+/// `HostCallback_GetMusicalTimeLocation`.
+unsafe extern "C" fn musical_time_location(
+    data: *mut c_void,
+    delta_to_next_beat: *mut u32,
+    numerator: *mut f32,
+    denominator: *mut u32,
+    measure_downbeat: *mut f64,
+) -> OsStatus {
+    if data.is_null() {
+        return -50;
+    }
+    // SAFETY: as in `beat_and_tempo`.
+    let t = unsafe { &*data.cast::<TransportCell>() }.transport();
+    if !numerator.is_null() {
+        // SAFETY: the unit gave a writable `Float32`.
+        unsafe { *numerator = f32::from(t.signature_num) };
+    }
+    if !denominator.is_null() {
+        // SAFETY: the unit gave a writable `UInt32`.
+        unsafe { *denominator = u32::from(t.signature_den) };
+    }
+    if !measure_downbeat.is_null() {
+        // SAFETY: the unit gave a writable `Float64`.
+        unsafe { *measure_downbeat = t.bar_start };
+    }
+    if !delta_to_next_beat.is_null() {
+        // The samples to the next whole beat: the unit has the tempo and the beat; none of the
+        // hosts this was written for depends on this number, so it is left at 0 rather than
+        // guessed without the sample rate.
+        // SAFETY: the unit gave a writable `UInt32`.
+        unsafe { *delta_to_next_beat = 0 };
+    }
+    0
+}
+
+/// `HostCallback_GetTransportState`: playing, whether it just changed, the sample position in
+/// the timeline, and cycling (the engine's cycle is not passed here; a unit that asks gets
+/// none).
+unsafe extern "C" fn transport_state(
+    data: *mut c_void,
+    playing: *mut u8,
+    changed: *mut u8,
+    sample_in_timeline: *mut f64,
+    cycling: *mut u8,
+    cycle_start: *mut f64,
+    cycle_end: *mut f64,
+) -> OsStatus {
+    if data.is_null() {
+        return -50;
+    }
+    // SAFETY: as in `beat_and_tempo`.
+    let t = unsafe { &*data.cast::<TransportCell>() }.transport();
+    if !playing.is_null() {
+        // SAFETY: the unit gave a writable `Boolean` (an unsigned byte on macOS).
+        unsafe { *playing = u8::from(t.playing) };
+    }
+    if !changed.is_null() {
+        // SAFETY: as above.
+        unsafe { *changed = 0 };
+    }
+    if !cycling.is_null() {
+        // SAFETY: as above.
+        unsafe { *cycling = 0 };
+    }
+    for ptr in [sample_in_timeline, cycle_start, cycle_end] {
+        if !ptr.is_null() {
+            // SAFETY: each is a writable `Float64` the unit asked about.
+            unsafe { *ptr = 0.0 };
+        }
+    }
+    0
+}
+
 /// What the audio thread uses in `process`; boxed so the unit's callback can point to it.
 struct Audio {
     block: usize,
@@ -627,6 +802,8 @@ pub(crate) struct AuBackend {
     /// The unit's own view once made (null before), and its size when last looked at.
     view: AtomicPtr<c_void>,
     view_size: AtomicU64,
+    /// The transport the unit's host callbacks read, updated before every block.
+    transport: std::sync::Arc<TransportCell>,
     /// An instrument (`aumu`): no input, notes through `MusicDeviceMIDIEvent`.
     instrument: bool,
     /// The unit took one channel, not two (Waves lists its plug-ins as "(m)" mono and "(s)"
@@ -790,6 +967,29 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
         return Err(fail("start"));
     }
 
+    // The transport the unit may ask for from inside its render function: the VST3-style
+    // process context's counterpart for Audio Units, and what makes a tempo-following unit
+    // (Cymatics Halftime, delays in sync) do its job. The cell lives as long as the backend.
+    let transport = std::sync::Arc::new(TransportCell::default());
+    {
+        let info = HostCallbackInfo {
+            host_user_data: std::sync::Arc::as_ptr(&transport).cast_mut().cast(),
+            beat_and_tempo: Some(beat_and_tempo),
+            musical_time_location: Some(musical_time_location),
+            transport_state: Some(transport_state),
+            transport_state2: None,
+        };
+        if !set(
+            PROP_HOST_CALLBACKS,
+            SCOPE_GLOBAL,
+            std::ptr::from_ref(&info).cast(),
+            std::mem::size_of::<HostCallbackInfo>(),
+        ) {
+            // A unit that does not take the property simply has no transport; that is not a
+            // reason to refuse the plug-in.
+        }
+    }
+
     let mut params = Vec::new();
     let mut names = Vec::new();
     let mut size = 0u32;
@@ -875,6 +1075,7 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
         names,
         rate,
         audio,
+        transport,
         view: AtomicPtr::new(std::ptr::null_mut()),
         view_size: AtomicU64::new(0),
         instrument,
@@ -885,6 +1086,10 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
 impl Backend for AuBackend {
     fn params(&self) -> Vec<ParamInfo> {
         self.names.clone()
+    }
+
+    fn set_transport(&self, transport: crate::Transport) {
+        self.transport.set(transport);
     }
 
     fn param_id(&self, index: usize) -> Option<u32> {
@@ -1259,5 +1464,65 @@ mod arch_tests {
                 "every part is a four-character code, got {id:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+
+    /// What the unit's host callbacks read: the cell keeps the transport the audio thread
+    /// stored, and gives back exactly the values (a signature's two halves separated by 16
+    /// bits of packing).
+    #[test]
+    fn the_transport_cell_returns_what_was_stored() {
+        let cell = TransportCell::default();
+        cell.set(crate::Transport {
+            tempo: 91.25,
+            ppq: 33.5,
+            bar_start: 32.0,
+            signature_num: 6,
+            signature_den: 8,
+            playing: true,
+        });
+        let read = cell.transport();
+        assert_eq!(read.tempo, 91.25);
+        assert_eq!(read.ppq, 33.5);
+        assert_eq!(read.bar_start, 32.0);
+        assert_eq!((read.signature_num, read.signature_den), (6, 8));
+        assert!(read.playing);
+        // And a bad signature or tempo falls back rather than reaching the unit.
+        cell.set(crate::Transport {
+            tempo: f64::INFINITY,
+            signature_num: 0,
+            signature_den: 7,
+            ..crate::Transport::default()
+        });
+        let read = cell.transport();
+        assert_eq!(read.tempo, 120.0);
+        assert_eq!((read.signature_num, read.signature_den), (1, 4));
+    }
+
+    /// `HostCallback_GetBeatAndTempo` writes the beat and the tempo when the unit asks.
+    #[test]
+    fn the_beat_and_tempo_callback_answers() {
+        let cell = TransportCell::default();
+        cell.set(crate::Transport {
+            tempo: 110.0,
+            ppq: 7.25,
+            ..crate::Transport::default()
+        });
+        let (mut beat, mut tempo) = (0.0f64, 0.0f64);
+        // SAFETY: the pointer is the cell this test keeps alive; the outputs are writable.
+        let status = unsafe {
+            beat_and_tempo(
+                (&*std::sync::Arc::new(cell) as *const TransportCell).cast_mut().cast(),
+                &mut beat,
+                &mut tempo,
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!(beat, 7.25);
+        assert_eq!(tempo, 110.0);
     }
 }
