@@ -96,3 +96,6 @@ cache location/cleanup.
 - **Read the source file, not the intermediate, for anything the intermediate does not model** (KNOWN-BUGS 39): DawVert's
   DAWproject silently dropped 9 of 10 FL automation clips in Sad Boi. Check what an automation clip TARGETS before
   calling it a "plug-in knob": FL's slot mix knob is automated just as often, and needs the plug-in's own Mix.
+- **A packaged Mac app is never a runtime workspace** (KNOWN-BUGS 41). App Translocation mounts quarantined apps
+  read-only, and installed app bundles should be treated as immutable too. Before importing libraries that create
+  relative databases or caches, change to a per-run folder under the application's writable cache.

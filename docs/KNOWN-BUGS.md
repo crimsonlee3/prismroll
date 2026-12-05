@@ -423,3 +423,12 @@ FL2LOGIC_NO_MIXER_ORDER=1. Sad Boi: PRINT, Pre Master, All Vocals, All melody, A
 the instruments, Drum Bus + its drums, Bass/808 Bus + 808s, the vocal buses, the vocals, the delay/verb returns.
 Not yet: FL colours, FL names for the instrument tracks' own inserts, Summing Stacks for FL groups (each needs a capture).
 Guard: tests/test_plugin_automation.py::test_mixer_order_follows_fl_inserts.
+
+## 41. Beta build failed under macOS App Translocation — FIXED v1.33c replacement
+Beta tester's Cupid project passed source framing and found all 62 media files, then the importer failed before
+reading FL geometry with `OSError: [Errno 30] Read-only file system`. DawVert created
+`./__config/plugins_external.db` during module import, while `import_fl_for_test.py` had changed its working directory
+to the bundled DawVert folder. A quarantined downloaded app runs from macOS App Translocation, whose app bundle is
+read-only. The importer now enters a per-conversion `dawvert-runtime` folder beside `imported.dawproject` before
+loading any DawVert module; its legacy relative database is therefore created in FL2Logic's writable cache run.
+Guard: `tests/test_import_runtime.py::test_dawvert_runtime_is_writable_and_outside_the_app_bundle`.
