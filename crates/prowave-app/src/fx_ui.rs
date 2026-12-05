@@ -4850,67 +4850,39 @@ fn band_panel(
     };
     let index = index.min(specs.len() - 1);
     let spec = specs[index];
-    let panel = Rect::from_min_max(
-        pos2(
-            win.left() + 168.0,
-            win.bottom() - fx_look::BOTTOM_BAR_H - 148.0,
-        ),
-        pos2(
-            win.right() - 168.0,
-            win.bottom() - fx_look::BOTTOM_BAR_H - 12.0,
-        ),
-    );
-    if panel.width() < 380.0 {
+    // Round 3: the panel floats by its band's node (below it, or above when the node is low),
+    // as on the approved board; the readout line across the display's top says what it edits.
+    let plot = display_rect(win);
+    let node = band_point(&spec, params, plot, view.eq_range);
+    let (pw, ph) = (500.0f32, 232.0f32);
+    let mut px = (node.x - pw * 0.5).clamp(plot.left() + 8.0, (plot.right() - pw - 8.0).max(plot.left() + 8.0));
+    let below = node.y + 22.0;
+    let above = node.y - 22.0 - ph;
+    let py = if below + ph <= plot.bottom() - 4.0 {
+        below
+    } else if above >= plot.top() + 40.0 {
+        above
+    } else {
+        // Neither fits: beside the node, at the bottom of the display, so the node stays free.
+        px = if node.x + 30.0 + pw <= plot.right() - 8.0 { node.x + 30.0 } else { (node.x - 30.0 - pw).max(plot.left() + 8.0) };
+        plot.bottom() - ph - 8.0
+    };
+    let panel = Rect::from_min_size(pos2(px, py), egui::vec2(pw, ph));
+    if plot.width() < pw + 16.0 {
         return;
     }
+    // Opaque under the glass, as on the board: the curve must not run through the controls.
+    ui.painter_at(win).rect_filled(panel, CornerRadius::same(fx_look::RADIUS_PANEL), Color32::from_rgba_unmultiplied(14, 16, 21, 238));
     fx_look::glass(&ui.painter_at(win), panel, fx_look::RADIUS_PANEL);
     let mut pui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(panel.shrink2(egui::vec2(14.0, 10.0)))
+            .max_rect(panel)
             .id_salt(("fx_band_panel", slot)),
     );
     let painter = pui.painter().clone();
     let now = pui.input(|i| i.time);
     let shape = spec.kind(params);
-
-    // Left column: power, solo, and the shape and slope menus.
-    let left = Rect::from_min_max(
-        panel.min + egui::vec2(14.0, 10.0),
-        panel.min + egui::vec2(190.0, 138.0),
-    );
-    let power = Rect::from_min_size(left.min, egui::vec2(30.0, 26.0));
-    let solo_rect = Rect::from_min_size(left.min + egui::vec2(36.0, 0.0), egui::vec2(30.0, 26.0));
-    let width_rect = Rect::from_min_size(left.min + egui::vec2(72.0, 0.0), egui::vec2(30.0, 26.0));
-    // Power (band on/off) and solo.
-    let on = spec.on(params);
-    for (rect, label, lit, why, enabled) in [
-        (
-            power,
-            "⏻",
-            on,
-            tr("Band on or off: an off band keeps its settings."),
-            true,
-        ),
-        (
-            solo_rect,
-            "S",
-            view.solo == Some(spec.number),
-            tr("Solo: turns every other band off."),
-            true,
-        ),
-        (
-            width_rect,
-            "↔",
-            false,
-            tr("Per-band stereo placement is not in the engine yet: both EQ windows process stereo."),
-            false,
-        ),
-    ] {
-        let resp = pui.interact(
-            rect,
-            pui.make_persistent_id(("fx_band_btn", label, slot)),
-            if enabled { Sense::click() } else { Sense::hover() },
-        );
+    let chip = |painter: &egui::Painter, rect: Rect, lit: bool| {
         painter.rect_filled(
             rect,
             CornerRadius::same(7),
@@ -4920,58 +4892,39 @@ fn band_panel(
                 Color32::from_rgba_unmultiplied(255, 255, 255, 10)
             },
         );
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(11.0),
-            if lit { txt() } else { dim() },
-        );
-        resp.on_hover_text(why);
-    }
-    if pui
-        .interact(
-            power,
-            pui.make_persistent_id(("fx_band_power", slot)),
-            Sense::click(),
-        )
-        .clicked()
-    {
-        band_off(view, &spec, params, edits);
-        record_change(view, insert.params, now);
-    }
-    if pui
-        .interact(
-            solo_rect,
-            pui.make_persistent_id(("fx_band_solo", slot)),
-            Sense::click(),
-        )
-        .clicked()
-    {
-        view.solo = if view.solo == Some(spec.number) {
-            None
-        } else {
-            Some(spec.number)
-        };
-        apply_solo(view, specs, params, edits);
-    }
+    };
 
-    // Shape: a real menu of the engine's nine shapes.
+    // -- the header: ‹ n ›, Shape, Slope, Stereo; Solo, On, More ---------------------------
+    let hy = panel.top() + 12.0;
+    let prev_r = Rect::from_min_size(pos2(panel.left() + 12.0, hy), egui::vec2(22.0, 26.0));
+    let num_r = Rect::from_min_size(pos2(panel.left() + 38.0, hy), egui::vec2(26.0, 26.0));
+    let next_r = Rect::from_min_size(pos2(panel.left() + 68.0, hy), egui::vec2(22.0, 26.0));
+    for (rect, glyph) in [(prev_r, "‹"), (next_r, "›")] {
+        let resp = pui.interact(rect, pui.make_persistent_id(("fx_band_nav", glyph, slot)), Sense::click());
+        chip(&painter, rect, false);
+        painter.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(13.0), dim());
+        if resp.clicked() {
+            // The previous / next band that is in use (Pro-Q steps through placed bands).
+            let n = specs.len();
+            let step = if glyph == "‹" { n - 1 } else { 1 };
+            let next = (1..=n)
+                .map(|k| (index + k * step) % n)
+                .find(|&b| band_shown(&specs[b], params, &view.used, None))
+                .unwrap_or((index + step) % n);
+            view.selected_band = Some(next);
+        }
+    }
+    painter.rect_filled(num_r, CornerRadius::same(7), spec.colour());
+    painter.text(num_r.center(), Align2::CENTER_CENTER, (spec.number + 1).to_string(), FontId::monospace(12.0), Color32::from_rgb(0x10, 0x12, 0x16));
+
+    // Shape: the engine's nine shapes.
     let shape_options: Vec<(String, bool)> = SHAPES
         .iter()
         .map(|candidate| (shape_name(*candidate).to_string(), *candidate == shape))
         .collect();
-    let shape_rect = Rect::from_min_size(left.min + egui::vec2(0.0, 34.0), egui::vec2(140.0, 26.0));
+    let shape_rect = Rect::from_min_size(pos2(panel.left() + 98.0, hy), egui::vec2(84.0, 26.0));
     let shape_id = pui.make_persistent_id(("fx_band_shape", slot));
-    if let Some(picked) = panel_menu(
-        &mut pui,
-        shape_rect,
-        shape_id,
-        shape_name(shape),
-        true,
-        &shape_options,
-        false,
-    ) {
+    if let Some(picked) = panel_menu(&mut pui, shape_rect, shape_id, shape_name(shape), true, &shape_options, false) {
         edits.push(Edit {
             param: spec.idx(field::TYPE),
             value: shape_value(SHAPES[picked.min(SHAPES.len() - 1)]),
@@ -4983,26 +4936,13 @@ fn band_panel(
     let slope_enabled = shape_uses_slope(shape);
     let slope_options: Vec<(String, bool)> = prowave_engine::eq::SLOPES
         .iter()
-        .map(|slope| {
-            (
-                format!("{slope:.0} dB/oct"),
-                (*slope - spec.slope(params)).abs() < 0.5,
-            )
-        })
+        .map(|slope| (format!("{slope:.0} dB/oct"), (*slope - spec.slope(params)).abs() < 0.5))
         .collect();
-    let slope_rect = Rect::from_min_size(left.min + egui::vec2(0.0, 66.0), egui::vec2(140.0, 26.0));
+    let slope_rect = Rect::from_min_size(pos2(panel.left() + 188.0, hy), egui::vec2(96.0, 26.0));
     let slope_text = format!("{:.0} dB/oct", spec.slope(params));
     let slope_id = pui.make_persistent_id(("fx_band_slope", slot));
     let force_slope = std::env::var("PROWAVE_FX_SHOW_MENU").ok().as_deref() == Some("bandslope");
-    if let Some(picked) = panel_menu(
-        &mut pui,
-        slope_rect,
-        slope_id,
-        &slope_text,
-        slope_enabled,
-        &slope_options,
-        force_slope,
-    ) {
+    if let Some(picked) = panel_menu(&mut pui, slope_rect, slope_id, &slope_text, slope_enabled, &slope_options, force_slope) {
         edits.push(Edit {
             param: spec.idx(field::SLOPE),
             value: prowave_engine::eq::SLOPES[picked.min(4)],
@@ -5011,29 +4951,79 @@ fn band_panel(
         view.used_band(spec.number);
     }
     if !slope_enabled {
-        pui.interact(
-            slope_rect,
-            pui.make_persistent_id(("fx_band_slope_why", slot)),
-            Sense::hover(),
-        )
-        .on_hover_text(tr(
-            "Only shelves and cuts have a slope; bells take their width from Q.",
-        ));
+        pui.interact(slope_rect, pui.make_persistent_id(("fx_band_slope_why", slot)), Sense::hover())
+            .on_hover_text(tr("Only shelves and cuts have a slope; bells take their width from Q."));
+    }
+    // Stereo placement: on the board, not in the engine yet.
+    let stereo_rect = Rect::from_min_size(pos2(panel.left() + 290.0, hy), egui::vec2(76.0, 26.0));
+    chip(&painter, stereo_rect, false);
+    painter.text(stereo_rect.center(), Align2::CENTER_CENTER, tr("Stereo"), FontId::proportional(11.0), faint());
+    pui.interact(stereo_rect, pui.make_persistent_id(("fx_band_stereo", slot)), Sense::hover())
+        .on_hover_text(tr("Per-band stereo placement is not in the engine yet: both EQ windows process stereo."));
+    // Solo, On, More (delete).
+    let solo_rect = Rect::from_min_size(pos2(panel.right() - 112.0, hy), egui::vec2(30.0, 26.0));
+    let power = Rect::from_min_size(pos2(panel.right() - 78.0, hy), egui::vec2(30.0, 26.0));
+    let more = Rect::from_min_size(pos2(panel.right() - 44.0, hy), egui::vec2(30.0, 26.0));
+    let on = spec.on(params);
+    for (rect, label, lit, why) in [
+        (solo_rect, "S", view.solo == Some(spec.number), tr("Solo: turns every other band off.")),
+        (power, "⏻", on, tr("Band on or off: an off band keeps its settings.")),
+        (more, "⋯", false, tr("Remove this band.")),
+    ] {
+        chip(&painter, rect, lit);
+        let ink = if lit { txt() } else { dim() };
+        let c = rect.center();
+        match label {
+            "⏻" => {
+                painter.add(Shape::line(
+                    (0..=20)
+                        .map(|i| {
+                            let a = (-60.0f32 + 300.0 * i as f32 / 20.0 - 90.0).to_radians();
+                            c + egui::vec2(a.cos(), a.sin()) * 6.0
+                        })
+                        .collect(),
+                    Stroke::new(1.5, ink),
+                ));
+                painter.line_segment([c + egui::vec2(0.0, -8.0), c + egui::vec2(0.0, -2.0)], Stroke::new(1.5, ink));
+            }
+            "⋯" => {
+                for dx in [-5.0f32, 0.0, 5.0] {
+                    painter.circle_filled(c + egui::vec2(dx, 0.0), 1.6, ink);
+                }
+            }
+            _ => {
+                painter.text(c, Align2::CENTER_CENTER, label, FontId::proportional(11.0), ink);
+            }
+        }
+        let resp = pui.interact(rect, pui.make_persistent_id(("fx_band_btn", label, slot)), Sense::click());
+        let resp = resp.on_hover_text(why);
+        if resp.clicked() {
+            match label {
+                "S" => {
+                    view.solo = if view.solo == Some(spec.number) { None } else { Some(spec.number) };
+                    apply_solo(view, specs, params, edits);
+                }
+                "⏻" => {
+                    band_off(view, &spec, params, edits);
+                    record_change(view, insert.params, now);
+                }
+                _ => {
+                    // Remove: the band goes back to its unused state and the panel closes.
+                    band_reset(view, &spec, infos, edits);
+                    record_change(view, insert.params, now);
+                    view.selected_band = None;
+                }
+            }
+        }
     }
 
-    // The three band knobs: Freq, Gain, Q. Gain and Q are quiet on the shapes that do not use
-    // them, with the reason on hover, instead of silently doing nothing.
-    let knob_size = 56.0;
-    let mut x = left.right() + 8.0;
-    let cy = panel.top() + 8.0;
+    // -- the knob row: FREQ, GAIN, Q, PAN, LFO --------------------------------------------
+    let knob_size = 40.0;
+    let ky = panel.top() + 48.0;
+    let cell_w = (panel.width() - 32.0) / 5.0;
     let mut changes: Vec<(usize, f32)> = Vec::new();
-    for (label, field_no, enabled, help) in [
-        (
-            tr("Freq"),
-            field::FREQ,
-            true,
-            tr("Drag to change the frequency, Shift for fine, double-click to reset."),
-        ),
+    let band_knobs = [
+        (tr("Freq"), field::FREQ, true, tr("Drag to change the frequency, Shift for fine, double-click to reset.")),
         (
             tr("Gain"),
             field::GAIN,
@@ -5054,25 +5044,15 @@ fn band_panel(
                 tr("A cut takes its width from its slope, not from Q.")
             },
         ),
-    ] {
+    ];
+    for (k, (label, field_no, enabled, help)) in band_knobs.into_iter().enumerate() {
         let param = spec.idx(field_no);
         let info = &infos[param];
         let value = shown(insert, track, slot, param, beat);
         let mut edited = value;
-        let locked = {
-            let target = AutoTarget::Fx {
-                slot: slot as u8,
-                param: param as u8,
-            };
-            track.auto.played(target, beat).is_some() || !automation::editable(track, target)
-        };
-        let automated = !track
-            .auto
-            .lane(AutoTarget::Fx {
-                slot: slot as u8,
-                param: param as u8,
-            })
-            .is_empty();
+        let target = AutoTarget::Fx { slot: slot as u8, param: param as u8 };
+        let locked = track.auto.played(target, beat).is_some() || !automation::editable(track, target);
+        let automated = !track.auto.lane(target).is_empty();
         let text = |v: f32| {
             if field_no == field::FREQ {
                 hz_text(v)
@@ -5084,10 +5064,7 @@ fn band_panel(
         };
         let mut cell = pui.new_child(
             egui::UiBuilder::new()
-                .max_rect(Rect::from_min_size(
-                    pos2(x, cy),
-                    egui::vec2(knob_size, knob_size + 27.0),
-                ))
+                .max_rect(Rect::from_min_size(pos2(panel.left() + 16.0 + cell_w * k as f32, ky), egui::vec2(cell_w, knob_size + 30.0)))
                 .layout(Layout::top_down(Align::Center))
                 .id_salt(("fx_band_knob", field_no, slot)),
         );
@@ -5096,9 +5073,9 @@ fn band_panel(
             .text(&text)
             .enabled(enabled && !locked)
             .automated(automated)
-            .accent(accent)
+            .accent(spec.colour())
             .size(knob_size)
-            .width(knob_size)
+            .width(cell_w)
             .help(help);
         let resp = fx_look::knob(&mut cell, knobs);
         if resp.changed() && enabled && !locked {
@@ -5106,385 +5083,167 @@ fn band_panel(
             record_change(view, insert.params, now);
             view.used_band(spec.number);
         }
-        x += knob_size + 10.0;
+    }
+    // PAN and LFO: on the board, waiting for the engine.
+    for (k, label) in [(3usize, tr("Pan")), (4, tr("LFO"))] {
+        let mut dummy = 0.0f32;
+        let mut cell = pui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(pos2(panel.left() + 16.0 + cell_w * k as f32, ky), egui::vec2(cell_w, knob_size + 30.0)))
+                .layout(Layout::top_down(Align::Center))
+                .id_salt(("fx_band_knob_coming", k, slot)),
+        );
+        let off = |_v: f32| tr("Off").to_string();
+        let knobs = fx_look::KnobSpec::new(label, &mut dummy, -1.0, 1.0, 0.0)
+            .text(&off)
+            .enabled(false)
+            .accent(spec.colour())
+            .size(knob_size)
+            .width(cell_w)
+            .help(tr("Coming: this needs a new engine feature."));
+        fx_look::knob(&mut cell, knobs);
+    }
+    for (param, value) in changes.drain(..) {
+        if automation::editable(track, AutoTarget::Fx { slot: slot as u8, param: param as u8 }) {
+            edits.push(Edit { param, value, ended: false });
+        }
     }
 
-    // DYN RANGE: a real per-band compressor. The chip shows the range and opens the dynamics
-    // knobs in a panel above this one.
-    let dyn_rect = Rect::from_min_size(pos2(x + 4.0, cy + 34.0), egui::vec2(78.0, 26.0));
-    fx_look::tracked_text(
-        &painter,
-        pos2(dyn_rect.center().x, dyn_rect.top() - 6.0),
-        "DYN RANGE",
-        FontId::proportional(9.0),
-        faint(),
-        fx_look::LABEL_TRACKING,
-        fx_look::TrackAlign::Center,
+    // -- the dynamics: THRESH (Auto), Attack, Release, Above (range), Spectral, Below --------
+    let dy = panel.top() + 130.0;
+    painter.line_segment(
+        [pos2(panel.left() + 14.0, dy), pos2(panel.right() - 14.0, dy)],
+        Stroke::new(1.0, Color32::from_white_alpha(14)),
     );
+    let small = 34.0;
+    let dyn_knob = |pui: &mut Ui, view: &mut FxView, edits: &mut Vec<Edit>, label: &'static str, field_no: usize, x: f32, w: f32, size: f32, help: &'static str| {
+        let param = spec.idx(field_no);
+        let info = &infos[param];
+        let value = shown(insert, track, slot, param, beat);
+        let mut edited = value;
+        let target = AutoTarget::Fx { slot: slot as u8, param: param as u8 };
+        let locked = track.auto.played(target, beat).is_some() || !automation::editable(track, target);
+        let text = |v: f32| match field_no {
+            f if f == field::DYN_THRESHOLD && v.abs() < 0.01 => tr("Auto").to_string(),
+            f if f == field::DYN_ATTACK || f == field::DYN_RELEASE => format!("{v:.0} ms"),
+            f if f == field::DYN_RANGE && v.abs() < 0.01 => tr("off").to_string(),
+            _ => format!("{v:+.1}"),
+        };
+        let mut cell = pui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(pos2(x, dy + 10.0), egui::vec2(w, size + 30.0)))
+                .layout(Layout::top_down(Align::Center))
+                .id_salt(("fx_band_dyn_knob", field_no, slot)),
+        );
+        let knobs = fx_look::KnobSpec::new(label, &mut edited, info.min, info.max, info.default)
+            .log(info.log)
+            .text(&text)
+            .enabled(!locked)
+            .accent(spec.colour())
+            .size(size)
+            .width(w)
+            .help(help);
+        let resp = fx_look::knob(&mut cell, knobs);
+        if resp.changed() && !locked {
+            record_change(view, insert.params, now);
+            edits.push(Edit { param, value: edited, ended: resp.drag_stopped() });
+            view.used_band(spec.number);
+        }
+    };
+    dyn_knob(&mut pui, view, edits, tr("Thresh"), field::DYN_THRESHOLD, panel.left() + 10.0, 76.0, 40.0,
+        tr("The level the band's dynamics work above (or below, for a lift)."));
+    // Auto: the threshold follows the band's level (the engine's 0 dB setting).
+    let auto_r = Rect::from_min_size(pos2(panel.left() + 22.0, dy + 84.0), egui::vec2(52.0, 20.0));
+    let thr_auto = params[spec.idx(field::DYN_THRESHOLD)].abs() < 0.01;
+    painter.rect(auto_r, CornerRadius::same(10), if thr_auto { Color32::from_rgba_unmultiplied(245, 184, 74, 50) } else { Color32::from_white_alpha(8) },
+        Stroke::new(1.0, if thr_auto { Color32::from_rgb(245, 184, 74) } else { Color32::from_white_alpha(30) }), StrokeKind::Inside);
+    painter.text(auto_r.center(), Align2::CENTER_CENTER, tr("Auto"), FontId::proportional(10.0), if thr_auto { txt() } else { dim() });
+    if pui.interact(auto_r, pui.make_persistent_id(("fx_band_thr_auto", slot)), Sense::click()).clicked() {
+        record_change(view, insert.params, now);
+        edits.push(Edit { param: spec.idx(field::DYN_THRESHOLD), value: if thr_auto { -18.0 } else { 0.0 }, ended: true });
+    }
+    dyn_knob(&mut pui, view, edits, tr("Attack"), field::DYN_ATTACK, panel.left() + 92.0, 66.0, small,
+        tr("How fast the band's gain follows a level rise."));
+    dyn_knob(&mut pui, view, edits, tr("Release"), field::DYN_RELEASE, panel.left() + 158.0, 66.0, small,
+        tr("How fast the band's gain comes back after a level drop."));
+    // Above: the band's dynamic range (compress down when positive).
     let dyn_range = params[spec.idx(field::DYN_RANGE)];
-    painter.rect_filled(
-        dyn_rect,
-        CornerRadius::same(7),
-        if view.band_dyn_open {
-            Color32::from_rgba_unmultiplied(91, 155, 255, 40)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 10)
-        },
-    );
-    painter.text(
-        dyn_rect.center(),
-        Align2::CENTER_CENTER,
-        if dyn_range.abs() < 0.01 {
-            tr("off").to_string()
-        } else {
-            format!("{dyn_range:+.1} dB")
-        },
-        FontId::monospace(11.0),
-        if dyn_range.abs() < 0.01 {
-            faint()
-        } else {
-            accent
-        },
-    );
-    let dyn_resp = pui.interact(
-        dyn_rect,
-        pui.make_persistent_id(("fx_band_dyn", slot)),
-        Sense::click(),
-    );
-    if dyn_resp.clicked() {
-        view.band_dyn_open = !view.band_dyn_open;
-    }
-    dyn_resp.on_hover_text(tr(
-        "Band dynamics: a compressor on this band's gain (range, threshold, attack, release). Click to open.",
-    ));
-    x += 82.0;
-
-    // SPECTRAL: turns this band's dynamic range into Pro-Q 4's spectral mode — per-frequency
-    // dynamics inside the band instead of the whole band moving. It needs a gain shape, so a
-    // cut's button is disabled and says why; turning it on a static band also gives the band a
-    // gentle range, so the button does something straight away.
-    let spec_rect = Rect::from_min_size(left.min + egui::vec2(0.0, 98.0), egui::vec2(140.0, 26.0));
+    dyn_knob(&mut pui, view, edits, tr("Range"), field::DYN_RANGE, panel.left() + 226.0, 70.0, small,
+        tr("How far the band's gain compresses down (+) or lifts up (-). 0 is off."));
+    // Spectral (kept from the old panel: per-frequency dynamics inside the band).
+    let spec_rect = Rect::from_min_size(pos2(panel.left() + 310.0, dy + 22.0), egui::vec2(84.0, 24.0));
     let spectral = band_spectral(&spec, params);
     let can_spectral = shape_uses_gain(shape);
-    let spec_resp = pui.interact(
-        spec_rect,
-        pui.make_persistent_id(("fx_band_spectral", slot)),
-        if can_spectral {
-            Sense::click()
+    chip(&painter, spec_rect, spectral);
+    painter.text(spec_rect.center(), Align2::CENTER_CENTER, "SPECTRAL", FontId::proportional(9.0), if spectral { txt() } else { dim() });
+    let spec_resp = pui
+        .interact(spec_rect, pui.make_persistent_id(("fx_band_spectral", slot)), if can_spectral { Sense::click() } else { Sense::hover() })
+        .on_hover_text(if !can_spectral {
+            tr("Spectral dynamics works on a bell or shelf band: this shape has no gain to move.")
+        } else if spectral {
+            tr("Spectral dynamics on: the band's dynamic range works per frequency inside the band. Click to turn it off.")
         } else {
-            Sense::hover()
-        },
-    );
-    painter.rect_filled(
-        spec_rect,
-        CornerRadius::same(7),
-        if spectral {
-            Color32::from_rgba_unmultiplied(91, 155, 255, 62)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 10)
-        },
-    );
-    // Three bars of different heights: the spectral-mode mark, then the control's name.
-    for (i, h) in [5.0f32, 10.0, 7.0].into_iter().enumerate() {
-        let bx = spec_rect.left() + 12.0 + i as f32 * 6.0;
-        painter.line_segment(
-            [
-                pos2(bx, spec_rect.center().y + h / 2.0),
-                pos2(bx, spec_rect.center().y - h / 2.0),
-            ],
-            Stroke::new(2.0, if spectral { accent } else { dim() }),
-        );
-    }
-    painter.text(
-        pos2(spec_rect.left() + 36.0, spec_rect.center().y),
-        Align2::LEFT_CENTER,
-        "SPECTRAL",
-        FontId::proportional(9.0),
-        if spectral { txt() } else { dim() },
-    );
-    let spec_resp = spec_resp.on_hover_text(if !can_spectral {
-        tr("Spectral dynamics works on a bell or shelf band: this shape has no gain to move.")
-    } else if spectral {
-        tr("Spectral dynamics on: the band's dynamic range works per frequency inside the band. Click to turn it off.")
-    } else {
-        tr("Spectral dynamics: make the band's dynamic range work per frequency inside the band (Pro-Q 4's spectral mode). Click to turn it on.")
-    });
+            tr("Spectral dynamics: make the band's dynamic range work per frequency inside the band (Pro-Q 4's spectral mode). Click to turn it on.")
+        });
     if spec_resp.clicked() && can_spectral {
         record_change(view, insert.params, now);
         let on = if spectral { 0.0 } else { 1.0 };
-        edits.push(Edit {
-            param: prowave_engine::eq::SPECTRAL_MODE + spec.number,
-            value: on,
-            ended: true,
-        });
-        if on > 0.5 && params[spec.idx(field::DYN_RANGE)].abs() < 0.01 {
-            edits.push(Edit {
-                param: spec.idx(field::DYN_RANGE),
-                value: MAKE_DYNAMIC_DB,
-                ended: true,
-            });
+        edits.push(Edit { param: prowave_engine::eq::SPECTRAL_MODE + spec.number, value: on, ended: true });
+        if on > 0.5 && dyn_range.abs() < 0.01 {
+            edits.push(Edit { param: spec.idx(field::DYN_RANGE), value: MAKE_DYNAMIC_DB, ended: true });
         }
         view.used_band(spec.number);
     }
-
-    // Prev / number / next, and the stereo placement read-out.
-    let nav = Rect::from_min_size(pos2(x, cy + 34.0), egui::vec2(84.0, 26.0));
-    for (rect, glyph) in [
-        (Rect::from_min_size(nav.min, egui::vec2(22.0, 26.0)), "‹"),
-        (
-            Rect::from_min_size(nav.min + egui::vec2(60.0, 0.0), egui::vec2(22.0, 26.0)),
-            "›",
-        ),
-    ] {
-        let resp = pui.interact(
-            rect,
-            pui.make_persistent_id(("fx_band_nav", glyph, slot)),
-            Sense::click(),
+    if spectral {
+        painter.text(pos2(panel.left() + 400.0, dy + 34.0), Align2::LEFT_CENTER, tr("RESOLUTION"), FontId::proportional(8.5), faint());
+        let items = [tr("Low"), tr("Medium"), tr("High")];
+        let lit = prowave_engine::eq::spectral_resolution(params).index();
+        let mut rui = pui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(pos2(panel.left() + 310.0, dy + 56.0), egui::vec2(176.0, 26.0)))
+                .layout(Layout::left_to_right(Align::Center))
+                .id_salt(("fx_band_spec_res", slot)),
         );
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(6),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-        );
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            glyph,
-            FontId::proportional(13.0),
-            dim(),
-        );
-        if resp.clicked() {
-            let n = specs.len();
-            view.selected_band = Some(if glyph == "‹" {
-                (index + n - 1) % n
-            } else {
-                (index + 1) % n
-            });
+        let res_id = rui.make_persistent_id(("fx_band_spec_res_seg", slot));
+        if let Some(picked) = fx_look::segmented_help(
+            &mut rui,
+            res_id,
+            &items,
+            lit,
+            &tr("How fine the spectral FFT is: higher resolution finds narrower resonances and adds latency."),
+        ) {
+            record_change(view, insert.params, now);
+            edits.push(Edit { param: prowave_engine::eq::SPECTRAL_RESOLUTION, value: picked as f32, ended: true });
         }
     }
-    painter.text(
-        nav.center(),
-        Align2::CENTER_CENTER,
-        (spec.number + 1).to_string(),
-        FontId::monospace(12.0),
-        accent,
-    );
+    // Below (expansion under the threshold): on the board, waiting for the engine.
+    let below_r = Rect::from_min_size(pos2(panel.left() + 410.0, dy + 12.0), egui::vec2(76.0, 16.0));
+    painter.text(below_r.left_center(), Align2::LEFT_CENTER, tr("Below"), FontId::proportional(11.0), faint());
+    pui.interact(below_r, pui.make_persistent_id(("fx_band_below", slot)), Sense::hover())
+        .on_hover_text(tr("Coming: this needs a new engine feature."));
 
-    // The selected band's value bubble above the panel, as the mockup's "420 Hz −4.5 dB Q 2.60".
-    let bubble = Rect::from_center_size(
-        pos2(panel.center().x, panel.top() - 16.0),
-        egui::vec2(290.0, 28.0),
-    );
-    painter.rect_filled(
-        bubble,
-        CornerRadius::same(fx_look::RADIUS_BUTTON),
-        fx_look::tokens::bubble(),
-    );
-    painter.rect_stroke(
-        bubble,
-        CornerRadius::same(fx_look::RADIUS_BUTTON),
-        Stroke::new(1.0, spec.colour()),
-        StrokeKind::Inside,
-    );
+    // -- the readout line across the display's top --------------------------------------
+    let used = specs.iter().filter(|b| band_shown(b, params, &view.used, None)).count();
     let mut parts = vec![
+        format!("{} {}", tr("Band").to_uppercase(), spec.number + 1),
+        shape_name(shape).to_uppercase(),
         hz_text(spec.hz(params)),
-        if shape_uses_gain(shape) {
-            format!("{:+.1} dB", spec.gain(params))
-        } else {
-            shape_name(shape).to_string()
-        },
     ];
-    if shape_uses_q(shape) {
-        parts.push(format!("Q {:.2}", spec.q(params)));
+    if shape_uses_gain(shape) {
+        parts.push(format!("{:+.1} dB", spec.gain(params)));
     }
     if shape_uses_slope(shape) {
         parts.push(format!("{:.0} dB/oct", spec.slope(params)));
     }
-    fx_look::mono_text(
-        &painter,
-        bubble.center(),
-        &parts.join("   "),
-        11.0,
-        txt(),
-        fx_look::TrackAlign::Center,
-    );
-
-    for (param, value) in changes {
-        if automation::editable(
-            track,
-            AutoTarget::Fx {
-                slot: slot as u8,
-                param: param as u8,
-            },
-        ) {
-            edits.push(Edit {
-                param,
-                value,
-                ended: false,
-            });
-        }
+    if shape_uses_q(shape) {
+        parts.push(format!("Q {:.2}", spec.q(params)));
     }
-
-    // -------------------------------------------------------------------------------------
-    // The dynamic controls, above the panel while the DYN RANGE chip is open.
-    // -------------------------------------------------------------------------------------
-    if view.band_dyn_open {
-        let dyn_panel = Rect::from_min_max(
-            pos2(panel.left(), panel.top() - 8.0 - 116.0),
-            pos2(panel.left() + 470.0, panel.top() - 44.0),
-        );
-        if dyn_panel.top() > win.top() + fx_look::TOP_BAR_H + 40.0 {
-            fx_look::glass(&painter, dyn_panel, fx_look::RADIUS_PANEL);
-            fx_look::tracked_text(
-                &painter,
-                pos2(dyn_panel.left() + 14.0, dyn_panel.top() + 12.0),
-                &tr("BAND DYNAMICS").to_uppercase(),
-                FontId::proportional(9.0),
-                fx_look::tokens::label(),
-                fx_look::SECTION_TRACKING,
-                fx_look::TrackAlign::Left,
-            );
-            let close = Rect::from_center_size(
-                pos2(dyn_panel.right() - 12.0, dyn_panel.top() + 12.0),
-                egui::vec2(18.0, 18.0),
-            );
-            if pui
-                .interact(
-                    close,
-                    pui.make_persistent_id(("fx_band_dyn_close", slot)),
-                    Sense::click(),
-                )
-                .clicked()
-            {
-                view.band_dyn_open = false;
-            }
-            close_glyph(
-                &painter,
-                pos2(dyn_panel.right() - 12.0, dyn_panel.top() + 12.0),
-                faint(),
-            );
-            let mut dx = dyn_panel.left() + 12.0;
-            for (label, field_no, log, unit, help) in [
-                (
-                    tr("Range"),
-                    field::DYN_RANGE,
-                    false,
-                    "dB",
-                    tr("How far the band's gain compresses down (+) or lifts up (-). 0 is off."),
-                ),
-                (
-                    tr("Threshold"),
-                    field::DYN_THRESHOLD,
-                    false,
-                    "dB",
-                    tr("The level the band's dynamics work above (or below, for a lift)."),
-                ),
-                (
-                    tr("Attack"),
-                    field::DYN_ATTACK,
-                    true,
-                    "ms",
-                    tr("How fast the band's gain follows a level rise."),
-                ),
-                (
-                    tr("Release"),
-                    field::DYN_RELEASE,
-                    true,
-                    "ms",
-                    tr("How fast the band's gain comes back after a level drop."),
-                ),
-            ] {
-                let param = spec.idx(field_no);
-                let info = &infos[param];
-                let value = shown(insert, track, slot, param, beat);
-                let mut edited = value;
-                let target = AutoTarget::Fx {
-                    slot: slot as u8,
-                    param: param as u8,
-                };
-                let locked = track.auto.played(target, beat).is_some()
-                    || !automation::editable(track, target);
-                let text = |v: f32| {
-                    if unit == "dB" {
-                        format!("{v:+.1} dB")
-                    } else {
-                        format!("{v:.1} ms")
-                    }
-                };
-                let mut cell = pui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(Rect::from_min_size(
-                            pos2(dx, dyn_panel.top() + 24.0),
-                            egui::vec2(knob_size, knob_size + 27.0),
-                        ))
-                        .layout(Layout::top_down(Align::Center))
-                        .id_salt(("fx_band_dyn_knob", field_no, slot)),
-                );
-                let knobs =
-                    fx_look::KnobSpec::new(label, &mut edited, info.min, info.max, info.default)
-                        .log(log)
-                        .text(&text)
-                        .enabled(!locked)
-                        .accent(accent)
-                        .size(knob_size)
-                        .width(knob_size)
-                        .help(help);
-                let resp = fx_look::knob(&mut cell, knobs);
-                if resp.changed() && !locked {
-                    record_change(view, insert.params, now);
-                    edits.push(Edit {
-                        param,
-                        value: edited,
-                        ended: resp.drag_stopped(),
-                    });
-                    view.used_band(spec.number);
-                }
-                dx += knob_size + 8.0;
-            }
-
-            // In spectral mode the band's dynamics are per frequency, and the shared FFT
-            // resolution is the control that shapes them (Pro-Q shows it as the processing
-            // resolution). It is the same global parameter in every spectral band's panel.
-            if band_spectral(&spec, params) {
-                let rx = dyn_panel.right() - 12.0 - 168.0;
-                fx_look::tracked_text(
-                    &painter,
-                    pos2(rx, dyn_panel.top() + 20.0),
-                    &tr("RESOLUTION").to_uppercase(),
-                    FontId::proportional(9.0),
-                    fx_look::tokens::label(),
-                    fx_look::SECTION_TRACKING,
-                    fx_look::TrackAlign::Left,
-                );
-                let items = [tr("Low"), tr("Medium"), tr("High")];
-                let lit = prowave_engine::eq::spectral_resolution(params).index();
-                let mut rui = pui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(Rect::from_min_size(
-                            pos2(rx, dyn_panel.top() + 36.0),
-                            egui::vec2(168.0, 30.0),
-                        ))
-                        .layout(Layout::left_to_right(Align::Center))
-                        .id_salt(("fx_band_spec_res", slot)),
-                );
-                let res_id = rui.make_persistent_id(("fx_band_spec_res_seg", slot));
-                if let Some(picked) = fx_look::segmented_help(
-                    &mut rui,
-                    res_id,
-                    &items,
-                    lit,
-                    &tr("How fine the spectral FFT is: higher resolution finds narrower resonances and adds latency."),
-                ) {
-                    record_change(view, insert.params, now);
-                    edits.push(Edit {
-                        param: prowave_engine::eq::SPECTRAL_RESOLUTION,
-                        value: picked as f32,
-                        ended: true,
-                    });
-                }
-            }
-        }
+    if dyn_range.abs() >= 0.01 {
+        parts.push(format!("DYN {:+.1} dB", -dyn_range));
     }
+    parts.push(format!("{used} / {} {}", specs.len(), tr("bands")));
+    let info_at = pos2(plot.left() + 232.0, plot.top() + 26.0);
+    painter.text(info_at, Align2::LEFT_CENTER, parts.join("   "), FontId::monospace(11.0), spec.colour());
 }
 
 /// The Pult EQ's display: its vacuum-tube response over the analyzer, with no placeable bands
@@ -11373,23 +11132,24 @@ mod tests {
             .ctx
             .data(|d| d.get_temp::<Rect>(FxView::rect_key(0, 0)))
             .expect("the window is on screen");
-        // The band panel: its left edge is 168 px in from the window, the bottom 12 px above
-        // the bottom bar and 148 px tall. The bars button sits to the right of the DYN RANGE
-        // chip in the layout's single control row.
-        let panel = Rect::from_min_max(
-            pos2(
-                win.left() + 168.0,
-                win.bottom() - fx_look::BOTTOM_BAR_H - 148.0,
-            ),
-            pos2(
-                win.right() - 168.0,
-                win.bottom() - fx_look::BOTTOM_BAR_H - 12.0,
-            ),
-        );
-        let cy = panel.top() + 8.0 + 34.0 + 13.0;
-        let dyn_chip = pos2(panel.left() + 414.0 + 39.0, cy);
-        // The bars button is the band panel's fourth left-column row.
-        let spectral_btn = pos2(panel.left() + 14.0 + 70.0, panel.top() + 8.0 + 98.0 + 13.0);
+        // The round-3 band panel floats by its node: below it when it fits, else above, else
+        // beside it at the display's bottom (band_panel). SPECTRAL sits in its dynamics row.
+        let plot = display_rect(win);
+        let spec0 = band_specs(FxKind::ChannelEq)[0];
+        let node = band_point(&spec0, &p.tracks[0].inserts[0].params, plot, 12.0);
+        let (pw, ph) = (500.0f32, 232.0f32);
+        let mut px = (node.x - pw * 0.5).clamp(plot.left() + 8.0, plot.right() - pw - 8.0);
+        let py = if node.y + 22.0 + ph <= plot.bottom() - 4.0 {
+            node.y + 22.0
+        } else if node.y - 22.0 - ph >= plot.top() + 40.0 {
+            node.y - 22.0 - ph
+        } else {
+            px = if node.x + 30.0 + pw <= plot.right() - 8.0 { node.x + 30.0 } else { node.x - 30.0 - pw };
+            plot.bottom() - ph - 8.0
+        };
+        let panel = Rect::from_min_size(pos2(px, py), egui::vec2(pw, ph));
+        let dy = panel.top() + 130.0;
+        let spectral_btn = pos2(panel.left() + 310.0 + 42.0, dy + 22.0 + 12.0);
         h.click(spectral_btn, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
         for _ in 0..2 {
             h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
@@ -11415,20 +11175,13 @@ mod tests {
         // FFT resolution parameter.
         p.tracks[0].inserts[0].params[eq::SPECTRAL_MODE] = 1.0;
         p.tracks[0].inserts[0].params[eq::SPECTRAL_RESOLUTION] = 1.0;
-        h.click(dyn_chip, |ui| show(ui.ctx(), &mut p, &mut s, &meters));
         for _ in 0..2 {
             h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
         }
-        let view = h
-            .ctx
-            .data(|d| d.get_temp::<FxView>(FxView::key(0, 0)))
-            .expect("view state");
-        assert!(view.band_dyn_open, "the DYN RANGE chip opens the dynamics");
-        // The dynamics panel is 470 wide above the band panel; the resolution control is its
-        // right-hand column (Low / Medium / High).
-        let dyn_top = panel.top() - 8.0 - 116.0;
-        let rx = panel.left() + 470.0 - 12.0 - 168.0;
-        h.click(pos2(rx + 140.0, dyn_top + 36.0 + 13.0), |ui| {
+        // The round-3 panel shows its dynamics row always; the resolution control sits under
+        // SPECTRAL while spectral is on (Low / Medium / High).
+        let rx = panel.left() + 310.0;
+        h.click(pos2(rx + 130.0, dy + 56.0 + 13.0), |ui| {
             show(ui.ctx(), &mut p, &mut s, &meters)
         });
         for _ in 0..2 {

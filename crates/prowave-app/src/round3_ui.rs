@@ -1609,8 +1609,8 @@ fn compressor(plate: &mut Plate<'_>) {
     let sy = top + 462.0;
     painter.line_segment([plate.pos(0.0, sy), plate.pos(920.0, sy)], Stroke::new(1.0, Color32::from_white_alpha(16)));
     caps(&painter, plate.pos(22.0, sy + 38.0), tr("Character"), egui::Align2::LEFT_CENTER, fx_look::tokens::label());
-    let names = [tr("Clean"), tr("Punch"), tr("Opto"), tr("Vari-Mu"), tr("Bus")];
-    // Clean is this circuit; Punch, Opto and Bus are the FET, opto and bus circuits behind the
+    let names = [tr("Clean"), "FET", tr("Opto"), tr("Vari-Mu"), tr("Bus")];
+    // Clean is this circuit; FET, Opto and Bus are the FET, opto and bus circuits behind the
     // model menu; Vari-Mu has no circuit yet.
     if let Some(i) = plate.segmented("comp_character", plate.rect(100.0, sy + 22.0, 320.0, 32.0), &names, 0) {
         let to = match i {
