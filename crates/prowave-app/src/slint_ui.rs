@@ -4250,6 +4250,29 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- the Stereo Field: which track's wedge is nearest the pointer (by angle, then length)
+    {
+        let st = state.clone();
+        ui.on_field_pick(move |x, y, w, h| {
+            let Ok(s) = st.try_borrow() else { return -1 };
+            let dx = x / w.max(1.0) * 92.0 - 46.0;
+            let dy = 52.0 - y / h.max(1.0) * 56.0;
+            let ang = dx.atan2(dy.max(1.0)).to_degrees();
+            let mut best: Option<(i32, f32)> = None;
+            for (i, t) in s.project.tracks.iter().enumerate() {
+                if matches!(t.kind, TrackKind::Folder) {
+                    continue;
+                }
+                let dir = (t.pan.clamp(-1.0, 1.0) * 80.0).clamp(-80.0, 80.0);
+                let d = (ang - dir).abs();
+                if best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((i as i32, d));
+                }
+            }
+            best.filter(|(_, d)| *d < 25.0).map_or(-1, |(i, _)| i)
+        });
+    }
+
     // ---- rename a track from its strip's name plate (double-click)
     {
         let st = state.clone();

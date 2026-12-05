@@ -394,6 +394,28 @@ component ConsoleCap inherits Rectangle {
     Rectangle { x: 2px; y: parent.height / 2 - 1px; width: parent.width - 4px; height: 2px; background: #f4f5f7; }
 }
 
+// One track's stereo image as a polar wedge in a half-circle scope (viewbox 92 x 56, centre
+// 46,52, radius 40): it points where the track is panned, its spread is its measured width,
+// its length its level, and it never leaves the scope.
+component Wedge inherits Path {
+    in property <float> pan;
+    in property <float> spread;   // 0 mono .. 1 wide
+    in property <float> level;    // 0 .. 1
+    in property <color> tint;
+    in property <bool> ghost;
+    property <angle> dir: max(-80deg, min(80deg, root.pan * 80deg));
+    property <angle> half: max(1.5deg, min(root.spread * 50deg, 88deg - abs(self.dir / 1deg) * 1deg));
+    property <float> len: 8 + 30 * max(0, min(1, root.level));
+    property <angle> a0: self.dir - self.half;
+    property <angle> a1: self.dir + self.half;
+    viewbox-width: 92; viewbox-height: 56;
+    commands: "M46 52 L " + (46 + self.len * Math.sin(self.a0)) + " " + (52 - self.len * Math.cos(self.a0))
+        + " A " + self.len + " " + self.len + " 0 0 1 " + (46 + self.len * Math.sin(self.a1)) + " " + (52 - self.len * Math.cos(self.a1)) + " Z";
+    fill: root.ghost ? #ffffff10 : root.tint.with-alpha(0.38);
+    stroke: root.ghost ? #ffffff22 : root.tint.with-alpha(0.9);
+    stroke-width: 1px;
+}
+
 component PanScope inherits Rectangle {
     in property <StripData> d;
     callback moved(float);
@@ -411,15 +433,12 @@ component PanScope inherits Rectangle {
     // track is panned, its spread is the measured width (a mono 808 is a thin line, a wide pad a
     // fan), its length the level. It always stays inside the scope: the spread narrows as it
     // nears a side, the way a stereo source's image does when it is panned there.
+    in property <[StripData]> mix;
     property <angle> dir: max(-80deg, min(80deg, d.pan * 80deg));
-    property <angle> half: max(1.5deg, min(d.width * 50deg, 88deg - abs(self.dir / 1deg) * 1deg));
-    property <float> len: 8 + 30 * max(0, min(1, d.energy));
-    property <angle> a0: self.dir - self.half;
-    property <angle> a1: self.dir + self.half;
-    Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
-        commands: "M46 52 L " + (46 + root.len * Math.sin(root.a0)) + " " + (52 - root.len * Math.cos(root.a0))
-            + " A " + root.len + " " + root.len + " 0 0 1 " + (46 + root.len * Math.sin(root.a1)) + " " + (52 - root.len * Math.cos(root.a1)) + " Z";
-        fill: d.colour.with-alpha(0.38); stroke: d.colour.with-alpha(0.9); stroke-width: 1px; }
+    // The rest of the mix, faint, behind this track: where it sits among the others.
+    for o in root.mix: Wedge { width: parent.width; height: parent.height; visible: o.index != d.index && !o.master;
+        pan: o.pan; spread: o.width; level: o.energy; ghost: true; }
+    Wedge { width: parent.width; height: parent.height; pan: d.pan; spread: d.width; level: d.energy; tint: d.colour; }
     // The pan position.
     Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
         commands: "M46 52 L" + (46 + 40 * Math.sin(root.dir)) + " " + (52 - 40 * Math.cos(root.dir));
@@ -482,6 +501,7 @@ component Strip inherits Rectangle {
     callback toggle-format();
     callback bounce();
     callback rename(string);
+    in property <[StripData]> mix;
     width: 112px;
     border-radius: Theme.radius;
     background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
@@ -514,7 +534,7 @@ component Strip inherits Rectangle {
                 ag-ta := TouchArea { clicked => { root.auto-gain(); } mouse-cursor: pointer; } }
         }
         // Input: the instrument of a software instrument track, the audio input otherwise.
-        if !d.master && d.input-kind > 0: in-r := Rectangle { height: 20px; border-radius: 6px; background: in-ta.has-hover ? Theme.control : Theme.ground; border-width: 1px; border-color: Theme.line;
+        if !d.master && d.input-kind > 0: in-r := Rectangle { height: 20px; border-radius: 6px; background: in-ta.has-hover ? Theme.control-hi : Theme.control; border-width: 1px; border-color: Theme.line-strong;
             HorizontalLayout { padding-left: 7px; padding-right: 5px;
                 Text { text: d.input-name == "" ? (d.input-kind == 1 ? "Instrument" : "Input") : d.input-name; color: d.input-name == "" ? Theme.faint : Theme.muted; font-size: 9px; font-family: Theme.mono; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 Icon { name: "chev-down"; width: 10px; height: 10px; y: 5px; }
@@ -565,7 +585,7 @@ component Strip inherits Rectangle {
             }
         }
         // Output: where the strip goes (Stereo Out or a bus), as its own row like the input.
-        if !d.master: out-r := Rectangle { height: 20px; border-radius: 6px; background: out-ta.has-hover ? Theme.control : Theme.ground; border-width: 1px; border-color: Theme.line;
+        if !d.master: out-r := Rectangle { height: 20px; border-radius: 6px; background: out-ta.has-hover ? Theme.control-hi : Theme.control; border-width: 1px; border-color: Theme.line-strong;
             HorizontalLayout { padding-left: 7px; padding-right: 5px; spacing: 4px;
                 Text { text: "OUT"; color: Theme.faint; font-size: 7.5px; font-weight: 700; vertical-alignment: center; }
                 Text { text: d.out-name == "Stereo Out" ? "St Out" : d.out-name; color: Theme.muted; font-size: 9px; font-family: Theme.mono; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
@@ -584,7 +604,7 @@ component Strip inherits Rectangle {
                 Text { width: parent.width - 6px; text: d.group-name == "" || d.group-name == "—" ? "Group" : d.group-name; color: d.group-name == "" || d.group-name == "—" ? Theme.faint : Theme.muted; font-size: 9px; horizontal-alignment: right; overflow: elide; }
                 grp-ta := TouchArea { clicked => { root.slot-clicked(3, grp-r.absolute-position.x, grp-r.absolute-position.y, grp-r.width, grp-r.height); } mouse-cursor: pointer; } }
         }
-        if !d.master: PanScope { d: d; moved(v) => { root.pan-moved(v); } released => { root.pan-released(); } }
+        if !d.master: PanScope { d: d; mix: root.mix; moved(v) => { root.pan-moved(v); } released => { root.pan-released(); } }
         if !d.master: Text { text: d.pan-text; color: Theme.text; font-size: 9px; font-family: Theme.mono; }
         GridLayout { spacing: 3px;
             Row { Readout { value: d.vol-text; colour: Theme.text; key: Theme.text; } Readout { value: d.gr-text; colour: Theme.warn; key: Theme.warn; } }
@@ -834,6 +854,9 @@ export component MainWindow inherits Window {
     callback strip-format(int);
     callback strip-bounce();
     callback strip-rename(int, string);
+    in-out property <bool> show-field;
+    // Which track's wedge is nearest a point of the Stereo Field (Rust picks it).
+    callback field-pick(length, length, length, length) -> int;
     // The egui layer (embed.rs): the picture, where it takes the pointer, and its input.
     in property <image> overlay;
     in property <[EguiRect]> egui-rects;
@@ -953,6 +976,7 @@ export component MainWindow inherits Window {
                         if root.dock == 0: Pill { y: 8px; label: "Solo all"; key: "S"; key-colour: Theme.accent; on: root.solo-all-on; clicked => { root.solo-all(); } }
                         if root.dock == 0: Pill { y: 8px; label: "Bypass all"; key: "⏻"; key-colour: Theme.warn; on: root.bypass-all-on; tint: Theme.warn; clicked => { root.bypass-all(); } }
                         if root.dock == 0: Pill { y: 8px; label: "Disable all"; key: "⊘"; key-colour: Theme.rec; on: root.disable-all-on; tint: Theme.rec; clicked => { root.disable-all(); } }
+                        if root.dock == 0: Pill { y: 8px; label: "Stereo Field"; on: root.show-field; clicked => { root.show-field = !root.show-field; } }
                         if root.dock == 0: Pill { y: 8px; label: "Groups"; clicked => { root.open-groups(); } }
                         WIconButton { icon: "close"; size: 28px; y: 9px; clicked => { root.show-mixer = false; } }
                     }
@@ -985,7 +1009,7 @@ export component MainWindow inherits Window {
                     viewport-height: max(self.height, 680px);
                     for s[i] in root.strips: Strip {
                         x: 10px + i * 120px; y: 10px; height: mix-flick.content-height - 20px;
-                        d: s; selected: s.index == root.selected;
+                        d: s; selected: s.index == root.selected; mix: root.strips;
                         fader-moved(v) => { root.fader-moved(s.index, v); }
                         fader-released => { root.fader-released(s.index); }
                         pan-moved(v) => { root.pan-moved(s.index, v); }
@@ -1053,11 +1077,72 @@ export component MainWindow inherits Window {
                 }
                 }
             }
+            // The Stereo Field: every track's wedge in one big scope, in its colour; drag a wedge
+            // to pan its track. Overlaps add up, so crowded and empty places show.
+            if root.show-field && root.dock == 0: field := Rectangle {
+                x: parent.width - self.width - 16px; y: 54px; width: 420px; height: 300px;
+                border-radius: 12px; background: Theme.raised.with-alpha(0.97); border-width: 1px; border-color: Theme.line-strong;
+                drop-shadow-color: #000000a0; drop-shadow-blur: 18px;
+                Text { x: 12px; y: 8px; text: "STEREO FIELD"; color: Theme.muted; font-size: 9px; font-weight: 700; letter-spacing: 1.2px; }
+                scope := Rectangle { x: 14px; y: 28px; width: parent.width - 28px; height: (parent.width - 28px) * 56 / 92;
+                    Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
+                        commands: "M6 52 A 40 40 0 0 1 86 52 M26 52 A 20 20 0 0 1 66 52 M46 52 L46 12 M46 52 L17.7 23.7 M46 52 L74.3 23.7 M6 52 L86 52";
+                        stroke: #ffffff1f; stroke-width: 1px; }
+                    for o in root.strips: Wedge { width: parent.width; height: parent.height; visible: !o.master;
+                        pan: o.pan; spread: o.width; level: o.energy; tint: o.colour; }
+                    for o in root.strips: Text { visible: !o.master;
+                        property <angle> dir: max(-80deg, min(80deg, o.pan * 80deg));
+                        // Staggered by track so names at the same place do not print over each other.
+                        property <float> r: 10 + 30 * max(0, min(1, o.energy)) + 3 + Math.mod(o.index, 4) * 5;
+                        x: parent.width * (46 + self.r * Math.sin(self.dir)) / 92 - 30px; width: 60px;
+                        y: parent.height * (52 - self.r * Math.cos(self.dir)) / 56 - 7px;
+                        text: o.name; color: o.colour; font-size: 9px; horizontal-alignment: center; overflow: elide; }
+                    Text { x: 2px; y: parent.height - 14px; text: "L"; color: Theme.faint; font-size: 9px; }
+                    Text { x: parent.width - 10px; y: parent.height - 14px; text: "R"; color: Theme.faint; font-size: 9px; }
+                    TouchArea {
+                        property <int> picked: -1;
+                        property <float> start;
+                        mouse-cursor: ew-resize;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) {
+                                self.picked = root.field-pick(self.mouse-x, self.mouse-y, self.width, self.height);
+                                if (self.picked >= 0) { root.selected = self.picked; }
+                                self.start = 0;
+                            }
+                            if (e.kind == PointerEventKind.up && self.picked >= 0) { root.pan-released(self.picked); self.picked = -1; }
+                        }
+                        moved => {
+                            if (self.pressed && self.picked >= 0) {
+                                // The pointer's angle around the centre is the pan.
+                                let dx = self.mouse-x / self.width * 92 - 46;
+                                let dy = 52 - self.mouse-y / self.height * 56;
+                                let a = atan2(dx, max(1, dy)) / 80deg;
+                                root.pan-moved(self.picked, max(-1, min(1, a)));
+                            }
+                        }
+                    }
+                }
+                Text { x: 12px; y: parent.height - 18px; text: "Drag a sound to pan it. Wider = more stereo, longer = louder."; color: Theme.faint; font-size: 9px; }
+            }
             // Drag the top edge to resize the dock.
-            if !root.mixer-full: TouchArea { y: 0; height: 6px; mouse-cursor: ns-resize;
+            // The handle moves with the edge it drags, so the drag is measured in window
+            // coordinates (the pointer's absolute y), not relative to the handle; otherwise
+            // every step shifts the reference and the edge jitters.
+            if !root.mixer-full: TouchArea { y: 0; height: 8px; mouse-cursor: ns-resize;
                 property <length> from;
-                pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.from = root.dock-h; } }
-                moved => { if (self.pressed) { root.dock-h = max(200px, min(root.height - 150px, self.from - (self.mouse-y - self.pressed-y))); } }
+                property <length> start-y;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        self.from = root.dock-h;
+                        self.start-y = self.absolute-position.y + self.mouse-y;
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        let now = self.absolute-position.y + self.mouse-y;
+                        root.dock-h = max(200px, min(root.height - 150px, self.from - (now - self.start-y)));
+                    }
+                }
             }
         }
         // ------------------------------------------------ bottom bar: dock tabs + status
