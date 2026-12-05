@@ -3225,6 +3225,17 @@ impl EngineCore {
         // to the new delay time, so nothing clicks. This is the same `TempoMap` the transport
         // advances by, not a second tempo source.
         let bpm = self.tempo_map.tempo_at(self.beat);
+        // The transport every hosted block runs with: the same tempo map and playhead the
+        // mixer uses, so a plug-in that follows the host is in time with the song.
+        let position = self.tempo_map.position(self.beat);
+        crate::plugin::set_transport(crate::plugin::Transport {
+            tempo: f64::from(bpm),
+            ppq: self.beat,
+            bar_start: self.tempo_map.beat_of_bar(position.bar),
+            signature_num: position.num,
+            signature_den: position.den,
+            playing: self.playing,
+        });
         for chain in self.chains.iter_mut().flatten() {
             chain.set_tempo(bpm);
         }

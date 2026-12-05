@@ -103,7 +103,7 @@ pub use crate::output::{
     buffer_choices, buffer_range, output_devices, peak_of, set_processing_threads, Engine,
     EngineError, OutputDevice, BUFFER_CHOICES,
 };
-pub use crate::plugin::{BlockEffect, BlockInstrument, PLUGIN_BLOCK};
+pub use crate::plugin::{BlockEffect, BlockInstrument, Transport, PLUGIN_BLOCK};
 pub use crate::routing::{
     curve_shape, lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, ChannelFormat, Route,
     SendSpec, MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,

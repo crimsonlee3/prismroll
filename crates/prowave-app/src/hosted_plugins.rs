@@ -240,6 +240,20 @@ impl BlockEffect for Hosted {
         self.0.process(out_l, out_r);
     }
 
+    /// The engine's transport becomes the host's: the plug-in sees the song's tempo, playhead,
+    /// bar and signature with its next block (VST3's process context, an Audio Unit's host
+    /// callbacks, a sandboxed plug-in's shared memory).
+    fn set_transport(&mut self, transport: prowave_engine::Transport) {
+        self.0.set_transport(host::Transport {
+            tempo: transport.tempo,
+            ppq: transport.ppq,
+            bar_start: transport.bar_start,
+            signature_num: transport.signature_num,
+            signature_den: transport.signature_den,
+            playing: transport.playing,
+        });
+    }
+
     fn latency_samples(&self) -> usize {
         self.0.latency_samples()
     }

@@ -57,6 +57,68 @@ pub struct MidiEvent {
     /// Status byte, then up to two data bytes (unused ones are 0).
     pub data: [u8; 3],
 }
+/// The host's transport, given to every plug-in with every block: tempo, the playhead in
+/// quarter notes (0 at bar 1 beat 1), the start of the bar the playhead is in, the time
+/// signature, and whether the transport is rolling. VST3's process context and the Audio
+/// Unit's host callbacks both carry these; a plug-in that follows tempo (Cymatics Halftime,
+/// delays in sync, arpeggiators) needs them to do anything.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transport {
+    /// Quarter notes a minute.
+    pub tempo: f64,
+    /// Quarter notes from the start of the song (sometimes called PPQ).
+    pub ppq: f64,
+    /// The quarter-note position of the bar the playhead is in.
+    pub bar_start: f64,
+    pub signature_num: u8,
+    pub signature_den: u8,
+    pub playing: bool,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            tempo: 120.0,
+            ppq: 0.0,
+            bar_start: 0.0,
+            signature_num: 4,
+            signature_den: 4,
+            playing: false,
+        }
+    }
+}
+
+impl Transport {
+    /// The same transport with impossible numbers brought into range, so a plug-in never gets
+    /// a NaN tempo or a zero denominator.
+    pub fn sane(self) -> Self {
+        let den = match self.signature_den {
+            1 | 2 | 4 | 8 | 16 | 32 => self.signature_den,
+            _ => 4,
+        };
+        Self {
+            tempo: if self.tempo.is_finite() {
+                self.tempo.clamp(20.0, 999.0)
+            } else {
+                120.0
+            },
+            ppq: if self.ppq.is_finite() {
+                self.ppq.max(0.0)
+            } else {
+                0.0
+            },
+            bar_start: if self.bar_start.is_finite() {
+                self.bar_start.max(0.0).min(self.ppq.max(0.0))
+            } else {
+                0.0
+            },
+            signature_num: self.signature_num.clamp(1, 32),
+            signature_den: den,
+            playing: self.playing,
+        }
+    }
+}
+
 /// The most parameters read from one plug-in.
 pub const MAX_PARAMS: usize = 4096;
 
@@ -172,6 +234,9 @@ pub(crate) trait Backend {
         events: &[MidiEvent],
     );
     fn reset(&self);
+    /// The transport to use for the blocks that follow (tempo, playhead, signature, rolling).
+    /// Called on the audio thread just before `process`; the default ignores it.
+    fn set_transport(&self, _transport: Transport) {}
     /// Whether the plug-in has a window of its own.
     fn main_has_editor(&self) -> bool {
         false
@@ -194,6 +259,8 @@ struct AudioSide {
     changes: [(u32, f32); MAX_CHANGES],
     /// Moves made on the audio thread itself (automation), waiting for the next block.
     pending: usize,
+    /// The transport the next block runs with (the engine sets it before each block).
+    transport: Transport,
 }
 
 struct Shared {
@@ -249,6 +316,7 @@ impl LocalInstance {
                 moves: rx,
                 changes: [(0, 0.0); MAX_CHANGES],
                 pending: 0,
+                transport: Transport::default(),
             }),
             latency: AtomicUsize::new(latency),
         }))
@@ -389,6 +457,7 @@ impl LocalProcessor {
         let frames = left.len().min(right.len());
         // SAFETY: `shared` points into the `Arc` this handle holds.
         let backend = unsafe { &(*shared).backend };
+        backend.set_transport(audio.transport);
         backend.process(
             &mut left[..frames],
             &mut right[..frames],
@@ -412,6 +481,12 @@ impl LocalProcessor {
 
     pub fn latency_samples(&self) -> usize {
         self.0.latency.load(Ordering::Relaxed)
+    }
+
+    /// The transport the following blocks run with. The engine calls this on the audio thread
+    /// before each block; the plug-in reads it in `process`.
+    pub fn set_transport(&mut self, transport: Transport) {
+        self.audio().transport = transport.sane();
     }
 
     /// Clears the plug-in's memory (tails, filter state).
@@ -639,6 +714,18 @@ impl Processor {
             ProcessorKind::Local(p) => p.process(left, right, events),
             #[cfg(unix)]
             ProcessorKind::Remote(p) => p.process(left, right, events),
+        }
+    }
+
+    /// The transport the following blocks run with: tempo, playhead, bar start, signature and
+    /// whether the transport rolls. The engine calls this on the audio thread before each
+    /// block, so a plug-in that follows the host (a tempo-synced delay, Cymatics Halftime)
+    /// sees the current song. Called on the audio thread; no allocation or locking.
+    pub fn set_transport(&mut self, transport: Transport) {
+        match &mut self.0 {
+            ProcessorKind::Local(p) => p.set_transport(transport),
+            #[cfg(unix)]
+            ProcessorKind::Remote(p) => p.set_transport(transport),
         }
     }
 
