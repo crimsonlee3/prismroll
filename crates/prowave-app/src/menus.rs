@@ -156,6 +156,7 @@ const TRACK: &[&str] = &[
     "MIDI FX…",
     "Rename Track",
     "Rename Selected Tracks…",
+    "Suggest Track Names…",
     "Delete Track",
     "Freeze Track",
     "Freeze Track (Source Only)",
@@ -544,7 +545,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Rename Track" | "Assign Track Color…" | "Assign Track Icon…" => {
             p.tracks.get(p.selected_track).is_some()
         }
-        "Rename Selected Tracks…" => !p.tracks.is_empty(),
+        "Rename Selected Tracks…" | "Suggest Track Names…" => !p.tracks.is_empty(),
         "Configure Track Header…" | "Show Master Track" | "Show TrueMIDI" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
@@ -764,6 +765,13 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         // Track > Rename Selected Tracks…: one pattern for every selected track, which is how
         // a folder of stems named after the song gets fixed in one go.
         "Rename Selected Tracks…" => s.bulk_rename = Some(track_dialogs::BulkRename::default()),
+        // Track > Suggest Track Names…: names from what each selected track holds (the words in
+        // its regions and files, else its instrument), shown for approval before they are
+        // written.
+        "Suggest Track Names…" => {
+            let tracks = s.tracks.selected_tracks(p);
+            s.smart_rename = Some(track_dialogs::suggest_track_names(p, &tracks));
+        }
         "Show Master Track" => p.show_master_track = !p.show_master_track,
         "Show TrueMIDI" => s.show_truemidi_window = !s.show_truemidi_window,
         "Edit Groups…" => s.show_groups = true,
@@ -1510,7 +1518,10 @@ mod tests {
                     s.track_dialog.is_some(),
                     p.tracks.get(p.selected_track).is_some_and(|t| t.rec),
                     (s.show_groups, s.typing.open, s.show_plugin_manager),
-                    (s.bulk_rename.is_some(), s.show_plugin_status),
+                    (
+                        (s.bulk_rename.is_some(), s.smart_rename.is_some()),
+                        s.show_plugin_status,
+                    ),
                 ),
                 (
                     s.tracks.show_tempo,

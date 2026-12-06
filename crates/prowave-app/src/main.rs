@@ -202,6 +202,9 @@ pub struct UiState {
     pub track_dialog: Option<track_dialogs::TrackDialog>,
     /// Track > Rename Selected Tracks…: the one pattern for every selected track.
     pub bulk_rename: Option<track_dialogs::BulkRename>,
+    /// Track > Suggest Track Names…: the suggestions being previewed (track index, name), or
+    /// None when the window is closed.
+    pub smart_rename: Option<Vec<(usize, String)>>,
     /// Window > Plug-in Status: the rack's plug-ins and what the host made of them.
     pub show_plugin_status: bool,
     /// Logic's Create New Track dialog (the + above the track headers).
@@ -391,6 +394,7 @@ impl UiState {
             settings_tab: None,
             track_dialog: None,
             bulk_rename: None,
+            smart_rename: None,
             show_plugin_status: false,
             new_track: Default::default(),
             stack_dialog: Default::default(),

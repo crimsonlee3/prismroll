@@ -5,7 +5,7 @@
 //! close button change nothing.
 
 use crate::i18n::{tr, trf};
-use crate::model::{HeaderPart, Project};
+use crate::model::{HeaderPart, Project, Track, TrackKind};
 use crate::track_icons::{draw_icon, IconKind};
 use egui::{vec2, Color32, Sense, Stroke};
 
@@ -116,6 +116,172 @@ pub fn apply_bulk_rename(p: &mut Project, tracks: &[usize], spec: &BulkRename) -
     changed
 }
 
+/// The words a track's name is suggested from, in the order they win. A stem of a song named
+/// after its part ("Kick_01.wav", "Lead Vox.wav") is the common case: the vocabulary is the
+/// Logic/Drummer/loop-library way of naming parts, and the first match names the track.
+const VOCABULARY: &[(&str, &str)] = &[
+    ("kick", "Kick"),
+    ("bd", "Kick"),
+    ("snare", "Snare"),
+    ("sd", "Snare"),
+    ("rim", "Rim"),
+    ("clap", "Clap"),
+    ("shaker", "Shaker"),
+    ("tamb", "Tambourine"),
+    ("crash", "Crash"),
+    ("ride", "Ride"),
+    ("tom", "Tom"),
+    ("perc", "Perc"),
+    ("room", "Room"),
+    ("drum", "Drums"),
+    ("hat", "Hat"),
+    ("hh", "Hat"),
+    ("beat", "Drums"),
+    ("bass", "Bass"),
+    ("sub", "Sub Bass"),
+    ("808", "808"),
+    ("vox", "Vocal"),
+    ("vocal", "Vocal"),
+    ("choir", "Choir"),
+    ("lead", "Lead"),
+    ("pad", "Pad"),
+    ("keys", "Keys"),
+    ("piano", "Piano"),
+    ("guitar", "Guitar"),
+    ("gtr", "Guitar"),
+    ("string", "Strings"),
+    ("brass", "Brass"),
+    ("organ", "Organ"),
+    ("synth", "Synth"),
+    ("arp", "Arp"),
+    ("bell", "Bell"),
+    ("riser", "Riser"),
+    ("top", "Top Loop"),
+    ("loop", "Loop"),
+    ("fx", "FX"),
+];
+
+/// The lowercase words of a region or file name, digits and punctuation dropped: "Kick_01.wav"
+/// is `kick` (the "01" is a take number, not a word).
+fn name_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(|word| {
+            word.trim_end_matches(|c: char| c.is_ascii_digit())
+                .to_ascii_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// `name`, or `name 2`, `name 3`... whichever is not in `taken`; the chosen one is added.
+fn unique_name(name: &str, taken: &mut std::collections::BTreeSet<String>) -> String {
+    if taken.insert(name.to_string()) {
+        return name.to_string();
+    }
+    for n in 2.. {
+        let candidate = format!("{name} {n}");
+        if taken.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    name.to_string()
+}
+
+/// A name suggested for `track` from what it holds: the words in its regions' names (the parts
+/// of a stem), else its instrument, else what it is called now. `taken` keeps the names
+/// already used, so two "Vocal" tracks become "Vocal" and "Vocal 2".
+pub fn suggest_name(track: &Track, taken: &mut std::collections::BTreeSet<String>) -> String {
+    let words: Vec<String> = track
+        .regions
+        .iter()
+        .flat_map(|region| name_words(&region.name))
+        .chain(
+            track
+                .regions
+                .iter()
+                .filter_map(|region| region.audio.as_ref())
+                .flat_map(|audio| {
+                    name_words(&audio.file.path.file_stem().map_or_else(
+                        || String::new(),
+                        |stem| stem.to_string_lossy().into_owned(),
+                    ))
+                }),
+        )
+        .collect();
+    let mut found = None;
+    // A word of the region matches a part; the vocabulary's order decides between "Lead" and
+    // "Vocal" in "Lead Vox".
+    for (word, part) in VOCABULARY {
+        if words.iter().any(|w| w == word) {
+            found = Some(*part);
+            break;
+        }
+    }
+    // No region to read: the instrument the track plays names it, again by the same words,
+    // and failing that by its own name.
+    let instrument: Option<String> = found.map(|part| part.to_string()).or_else(|| {
+        let hosted_name: Option<String> = track
+            .inserts
+            .iter()
+            .filter(|insert| insert.hosted > 0)
+            .filter_map(|insert| crate::hosted_plugins::info(insert.hosted))
+            .map(|info| info.name)
+            .next();
+        let words: Vec<String> = track
+            .instrument
+            .map(name_words)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(hosted_name.iter().flat_map(|name| name_words(name)))
+            .collect();
+        VOCABULARY
+            .iter()
+            .find(|(word, _)| words.iter().any(|w| w == word))
+            .map(|(_, part)| part.to_string())
+            .or_else(|| track.instrument.map(|name| name.to_string()))
+            .or(hosted_name)
+    });
+    let name = instrument.unwrap_or_else(|| match track.kind {
+        TrackKind::Aux => "Aux".to_string(),
+        TrackKind::Folder => "Folder".to_string(),
+        _ => track.name.clone(),
+    });
+    unique_name(name.trim(), taken)
+}
+
+/// The suggestions for `tracks` in project order: (track index, suggested name). Names already
+/// used by the tracks that are not being renamed are kept out of the way.
+pub fn suggest_track_names(p: &Project, tracks: &[usize]) -> Vec<(usize, String)> {
+    let mut taken: std::collections::BTreeSet<String> = p
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !tracks.contains(index))
+        .map(|(_, track)| track.name.clone())
+        .collect();
+    tracks
+        .iter()
+        .filter_map(|&index| {
+            let track = p.tracks.get(index)?;
+            Some((index, suggest_name(track, &mut taken)))
+        })
+        .collect()
+}
+
+/// Writes `names` onto their tracks; returns how many names changed.
+pub fn apply_track_names(p: &mut Project, names: &[(usize, String)]) -> usize {
+    let mut changed = 0;
+    for (index, name) in names {
+        if let Some(track) = p.tracks.get_mut(*index) {
+            if !name.is_empty() && track.name != *name {
+                track.name = name.clone();
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
 /// A window of the Track menu, and the track it is about (by index).
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrackDialog {
@@ -171,6 +337,54 @@ pub fn set_header_part(p: &mut Project, part: HeaderPart, shown: bool) {
 
 /// Draws the open window, if any, and applies what the user chose.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
+    // Track > Suggest Track Names…: the names the content suggests, shown for approval. The
+    // window is read-only: Apply writes them all, Cancel changes nothing.
+    if let Some(names) = s.smart_rename.clone() {
+        let mut open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new(tr("Suggested Track Names"))
+            .id(egui::Id::unique("smart_rename"))
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_min_width(340.0);
+                ui.label(trf("{} tracks selected", &[&names.len()]));
+                ui.label(tr("From the regions, files and instruments each track holds."));
+                ui.separator();
+                for (index, name) in names.iter().take(12) {
+                    let before = p
+                        .tracks
+                        .get(*index)
+                        .map_or_else(String::new, |t| t.name.clone());
+                    ui.label(format!("{before}  →  {name}"));
+                }
+                if names.len() > 12 {
+                    ui.label(trf("…and {} more", &[&(names.len() - 12)]));
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Apply")).clicked() {
+                        apply = true;
+                    }
+                    if ui.button(tr("Cancel")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            let changed = apply_track_names(p, &names);
+            s.status = Some(trf("Renamed {} tracks", &[&changed]));
+            open = false;
+        }
+        if cancel {
+            open = false;
+        }
+        if open {
+            s.smart_rename = Some(names);
+        }
+        return;
+    }
     // Track > Rename Selected Tracks…: its own window, over the same selection the Tracks area
     // keeps (the selected track and the Shift/Command-clicked ones, in project order).
     if let Some(mut spec) = s.bulk_rename.take() {
@@ -363,6 +577,49 @@ mod tests {
 
     /// The stem case Traven described: every track is named after the song, and one Find/Replace
     /// strips the prefix; with a base name the same selection is numbered instead.
+    /// A region with nothing but a name, enough for the naming test.
+    fn named_region(name: &str) -> crate::model::Region {
+        let mut region = Project::demo().tracks[0]
+            .regions
+            .pop()
+            .expect("the demo has a region");
+        region.name = name.to_string();
+        region
+    }
+
+    /// Suggestions come from the words the content carries: a stem's part names the track, and
+    /// two tracks of the same part are numbered rather than given the same name.
+    #[test]
+    fn names_are_suggested_from_the_regions_and_files_a_track_holds() {
+        let mut p = Project::demo();
+        let kick = named_region("Kick_01.wav");
+        p.tracks[0].name = "Audio 1".to_string();
+        p.tracks[0].regions = vec![kick];
+        let vox = named_region("Lead Vox.wav");
+        p.tracks[1].name = "Audio 2".to_string();
+        p.tracks[1].regions = vec![vox.clone()];
+        p.tracks[2].name = "Audio 3".to_string();
+        p.tracks[2].regions = vec![vox];
+        let names = suggest_track_names(&p, &[0, 1, 2]);
+        assert_eq!(names[0].1, "Kick", "{names:?}");
+        assert_eq!(names[1].1, "Vocal", "{names:?}");
+        assert_eq!(names[2].1, "Vocal 2", "the second one is numbered: {names:?}");
+        // A track with no region takes its instrument's word.
+        p.tracks[3].name = "Inst 1".to_string();
+        p.tracks[3].instrument = Some("Drawbar Organ");
+        let names = suggest_track_names(&p, &[3]);
+        assert_eq!(names[0].1, "Organ", "{names:?}");
+        // Names already used by tracks that are not renamed are kept out of the way.
+        p.tracks[4].name = "Kick".to_string();
+        let names = suggest_track_names(&p, &[0]);
+        assert_eq!(names[0].1, "Kick 2", "{names:?}");
+        // And applying writes them: three renames, no more on a second run.
+        let names = suggest_track_names(&p, &[0, 1, 2]);
+        assert_eq!(apply_track_names(&mut p, &names), 3);
+        let again = suggest_track_names(&p, &[0, 1, 2]);
+        assert_eq!(apply_track_names(&mut p, &again), 0, "nothing left to change");
+    }
+
     #[test]
     fn bulk_rename_strips_a_prefix_or_numbers_the_selection() {
         use crate::model::TrackKind;

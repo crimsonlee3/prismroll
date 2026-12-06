@@ -1486,3 +1486,6 @@ Retry = Tentar novamente
 Run plug-ins inside Pro Wave = Executar plug-ins dentro do Pro Wave
 Faster: no round trip through a child process for each block. The price is that a plug-in which crashes ends the session; the next start moves the plug-in that did it back to its own process. = Mais rápido: sem ida e volta a um processo filho em cada bloco. O preço: um plug-in que falhe termina a sessão; no arranque seguinte, esse plug-in volta ao próprio processo. Aplica-se quando o projeto for aberto de novo.
 The plug-in that was loading ({}) ended the last run; it now runs in its own process. = O plug-in que estava a carregar ({}) terminou a execução anterior; agora corre no próprio processo.
+Suggest Track Names… = Sugerir nomes de pista…
+Suggested Track Names = Nomes de pista sugeridos
+From the regions, files and instruments each track holds. = A partir das regiões, ficheiros e instrumentos de cada pista.
