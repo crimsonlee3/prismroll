@@ -325,29 +325,41 @@ pub fn colour_eq_response(pr: &[f32; MAX_FX_PARAMS], freqs: &[f32], sr: f32) -> 
 // The shared reverb core
 // ---------------------------------------------------------------------------------------------
 
+/// A delay line. The buffer is a power of two long, so a read is a mask (no division); `len`
+/// is the length asked for, the longest delay a caller may read.
 #[derive(Clone)]
 struct Delay {
     buf: Vec<f32>,
+    mask: usize,
+    len: usize,
     w: usize,
 }
 impl Delay {
     fn new(n: usize) -> Self {
+        let n = n.max(4);
+        let size = n.next_power_of_two();
         Self {
-            buf: vec![0.0; n.max(4)],
+            buf: vec![0.0; size],
+            mask: size - 1,
+            len: n,
             w: 0,
         }
     }
+    #[inline]
     fn read(&self, d: f32) -> f32 {
-        let n = self.buf.len();
-        let i = d.floor() as usize;
+        // `d` is never negative here (every caller clamps it to at least 1).
+        let d = d.max(0.0);
+        let i = d as usize;
         let f = d - i as f32;
-        let a = self.buf[(self.w + n - i) % n];
-        let b = self.buf[(self.w + n - i - 1) % n];
+        let a = self.buf[self.w.wrapping_sub(i) & self.mask];
+        let b = self.buf[self.w.wrapping_sub(i + 1) & self.mask];
         a + (b - a) * f
     }
+    #[inline]
     fn push(&mut self, x: f32) {
-        self.buf[self.w] = x;
-        self.w = (self.w + 1) % self.buf.len();
+        // `w` is the next slot to write, as before: a delay of 1 reads the newest sample.
+        self.buf[self.w & self.mask] = x;
+        self.w = self.w.wrapping_add(1);
     }
 }
 
@@ -371,7 +383,10 @@ impl Allpass {
         let v = x + g * d;
         let y = d - g * v;
         self.buf[self.w] = v;
-        self.w = (self.w + 1) % self.buf.len();
+        self.w += 1;
+        if self.w == self.buf.len() {
+            self.w = 0;
+        }
         y
     }
 }
@@ -466,7 +481,30 @@ pub struct Verb {
     /// The project tempo, for synced predelay/decay (set by the engine before each block).
     pub bpm: f32,
     pub gui_decay_s: f32,
+    /// Coefficients that only change with the controls, kept until they do (`refresh`).
+    cache: VerbCache,
+    /// The lines' modulation, at a control rate: the value now and its per-sample step.
+    mod_now: [f32; N],
+    mod_step: [f32; N],
+    mod_left: u32,
 }
+
+/// What `Verb::process` used to work out every sample: filter coefficients, each line's base
+/// delay and its two feedback gains.
+#[derive(Clone, Copy, Default)]
+struct VerbCache {
+    key: [f32; 9],
+    k_lp: f32,
+    kh: f32,
+    kl: f32,
+    mk: f32,
+    base: [f32; N],
+    gl: [f32; N],
+    gh: [f32; N],
+}
+
+/// Samples between two modulation updates (the LFO is a few hertz at most).
+const MOD_STEP: u32 = 16;
 
 impl std::fmt::Debug for Verb {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -516,7 +554,55 @@ impl Verb {
             eq: [[Biquad::unity(); COLOUR_EQ_BANDS]; 2],
             bpm: 120.0,
             gui_decay_s: 1.8,
+            cache: VerbCache {
+                key: [f32::NAN; 9],
+                ..VerbCache::default()
+            },
+            mod_now: [0.0; N],
+            mod_step: [0.0; N],
+            mod_left: 0,
         }
+    }
+
+    /// Recomputes the cached coefficients when a control they depend on moved.
+    #[inline]
+    fn refresh(&mut self, size_scale: f32) {
+        let p = self.p;
+        let key = [
+            p.rt60_s,
+            p.low_ratio,
+            p.high_ratio,
+            size_scale,
+            p.crossover_hz,
+            p.high_cut_hz,
+            p.low_cut_hz,
+            p.mono_maker_hz,
+            self.sr,
+        ];
+        if key == self.cache.key {
+            return;
+        }
+        let sr = self.sr;
+        let mut c = VerbCache {
+            key,
+            k_lp: 1.0 - (-TAU * p.crossover_hz / sr).exp(),
+            kh: 1.0 - (-TAU * p.high_cut_hz.min(sr * 0.45) / sr).exp(),
+            kl: 1.0 - (-TAU * p.low_cut_hz.max(1.0) / sr).exp(),
+            mk: if p.mono_maker_hz > 0.0 {
+                1.0 - (-TAU * p.mono_maker_hz / sr).exp()
+            } else {
+                0.0
+            },
+            ..VerbCache::default()
+        };
+        for i in 0..N {
+            let d = (BASE_MS[i] * size_scale * 0.001 * sr).max(2.0);
+            c.base[i] = BASE_MS[i] * size_scale * 0.001 * sr;
+            let (gl, gh) = self.gains(d / sr);
+            c.gl[i] = gl;
+            c.gh[i] = gh;
+        }
+        self.cache = c;
     }
 
     /// Installs new parameters and retunes the output EQ, keeping the filters' memory so a knob
@@ -567,31 +653,43 @@ impl Verb {
         for a in 0..4 {
             dx = self.diff[a].tick(dx, g);
         }
-        let k_lp = 1.0 - (-TAU * p.crossover_hz / self.sr).exp();
         let room = p.room as usize % ROOM_ER.len();
         let size_scale = p.size * ROOM_SIZE[room];
+        self.refresh(size_scale);
+        let k_lp = self.cache.k_lp;
+        // The lines' modulation: the LFO is worked out every MOD_STEP samples and the delay
+        // glides between (a few hertz of modulation needs no more).
+        if self.mod_left == 0 {
+            self.mod_left = MOD_STEP;
+            for i in 0..N {
+                self.mod_ph[i] = (self.mod_ph[i]
+                    + MOD_STEP as f32 * p.mod_rate_hz * (1.0 + 0.07 * i as f32) / self.sr)
+                    .fract();
+                let target = ((self.mod_ph[i]
+                    + if i % 2 == 1 {
+                        p.mod_phase_deg / 360.0
+                    } else {
+                        0.0
+                    }) * TAU)
+                    .sin()
+                    * p.mod_depth
+                    * 0.0004
+                    * self.sr; // up to 0.4 ms
+                self.mod_step[i] = (target - self.mod_now[i]) / MOD_STEP as f32;
+            }
+        }
+        self.mod_left -= 1;
         let mut v = [0.0f32; N];
         let mut tot = 0.0;
         for i in 0..N {
-            self.mod_ph[i] = (self.mod_ph[i] + p.mod_rate_hz * (1.0 + 0.07 * i as f32) / self.sr)
-                .fract();
-            let m = ((self.mod_ph[i]
-                + if i % 2 == 1 {
-                    p.mod_phase_deg / 360.0
-                } else {
-                    0.0
-                }) * TAU)
-                .sin()
-                * p.mod_depth
-                * 0.0004
-                * self.sr; // up to 0.4 ms
-            let d = (BASE_MS[i] * size_scale * 0.001 * self.sr + m).max(2.0);
+            self.mod_now[i] += self.mod_step[i];
+            let d = (self.cache.base[i] + self.mod_now[i]).max(2.0);
             let y = self.lines[i].read(d);
             // split into low and high bands, decay each separately
             self.lp[i] += k_lp * (y - self.lp[i]);
             let low = self.lp[i];
             let high = y - low;
-            let (gl, gh) = self.gains(d / self.sr);
+            let (gl, gh) = (self.cache.gl[i], self.cache.gh[i]);
             let mut o = if p.freeze {
                 y
             } else {
@@ -626,7 +724,7 @@ impl Verb {
         let (mut el, mut er) = (0.0, 0.0);
         for (j, (t, g)) in er_taps.iter().enumerate() {
             let s = self.pre[0].read(
-                ((t * p.size / 0.7) * self.sr + pd).min(self.pre[0].buf.len() as f32 - 3.0),
+                ((t * p.size / 0.7) * self.sr + pd).min(self.pre[0].len as f32 - 3.0),
             );
             if j % 2 == 0 {
                 el += s * g
@@ -643,13 +741,7 @@ impl Verb {
         let sp = p.spread.clamp(0.0, 1.0);
         let (wl, wr) = (m + (wl - m) * sp, m + (wr - m) * sp);
         // wet filters: low cut and high cut, one pole each; Quality = High adds a second pole.
-        let kh = 1.0 - (-TAU * p.high_cut_hz.min(self.sr * 0.45) / self.sr).exp();
-        let kl = 1.0 - (-TAU * p.low_cut_hz.max(1.0) / self.sr).exp();
-        let mk = if p.mono_maker_hz > 0.0 {
-            1.0 - (-TAU * p.mono_maker_hz / self.sr).exp()
-        } else {
-            0.0
-        };
+        let (kh, kl, mk) = (self.cache.kh, self.cache.kl, self.cache.mk);
         let steep = p.quality >= 1.5;
         let (mut ol, mut or_) = (wl, wr);
         if mk > 0.0 {

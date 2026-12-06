@@ -31,6 +31,9 @@ struct State {
     solo_all: Option<Vec<(bool, bool)>>,
     bypass_all: Option<Vec<Vec<bool>>>,
     disable_all: Option<Vec<Vec<bool>>>,
+    /// The instruments Disable all turned off (each track's `instrument_off` before), so a
+    /// second press puts them back.
+    disable_all_inst: Option<Vec<bool>>,
     look: i32,
     /// Open plug-in windows: (track, or `None` for the Stereo Out; insert slot; the window).
     fx_windows: Vec<(Option<usize>, usize, FxWindow)>,
@@ -2009,6 +2012,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         solo_all: None,
         bypass_all: None,
         disable_all: None,
+        disable_all_inst: None,
         look: look_index(crate::palette::current()),
         fx_windows: Vec::new(),
         reports: Vec::new(),
@@ -2591,17 +2595,36 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     for (chain, was) in chains.zip(before) {
                         for (fx, d) in chain.iter_mut().zip(was) {
                             fx.disabled = d;
+                            if fx.hosted != 0 && !d {
+                                crate::hosted_plugins::enable(fx.hosted);
+                            }
+                        }
+                    }
+                    if let Some(inst) = s.disable_all_inst.take() {
+                        for (t, off) in s.project.tracks.iter_mut().zip(inst) {
+                            t.instrument_off = off;
                         }
                     }
                 }
                 None => {
+                    // Everything that costs CPU stops: the effects are unloaded (the hosted ones
+                    // give their memory back) and the instruments are turned off too.
                     let mut before = Vec::new();
                     let chains = s.project.tracks.iter_mut().map(|t| &mut t.inserts).chain([&mut s.project.master_inserts]);
                     for chain in chains {
                         before.push(chain.iter().map(|fx| fx.disabled).collect());
-                        chain.iter_mut().for_each(|fx| fx.disabled = true);
+                        for fx in chain.iter_mut() {
+                            if !fx.disabled && fx.hosted != 0 {
+                                crate::hosted_plugins::disable(fx.hosted);
+                            }
+                            fx.disabled = true;
+                        }
                     }
                     s.disable_all = Some(before);
+                    s.disable_all_inst = Some(s.project.tracks.iter().map(|t| t.instrument_off).collect());
+                    for t in s.project.tracks.iter_mut() {
+                        t.instrument_off = true;
+                    }
                 }
             }
         });
@@ -2626,6 +2649,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             s.solo_all = None;
             s.bypass_all = None;
             s.disable_all = None;
+            s.disable_all_inst = None;
             s.name = name.clone();
             let (name2, look) = (name.clone(), s.look);
             open_import_report(&name2, &mut s.reports, look);

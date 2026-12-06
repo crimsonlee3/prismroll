@@ -30,6 +30,7 @@ pub mod epiano;
 /// The Channel EQ and Multi-Band EQ engines (twelve bands each; see also [`FxKind`]).
 pub mod deesser;
 pub mod pitch_correct;
+mod rt_thread;
 pub mod eq;
 mod flac;
 /// The Flanger's modulated delay (design round 3; see `flanger.rs`).

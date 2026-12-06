@@ -60,9 +60,21 @@ const BATCH_FRAMES: usize = 1024;
 /// The most threads the strips run on, the audio thread included.
 pub const MAX_PROCESSING_THREADS: usize = 8;
 
-/// The smallest batch worth spreading over threads (an Automation batch is 32 frames, and the
-/// wake-ups would cost more than the work).
-const PARALLEL_MIN_FRAMES: usize = 256;
+/// The smallest batch worth spreading over threads (below it the wake-ups cost more than the
+/// work). Automation no longer splits a batch (its updates are marks inside it), so a 64- or
+/// 128-frame device buffer runs its strips on every core, as Logic does.
+const PARALLEL_MIN_FRAMES: usize = 64;
+
+/// One automated effect-parameter change inside a batch: strip `t` gets `v` (0..1) on
+/// `slot`/`param` from frame `frame` on. The chains split their block at these frames.
+#[derive(Clone, Copy, Debug)]
+struct AutoFx {
+    t: u16,
+    frame: u32,
+    slot: u8,
+    param: u8,
+    v: f32,
+}
 
 /// One complex strip's block for a worker: its chain, its `before` compensation, and where its
 /// rows of `src_l`/`src_r` are. Raw pointers into the engine, which holds still until the
@@ -74,6 +86,9 @@ struct ChainJob {
     src_r: *mut f64,
     base: usize,
     frames: usize,
+    /// This strip's automated parameter changes in the batch, in frame order.
+    events: *const AutoFx,
+    n_events: usize,
 }
 
 // SAFETY: the pointers point into one `EngineCore`, each at a distinct strip; the engine waits
@@ -83,8 +98,14 @@ unsafe impl Send for ChainJob {}
 /// The strip workers' shared state: a batch of jobs, a generation that publishes them, and a
 /// count of helpers that have finished. Lock-free: the audio thread never parks on a lock.
 struct PoolState {
+    /// Even: a batch is published (its jobs may be read); odd: the engine is writing the next.
     generation: AtomicU64,
+    /// Jobs finished in the published batch. The engine waits for all of them, not for every
+    /// helper: a helper that has not woken up yet is no reason to wait.
     done: AtomicUsize,
+    /// Helpers inside a batch (between claiming and counting out). The engine writes the next
+    /// batch only when this is 0.
+    active: AtomicUsize,
     quit: AtomicBool,
     jobs: UnsafeCell<Vec<ChainJob>>,
     /// The next job nobody has claimed: the participants take work until it runs out, so a
@@ -113,6 +134,7 @@ impl StripPool {
         let state = Arc::new(PoolState {
             generation: AtomicU64::new(0),
             done: AtomicUsize::new(0),
+            active: AtomicUsize::new(0),
             quit: AtomicBool::new(false),
             jobs: UnsafeCell::new(Vec::with_capacity(MAX_TRACKS)),
             next: AtomicUsize::new(0),
@@ -158,33 +180,52 @@ impl StripPool {
 
 /// A helper thread: park until the engine publishes a batch, run its share, count in, park.
 fn worker_loop(state: Arc<PoolState>, _participant: usize) {
+    // A helper the audio thread waits on must be scheduled like it: real-time, on the
+    // performance cores (macOS; see `rt_thread`).
+    let realtime = crate::rt_thread::make_current_thread_realtime(5_000_000);
+    if cfg!(target_os = "macos") && !realtime {
+        tracing::warn!("strip helper: the real-time policy was refused; it runs at normal priority");
+    }
     let mut l = vec![0.0f32; BATCH_FRAMES];
     let mut r = vec![0.0f32; BATCH_FRAMES];
     let mut seen = 0u64;
     loop {
-        let generation = state.generation.load(Ordering::Acquire);
-        if generation == seen {
+        let generation = state.generation.load(Ordering::SeqCst);
+        if generation == seen || generation % 2 == 1 {
             if state.quit.load(Ordering::Relaxed) {
                 return;
             }
-            thread::park();
+            if generation % 2 == 1 {
+                std::hint::spin_loop();
+            } else {
+                thread::park();
+            }
+            continue;
+        }
+        // Count in, then make sure the batch is still the published one: the engine writes the
+        // next batch only once no helper is in, and marks the writing with an odd generation.
+        state.active.fetch_add(1, Ordering::SeqCst);
+        if state.generation.load(Ordering::SeqCst) != generation {
+            state.active.fetch_sub(1, Ordering::SeqCst);
             continue;
         }
         seen = generation;
-        // A panicking plug-in must not strand the audio thread waiting for this worker.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // SAFETY: the engine wrote the jobs before bumping `generation` and is waiting.
-            let jobs = unsafe { &*state.jobs.get() };
-            loop {
-                let k = state.next.fetch_add(1, Ordering::Relaxed);
-                let Some(job) = jobs.get(k) else {
-                    break;
-                };
+        // SAFETY: the jobs of `generation` stay as they are while `active` counts us in.
+        let jobs = unsafe { &*state.jobs.get() };
+        loop {
+            let k = state.next.fetch_add(1, Ordering::Relaxed);
+            let Some(job) = jobs.get(k) else {
+                break;
+            };
+            // A panicking plug-in must not strand the audio thread: its job still counts as
+            // done (the strip plays what it had).
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // SAFETY: each job points at its own strip of a live engine, held still.
                 unsafe { run_chain_job(job, &mut l, &mut r) };
-            }
-        }));
-        state.done.fetch_add(1, Ordering::Release);
+            }));
+            state.done.fetch_add(1, Ordering::Release);
+        }
+        state.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -200,7 +241,12 @@ unsafe fn run_chain_job(job: &ChainJob, l: &mut [f32], r: &mut [f32]) {
         r[i] = *job.src_r.add(job.base + i) as f32;
     }
     if let Some(chain) = (*job.chain).as_mut() {
-        chain.process_block(&mut l[..frames], &mut r[..frames]);
+        let events = if job.n_events == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(job.events, job.n_events)
+        };
+        process_segmented(chain, events, &mut l[..frames], &mut r[..frames]);
     }
     if let Some(pdc) = (*job.pdc).as_mut() {
         for i in 0..frames {
@@ -1492,6 +1538,11 @@ pub struct EngineCore {
     /// Some lane is played.
     auto_any: bool,
     auto_left: u32,
+    /// This batch's automation points: the frame and the beat each update happens at.
+    auto_marks: Vec<(u32, f64)>,
+    auto_mark_next: usize,
+    /// This batch's automated effect-parameter changes, sorted by strip then frame.
+    auto_fx: Vec<AutoFx>,
     midi_out: Producer<MidiOutEvent>,
     midi_out_reader: Option<Consumer<MidiOutEvent>>,
     mtc: MtcGenerator,
@@ -1538,6 +1589,29 @@ fn finite_or_zero(x: f32) -> f32 {
 #[inline]
 fn decayed_peak(new: f32, old: f32) -> f32 {
     finite_or_zero(new.max(old * 0.85)).min(16.0)
+}
+
+/// A chain over a block, split where automation moves one of its parameters: each change takes
+/// effect from its own frame, exactly as when the batch itself ended there.
+fn process_segmented(chain: &mut Chain, events: &[AutoFx], l: &mut [f32], r: &mut [f32]) {
+    let frames = l.len();
+    let mut pos = 0usize;
+    let mut k = 0usize;
+    while k < events.len() {
+        let f = (events[k].frame as usize).min(frames);
+        if f > pos {
+            chain.process_block(&mut l[pos..f], &mut r[pos..f]);
+            pos = f;
+        }
+        while k < events.len() && (events[k].frame as usize).min(frames) == f {
+            let e = events[k];
+            chain.set_param_norm(e.slot as usize, e.param as usize, e.v);
+            k += 1;
+        }
+    }
+    if pos < frames {
+        chain.process_block(&mut l[pos..frames], &mut r[pos..frames]);
+    }
 }
 
 /// Runs one strip's insert chain. When `tap` is present it records the post-insert signal: if
@@ -1729,6 +1803,9 @@ impl EngineCore {
             rgn_hi: vec![0; MAX_TRACKS],
             rgn_ramp: vec![GainRamp::new(1.0); MAX_TRACKS],
             auto_left: 0,
+            auto_marks: Vec::with_capacity(BATCH_FRAMES / AUTO_BLOCK as usize + 2),
+            auto_mark_next: 0,
+            auto_fx: Vec::with_capacity(16_384),
             midi_out,
             midi_out_reader: Some(midi_out_reader),
             mtc: MtcGenerator::default(),
@@ -1787,12 +1864,30 @@ impl EngineCore {
         let state = pool.state.clone();
         let total = state.workers.load(Ordering::Relaxed) + 1;
         let n = self.complex.len();
+        // Mark the batch as being written (odd), wait for any helper still inside the last
+        // one (only one that woke late and found nothing left), then write.
+        state.generation.fetch_add(1, Ordering::SeqCst);
+        while state.active.load(Ordering::SeqCst) != 0 {
+            std::hint::spin_loop();
+        }
         {
             // SAFETY: no worker runs now: the engine waited for `done` after the last batch.
             let jobs = unsafe { &mut *state.jobs.get() };
             jobs.clear();
             for k in 0..n {
                 let t = self.complex[k] as usize;
+                if self.analyzer_on[t] {
+                    // Done on the audio thread already (`chain_pass`).
+                    continue;
+                }
+                let (lo, hi) = if self.auto_fx.is_empty() {
+                    (0, 0)
+                } else {
+                    (
+                        self.auto_fx.partition_point(|e| (e.t as usize) < t),
+                        self.auto_fx.partition_point(|e| (e.t as usize) <= t),
+                    )
+                };
                 jobs.push(ChainJob {
                     chain: &mut self.chains[t] as *mut Option<Box<Chain>>,
                     pdc: &mut self.pdc[t] as *mut Option<Box<Pdc>>,
@@ -1800,37 +1895,34 @@ impl EngineCore {
                     src_r: self.src_r.as_mut_ptr(),
                     base: t * BATCH_FRAMES,
                     frames,
+                    events: self.auto_fx.as_ptr().wrapping_add(lo),
+                    n_events: hi - lo,
                 });
             }
         }
         let _ = total;
+        let n_jobs = unsafe { (*state.jobs.get()).len() };
         state.done.store(0, Ordering::Relaxed);
         state.next.store(0, Ordering::Relaxed);
-        state.generation.fetch_add(1, Ordering::Release);
+        state.generation.fetch_add(1, Ordering::SeqCst);
         for thread in &pool.threads {
             thread.unpark();
         }
+        // The audio thread takes jobs too, until none is left: it never sits waiting for a
+        // helper that has not been scheduled yet; it only waits for jobs already running.
         {
-            // The audio thread also does the sources before this and the mix after it, so it
-            // claims a smaller share than a helper: the helpers keep working while it mixes.
-            let helpers = state.workers.load(Ordering::Relaxed);
-            let quota = if helpers == 0 {
-                n
-            } else {
-                (n / (helpers + 2)).max(1)
-            };
             // SAFETY: the job list is published; claimed jobs name strips nobody else touches.
             let jobs = unsafe { &*state.jobs.get() };
-            for _ in 0..quota {
+            loop {
                 let k = state.next.fetch_add(1, Ordering::Relaxed);
                 let Some(job) = jobs.get(k) else {
                     break;
                 };
                 unsafe { run_chain_job(job, &mut self.chain_l, &mut self.chain_r) };
+                state.done.fetch_add(1, Ordering::Release);
             }
         }
-        let helpers = state.workers.load(Ordering::Relaxed);
-        while state.done.load(Ordering::Acquire) < helpers {
+        while state.done.load(Ordering::Acquire) < n_jobs {
             std::hint::spin_loop();
         }
     }
@@ -2265,8 +2357,44 @@ impl EngineCore {
     }
 
     /// Reads the automation lanes at the playhead and aims the strips they move.
-    fn update_automation(&mut self) {
+    /// An automation point at `frame` of this batch (the source pass, at that frame's beat):
+    /// the effect parameters are queued for the chains, which split their block there; the
+    /// fader, pan and sends are read again by the mix pass when it reaches the frame.
+    fn mark_automation(&mut self, frame: usize) {
         let beat = self.beat;
+        self.auto_marks.push((frame as u32, beat));
+        for k in 0..self.automation.len() {
+            let lane = &self.automation[k];
+            if !lane.follow {
+                continue;
+            }
+            let t = lane.track as usize;
+            if t >= MAX_TRACKS {
+                continue;
+            }
+            let AutoTarget::Fx { slot, param } = lane.target else {
+                continue;
+            };
+            let Some(v) = lane.value_at(beat) else {
+                continue;
+            };
+            if self.chains[t].is_none() {
+                continue;
+            }
+            if self.auto_fx.len() < self.auto_fx.capacity() {
+                self.auto_fx.push(AutoFx {
+                    t: t as u16,
+                    frame: frame as u32,
+                    slot,
+                    param,
+                    v,
+                });
+            }
+        }
+    }
+
+    /// The fader, pan and send half of an automation point, at its beat (the mix pass).
+    fn update_automation(&mut self, beat: f64) {
         let samples = AUTO_BLOCK;
         for k in 0..self.automation.len() {
             let lane = &self.automation[k];
@@ -2290,11 +2418,7 @@ impl EngineCore {
                         *level = Some(v.clamp(0.0, 1.0));
                     }
                 }
-                AutoTarget::Fx { slot, param } => {
-                    if let Some(chain) = self.chains[t].as_mut() {
-                        chain.set_param_norm(slot as usize, param as usize, v);
-                    }
-                }
+                AutoTarget::Fx { .. } => {}
             }
         }
         for k in 0..self.auto_tracks.len() {
@@ -3345,16 +3469,9 @@ impl EngineCore {
     /// [`BATCH_FRAMES`], and never across an Automation update, so a whole batch sees one set
     /// of automated parameter values, exactly as the per-sample loop did between two updates.
     fn next_batch(&self, remaining: usize) -> usize {
-        let mut frames = remaining.min(BATCH_FRAMES);
-        if self.auto_any {
-            let left = if self.auto_left == 0 {
-                AUTO_BLOCK as usize
-            } else {
-                self.auto_left as usize
-            };
-            frames = frames.min(left);
-        }
-        frames.max(1)
+        // Automation does not end a batch: its updates are marks inside it (`auto_marks`), so the
+        // chains still get the whole block (and the strip pool can take it).
+        remaining.min(BATCH_FRAMES).max(1)
     }
 
     /// One batch: sources per frame, the complex strips' effects a block at a time, the mix per
@@ -3365,6 +3482,9 @@ impl EngineCore {
         self.aux_batch_nanos.set(0);
         let started = std::time::Instant::now();
         self.source_pass(frames);
+        if self.auto_fx.len() > 1 {
+            self.auto_fx.sort_unstable_by_key(|e| (e.t, e.frame));
+        }
         let source_nanos = started.elapsed().as_nanos() as u64;
         self.chain_pass(frames);
         let chain_nanos = started.elapsed().as_nanos() as u64 - source_nanos;
@@ -3421,15 +3541,21 @@ impl EngineCore {
             let t = self.aux[k] as usize;
             self.clear_row(t, frames);
         }
-        if self.auto_any && self.auto_left == 0 {
-            self.update_automation();
-            self.auto_left = AUTO_BLOCK;
-        }
+        self.auto_marks.clear();
+        self.auto_mark_next = 0;
+        self.auto_fx.clear();
         let frame_secs = 1.0 / self.sr as f64;
         // A region gain that changes (dragging it, or the playhead crossing into a region)
         // ramps over 5 ms like a fader; a seek settles the ramps instead (see `seek`).
         let rgn_ramp_samples = (self.sr * 0.005).round().max(1.0) as u32;
         for i in 0..frames {
+            if self.auto_any {
+                if self.auto_left == 0 {
+                    self.mark_automation(i);
+                    self.auto_left = AUTO_BLOCK;
+                }
+                self.auto_left -= 1;
+            }
             if self.counting {
                 self.tick_count_in();
             }
@@ -3723,60 +3849,78 @@ impl EngineCore {
         }
     }
 
+    /// Strip `t`'s automated parameter changes in this batch (`auto_fx` is sorted by strip).
+    fn strip_events(&self, t: usize) -> (usize, usize) {
+        if self.auto_fx.is_empty() {
+            return (0, 0);
+        }
+        let lo = self.auto_fx.partition_point(|e| (e.t as usize) < t);
+        let hi = self.auto_fx.partition_point(|e| (e.t as usize) <= t);
+        (lo, hi)
+    }
+
     /// The complex strips' effects a block at a time. The chain already works on blocks
     /// ([`Chain::process_block`]); the delay compensation `before` the fader is a per-sample
     /// line and runs here in sample order, then the result is what the mix folds.
     fn chain_pass(&mut self, frames: usize) {
-        // An open analyzer taps an effect per sample, so such a strip stays on the audio thread
-        // (and with it the whole chain pass: analyzers are one strip at a time in practice).
-        if self.pool.is_some()
-            && frames >= PARALLEL_MIN_FRAMES
-            && self.complex.len() >= 2
-            && !self
-                .complex
-                .iter()
-                .any(|&t| self.analyzer_on[t as usize])
-        {
+        // An open analyzer taps its strip per sample on the audio thread; every other strip
+        // still goes to the pool (a plug-in window open no longer makes the mix single-core).
+        if self.pool.is_some() && frames >= PARALLEL_MIN_FRAMES && self.complex.len() >= 2 {
+            for k in 0..self.complex.len() {
+                let t = self.complex[k] as usize;
+                if self.analyzer_on[t] {
+                    self.chain_strip(t, frames);
+                }
+            }
             self.chain_pass_parallel(frames);
             return;
         }
         for k in 0..self.complex.len() {
             let t = self.complex[k] as usize;
-            let base = t * BATCH_FRAMES;
-            for i in 0..frames {
-                self.chain_l[i] = self.src_l[base + i] as f32;
-                self.chain_r[i] = self.src_r[base + i] as f32;
-            }
-            if let Some(chain) = self.chains[t].as_mut() {
-                if self.analyzer_on[t] {
-                    // An open analyzer needs the effect's own input and output per sample.
-                    let target = self.analyzer_target[t];
-                    for i in 0..frames {
-                        let tap = if self.analyzer_on[t] {
-                            Some(&mut self.analyzers[t])
-                        } else {
-                            None
-                        };
-                        let (l, r) =
-                            process_chain(chain, self.chain_l[i], self.chain_r[i], target, tap);
-                        self.chain_l[i] = l;
-                        self.chain_r[i] = r;
-                    }
-                } else {
-                    chain.process_block(&mut self.chain_l[..frames], &mut self.chain_r[..frames]);
-                }
-            }
-            if let Some(pdc) = self.pdc[t].as_mut() {
+            self.chain_strip(t, frames);
+        }
+    }
+
+    /// One complex strip's block on this thread: its chain (per sample with an open analyzer),
+    /// its `before` compensation, back into its row.
+    fn chain_strip(&mut self, t: usize, frames: usize) {
+        let base = t * BATCH_FRAMES;
+        for i in 0..frames {
+            self.chain_l[i] = self.src_l[base + i] as f32;
+            self.chain_r[i] = self.src_r[base + i] as f32;
+        }
+        let (lo, hi) = self.strip_events(t);
+        if let Some(chain) = self.chains[t].as_mut() {
+            let events = &self.auto_fx[lo..hi];
+            if self.analyzer_on[t] {
+                // An open analyzer needs the effect's own input and output per sample.
+                let target = self.analyzer_target[t];
+                let mut k = 0;
                 for i in 0..frames {
-                    let (l, r) = pdc.delay_before(self.chain_l[i], self.chain_r[i]);
+                    while k < events.len() && events[k].frame as usize <= i {
+                        let e = events[k];
+                        chain.set_param_norm(e.slot as usize, e.param as usize, e.v);
+                        k += 1;
+                    }
+                    let tap = Some(&mut self.analyzers[t]);
+                    let (l, r) = process_chain(chain, self.chain_l[i], self.chain_r[i], target, tap);
                     self.chain_l[i] = l;
                     self.chain_r[i] = r;
                 }
+            } else {
+                process_segmented(chain, events, &mut self.chain_l[..frames], &mut self.chain_r[..frames]);
             }
+        }
+        if let Some(pdc) = self.pdc[t].as_mut() {
             for i in 0..frames {
-                self.src_l[base + i] = self.chain_l[i] as f64;
-                self.src_r[base + i] = self.chain_r[i] as f64;
+                let (l, r) = pdc.delay_before(self.chain_l[i], self.chain_r[i]);
+                self.chain_l[i] = l;
+                self.chain_r[i] = r;
             }
+        }
+        for i in 0..frames {
+            self.src_l[base + i] = self.chain_l[i] as f64;
+            self.src_r[base + i] = self.chain_r[i] as f64;
         }
     }
 
@@ -3784,6 +3928,26 @@ impl EngineCore {
     /// order, then the complex strips, then the Aux strips (now that the buses are full).
     fn mix_pass(&mut self, frames: usize) {
         for i in 0..frames {
+            // An automation point at this frame: where a batch used to start.
+            if let Some(&(f, beat)) = self.auto_marks.get(self.auto_mark_next) {
+                if f as usize == i {
+                    self.auto_mark_next += 1;
+                    self.update_automation(beat);
+                    // The Aux strips run their chains here, per frame: their parameter
+                    // changes land at the same frame.
+                    if !self.aux.is_empty() {
+                        for k in 0..self.auto_fx.len() {
+                            let e = self.auto_fx[k];
+                            let t = e.t as usize;
+                            if e.frame as usize == i && self.strip_kind[t] == 2 {
+                                if let Some(chain) = self.chains[t].as_mut() {
+                                    chain.set_param_norm(e.slot as usize, e.param as usize, e.v);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // Advance once per track/sample, not once per voice or overlapping audio clip.
             if self.mix_ramp_remaining > 0 {
                 for t in 0..MAX_TRACKS {
@@ -3795,7 +3959,6 @@ impl EngineCore {
                 self.mix_ramp_remaining -= 1;
             }
             if self.auto_any {
-                self.auto_left -= 1;
                 for k in 0..self.auto_tracks.len() {
                     let t = self.auto_tracks[k] as usize;
                     self.track_gain_l[t] = self.track_ramp_l[t].next();
@@ -6480,7 +6643,8 @@ mod tests {
         };
         assert!(tx.push(Command::SetAutomation(vec![lane.clone()])).is_ok());
         e.drain_commands();
-        e.update_automation();
+        let beat = e.beat;
+        e.update_automation(beat);
         assert_eq!(e.auto_send[0][0], Some(0.9));
         lane.follow = false;
         assert!(tx.push(Command::SetAutomation(vec![lane])).is_ok());
