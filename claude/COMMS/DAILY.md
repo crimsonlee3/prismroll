@@ -312,3 +312,23 @@ DECISIONS NEEDED
 2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
 3. **QC the 0.5.x line, with the threaded engine as the priority** (null test + CPU numbers) **before more features?** Recommend yes.
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
+
+## 2026-12-06T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new work in 30 hours.** Remote `delivery/main` still `55c08f9` (0.5.11); local `pw-delivery` still `91f81f7` (0.5.12) with the **same 5 unpushed commits**; no build since 0.5.9/0.5.11 on 2 Dec. Nothing is in flight.
+- **This office acted on yesterday's top risk**: the five unpushed commits (0.5.12 plus the block-strip/multi-core engine work) are now backed up on the remote as branch **`pmo/backup-delivery-2026-12-06` → `91f81f7`**. This did not touch `delivery/main`, so the delivery session's branch is unchanged; it exists only so the work survives a disk loss.
+- Disk steady at 97 GB free.
+
+**ISSUES**
+- **The backup is not the fix.** `delivery/main` still does not contain 0.5.12; the programme's most important engine change remains outside the line that ships, published only as a PMO side-branch. Only the delivery session (or Traven) should fast-forward `delivery/main` to `91f81f7`.
+- **Ownership gap, day six** (230 commits; `pro-wave` documentation-only).
+- **Eighteen ungated builds** (0.4.3 → 0.5.11); the delivery branch's own `QC-AUDIT.md` and `DAILY.md` are frozen at build 45 / 23 Nov.
+- **The multi-core engine is still unverified**: no null test, no CPU numbers, no listener. The backup protects it; nothing has checked it.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Fast-forward `delivery/main` to `91f81f7` (0.5.12)?** Recommend yes — the work is committed, tested-by-author and now backed up, but it should live on the real branch.
+2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — six days of second-hand reporting is the cost of not doing it.
+3. **QC the 0.5.x line, threaded engine first (null test + CPU numbers), before more features?** Recommend yes.
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Blocking that programme entirely.
