@@ -90,6 +90,7 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         }
         FxKind::Overdrive | FxKind::Amp => (Family::Drive, "Drive"),
         FxKind::Filter => (Family::Filter, "Filter"),
+        FxKind::PitchCorrection => (Family::Filter, "Pitch"),
     };
     // The design system has one accent, Pro Wave blue, in every window.
     (family, name, accent())
@@ -6691,7 +6692,10 @@ fn visual(
         | FxKind::ColourVerb
         | FxKind::SilkVerb
         | FxKind::Flanger
-        | FxKind::Spreader => {}
+        | FxKind::Spreader
+        // Pitch Correction: its own board comes with the approved design; until then the
+        // standard knob-and-slider panel.
+        | FxKind::PitchCorrection => {}
         // De-esser draws the standard knob-and-slider panel, like the Gate.
     }
 }
@@ -6892,6 +6896,24 @@ fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
     if kind == FxKind::PultEq {
         if let Some(text) = pult_text(info.name, v) {
             return text;
+        }
+    }
+    if kind == FxKind::PitchCorrection {
+        const NOTES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+        match info.name {
+            "Root" => return NOTES[(v.round() as usize).min(11)].to_string(),
+            "Scale" => {
+                let scales = &prowave_engine::pitch_correct::SCALES;
+                return tr(scales[(v.round() as usize).min(scales.len() - 1)].0).to_string();
+            }
+            "Range" => return if v >= 0.5 { tr("Low").into() } else { tr("Normal").into() },
+            "Low Latency" => return if v >= 0.5 { "On".into() } else { "Off".into() },
+            "Bypass Notes" => {
+                let m = v.round().clamp(0.0, 4095.0) as u16;
+                let off: Vec<&str> = (0..12).filter(|k| m & (1 << k) != 0).map(|k| NOTES[k]).collect();
+                return if off.is_empty() { tr("None").into() } else { off.join(" ") };
+            }
+            _ => {}
         }
     }
     if matches!(info.name, "Amp" | "Cabinet") {

@@ -904,6 +904,41 @@ static DEESSER_FACTORY: [FactoryPreset; 3] = [
     },
 ];
 
+/// Pitch Correction's factory set: natural to hard, and one for tracking.
+static PITCH_FACTORY: [FactoryPreset; 4] = [
+    FactoryPreset {
+        name: "Natural Vocal",
+        values: &[
+            (prowave_engine::pitch_correct::idx::RESPONSE, 60.0),
+            (prowave_engine::pitch_correct::idx::HUMANIZE, 40.0),
+            (prowave_engine::pitch_correct::idx::FLEX, 30.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Hard Tune",
+        values: &[
+            (prowave_engine::pitch_correct::idx::RESPONSE, 0.0),
+            (prowave_engine::pitch_correct::idx::HUMANIZE, 0.0),
+            (prowave_engine::pitch_correct::idx::FLEX, 0.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Subtle",
+        values: &[
+            (prowave_engine::pitch_correct::idx::RESPONSE, 140.0),
+            (prowave_engine::pitch_correct::idx::HUMANIZE, 60.0),
+            (prowave_engine::pitch_correct::idx::FLEX, 60.0),
+        ],
+    },
+    FactoryPreset {
+        name: "Tracking (Low Latency)",
+        values: &[
+            (prowave_engine::pitch_correct::idx::RESPONSE, 25.0),
+            (prowave_engine::pitch_correct::idx::LOW_LATENCY, 1.0),
+        ],
+    },
+];
+
 /// The Spreader's factory set: a gentle widening and the two ends of its use.
 static SPREADER_FACTORY: [FactoryPreset; 3] = [
     FactoryPreset {
@@ -944,6 +979,7 @@ fn factory_presets(kind: FxKind) -> &'static [FactoryPreset] {
         FxKind::Gate => GATE_FACTORY,
         FxKind::DeEsser => &DEESSER_FACTORY,
         FxKind::Spreader => &SPREADER_FACTORY,
+        FxKind::PitchCorrection => &PITCH_FACTORY,
         FxKind::Limiter => LIMITER_FACTORY,
         FxKind::MultiEq => MULTIEQ_FACTORY,
         FxKind::Amp => AMP_FACTORY,

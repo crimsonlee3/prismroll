@@ -63,6 +63,8 @@ pub enum FxKind {
     Spreader,
     /// Flanger: the modulated-delay comb (see [`crate::flanger`]).
     Flanger,
+    /// Pitch Correction: real-time tuning to a key and scale (see [`crate::pitch_correct`]).
+    PitchCorrection,
 }
 
 /// One parameter of an effect.
@@ -657,7 +659,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 23] = [
+    pub const ALL: [FxKind; 24] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -681,6 +683,7 @@ impl FxKind {
         FxKind::ColourVerb,
         FxKind::SilkVerb,
         FxKind::Flanger,
+        FxKind::PitchCorrection,
     ];
 
     /// The name the mixer shows in the slot.
@@ -698,6 +701,7 @@ impl FxKind {
             FxKind::Gate => "Noise Gate",
             FxKind::DeEsser => "De-esser",
             FxKind::Spreader => "Spreader",
+            FxKind::PitchCorrection => "Pitch Correction",
             FxKind::Limiter => "Limiter",
             FxKind::MultiEq => "Multi-Band EQ",
             FxKind::Amp => "Amp Designer",
@@ -751,6 +755,9 @@ impl FxKind {
                 crate::eq::linear::LATENCY
             }
             FxKind::Overdrive => oversampling_latency(p[4], sample_rate),
+            FxKind::PitchCorrection => {
+                crate::pitch_correct::PitchCorrect::latency_samples(&p, sample_rate)
+            }
             FxKind::Compressor => oversampling_latency(p[5], sample_rate),
             // The ported analog units run their nonlinearity inside 4x oversampling, as the
             // delivered plug-ins do, so the mixer has to compensate their half-bands.
@@ -873,6 +880,9 @@ impl FxKind {
                 FxKind::DeEsser
             }
             "spreader" | "stereo spread" | "stereo spreader" => FxKind::Spreader,
+            "pitch correction" | "pitchcorrection" | "pitch correct" | "auto-tune" | "autotune" => {
+                FxKind::PitchCorrection
+            }
             _ => return None,
         })
     }
@@ -892,6 +902,7 @@ impl FxKind {
             FxKind::Gate => &GATE_PARAMS,
             FxKind::DeEsser => &crate::deesser::PARAMS,
             FxKind::Spreader => &crate::spreader::PARAMS,
+            FxKind::PitchCorrection => &crate::pitch_correct::PARAMS,
             FxKind::Limiter => &LIMIT_PARAMS,
             FxKind::MultiEq => MULTI_PARAMS,
             FxKind::Amp => &AMP_PARAMS,
@@ -977,6 +988,10 @@ impl FxKind {
             Self::Gate => (GATE_INPUT, GATE_OUTPUT),
             Self::DeEsser => (crate::deesser::idx::OUTPUT, crate::deesser::idx::OUTPUT),
             Self::Spreader => (crate::spreader::idx::OUTPUT, crate::spreader::idx::OUTPUT),
+            Self::PitchCorrection => (
+                crate::pitch_correct::idx::OUTPUT,
+                crate::pitch_correct::idx::OUTPUT,
+            ),
             Self::Limiter => (0, LIMIT_OUTPUT),
             Self::Opto2a => (crate::analog::idx::opto::INPUT, crate::analog::idx::opto::GAIN),
             Self::BusVca => (crate::analog::idx::bus::INPUT, crate::analog::idx::bus::MAKEUP),
@@ -2008,6 +2023,8 @@ enum State {
     DeEsser(Box<crate::deesser::DeEsser>),
     /// The spreader (see [`crate::spreader`]).
     Spreader(Box<crate::spreader::Spreader>),
+    /// Pitch Correction (see [`crate::pitch_correct`]).
+    PitchCorrect(Box<crate::pitch_correct::PitchCorrect>),
     PultEq(Box<PultState>),
     /// The analog set's compressor and equaliser circuits (see [`crate::analog`]).
     Analog(Box<crate::analog::AnalogState>),
@@ -2078,6 +2095,9 @@ impl Fx {
             FxKind::Filter => State::Filter([Biquad::unity(); 2]),
             FxKind::DeEsser => State::DeEsser(Box::new(crate::deesser::DeEsser::new(sr))),
             FxKind::Spreader => State::Spreader(Box::new(crate::spreader::Spreader::new(sr))),
+            FxKind::PitchCorrection => {
+                State::PitchCorrect(Box::new(crate::pitch_correct::PitchCorrect::new(sr)))
+            }
             FxKind::Gate => State::Gate(GateState {
                 env: 0.0,
                 open: false,
@@ -2260,6 +2280,9 @@ impl Fx {
                 State::PultEq(s) => s.latency_samples(),
                 State::Graphic(s) => s.latency_samples(),
                 State::Analog(s) => s.latency_samples(),
+                State::PitchCorrect(_) => {
+                    crate::pitch_correct::PitchCorrect::latency_samples(&self.params, self.sr)
+                }
                 _ => self.kind.latency_samples(self.sr),
             }
         }
@@ -2887,6 +2910,7 @@ impl Fx {
             }
             State::DeEsser(s) => s.process(&pr, l, r),
             State::Spreader(s) => s.process(&pr, l, r),
+            State::PitchCorrect(s) => s.process(&pr, l, r),
             State::Gate(s) => {
                 // About 5 ms of memory in the level, so one low sample of a wave does not
                 // close the gate.
@@ -2987,6 +3011,7 @@ impl Fx {
             State::Eq(s) => s.reset(),
             State::DeEsser(s) => **s = crate::deesser::DeEsser::new(sr),
             State::Spreader(s) => **s = crate::spreader::Spreader::new(sr),
+            State::PitchCorrect(s) => s.reset(),
             State::Filter(f) => f.iter_mut().for_each(|b| *b = b.cleared()),
             State::Gate(g) => {
                 g.env = 0.0;
