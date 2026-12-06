@@ -2705,6 +2705,53 @@ mod tests {
                 && line.contains("binds when the plug-in is loaded")));
     }
 
+    /// Walks a folder of Logic projects and tallies every plug-in the importer could not
+    /// match, so the "what still has to be built" list comes from the user's own sessions:
+    /// `PW_LOGICX_LIBRARY=~/Music/Logic cargo test -p prowave-app --offline
+    /// the_library_tallies -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn the_library_tallies_which_plug_ins_we_cannot_import() {
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.extension().is_some_and(|e| e == "logicx") {
+                        out.push(path.clone());
+                    } else {
+                        walk(&path, out);
+                    }
+                }
+            }
+        }
+        let Ok(root) = std::env::var("PW_LOGICX_LIBRARY") else {
+            return;
+        };
+        let mut projects = Vec::new();
+        walk(&PathBuf::from(root), &mut projects);
+        projects.sort();
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        let (mut ok, mut failed) = (0usize, 0usize);
+        for path in &projects {
+            let mut p = Project::empty();
+            match import(&mut p, path, &egui::Context::default()) {
+                Ok(done) => {
+                    ok += 1;
+                    for name in &done.plugins_unmatched {
+                        *counts.entry(name.clone()).or_default() += 1;
+                    }
+                }
+                Err(_) => failed += 1,
+            }
+        }
+        eprintln!("projects {ok} imported, {failed} failed, {} total", projects.len());
+        for (name, count) in &counts {
+            eprintln!("{count:4}  {name}");
+        }
+    }
+
     /// The acceptance check on a copy of a real Logic project (never the original). It needs
     /// the project's plug-ins installed on this machine, so it only runs when asked:
     /// `PW_REAL_LOGICX=/tmp/test3.logicx cargo test -p prowave-app --offline real_logic_project

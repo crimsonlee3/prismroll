@@ -3420,22 +3420,50 @@ fn main() -> eframe::Result {
     ));
     init_logging();
     i18n::init();
-    // `--slint [project]`: the round-3 test front end, drawn by Slint instead of egui.
+    // The Slint front end. `--slint [project]` still asks for it explicitly; in a build made
+    // with `--features slint-ui` it is also what a plain launch opens — double-clicking the app
+    // or `open` on a project — so the packaged app is the new interface without a flag.
+    // `--egui` brings the old window back for a comparison, and the measuring runs
+    // (`--screenshot`, `--bench`, `--layout-shots`) and the plug-in host stay where they are.
     #[cfg(feature = "slint-ui")]
-    if let Some(at) = all_args.iter().position(|a| a == "--slint") {
-        let arg = |k: usize| {
-            all_args
-                .get(k)
-                .filter(|a| !a.to_string_lossy().starts_with("--"))
-                .map(std::path::PathBuf::from)
-        };
-        let path = arg(at + 1);
-        // `--slint-shot <png>`: draw one frame, save it, quit (Team QA's picture check).
-        let shot = all_args
-            .iter()
-            .position(|a| a == "--slint-shot")
-            .and_then(|k| arg(k + 1));
-        std::process::exit(slint_ui::run(path, shot));
+    {
+        let flag = |name: &str| all_args.iter().any(|a| a == name);
+        let slint_asked = flag("--slint");
+        let plain_launch = !measuring
+            && !flag("--egui")
+            && all_args.iter().skip(1).all(|a| {
+                let s = a.to_string_lossy();
+                // A document opened from Finder may carry the launch's `-psn…` argument.
+                !(s.starts_with("--") || (s.starts_with('-') && !s.starts_with("-psn")))
+            });
+        if slint_asked || plain_launch {
+            let arg = |k: usize| {
+                all_args
+                    .get(k)
+                    .filter(|a| !a.to_string_lossy().starts_with("--"))
+                    .map(std::path::PathBuf::from)
+            };
+            // The project after `--slint`, or the first plain argument on a normal launch.
+            let path = if slint_asked {
+                all_args
+                    .iter()
+                    .position(|a| a == "--slint")
+                    .and_then(|at| arg(at + 1))
+            } else {
+                all_args
+                    .iter()
+                    .skip(1)
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .find(|s| !s.starts_with('-'))
+                    .map(std::path::PathBuf::from)
+            };
+            // `--slint-shot <png>`: draw one frame, save it, quit (Team QA's picture check).
+            let shot = all_args
+                .iter()
+                .position(|a| a == "--slint-shot")
+                .and_then(|k| arg(k + 1));
+            std::process::exit(slint_ui::run(path, shot));
+        }
     }
     project_io::remove_stale_media(std::time::Duration::from_secs(7 * 24 * 3600));
     let mut viewport = egui::ViewportBuilder::default()
