@@ -20,6 +20,7 @@
 
 use crate::fx::{Biquad, ParamInfo, Shape};
 use crate::MAX_FX_PARAMS;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The controls, in the order the window shows them.
 pub mod idx {
@@ -27,8 +28,9 @@ pub mod idx {
     pub const ROOT: usize = 0;
     /// The scale (see [`super::SCALES`]).
     pub const SCALE: usize = 1;
-    /// The voice range scanned: 0 Normal, 1 Low (Logic's Normal / Low buttons).
-    pub const RANGE: usize = 2;
+    /// The voice: 0 Soprano, 1 Alto, 2 Tenor, 3 Low Male (the range the tracker scans; Logic's
+    /// Normal is Tenor, its Low is Low Male).
+    pub const VOICE: usize = 2;
     /// Retune speed: how long the correction takes to reach the note, in ms (0 = hard tune).
     pub const RESPONSE: usize = 3;
     /// Detune: an offset of the target notes, in cents.
@@ -49,8 +51,10 @@ pub mod idx {
     pub const BYPASS_MASK: usize = 11;
     /// The output trim, in dB.
     pub const OUTPUT: usize = 12;
+    /// Formant shift, in semitones (0 keeps the singer's own; Low Latency mode has none).
+    pub const FORMANT: usize = 13;
     /// How many parameters.
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 14;
 }
 
 const fn p(name: &'static str, min: f32, max: f32, default: f32, unit: &'static str) -> ParamInfo {
@@ -68,7 +72,7 @@ const fn p(name: &'static str, min: f32, max: f32, default: f32, unit: &'static 
 pub const PARAMS: [ParamInfo; idx::COUNT] = [
     p("Root", 0.0, 11.0, 0.0, ""),
     p("Scale", 0.0, (SCALES.len() - 1) as f32, 0.0, ""),
-    p("Range", 0.0, 1.0, 0.0, ""),
+    p("Voice", 0.0, 3.0, 2.0, ""),
     p("Response", 0.0, 400.0, 20.0, "ms"),
     p("Detune", -100.0, 100.0, 0.0, "ct"),
     p("Ref. Pitch", -50.0, 50.0, 0.0, "ct"),
@@ -79,7 +83,25 @@ pub const PARAMS: [ParamInfo; idx::COUNT] = [
     p("Low Latency", 0.0, 1.0, 0.0, ""),
     p("Bypass Notes", 0.0, 4095.0, 0.0, ""),
     p("Output", -12.0, 12.0, 0.0, "dB"),
+    p("Formant", -6.0, 6.0, 0.0, "st"),
 ];
+
+/// The voices' names and the pitch range each one scans (Hz).
+pub const VOICES: [(&str, f32, f32); 4] = [
+    ("Soprano", 175.0, 1400.0),
+    ("Alto", 125.0, 1050.0),
+    ("Tenor", 90.0, 800.0),
+    ("Low Male", 60.0, 520.0),
+];
+
+fn voice(pr: &[f32; MAX_FX_PARAMS]) -> (f32, f32) {
+    let v = VOICES[(pr[idx::VOICE].round().max(0.0) as usize).min(VOICES.len() - 1)];
+    (v.1, v.2)
+}
+
+/// The longest grain half, in periods, and the most a formant shift stretches a grain read.
+const GRAIN_MAX: f32 = 1.25;
+const FORMANT_MAX: f32 = 1.414_214;
 
 /// The scales, as twelve-bit masks of the notes in them (bit 0 = the root).
 pub const SCALES: [(&str, u16); 13] = [
@@ -155,6 +177,48 @@ pub struct Meter {
     pub correction_cents: f32,
 }
 
+/// The open window's live reading, published from the audio thread (lock-free) by the insert
+/// the window watches (see `core::process_chain`) and read by the GUI each frame.
+pub struct Telemetry {
+    detected: AtomicU32,
+    target: AtomicU32,
+    correction: AtomicU32,
+    seq: AtomicU32,
+}
+
+pub static TELEMETRY: Telemetry = Telemetry {
+    detected: AtomicU32::new(0x7fc0_0000),
+    target: AtomicU32::new(0x7fc0_0000),
+    correction: AtomicU32::new(0),
+    seq: AtomicU32::new(0),
+};
+
+/// Publishes a reading (the audio thread).
+pub fn publish(m: &Meter) {
+    let nan = f32::NAN;
+    TELEMETRY.detected.store(m.detected.unwrap_or(nan).to_bits(), Ordering::Relaxed);
+    TELEMETRY.target.store(m.target.unwrap_or(nan).to_bits(), Ordering::Relaxed);
+    TELEMETRY.correction.store(m.correction_cents.to_bits(), Ordering::Relaxed);
+    TELEMETRY.seq.fetch_add(1, Ordering::Release);
+}
+
+/// The latest reading and its sequence number (it moves while the watched insert runs).
+pub fn latest() -> (Meter, u32) {
+    let seq = TELEMETRY.seq.load(Ordering::Acquire);
+    let f = |a: &AtomicU32| {
+        let v = f32::from_bits(a.load(Ordering::Relaxed));
+        v.is_finite().then_some(v)
+    };
+    (
+        Meter {
+            detected: f(&TELEMETRY.detected),
+            target: f(&TELEMETRY.target),
+            correction_cents: f(&TELEMETRY.correction).unwrap_or(0.0),
+        },
+        seq,
+    )
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct PitchCorrect {
     sr: f32,
@@ -183,7 +247,13 @@ pub(crate) struct PitchCorrect {
     d_old: f32,
     fade: f32,
     fade_len: f32,
+    // ---- PSOLA
+    acc: [Box<[f32]>; 2],
+    wsum: Box<[f32]>,
+    ts: f64,
+    am: f64,
     out_gain: f32,
+    meter_tick: u32,
 }
 
 impl PitchCorrect {
@@ -215,7 +285,12 @@ impl PitchCorrect {
             d_old: 0.0,
             fade: 1.0,
             fade_len: 1.0,
+            acc: [vec![0.0; LINE].into_boxed_slice(), vec![0.0; LINE].into_boxed_slice()],
+            wsum: vec![0.0; LINE].into_boxed_slice(),
+            ts: 0.0,
+            am: 0.0,
             out_gain: 1.0,
+            meter_tick: 0,
         }
     }
 
@@ -234,14 +309,32 @@ impl PitchCorrect {
         self.want = 0.0;
         self.d = self.sr * 0.02;
         self.fade = 1.0;
+        self.acc[0].fill(0.0);
+        self.acc[1].fill(0.0);
+        self.wsum.fill(0.0);
+        self.ts = 0.0;
+        self.am = 0.0;
     }
 
     /// The nominal delay, for the host's latency compensation.
     pub(crate) fn latency_samples(params: &[f32; MAX_FX_PARAMS], sr: f32) -> usize {
-        let low = params[idx::LOW_LATENCY] >= 0.5;
-        // Two periods of a 150 Hz voice; one and a half in Low Latency mode.
-        let t = sr / 150.0;
-        (if low { 1.5 * t } else { 2.0 * t }) as usize
+        if params[idx::LOW_LATENCY] >= 0.5 {
+            // The delay line sits about one and a half periods of a 150 Hz voice back.
+            (1.5 * sr / 150.0) as usize
+        } else {
+            Self::psola_latency_for(params, sr)
+        }
+    }
+
+    /// A reading every 256 samples (about 190 a second), for the window.
+    pub(crate) fn take_meter(&mut self) -> Option<Meter> {
+        self.meter_tick += 1;
+        if self.meter_tick >= 256 {
+            self.meter_tick = 0;
+            Some(self.meter())
+        } else {
+            None
+        }
     }
 
     pub(crate) fn meter(&self) -> Meter {
@@ -258,11 +351,10 @@ impl PitchCorrect {
     /// The tracker: YIN over the decimated window ending now.
     fn analyse(&mut self, pr: &[f32; MAX_FX_PARAMS]) {
         let fs = self.sr / self.decim as f32;
-        let low = pr[idx::RANGE] >= 0.5;
-        let (fmin, fmax) = if low { (45.0, 600.0) } else { (75.0, 1100.0) };
-        let lag_max = ((fs / fmin) as usize).min(MAX_LAG);
+        let (fmin, fmax) = voice(pr);
+        let lag_max = ((fs / (fmin * 0.9)) as usize).min(MAX_LAG);
         let lag_min = ((fs / fmax) as usize).max(2);
-        let win = if low { MAX_WIN } else { 320 };
+        let win = (lag_max * 2).clamp(192, MAX_WIN);
         let n = win + lag_max;
         let len = self.track.len() / 2;
         // The track ring is mirrored (written twice), so the last `n` samples are contiguous.
@@ -392,6 +484,122 @@ impl PitchCorrect {
         ((c3 * f + c2) * f + c1) * f + y1
     }
 
+    /// The delay-line shifter (Low Latency): the read head moves at `ratio`; when it drifts out
+    /// of its window it jumps by whole periods and crossfades over one (half in this mode).
+    fn delay_line(&mut self, ratio: f32) -> [f32; 2] {
+        let t = if self.period > 0.0 { self.period } else { 0.012 * self.sr };
+        let t = t.clamp(self.sr / 1200.0, (LINE as f32 / 6.0).min(self.sr / 40.0));
+        let dmin = 0.5 * t + 4.0;
+        let dmax = dmin + 2.0 * t;
+        self.d += 1.0 - ratio;
+        if self.fade < 1.0 {
+            self.d_old += 1.0 - ratio;
+        } else if self.d < dmin || self.d > dmax {
+            let mut nd = self.d;
+            if nd < dmin {
+                let k = ((dmin + t - nd) / t).ceil().max(1.0);
+                nd += k * t;
+            } else {
+                let k = ((nd - (dmax - t)) / t).ceil().max(1.0);
+                nd -= k * t;
+            }
+            let nd = nd.clamp(4.0, (LINE - 8) as f32);
+            self.d_old = self.d.clamp(2.0, (LINE - 8) as f32);
+            self.d = nd;
+            self.fade = 0.0;
+            self.fade_len = 0.5 * t;
+        }
+        let w = self.w as f32;
+        let mut out = [Self::read(&self.line[0], w - self.d), Self::read(&self.line[1], w - self.d)];
+        if self.fade < 1.0 {
+            let g = 0.5 - 0.5 * (std::f32::consts::PI * self.fade).cos();
+            for (ch, o) in out.iter_mut().enumerate() {
+                let old = Self::read(&self.line[ch], w - self.d_old);
+                *o = old + (*o - old) * g;
+            }
+            self.fade = (self.fade + 1.0 / self.fade_len.max(1.0)).min(1.0);
+        }
+        out
+    }
+
+    /// The longest period the voice setting allows, in samples.
+    fn t_cap(&self, pr: &[f32; MAX_FX_PARAMS]) -> f32 {
+        self.sr / (voice(pr).0 * 0.9)
+    }
+
+    /// PSOLA's fixed output delay: room for the longest grain read ahead and laid down.
+    fn psola_latency(&self, pr: &[f32; MAX_FX_PARAMS]) -> usize {
+        Self::psola_latency_for(pr, self.sr)
+    }
+
+    fn psola_latency_for(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> usize {
+        let t = sr / (voice(pr).0 * 0.9);
+        (t * (GRAIN_MAX + GRAIN_MAX * FORMANT_MAX + 0.6) + 4.0).min((LINE / 2) as f32) as usize
+    }
+
+    /// TD-PSOLA. Grains two periods long (Hann) are taken around analysis marks one period of
+    /// the voice apart and laid down at synthesis marks one *corrected* period apart, so the
+    /// pitch moves and each grain keeps its own spectrum (the formants). Formant reads the
+    /// grain faster or slower, which moves the formants alone. The overlap is normalised by
+    /// the window sum, so any spacing keeps the level.
+    fn psola(&mut self, pr: &[f32; MAX_FX_PARAMS], ratio: f32, formant: f32) -> [f32; 2] {
+        let mask = LINE - 1;
+        let n = self.w as f64;
+        let lat = self.psola_latency(pr) as f64;
+        let t_cap = self.t_cap(pr);
+        let t = if self.period > 0.0 { self.period } else { 0.006 * self.sr };
+        let t = t.clamp(self.sr / 1500.0, t_cap);
+        let t_out = t / ratio;
+        let half = t_out.max(t).min(GRAIN_MAX * t);
+        // Keep the marks near the output: after a reset or a long jump, start again just ahead
+        // of what is being read.
+        let o = n - lat;
+        if self.ts < o || self.ts > n {
+            self.ts = o + half as f64 + 1.0;
+            self.am = self.ts;
+        }
+        // Lay down every grain whose input is all here.
+        let reach = (half * formant) as f64;
+        while self.ts + reach + t as f64 * 0.5 + 2.0 <= n {
+            // The analysis mark nearest the synthesis time, one period after the last.
+            while self.am + t as f64 * 0.5 < self.ts {
+                self.am += t as f64;
+            }
+            if self.am > self.ts + t as f64 {
+                self.am = self.ts;
+            }
+            let ta = self.am as f32;
+            let ts = self.ts;
+            let h = half.ceil() as isize;
+            let base = ts.floor() as isize;
+            let frac = (ts - ts.floor()) as f32;
+            for k in -h..=h {
+                let x = k as f32 - frac;
+                let u = x / half;
+                if u.abs() >= 1.0 {
+                    continue;
+                }
+                let wv = 0.5 + 0.5 * (std::f32::consts::PI * u).cos();
+                let src = ta + x * formant;
+                let at = ((base + k) as usize) & mask;
+                self.acc[0][at] += wv * Self::read(&self.line[0], src);
+                self.acc[1][at] += wv * Self::read(&self.line[1], src);
+                self.wsum[at] += wv;
+            }
+            self.ts += t_out as f64;
+        }
+        // Read the finished output.
+        let oi = (self.w.wrapping_sub(lat as usize)) & mask;
+        let ws = self.wsum[oi];
+        // Where the windows barely overlap, fade rather than blow the gaps up.
+        let g = if ws > 0.25 { 1.0 / ws } else { ws.max(0.0) * 16.0 };
+        let out = [self.acc[0][oi] * g, self.acc[1][oi] * g];
+        self.acc[0][oi] = 0.0;
+        self.acc[1][oi] = 0.0;
+        self.wsum[oi] = 0.0;
+        out
+    }
+
     pub(crate) fn process(&mut self, pr: &[f32; MAX_FX_PARAMS], l: f32, r: f32) -> (f32, f32) {
         // ---- tracking (decimated)
         let a = self.aa[0].tick(0.5 * (l + r));
@@ -423,56 +631,29 @@ impl PitchCorrect {
             let k = 1.0 - (-1.0 / (tau * self.sr)).exp();
             self.shift += (self.want - self.shift) * k;
         }
-        // ---- the delay line
+        // ---- shift: Low Latency runs the delay line (formants follow the pitch); otherwise
+        // PSOLA keeps the singer's formants and lets Formant move them on their own.
         let mask = LINE - 1;
         self.line[0][self.w & mask] = l;
         self.line[1][self.w & mask] = r;
         let ratio = 2f32.powf(self.shift / 12.0).clamp(0.5, 2.0);
         let low_lat = pr[idx::LOW_LATENCY] >= 0.5;
-        let t = if self.period > 0.0 { self.period } else { 0.012 * self.sr };
-        let t = t.clamp(self.sr / 1200.0, (LINE as f32 / 6.0).min(self.sr / 40.0));
-        let dmin = if low_lat { 0.5 * t + 4.0 } else { t + 4.0 };
-        let dmax = dmin + 2.0 * t;
-        self.d += 1.0 - ratio;
-        if self.fade < 1.0 {
-            self.d_old += 1.0 - ratio;
-        } else if self.d < dmin || self.d > dmax {
-            // Jump by whole periods back inside the window, and crossfade over one period.
-            let mut nd = self.d;
-            if nd < dmin {
-                let k = ((dmin + t - nd) / t).ceil().max(1.0);
-                nd += k * t;
-            } else {
-                let k = ((nd - (dmax - t)) / t).ceil().max(1.0);
-                nd -= k * t;
-            }
-            let nd = nd.clamp(4.0, (LINE - 8) as f32);
-            self.d_old = self.d.clamp(2.0, (LINE - 8) as f32);
-            self.d = nd;
-            self.fade = 0.0;
-            self.fade_len = if low_lat { 0.5 * t } else { t };
-        }
-        let w = self.w as f32;
-        let mut out = [
-            Self::read(&self.line[0], w - self.d),
-            Self::read(&self.line[1], w - self.d),
-        ];
-        if self.fade < 1.0 {
-            let g = 0.5 - 0.5 * (std::f32::consts::PI * self.fade).cos();
-            for (ch, o) in out.iter_mut().enumerate() {
-                let old = Self::read(&self.line[ch], w - self.d_old);
-                *o = old + (*o - old) * g;
-            }
-            self.fade = (self.fade + 1.0 / self.fade_len.max(1.0)).min(1.0);
-        }
+        let (out, dry_delay) = if low_lat {
+            let out = self.delay_line(ratio);
+            (out, self.d as usize)
+        } else {
+            let formant = 2f32.powf(pr[idx::FORMANT].clamp(-6.0, 6.0) / 12.0);
+            let out = self.psola(pr, ratio, formant);
+            (out, self.psola_latency(pr))
+        };
         self.w = self.w.wrapping_add(1);
         // ---- mix and trim
         let mix = (pr[idx::MIX] / 100.0).clamp(0.0, 1.0);
         let target_gain = 10f32.powf(pr[idx::OUTPUT] / 20.0);
         self.out_gain += (target_gain - self.out_gain) * 0.001;
         let (yl, yr) = if mix < 1.0 {
-            let dl = self.line[0][(self.w.wrapping_sub(1 + self.d as usize)) & mask];
-            let dr = self.line[1][(self.w.wrapping_sub(1 + self.d as usize)) & mask];
+            let dl = self.line[0][(self.w.wrapping_sub(1 + dry_delay)) & mask];
+            let dr = self.line[1][(self.w.wrapping_sub(1 + dry_delay)) & mask];
             (dl + (out[0] - dl) * mix, dr + (out[1] - dr) * mix)
         } else {
             (out[0], out[1])
@@ -583,6 +764,51 @@ mod tests {
         let slope = std::f32::consts::TAU * hz * 3.0 * 0.7 / 48_000.0 * 1.6;
         let worst = out[12_000..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         assert!(worst < slope, "worst step {worst} vs {slope}");
+    }
+
+    fn rms(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn formant_moves_the_tone_not_the_pitch_and_the_level_holds() {
+        let mut pr = params();
+        pr[idx::RESPONSE] = 0.0;
+        pr[idx::FORMANT] = 4.0;
+        let hz = 220.0 * 2f32.powf(-0.2 / 12.0);
+        let (out, _) = run(&pr, hz, 1.5);
+        let tail = &out[out.len() - 24_000..];
+        let f = freq_of(tail, 48_000.0);
+        assert!((f - 220.0).abs() < 1.5, "{f}");
+        // The input's RMS is about 0.33; PSOLA's normalised overlap keeps it near that.
+        let level = rms(tail);
+        assert!((0.2..0.5).contains(&level), "level {level}");
+    }
+
+    #[test]
+    fn low_latency_mode_also_tunes() {
+        let mut pr = params();
+        pr[idx::RESPONSE] = 0.0;
+        pr[idx::LOW_LATENCY] = 1.0;
+        let hz = 330.0 * 2f32.powf(0.3 / 12.0);
+        let (out, _) = run(&pr, hz, 1.5);
+        let f = freq_of(&out[out.len() - 24_000..], 48_000.0);
+        // E4 = 329.6 Hz.
+        assert!((f - 329.6).abs() < 1.6, "{f}");
+    }
+
+    #[test]
+    fn every_voice_tracks_its_range() {
+        for (v, hz) in [(0.0, 523.25), (1.0, 349.2), (2.0, 196.0), (3.0, 98.0)] {
+            let mut pr = params();
+            pr[idx::VOICE] = v;
+            pr[idx::RESPONSE] = 0.0;
+            let off = hz * 2f32.powf(0.25 / 12.0);
+            let (out, pc) = run(&pr, off, 1.5);
+            let f = freq_of(&out[out.len() - 24_000..], 48_000.0);
+            assert!((f - hz).abs() < hz * 0.006, "voice {v}: {f} vs {hz}");
+            assert!(pc.meter().target.is_some());
+        }
     }
 
     /// `cargo test --release -p prowave-engine pitch_cpu -- --ignored --nocapture`

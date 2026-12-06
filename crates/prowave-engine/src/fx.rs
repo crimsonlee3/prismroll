@@ -2436,6 +2436,15 @@ impl Fx {
 
     /// Gain reduction in dB (0 or more) of a compressor, gate, limiter or dynamic EQ band,
     /// else 0.
+    /// Pitch Correction's live reading, every few hundred samples (`None` for other effects and
+    /// between readings).
+    pub fn pitch_meter(&mut self) -> Option<crate::pitch_correct::Meter> {
+        match &mut self.state {
+            State::PitchCorrect(s) if !self.bypass => s.take_meter(),
+            _ => None,
+        }
+    }
+
     pub fn reduction_db(&self) -> f32 {
         let db = |g: f32| (-20.0 * g.max(1e-6).log10()).max(0.0);
         match &self.state {

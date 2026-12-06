@@ -6906,7 +6906,10 @@ fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
                 let scales = &prowave_engine::pitch_correct::SCALES;
                 return tr(scales[(v.round() as usize).min(scales.len() - 1)].0).to_string();
             }
-            "Range" => return if v >= 0.5 { tr("Low").into() } else { tr("Normal").into() },
+            "Voice" => {
+                let voices = &prowave_engine::pitch_correct::VOICES;
+                return tr(voices[(v.round().max(0.0) as usize).min(voices.len() - 1)].0).to_string();
+            }
             "Low Latency" => return if v >= 0.5 { "On".into() } else { "Off".into() },
             "Bypass Notes" => {
                 let m = v.round().clamp(0.0, 4095.0) as u16;

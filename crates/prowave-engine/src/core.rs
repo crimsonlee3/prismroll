@@ -1572,6 +1572,9 @@ fn process_chain(
                         t.push_spectral(trace.as_ref());
                         t.push_motion(fx.motion());
                     }
+                    if let Some(m) = fx.pitch_meter() {
+                        crate::pitch_correct::publish(&m);
+                    }
                 }
             }
             return (xl, xr);

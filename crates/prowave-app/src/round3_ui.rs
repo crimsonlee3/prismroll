@@ -30,6 +30,7 @@ use crate::i18n::tr;
 use crate::model::{AutoTarget, Insert, Track};
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
 use prowave_engine::flanger as fl;
+use prowave_engine::pitch_correct as pc;
 use prowave_engine::verb::{self as vb, colour_idx, silk_idx};
 use prowave_engine::{FxKind, ParamInfo};
 
@@ -38,8 +39,13 @@ const TOP: f32 = 44.0;
 
 /// The three audio units the round-3 screens draw (the Arpeggiator is a MIDI effect and has its
 /// own window; see `arp_ui`).
-pub(crate) const ROUND3_KINDS: [FxKind; 4] =
-    [FxKind::ColourVerb, FxKind::SilkVerb, FxKind::Flanger, FxKind::Compressor];
+pub(crate) const ROUND3_KINDS: [FxKind; 5] = [
+    FxKind::ColourVerb,
+    FxKind::SilkVerb,
+    FxKind::Flanger,
+    FxKind::Compressor,
+    FxKind::PitchCorrection,
+];
 
 /// Whether `kind` gets one of the round-3 screens.
 pub(crate) fn is_round3(kind: FxKind) -> bool {
@@ -55,6 +61,9 @@ pub(crate) fn window_size(kind: FxKind) -> egui::Vec2 {
         // The round-3 Compressor board (920 wide): display, meters and knobs, then the
         // Character strip, between the design system's bars.
         FxKind::Compressor => vec2(920.0, 620.0),
+        // The approved Pitch Correction board (R3-PitchCorrection): controls row, pitch graph
+        // and Retune column, the notes keyboard and the bottom knobs.
+        FxKind::PitchCorrection => vec2(1040.0, 562.0),
         _ => vec2(900.0, 584.0),
     }
 }
@@ -67,6 +76,23 @@ pub(crate) fn drawn_params(kind: FxKind) -> &'static [usize] {
         // Threshold, Ratio, Attack, Release and Make-up on the board, Auto Gain in the
         // Character strip; Oversampling is the bottom bar's OS (and Input its I/O entry).
         FxKind::Compressor => &[0, 1, 2, 3, 4, 5, 6],
+        // Every control: Key and Scale in the key menu, Detune and Ref. Pitch in Tuning.
+        FxKind::PitchCorrection => &[
+            pc::idx::ROOT,
+            pc::idx::SCALE,
+            pc::idx::VOICE,
+            pc::idx::RESPONSE,
+            pc::idx::DETUNE,
+            pc::idx::REF_PITCH,
+            pc::idx::HUMANIZE,
+            pc::idx::FLEX,
+            pc::idx::TRANSPOSE,
+            pc::idx::MIX,
+            pc::idx::LOW_LATENCY,
+            pc::idx::BYPASS_MASK,
+            pc::idx::OUTPUT,
+            pc::idx::FORMANT,
+        ],
         FxKind::ColourVerb => &[
             colour_idx::ROOM,
             colour_idx::ATTACK,
@@ -636,12 +662,33 @@ pub(crate) fn value_text(kind: FxKind, param: usize, value: f32, bpm: f32) -> St
             }
             _ => format!("{value:.2}"),
         },
+        FxKind::PitchCorrection => match param {
+            pc::idx::ROOT => NOTE_NAMES[(value.round().max(0.0) as usize).min(11)].to_string(),
+            pc::idx::SCALE => {
+                let i = (value.round().max(0.0) as usize).min(pc::SCALES.len() - 1);
+                tr(pc::SCALES[i].0).to_string()
+            }
+            pc::idx::VOICE => {
+                let i = (value.round().max(0.0) as usize).min(pc::VOICES.len() - 1);
+                tr(pc::VOICES[i].0).to_string()
+            }
+            pc::idx::RESPONSE => format!("{value:.0} ms"),
+            pc::idx::DETUNE | pc::idx::REF_PITCH => format!("{value:+.0} ct"),
+            pc::idx::HUMANIZE | pc::idx::FLEX | pc::idx::MIX => format!("{value:.0} %"),
+            pc::idx::TRANSPOSE => format!("{value:+.0} st"),
+            pc::idx::FORMANT => format!("{value:+.1} st"),
+            pc::idx::LOW_LATENCY => on_off(value),
+            pc::idx::OUTPUT => format!("{value:+.1} dB"),
+            _ => format!("{value:.0}"),
+        },
         _ => {
             let _ = bpm;
             fx_look::format_value(value, info.unit)
         }
     }
 }
+
+const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 /// The label of a parameter, as a literal `tr` text: the translation table is collected from
 /// literal calls, so the labels are spelled out here rather than passed dynamically.
@@ -708,6 +755,19 @@ fn param_label(kind: FxKind, param: usize) -> &'static str {
             fl::idx::LOW_CUT => tr("Low Cut"),
             fl::idx::THRU_ZERO => tr("Thru-zero"),
             fl::idx::DIVISION => tr("Rate Division"),
+            _ => "",
+        },
+        FxKind::PitchCorrection => match param {
+            pc::idx::RESPONSE => tr("Retune Speed"),
+            pc::idx::HUMANIZE => tr("Humanize"),
+            pc::idx::FLEX => tr("Flex-Tune"),
+            pc::idx::FORMANT => tr("Formant"),
+            pc::idx::TRANSPOSE => tr("Transpose"),
+            pc::idx::MIX => tr("Mix"),
+            pc::idx::OUTPUT => tr("Output"),
+            pc::idx::DETUNE => tr("Detune"),
+            pc::idx::REF_PITCH => tr("Ref. Pitch"),
+            pc::idx::LOW_LATENCY => tr("Low Latency"),
             _ => "",
         },
         _ => "",
@@ -1644,6 +1704,342 @@ fn compressor(plate: &mut Plate<'_>) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Pitch Correction (the approved R3 board)
+// ---------------------------------------------------------------------------------------------
+
+/// What the window remembers between frames: the pitch history for the graph, the graph's
+/// centre note, and a running key detection.
+#[derive(Clone, Default)]
+struct PitchView {
+    /// (sung, corrected) as fractional MIDI notes; `None` while unpitched.
+    hist: Vec<(Option<f32>, Option<f32>)>,
+    seq: u32,
+    centre: f32,
+    /// Key detection: per pitch class, how many readings fell on it; `Some` while listening.
+    detect: Option<[f32; 12]>,
+    heard: u32,
+}
+
+/// Krumhansl–Kessler key profiles (major, minor), from the root.
+const KK_MAJOR: [f32; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+const KK_MINOR: [f32; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+/// The key a pitch-class histogram fits best: (root, scale index: 1 Major, 2 Minor).
+pub(crate) fn detect_key(hist: &[f32; 12]) -> Option<(usize, usize)> {
+    let total: f32 = hist.iter().sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let corr = |profile: &[f32; 12], root: usize| {
+        let mh = total / 12.0;
+        let mp = profile.iter().sum::<f32>() / 12.0;
+        let (mut num, mut dh, mut dp) = (0.0, 0.0, 0.0);
+        for k in 0..12 {
+            let h = hist[(root + k) % 12] - mh;
+            let q = profile[k] - mp;
+            num += h * q;
+            dh += h * h;
+            dp += q * q;
+        }
+        num / (dh * dp).sqrt().max(1e-9)
+    };
+    let mut best = (f32::MIN, 0, 1);
+    for root in 0..12 {
+        for (scale, profile) in [(1usize, &KK_MAJOR), (2, &KK_MINOR)] {
+            let c = corr(profile, root);
+            if c > best.0 {
+                best = (c, root, scale);
+            }
+        }
+    }
+    Some((best.1, best.2))
+}
+
+fn pitch_correction(plate: &mut Plate<'_>) {
+    let painter = plate.painter.clone();
+    let top = TOP;
+    let key = egui::Id::unique(("r3_pitch_view", plate.ti, plate.slot));
+    let mut view: PitchView = plate.ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
+    // -- live reading ----------------------------------------------------------------------
+    let (m, seq) = pc::latest();
+    if seq != view.seq {
+        view.seq = seq;
+        let corrected = m.detected.map(|d| d + m.correction_cents / 100.0);
+        view.hist.push((m.detected, corrected));
+        if view.hist.len() > 480 {
+            view.hist.remove(0);
+        }
+        if let (Some(hist), Some(d)) = (view.detect.as_mut(), m.detected) {
+            hist[(d.round() as i32).rem_euclid(12) as usize] += 1.0;
+            view.heard += 1;
+        }
+        plate.ui.ctx().request_repaint();
+    }
+    let root = plate.value(pc::idx::ROOT).round().clamp(0.0, 11.0) as usize;
+    let scale = (plate.value(pc::idx::SCALE).round().max(0.0) as usize).min(pc::SCALES.len() - 1);
+    let mask = plate.value(pc::idx::BYPASS_MASK).round().clamp(0.0, 4095.0) as u16;
+    let allowed = pc::allowed_notes(root, scale, mask);
+    let in_scale = pc::allowed_notes(root, scale, 0);
+    // -- the controls row: key menu, detect, tuning, low latency, voice ------------------------
+    let row_y = top + 12.0;
+    let key_r = plate.rect(16.0, row_y, 200.0, 32.0);
+    let key_text = format!("{} {}", NOTE_NAMES[root], tr(pc::SCALES[scale].0));
+    {
+        painter.rect(key_r, 9.0, Color32::from_black_alpha(80), Stroke::new(1.0, Color32::from_white_alpha(20)), StrokeKind::Inside);
+        caps(&painter, pos2(key_r.left() + 12.0, key_r.center().y), tr("Key"), egui::Align2::LEFT_CENTER, fx_look::tokens::label());
+        painter.text(pos2(key_r.left() + 44.0, key_r.center().y), egui::Align2::LEFT_CENTER, &key_text, FontId::proportional(13.0), fx_look::tokens::text());
+        let c = pos2(key_r.right() - 14.0, key_r.center().y);
+        painter.line_segment([pos2(c.x - 4.0, c.y - 2.0), pos2(c.x, c.y + 2.0)], Stroke::new(1.4, fx_look::tokens::label()));
+        painter.line_segment([pos2(c.x, c.y + 2.0), pos2(c.x + 4.0, c.y - 2.0)], Stroke::new(1.4, fx_look::tokens::label()));
+        let resp = plate.ui.interact(key_r, plate.id("r3_pitch_key", 0), Sense::click());
+        let mut pick_root = None;
+        let mut pick_scale = None;
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(300.0);
+            ui.label(egui::RichText::new(tr("Key")).size(10.0).weak());
+            egui::Grid::new("r3_pitch_roots").spacing([4.0, 4.0]).show(ui, |ui| {
+                for (i, n) in NOTE_NAMES.iter().enumerate() {
+                    if ui.add_sized([40.0, 24.0], egui::Button::selectable(i == root, *n)).clicked() {
+                        pick_root = Some(i);
+                    }
+                    if i % 6 == 5 {
+                        ui.end_row();
+                    }
+                }
+            });
+            ui.separator();
+            ui.label(egui::RichText::new(tr("Scale")).size(10.0).weak());
+            for (i, (name, _)) in pc::SCALES.iter().enumerate() {
+                if ui.selectable_label(i == scale, tr(name)).clicked() {
+                    pick_scale = Some(i);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(r) = pick_root {
+            if plate.editable(pc::idx::ROOT) {
+                plate.push(pc::idx::ROOT, r as f32, true);
+            }
+        }
+        if let Some(sc) = pick_scale {
+            if plate.editable(pc::idx::SCALE) {
+                plate.push(pc::idx::SCALE, sc as f32, true);
+            }
+        }
+    }
+    // Detect key: listen to a few seconds of singing, then set Key and Scale.
+    {
+        let r = plate.rect(224.0, row_y, 124.0, 32.0);
+        let listening = view.detect.is_some();
+        let accent = fx_look::tokens::accent();
+        painter.rect(r, 9.0, accent.gamma_multiply(if listening { 0.35 } else { 0.14 }), Stroke::new(1.0, accent.gamma_multiply(0.6)), StrokeKind::Inside);
+        let label = if listening {
+            format!("{} {:.0}%", tr("Listening…"), (view.heard as f32 / 6.0).min(99.0))
+        } else {
+            tr("Detect key").to_string()
+        };
+        painter.text(r.center(), egui::Align2::CENTER_CENTER, label, FontId::proportional(12.0), accent);
+        let resp = plate.ui.interact(r, plate.id("r3_pitch_detect", 0), Sense::click());
+        let resp = resp.on_hover_text(tr("Sing or play the track for a few seconds: the key and scale are set from the notes heard."));
+        let done = view.heard >= 600;
+        if (resp.clicked() && listening) || done {
+            if let Some(hist) = view.detect.take() {
+                if let Some((r0, sc)) = detect_key(&hist) {
+                    plate.push(pc::idx::ROOT, r0 as f32, true);
+                    plate.push(pc::idx::SCALE, sc as f32, true);
+                }
+            }
+            view.heard = 0;
+        } else if resp.clicked() {
+            view.detect = Some([0.0; 12]);
+            view.heard = 0;
+        }
+    }
+    // Tuning: Detune and the reference pitch (the board's settings).
+    {
+        let r = plate.rect(356.0, row_y, 92.0, 32.0);
+        painter.rect(r, 9.0, Color32::from_black_alpha(60), Stroke::new(1.0, Color32::from_white_alpha(20)), StrokeKind::Inside);
+        painter.text(r.center(), egui::Align2::CENTER_CENTER, tr("Tuning"), FontId::proportional(12.0), fx_look::tokens::label());
+        let resp = plate.ui.interact(r, plate.id("r3_pitch_tuning", 0), Sense::click());
+        let mut edits = Vec::new();
+        let (dt, rp) = (plate.value(pc::idx::DETUNE), plate.value(pc::idx::REF_PITCH));
+        egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_min_width(240.0);
+            let mut d = dt;
+            if ui.add(egui::Slider::new(&mut d, -100.0..=100.0).text(tr("Detune")).suffix(" ct")).changed() {
+                edits.push((pc::idx::DETUNE, d));
+            }
+            let mut r = rp;
+            let a4 = 440.0 * 2f32.powf(rp / 1200.0);
+            if ui.add(egui::Slider::new(&mut r, -50.0..=50.0).text(format!("{} (A = {a4:.1} Hz)", tr("Ref. Pitch"))).suffix(" ct")).changed() {
+                edits.push((pc::idx::REF_PITCH, r));
+            }
+        });
+        for (param, v) in edits {
+            if plate.editable(param) {
+                plate.push(param, v, true);
+            }
+        }
+    }
+    plate.toggle(pc::idx::LOW_LATENCY, 520.0, row_y + 16.0);
+    let voices: Vec<&str> = pc::VOICES.iter().map(|v| tr(v.0)).collect();
+    let voice = (plate.value(pc::idx::VOICE).round().max(0.0) as usize).min(3);
+    caps(&painter, plate.pos(648.0, row_y + 16.0), tr("Voice"), egui::Align2::RIGHT_CENTER, fx_look::tokens::label());
+    if let Some(v) = plate.segmented("pitch_voice", plate.rect(660.0, row_y, 364.0, 32.0), &voices, voice) {
+        if plate.editable(pc::idx::VOICE) {
+            plate.push(pc::idx::VOICE, v as f32, true);
+        }
+    }
+    // -- the pitch graph -------------------------------------------------------------------------
+    let g = plate.rect(16.0, top + 56.0, 804.0, 302.0);
+    glass_panel(&painter, g, 12);
+    let plot = Rect::from_min_max(pos2(g.left() + 34.0, g.top() + 4.0), pos2(g.right() - 4.0, g.bottom() - 28.0));
+    // Centre the 13 visible notes on what has been sung lately.
+    let recent: Vec<f32> = view.hist.iter().rev().take(120).filter_map(|h| h.0).collect();
+    if !recent.is_empty() {
+        let mean = recent.iter().sum::<f32>() / recent.len() as f32;
+        if view.centre == 0.0 {
+            view.centre = mean.round();
+        }
+        if (mean - view.centre).abs() > 4.0 {
+            view.centre += (mean - view.centre).signum();
+        }
+    } else if view.centre == 0.0 {
+        view.centre = 60.0;
+    }
+    let span = 13.0f32;
+    let lo = view.centre - 6.5;
+    let y_of = |midi: f32| plot.bottom() - (midi - lo) / span * plot.height();
+    for k in 0..13 {
+        let n = (lo + 0.5).floor() as i32 + k;
+        let pcls = n.rem_euclid(12) as usize;
+        let yc = y_of(n as f32);
+        let lane = Rect::from_min_max(pos2(plot.left(), yc - plot.height() / span / 2.0), pos2(plot.right(), yc + plot.height() / span / 2.0));
+        if allowed & (1 << pcls) != 0 {
+            painter.rect_filled(lane, 0.0, Color32::from_white_alpha(9));
+        }
+        painter.line_segment([pos2(plot.left(), lane.top()), pos2(plot.right(), lane.top())], Stroke::new(1.0, Color32::from_white_alpha(10)));
+        let lit = allowed & (1 << pcls) != 0;
+        painter.text(pos2(g.left() + 8.0, yc), egui::Align2::LEFT_CENTER, format!("{}{}", NOTE_NAMES[pcls], n / 12 - 1), FontId::monospace(9.5),
+            if lit { fx_look::tokens::label() } else { fx_look::tokens::faint() });
+    }
+    let n = view.hist.len();
+    let x_of = |i: usize| plot.left() + plot.width() * i as f32 / 479.0;
+    let clip = |p: Pos2| plot.contains(p);
+    for (which, colour, width) in [(0usize, Color32::from_white_alpha(110), 1.5f32), (1, fx_look::tokens::accent(), 2.3)] {
+        let mut run: Vec<Pos2> = Vec::new();
+        for i in 0..n {
+            let off = 480 - n;
+            let v = if which == 0 { view.hist[i].0 } else { view.hist[i].1 };
+            match v.map(|m| pos2(x_of(i + off), y_of(m))).filter(|p| clip(*p)) {
+                Some(p) => run.push(p),
+                None => {
+                    if run.len() > 1 {
+                        polyline(&painter, &run, colour, width);
+                    }
+                    run.clear();
+                }
+            }
+        }
+        if run.len() > 1 {
+            polyline(&painter, &run, colour, width);
+        }
+    }
+    // The read-out: the note being corrected to and how far the voice is from it.
+    if let (Some(d), Some(t)) = (m.detected, m.target) {
+        let r = Rect::from_min_size(pos2(g.right() - 150.0, g.top() + 10.0), vec2(138.0, 36.0));
+        painter.rect(r, 9.0, Color32::from_black_alpha(200), Stroke::new(1.0, Color32::from_white_alpha(18)), StrokeKind::Inside);
+        let ti = t.round() as i32;
+        painter.text(pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER,
+            format!("{}{}", NOTE_NAMES[ti.rem_euclid(12) as usize], ti / 12 - 1), FontId::monospace(20.0), fx_look::tokens::text());
+        painter.text(pos2(r.right() - 12.0, r.center().y), egui::Align2::RIGHT_CENTER,
+            format!("{:+.0} ct", (d - t) * 100.0), FontId::monospace(12.0), fx_look::tokens::accent());
+    }
+    // The correction meter along the bottom.
+    let mr = Rect::from_min_max(pos2(g.left() + 48.0, g.bottom() - 18.0), pos2(g.right() - 56.0, g.bottom() - 12.0));
+    painter.text(pos2(mr.left() - 8.0, mr.center().y), egui::Align2::RIGHT_CENTER, "−100", FontId::monospace(9.0), fx_look::tokens::faint());
+    painter.text(pos2(mr.right() + 8.0, mr.center().y), egui::Align2::LEFT_CENTER, "+100 ct", FontId::monospace(9.0), fx_look::tokens::faint());
+    painter.rect_filled(mr, 3.0, Color32::from_white_alpha(14));
+    let cx = mr.center().x;
+    painter.line_segment([pos2(cx, mr.top() - 3.0), pos2(cx, mr.bottom() + 3.0)], Stroke::new(1.0, Color32::from_white_alpha(70)));
+    let c = (m.correction_cents / 100.0).clamp(-1.0, 1.0) * mr.width() / 2.0;
+    let bar = Rect::from_min_max(pos2(cx.min(cx + c), mr.top()), pos2(cx.max(cx + c), mr.bottom()));
+    painter.rect_filled(bar, 2.0, fx_look::tokens::accent());
+    // -- the Retune column ---------------------------------------------------------------------
+    let col = plate.rect(834.0, top + 56.0, 190.0, 302.0);
+    glass_panel(&painter, col, 12);
+    plate.knob(pc::idx::RESPONSE, 929.0, top + 150.0, 112.0);
+    plate.knob(pc::idx::HUMANIZE, 884.0, top + 288.0, 48.0);
+    plate.knob(pc::idx::FLEX, 974.0, top + 288.0, 48.0);
+    // -- the notes keyboard and the bottom knobs ------------------------------------------------
+    let strip = plate.rect(16.0, top + 370.0, 1008.0, 102.0);
+    glass_panel(&painter, strip, 12);
+    caps(&painter, plate.pos(34.0, top + 386.0), tr("Notes · click to skip"), egui::Align2::LEFT_CENTER, fx_look::tokens::label());
+    let kx = 34.0;
+    let ky = top + 396.0;
+    let kw = 30.0;
+    let white = [0usize, 2, 4, 5, 7, 9, 11];
+    let black = [(1usize, 0usize), (3, 1), (6, 3), (8, 4), (10, 5)];
+    let mut toggle_note: Option<usize> = None;
+    let mut black_rects = Vec::new();
+    for (pcls, i) in black {
+        black_rects.push((pcls, plate.rect(kx + (i + 1) as f32 * kw - 10.0, ky, 20.0, 40.0)));
+    }
+    for (i, pcls) in white.iter().enumerate() {
+        let r = plate.rect(kx + i as f32 * kw + 1.0, ky, kw - 2.0, 64.0);
+        let skipped = mask & (1 << pcls) != 0;
+        painter.rect_filled(r, 5.0, if skipped { Color32::from_rgb(0x5a, 0x60, 0x6c) } else { Color32::from_rgb(0xdd, 0xe3, 0xec) });
+        if in_scale & (1 << pcls) != 0 && !skipped {
+            painter.rect_filled(Rect::from_min_size(pos2(r.left() + 5.0, r.bottom() - 13.0), vec2(r.width() - 10.0, 5.0)), 2.5, fx_look::tokens::accent());
+        }
+        if skipped {
+            let c = pos2(r.center().x, r.bottom() - 14.0);
+            painter.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], Stroke::new(1.6, fx_look::tokens::text()));
+            painter.line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], Stroke::new(1.6, fx_look::tokens::text()));
+        }
+        let resp = plate.ui.interact(r, plate.id("r3_pitch_white", *pcls), Sense::click());
+        let over_black = resp.interact_pointer_pos().is_some_and(|p| black_rects.iter().any(|(_, b)| b.contains(p)));
+        if resp.clicked() && !over_black {
+            toggle_note = Some(*pcls);
+        }
+    }
+    for (pcls, r) in &black_rects {
+        let skipped = mask & (1 << pcls) != 0;
+        painter.rect(*r, 4.0, if skipped { Color32::from_rgb(0x30, 0x34, 0x3c) } else { Color32::from_rgb(0x1a, 0x1e, 0x26) },
+            Stroke::new(1.0, Color32::from_white_alpha(20)), StrokeKind::Inside);
+        if in_scale & (1 << pcls) != 0 && !skipped {
+            painter.rect_filled(Rect::from_min_size(pos2(r.left() + 4.0, r.bottom() - 9.0), vec2(r.width() - 8.0, 4.0)), 2.0, fx_look::tokens::accent());
+        }
+        let resp = plate.ui.interact(*r, plate.id("r3_pitch_black", *pcls), Sense::click());
+        if resp.clicked() {
+            toggle_note = Some(*pcls);
+        }
+    }
+    if let Some(pcls) = toggle_note {
+        if plate.editable(pc::idx::BYPASS_MASK) {
+            plate.push(pc::idx::BYPASS_MASK, (mask ^ (1 << pcls)) as f32, true);
+        }
+    }
+    painter.line_segment([plate.pos(270.0, top + 384.0), plate.pos(270.0, top + 458.0)], Stroke::new(1.0, Color32::from_white_alpha(16)));
+    plate.knob(pc::idx::FORMANT, 380.0, top + 412.0, 44.0);
+    if plate.value(pc::idx::LOW_LATENCY) >= 0.5 {
+        let r = plate.rect(338.0, top + 380.0, 84.0, 74.0);
+        coming_note(plate.ui, r, egui::Id::unique(("r3_pitch_formant_ll", plate.ti, plate.slot)),
+            tr("Low Latency keeps the formants with the pitch: turn it off to shift them."));
+    }
+    plate.knob(pc::idx::TRANSPOSE, 540.0, top + 412.0, 44.0);
+    plate.knob(pc::idx::MIX, 700.0, top + 412.0, 44.0);
+    plate.knob(pc::idx::OUTPUT, 860.0, top + 412.0, 44.0);
+    plate.ui.ctx().data_mut(|d| d.insert_temp(key, view));
+}
+
+/// A hover note over a control that is inactive in the current mode.
+fn coming_note(ui: &mut Ui, rect: Rect, id: egui::Id, text: &str) {
+    ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(110));
+    ui.interact(rect, id, Sense::hover()).on_hover_text(text);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Entry point and tests
 // ---------------------------------------------------------------------------------------------
 
@@ -1694,6 +2090,7 @@ pub(crate) fn faceplate(
         FxKind::SilkVerb => silk_verb(&mut plate),
         FxKind::Flanger => flanger(&mut plate),
         FxKind::Compressor => compressor(&mut plate),
+        FxKind::PitchCorrection => pitch_correction(&mut plate),
         _ => {}
     }
 }
@@ -1759,6 +2156,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn key_detection_finds_major_and_minor() {
+        // A C major melody: C D E F G A B with weight on C, E, G.
+        let mut h = [0.0f32; 12];
+        for (pc, w) in [(0, 9.0), (2, 4.0), (4, 7.0), (5, 3.0), (7, 8.0), (9, 3.0), (11, 2.0)] {
+            h[pc] = w;
+        }
+        assert_eq!(detect_key(&h), Some((0, 1)));
+        // A minor: weight on A, C, E.
+        let mut h = [0.0f32; 12];
+        for (pc, w) in [(9, 9.0), (11, 3.0), (0, 7.0), (2, 4.0), (4, 8.0), (5, 3.0), (7, 3.0)] {
+            h[pc] = w;
+        }
+        assert_eq!(detect_key(&h), Some((9, 2)));
+        assert_eq!(detect_key(&[0.0; 12]), None);
     }
 
     #[test]
