@@ -1448,8 +1448,12 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
             if body.get(i..i + 16) == Some(&TAIL[..]) {
                 break;
             }
+            // A line this reader has no size for (Logic writes a `0xef` event and its `0x88`
+            // data lines between placements in some saves — `Carey Cupid`) is stepped over one
+            // 16-byte line at a time. Stopping there dropped every region placed after it.
             let Some(size) = event_size(body, i) else {
-                break;
+                i += 16;
+                continue;
             };
             let status = body[i];
             if matches!(status, 0x20 | 0x24) {

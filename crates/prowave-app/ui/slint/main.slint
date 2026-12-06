@@ -1360,6 +1360,8 @@ export component SettingsWindow inherits Window {
     in property <string> audio-buffer;
     in property <string> audio-rate;
     in property <string> audio-latency;
+    in property <string> audio-threads;
+    in property <string> audio-cores;
     in property <string> audio-error;
     // Settings > General: what the open project is.
     in property <string> info-project;
@@ -1370,6 +1372,7 @@ export component SettingsWindow inherits Window {
     in property <string> info-rate;
     callback cycle-device();
     callback cycle-buffer();
+    callback cycle-threads();
     callback set-look(int);
     property <[string]> pages: ["General", "Appearance", "Audio", "MIDI", "Metronome", "Synchronization", "Tuning", "Recording", "Shortcuts"];
     in property <string> midi-choice: "Automatic";
@@ -1560,6 +1563,15 @@ export component SettingsWindow inherits Window {
                     Text { text: "Resulting Latency"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
                     Text { text: root.audio-latency; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                 }
+                Rectangle { height: 1px; background: Theme.line; }
+                Text { text: "Processing"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                HorizontalLayout { spacing: 12px;
+                    Text { text: "Processing Threads"; color: Theme.text; font-size: 12.5px; width: 150px; vertical-alignment: center; }
+                    Pill { label: root.audio-threads; y: 1px; clicked => { root.cycle-threads(); } }
+                    Text { text: "(click to cycle)"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                }
+                Text { text: root.audio-cores; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+                Text { text: "Automatic uses one thread per core. Tracks you are not playing live render their plug-ins ahead across these threads; the track you play or record stays on the low-latency path. A change restarts the audio engine."; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
                 if root.audio-error != "": Text { text: root.audio-error; color: Theme.rec; font-size: 11.5px; wrap: word-wrap; }
             }
             if root.page != 0 && root.page != 1 && root.page != 2 && root.page != 3 && root.page != 4 && root.page != 5 && root.page != 6 && root.page != 7 && root.page != 8: Placeholder { x: 20px; y: 20px; width: parent.width - 40px; height: parent.height - 40px;

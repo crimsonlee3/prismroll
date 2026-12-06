@@ -779,7 +779,12 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
         return match crate::logic_project::import(&mut p, &path, ctx) {
             Ok(done) => {
                 crate::channel_format::derive_missing_formats(&mut p);
-                LAST_REPORT.with(|r| *r.borrow_mut() = Some((done.headline(), done.sections())));
+                {
+                    // The Slint report leads with what came across (green), then the sections.
+                    let mut sections = vec![(crate::i18n::tr("Came across").to_string(), done.came_across())];
+                    sections.extend(done.sections());
+                    LAST_REPORT.with(|r| *r.borrow_mut() = Some((done.headline(), sections)));
+                }
                 (p, name, format!("imported {}", done.headline()))
             }
             Err(e) => (Project::demo(), "Demo project".into(), format!("cannot open {}: {e}", path.display())),
@@ -801,14 +806,63 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
 /// 0 imported, 1 partial, 2 failed — from the section title the importer gives (it orders them
 /// "did not come across", "came across differently", "came across whole"). Team F: give the
 /// importer a status per line instead of guessing from words.
+/// How a section title reads on its own (used when a line says nothing either way).
 fn report_level(text: &str) -> i32 {
     let t = text.to_lowercase();
-    if ["not ", "missing", "could not", "failed", "unmatched", "no ", "unplaced"].iter().any(|k| t.contains(k)) {
+    if ["could not", "failed", "unmatched", "unplaced", "missing"].iter().any(|k| t.contains(k)) {
         2
-    } else if ["differ", "approx", "instead", "changed", "converted", "partial", "as "].iter().any(|k| t.contains(k)) {
+    } else if ["different version", "intel-only", "routing"].iter().any(|k| t.contains(k)) {
         1
+    } else if t.contains("audio") || t.contains("samples") {
+        // The Audio and Samples sections list only what was not found.
+        2
     } else {
         0
+    }
+}
+
+/// One report line's outcome: 0 came across (green), 1 came across in part or as a stand-in
+/// (yellow), 2 did not come across (red). The line decides; its section is only the fallback,
+/// so an Instruments section shows its loaded samplers in green beside the ones that fell back
+/// to the default synth in red.
+fn report_line_level(section: &str, line: &str) -> i32 {
+    let t = line.to_lowercase();
+    const RED: [&str; 13] = [
+        "not installed",
+        "kept the default",
+        "no sample",
+        "not found",
+        "not imported",
+        "could not",
+        "nothing hears",
+        "no built-in",
+        "not mapped",
+        "ignored",
+        "failed",
+        "did not",
+        "missing",
+    ];
+    const YELLOW: [&str; 11] = [
+        "different version",
+        "approximat",
+        "substitut",
+        "instead",
+        "post-fader",
+        "not decoded",
+        "rosetta",
+        "intel",
+        "partly",
+        "partial",
+        "placed as",
+    ];
+    if RED.iter().any(|k| t.contains(k)) {
+        2
+    } else if YELLOW.iter().any(|k| t.contains(k)) {
+        1
+    } else if t.contains('\u{2192}') || t.contains("carried") || t.contains("bound to") {
+        0
+    } else {
+        report_level(section)
     }
 }
 
@@ -818,16 +872,28 @@ fn open_import_report(name: &str, keep: &mut Vec<ImportReportWindow>, look: i32)
     apply_look_report(&w, look);
     let (mut counts, mut rows) = ([0i32; 3], Vec::new());
     for (title, lines) in sections {
-        let level = report_level(&title);
-        counts[level as usize] += lines.len() as i32;
+        // Each line coloured by its own outcome, the failures first, then the partial ones,
+        // then what came across; the section's square takes its worst line's colour.
+        let mut marked: Vec<(i32, String)> =
+            lines.into_iter().map(|l| (report_line_level(&title, &l), l)).collect();
+        marked.sort_by_key(|(level, _)| std::cmp::Reverse(*level));
+        let level = marked.first().map_or(0, |(level, _)| *level);
+        for (l, _) in &marked {
+            counts[*l as usize] += 1;
+        }
         rows.push(ReportSection {
             title: title.into(),
             level,
             lines: ModelRc::new(VecModel::from(
-                lines.into_iter().map(|l| ReportLine { text: l.into(), level }).collect::<Vec<_>>(),
+                marked
+                    .into_iter()
+                    .map(|(level, l)| ReportLine { text: l.into(), level })
+                    .collect::<Vec<_>>(),
             )),
         });
     }
+    // The sections with something that did not come across lead.
+    rows.sort_by_key(|r| std::cmp::Reverse(r.level));
     w.set_project(name.into());
     w.set_headline(headline.into());
     w.set_ok_count(counts[0]);
@@ -1839,7 +1905,30 @@ fn fill_audio_props(w: &SettingsWindow, s: &mut State) {
     w.set_audio_buffer(buffer.into());
     w.set_audio_rate(rate.into());
     w.set_audio_latency(latency.into());
+    let threads = match s.audio_prefs.threads {
+        Some(n) if n > 0 => format!("{n}"),
+        _ => format!("Automatic ({})", prowave_engine::strip_threads()),
+    };
+    w.set_audio_threads(threads.into());
+    w.set_audio_cores(core_summary().into());
     w.set_audio_error(s.audio_error.clone().unwrap_or_default().into());
+}
+
+/// The machine's cores as Settings > Audio describes them: on Apple silicon, the performance
+/// and efficiency cores (`hw.perflevel0/1.physicalcpu`), otherwise the logical core count.
+fn core_summary() -> String {
+    let total = std::thread::available_parallelism().map_or(1, |n| n.get());
+    #[cfg(target_os = "macos")]
+    {
+        let read = |key: &str| -> Option<usize> {
+            let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", key]).output().ok()?;
+            String::from_utf8(out.stdout).ok()?.trim().parse().ok()
+        };
+        if let (Some(p), Some(e)) = (read("hw.perflevel0.physicalcpu"), read("hw.perflevel1.physicalcpu")) {
+            return format!("This Mac: {total} cores ({p} performance + {e} efficiency).");
+        }
+    }
+    format!("This computer: {total} cores.")
 }
 
 /// Reopens the output on `prefs` (Settings > Audio), keeping the project. The old engine is
@@ -2326,6 +2415,25 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     let new_prefs = prefs.with_buffer(next);
                     restart_audio(&mut s, &new_prefs);
                     if let Some(w) = ww_buf.upgrade() {
+                        fill_audio_props(&w, &mut s);
+                    }
+                });
+                let ww_thr = w.as_weak();
+                let st_thr = st.clone();
+                w.on_cycle_threads(move || {
+                    let mut s = st_thr.borrow_mut();
+                    let prefs = s.audio_prefs.clone();
+                    // Automatic, then 1 up to one per core (within the engine's limit).
+                    let most = std::thread::available_parallelism()
+                        .map_or(1, |n| n.get())
+                        .clamp(1, prowave_engine::MAX_PROCESSING_THREADS);
+                    let mut choices: Vec<Option<usize>> = vec![None];
+                    choices.extend((1..=most).map(Some));
+                    let cur = choices.iter().position(|c| *c == prefs.threads.filter(|n| *n > 0)).unwrap_or(0);
+                    let next = choices[(cur + 1) % choices.len()];
+                    let new_prefs = prefs.with_threads(next);
+                    restart_audio(&mut s, &new_prefs);
+                    if let Some(w) = ww_thr.upgrade() {
                         fill_audio_props(&w, &mut s);
                     }
                 });

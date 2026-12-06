@@ -188,8 +188,38 @@ impl Imported {
     /// what came across differently, then what came across whole. Empty groups are left out, so
     /// an import with no trouble has nothing to report. The titles are translated here, each
     /// with a literal key, so the completeness test sees them (see `i18n`).
+    /// What came across, counted, so the report window says what is right as well as what
+    /// is not (the Slint window shows it in green above the sections).
+    pub fn came_across(&self) -> Vec<String> {
+        // What came across, counted, so the report says what is right as well as what is not.
+        let mut came = vec![
+            format!("{} carried", plural(self.tracks, "track")),
+            format!(
+                "{}, {} carried",
+                plural(self.regions, "region"),
+                plural(self.notes, "note")
+            ),
+        ];
+        if self.audio_regions > 0 {
+            let line = format!(
+                "Audio: {} of {} regions carried",
+                self.audio_loaded, self.audio_regions
+            );
+            came.push(if self.audio_loaded < self.audio_regions {
+                format!("{line} (partly: see Audio)")
+            } else {
+                line
+            });
+        }
+        if self.plugins_matched > 0 {
+            came.push(format!("{} carried", plural(self.plugins_matched, "plug-in")));
+        }
+        came
+    }
+
     pub fn sections(&self) -> Vec<(String, Vec<String>)> {
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+
         // One group for everything that could not be placed on the project as it stands:
         // plug-ins, automation lanes and region colours, each with its own reason. Three teams
         // contributed to it, so it is built from three lists rather than one.
@@ -308,6 +338,14 @@ fn resolve_audio_file(bundle: &Path, region: &song::AudioRegion) -> Option<PathB
     candidates.push(bundle.join(name));
     candidates.push(bundle.join("Audio Files").join(name));
     candidates.push(bundle.join("Media").join("Audio Files").join(name));
+    // A project saved as a folder keeps its audio beside the bundle (`<folder>/Audio Files`),
+    // and a relative folder the region names is relative to that folder, not the bundle.
+    if let Some(project_folder) = bundle.parent() {
+        if !folder.is_empty() && !Path::new(folder).is_absolute() {
+            candidates.push(project_folder.join(folder).join(name));
+        }
+        candidates.push(project_folder.join("Audio Files").join(name));
+    }
     candidates.into_iter().find(|p| p.is_file())
 }
 
@@ -383,6 +421,16 @@ fn resolve_sample(bundle: &Path, reference: &str) -> Option<PathBuf> {
     candidates.push(bundle.join("Media").join("Samples").join(name));
     candidates.push(bundle.join("Media").join(name));
     candidates.push(bundle.join(name));
+    // A project saved as a *folder* (File > Save As with "Organize my project as a: Folder")
+    // keeps its media beside the bundle, not in it: `<folder>/Samples/Quick Sampler/…` and
+    // `<folder>/Audio Files/…` (`Carey Cupid`). Every drum sampler of such a project fell back
+    // to the default synth.
+    if let Some(folder) = bundle.parent() {
+        candidates.push(folder.join("Samples").join("Quick Sampler").join(name));
+        candidates.push(folder.join("Samples").join("Sampler").join(name));
+        candidates.push(folder.join("Samples").join(name));
+        candidates.push(folder.join("Audio Files").join(name));
+    }
     // No copy in the bundle: an absolute path the project was saved with (the original
     // project's media, or media kept outside it) is still the right file when it exists.
     if path.is_absolute() {
