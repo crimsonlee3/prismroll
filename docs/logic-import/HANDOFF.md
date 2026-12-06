@@ -50,7 +50,12 @@ cp "$ICNS" "$APP/Contents/Resources/prowave.icns"; cp "$BIN" "$APP/Contents/MacO
 # NSHighResolutionCapable=true, NSMicrophoneUsageDescription="Pro Wave records audio from your inputs."
 # The entitlement lets the system's plug-in host instantiate third-party AUs; without it every
 # one of them fails with -3000 and the inserts pass the sound through (see POST-0.5.1.md).
-codesign --force --deep --sign - --entitlements "$REPO/dist/macos/prowave.entitlements" "$APP"
+# Sign with the stable "Pro Wave Dev" self-signed identity when it is in the keychain: macOS
+# keys a TCC grant (Downloads/Documents access for plug-ins) to the signing identity, so a new
+# identity every build asks again. Ad-hoc (`-`) is the fallback on a machine without it.
+SIGN="Pro Wave Dev"
+security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN" || SIGN="-"
+codesign --force --deep --sign "$SIGN" --entitlements "$REPO/dist/macos/prowave.entitlements" "$APP"
 ditto -c -k --keepParent "$APP" "$ZIP"; rm -rf "$APP"
 # verify: unzip to a temp dir, run --version, codesign --verify --deep --strict
 ```
