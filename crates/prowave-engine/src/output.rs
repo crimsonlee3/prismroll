@@ -251,8 +251,8 @@ pub fn set_processing_threads(threads: usize) {
 
 /// How many threads the strips' chains run on beside the audio callback: the setting, or one
 /// per core within [`MAX_PROCESSING_THREADS`]. `PROWAVE_STRIP_THREADS` overrides both for a
-/// measurement.
-fn strip_threads() -> usize {
+/// measurement. Public so a benchmark can report the count the engine is using.
+pub fn strip_threads() -> usize {
     if let Some(n) = std::env::var("PROWAVE_STRIP_THREADS")
         .ok()
         .and_then(|n| n.trim().parse::<usize>().ok())

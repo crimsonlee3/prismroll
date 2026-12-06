@@ -99,8 +99,8 @@ pub use crate::mtc::{
     MtcMessage,
 };
 pub use crate::output::{
-    buffer_choices, buffer_range, output_devices, peak_of, set_processing_threads, Engine,
-    EngineError, OutputDevice, BUFFER_CHOICES,
+    buffer_choices, buffer_range, output_devices, peak_of, set_processing_threads, strip_threads,
+    Engine, EngineError, OutputDevice, BUFFER_CHOICES,
 };
 pub use crate::plugin::{BlockEffect, BlockInstrument, Transport, PLUGIN_BLOCK};
 pub use crate::routing::{

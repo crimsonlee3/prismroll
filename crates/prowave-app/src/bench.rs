@@ -68,6 +68,20 @@ const DSP_TRACKS: usize = 24;
 const SAMPLE_RATE: u32 = 48_000;
 const BLOCK_FRAMES: usize = 256;
 const RENDER_SECS: f64 = 20.0;
+/// Tracks, length and effects of the parallel-chains measurement: enough heavy stock effects
+/// that spreading the complex strips over the worker threads shows up in the numbers.
+const CHAIN_TRACKS: usize = 8;
+const CHAIN_SECS: f64 = 1.5;
+/// The block the chain measurement renders at: the device buffer the BLOCK-STRIPS numbers
+/// were taken with (1024), not the 256 the plain DSP measurement uses — the worker pool pays
+/// its wake-up cost per batch, so the block size is part of what is being measured.
+const CHAIN_BLOCK_FRAMES: usize = 1024;
+const CHAIN_FX: [prowave_engine::FxKind; 4] = [
+    prowave_engine::FxKind::ChannelEq,
+    prowave_engine::FxKind::Compressor,
+    prowave_engine::FxKind::Reverb,
+    prowave_engine::FxKind::Delay,
+];
 
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -191,13 +205,27 @@ pub struct Render {
 /// Plays `p` from the start for `secs` through the engine, offline (no sound card), with each
 /// track's Library patch, the way the app sends them.
 pub fn render(p: &Project, secs: f64) -> Render {
+    render_engine(p, secs, 1, None, BLOCK_FRAMES)
+}
+
+/// [`render`] on `threads` strip threads, with every track's chain set to `effects` (the same
+/// four stock effects, built fresh, when `Some`). Used by the multicore measurement: the
+/// worker pool spreads a strip's chain, so a scene with chains is what scales.
+fn render_engine(
+    p: &Project,
+    secs: f64,
+    threads: usize,
+    effects: Option<&[prowave_engine::FxKind]>,
+    block_frames: usize,
+) -> Render {
     use prowave_engine::{Command, EngineCore, Shared};
     use std::sync::Arc;
 
     let (mut tx, rx) = rtrb::RingBuffer::<Command>::new(1024);
     let (trash_tx, mut trash_rx) = rtrb::RingBuffer::new(64);
     let shared = Arc::new(Shared::new());
-    let mut core = EngineCore::new(SAMPLE_RATE, rx, trash_tx, shared.clone());
+    let mut core =
+        EngineCore::new_with_threads(SAMPLE_RATE, rx, trash_tx, shared.clone(), threads);
     let mut state = core.take_state_reader().expect("state reader");
     let mut commands = vec![
         Command::SetSong(Box::new(crate::engine_sync::offline_song(p))),
@@ -214,6 +242,27 @@ pub fn render(p: &Project, secs: f64) -> Render {
             patch: crate::patches::synth_patch(t),
         });
     }
+    if let Some(effects) = effects {
+        for i in 0..p.tracks.len() {
+            let chain = prowave_engine::Chain::new(
+                effects
+                    .iter()
+                    .map(|kind| {
+                        prowave_engine::Fx::new(
+                            *kind,
+                            kind.defaults(),
+                            false,
+                            SAMPLE_RATE as f32,
+                        )
+                    })
+                    .collect(),
+            );
+            commands.push(Command::SetInserts {
+                track: i as u16,
+                chain: Box::new(chain),
+            });
+        }
+    }
     commands.push(Command::SetPosition { beat: 0.0 });
     commands.push(Command::Play);
     for cmd in commands {
@@ -222,11 +271,11 @@ pub fn render(p: &Project, secs: f64) -> Render {
         }
     }
 
-    let mut out = vec![0.0f32; BLOCK_FRAMES * 2];
-    let blocks = (secs * SAMPLE_RATE as f64 / BLOCK_FRAMES as f64).ceil() as usize;
+    let mut out = vec![0.0f32; block_frames * 2];
+    let blocks = (secs * SAMPLE_RATE as f64 / block_frames as f64).ceil() as usize;
     let mut r = Render {
         busy: Duration::ZERO,
-        audio_secs: (blocks * BLOCK_FRAMES) as f64 / SAMPLE_RATE as f64,
+        audio_secs: (blocks * block_frames) as f64 / SAMPLE_RATE as f64,
         peak: 0.0,
         non_finite: 0,
         bad_meters: Vec::new(),
@@ -258,6 +307,27 @@ pub fn render(p: &Project, secs: f64) -> Render {
 pub fn dsp_load() -> (f64, f32) {
     let r = render(&dsp_project(), RENDER_SECS);
     (r.busy.as_secs_f64() / r.audio_secs, r.peak)
+}
+
+/// The project the multicore measurement renders: [`CHAIN_TRACKS`] instrument tracks, each
+/// with a heavy stock chain (EQ, compressor, Space D, tape delay).
+fn chain_project() -> Project {
+    let mut p = dsp_project();
+    p.tracks.truncate(CHAIN_TRACKS);
+    p
+}
+
+/// How long it takes to render [`CHAIN_SECS`] of [`chain_project`] on `threads` strip threads,
+/// as a share of the audio's own length (below 1.0 means faster than real time on one core).
+pub fn dsp_chains_load(threads: usize) -> f64 {
+    let r = render_engine(
+        &chain_project(),
+        CHAIN_SECS,
+        threads,
+        Some(&CHAIN_FX),
+        CHAIN_BLOCK_FRAMES,
+    );
+    r.busy.as_secs_f64() / r.audio_secs
 }
 
 /// Collects the numbers while the app runs and writes the report.
@@ -312,6 +382,22 @@ fn dsp_lines(report: &mut String) {
     let (load, peak) = dsp_load();
     let _ = writeln!(report, "dsp24_load={load:.4}");
     let _ = writeln!(report, "dsp24_peak={peak:.3}");
+    // The multicore measurement: the same heavy-chain scene on one strip thread and on the
+    // engine's own default (one per core, capped). A speedup near the thread count means the
+    // worker pool is carrying the chains; near 1 means it is not.
+    let threads = prowave_engine::strip_threads();
+    let one = dsp_chains_load(1);
+    let many = dsp_chains_load(threads);
+    let _ = writeln!(report, "strip_threads={threads}");
+    let _ = writeln!(report, "dsp_chains_tracks={CHAIN_TRACKS}");
+    let _ = writeln!(report, "dsp_chains_block={CHAIN_BLOCK_FRAMES}");
+    let _ = writeln!(report, "dsp_chains_load_1={one:.4}");
+    let _ = writeln!(report, "dsp_chains_load_parallel={many:.4}");
+    let _ = writeln!(
+        report,
+        "dsp_chains_speedup={:.2}",
+        if many > 0.0 { one / many } else { 0.0 }
+    );
     if let Some(mb) = rss_mb() {
         let _ = writeln!(report, "dsp24_rss_mb={mb:.1}");
     }
@@ -581,6 +667,9 @@ impl PlayProbe {
         });
         let _ = writeln!(report, "device={}", info.device.replace('\n', " "));
         let _ = writeln!(report, "sample_rate={}", info.sample_rate);
+        // The thread count the device engine is actually running (setting, PROWAVE_STRIP_THREADS
+        // or one per core): the multicore measurement says nothing without it.
+        let _ = writeln!(report, "strip_threads={}", prowave_engine::strip_threads());
         let _ = writeln!(
             report,
             "buffer_asked={}",

@@ -1,7 +1,7 @@
 # Block-based strips, then parallel strips — design and handoff
 
 Written 2026-12-01 after Traven's "big project" order: make a 22-track / 51-plug-in project play
-like it does in Logic. **Status 2026-12-03: steps 2–5 are in** (sources per strip into block
+like it does in Logic. **Status 2026-12-03: steps 2–5 are in** (verified again 2026-12-06, see the end of this file) (sources per strip into block
 buffers, complex strips' chains and the master chain a block at a time, and the complex strips
 spread over worker threads; the mix is still per sample in strip order). Output is bit-identical
 to 0.5.11 on the offline probe, and identical at 1, 2, 3 and 8 threads. Phases Mix went from
@@ -152,3 +152,38 @@ Per device callback of `frames`:
 - Do not let threads share bus accumulators.
 - Do not change PDC lengths: `latency_samples` must stay the sum of the chain's reported
   latencies, so projects keep their alignment.
+
+## Verified 2026-12-06 (DeepSeek): the pool is there, and now measurable
+
+The worker pool needed no new rendering code: `EngineCore::new_with_threads` already spreads
+the complex strips' chains (`chain_pass_parallel`), the device path takes the thread count from
+Settings > Audio > Processing Threads (default: one per core, capped at eight), and
+`parallel_strips_render_the_same_samples_as_one_thread` pins the 1-thread and 4-thread output to
+the same samples. What was missing was a way to *see* the count and the scaling in a build:
+
+- `prowave_engine::strip_threads()` and `EngineCore::processing_threads()` report the count the
+  engine actually runs with; `--bench-song` writes it as `strip_threads=N`, so a measurement
+  says which engine it measured.
+- `--bench` now renders a chain-heavy scene (eight instrument tracks, each with Channel EQ +
+  Compressor + Space D + Tape Delay) at the device's 1024-frame block on one strip thread and on
+  the engine default, and writes `dsp_chains_load_1`, `dsp_chains_load_parallel` and
+  `dsp_chains_speedup` (plus `dsp_chains_tracks`, `dsp_chains_block`).
+
+First numbers on the 4P+4E Mac, taken while several other builds were running on the same
+machine (load average 135–200; these are a busy-machine floor, not the idle figures at the top
+of this file):
+
+| scene | 1 thread | 8 threads | same-run speedup |
+|---|---|---|---|
+| 8 × (EQ + Comp + Space D + Delay), 1024-frame blocks | 1.23–1.41 | 0.70–0.88 | 1.4–1.7× |
+| the same without the convolution (EQ + Comp + Delay + Chorus) | 0.36 | 0.17 | 2.1× |
+
+Read: the pool is engaged (the convolution-free scene doubles), but Space D is memory-bandwidth
+bound and the machine was contended, so the absolute target for a real project still has to be
+taken on an **idle** machine with a **signed** build: an unsigned build cannot host the 26 AUs
+of Phases Mix at all, and the idle 2026-12-03 run reached 0.41–0.59 mean load at 4–8 threads.
+Until then, `dsp_chains_speedup` near the thread count means the pool is carrying the chains;
+near 1 means it is not.
+
+The stem-import test's 10-second wait is known to fail under this kind of load and is unrelated
+to the engine (it passed in the idle suite).

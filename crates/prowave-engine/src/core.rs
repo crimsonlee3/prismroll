@@ -1761,6 +1761,13 @@ impl EngineCore {
         }
     }
 
+    /// The strip thread count this core was made with (the audio callback included). The
+    /// device engine takes it from the setting or one per core; a benchmark reports it so a
+    /// multicore number can be read.
+    pub fn processing_threads(&self) -> usize {
+        self.processing_threads
+    }
+
     /// Stops and joins the helpers. Off the audio thread only (creation and teardown do this).
     fn stop_workers(&mut self) {
         if let Some(pool) = self.pool.take() {
@@ -7390,4 +7397,17 @@ mod tests {
         assert_eq!(one, many, "the strips' threads changed the samples");
     }
 
+
+    #[test]
+    fn the_strip_thread_count_is_what_the_engine_was_made_with() {
+        // The device engine is built with one thread per core (capped); the offline renderer
+        // with one. Reporting the count is what makes a multicore measurement attributable.
+        let make = |threads: usize| {
+            let (_tx, rx) = rtrb::RingBuffer::<Command>::new(8);
+            let (gtx, _grx) = rtrb::RingBuffer::new(8);
+            EngineCore::new_with_threads(48_000, rx, gtx, Arc::new(Shared::new()), threads)
+        };
+        assert_eq!(make(1).processing_threads(), 1);
+        assert_eq!(make(4).processing_threads(), 4);
+    }
 }
