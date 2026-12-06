@@ -410,6 +410,103 @@ fn plugin_list(ui: &mut Ui, group: &[&PluginInfo], picked: &mut Option<Pick>) {
 
 #[cfg(test)]
 mod tests {
+    /// Prints the stock units and their parameters as Markdown, for the 1:1 Logic parity list
+    /// that Claude takes as its brief: the ranges are what a Logic control has to map onto.
+    /// `cargo test -p prowave-app --offline print_plugin_parity_inventory -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn print_plugin_parity_inventory() {
+        use prowave_engine::FxKind;
+        let logic_names = [
+            "Channel EQ",
+            "Compressor",
+            "Noise Gate",
+            "Limiter",
+            "DeEsser 2",
+            "Pitch Correction",
+            "Stereo Spread",
+            "Spreader",
+            "Flanger",
+            "ChromaVerb",
+            "SilverVerb",
+            "Space Designer",
+            "Tape Delay",
+            "Stereo Delay",
+            "Chorus",
+            "Phaser",
+            "Overdrive",
+            "Amp Designer",
+            "Pedalboard",
+            "Vintage EQ Collection",
+            "Channel Strip",
+            "Exciter",
+            "Multipressor",
+            "Expander",
+            "BPM Counter",
+            "Beat Break",
+            "Step FX",
+            "PShft",
+            "EnVerb",
+            "SmpleDly",
+            "Bass Amp",
+            "Studio Bass",
+            "ChromaGlow",
+            "Phat FX",
+            "Gain",
+            "Auto Filter",
+            "Tremolo",
+            // The short names Logic's own inserts carry (the library audit's list).
+            "PitchCor",
+            "Ensemble",
+            "Expander",
+            "BPM Counter",
+            "Bitcrusher",
+            "PShft",
+            "Transposer",
+            "Multipr",
+            "Pedalboard",
+            "Remix FX",
+            "Delay D",
+            "EFM1",
+            "EnVerb",
+            "Gain",
+            "Microphaser",
+            "PtVerb",
+            "SmpleDly",
+            "Step FX",
+            "Strings",
+            "Bass Amp",
+            "ChromaGlow",
+            "ClipDist",
+            "ES P",
+            "Horns",
+            "Mellotron",
+            "Note Rep",
+            "Phat FX",
+            "Spread",
+            "Studio Bass",
+        ];
+        for name in logic_names {
+            let mapped = FxKind::from_name(name);
+            println!("| {name} | {} |", mapped.map_or("—", |k| k.name()));
+        }
+        println!("\n----\n");
+        for kind in FxKind::ALL {
+            println!("### {} — {}", kind.name(), category(kind));
+            println!();
+            println!("| # | parameter | range | default | unit | log |");
+            println!("|---|---|---|---|---|---|");
+            for (index, info) in kind.params().iter().enumerate() {
+                println!(
+                    "| {index} | {} | {}..{} | {} | {} | {} |",
+                    info.name, info.min, info.max, info.default, info.unit,
+                    if info.log { "yes" } else { "" }
+                );
+            }
+            println!();
+        }
+    }
+
     use super::*;
     use crate::ui_test::Harness;
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect};

@@ -849,7 +849,20 @@ impl FxKind {
             "multi-band compressor"
             | "multiband compressor"
             | "multi band compressor"
-            | "multipressor" => FxKind::MultiComp,
+            | "multipressor"
+            | "multipr"
+            | "multi-pressor" => FxKind::MultiComp,
+            // Logic's own short names for stock units whose menus show a long one ("Spread" is
+            // Stereo Spread, "Delay D" Delay Designer, "Microphaser" the Phaser).
+            "spread" => FxKind::Spreader,
+            "delay d" | "delayd" | "delay designer" => FxKind::Delay,
+            "ptverb" | "platinumverb" | "platinum verb" => FxKind::Reverb,
+            "enverb" | "envelope reverb" => FxKind::Reverb,
+            "smpledly" | "sample delay" | "sampledelay" => FxKind::Delay,
+            "clipdist" | "clip dist" | "clip distortion" => FxKind::Overdrive,
+            "microphaser" => FxKind::Phaser,
+            "ensemble" | "chorus ensemble" => FxKind::Chorus,
+            "bass amp" | "studio bass" => FxKind::Amp,
             "space d" | "space designer" | "reverb" => FxKind::Reverb,
             "tape delay" | "delay" | "echo" => FxKind::Delay,
             // Logic's Stereo Delay is the same unit under another name.
@@ -880,7 +893,8 @@ impl FxKind {
                 FxKind::DeEsser
             }
             "spreader" | "stereo spread" | "stereo spreader" => FxKind::Spreader,
-            "pitch correction" | "pitchcorrection" | "pitch correct" | "auto-tune" | "autotune" => {
+            "pitch correction" | "pitchcorrection" | "pitch correct" | "pitchcor"
+            | "pitch cor" | "auto-tune" | "autotune" => {
                 FxKind::PitchCorrection
             }
             _ => return None,

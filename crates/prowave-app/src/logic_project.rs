@@ -2739,15 +2739,30 @@ mod tests {
             match import(&mut p, path, &egui::Context::default()) {
                 Ok(done) => {
                     ok += 1;
-                    for name in &done.plugins_unmatched {
-                        *counts.entry(name.clone()).or_default() += 1;
+                    for entry in &done.plugins_unmatched {
+                        // "Some Song - Some Track: Beat Break (Logic plug-in, ...)": the plug-in
+                        // is what comes after the last "track: " and before the reason.
+                        let name = entry
+                            .rsplit(": ")
+                            .next()
+                            .unwrap_or(entry)
+                            .split(" (Logic plug-in")
+                            .next()
+                            .unwrap_or(entry)
+                            .to_string();
+                        *counts.entry(name).or_default() += 1;
                     }
                 }
-                Err(_) => failed += 1,
+                Err(error) => {
+                    failed += 1;
+                    eprintln!("FAILED {}: {error}", path.display());
+                }
             }
         }
         eprintln!("projects {ok} imported, {failed} failed, {} total", projects.len());
-        for (name, count) in &counts {
+        let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (name, count) in &ranked {
             eprintln!("{count:4}  {name}");
         }
     }
