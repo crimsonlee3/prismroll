@@ -2675,6 +2675,11 @@ impl EngineCore {
             if let Some(chain) = self.chains[t].as_mut() {
                 chain.set_plugin_block(block);
             }
+            // A hosted instrument on the live track renders in place; elsewhere ahead.
+            let live = self.is_live(t);
+            if let Some(Some(player)) = self.sf.get_mut(t) {
+                player.set_live(live);
+            }
         }
         if let Some(chain) = self.master_chain.as_mut() {
             chain.set_plugin_block(PLUGIN_BLOCK);
@@ -2901,7 +2906,9 @@ impl EngineCore {
                             let _ = self.trash.push(Garbage::SoundFont(old));
                         }
                         self.sf_tracks.retain(|&x| x as usize != t);
-                        if self.sf[t].is_some() {
+                        let live = self.is_live(t);
+                        if let Some(p) = self.sf[t].as_mut() {
+                            p.set_live(live);
                             self.sf_tracks.push(track);
                         }
                     } else if let Some(p) = player {
@@ -7200,13 +7207,14 @@ mod tests {
             if let Some(mask) = live {
                 assert!(tx.push(Command::SetLiveTracks { mask }).is_ok());
             }
-            let out = render_callbacks(&mut core, 16, 128);
+            let out = render_callbacks(&mut core, 32, 128);
             out.chunks_exact(2)
                 .position(|frame| frame[0] != 0.0)
                 .unwrap_or(usize::MAX)
         }
-        // The current path: a hosted plug-in is PLUGIN_BLOCK frames late.
-        assert_eq!(impulse_frame(None), PLUGIN_BLOCK);
+        // A background track's plug-in renders ahead on a helper: two PLUGIN_BLOCKs late
+        // (`slot_delay`), which the delay compensation makes up for.
+        assert_eq!(impulse_frame(None), crate::plugin::slot_delay(PLUGIN_BLOCK));
         // The live track: the device callback's size late, and not a sample more.
         assert_eq!(impulse_frame(Some(live_mask(&[0]))), 128);
     }

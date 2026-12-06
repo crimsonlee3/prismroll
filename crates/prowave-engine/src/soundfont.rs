@@ -220,12 +220,20 @@ impl SfPlayer {
             piano: None,
             drums: None,
             hosted: Some(Box::new(HostedInstrument {
-                plugin,
+                job: crate::anticipate::Job::new(InstrumentWork {
+                    plugin,
+                    events: Box::new([(0, [0; 3]); MAX_HOSTED_EVENTS]),
+                    count: 0,
+                    out_l: Box::new([0.0; PLUGIN_BLOCK]),
+                    out_r: Box::new([0.0; PLUGIN_BLOCK]),
+                }),
                 events: [(0, [0; 3]); MAX_HOSTED_EVENTS],
                 count: 0,
-                out_l: [0.0; PLUGIN_BLOCK],
-                out_r: [0.0; PLUGIN_BLOCK],
+                play_l: [0.0; PLUGIN_BLOCK],
+                play_r: [0.0; PLUGIN_BLOCK],
                 pos: PLUGIN_BLOCK,
+                live: false,
+                in_flight: false,
             })),
             channel: 0,
             sample_rate: sample_rate.round().clamp(16_000.0, 192_000.0) as i32,
@@ -323,6 +331,19 @@ impl SfPlayer {
         }
     }
 
+    /// Whether this player's track is live (played or recorded now): a hosted instrument then
+    /// renders in place (one block late) instead of ahead on a helper (two).
+    pub fn set_live(&mut self, live: bool) {
+        if let Some(h) = self.hosted.as_mut() {
+            h.set_live(live);
+        }
+    }
+
+    /// Whether the player is an instrument plug-in.
+    pub fn is_hosted(&self) -> bool {
+        self.hosted.is_some()
+    }
+
     /// One frame of the instrument's output, `(left, right)`. Does not allocate.
     pub fn render(&mut self) -> (f32, f32) {
         if let Some(h) = self.hosted.as_mut() {
@@ -349,18 +370,39 @@ impl SfPlayer {
 /// The most MIDI events gathered for one plug-in block; later ones in the block are dropped.
 const MAX_HOSTED_EVENTS: usize = 512;
 
-/// Our DAW: an instrument plug-in and the block it renders. Events are stamped with the frame
-/// at which they arrived within the block being played; at the end of that block the plug-in
-/// renders the next one with them at the same frames, so timing inside a block is kept and
-/// everything is [`PLUGIN_BLOCK`] frames late.
-struct HostedInstrument {
+/// The plug-in and the block it renders on a helper (see [`crate::anticipate`]).
+struct InstrumentWork {
     plugin: Box<dyn crate::plugin::BlockInstrument>,
+    events: Box<[(u32, [u8; 3]); MAX_HOSTED_EVENTS]>,
+    count: usize,
+    out_l: Box<[f32; PLUGIN_BLOCK]>,
+    out_r: Box<[f32; PLUGIN_BLOCK]>,
+}
+
+impl crate::anticipate::Work for InstrumentWork {
+    fn run(&mut self) {
+        self.plugin
+            .process(&self.events[..self.count], &mut self.out_l[..], &mut self.out_r[..]);
+        self.count = 0;
+    }
+}
+
+/// Our DAW: an instrument plug-in and the block it renders. Events are stamped with the frame
+/// at which they arrived within the block being gathered. On a background track the gathered
+/// block goes to a helper and plays one block after it was rendered — two blocks late, which
+/// the mixer's delay compensation makes up for — so a heavy instrument never lands its whole
+/// block in one callback. On the live track (being played or recorded) it renders in place,
+/// one block late, as before.
+struct HostedInstrument {
+    job: crate::anticipate::Job<InstrumentWork>,
     events: [(u32, [u8; 3]); MAX_HOSTED_EVENTS],
     count: usize,
-    out_l: [f32; PLUGIN_BLOCK],
-    out_r: [f32; PLUGIN_BLOCK],
-    /// The next frame of `out_*` to play; [`PLUGIN_BLOCK`] once played out.
+    play_l: [f32; PLUGIN_BLOCK],
+    play_r: [f32; PLUGIN_BLOCK],
+    /// The next frame of `play_*` to play; [`PLUGIN_BLOCK`] once played out.
     pos: usize,
+    live: bool,
+    in_flight: bool,
 }
 
 impl HostedInstrument {
@@ -372,16 +414,44 @@ impl HostedInstrument {
         }
     }
 
+    fn set_live(&mut self, live: bool) {
+        if live != self.live {
+            self.job.wait();
+            self.live = live;
+            // The block in flight belongs to the other timing; drop it (a short gap at most).
+            self.in_flight = false;
+            self.play_l.fill(0.0);
+            self.play_r.fill(0.0);
+        }
+    }
+
     fn render(&mut self) -> (f32, f32) {
         if self.pos >= PLUGIN_BLOCK {
-            self.plugin
-                .process(&self.events[..self.count], &mut self.out_l, &mut self.out_r);
+            self.job.wait();
+            let n = self.count;
             self.count = 0;
+            let w = self.job.work();
+            w.events[..n].copy_from_slice(&self.events[..n]);
+            w.count = n;
+            if self.live {
+                crate::anticipate::Work::run(w);
+                self.play_l.copy_from_slice(&w.out_l[..]);
+                self.play_r.copy_from_slice(&w.out_r[..]);
+            } else {
+                if self.in_flight {
+                    self.play_l.copy_from_slice(&w.out_l[..]);
+                    self.play_r.copy_from_slice(&w.out_r[..]);
+                } else {
+                    self.play_l.fill(0.0);
+                    self.play_r.fill(0.0);
+                }
+                self.in_flight = true;
+                self.job.queue();
+            }
             self.pos = 0;
         }
-        let out = (self.out_l[self.pos], self.out_r[self.pos]);
+        let out = (self.play_l[self.pos], self.play_r[self.pos]);
         self.pos += 1;
-        // The next events land after this frame: stamp them with the frame now due.
         out
     }
 }
@@ -672,6 +742,7 @@ mod hosted_tests {
     #[test]
     fn a_plugin_instrument_hears_each_note_at_its_frame_one_block_later() {
         let mut p = SfPlayer::hosted(Box::new(Marks), 48_000.0);
+        p.set_live(true);
         let mut out = Vec::new();
         for i in 0..PLUGIN_BLOCK * 3 {
             if i == 10 || i == PLUGIN_BLOCK + 77 {
@@ -692,6 +763,20 @@ mod hosted_tests {
     }
 
     #[test]
+    fn a_background_plugin_instrument_renders_ahead_two_blocks_late() {
+        let mut p = SfPlayer::hosted(Box::new(Marks), 48_000.0);
+        let mut out = Vec::new();
+        for i in 0..PLUGIN_BLOCK * 4 {
+            if i == 10 || i == PLUGIN_BLOCK + 77 {
+                p.note_on(60 + (i % 7) as u8, 100);
+            }
+            out.push(p.render());
+        }
+        let hits: Vec<usize> = out.iter().enumerate().filter(|(_, o)| o.0 > 0.5).map(|(i, _)| i).collect();
+        assert_eq!(hits, vec![10 + 2 * PLUGIN_BLOCK, 3 * PLUGIN_BLOCK + 77]);
+    }
+
+    #[test]
     fn all_notes_off_reaches_a_plugin_instrument() {
         struct Seen(std::sync::Arc<std::sync::Mutex<Vec<[u8; 3]>>>);
         impl crate::plugin::BlockInstrument for Seen {
@@ -704,7 +789,8 @@ mod hosted_tests {
         let mut p = SfPlayer::hosted(Box::new(Seen(seen.clone())), 48_000.0);
         p.render();
         p.all_notes_off();
-        for _ in 0..PLUGIN_BLOCK {
+        // The block goes to a helper when there are any: give it a block to come back.
+        for _ in 0..PLUGIN_BLOCK * 2 {
             p.render();
         }
         assert!(seen.lock().unwrap().contains(&[0xB0, 123, 0]));

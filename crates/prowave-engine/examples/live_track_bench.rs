@@ -195,10 +195,20 @@ fn render(
     assert!(tx.push(Command::SetLiveTracks { mask }).is_ok());
     let mut buf = vec![0f32; frames * 2];
     let callbacks = SECONDS * SR as usize / frames;
+    // Paced like a device (one callback per buffer period) so helpers get real time to work.
+    let paced = PACED.load(std::sync::atomic::Ordering::Relaxed);
+    let period = std::time::Duration::from_secs_f64(frames as f64 / SR as f64);
+    let t0 = std::time::Instant::now();
     let mut times = Vec::with_capacity(callbacks);
     for i in 0..callbacks {
         // The mask (and any earlier command) is applied at the start of this callback; the
         // first callbacks also warm the caches, so the first 8 are dropped.
+        if paced {
+            let due = t0 + period * i as u32;
+            if let Some(d) = due.checked_duration_since(std::time::Instant::now()) {
+                std::thread::sleep(d);
+            }
+        }
         let start = cpu_time_ns();
         core.process(&mut buf);
         let end = cpu_time_ns();
@@ -228,6 +238,8 @@ fn report(name: &str, times: &[f64], frames: usize) {
     );
 }
 
+static PACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() {
     let mut frames = 128usize;
     let mut reps = 3usize;
@@ -236,6 +248,9 @@ fn main() {
         match a.as_str() {
             "--frames" => frames = args.next().and_then(|v| v.parse().ok()).unwrap_or(128),
             "--reps" => reps = args.next().and_then(|v| v.parse().ok()).unwrap_or(3).max(1),
+            // Background tracks' hosted plug-ins render ahead on helpers, as in the app.
+            "--ahead" => prowave_engine::anticipate::start(2),
+            "--paced" => PACED.store(true, std::sync::atomic::Ordering::Relaxed),
             _ => {}
         }
     }

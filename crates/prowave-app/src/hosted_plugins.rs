@@ -417,7 +417,9 @@ pub fn latency_samples_with_block(plugin: u32, block: usize) -> usize {
         slot.instance.as_ref().map_or(0, |i| i.latency_samples())
     })
     .unwrap_or(0);
-    block.saturating_add(own)
+    // A background track's plug-in renders ahead on a helper (two blocks); the live track's
+    // works in place (one): the engine's own rule.
+    prowave_engine::slot_delay(block).saturating_add(own)
 }
 
 /// Plug-in `plugin` as an effect the engine can run at `sample_rate`, loading it the first time
@@ -1372,7 +1374,10 @@ fn sort(catalog: &mut [PluginInfo]) {
 /// reader is the host's, so the Audio Unit side (which resolves a component to its bundle) and
 /// this side (which has the file path already) agree on one implementation.
 fn intel_only(path: &Path) -> bool {
-    host::arch::intel_only(path)
+    #[cfg(target_os = "macos")]
+    return host::arch::intel_only(path);
+    #[cfg(not(target_os = "macos"))]
+    { let _ = path; false }
 }
 
 /// One line of the scan's output and of the cache: tabs and line ends in a name become spaces.
@@ -1866,10 +1871,11 @@ mod tests {
         let plugin = add(&missing, Some(vec![1, 2, 3]));
         assert_eq!(name(plugin), "Missing");
         let mut fx = fx(plugin, false, 48_000.0);
-        // Without its plug-in the slot passes the sound, one block late like a loaded one.
-        let last = (0..=PLUGIN_BLOCK).map(|_| fx.process(0.5, -0.5)).last();
+        // Without its plug-in the slot passes the sound, as late as a loaded one (a background
+        // slot renders ahead: two blocks).
+        let last = (0..=2 * PLUGIN_BLOCK).map(|_| fx.process(0.5, -0.5)).last();
         assert_eq!(last, Some((0.5, -0.5)));
-        assert_eq!(fx.latency_samples(), PLUGIN_BLOCK);
+        assert_eq!(fx.latency_samples(), prowave_engine::slot_delay(PLUGIN_BLOCK));
         assert!(error(plugin).is_some());
         assert!(instance(plugin).is_none());
         assert_eq!(
@@ -1877,7 +1883,7 @@ mod tests {
             Some(vec![1, 2, 3]),
             "saving keeps what was loaded"
         );
-        assert_eq!(latency_samples(plugin), PLUGIN_BLOCK);
+        assert_eq!(latency_samples(plugin), prowave_engine::slot_delay(PLUGIN_BLOCK));
     }
 
     /// The CLAP fixture this repository builds (`prowave_plugin_host::test_fixture_path`), or
@@ -1910,7 +1916,7 @@ mod tests {
         // Asking for it while it is disabled starts nothing, whoever asks.
         let passthrough = fx(plugin, false, 48_000.0);
         assert!(!is_loaded(plugin), "a disabled plug-in is not loaded by a chain build");
-        assert_eq!(passthrough.latency_samples(), PLUGIN_BLOCK, "a pass-through");
+        assert_eq!(passthrough.latency_samples(), prowave_engine::slot_delay(PLUGIN_BLOCK), "a pass-through");
 
         // Enabling it lets the next chain build load it again, with the state it had.
         assert!(enable(plugin));
@@ -2005,8 +2011,8 @@ mod tests {
             slot.loading = Some(std::time::Instant::now() - LOAD_TIMEOUT - std::time::Duration::from_secs(1));
         });
         let mut fx = fx(plugin, false, 48_000.0);
-        // Passes the sound through, one block late, like an unloaded plug-in.
-        let last = (0..=PLUGIN_BLOCK).map(|_| fx.process(0.25, -0.25)).last();
+        // Passes the sound through, as late as an unloaded plug-in.
+        let last = (0..=2 * PLUGIN_BLOCK).map(|_| fx.process(0.25, -0.25)).last();
         assert_eq!(last, Some((0.25, -0.25)));
         assert!(refused(plugin), "the slot says the plug-in did not start");
         let reason = error(plugin).unwrap_or_default();

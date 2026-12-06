@@ -32,6 +32,19 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// compensation makes up for; the trade is the same one Logic's Process Buffer Range offers.
 pub const PLUGIN_BLOCK: usize = 1024;
 
+/// The delay a hosted slot fed `block`-frame blocks puts on the sound: two blocks for a
+/// background track's full block (rendered ahead on a helper, see [`crate::anticipate`]), one
+/// for the live track's smaller block (processed in place). The mixer's delay compensation and
+/// the app's plan both use this.
+pub fn slot_delay(block: usize) -> usize {
+    let block = block.clamp(1, PLUGIN_BLOCK);
+    if block >= PLUGIN_BLOCK {
+        2 * block
+    } else {
+        block
+    }
+}
+
 /// The host's transport, handed to a plug-in with every block: tempo, playhead in quarter
 /// notes (0 at bar 1 beat 1), the start of the playhead's bar, the time signature and whether
 /// the transport is rolling. The mixer fills it once per callback from the same `TempoMap`
@@ -202,17 +215,66 @@ pub trait BlockInstrument: Send {
     fn reset(&mut self);
 }
 
-/// The audio thread's side of a hosted effect: the plug-in, and the block it is fed with.
-pub(crate) struct PluginSlot {
+/// The plug-in and its job buffers: what a helper runs for one block (see [`crate::anticipate`]).
+pub(crate) struct EffectWork {
     plugin: Option<Box<dyn BlockEffect>>,
+    in_l: Box<[f32; PLUGIN_BLOCK]>,
+    in_r: Box<[f32; PLUGIN_BLOCK]>,
+    out_l: Box<[f32; PLUGIN_BLOCK]>,
+    out_r: Box<[f32; PLUGIN_BLOCK]>,
+    block: usize,
+    transport: Transport,
+}
+
+impl crate::anticipate::Work for EffectWork {
+    fn run(&mut self) {
+        let b = self.block;
+        match self.plugin.as_mut() {
+            Some(p) => {
+                // The transport goes with the block: a tempo-following plug-in must see the
+                // song where the block starts, not where the chain was built.
+                p.set_transport(self.transport);
+                p.process(&self.in_l[..b], &self.in_r[..b], &mut self.out_l[..b], &mut self.out_r[..b]);
+            }
+            None => {
+                self.out_l[..b].copy_from_slice(&self.in_l[..b]);
+                self.out_r[..b].copy_from_slice(&self.in_r[..b]);
+            }
+        }
+    }
+}
+
+/// Parameter changes that arrive while a helper has the plug-in; applied before its next block.
+const MAX_PENDING: usize = 128;
+
+/// The audio thread's side of a hosted effect: the plug-in (inside its job), and the block it is
+/// fed with.
+///
+/// At [`PLUGIN_BLOCK`] (a background track) the slot is **anticipative**: the block just
+/// gathered goes to a helper thread and the block played next is the one the helper finished
+/// meanwhile, so the plug-in is two blocks late and its work never lands in one callback. At a
+/// smaller block (the live track) it processes in place, one block late, as before.
+pub(crate) struct PluginSlot {
+    job: crate::anticipate::Job<EffectWork>,
     /// The buffers are always [`PLUGIN_BLOCK`] long so a block-size switch cannot allocate;
     /// `block` is how much of them one call to the plug-in uses.
-    in_l: [f32; PLUGIN_BLOCK],
-    in_r: [f32; PLUGIN_BLOCK],
-    out_l: [f32; PLUGIN_BLOCK],
-    out_r: [f32; PLUGIN_BLOCK],
+    gather_l: [f32; PLUGIN_BLOCK],
+    gather_r: [f32; PLUGIN_BLOCK],
+    play_l: [f32; PLUGIN_BLOCK],
+    play_r: [f32; PLUGIN_BLOCK],
     pos: usize,
     block: usize,
+    /// A block is with a helper (anticipative mode) and its output is due at the next boundary.
+    in_flight: bool,
+    pending: [(u32, f32); MAX_PENDING],
+    n_pending: usize,
+    /// Facts about the plug-in kept outside the job, so the audio thread can read them while a
+    /// helper runs it.
+    loaded: bool,
+    reported: usize,
+    takes_settings: bool,
+    /// Another handle on the plug-in, made when it was installed, for copies of the slot.
+    cloner: Option<Box<dyn BlockEffect>>,
 }
 
 /// The block a slot takes: `block` frames, kept inside 1..=[`PLUGIN_BLOCK`].
@@ -222,29 +284,54 @@ fn clamp_block(block: usize) -> usize {
 }
 
 impl PluginSlot {
-    /// A slot with no plug-in: it passes the sound through, one ([`PLUGIN_BLOCK`]) block late,
-    /// so a plug-in that could not be loaded does not change the song's timing.
+    /// A slot with no plug-in: it passes the sound through with the slot's latency, so a
+    /// plug-in that could not be loaded does not change the song's timing.
     pub(crate) fn empty() -> Self {
         Self::with_block(PLUGIN_BLOCK)
     }
 
     /// An empty slot that processes `block` frames at a time (clamped to 1..=[`PLUGIN_BLOCK`]).
     pub(crate) fn with_block(block: usize) -> Self {
+        let block = clamp_block(block);
         Self {
-            plugin: None,
-            in_l: [0.0; PLUGIN_BLOCK],
-            in_r: [0.0; PLUGIN_BLOCK],
-            out_l: [0.0; PLUGIN_BLOCK],
-            out_r: [0.0; PLUGIN_BLOCK],
+            job: crate::anticipate::Job::new(EffectWork {
+                plugin: None,
+                in_l: Box::new([0.0; PLUGIN_BLOCK]),
+                in_r: Box::new([0.0; PLUGIN_BLOCK]),
+                out_l: Box::new([0.0; PLUGIN_BLOCK]),
+                out_r: Box::new([0.0; PLUGIN_BLOCK]),
+                block,
+                transport: Transport::default(),
+            }),
+            gather_l: [0.0; PLUGIN_BLOCK],
+            gather_r: [0.0; PLUGIN_BLOCK],
+            play_l: [0.0; PLUGIN_BLOCK],
+            play_r: [0.0; PLUGIN_BLOCK],
             pos: 0,
-            block: clamp_block(block),
+            block,
+            in_flight: false,
+            pending: [(0, 0.0); MAX_PENDING],
+            n_pending: 0,
+            loaded: false,
+            reported: 0,
+            takes_settings: true,
+            cloner: None,
         }
     }
 
-    /// The block this slot processes: the plug-in's latency contribution, and how many frames
-    /// it is fed per call.
+    /// The block this slot processes: how many frames it is fed per call.
     pub(crate) fn block(&self) -> usize {
         self.block
+    }
+
+    /// Whether the slot renders ahead on a helper (a background track's full block).
+    pub(crate) fn anticipative(&self) -> bool {
+        self.block >= PLUGIN_BLOCK
+    }
+
+    /// The slot's own delay: two blocks when it renders ahead, one when it works in place.
+    pub(crate) fn delay(&self) -> usize {
+        slot_delay(self.block)
     }
 
     /// Changes the block. The in-flight block is dropped (the buffers are cleared), so the
@@ -260,22 +347,29 @@ impl PluginSlot {
     }
 
     pub(crate) fn set_plugin(&mut self, plugin: Box<dyn BlockEffect>) {
-        self.plugin = Some(plugin);
+        self.loaded = true;
+        self.reported = plugin.latency_samples();
+        self.takes_settings = plugin.takes_settings();
+        self.cloner = plugin.boxed_clone();
+        self.job.work_waiting().plugin = Some(plugin);
         self.clear();
     }
 
     pub(crate) fn has_plugin(&self) -> bool {
-        self.plugin.is_some()
+        self.loaded
     }
 
     /// The plug-in's own latency, in samples (not counting the block).
     pub(crate) fn reported_latency(&self) -> usize {
-        self.plugin.as_ref().map_or(0, |p| p.latency_samples())
+        self.reported
     }
 
     /// The slot's settings, one per parameter, for a plug-in that is driven by them.
     pub(crate) fn apply_settings(&mut self, settings: &[f32]) {
-        if let Some(p) = self.plugin.as_mut().filter(|p| p.takes_settings()) {
+        if !self.takes_settings {
+            return;
+        }
+        if let Some(p) = self.job.work_waiting().plugin.as_mut() {
             for (i, v) in settings.iter().enumerate() {
                 p.set_param(i, v.clamp(0.0, 1.0));
             }
@@ -283,54 +377,88 @@ impl PluginSlot {
     }
 
     pub(crate) fn set_param(&mut self, index: usize, norm: f32) {
-        if let Some(p) = self.plugin.as_mut() {
-            p.set_param(index, norm.clamp(0.0, 1.0));
+        let norm = norm.clamp(0.0, 1.0);
+        if !self.job.busy() {
+            if let Some(p) = self.job.work().plugin.as_mut() {
+                p.set_param(index, norm);
+            }
+        } else if self.n_pending < MAX_PENDING {
+            // A helper has the plug-in: the change goes in before its next block.
+            self.pending[self.n_pending] = (index as u32, norm);
+            self.n_pending += 1;
         }
     }
 
-    /// One frame in, one frame out (one block late: [`PLUGIN_BLOCK`] unless the slot's block
-    /// was changed, see [`PluginSlot::set_block`]).
+    /// One frame in, one frame out ([`PluginSlot::delay`] frames late).
     #[inline]
     pub(crate) fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let out = (self.out_l[self.pos], self.out_r[self.pos]);
-        self.in_l[self.pos] = l;
-        self.in_r[self.pos] = r;
+        let out = (self.play_l[self.pos], self.play_r[self.pos]);
+        self.gather_l[self.pos] = l;
+        self.gather_r[self.pos] = r;
         self.pos += 1;
         if self.pos == self.block {
             self.pos = 0;
-            let b = self.block;
-            match self.plugin.as_mut() {
-                Some(p) => {
-                    // The transport goes with the block: a tempo-following plug-in must see
-                    // the song where the block starts, not where the chain was built.
-                    p.set_transport(crate::plugin::transport());
-                    p.process(
-                        &self.in_l[..b],
-                        &self.in_r[..b],
-                        &mut self.out_l[..b],
-                        &mut self.out_r[..b],
-                    );
-                }
-                None => {
-                    self.out_l[..b].copy_from_slice(&self.in_l[..b]);
-                    self.out_r[..b].copy_from_slice(&self.in_r[..b]);
-                }
-            }
+            self.boundary();
         }
         out
     }
 
+    /// The end of a gathered block.
+    fn boundary(&mut self) {
+        let b = self.block;
+        let anticipative = self.anticipative();
+        self.job.wait();
+        let pending = self.n_pending;
+        self.n_pending = 0;
+        let w = self.job.work();
+        if let Some(p) = w.plugin.as_mut() {
+            for &(index, norm) in &self.pending[..pending] {
+                p.set_param(index as usize, norm);
+            }
+        }
+        if anticipative {
+            // The block the helper finished plays next; the one just gathered goes to it.
+            if self.in_flight {
+                self.play_l[..b].copy_from_slice(&w.out_l[..b]);
+                self.play_r[..b].copy_from_slice(&w.out_r[..b]);
+            } else {
+                self.play_l[..b].fill(0.0);
+                self.play_r[..b].fill(0.0);
+            }
+            w.in_l[..b].copy_from_slice(&self.gather_l[..b]);
+            w.in_r[..b].copy_from_slice(&self.gather_r[..b]);
+            w.block = b;
+            w.transport = crate::plugin::transport();
+            self.in_flight = true;
+            self.job.queue();
+        } else {
+            w.in_l[..b].copy_from_slice(&self.gather_l[..b]);
+            w.in_r[..b].copy_from_slice(&self.gather_r[..b]);
+            w.block = b;
+            w.transport = crate::plugin::transport();
+            crate::anticipate::Work::run(w);
+            self.play_l[..b].copy_from_slice(&w.out_l[..b]);
+            self.play_r[..b].copy_from_slice(&w.out_r[..b]);
+        }
+    }
+
     fn clear(&mut self) {
-        self.in_l.fill(0.0);
-        self.in_r.fill(0.0);
-        self.out_l.fill(0.0);
-        self.out_r.fill(0.0);
+        self.job.wait();
+        self.gather_l.fill(0.0);
+        self.gather_r.fill(0.0);
+        self.play_l.fill(0.0);
+        self.play_r.fill(0.0);
+        let w = self.job.work();
+        w.out_l.fill(0.0);
+        w.out_r.fill(0.0);
         self.pos = 0;
+        self.in_flight = false;
+        self.n_pending = 0;
     }
 
     pub(crate) fn reset(&mut self) {
         self.clear();
-        if let Some(p) = self.plugin.as_mut() {
+        if let Some(p) = self.job.work().plugin.as_mut() {
             p.reset();
         }
     }
@@ -340,11 +468,10 @@ impl Clone for PluginSlot {
     /// A copy shares the plug-in when it can ([`BlockEffect::boxed_clone`]); otherwise it has
     /// none and passes the sound through.
     fn clone(&self) -> Self {
-        let mut copy = Self::empty();
-        copy.plugin = self.plugin.as_ref().and_then(|p| p.boxed_clone());
-        // The copy is fed at the same block as the original (it is installed on a strip the
-        // same way; only the buffers are its own).
-        copy.block = self.block;
+        let mut copy = Self::with_block(self.block);
+        if let Some(p) = self.cloner.as_ref().and_then(|c| c.boxed_clone()) {
+            copy.set_plugin(p);
+        }
         copy
     }
 }
@@ -352,7 +479,7 @@ impl Clone for PluginSlot {
 impl fmt::Debug for PluginSlot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginSlot")
-            .field("loaded", &self.plugin.is_some())
+            .field("loaded", &self.loaded)
             .field("pos", &self.pos)
             .finish()
     }
@@ -386,16 +513,18 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_slot_passes_the_sound_one_block_late() {
+    fn an_empty_slot_passes_the_sound_two_blocks_late() {
+        // A background slot renders ahead: the block gathered now plays two blocks later.
         let mut slot = PluginSlot::empty();
         let mut heard = Vec::new();
-        for i in 0..PLUGIN_BLOCK * 2 {
+        for i in 0..PLUGIN_BLOCK * 3 {
             heard.push(slot.tick(i as f32, -(i as f32)).0);
         }
-        assert!(heard[..PLUGIN_BLOCK].iter().all(|x| *x == 0.0));
+        assert!(heard[..2 * PLUGIN_BLOCK].iter().all(|x| *x == 0.0));
         for i in 0..PLUGIN_BLOCK {
-            assert_eq!(heard[PLUGIN_BLOCK + i], i as f32);
+            assert_eq!(heard[2 * PLUGIN_BLOCK + i], i as f32);
         }
+        assert_eq!(slot.delay(), 2 * PLUGIN_BLOCK);
         assert!(!slot.has_plugin());
     }
 
@@ -406,13 +535,14 @@ mod tests {
         slot.set_param(0, 0.5);
         assert_eq!(slot.reported_latency(), 7);
         let mut last = (0.0, 0.0);
-        for _ in 0..PLUGIN_BLOCK * 2 {
+        for _ in 0..PLUGIN_BLOCK * 3 {
             last = slot.tick(0.25, 0.25);
         }
         assert_eq!(last, (0.5, 0.25));
-        // A position outside 0..1 is put into range.
+        // A position outside 0..1 is put into range (taken at the next block when a helper
+        // has the plug-in, so give it three).
         slot.set_param(0, 7.0);
-        for _ in 0..PLUGIN_BLOCK * 2 {
+        for _ in 0..PLUGIN_BLOCK * 4 {
             last = slot.tick(0.25, 0.25);
         }
         assert_eq!(last, (0.5, 0.5));

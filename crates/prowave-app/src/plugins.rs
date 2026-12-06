@@ -1579,7 +1579,7 @@ mod tests {
             last = chain.process(0.25, -0.25);
         }
         assert_eq!(last, (0.25, -0.25));
-        assert_eq!(chain.latency_samples(), PLUGIN_BLOCK);
+        assert_eq!(chain.latency_samples(), prowave_engine::slot_delay(PLUGIN_BLOCK));
     }
 
     #[test]

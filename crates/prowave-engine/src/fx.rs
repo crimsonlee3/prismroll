@@ -2287,7 +2287,7 @@ impl Fx {
             0
         } else {
             match &self.state {
-                State::Plugin(s) => s.block() + s.reported_latency(),
+                State::Plugin(s) => s.delay() + s.reported_latency(),
                 State::Drive(s) => s.os.latency_samples(),
                 State::Comp(c) => c.os.latency_samples(),
                 State::Eq(s) => s.latency_samples(),

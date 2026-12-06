@@ -501,6 +501,8 @@ component Strip inherits Rectangle {
     callback toggle-format();
     callback bounce();
     callback rename(string);
+    // Drag the name plate sideways to move the strip (and its track) `delta` places.
+    callback reorder(int);
     in property <[StripData]> mix;
     width: 112px;
     border-radius: Theme.radius;
@@ -665,7 +667,22 @@ component Strip inherits Rectangle {
         name-plate := Rectangle { height: 28px; border-radius: 9px; background: d.colour.with-alpha(0.16);
             property <bool> editing;
             // Double-click the name to rename the track (Enter keeps it, Esc cancels).
-            np-ta := TouchArea { enabled: !name-plate.editing; double-clicked => { if (!d.master) { name-plate.editing = true; } } }
+            property <length> drag-dx;
+            np-ta := TouchArea { enabled: !name-plate.editing;
+                mouse-cursor: name-plate.drag-dx != 0 ? MouseCursor.grabbing : MouseCursor.default;
+                double-clicked => { if (!d.master) { name-plate.editing = true; } }
+                // Drag the plate sideways to move the strip, as in the egui mixer (Q35).
+                moved => { if (self.pressed && !d.master) { name-plate.drag-dx = self.mouse-x - self.pressed-x; } }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.up) {
+                        if (abs(name-plate.drag-dx) > 40px) { root.reorder(round(name-plate.drag-dx / 120px)); }
+                        name-plate.drag-dx = 0;
+                    }
+                }
+            }
+            // While dragging: where the strip is going.
+            if name-plate.drag-dx != 0: Rectangle { x: name-plate.drag-dx; y: -2px; width: parent.width; height: parent.height + 4px;
+                border-radius: 9px; border-width: 2px; border-color: Theme.accent; background: Theme.accent.with-alpha(0.12); }
             HorizontalLayout { padding-left: 7px; padding-right: 5px; spacing: 5px;
                 Rectangle { width: 7px; height: 7px; y: 9.5px; border-radius: 2px; background: d.colour; }
                 // Two lines when it needs them, so an instrument's name stays readable.
@@ -855,6 +872,7 @@ export component MainWindow inherits Window {
     callback strip-format(int);
     callback strip-bounce();
     callback strip-rename(int, string);
+    callback strip-reorder(int, int);
     in-out property <bool> show-field;
     // Which track's wedge is nearest a point of the Stereo Field (Rust picks it).
     callback field-pick(length, length, length, length) -> int;
@@ -1054,6 +1072,7 @@ export component MainWindow inherits Window {
                         toggle-format => { root.strip-format(s.index); }
                         bounce => { root.strip-bounce(); }
                         rename(n) => { root.strip-rename(s.index, n); }
+                        reorder(dd) => { root.strip-reorder(s.index, dd); }
                     }
                 }
                 // The scroll bar.

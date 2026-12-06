@@ -477,6 +477,7 @@ impl Engine {
         let shared = Arc::new(Shared::new());
         let shared_rt = shared.clone();
         let make = move |sample_rate: u32, channels: usize| {
+            crate::anticipate::start(strip_threads().max(2));
             let mut core = EngineCore::new_with_threads(sample_rate, rx, gtx, shared_rt.clone(), strip_threads());
             let readers = core.take_readers();
             (
@@ -587,7 +588,11 @@ impl Engine {
         let (tx, rx) = RingBuffer::<Command>::new(1024);
         let (gtx, grx) = RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
         let shared = Arc::new(Shared::new());
-        let mut core = EngineCore::new_with_threads(sample_rate, rx, gtx, shared.clone(), strip_threads());
+        let threads = strip_threads();
+        // The helpers that render background tracks' plug-ins ahead (`anticipate`): as many as
+        // the strip threads, so playback tracks use every core the way Logic's do.
+        crate::anticipate::start(threads.max(2));
+        let mut core = EngineCore::new_with_threads(sample_rate, rx, gtx, shared.clone(), threads);
         let readers = core.take_readers();
         let state = readers
             .state

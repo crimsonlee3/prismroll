@@ -4308,6 +4308,32 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // ---- rename a track from its strip's name plate (double-click)
     {
         let st = state.clone();
+        let st2 = state.clone();
+        ui.on_strip_reorder(move |strip, delta| {
+            let Ok(mut guard) = st2.try_borrow_mut() else { return };
+            let s = &mut *guard;
+            if strip < 0 || delta == 0 {
+                return;
+            }
+            // The strips in the order the mixer shows them (folders have none).
+            let order: Vec<usize> = (0..s.project.tracks.len())
+                .filter(|&i| !matches!(s.project.tracks[i].kind, TrackKind::Folder))
+                .collect();
+            let from = strip as usize;
+            let Some(pos) = order.iter().position(|&i| i == from) else { return };
+            let target = (pos as i32 + delta).clamp(0, order.len() as i32 - 1) as usize;
+            if target == pos {
+                return;
+            }
+            let other = order[target];
+            // Moving right: past the strip it lands on (and anything nested under it).
+            let to = if target > pos { s.project.folder_end(other) } else { other };
+            if let Some(new) = s.project.move_track(from, to) {
+                s.project.selected_track = new;
+                s.history.record(&s.project);
+                s.tracks_dirty = true;
+            }
+        });
         ui.on_strip_rename(move |strip, name| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;

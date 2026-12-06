@@ -485,7 +485,7 @@ fn pdc_plan_frozen(
             } else {
                 PLUGIN_BLOCK
             };
-            latency_of_with(t, sample_rate, block)
+            latency_of_with(t, sample_rate, block) + instrument_latency(t, is_live(live, i))
         })
         .collect();
     let (mut plain, mut aux) = (0, 0);
@@ -509,6 +509,20 @@ fn pdc_plan_frozen(
             }
         })
         .collect()
+}
+
+/// The delay a track's instrument plug-in puts on its sound: one [`PLUGIN_BLOCK`] on the live
+/// track (rendered in place), two elsewhere (rendered ahead on a helper; see the engine's
+/// `anticipate`). The built-in instruments and an external one add nothing.
+pub(crate) fn instrument_latency(t: &Track, live: bool) -> usize {
+    if t.plugin_instrument.is_none() || t.instrument_off || t.kind == TrackKind::ExternalMidi {
+        return 0;
+    }
+    if live {
+        PLUGIN_BLOCK
+    } else {
+        2 * PLUGIN_BLOCK
+    }
 }
 
 /// Engine track number for UI track `i`. Tracks past the engine's `MAX_TRACKS` have none:
@@ -3770,15 +3784,14 @@ mod tests {
         // A hosted plug-in with no own latency: its strip is exactly one block late. (The rack
         // has no such plug-in in a test, so its reported latency is 0.)
         p.tracks[live].inserts = vec![crate::model::Insert::new_hosted(999)];
-        assert_eq!(
-            latency_of_with(&p.tracks[live], sr, PLUGIN_BLOCK),
-            PLUGIN_BLOCK
-        );
+        // A background slot renders ahead: two blocks (`slot_delay`).
+        let bg = prowave_engine::slot_delay(PLUGIN_BLOCK);
+        assert_eq!(latency_of_with(&p.tracks[live], sr, PLUGIN_BLOCK), bg);
         assert_eq!(latency_of_with(&p.tracks[live], sr, 128), 128);
-        // Background project: the hosted chain sets the latency, the others wait a block.
+        // Background project: the hosted chain sets the latency, the others wait for it.
         let plain = pdc_plan(&p, sr);
         assert_eq!(plain[live], (0, 0));
-        assert_eq!(plain[other].0, PLUGIN_BLOCK);
+        assert_eq!(plain[other].0, bg);
         // The track is live now: its chain is one callback late, so the other strips wait for
         // 128 samples instead of a whole plug-in block. The live track itself still waits for
         // nothing: the live buffer adds no latency on top of what the chain already needs.
@@ -3792,12 +3805,12 @@ mod tests {
         let plan = pdc_plan_with(&p, sr, &mask, 128);
         assert_eq!(
             latency_of_with(&p.tracks[other], sr, PLUGIN_BLOCK),
-            PLUGIN_BLOCK,
+            bg,
             "a background hosted chain keeps its block"
         );
-        // Both chains are hosted: the live one is 128 late, the background one 1024, so the
-        // live strip waits 896 samples (the block difference) and the background one nothing.
-        assert_eq!(plan[live], (PLUGIN_BLOCK - 128, 0));
+        // Both chains are hosted: the live one is 128 late, the background one two blocks, so
+        // the live strip waits the difference and the background one nothing.
+        assert_eq!(plan[live], (bg - 128, 0));
         assert_eq!(plan[other], (0, 0));
     }
 }
