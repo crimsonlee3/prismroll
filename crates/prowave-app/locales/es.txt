@@ -1521,3 +1521,6 @@ Retune Speed = Velocidad de reafinación
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Canta o reproduce la pista unos segundos: la tonalidad y la escala se fijan a partir de las notas oídas.
 Voice = Voz
 Came across = Transferido
+Hide/Show Selected Tracks = Ocultar/mostrar pistas seleccionadas
+Unhide All Tracks = Mostrar todas las pistas
+Show Hidden Tracks = Mostrar pistas ocultas

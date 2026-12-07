@@ -1521,3 +1521,6 @@ Retune Speed = Retune-hastighet
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Sjung eller spela spåret i några sekunder: tonart och skala ställs in från tonerna som hörs.
 Voice = Röst
 Came across = Överfört
+Hide/Show Selected Tracks = Dölj/visa markerade spår
+Unhide All Tracks = Visa alla spår
+Show Hidden Tracks = Visa dolda spår

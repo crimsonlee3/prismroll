@@ -1521,3 +1521,6 @@ Retune Speed = Szybkość korekty
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Zaśpiewaj lub odtwórz ścieżkę przez kilka sekund: tonacja i skala zostaną ustawione z usłyszanych dźwięków.
 Voice = Głos
 Came across = Przeniesiono
+Hide/Show Selected Tracks = Ukryj/pokaż zaznaczone ścieżki
+Unhide All Tracks = Odkryj wszystkie ścieżki
+Show Hidden Tracks = Pokaż ukryte ścieżki

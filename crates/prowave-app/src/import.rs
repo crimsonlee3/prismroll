@@ -153,6 +153,7 @@ pub fn import_audio_at(
         height: 1.0,
         indent: 0,
         folded: false,
+        hidden: false,
         vca: None,
         midi_port: None,
         soundfont: None,

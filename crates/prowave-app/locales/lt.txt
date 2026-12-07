@@ -1521,3 +1521,6 @@ Retune Speed = Korekcijos greitis
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Padainuokite arba pagrokite takelį kelias sekundes: tonacija ir dermė nustatomos pagal girdėtas natas.
 Voice = Balsas
 Came across = Perkelta
+Hide/Show Selected Tracks = Slėpti/rodyti pasirinktus takelius
+Unhide All Tracks = Rodyti visus takelius
+Show Hidden Tracks = Rodyti paslėptus takelius

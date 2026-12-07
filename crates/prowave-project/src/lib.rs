@@ -310,6 +310,9 @@ pub struct TrackDoc {
     pub indent: u8,
     /// A `Folder` track whose tracks are hidden in the Tracks area.
     pub folded: bool,
+    /// Hidden with Hide (Logic's H): the track takes no room in the Tracks area unless the
+    /// project shows hidden tracks. Files from before Hide have none.
+    pub hidden: bool,
     /// An Aux strip that is the parent of a Summing Stack (its children send to its bus). Files
     /// from before Summing Stacks have none.
     pub summing_stack: bool,
@@ -639,6 +642,7 @@ impl Default for TrackDoc {
             height: 1.0,
             indent: 0,
             folded: false,
+            hidden: false,
             summing_stack: false,
             freeze: None,
             instrument_off: false,
@@ -1139,6 +1143,7 @@ mod tests {
             kind,
             indent,
             folded,
+            hidden: false,
             ..TrackDoc::default()
         };
         let doc = ProjectDoc {

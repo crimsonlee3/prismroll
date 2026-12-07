@@ -805,6 +805,9 @@ export component MainWindow inherits Window {
     callback save-as();
     callback undo();
     callback redo();
+    callback hide-track();
+    callback toggle-show-hidden();
+    in property <bool> showing-hidden;
     callback bounce();
     callback open-recent(int);
     callback open-plug(int, int);
@@ -1225,6 +1228,8 @@ export component MainWindow inherits Window {
             Rectangle { height: 1px; background: Theme.line; }
             MenuItem { label: "Settings..."; key: ""; picked => { root.menu-open = false; root.open-settings(); } }
             if root.has-import-report: MenuItem { label: "Import Report"; key: ""; picked => { root.menu-open = false; root.open-import-report(); } }
+            MenuItem { label: "Hide/Show Selected Track"; key: "Ctrl-H"; picked => { root.menu-open = false; root.hide-track(); } }
+            MenuItem { label: root.showing-hidden ? "Hide Hidden Tracks" : "Show Hidden Tracks"; key: "H"; picked => { root.menu-open = false; root.toggle-show-hidden(); } }
             MenuItem { label: root.show-mixer ? "Hide Dock" : "Show Dock"; key: "X"; picked => { root.menu-open = false; root.show-mixer = !root.show-mixer; } }
             Text { text: "LOOK"; color: Theme.muted; font-size: 9px; font-weight: 600; letter-spacing: 1.2px; height: 16px; }
             for nm[i] in root.look-names: MenuItem { label: nm; key: i == root.look ? "IN USE" : ""; picked => { root.menu-open = false; root.set-look(i); } }

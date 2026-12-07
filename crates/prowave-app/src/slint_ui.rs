@@ -842,7 +842,8 @@ fn report_line_level(section: &str, line: &str) -> i32 {
         "did not",
         "missing",
     ];
-    const YELLOW: [&str; 11] = [
+    const YELLOW: [&str; 12] = [
+        "stand-in",
         "different version",
         "approximat",
         "substitut",
@@ -3562,6 +3563,30 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             let s = &mut *guard;
             s.history.redo(&mut s.project);
             s.tracks_dirty = true;
+        });
+    }
+    // ---- Hide (Logic's H): a hidden track plays but takes no room in the Tracks area
+    {
+        let st = state.clone();
+        ui.on_hide_track(move || {
+            let mut guard = st.borrow_mut();
+            let s = &mut *guard;
+            let i = s.project.selected_track;
+            if let Some(t) = s.project.tracks.get_mut(i) {
+                t.hidden = !t.hidden;
+            }
+            s.tracks_dirty = true;
+        });
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_toggle_show_hidden(move || {
+            let mut guard = st.borrow_mut();
+            let s = &mut *guard;
+            s.project.show_hidden = !s.project.show_hidden;
+            s.tracks_dirty = true;
+            if let Some(w) = weak.upgrade() {
+                w.set_showing_hidden(s.project.show_hidden);
+            }
         });
     }
 

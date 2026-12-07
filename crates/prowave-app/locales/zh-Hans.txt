@@ -1521,3 +1521,6 @@ Retune Speed = 修正速度
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = 演唱或播放该轨道几秒钟：将根据听到的音符设置调性和音阶。
 Voice = 声部
 Came across = 已转入
+Hide/Show Selected Tracks = 隐藏/显示所选轨道
+Unhide All Tracks = 取消隐藏所有轨道
+Show Hidden Tracks = 显示隐藏的轨道

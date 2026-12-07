@@ -1521,3 +1521,6 @@ Retune Speed = Bilis ng Retune
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Kumanta o patugtugin ang track nang ilang segundo: itatakda ang key at scale mula sa mga notang narinig.
 Voice = Boses
 Came across = Nailipat
+Hide/Show Selected Tracks = Itago/Ipakita ang mga piniling track
+Unhide All Tracks = Ipakita ang lahat ng track
+Show Hidden Tracks = Ipakita ang mga nakatagong track

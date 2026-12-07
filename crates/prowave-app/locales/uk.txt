@@ -1521,3 +1521,6 @@ Retune Speed = Швидкість корекції
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Заспівайте або відтворіть доріжку кілька секунд: тональність і лад визначаться з почутих нот.
 Voice = Голос
 Came across = Перенесено
+Hide/Show Selected Tracks = Сховати/показати вибрані доріжки
+Unhide All Tracks = Показати всі доріжки
+Show Hidden Tracks = Показати приховані доріжки

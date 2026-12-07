@@ -6116,6 +6116,19 @@ mod row_tests {
     }
 
     #[test]
+    fn a_hidden_track_takes_no_room_until_hidden_tracks_are_shown() {
+        let mut p = Project::demo();
+        p.tracks.truncate(3);
+        p.tracks[1].hidden = true;
+        let rows = row_layout(&p, 56.0, false);
+        assert_eq!(rows[1].1, 0.0, "Logic's Hide: the track takes no room");
+        assert_eq!(rows[2], (56.0, 56.0), "the next track moves up");
+        p.show_hidden = true;
+        let shown = row_layout(&p, 56.0, false);
+        assert_eq!(shown[1], (56.0, 56.0), "Show Hidden Tracks brings it back");
+    }
+
+    #[test]
     fn the_tracks_of_a_folded_folder_take_no_room() {
         let mut p = Project::demo();
         p.tracks.truncate(4);

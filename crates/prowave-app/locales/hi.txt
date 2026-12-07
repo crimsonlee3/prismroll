@@ -1521,3 +1521,6 @@ Retune Speed = रीट्यून स्पीड
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = ट्रैक को कुछ सेकंड गाएँ या चलाएँ: सुने गए नोट्स से की और स्केल सेट हो जाते हैं।
 Voice = आवाज़
 Came across = स्थानांतरित
+Hide/Show Selected Tracks = चयनित ट्रैक छिपाएँ/दिखाएँ
+Unhide All Tracks = सभी ट्रैक दिखाएँ
+Show Hidden Tracks = छिपे ट्रैक दिखाएँ

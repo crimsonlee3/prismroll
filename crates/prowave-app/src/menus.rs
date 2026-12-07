@@ -156,7 +156,6 @@ const TRACK: &[&str] = &[
     "MIDI FX…",
     "Rename Track",
     "Rename Selected Tracks…",
-    "Suggest Track Names…",
     "Delete Track",
     "Freeze Track",
     "Freeze Track (Source Only)",
@@ -164,6 +163,9 @@ const TRACK: &[&str] = &[
     "-",
     "Create Track Stack…",
     "Release Track Stack",
+    "Hide/Show Selected Tracks",
+    "Unhide All Tracks",
+    "Show Hidden Tracks",
     "Show Master Track",
     "Show Tempo Track",
     "Show Chord Track",
@@ -361,6 +363,7 @@ pub(crate) const MENUS: [(&str, &[&str]); 9] = [
 
 /// Entries that can show a check mark (see [`checked`]).
 pub(crate) const CHECKABLE: &[&str] = &[
+    "Show Hidden Tracks",
     "Show Tempo Track",
     "Show Marker Track",
     "Show Signature Track",
@@ -545,8 +548,11 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Rename Track" | "Assign Track Color…" | "Assign Track Icon…" => {
             p.tracks.get(p.selected_track).is_some()
         }
-        "Rename Selected Tracks…" | "Suggest Track Names…" => !p.tracks.is_empty(),
+        "Rename Selected Tracks…" => !p.tracks.is_empty(),
         "Configure Track Header…" | "Show Master Track" | "Show TrueMIDI" => true,
+        "Hide/Show Selected Tracks" => !p.tracks.is_empty(),
+        "Unhide All Tracks" => p.tracks.iter().any(|t| t.hidden),
+        "Show Hidden Tracks" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
@@ -728,6 +734,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Show Marker Track" => s.tracks.show_markers,
         "Show Signature Track" => s.tracks.show_signatures,
         "Show Master Track" => p.show_master_track,
+        "Show Hidden Tracks" => p.show_hidden,
         _ if Lang::from_native_name(label).is_some() => {
             Lang::from_native_name(label) == Some(i18n::current())
         }
@@ -765,14 +772,25 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         // Track > Rename Selected Tracks…: one pattern for every selected track, which is how
         // a folder of stems named after the song gets fixed in one go.
         "Rename Selected Tracks…" => s.bulk_rename = Some(track_dialogs::BulkRename::default()),
-        // Track > Suggest Track Names…: names from what each selected track holds (the words in
-        // its regions and files, else its instrument), shown for approval before they are
-        // written.
-        "Suggest Track Names…" => {
-            let tracks = s.tracks.selected_tracks(p);
-            s.smart_rename = Some(track_dialogs::suggest_track_names(p, &tracks));
-        }
         "Show Master Track" => p.show_master_track = !p.show_master_track,
+        // Track > Hide/Show Selected Tracks (Logic's H on each selected track): a hidden track
+        // still plays; it takes no room in the Tracks area until Show Hidden Tracks is on.
+        "Hide/Show Selected Tracks" => {
+            let picked = s.tracks.selected_tracks(p);
+            let picked = if picked.is_empty() { vec![p.selected_track] } else { picked };
+            let hide = picked.iter().any(|&i| p.tracks.get(i).is_some_and(|t| !t.hidden));
+            for i in picked {
+                if let Some(t) = p.tracks.get_mut(i) {
+                    t.hidden = hide;
+                }
+            }
+        }
+        "Unhide All Tracks" => {
+            for t in &mut p.tracks {
+                t.hidden = false;
+            }
+        }
+        "Show Hidden Tracks" => p.show_hidden = !p.show_hidden,
         "Show TrueMIDI" => s.show_truemidi_window = !s.show_truemidi_window,
         "Edit Groups…" => s.show_groups = true,
         // Window > Show Musical Typing (Cmd+K): the computer keyboard plays the selected
@@ -1466,7 +1484,7 @@ mod tests {
             "{:?}",
             (
                 content(p) == content(&Project::demo()),
-                p.tracks.len(),
+                (p.tracks.len(), p.show_hidden, p.tracks.iter().filter(|t| t.hidden).count()),
                 p.position_beats,
                 p.recording,
                 (s.show_mixer, s.show_library, s.show_inspector, s.show_lists),
@@ -1518,10 +1536,7 @@ mod tests {
                     s.track_dialog.is_some(),
                     p.tracks.get(p.selected_track).is_some_and(|t| t.rec),
                     (s.show_groups, s.typing.open, s.show_plugin_manager),
-                    (
-                        (s.bulk_rename.is_some(), s.smart_rename.is_some()),
-                        s.show_plugin_status,
-                    ),
+                    (s.bulk_rename.is_some(), s.show_plugin_status),
                 ),
                 (
                     s.tracks.show_tempo,

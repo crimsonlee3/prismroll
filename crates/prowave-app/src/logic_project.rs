@@ -71,6 +71,10 @@ pub struct Imported {
     pub automation_lanes: usize,
     /// Tracks that were muted in Logic and arrive muted.
     pub muted: Vec<String>,
+    /// MIDI regions muted in Logic (they arrive muted).
+    pub regions_muted: usize,
+    /// Tracks hidden in Logic (they arrive hidden).
+    pub hidden: Vec<String>,
     pub automation_points: usize,
     /// Automation the importer could not express, one line per lane with the reason. It is
     /// reported in the "Could not be placed" group rather than dropped: Logic holds more than
@@ -265,6 +269,18 @@ impl Imported {
             carried.push(format!(
                 "Muted as in Logic: {}",
                 self.muted.join(", ")
+            ));
+        }
+        if self.regions_muted > 0 {
+            carried.push(format!(
+                "Muted regions as in Logic: {}",
+                self.regions_muted
+            ));
+        }
+        if !self.hidden.is_empty() {
+            carried.push(format!(
+                "Hidden as in Logic: {}",
+                self.hidden.join(", ")
             ));
         }
         if self.automation_lanes > 0 {
@@ -742,6 +758,13 @@ fn quick_sampler_params(state: &[u8]) -> std::collections::HashMap<u16, i16> {
     out
 }
 
+/// Logic's own keyboard instruments, by the insert name the save keeps: Studio Piano saves as
+/// `Piano`, Vintage Electric Piano as `Vintage EP`/`Vintage Electric Piano`.
+fn is_logic_keys(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n == "piano" || n.starts_with("studio piano") || n.starts_with("vintage e")
+}
+
 /// Puts the track's instrument slot on the track: an Audio Unit that is installed runs as our
 /// instrument plug-in; a named kit becomes our Drum Machine (its samples on the pads) and a
 /// single-sample instrument our Quick Sampler. What was substituted, and what could not be, is
@@ -875,6 +898,28 @@ fn apply_instrument(
             None => out.instruments.push(format!(
                 "{track_name}: Quick Sampler \"{label}\" has no sample in the bundle, kept the default synth"
             )),
+        }
+    } else if samples.is_empty() && is_logic_keys(&insert.name) {
+        // Logic's own keyboard instruments (Studio Piano, Vintage Electric Piano): the nearest
+        // built-in Pro Wave instrument plays the part, so the track is heard, not a beep synth.
+        let electric = {
+            let hay = format!("{} {} {}", insert.name, insert.preset, track_name).to_ascii_lowercase();
+            ["electric", "rhodes", "wurli", "e-piano", "e piano", "vintage", " ep"]
+                .iter()
+                .any(|k| hay.contains(k))
+        };
+        if electric {
+            p.tracks[ti].epiano = Some(crate::model::EPianoUse::default());
+            out.instruments.push(format!(
+                "{track_name} → Electric Piano (stand-in for Logic's \"{}\")",
+                insert.name.trim()
+            ));
+        } else {
+            p.tracks[ti].category = Some("Piano");
+            out.instruments.push(format!(
+                "{track_name} → Piano patch (stand-in for Logic's \"{}\")",
+                insert.name.trim()
+            ));
         }
     } else if samples.is_empty() {
         out.instruments.push(format!(
@@ -1273,6 +1318,11 @@ pub fn import_with_catalog(
         out.tracks += 1;
         // Logic's track Mute (the strip's M button) carries: a part muted so the rest can be
         // heard stays muted.
+        // Logic's Hide (H) carries too: the track arrives hidden.
+        if track.hidden {
+            p.tracks[ti].hidden = true;
+            out.hidden.push(p.tracks[ti].name.clone());
+        }
         if strip.is_some_and(|strip| strip.muted) {
             p.tracks[ti].mute = true;
             out.muted.push(p.tracks[ti].name.clone());
@@ -1320,8 +1370,15 @@ pub fn import_with_catalog(
                 folder: None,
                 generated: None,
                 audio: None,
-                params: RegionParams::default(),
+                // Logic's region Mute carries: the region stays, silent, as in Logic.
+                params: RegionParams {
+                    mute: region.muted,
+                    ..RegionParams::default()
+                },
             });
+            if region.muted {
+                out.regions_muted += 1;
+            }
         }
         for region in &track.audio {
             out.audio_regions += 1;

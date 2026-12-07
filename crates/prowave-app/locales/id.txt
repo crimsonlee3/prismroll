@@ -1521,3 +1521,6 @@ Retune Speed = Kecepatan Retune
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Nyanyikan atau putar trek beberapa detik: kunci nada dan tangga nada diatur dari not yang terdengar.
 Voice = Suara
 Came across = Terbawa
+Hide/Show Selected Tracks = Sembunyikan/Tampilkan Trek Terpilih
+Unhide All Tracks = Tampilkan Semua Trek
+Show Hidden Tracks = Tampilkan Trek Tersembunyi

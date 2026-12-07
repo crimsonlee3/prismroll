@@ -1521,3 +1521,6 @@ Retune Speed = Retune-Tempo
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = Singe oder spiele die Spur ein paar Sekunden: Tonart und Skala werden aus den gehörten Tönen gesetzt.
 Voice = Stimme
 Came across = Übernommen
+Hide/Show Selected Tracks = Ausgewählte Spuren aus-/einblenden
+Unhide All Tracks = Alle Spuren einblenden
+Show Hidden Tracks = Ausgeblendete Spuren zeigen

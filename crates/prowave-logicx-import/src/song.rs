@@ -132,6 +132,10 @@ pub struct MidiRegion {
     pub color: u8,
     pub notes: Vec<Note>,
     pub controls: Vec<Control>,
+    /// Logic's region Mute (Ctrl+M): the byte 0x4e past the region record's padded name is
+    /// 1. Measured on `PR-Mute` (one region muted between two saves); across Carey Cupid and
+    /// My Sins it is only ever 0 or 1 there.
+    pub muted: bool,
 }
 
 /// An audio region: where it sits and the part of its file it plays.
@@ -392,6 +396,10 @@ pub struct Track {
     pub channel: u32,
     pub midi: Vec<MidiRegion>,
     pub audio: Vec<AudioRegion>,
+    /// Hidden with Logic's Hide (H) button: arrange row byte 0x27, bit 0x04. Measured on
+    /// `PR-Mute`: hiding one track between two saves set that bit on its row alone (0x26, 0x4c
+    /// and 0x4f moved with the track selection).
+    pub hidden: bool,
 }
 
 /// The musical content of a project.
@@ -509,7 +517,11 @@ fn event_size(body: &[u8], i: usize) -> Option<usize> {
             Some(n)
         }
         0x20 | 0x24 => Some(80),
-        s if matches!(s & 0xF0, 0x80 | 0xA0 | 0xB0 | 0xD0 | 0xE0) || (0x50..=0x57).contains(&s) => {
+        // `0xC0` is a program change: Logic writes one at the head of a region played on a
+        // channel with a patch (Carey Cupid's keys, choir and guitar), 16 bytes like the rest.
+        s if matches!(s & 0xF0, 0x80 | 0xA0 | 0xB0 | 0xC0 | 0xD0 | 0xE0)
+            || (0x50..=0x57).contains(&s) =>
+        {
             Some(16)
         }
         _ => None,
@@ -528,8 +540,11 @@ fn region_content(body: &[u8]) -> (Vec<Note>, Vec<Control>) {
         if body.get(i..i + 16) == Some(&TAIL[..]) {
             break;
         }
+        // A line with no known size is stepped over, one 16-byte line at a time: stopping
+        // there emptied every region that held one before its notes.
         let Some(size) = event_size(body, i).filter(|s| i + s <= body.len()) else {
-            break;
+            i += 16;
+            continue;
         };
         let status = body[i];
         let tick = u32_at(body, i + 4)
@@ -1380,7 +1395,7 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
     // The arrange rows, in order (row type 1 = a track; 3 = the master track, skipped).
     // The row's channel index (`u32` at +0x2a) is the Environment channel the track drives;
     // its slot is that index >> 16. It is the track's identity against the mixer strips.
-    let mut rows: Vec<(u16, u8, u32)> = recs
+    let mut rows: Vec<(u16, u8, u32, bool)> = recs
         .iter()
         .filter(|r| &r.tag == b"karT" && r.idx() == ARRANGE)
         .filter(|r| u16_at(r.raw, 0x14) == Some(0))
@@ -1389,14 +1404,15 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
                 .map(|index| index >> 16)
                 .filter(|slot| *slot != 0)
                 .or_else(|| u32_at(r.raw, 0x2c).map(|slot| slot & 0xffff))?;
-            Some((u16_at(r.raw, 0x12)?, *r.raw.get(0x24)?, channel))
+            let hidden = r.raw.get(0x27).is_some_and(|byte| byte & 0x04 != 0);
+            Some((u16_at(r.raw, 0x12)?, *r.raw.get(0x24)?, channel, hidden))
         })
         .collect();
     rows.sort_by_key(|r| r.0);
     rows.truncate(MAX_TRACKS);
     let mut tracks: Vec<Option<Track>> = rows
         .iter()
-        .map(|&(ordinal, row_type, channel)| {
+        .map(|&(ordinal, row_type, channel, hidden)| {
             (row_type == 1).then(|| Track {
                 name: strip_names
                     .get(&channel)
@@ -1406,6 +1422,7 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
                 channel,
                 midi: Vec::new(),
                 audio: Vec::new(),
+                hidden,
             })
         })
         .collect();
@@ -1425,9 +1442,10 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
             continue;
         };
         let color = r.raw.get(end + 9).copied().unwrap_or(0);
+        let muted = r.raw.get(end + 0x4e) == Some(&1);
         region_by_idx
             .entry(r.idx())
-            .or_insert((name, length, color));
+            .or_insert((name, length, color, muted));
     }
     let content_of = |idx: u32| {
         recs.iter()
@@ -1477,7 +1495,7 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
                         // `idx = child << 18`. (`+0x10` is the channel object, not a link.)
                         let child = u32_at(body, i + 0x20).unwrap_or(0) / 4;
                         if let Some(idx) = child.checked_mul(0x40000) {
-                            if let Some((name, length, color)) = region_by_idx.get(&idx) {
+                            if let Some((name, length, color, muted)) = region_by_idx.get(&idx) {
                                 let (notes, controls) = content_of(idx);
                                 track.midi.push(MidiRegion {
                                     name: name.clone(),
@@ -1486,6 +1504,7 @@ pub fn read_song(data: &[u8]) -> Result<Song, SongError> {
                                     color: *color,
                                     notes,
                                     controls,
+                                    muted: *muted,
                                 });
                             }
                         }
@@ -1567,6 +1586,29 @@ fn audio_region(region: Option<&Record>, file: Option<&Record>, start: u32) -> O
 
 #[cfg(test)]
 mod tests {
+    /// A region whose first event is a program change (`0xC0`, Logic writes one at the head
+    /// of a region on a channel with a patch) keeps its notes: the reader stopped at it and
+    /// Carey Cupid's keys, choir and guitar regions arrived empty.
+    #[test]
+    fn a_program_change_at_the_head_of_a_region_keeps_its_notes() {
+        let mut body = vec![0u8; 16];
+        body[0] = 0xC0;
+        let mut note = vec![0u8; 32];
+        note[0] = 0x90;
+        note[0x0c] = 60;
+        note[0x0b] = 100;
+        body.extend_from_slice(&note);
+        let mut unknown = vec![0u8; 16];
+        unknown[0] = 0x07; // a line this reader has no size for: stepped over
+        body.extend_from_slice(&unknown);
+        let mut second = note.clone();
+        second[0x0c] = 64;
+        body.extend_from_slice(&second);
+        body.extend_from_slice(&TAIL);
+        let (notes, _) = region_content(&body);
+        assert_eq!(notes.iter().map(|n| n.pitch).collect::<Vec<_>>(), vec![60, 64]);
+    }
+
     use super::*;
 
     /// A hand-written stock-plug-in `UCuA` payload: name at +0x78, `GAME` at +0x84, and a

@@ -2381,6 +2381,7 @@ mod tests {
             height: 1.0,
             indent: 0,
             folded: false,
+            hidden: false,
             icon: None,
             vca: None,
             midi_port: None,

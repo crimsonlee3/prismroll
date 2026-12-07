@@ -982,6 +982,9 @@ pub struct Track {
     pub indent: u8,
     /// A `Folder` track whose tracks are hidden in the Tracks area.
     pub folded: bool,
+    /// Hidden (Track > Hide Track, Logic's H): takes no room in the Tracks area while the
+    /// project hides hidden tracks; it still plays.
+    pub hidden: bool,
     /// The `Vca` track (its index in the project) that moves this track's level, if any.
     pub vca: Option<usize>,
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
@@ -1313,6 +1316,7 @@ impl Track {
             height: 1.0,
             indent: 0,
             folded: false,
+            hidden: false,
             vca: None,
             midi_port: None,
             soundfont: None,
@@ -1496,6 +1500,8 @@ pub struct Project {
     /// arrangement order, then the buses, then Stereo Out and Master. Only the strips moved
     /// are listed once the user has arranged any, and every track appears exactly once.
     pub mixer_order: Vec<MixerSlot>,
+    /// Hidden tracks shown in the Tracks area (Logic's H button). Off: they take no room.
+    pub show_hidden: bool,
 }
 
 /// One strip of the Mixer, in the order it is shown: a track (a Bus/Aux is a track too), the
@@ -1588,6 +1594,7 @@ impl Project {
             height: 1.0,
             indent: 0,
             folded: false,
+            hidden: false,
             vca: None,
             midi_port: None,
             soundfont: None,
@@ -1661,6 +1668,7 @@ impl Project {
             height: 1.0,
             indent: 0,
             folded: false,
+            hidden: false,
             vca: None,
             midi_port: None,
             soundfont: None,
@@ -1769,6 +1777,7 @@ impl Project {
             show_master_track: false,
             header_hidden: Vec::new(),
             mixer_order: Vec::new(),
+            show_hidden: false,
             tempo_ramp: false,
             groove_onsets: Default::default(),
             groove_key: 0,
@@ -2583,8 +2592,12 @@ impl Project {
         }
     }
 
-    /// Whether track `i` is hidden because a folder around it is folded.
+    /// Whether track `i` takes no room in the Tracks area: a folder around it is folded, or
+    /// it is hidden (Hide) and the project is not showing hidden tracks.
     pub fn hidden_by_fold(&self, i: usize) -> bool {
+        if self.tracks[i].hidden && !self.show_hidden {
+            return true;
+        }
         let mut level = self.tracks[i].indent;
         for j in (0..i).rev() {
             let t = &self.tracks[j];

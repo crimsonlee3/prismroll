@@ -56,22 +56,24 @@ fn main() {
     }
     for (i, t) in song.tracks.iter().enumerate() {
         println!(
-            "track {i}: name={:?} channel={} kind={:?} midi={} audio={}",
+            "track {i}: name={:?} channel={} kind={:?} midi={} audio={}{}",
             t.name,
             t.channel,
             t.kind,
             t.midi.len(),
-            t.audio.len()
+            t.audio.len(),
+            if t.hidden { " hidden" } else { "" }
         );
         for r in &t.midi {
             let pitches: Vec<u8> = r.notes.iter().take(12).map(|n| n.pitch).collect();
             println!(
-                "  midi {:?} start={} len={} notes={} pitches={:?}",
+                "  midi {:?} start={} len={} notes={} pitches={:?}{}",
                 r.name,
                 r.start,
                 r.length,
                 r.notes.len(),
-                pitches
+                pitches,
+                if r.muted { " MUTED" } else { "" }
             );
         }
         for r in &t.audio {

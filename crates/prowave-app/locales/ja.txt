@@ -1521,3 +1521,6 @@ Retune Speed = リチューンスピード
 Sing or play the track for a few seconds: the key and scale are set from the notes heard. = トラックを数秒歌うか再生してください。聴こえた音からキーとスケールが設定されます。
 Voice = 声域
 Came across = 引き継がれた項目
+Hide/Show Selected Tracks = 選択したトラックを隠す/表示
+Unhide All Tracks = すべてのトラックを再表示
+Show Hidden Tracks = 隠したトラックを表示
