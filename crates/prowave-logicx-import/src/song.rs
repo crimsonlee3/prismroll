@@ -357,6 +357,10 @@ pub struct Strip {
     pub aux_bus: Option<u16>,
     /// The strip's sends, strongest slot first (Logic's own slot order).
     pub sends: Vec<Send>,
+    /// The strip's Mute button (`OCuA` payload +0x5a, bit 0). Measured by saving one project
+    /// twice in Logic 11.2, the second time with one track's M on: that byte alone flipped
+    /// 0 -> 1 on that track's strip (`PR-Mute`).
+    pub muted: bool,
 }
 
 impl Strip {
@@ -992,6 +996,7 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
                 output: u16_at(payload, 0x5c).unwrap_or(0),
                 aux_bus,
                 sends: sends.get(&ordinal).cloned().unwrap_or_default(),
+                muted: payload.get(0x5a).is_some_and(|byte| byte & 1 != 0),
             })
         })
         .collect();

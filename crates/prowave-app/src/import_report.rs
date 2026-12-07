@@ -138,6 +138,7 @@ mod tests {
             ],
             automation_lanes: 2,
             automation_points: 5,
+            muted: Vec::new(),
             automation_unplaced: vec![
                 "Track \"Pad\": insert 1 \"Channel EQ\" parameter 32 (2 points) not imported"
                     .into(),

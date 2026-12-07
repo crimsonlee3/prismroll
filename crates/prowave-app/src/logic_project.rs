@@ -69,6 +69,8 @@ pub struct Imported {
     /// Automation lanes carried into the tracks (the strip fader and the pan knob), and how
     /// many points they hold.
     pub automation_lanes: usize,
+    /// Tracks that were muted in Logic and arrive muted.
+    pub muted: Vec<String>,
     pub automation_points: usize,
     /// Automation the importer could not express, one line per lane with the reason. It is
     /// reported in the "Could not be placed" group rather than dropped: Logic holds more than
@@ -259,6 +261,12 @@ impl Imported {
         // that landed. A carried lane used to be silent — the report only spoke about the ones
         // it could not place (QC, phase pass 2).
         let mut carried = self.stock_settings.clone();
+        if !self.muted.is_empty() {
+            carried.push(format!(
+                "Muted as in Logic: {}",
+                self.muted.join(", ")
+            ));
+        }
         if self.automation_lanes > 0 {
             carried.push(format!(
                 "Automation: {}, {} carried",
@@ -1263,6 +1271,12 @@ pub fn import_with_catalog(
         };
         channels.push((track.channel, ti));
         out.tracks += 1;
+        // Logic's track Mute (the strip's M button) carries: a part muted so the rest can be
+        // heard stays muted.
+        if strip.is_some_and(|strip| strip.muted) {
+            p.tracks[ti].mute = true;
+            out.muted.push(p.tracks[ti].name.clone());
+        }
         for region in &track.midi {
             out.regions += 1;
             if let Some(index) = explicit_region_colour(region.color) {
@@ -1499,6 +1513,10 @@ pub fn import_with_catalog(
             p.tracks[ti].name = strip.name.trim().to_string();
         }
         let name = p.tracks[ti].name.clone();
+        if strip.muted {
+            p.tracks[ti].mute = true;
+            out.muted.push(name.clone());
+        }
         apply_routing(
             p,
             ti,

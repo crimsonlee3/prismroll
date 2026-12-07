@@ -44,13 +44,14 @@ fn main() {
             .map(|send| format!("slot{}→bus{}@{}", send.slot, send.bus, send.level_byte))
             .collect();
         println!(
-            "strip {i}: name={:?} kind={:?} channel={:?} aux_bus={:?} sends=[{}] inserts={}",
+            "strip {i}: name={:?} kind={:?} channel={:?} aux_bus={:?} sends=[{}] inserts={} muted={}",
             s.name,
             s.kind,
             s.channel,
             s.aux_bus,
             sends.join(", "),
-            s.inserts.len()
+            s.inserts.len(),
+            s.muted
         );
     }
     for (i, t) in song.tracks.iter().enumerate() {
