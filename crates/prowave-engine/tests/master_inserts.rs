@@ -70,5 +70,10 @@ fn the_master_chain_filters_the_mix_and_follows_settings() {
     // Replacing the chain hands the old one back to be freed off the audio thread.
     assert!(tx.push(Command::SetMasterInserts(Box::default())).is_ok());
     rms(&mut core, 256);
-    assert!(matches!(grx.pop(), Ok(Garbage::Chain(_))));
+    // (The first chain's install returned an empty slot token ahead of it.)
+    let mut back = grx.pop();
+    while matches!(back, Ok(Garbage::Empty)) {
+        back = grx.pop();
+    }
+    assert!(matches!(back, Ok(Garbage::Chain(_))));
 }

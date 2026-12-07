@@ -60,6 +60,13 @@ const BATCH_FRAMES: usize = 1024;
 /// The most threads the strips run on, the audio thread included.
 pub const MAX_PROCESSING_THREADS: usize = 8;
 
+/// How long a strip's chain must have had silent input and silent output before it sleeps:
+/// past any reverb or delay tail (measured on the output itself) and longer than a delay
+/// compensation line, so nothing that is still sounding is cut.
+const QUIET_FRAMES: u32 = 16_384;
+/// Below this a sample counts as silence (-140 dBFS).
+const SILENCE: f64 = 1e-7;
+
 /// The smallest batch worth spreading over threads (below it the wake-ups cost more than the
 /// work). Automation no longer splits a batch (its updates are marks inside it), so a 64- or
 /// 128-frame device buffer runs its strips on every core, as Logic does.
@@ -948,6 +955,12 @@ pub enum Garbage {
     SoundFont(Box<SfPlayer>),
     /// A finished bounce's capture sink, handed back to the UI thread to be dropped there.
     Capture(Box<CaptureSink>),
+    /// Nothing was replaced (the first chain, delay or input of a strip), but the command
+    /// still reserved a return slot: this gives it back. Without it every first-time state
+    /// leaked one of the 32 slots, and a project of more than a few tracks used them all up
+    /// while it loaded; from then on every chain, delay, song and automation update was
+    /// refused and retried every frame (the idle CPU and the "queue full" log, 7 Dec 2026).
+    Empty,
 }
 
 /// What the engine shows the UI after each audio block: the playhead, the transport and the
@@ -1432,6 +1445,12 @@ pub struct EngineCore {
     track_lr: Vec<f64>,
     track_pk_r: Vec<f32>,
     track_audible: Vec<bool>,
+    /// Frames a strip's chain has had silent input and given silent output, running total.
+    /// Past [`QUIET_FRAMES`] its chain is not run while its input stays silent (Logic does not
+    /// spend a plug-in's time on silence either); the first non-zero sample wakes it.
+    quiet_frames: Vec<u32>,
+    /// This batch: the strip was asleep (its row stays silent, its chain and mix are skipped).
+    asleep: Vec<bool>,
     track_patch: Vec<SynthPatch>,
     track_external: Vec<bool>,
     /// Tracks whose instrument is **off** (Q18): their notes are not played, while their
@@ -1746,6 +1765,8 @@ impl EngineCore {
             track_lr: vec![0.0; MAX_TRACKS],
             track_pk_r: vec![0.0; MAX_TRACKS],
             track_audible: vec![true; MAX_TRACKS],
+            quiet_frames: vec![0; MAX_TRACKS],
+            asleep: vec![false; MAX_TRACKS],
             instrument_off: vec![false; MAX_TRACKS],
             track_patch: vec![SynthPatch::default(); MAX_TRACKS],
             track_external: vec![false; MAX_TRACKS],
@@ -1876,7 +1897,7 @@ impl EngineCore {
             jobs.clear();
             for k in 0..n {
                 let t = self.complex[k] as usize;
-                if self.analyzer_on[t] || !self.track_audible[t] {
+                if self.analyzer_on[t] || !self.track_audible[t] || self.asleep[t] {
                     // Done on the audio thread already (`chain_pass`), or not heard (muted, or
                     // another track soloed): its row stays silent and its chain is not run.
                     continue;
@@ -2450,6 +2471,11 @@ impl EngineCore {
             xl = 0.0;
             xr = 0.0;
         }
+        // Asleep: silent input, and its tail died long ago. Nothing to run or mix.
+        let silent_in = xl.abs() < SILENCE && xr.abs() < SILENCE;
+        if silent_in && self.quiet_frames[t] >= QUIET_FRAMES && !self.analyzer_on[t] {
+            return;
+        }
         // The effects work in 32 bits.
         let (mut xl, mut xr) = (xl as f32, xr as f32);
         let target = self.analyzer_target[t];
@@ -2465,6 +2491,11 @@ impl EngineCore {
         }
         if let Some(pdc) = self.pdc[t].as_mut() {
             (xl, xr) = pdc.delay_before(xl, xr);
+        }
+        if silent_in && f64::from(xl.abs()) < SILENCE && f64::from(xr.abs()) < SILENCE {
+            self.quiet_frames[t] = self.quiet_frames[t].saturating_add(1);
+        } else {
+            self.quiet_frames[t] = 0;
         }
         self.mix_after(t, xl as f64, xr as f64, out);
     }
@@ -2722,9 +2753,10 @@ impl EngineCore {
                     if let Some(f) = feed.as_mut() {
                         f.set_output_rate(self.sr);
                     }
-                    if let Some(old) = std::mem::replace(&mut self.input, feed) {
-                        let _ = self.trash.push(Garbage::Input(old));
-                    }
+                    let _ = self.trash.push(match std::mem::replace(&mut self.input, feed) {
+                        Some(old) => Garbage::Input(old),
+                        None => Garbage::Empty,
+                    });
                 }
                 Command::SetMonitors { tracks, count } => {
                     self.monitors = tracks;
@@ -2942,9 +2974,10 @@ impl EngineCore {
                     if t < MAX_TRACKS {
                         chain.set_plugin_block(self.block_for(t));
                         let old = self.chains[t].replace(chain);
-                        if let Some(old) = old {
-                            let _ = self.trash.push(Garbage::Chain(old));
-                        }
+                        let _ = self.trash.push(match old {
+                            Some(old) => Garbage::Chain(old),
+                            None => Garbage::Empty,
+                        });
                         self.shown.gain_reduction[t] = 0.0;
                         self.sort_strips();
                     } else {
@@ -2954,9 +2987,10 @@ impl EngineCore {
                 Command::SetPdc { track, pdc } => {
                     let t = track as usize;
                     if t < MAX_TRACKS {
-                        if let Some(old) = self.pdc[t].replace(pdc) {
-                            let _ = self.trash.push(Garbage::Pdc(old));
-                        }
+                        let _ = self.trash.push(match self.pdc[t].replace(pdc) {
+                            Some(old) => Garbage::Pdc(old),
+                            None => Garbage::Empty,
+                        });
                         self.sort_strips();
                     } else {
                         let _ = self.trash.push(Garbage::Pdc(pdc));
@@ -2964,9 +2998,10 @@ impl EngineCore {
                 }
                 Command::SetMasterInserts(mut chain) => {
                     chain.set_plugin_block(PLUGIN_BLOCK);
-                    if let Some(old) = self.master_chain.replace(chain) {
-                        let _ = self.trash.push(Garbage::Chain(old));
-                    }
+                    let _ = self.trash.push(match self.master_chain.replace(chain) {
+                        Some(old) => Garbage::Chain(old),
+                        None => Garbage::Empty,
+                    });
                 }
                 Command::SetConvolver { track, slot, conv } => {
                     let chain = if track == MASTER_TRACK {
@@ -3877,7 +3912,51 @@ impl EngineCore {
     /// The complex strips' effects a block at a time. The chain already works on blocks
     /// ([`Chain::process_block`]); the delay compensation `before` the fader is a per-sample
     /// line and runs here in sample order, then the result is what the mix folds.
+    /// Which complex strips sleep this batch: silent input and long-silent output.
+    fn plan_sleep(&mut self, frames: usize) {
+        for k in 0..self.complex.len() {
+            let t = self.complex[k] as usize;
+            let base = t * BATCH_FRAMES;
+            let silent_in = self.src_l[base..base + frames]
+                .iter()
+                .chain(self.src_r[base..base + frames].iter())
+                .all(|x| x.abs() < SILENCE);
+            self.asleep[t] = silent_in && self.quiet_frames[t] >= QUIET_FRAMES && !self.analyzer_on[t];
+            if !silent_in {
+                self.quiet_frames[t] = 0;
+            }
+        }
+    }
+
+    /// After the chains ran: a strip whose input was silent and whose output was silent this
+    /// batch counts towards sleeping.
+    fn note_quiet(&mut self, frames: usize) {
+        for k in 0..self.complex.len() {
+            let t = self.complex[k] as usize;
+            if self.asleep[t] {
+                continue;
+            }
+            let base = t * BATCH_FRAMES;
+            let silent_out = self.src_l[base..base + frames]
+                .iter()
+                .chain(self.src_r[base..base + frames].iter())
+                .all(|x| x.abs() < SILENCE);
+            // `plan_sleep` zeroed the count on loud input; silent output keeps counting.
+            if silent_out {
+                self.quiet_frames[t] = self.quiet_frames[t].saturating_add(frames as u32);
+            } else {
+                self.quiet_frames[t] = 0;
+            }
+        }
+    }
+
     fn chain_pass(&mut self, frames: usize) {
+        self.plan_sleep(frames);
+        self.chain_pass_inner(frames);
+        self.note_quiet(frames);
+    }
+
+    fn chain_pass_inner(&mut self, frames: usize) {
         // An open analyzer taps its strip per sample on the audio thread; every other strip
         // still goes to the pool (a plug-in window open no longer makes the mix single-core).
         if self.pool.is_some() && frames >= PARALLEL_MIN_FRAMES && self.complex.len() >= 2 {
@@ -3894,7 +3973,7 @@ impl EngineCore {
             let t = self.complex[k] as usize;
             // A strip nobody can hear (muted, or another track soloed) costs nothing: its
             // chain is not run. That is what makes Solo light, as in Logic.
-            if self.track_audible[t] {
+            if self.track_audible[t] && !self.asleep[t] {
                 self.chain_strip(t, frames);
             }
         }
@@ -3995,7 +4074,10 @@ impl EngineCore {
             }
             for k in 0..self.complex.len() {
                 let t = self.complex[k] as usize;
-                self.mix_complex(t, i, &mut out);
+                // An asleep strip's row is silent and its tails have died: nothing to mix.
+                if !self.asleep[t] {
+                    self.mix_complex(t, i, &mut out);
+                }
             }
             if !self.aux.is_empty() {
                 let aux_started = std::time::Instant::now();
@@ -4878,6 +4960,40 @@ mod tests {
         }
         assert!(peaks[3] < peaks[0] * 0.5, "the note fades: {peaks:?}");
         assert!(peaks[7] < 0.001, "the note is released: {peaks:?}");
+    }
+
+    /// Every command that retires state hands exactly one item back, even when there was no
+    /// old state (the first chain or delay of a strip): the UI's 32 return slots are counted on
+    /// that, and a project of many tracks used them all up while loading.
+    #[test]
+    fn first_time_state_still_returns_a_slot() {
+        let (mut e, mut tx, mut garbage) = rig_with_garbage();
+        let mut buf = vec![0.0f32; 64 * 2];
+        let mut returned = 0;
+        for round in 0..4 {
+            for t in 0..8u16 {
+                let track = round * 8 + t;
+                assert!(tx
+                    .push(Command::SetPdc {
+                        track,
+                        pdc: Box::new(Pdc::new(64, 0)),
+                    })
+                    .is_ok());
+            }
+            e.process(&mut buf);
+            while garbage.pop().is_ok() {
+                returned += 1;
+            }
+        }
+        assert_eq!(returned, 32, "one item back per first-time delay");
+        assert!(tx
+            .push(Command::SetInserts {
+                track: 40,
+                chain: Box::new(Chain::new(Vec::new())),
+            })
+            .is_ok());
+        e.process(&mut buf);
+        assert!(matches!(garbage.pop(), Ok(Garbage::Empty)), "the first chain returns its slot");
     }
 
     #[test]
