@@ -109,6 +109,8 @@ struct State {
     gl: Rc<RefCell<GlOverlay>>,
     overlay_wait: u32,
     last_selected: i32,
+    /// The loading panel stays up until the project's plug-ins have started, or this time.
+    loading_until: Option<std::time::Instant>,
     overlay_rects: Vec<egui::Rect>,
     overlay_popup_open: bool,
     /// The Slint dock (tab, shown) last frame, to tell which side moved it.
@@ -806,65 +808,52 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
 /// 0 imported, 1 partial, 2 failed — from the section title the importer gives (it orders them
 /// "did not come across", "came across differently", "came across whole"). Team F: give the
 /// importer a status per line instead of guessing from words.
-/// How a section title reads on its own (used when a line says nothing either way).
-fn report_level(text: &str) -> i32 {
-    let t = text.to_lowercase();
-    if ["could not", "failed", "unmatched", "unplaced", "missing"].iter().any(|k| t.contains(k)) {
-        2
-    } else if ["different version", "intel-only", "routing"].iter().any(|k| t.contains(k)) {
-        1
-    } else if t.contains("audio") || t.contains("samples") {
-        // The Audio and Samples sections list only what was not found.
-        2
-    } else {
-        0
-    }
+thread_local! {
+    /// A report row's "Show track" asks the main window to select a track by name; the UI
+    /// timer picks it up (the report window has no handle on the project).
+    static REPORT_SHOW_TRACK: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// One report line's outcome: 0 came across (green), 1 came across in part or as a stand-in
-/// (yellow), 2 did not come across (red). The line decides; its section is only the fallback,
-/// so an Instruments section shows its loaded samplers in green beside the ones that fell back
-/// to the default synth in red.
-fn report_line_level(section: &str, line: &str) -> i32 {
-    let t = line.to_lowercase();
-    const RED: [&str; 13] = [
-        "not installed",
-        "kept the default",
-        "no sample",
-        "not found",
-        "not imported",
-        "could not",
-        "nothing hears",
-        "no built-in",
-        "not mapped",
-        "ignored",
-        "failed",
-        "did not",
-        "missing",
-    ];
-    const YELLOW: [&str; 12] = [
-        "stand-in",
-        "different version",
-        "approximat",
-        "substitut",
-        "instead",
-        "post-fader",
-        "not decoded",
-        "rosetta",
-        "intel",
-        "partly",
-        "partial",
-        "placed as",
-    ];
-    if RED.iter().any(|k| t.contains(k)) {
-        2
-    } else if YELLOW.iter().any(|k| t.contains(k)) {
-        1
-    } else if t.contains('\u{2192}') || t.contains("carried") || t.contains("bound to") {
-        0
+/// One report line split the way the R3 report shows it: a title, the track it is on (when the
+/// line starts with one), the reason, and the action its button offers.
+fn report_row(section: &str, line: &str, level: i32, id: i32) -> (ReportLine, Option<String>) {
+    // "Track: what happened (why)" or "Track → result" or a plain sentence.
+    let (track, rest) = match line.split_once(": ") {
+        Some((t, r)) if !t.contains('→') && t.len() <= 80 => (t.trim().to_string(), r.trim().to_string()),
+        _ => (String::new(), line.trim().to_string()),
+    };
+    let (title, track, reason) = if rest.contains('\u{2192}') && track.is_empty() {
+        // "Name → Quick Sampler (file.wav)": the track is the part before the arrow.
+        let (name, result) = rest.split_once('\u{2192}').unwrap_or((&rest, ""));
+        (result.trim().to_string(), name.trim().to_string(), String::new())
+    } else if let Some((head, tail)) = rest.split_once(" (") {
+        (head.trim().to_string(), track, tail.trim_end_matches(')').trim().to_string())
+    } else if let Some((head, tail)) = rest.split_once(", ") {
+        (head.trim().to_string(), track, tail.trim().to_string())
     } else {
-        report_level(section)
-    }
+        (rest, track, String::new())
+    };
+    let title = if title.is_empty() { section.to_string() } else { title };
+    let lower = line.to_lowercase();
+    let action = if level == 0 || track.is_empty() {
+        ""
+    } else if lower.contains("not installed") {
+        "Replace with…"
+    } else {
+        "Show track"
+    };
+    let target = (!action.is_empty()).then(|| track.clone());
+    (
+        ReportLine {
+            title: title.into(),
+            track: track.into(),
+            reason: reason.into(),
+            level,
+            action: action.into(),
+            id,
+        },
+        target,
+    )
 }
 
 fn open_import_report(name: &str, keep: &mut Vec<ImportReportWindow>, look: i32) {
@@ -872,25 +861,33 @@ fn open_import_report(name: &str, keep: &mut Vec<ImportReportWindow>, look: i32)
     let Ok(w) = ImportReportWindow::new() else { return };
     apply_look_report(&w, look);
     let (mut counts, mut rows) = ([0i32; 3], Vec::new());
+    let mut targets: Vec<Option<String>> = Vec::new();
+    let mut text = format!("{name}\n{headline}");
     for (title, lines) in sections {
         // Each line coloured by its own outcome, the failures first, then the partial ones,
         // then what came across; the section's square takes its worst line's colour.
         let mut marked: Vec<(i32, String)> =
-            lines.into_iter().map(|l| (report_line_level(&title, &l), l)).collect();
+            lines.into_iter().map(|l| (crate::import_report::line_level(&title, &l), l)).collect();
         marked.sort_by_key(|(level, _)| std::cmp::Reverse(*level));
         let level = marked.first().map_or(0, |(level, _)| *level);
-        for (l, _) in &marked {
+        let mut sec = [0i32; 3];
+        text.push_str(&format!("\n\n{title}"));
+        let mut lines = Vec::new();
+        for (l, line) in &marked {
             counts[*l as usize] += 1;
+            sec[*l as usize] += 1;
+            text.push_str(&format!("\n  [{}] {line}", ["ok", "partial", "failed"][*l as usize]));
+            let (row, target) = report_row(&title, line, *l, targets.len() as i32);
+            targets.push(target);
+            lines.push(row);
         }
         rows.push(ReportSection {
             title: title.into(),
             level,
-            lines: ModelRc::new(VecModel::from(
-                marked
-                    .into_iter()
-                    .map(|(level, l)| ReportLine { text: l.into(), level })
-                    .collect::<Vec<_>>(),
-            )),
+            lines: ModelRc::new(VecModel::from(lines)),
+            ok: sec[0],
+            part: sec[1],
+            fail: sec[2],
         });
     }
     // The sections with something that did not come across lead.
@@ -901,6 +898,40 @@ fn open_import_report(name: &str, keep: &mut Vec<ImportReportWindow>, look: i32)
     w.set_part_count(counts[1]);
     w.set_fail_count(counts[2]);
     w.set_sections(ModelRc::new(VecModel::from(rows)));
+    // Problems first when there are any (Review problems is the button for the rest).
+    w.set_filter(if counts[1] + counts[2] > 0 { 1 } else { 0 });
+    w.set_only_when_needed(crate::view_prefs::report_only_when_needed());
+    w.on_act(move |id| {
+        if let Some(Some(track)) = targets.get(id as usize) {
+            REPORT_SHOW_TRACK.with(|r| *r.borrow_mut() = Some(track.clone()));
+        }
+    });
+    let ww = w.as_weak();
+    w.on_copy_text(move || {
+        // macOS's own clipboard tool: no clipboard crate is linked here.
+        if let Ok(mut child) = std::process::Command::new("/usr/bin/pbcopy")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+        {
+            if let Some(stdin) = child.stdin.as_mut() {
+                use std::io::Write;
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+        let _ = ww;
+    });
+    let ww = w.as_weak();
+    w.on_close_report(move || {
+        if let Some(w) = ww.upgrade() {
+            let _ = w.hide();
+        }
+    });
+    w.on_set_only_when_needed(|on| crate::view_prefs::set_report_only_when_needed(on));
+    // A clean import opens no window when the user asked for that.
+    if counts[1] + counts[2] == 0 && crate::view_prefs::report_only_when_needed() {
+        return;
+    }
     let _ = w.show();
     keep.push(w);
 }
@@ -1678,6 +1709,30 @@ fn fill_recent(ui: &MainWindow, s: &State) {
 
 /// Opens a project by path in this window: loads it, resets the editor state and the engine,
 /// and fills the window. The same state `run` starts from.
+/// Opens a project behind the loading panel: the panel paints first ("Opening …"), then the
+/// file is read on the next turn of the event loop; the plug-ins' progress follows in the
+/// panel until every one has started (the UI timer, `loading_until`). Before this the window
+/// froze on the spinning wheel with no word of what it was doing.
+fn begin_open(st: &Rc<RefCell<State>>, ui: &MainWindow, path: PathBuf) {
+    let name = path
+        .file_stem()
+        .map_or_else(|| "project".into(), |s| s.to_string_lossy().to_string());
+    ui.set_loading_title(format!("Opening \u{201c}{name}\u{201d}").into());
+    ui.set_loading_detail("Reading the project…".into());
+    ui.set_loading_frac(-1.0);
+    ui.set_loading_on(true);
+    let st = st.clone();
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
+        if let Some(ui) = weak.upgrade() {
+            open_project_file(&st, &ui, path);
+            if let Ok(mut s) = st.try_borrow_mut() {
+                s.loading_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(90));
+            }
+        }
+    });
+}
+
 fn open_project_file(st: &Rc<RefCell<State>>, ui: &MainWindow, path: PathBuf) {
     let ctx = {
         let s = st.borrow();
@@ -2127,6 +2182,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         gl: Rc::new(RefCell::new(GlOverlay::default())),
         overlay_wait: 0,
         last_selected: -1,
+        loading_until: None,
         overlay_rects: Vec::new(),
         overlay_popup_open: false,
         last_dock: (-1, false),
@@ -2750,24 +2806,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             else {
                 return;
             };
-            let mut s = st.borrow_mut();
-            let (p, name, status) = load(Some(path), &s.ctx);
-            s.project = p;
-            s.holds.clear();
-            s.mute_all = None;
-            s.solo_all = None;
-            s.bypass_all = None;
-            s.disable_all = None;
-            s.disable_all_inst = None;
-            s.name = name.clone();
-            let (name2, look) = (name.clone(), s.look);
-            open_import_report(&name2, &mut s.reports, look);
             if let Some(ui) = weak.upgrade() {
-                ui.set_has_import_report(LAST_REPORT.with(|r| r.borrow().is_some()));
-                ui.set_project_name(name.into());
-                ui.set_status(status.into());
-                ui.set_selected(0);
-                ui.set_tracks(tracks_model(&s.project, 0));
+                begin_open(&st, &ui, path);
             }
         });
     }
@@ -3491,7 +3531,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 s.recent.paths().get(index.max(0) as usize).cloned()
             };
             if let (Some(path), Some(ui)) = (path, weak.upgrade()) {
-                open_project_file(&st, &ui, path);
+                begin_open(&st, &ui, path);
             }
         });
         let st = state.clone();
@@ -4234,6 +4274,19 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
     }
 
+    // ---- an insert's power button: one click bypasses it (the original strip's power)
+    {
+        let st = state.clone();
+        ui.on_insert_bypass(move |strip, slot| {
+            if let Ok(mut guard) = st.try_borrow_mut() {
+                let s = &mut *guard;
+                apply_insert_action(&mut s.project, strip, slot.max(0) as usize, 0);
+                s.tracks_dirty = true;
+                s.history.record(&s.project);
+            }
+        });
+    }
+
     // ---- insert rows: a vertical drag on a faceplate moves the insert up or down
     {
         let st = state.clone();
@@ -4668,6 +4721,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // ---- the frame loop: push to the engine, pull the playhead and the meters back
     let strips = Rc::new(VecModel::<StripData>::default());
     ui.set_strips(ModelRc::from(strips.clone()));
+    // The inspector's channel strips are the R3 Strip in this window (drawn over the egui
+    // inspector's spot for them).
+    crate::inspector::SLINT_STRIPS.store(true, std::sync::atomic::Ordering::Relaxed);
     let timer = Timer::default();
     {
         let st = state.clone();
@@ -4681,9 +4737,41 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             last = now;
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
+            // The loading panel: the project's plug-ins starting, one by one.
+            if let Some(until) = s.loading_until {
+                let (done, total, now) = crate::hosted_plugins::load_progress();
+                if done >= total || std::time::Instant::now() > until {
+                    s.loading_until = None;
+                    ui.set_loading_on(false);
+                } else {
+                    ui.set_loading_on(true);
+                    ui.set_loading_title(format!("Loading plug-ins \u{2014} {done} of {total}").into());
+                    ui.set_loading_detail(now.unwrap_or_default().into());
+                    ui.set_loading_frac(done as f32 / total.max(1) as f32);
+                }
+            }
+            // An Import Report row's "Show track": select that track here.
+            if let Some(name) = REPORT_SHOW_TRACK.with(|r| r.borrow_mut().take()) {
+                if let Some(i) = s.project.tracks.iter().position(|t| t.name == name) {
+                    s.project.selected_track = i;
+                    s.tracks_dirty = true;
+                    ui.set_selected(i as i32);
+                    let _ = ui.show();
+                }
+            }
             // The egui app's frame: it syncs the engine, runs the transport, MIDI, recording,
             // file commands and every egui window (embed.rs).
+            let insp_before = crate::inspector::STRIPS_RECT
+                .lock()
+                .map(|mut r| r.take())
+                .unwrap_or(None);
             let app_ran = run_overlay(s, &ui);
+            if !app_ran {
+                // No egui frame this tick: keep last tick's spot.
+                if let Ok(mut r) = crate::inspector::STRIPS_RECT.lock() {
+                    *r = insp_before;
+                }
+            }
             let n = s.project.tracks.len();
             let lv = match s.sync.as_mut() {
                 Some(sync) => {
@@ -4965,6 +5053,38 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
             }
             let rows = strips_model(s, &lv);
+            // The inspector's pair: the selected track, and what it plays into (the Aux on its
+            // output bus, or Stereo Out), as in Logic's inspector.
+            {
+                let rect = crate::inspector::STRIPS_RECT.lock().map(|r| *r).unwrap_or(None);
+                match rect {
+                    Some([x, y, w, h]) => {
+                        let sel = s.project.selected_track.min(s.project.tracks.len().saturating_sub(1));
+                        let dest: i32 = s
+                            .project
+                            .tracks
+                            .get(sel)
+                            .map(|t| t.output)
+                            .filter(|bus| *bus > 0)
+                            .and_then(|bus| {
+                                (0..s.project.tracks.len())
+                                    .find(|&i| s.project.aux_bus_of(i) == bus)
+                            })
+                            .map_or(-1, |i| i as i32);
+                        let pick = |want: i32| rows.iter().find(|r| r.index == want).cloned();
+                        let pair: Vec<StripData> = [pick(sel as i32), pick(dest)]
+                            .into_iter()
+                            .flatten()
+                            .collect();
+                        ui.set_insp_strips(ModelRc::new(VecModel::from(pair)));
+                        ui.set_insp_x(x);
+                        ui.set_insp_y(y);
+                        ui.set_insp_w(w);
+                        ui.set_insp_h(h);
+                    }
+                    None => ui.set_insp_h(0.0),
+                }
+            }
             if strips.row_count() != rows.len() {
                 strips.set_vec(rows);
             } else {

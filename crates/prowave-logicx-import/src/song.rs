@@ -1016,7 +1016,68 @@ fn read_strips(records: &[Record<'_>]) -> Vec<Strip> {
         })
         .collect();
     strips.sort_by_key(|strip| strip.ordinal);
+    normalize_buses(&mut strips);
     strips
+}
+
+/// Turns the saved routing codes into bus numbers.
+///
+/// Logic writes buses with an offset per field — output `0x10 + N`, Aux input `0x0F + N`,
+/// send `0x21 + N` — measured on real saves by the FL→Logic converter (`bus_writer.py`), and it
+/// holds on My Sins: sends 34..39 and Aux inputs 16..21 are both Buses 1..6, and the Sum 5
+/// stack's input 19 and its tracks' output 20 are both Bus 4. Projects whose codes are all
+/// below those bases (Teflon, Carey Cupid) keep the plain numbers. Read as plain numbers, every
+/// send in an offset project went to a bus no Aux listened to and the reverbs fell silent.
+///
+/// Last, an output bus nothing listens to and an Aux nothing feeds are paired when that is
+/// the only reading left (one of each): Logic never saves a track playing into a dead bus.
+fn normalize_buses(strips: &mut [Strip]) {
+    let offset = strips.iter().any(|s| {
+        s.aux_bus.is_some_and(|b| b >= 0x10)
+            || (1..=256).contains(&s.output) && s.output >= 0x11 && s.kind != StripKind::Aux
+            || s.sends.iter().any(|send| send.bus >= 0x22)
+    });
+    if offset {
+        for s in strips.iter_mut() {
+            if (0x11..=0x10 + 256).contains(&s.output) {
+                s.output -= 0x10;
+            }
+            s.aux_bus = s.aux_bus.and_then(|b| b.checked_sub(0x0F)).filter(|b| *b >= 1);
+            for send in &mut s.sends {
+                if send.bus > 0x21 {
+                    send.bus -= 0x21;
+                }
+            }
+        }
+    }
+    // An output bus nothing listens to and an Aux nothing feeds: pair the one with the other.
+    let listened: Vec<u16> = strips.iter().filter_map(|s| s.aux_bus).collect();
+    let fed: Vec<u16> = strips
+        .iter()
+        .filter(|s| s.kind != StripKind::Aux || s.aux_bus.is_some())
+        .flat_map(|s| {
+            let out = (1..=256).contains(&s.output).then_some(s.output);
+            out.into_iter().chain(s.sends.iter().map(|send| send.bus))
+        })
+        .collect();
+    let mut dead: Vec<u16> = strips
+        .iter()
+        .filter(|s| s.kind != StripKind::Aux && s.kind != StripKind::Input && s.kind != StripKind::Bus)
+        .filter_map(|s| (1..=256).contains(&s.output).then_some(s.output))
+        .filter(|b| !listened.contains(b))
+        .collect();
+    dead.sort_unstable();
+    dead.dedup();
+    let idle: Vec<usize> = strips
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.kind == StripKind::Aux && s.active)
+        .filter(|(_, s)| s.aux_bus.is_some_and(|b| !fed.contains(&b)))
+        .map(|(i, _)| i)
+        .collect();
+    if dead.len() == 1 && idle.len() == 1 {
+        strips[idle[0]].aux_bus = Some(dead[0]);
+    }
 }
 
 /// The 16-byte filler a sequence event has when it carries no `0x88` data line.

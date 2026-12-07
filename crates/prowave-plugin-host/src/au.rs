@@ -1421,10 +1421,39 @@ impl Backend for AuBackend {
 impl Drop for AuBackend {
     fn drop(&mut self) {
         self.main_editor_close();
-        // SAFETY: the last handle is gone, so no thread is rendering; the unit is ours.
+        // The unit is disposed on the main thread. The last handle can go on an audio or
+        // render-ahead thread (a chain rebuilt, a project closed); disposing a JUCE plug-in
+        // there left its timer thread posting to a message queue that no longer existed
+        // (Knight Space, bx_crispytuner crash reports, 7 Dec 2026).
+        extern "C" {
+            fn pthread_main_np() -> i32;
+            static _dispatch_main_q: u8;
+            fn dispatch_async_f(
+                queue: *const u8,
+                context: *mut std::ffi::c_void,
+                work: extern "C" fn(*mut std::ffi::c_void),
+            );
+        }
+        extern "C" fn dispose_on_main(unit: *mut std::ffi::c_void) {
+            // SAFETY: the unit was handed over by `drop` below and nothing else holds it.
+            unsafe {
+                AudioUnitUninitialize(unit as _);
+                AudioComponentInstanceDispose(unit as _);
+            }
+        }
+        // SAFETY: the last handle is gone, so no thread is rendering; the unit is ours, and
+        // after this call only the main-thread job touches it.
         unsafe {
-            AudioUnitUninitialize(self.unit);
-            AudioComponentInstanceDispose(self.unit);
+            if pthread_main_np() == 1 {
+                AudioUnitUninitialize(self.unit);
+                AudioComponentInstanceDispose(self.unit);
+            } else {
+                dispatch_async_f(
+                    std::ptr::addr_of!(_dispatch_main_q),
+                    self.unit as *mut std::ffi::c_void,
+                    dispose_on_main,
+                );
+            }
         }
     }
 }

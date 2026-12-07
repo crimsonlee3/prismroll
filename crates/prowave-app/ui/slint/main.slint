@@ -267,6 +267,7 @@ component Lane inherits Rectangle {
 component Faceplate inherits Rectangle {
     in property <PlugData> p;
     callback menu();
+    callback bypass();
     callback move-by(int);
     in property <color> tint;
     callback open;
@@ -281,7 +282,6 @@ component Faceplate inherits Rectangle {
     clip: true;
     property <bool> big: self.height >= 26px;
     Text { x: 6px; y: big ? 3px : (parent.height - self.preferred-height) / 2; text: p.name; color: #dfe4ec; font-size: 8px; font-weight: 600; overflow: elide; width: parent.width - 26px; }
-    Rectangle { x: parent.width - 9px; y: big ? 5px : (parent.height - 4px) / 2; width: 4px; height: 4px; border-radius: 2px; background: p.off ? #5a6172 : #5ee3a8; }
     if p.third: Text { x: parent.width - 22px; y: big ? parent.height - 12px : (parent.height - self.preferred-height) / 2; text: "3P"; font-size: 7px; font-weight: 700; color: #e6eaf0; }
     if big && !p.third && p.kind == 0: Path {
         x: 6px; y: 14px; width: parent.width - 12px; height: parent.height - 17px;
@@ -347,6 +347,13 @@ component Faceplate inherits Rectangle {
                 }
             }
         }
+    }
+    // Power: one click bypasses the insert (lit green when it plays), as on the original strip.
+    pw := Rectangle { x: parent.width - 15px; y: big ? 2px : (parent.height - 12px) / 2; width: 12px; height: 12px; border-radius: 6px;
+        background: pw-ta.has-hover ? #ffffff22 : transparent;
+        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: p.off ? #5a6172 : #5ee3a8;
+            border-width: 1px; border-color: p.off ? #ffffff30 : #5ee3a880; }
+        pw-ta := TouchArea { clicked => { root.bypass(); } mouse-cursor: pointer; }
     }
 }
 
@@ -482,6 +489,7 @@ component Strip inherits Rectangle {
     callback insert-action(int, int);
     callback add-insert();
     callback insert-move(int, int);
+    callback insert-bypass(int);
     callback send-moved(int, float);
     callback send-pre(int);
     callback send-released(int);
@@ -509,7 +517,20 @@ component Strip inherits Rectangle {
     background: @linear-gradient(180deg, Theme.panel2 0%, Theme.panel 100%);
     border-width: selected ? 1.5px : 1px;
     border-color: selected ? Theme.accent.with-alpha(0.7) : Theme.line;
-    TouchArea { clicked => { root.select(); } }
+    // Press anywhere on the strip's empty space and drag sideways to move it (as in Logic's
+    // mixer); a plain click selects it. The controls on the strip keep their own clicks.
+    property <length> strip-dx;
+    TouchArea {
+        mouse-cursor: root.strip-dx != 0 ? MouseCursor.grabbing : MouseCursor.default;
+        clicked => { if (abs(root.strip-dx) < 4px) { root.select(); } }
+        moved => { if (self.pressed && !d.master) { root.strip-dx = self.mouse-x - self.pressed-x; } }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up) {
+                if (abs(root.strip-dx) > 40px) { root.reorder(round(root.strip-dx / 120px)); }
+                root.strip-dx = 0;
+            }
+        }
+    }
     VerticalLayout {
         padding: 9px; spacing: 6px;
         // EQ slot: the strip's Channel EQ curve; a click opens it (inserting one if needed).
@@ -549,7 +570,7 @@ component Strip inherits Rectangle {
         }
         Rectangle { height: 118px; clip: true;
             VerticalLayout { spacing: 3px; alignment: start;
-                for pl[k] in d.plugs: Faceplate { p: pl; height: d.plug-h; open => { root.open-plug(k); } menu => { root.insert-menu(k); } move-by(dd) => { root.insert-move(k, dd); } }
+                for pl[k] in d.plugs: Faceplate { p: pl; height: d.plug-h; open => { root.open-plug(k); } menu => { root.insert-menu(k); } move-by(dd) => { root.insert-move(k, dd); } bypass => { root.insert-bypass(k); } }
                 Rectangle { height: 13px; border-radius: 4px; border-width: 1px; border-color: Theme.line-strong;
                     Text { text: "+"; color: Theme.faint; font-size: 10px; }
                     TouchArea { clicked => { root.add-insert(); } mouse-cursor: pointer; } }
@@ -722,6 +743,9 @@ component Strip inherits Rectangle {
             }
         }
     }
+    // While dragging: where the strip is going.
+    if root.strip-dx != 0: Rectangle { x: root.strip-dx; y: -2px; width: root.width; height: root.height + 4px;
+        border-radius: Theme.radius; border-width: 2px; border-color: Theme.accent; background: Theme.accent.with-alpha(0.10); }
 }
 
 // ---------------------------------------------------------------- placeholders
@@ -821,6 +845,7 @@ export component MainWindow inherits Window {
     callback send-reorder(int, int, int);
     callback group-cycle(int);
     callback insert-move(int, int, int);
+    callback insert-bypass(int, int);
     callback open-groups();
     callback auto-mode(int);
     callback pick-output(int);
@@ -882,6 +907,15 @@ export component MainWindow inherits Window {
     // The egui layer (embed.rs): the picture, where it takes the pointer, and its input.
     in property <image> overlay;
     in property <[EguiRect]> egui-rects;
+    // The inspector's two channel strips (selected track + where it plays into), drawn here
+    // as the R3 Strip over the spot the egui inspector leaves for them.
+    in property <[StripData]> insp-strips;
+    in property <float> insp-x; in property <float> insp-y; in property <float> insp-w; in property <float> insp-h;
+    // The loading panel (as Logic's): opening a project, then its plug-ins one by one.
+    in property <bool> loading-on;
+    in property <string> loading-title;
+    in property <string> loading-detail;
+    in property <float> loading-frac: -1;
     in property <bool> egui-modal;
     in property <length> menubar-h: 0px;
     in-out property <length> click-x: 200px;
@@ -1064,6 +1098,7 @@ export component MainWindow inherits Window {
                         send-reorder(k, dd) => { root.send-reorder(s.index, k, dd); }
                         group-cycle => { root.group-cycle(s.index); }
                         insert-move(k, dd) => { root.insert-move(s.index, k, dd); }
+                        insert-bypass(k) => { root.insert-bypass(s.index, k); }
                         auto-mode => { root.auto-mode(s.index); }
                         pick-output => { root.pick-output(s.index); }
                         add-send => { root.click-x = self.absolute-position.x + 9px; root.click-y = self.absolute-position.y + 330px; root.add-send(s.index); }
@@ -1258,6 +1293,65 @@ export component MainWindow inherits Window {
         }
         scroll-event(e) => { root.egui-wheel(e.delta-x, e.delta-y, e.modifiers.shift, e.modifiers.control, e.modifiers.meta, e.modifiers.alt); accept }
         changed has-hover => { if (!self.has-hover && !root.egui-modal) { root.egui-pointer(3, 0, 0, 0, false, false, false, false); } }
+    }
+    if root.insp-h > 40 && !root.egui-modal: Rectangle {
+        x: root.insp-x * 1px; y: root.insp-y * 1px; width: root.insp-w * 1px; height: root.insp-h * 1px;
+        clip: true; background: Theme.ground;
+        for s[i] in root.insp-strips: Strip {
+            x: i * (parent.width + 4px) / 2; y: 0; width: (parent.width - 4px) / 2; height: parent.height;
+            d: s; selected: s.index == root.selected; mix: root.insp-strips;
+            fader-moved(v) => { root.fader-moved(s.index, v); }
+            fader-released => { root.fader-released(s.index); }
+            pan-moved(v) => { root.pan-moved(s.index, v); }
+            pan-released => { root.pan-released(s.index); }
+            mute => { root.toggle-mute(s.index); }
+            solo => { root.toggle-solo(s.index); }
+            // Clicking the right strip (the bus or Aux the track plays into) selects it, as in
+            // Logic: it moves to the left and its own output shows on the right.
+            select => { if (s.index >= 0) { root.selected = s.index; } }
+            open-plug(k) => { root.open-plug(s.index, k); }
+            insert-menu(k) => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 120px + k * 20px; root.insert-menu(s.index, k); }
+            insert-action(k, a) => { root.insert-action(k, a); }
+            add-insert => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 150px; root.add-insert(s.index); }
+            send-moved(k, v) => { root.send-moved(s.index, k, v); }
+            send-pre(k) => { root.send-pre(s.index, k); }
+            send-released(k) => { root.send-released(s.index, k); }
+            send-remove(k) => { root.send-remove(s.index, k); }
+            send-reorder(k, dd) => { root.send-reorder(s.index, k, dd); }
+            group-cycle => { root.group-cycle(s.index); }
+            insert-move(k, dd) => { root.insert-move(s.index, k, dd); }
+            insert-bypass(k) => { root.insert-bypass(s.index, k); }
+            auto-mode => { root.auto-mode(s.index); }
+            pick-output => { root.pick-output(s.index); }
+            add-send => { root.click-x = self.absolute-position.x + 9px; root.click-y = self.absolute-position.y + 330px; root.add-send(s.index); }
+            eq-clicked => { root.open-or-insert(s.index, 0); }
+            comp-clicked => { root.open-or-insert(s.index, 1); }
+            slot-clicked(w, x, y, ww, hh) => { root.strip-slot(s.index, w, x, y, ww, hh); }
+            auto-gain => { root.strip-auto-gain(s.index); }
+            freeze => { root.strip-freeze(s.index); }
+            toggle-format => { root.strip-format(s.index); }
+            bounce => { root.strip-bounce(); }
+            rename(n) => { root.strip-rename(s.index, n); }
+        }
+    }
+    if root.loading-on: Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height; background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: 420px; height: 128px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line-strong;
+            drop-shadow-blur: 30px; drop-shadow-color: #00000080;
+            VerticalLayout { padding: 20px; spacing: 10px;
+                Text { text: root.loading-title; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                Text { text: root.loading-detail; color: Theme.muted; font-size: 12px; overflow: elide; }
+                Rectangle { height: 6px; border-radius: 3px; background: Theme.control; clip: true;
+                    // Known share: a bar; unknown (opening the file): a sliding band.
+                    if root.loading-frac >= 0: Rectangle { x: 0; width: parent.width * max(0.02, min(1, root.loading-frac)); background: Theme.accent; border-radius: 3px; }
+                    if root.loading-frac < 0: band := Rectangle { width: parent.width * 0.3; background: Theme.accent; border-radius: 3px;
+                        x: (parent.width * 1.3) * mod(animation-tick() / 1.4s, 1) - parent.width * 0.3; }
+                }
+            }
+        }
     }
 }
 
@@ -1586,58 +1680,122 @@ export component SettingsWindow inherits Window {
 }
 
 // ---------------------------------------------------------------- import report window
-export struct ReportLine { text: string, level: int }   // 0 imported (green), 1 partial (yellow), 2 failed (red)
-export struct ReportSection { title: string, level: int, lines: [ReportLine] }
+// R3 design (docs/slint/design/R3-Import-report.png): three outcome cards, the ratio bar,
+// filter chips, sections with their counts, and one row per item with its status and action.
+export struct ReportLine { title: string, track: string, reason: string, level: int, action: string, id: int }   // 0 imported (green), 1 partial (yellow), 2 failed (red)
+export struct ReportSection { title: string, level: int, lines: [ReportLine], ok: int, part: int, fail: int }
+
+component ReportCard inherits Rectangle {
+    in property <int> count; in property <string> label; in property <color> tint; in property <string> glyph;
+    in property <bool> on; callback clicked;
+    height: 68px; border-radius: 10px;
+    background: tint.with-alpha(on ? 0.16 : 0.09); border-width: 1px; border-color: tint.with-alpha(on ? 0.7 : 0.35);
+    HorizontalLayout { padding-left: 14px; spacing: 12px; alignment: start;
+        Rectangle { width: 30px; height: 30px; y: 19px; border-radius: 15px; background: tint.with-alpha(0.2);
+            Text { text: root.glyph; color: root.tint; font-size: 15px; font-weight: 700; } }
+        VerticalLayout { alignment: center; spacing: 2px;
+            Text { text: root.count; color: root.tint; font-size: 21px; font-weight: 700; }
+            Text { text: root.label; color: Theme.text; font-size: 12px; }
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
 
 export component ImportReportWindow inherits Window {
     title: "Import Report";
-    preferred-width: 900px;
-    preferred-height: 700px;
+    preferred-width: 1000px;
+    preferred-height: 760px;
     background: Theme.ground;
     in property <string> project;
     in property <string> headline;
     in property <[ReportSection]> sections;
     in property <int> ok-count; in property <int> part-count; in property <int> fail-count;
+    in-out property <int> filter: 0;   // 0 all, 1 problems, 2 failed, 3 partial, 4 imported
+    in-out property <bool> only-when-needed: true;
+    callback act(int);          // a row's action button (its id)
+    callback copy-text();
+    callback close-report();
+    callback set-only-when-needed(bool);
     property <[color]> level-colours: [Theme.ok, Theme.warn, Theme.rec];
-    property <[string]> level-names: ["Imported", "Partial", "Failed"];
+    property <[string]> level-names: ["IMPORTED", "PARTIAL", "FAILED"];
     property <[string]> level-glyphs: ["✓", "!", "✕"];
-    VerticalLayout { padding: Theme.gutter; spacing: Theme.gutter;
-        Rectangle { height: 150px; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
-            VerticalLayout { padding: 18px; spacing: 10px;
+    property <int> total: ok-count + part-count + fail-count;
+    function shows(level: int) -> bool {
+        return filter == 0 || (filter == 1 && level > 0) || (filter == 2 && level == 2) || (filter == 3 && level == 1) || (filter == 4 && level == 0);
+    }
+    VerticalLayout { padding: 22px; spacing: 14px;
+        HorizontalLayout { spacing: 10px;
+            VerticalLayout { spacing: 3px; horizontal-stretch: 1;
                 Text { text: "IMPORT REPORT"; color: Theme.muted; font-size: 10px; font-weight: 600; letter-spacing: 1.2px; }
-                Text { text: root.project; color: Theme.text; font-size: 19px; font-weight: 600; }
+                Text { text: root.project; color: Theme.text; font-size: 21px; font-weight: 600; }
                 Text { text: root.headline; color: Theme.muted; font-size: 11.5px; overflow: elide; }
-                HorizontalLayout { spacing: 10px;
-                    for n[i] in [root.ok-count, root.part-count, root.fail-count]: Rectangle { height: 34px; border-radius: 9px;
-                        background: root.level-colours[i].with-alpha(0.12); border-width: 1px; border-color: root.level-colours[i].with-alpha(0.4);
-                        HorizontalLayout { padding-left: 12px; spacing: 8px;
-                            Text { text: root.level-glyphs[i]; color: root.level-colours[i]; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: n + " " + root.level-names[i]; color: Theme.text; font-size: 12.5px; vertical-alignment: center; }
-                        }
-                    }
-                }
             }
+            Pill { label: "Copy as text"; y: 4px; clicked => { root.copy-text(); } }
+        }
+        HorizontalLayout { spacing: 12px;
+            ReportCard { count: root.ok-count; label: "Came through as-is"; tint: Theme.ok; glyph: "✓"; on: root.filter == 4; clicked => { root.filter = root.filter == 4 ? 0 : 4; } }
+            ReportCard { count: root.part-count; label: "Partly — check these"; tint: Theme.warn; glyph: "!"; on: root.filter == 3; clicked => { root.filter = root.filter == 3 ? 0 : 3; } }
+            ReportCard { count: root.fail-count; label: "Did not import"; tint: Theme.rec; glyph: "✕"; on: root.filter == 2; clicked => { root.filter = root.filter == 2 ? 0 : 2; } }
+        }
+        // The ratio bar: green, yellow, red in proportion.
+        Rectangle { height: 6px; border-radius: 3px; background: Theme.control; clip: true;
+            if root.total > 0: HorizontalLayout { spacing: 2px;
+                Rectangle { horizontal-stretch: root.ok-count; background: Theme.ok; border-radius: 3px; visible: root.ok-count > 0; }
+                Rectangle { horizontal-stretch: root.part-count; background: Theme.warn; border-radius: 3px; visible: root.part-count > 0; }
+                Rectangle { horizontal-stretch: root.fail-count; background: Theme.rec; border-radius: 3px; visible: root.fail-count > 0; }
+            }
+        }
+        HorizontalLayout { spacing: 8px; alignment: start;
+            Pill { label: "All " + root.total; on: root.filter == 0; clicked => { root.filter = 0; } }
+            Pill { label: "Problems only " + (root.part-count + root.fail-count); on: root.filter == 1; clicked => { root.filter = 1; } }
+            Pill { label: "Failed " + root.fail-count; on: root.filter == 2; tint: Theme.rec; clicked => { root.filter = 2; } }
+            Pill { label: "Partial " + root.part-count; on: root.filter == 3; tint: Theme.warn; clicked => { root.filter = 3; } }
+            Pill { label: "Imported " + root.ok-count; on: root.filter == 4; tint: Theme.ok; clicked => { root.filter = 4; } }
         }
         Rectangle { vertical-stretch: 1; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line; clip: true;
             Flickable {
                 VerticalLayout { padding: 14px; spacing: 6px; alignment: start;
-                    for sec in root.sections: VerticalLayout { spacing: 4px;
-                        HorizontalLayout { spacing: 8px; height: 26px;
-                            Rectangle { width: 9px; height: 9px; y: 9px; border-radius: 2px; background: root.level-colours[sec.level]; }
-                            Text { text: sec.title; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                    for sec in root.sections: VerticalLayout { spacing: 5px;
+                        HorizontalLayout { spacing: 8px; height: 30px;
+                            Rectangle { width: 9px; height: 9px; y: 11px; border-radius: 2px; background: root.level-colours[sec.level]; }
+                            Text { text: sec.title; color: Theme.text; font-size: 13.5px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: "✓ " + sec.ok + "   ! " + sec.part + "   ✕ " + sec.fail; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
                         }
-                        for ln in sec.lines: Rectangle { min-height: 30px; border-radius: 8px;
+                        for ln in sec.lines: Rectangle {
+                            visible: root.shows(ln.level);
+                            height: self.visible ? max(46px, body.preferred-height + 14px) : 0px;
+                            border-radius: 8px;
                             background: ln.level == 0 ? transparent : root.level-colours[ln.level].with-alpha(0.07);
-                            HorizontalLayout { padding-left: 10px; padding-right: 10px; spacing: 10px;
-                                Rectangle { width: 18px; height: 18px; y: 6px; border-radius: 9px; background: root.level-colours[ln.level].with-alpha(0.18);
-                                    Text { text: root.level-glyphs[ln.level]; color: root.level-colours[ln.level]; font-size: 10px; font-weight: 700; } }
-                                Text { text: ln.text; color: ln.level == 2 ? root.level-colours[2] : Theme.text; font-size: 12px; wrap: word-wrap; vertical-alignment: center; }
-                                Text { text: root.level-names[ln.level]; color: root.level-colours[ln.level]; font-size: 9.5px; font-weight: 600; width: 64px; vertical-alignment: center; horizontal-alignment: right; }
+                            HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 12px;
+                                Rectangle { width: 22px; height: 22px; y: (parent.height - 22px) / 2; border-radius: 11px; background: root.level-colours[ln.level].with-alpha(0.18);
+                                    Text { text: root.level-glyphs[ln.level]; color: root.level-colours[ln.level]; font-size: 11px; font-weight: 700; } }
+                                body := VerticalLayout { alignment: center; spacing: 2px; horizontal-stretch: 1;
+                                    HorizontalLayout { spacing: 8px;
+                                        Text { text: ln.title; color: Theme.text; font-size: 12.5px; font-weight: 600; overflow: elide; }
+                                        if ln.track != "": Text { text: ln.track; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                                    }
+                                    if ln.reason != "": Text { text: ln.reason; color: ln.level == 2 ? root.level-colours[2] : Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+                                }
+                                Text { text: root.level-names[ln.level]; color: root.level-colours[ln.level]; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; width: 70px; vertical-alignment: center; horizontal-alignment: right; }
+                                if ln.action != "": Pill { label: ln.action; y: (parent.height - 30px) / 2; clicked => { root.act(ln.id); } }
+                                if ln.action == "": Rectangle { width: 0px; }
                             }
                         }
                     }
                 }
             }
+        }
+        HorizontalLayout { spacing: 10px;
+            HorizontalLayout { spacing: 8px; horizontal-stretch: 1;
+                Rectangle { width: 16px; height: 16px; y: 7px; border-radius: 4px;
+                    background: root.only-when-needed ? Theme.accent : Theme.control; border-width: 1px; border-color: Theme.line-strong;
+                    if root.only-when-needed: Text { text: "✓"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; }
+                    TouchArea { clicked => { root.only-when-needed = !root.only-when-needed; root.set-only-when-needed(root.only-when-needed); } }
+                }
+                Text { text: "Show this report only when something needs attention"; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+            }
+            Pill { label: "Review problems"; clicked => { root.filter = 1; } }
+            Pill { label: "Open project"; on: true; clicked => { root.close-report(); } }
         }
     }
 }

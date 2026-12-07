@@ -447,3 +447,27 @@ mod tests {
         );
     }
 }
+
+/// The marker file that says "always show the Import Report" (its absence is the default:
+/// the report opens only when something needs attention).
+fn report_always_file() -> Option<PathBuf> {
+    Some(crate::recent_files::config_dir()?.join("import-report-always"))
+}
+
+/// Import Report: open it only when something did not come across whole (the default).
+pub fn report_only_when_needed() -> bool {
+    !report_always_file().is_some_and(|f| f.exists())
+}
+
+/// Remembers the Import Report's "only when something needs attention" box.
+pub fn set_report_only_when_needed(on: bool) {
+    let Some(f) = report_always_file() else { return };
+    if on {
+        let _ = std::fs::remove_file(f);
+    } else {
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(f, b"1");
+    }
+}

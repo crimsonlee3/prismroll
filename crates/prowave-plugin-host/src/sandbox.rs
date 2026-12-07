@@ -202,7 +202,21 @@ impl Wake {
     /// costs no CPU while it waits, which the spin this replaced did not.
     fn wait_for(&self, timeout: Duration) -> bool {
         const NAP: Duration = Duration::from_micros(50);
-        let deadline = Instant::now() + timeout;
+        // Most answers come back within a thread switch. A short spin first catches them
+        // without a nap: on macOS a 50 µs sleep often lasts a millisecond or more, and a
+        // chain of sandboxed plug-ins paid that once per plug-in per block (the overloads on
+        // My Sins / Fondue). After the spin the thread naps as before, so a slow plug-in
+        // costs no CPU while it works.
+        const SPIN: Duration = Duration::from_micros(300);
+        let start = Instant::now();
+        let deadline = start + timeout;
+        while start.elapsed() < SPIN {
+            // SAFETY: `sem` is open until `drop`.
+            if unsafe { libc::sem_trywait(self.sem) } == 0 {
+                return true;
+            }
+            std::hint::spin_loop();
+        }
         loop {
             // SAFETY: `sem` is open until `drop`.
             if unsafe { libc::sem_trywait(self.sem) } == 0 {
@@ -772,6 +786,12 @@ fn serve_audio(map: &Map, wake: &Wake, answered: &Wake, mut processor: crate::Lo
     unsafe {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
     }
+    // The plug-in's audio thread in the real-time band, like Logic's own audio threads and
+    // Pro Wave's: at "user interactive" alone macOS could park it behind other work, and the
+    // block came back late (the strip passed dry and the meter showed an overload).
+    let _ = crate::realtime::make_current_thread_realtime(
+        (block as u64 * 1_000_000_000 / 48_000).max(1_000_000),
+    );
     let shared = map.get();
     let mut left = vec![0.0f32; block];
     let mut right = vec![0.0f32; block];

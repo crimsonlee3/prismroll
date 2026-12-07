@@ -70,10 +70,18 @@ pub fn show(ctx: &egui::Context, s: &mut UiState) {
                         ui.label(egui::RichText::new(title).strong());
                         for line in lines {
                             // Wrapped, not clipped: a long sample path or plug-in name must
-                            // still be readable in full.
+                            // still be readable in full. Coloured by outcome, like the R3
+                            // report: green came across, yellow partly, red did not.
+                            let (glyph, colour) = match line_level(title, line) {
+                                0 => ("✓", egui::Color32::from_rgb(0x5e, 0xe3, 0xa8)),
+                                1 => ("!", egui::Color32::from_rgb(0xff, 0xc1, 0x5e)),
+                                _ => ("✕", egui::Color32::from_rgb(0xff, 0x5c, 0x6c)),
+                            };
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(line).font(font.clone()),
+                                    egui::RichText::new(format!("{glyph}  {line}"))
+                                        .font(font.clone())
+                                        .color(colour),
                                 )
                                 .wrap(),
                             );
@@ -237,3 +245,65 @@ mod tests {
         assert!(s.show_import_report, "drawing it does not close it");
     }
 }
+
+/// How a section title reads on its own (used when a line says nothing either way).
+pub(crate) fn report_level(text: &str) -> i32 {
+    let t = text.to_lowercase();
+    if ["could not", "failed", "unmatched", "unplaced", "missing"].iter().any(|k| t.contains(k)) {
+        2
+    } else if ["different version", "intel-only", "routing"].iter().any(|k| t.contains(k)) {
+        1
+    } else if t.contains("audio") || t.contains("samples") {
+        // The Audio and Samples sections list only what was not found.
+        2
+    } else {
+        0
+    }
+}
+
+/// One report line's outcome: 0 came across (green), 1 came across in part or as a stand-in
+/// (yellow), 2 did not come across (red). The line decides; its section is only the fallback,
+/// so an Instruments section shows its loaded samplers in green beside the ones that fell back
+/// to the default synth in red.
+pub(crate) fn line_level(section: &str, line: &str) -> i32 {
+    let t = line.to_lowercase();
+    const RED: [&str; 13] = [
+        "not installed",
+        "kept the default",
+        "no sample",
+        "not found",
+        "not imported",
+        "could not",
+        "nothing hears",
+        "no built-in",
+        "not mapped",
+        "ignored",
+        "failed",
+        "did not",
+        "missing",
+    ];
+    const YELLOW: [&str; 12] = [
+        "stand-in",
+        "different version",
+        "approximat",
+        "substitut",
+        "instead",
+        "post-fader",
+        "not decoded",
+        "rosetta",
+        "intel",
+        "partly",
+        "partial",
+        "placed as",
+    ];
+    if RED.iter().any(|k| t.contains(k)) {
+        2
+    } else if YELLOW.iter().any(|k| t.contains(k)) {
+        1
+    } else if t.contains('\u{2192}') || t.contains("carried") || t.contains("bound to") {
+        0
+    } else {
+        report_level(section)
+    }
+}
+

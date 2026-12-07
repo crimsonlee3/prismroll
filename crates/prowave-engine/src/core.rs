@@ -1876,8 +1876,9 @@ impl EngineCore {
             jobs.clear();
             for k in 0..n {
                 let t = self.complex[k] as usize;
-                if self.analyzer_on[t] {
-                    // Done on the audio thread already (`chain_pass`).
+                if self.analyzer_on[t] || !self.track_audible[t] {
+                    // Done on the audio thread already (`chain_pass`), or not heard (muted, or
+                    // another track soloed): its row stays silent and its chain is not run.
                     continue;
                 }
                 let (lo, hi) = if self.auto_fx.is_empty() {
@@ -2457,8 +2458,10 @@ impl EngineCore {
         } else {
             None
         };
-        if let Some(chain) = self.chains[t].as_mut() {
-            (xl, xr) = process_chain(chain, xl, xr, target, tap);
+        if audible {
+            if let Some(chain) = self.chains[t].as_mut() {
+                (xl, xr) = process_chain(chain, xl, xr, target, tap);
+            }
         }
         if let Some(pdc) = self.pdc[t].as_mut() {
             (xl, xr) = pdc.delay_before(xl, xr);
@@ -3297,6 +3300,11 @@ impl EngineCore {
     fn sf_render(&mut self) {
         for k in 0..self.sf_tracks.len() {
             let t = self.sf_tracks[k] as usize;
+            // An instrument nobody can hear is not rendered (its notes are still sent, so it
+            // picks up where the song is when it is heard again).
+            if !self.track_audible[t] {
+                continue;
+            }
             let Some(Some(player)) = self.sf.get_mut(t) else {
                 continue;
             };
@@ -3884,7 +3892,11 @@ impl EngineCore {
         }
         for k in 0..self.complex.len() {
             let t = self.complex[k] as usize;
-            self.chain_strip(t, frames);
+            // A strip nobody can hear (muted, or another track soloed) costs nothing: its
+            // chain is not run. That is what makes Solo light, as in Logic.
+            if self.track_audible[t] {
+                self.chain_strip(t, frames);
+            }
         }
     }
 

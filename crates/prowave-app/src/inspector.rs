@@ -33,6 +33,12 @@ const LABEL_RIGHT: f32 = 76.0;
 const VALUE_LEFT: f32 = 82.0;
 const STRIPS_MIN_H: f32 = 430.0;
 
+/// Set by the Slint window: it draws the inspector's two channel strips itself (the R3 Strip).
+pub static SLINT_STRIPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Where the inspector's strips go this frame (x, y, width, height in window points), for the
+/// Slint window to draw them; `None` when the inspector is closed or has no room.
+pub static STRIPS_RECT: std::sync::Mutex<Option<[f32; 4]>> = std::sync::Mutex::new(None);
+
 /// Fade lengths move in 1/16 notes.
 const FADE_STEPS_PER_BEAT: i32 = 4;
 
@@ -1393,9 +1399,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         y += 4.0;
     }
 
-    // ---------------- Channel strips: selected track + Stereo Out
+    // ---------------- Channel strips: selected track + where it plays into
     let strips_h = (panel.bottom() - y - 4.0).max(STRIPS_MIN_H);
-    if !p.tracks.is_empty() {
+    // In the Slint window the two strips are the R3 Strip (the Mixer's own), drawn by Slint
+    // over this spot: the egui strips stay out of the way and say where the spot is.
+    if SLINT_STRIPS.load(std::sync::atomic::Ordering::Relaxed) {
+        let top = y;
+        let visible_h = (panel.bottom() - top - 4.0).max(0.0);
+        *STRIPS_RECT.lock().unwrap_or_else(|e| e.into_inner()) =
+            (!p.tracks.is_empty() && visible_h > 40.0).then_some([left + 4.0, top, w - 8.0, visible_h]);
+    } else if !p.tracks.is_empty() {
         let keys = [StripKey::Track(ti), StripKey::StereoOut];
         let r = rows(y, fx_rows_for(p, &keys), send_rows_for(p, &keys));
         let sw = (w - 12.0) / 2.0;

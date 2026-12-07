@@ -2491,3 +2491,20 @@ mod tests {
         assert_eq!(rack.revision, 0);
     }
 }
+
+/// How far the project's plug-ins have got: (started or given up, all that will load, the one
+/// starting now). The loading panel shows it, as Logic's does while a project's plug-ins load.
+pub fn load_progress() -> (usize, usize, Option<String>) {
+    let rack = rack();
+    let live: Vec<&_> = rack.slots.iter().filter(|slot| !slot.disabled).collect();
+    let done = live
+        .iter()
+        .filter(|slot| slot.instance.is_some() || slot.error.is_some() || slot.refused)
+        .count();
+    let now = live
+        .iter()
+        .find(|slot| slot.loading.is_some() && slot.instance.is_none())
+        .or_else(|| live.iter().find(|slot| slot.instance.is_none() && slot.error.is_none()))
+        .map(|slot| slot.info.name.clone());
+    (done, live.len(), now)
+}

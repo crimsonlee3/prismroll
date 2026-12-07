@@ -40,6 +40,7 @@ mod in_process_editor;
 mod mac;
 #[cfg(unix)]
 mod sandbox;
+pub(crate) mod realtime;
 mod vst3;
 
 /// The most parameter moves handed to a plug-in in one block; later ones wait for the next.
