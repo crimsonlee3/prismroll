@@ -353,3 +353,18 @@ DECISIONS NEEDED
 1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — this is the seventh daily produced from a branch that no longer receives code.
 2. **QC pass on 0.5.x, threaded engine first (null test + CPU numbers)?** Recommend yes — it is the one change that affects every session.
 3. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme entirely.
+
+**CORRECTION to the block above (same day, after reading `docs/engine/BLOCK-STRIPS.md`):** the multi-core
+engine *is* measured, and the numbers are strong. On `Phases Mix` (22 tracks, 38 regions, 26 AUs, 1024-frame
+buffer, 48 kHz):
+
+| build | mean load | p99 | over budget | xruns |
+|---|---|---|---|---|
+0.5.11 | **3.28** | 2.06 | 114 | 115 |
+block strips, serial | 2.96 | 2.06 | 109 | 110 |
+**block strips + threads** | **0.41–0.59** | 0.75–1.38 | **0–16** | **0–19** |
+
+Output is stated **bit-identical to 0.5.11 and identical at 1, 2, 3 and 8 threads**. So: the risk is not
+"unmeasured", it is "measured by its author, not yet independently QC'd by this office". That distinction
+belongs in the record — the perf work looks like the most important change of the week, and the claim that
+it is unverified applies to the *absence of a QC pass*, not to the absence of numbers.
