@@ -332,3 +332,24 @@ DECISIONS NEEDED
 2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — six days of second-hand reporting is the cost of not doing it.
 3. **QC the 0.5.x line, threaded engine first (null test + CPU numbers), before more features?** Recommend yes.
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Blocking that programme entirely.
+
+## 2026-12-07T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **The unpushed work was rescued properly.** `origin/delivery/main` is now **`8cd591c`, version 0.5.13**, and the local `pw-delivery` matches it with **zero unpushed commits**. The five commits this office backed up yesterday — 0.5.12 plus the block-strip engine (`8e37eba`, `31189b0`) — are now **on the shipping branch**, verified by hash in the remote log.
+- Three new commits in 30 hours: **0.5.13** (`8cd591c`), *"Track > Suggest Track Names…: names from what each selected track holds"* (`96ecf9c`), and research briefs for **Pitch Correction** and **Beat Break** written for Claude (`83d734f`).
+- **The perf programme has documentation on the branch**: `docs/PERF-STEP0.md`, `PERF-STEP1.md`, `PERF-TICKETS.md`, and `docs/engine/BLOCK-STRIPS.md` + `BLOCK-STRIPS-HANDOFF.md`. That is the first time the block-strip design and its handoff have been written down where the code lives.
+- Delivery is now **238 commits** ahead of `pro-wave`. No new build since 0.5.11 (2 Dec 20:39).
+- PMO backup branch `pmo/backup-delivery-2026-12-06` (`91f81f7`) remains as the dated snapshot from yesterday; it is now redundant but harmless.
+
+**ISSUES**
+- **The multi-core engine is on the branch but still unverified by this office**: no null test result, no CPU numbers, no listener reported in the handoff docs I can read. The class of failure (thread races, dropouts) is the expensive one.
+- **Ownership gap, day seven** (238 commits). `pro-wave` remains documentation-only; the delivery branch's `claude/COMMS/DAILY.md` and `QC-AUDIT.md` are still frozen at **23 Nov / build 45**.
+- **Eighteen ungated builds** (0.4.3 → 0.5.11); nothing signed since build 45.
+- **Four new features landed this week with no ear on any of them**: De-esser, Spreader, Suggest Track Names, plus the threaded engine.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — this is the seventh daily produced from a branch that no longer receives code.
+2. **QC pass on 0.5.x, threaded engine first (null test + CPU numbers)?** Recommend yes — it is the one change that affects every session.
+3. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme entirely.
