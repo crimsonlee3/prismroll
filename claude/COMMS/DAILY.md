@@ -368,3 +368,24 @@ Output is stated **bit-identical to 0.5.11 and identical at 1, 2, 3 and 8 thread
 "unmeasured", it is "measured by its author, not yet independently QC'd by this office". That distinction
 belongs in the record — the perf work looks like the most important change of the week, and the claim that
 it is unverified applies to the *absence of a QC pass*, not to the absence of numbers.
+
+## 2026-12-08T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits in 30 hours**: `origin/delivery/main` still `8cd591c` (0.5.13), local worktree in sync with nothing unpushed. No new build since 0.5.11. Second idle day for the delivery session.
+- **This office used the quiet to verify the branch instead of reporting on it**, rebuilding from scratch after the disk cleanup:
+  - **`cargo test -p prowave-app --offline` on `delivery/main` = 1,252 passed, 0 failed, 5 ignored** (95 s, includes the Smart Tool slice/snap, stem import, updater, patches, TrueMIDI launcher).
+  - Engine suite result in the section below when it completes this turn.
+  - This is the first independent test run this office has made against the 0.5.x line, and the app suite is **green at 1,252 tests** — up from 1,019 at build 45 (+233 tests across the 0.4.x–0.5.13 range).
+- Disk steady at 97 GB free.
+
+**ISSUES**
+- **Ownership gap, day eight** (238 commits). Unchanged in substance: `pro-wave` is documentation-only, and the delivery branch's own `DAILY.md`/`QC-AUDIT.md` are still frozen at **23 Nov / build 45**.
+- **Green tests are not a QC pass.** The suite covers regressions, not the things Traven would feel: the threaded engine under a real project, the new units' sound, the plug-in hosting path, the import report. Those remain unverified by this office.
+- **Eighteen ungated builds** (0.4.3 → 0.5.11); nothing signed since build 45.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — this office can now verify that branch (1,252 tests green today) but still cannot sign what it does not own.
+2. **QC pass on 0.5.x with the threaded engine first?** Recommend yes.
+3. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
