@@ -389,3 +389,29 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes — this office can now verify that branch (1,252 tests green today) but still cannot sign what it does not own.
 2. **QC pass on 0.5.x with the threaded engine first?** Recommend yes.
 3. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
+
+## 2026-12-09T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits in 30 hours** — third idle day. `origin/delivery/main` still `8cd591c` (0.5.13); worktree in sync, nothing unpushed. No new build since 0.5.11 (2 Dec).
+- **This office reproduced the perf measurement independently** rather than accepting the branch's numbers. Built a release binary from `8cd591c` (11 min from a clean cache) and ran the same benchmark the branch documents:
+  `prowave --bench "Phases Mix" --bench-song "~/Music/Logic/Phases Mix.logicx"`
+  | run | mean load | p99 | max | over budget | device xruns |
+  |---|---|---|---|---|---|
+  1 | **71.6 %** | 206.2 % | 964.5 % | **115** | **130** |
+  2 | 77.0 % | 206.2 % | 960.4 % | 113 | 130 |
+  3 | 78.6 % | 206.2 % | 960.4 % | 125 | 146 |
+- **That does not match the branch's own numbers** (`0.41–0.59` mean load, 0–19 xruns). Since this binary is unsigned it cannot host Audio Units, so it is **not** the like-for-like comparison the branch documents — but it is the only binary this office can build, and on it the project still runs over budget 113–125 times with ~130 device xruns.
+
+**ISSUES**
+- **A new engine defect is visible in every run**: `ERROR prowave_engine::output: engine command or reclamation queue full; command dropped` — repeated dozens of times per second while the song plays. Commands being discarded is a correctness issue, not a performance one, and it is not mentioned in the branch docs.
+- **The perf claim cannot be verified without a signed build.** The branch's headline numbers require a signed app that can host 26 AUs; this office cannot produce one. Either the signing path is documented or the numbers stay author-reported.
+- **Ownership gap, day nine** (238 commits); delivery branch's `DAILY.md`/`QC-AUDIT.md` still frozen at 23 Nov / build 45.
+- **Eighteen ungated builds**; nothing signed since build 45.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
+2. **Who signs the macOS build?** Without a signed app the perf programme cannot be independently measured — recommend the delivery session documents its signing step so this office can reproduce it.
+3. **Investigate the queue-full / dropped-command errors before any further perf work** — recommend yes; they appear in the first minute of playback on the reference song.
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
