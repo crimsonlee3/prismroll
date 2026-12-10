@@ -54,6 +54,9 @@ fn main() {
             s.muted,
             s.output
         );
+        for ins in &s.inserts {
+            println!("    insert {}: {:?} {:?} preset={:?}", ins.slot, ins.name, ins.plugin, ins.preset);
+        }
     }
     for (i, t) in song.tracks.iter().enumerate() {
         println!(

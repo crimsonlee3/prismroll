@@ -2107,6 +2107,52 @@ impl EngineSync {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// One line per sounding track for a timing measurement: its name, the delay its strip
+    /// reports (effects, then the instrument), the compensation the engine was sent (before
+    /// and after the fader) and each hosted plug-in's own reported latency. `--bench-song`
+    /// writes these into its report.
+    pub fn pdc_lines(&self, p: &Project) -> Vec<String> {
+        let sr = self.engine.sample_rate() as f32;
+        p.tracks
+            .iter()
+            .enumerate()
+            .take(MAX_TRACKS)
+            .map(|(i, t)| {
+                let live = is_live(&self.live, i);
+                let block = if live { self.live_block.max(1) } else { PLUGIN_BLOCK };
+                let hosted: Vec<String> = t
+                    .inserts
+                    .iter()
+                    .filter(|x| x.hosted != 0)
+                    .map(|x| {
+                        format!(
+                            "{}={}{}",
+                            crate::hosted_plugins::name(x.hosted),
+                            crate::hosted_plugins::latency_samples_with_block(x.hosted, block),
+                            if x.bypass || x.disabled { "(off)" } else { "" }
+                        )
+                    })
+                    .chain(t.plugin_instrument.map(|n| {
+                        format!(
+                            "instrument {}={}",
+                            crate::hosted_plugins::name(n),
+                            crate::hosted_plugins::latency_samples_with_block(n, block)
+                        )
+                    }))
+                    .collect();
+                let (pre, post) = self.pdc.get(i).copied().unwrap_or((0, 0));
+                format!(
+                    "{}\tlive={}\tfx={}\tinstrument={}\tpdc_pre={pre}\tpdc_post={post}\t{}",
+                    t.name,
+                    live as u8,
+                    latency_of_with(t, sr, block),
+                    instrument_latency(t, live),
+                    hosted.join(", ")
+                )
+            })
+            .collect()
+    }
+
     /// The buffer size the app asked the device for (clamped to what it says it supports),
     /// `None` when the device's own default was used. The size the callbacks actually get is
     /// [`AudioInfo::buffer_frames`]: a device may hand out more than it was asked for.

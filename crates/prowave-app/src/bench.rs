@@ -446,6 +446,9 @@ pub struct PlayProbe {
     seek_at: Option<f64>,
     seek_beat: f64,
     seeks: u32,
+    /// `PROWAVE_BENCH_CAPTURE=<file>`: the master output as the engine rendered it, raw stereo
+    /// f32 at the device rate, for timing measurements (onsets against the grid).
+    capture: Option<(std::path::PathBuf, rtrb::Consumer<[f32; 2]>, Vec<[f32; 2]>)>,
 }
 
 struct SongShape {
@@ -557,6 +560,7 @@ impl PlayProbe {
             seek_at: number_from_env("PROWAVE_BENCH_SEEK_AT"),
             seek_beat: number_from_env("PROWAVE_BENCH_SEEK_BEAT").unwrap_or(32.0),
             seeks: 0,
+            capture: None,
         }
     }
 
@@ -607,6 +611,16 @@ impl PlayProbe {
             p.position_beats = self.start_beat;
             p.counting_in = false;
             p.playing = true;
+            if let Ok(path) = std::env::var("PROWAVE_BENCH_CAPTURE") {
+                let (frames, rx) = rtrb::RingBuffer::<[f32; 2]>::new(1 << 20);
+                let sink = prowave_engine::CaptureSink {
+                    frames,
+                    dropped: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                };
+                if sync.engine.send(prowave_engine::Command::SetCapture(Some(sink))) {
+                    self.capture = Some((path.into(), rx, Vec::new()));
+                }
+            }
             self.started = Some(std::time::Instant::now());
             self.last_gaps = Gaps::read(sync);
             return false;
@@ -625,6 +639,11 @@ impl PlayProbe {
                 "bench-song: moving the playhead to beat {} at {elapsed:.1}s",
                 self.seek_beat
             );
+        }
+        if let Some((_, rx, got)) = self.capture.as_mut() {
+            while let Ok(f) = rx.pop() {
+                got.push(f);
+            }
         }
         // Fold this frame's counters in, whole-run and (after the warm-up) steady.
         let stats = sync.take_callback_stats();
@@ -656,6 +675,10 @@ impl PlayProbe {
         }
         if elapsed < self.secs {
             return false;
+        }
+        if let Some((path, _, got)) = self.capture.take() {
+            let bytes: Vec<u8> = got.iter().flat_map(|f| f.iter().flat_map(|x| x.to_le_bytes())).collect();
+            let _ = std::fs::write(path, bytes);
         }
         let info = sync.audio_info();
         let mut report = String::new();
@@ -694,6 +717,9 @@ impl PlayProbe {
         let _ = writeln!(report, "audio_regions={}", shape.audio_regions);
         let _ = writeln!(report, "audio_files={}", shape.audio_files);
         let _ = writeln!(report, "notes={}", shape.notes);
+        for line in sync.pdc_lines(p) {
+            let _ = writeln!(report, "track_delay={line}");
+        }
         let _ = writeln!(report, "play_seconds={elapsed:.2}");
         let _ = writeln!(report, "warmup_seconds={WARMUP_SECS:.2}");
         write_numbers(
