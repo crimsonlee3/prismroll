@@ -415,3 +415,29 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Who signs the macOS build?** Without a signed app the perf programme cannot be independently measured — recommend the delivery session documents its signing step so this office can reproduce it.
 3. **Investigate the queue-full / dropped-command errors before any further perf work** — recommend yes; they appear in the first minute of playback on the reference song.
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
+
+## 2026-12-10T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits in 30 hours** — fourth idle day. `origin/delivery/main` still `8cd591c` (0.5.13), local in sync, nothing unpushed, no build since 0.5.11.
+- **This office narrowed yesterday's dropped-command defect** with a controlled comparison on the same release binary (`8cd591c`):
+  | bench run | "queue full; command dropped" lines |
+  |---|---|
+  | stock demo song | **0** |
+  | `Phases Mix` (.logicx import) | **976**, then **1,504** on a second run |
+  So it is **not** general engine behaviour — it appears only with the imported Logic project, which is the use case that matters and the one nobody has been testing.
+- Both runs also reconfirm the perf discrepancy: 71–78 % mean load, p99 206 %, 113–125 over budget, ~130 device xruns, against the branch's claim of `0.41–0.59` and 0–19 xruns.
+- Disk steady at 97 GB free.
+
+**ISSUES**
+- **Dropped engine commands on imported projects** — high severity: commands being discarded while a converted project plays means edits/state can silently fail to reach the engine. Reproducible in under a minute, on the reference song, with the current release binary.
+- **The perf numbers in `docs/engine/BLOCK-STRIPS.md` cannot be reproduced with a build this office can make** (unsigned, so no AU hosting). Author-reported until the signing step is documented.
+- **Ownership gap, day ten** (238 commits); delivery's `DAILY.md`/`QC-AUDIT.md` still frozen at 23 Nov / build 45.
+- **Eighteen ungated builds**; nothing signed since build 45.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Treat the dropped-command defect as the next priority, ahead of new features?** Recommend yes — it is a correctness bug on converted projects, reproducible, and undiagnosed.
+2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
+3. **Who signs the macOS build**, so the perf claims can be checked independently? Recommend documenting the signing step.
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
