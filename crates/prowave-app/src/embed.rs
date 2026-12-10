@@ -23,7 +23,13 @@ pub struct Layout {
     /// Where the Slint top bar leaves the LCD's place: the egui LCD goes there (tempo, signature,
     /// key and position edit as they did; CPU / disk meters).
     pub lcd: Option<Rect>,
+    /// While the dock is open: the left columns (Library, Inspector) from under the top bar
+    /// down to the dock's bottom, beside the dock as in Logic. `body` then starts to their right.
+    pub side: Option<Rect>,
 }
+
+/// The Library column's width.
+pub const LIBRARY_WIDTH: f32 = 232.0;
 
 thread_local! {
     static LAYOUT: RefCell<Option<Layout>> = const { RefCell::new(None) };
@@ -66,22 +72,47 @@ pub fn panels(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, meters: &crat
             crate::transport::lcd(ui, &g, p, s, r, cpu, hd);
         });
     }
+    if let Some(side) = lay.side {
+        ui.scope_builder(UiBuilder::new().max_rect(side), |ui| {
+            ui.set_clip_rect(side);
+            // The Inspector paints its own ground and leaves its channel strips' spot clear:
+            // the egui layer is drawn over Slint's scene, and the R3 strips are Slint's.
+            if s.show_library {
+                let lib = egui::Rect::from_min_size(side.min, egui::vec2(LIBRARY_WIDTH, side.height()));
+                ui.painter().rect_filled(lib, 0.0, crate::palette::palette().panel);
+            }
+            if s.show_library {
+                egui::Panel::left("library")
+                    .exact_size(LIBRARY_WIDTH)
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| library::show(ui, p, s));
+            }
+            if s.show_inspector {
+                egui::Panel::left("inspector")
+                    .exact_size(inspector::WIDTH)
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| inspector::show(ui, p, s, meters));
+            }
+        });
+    }
     let Some(body) = lay.body else { return };
     // The egui window's own panels (main.rs), in its order, inside the body.
     ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
         ui.set_clip_rect(body);
         ui.painter().rect_filled(body, 0.0, crate::palette::palette().panel);
-        if s.show_library {
-            egui::Panel::left("library")
-                .exact_size(232.0)
-                .frame(egui::Frame::new())
-                .show(ui, |ui| library::show(ui, p, s));
-        }
-        if s.show_inspector {
-            egui::Panel::left("inspector")
-                .exact_size(inspector::WIDTH)
-                .frame(egui::Frame::new())
-                .show(ui, |ui| inspector::show(ui, p, s, meters));
+        if lay.side.is_none() {
+            if s.show_library {
+                egui::Panel::left("library")
+                    .exact_size(LIBRARY_WIDTH)
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| library::show(ui, p, s));
+            }
+            if s.show_inspector {
+                egui::Panel::left("inspector")
+                    .exact_size(inspector::WIDTH)
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| inspector::show(ui, p, s, meters));
+            }
         }
         if s.show_toolbar {
             egui::Panel::top("toolbar")

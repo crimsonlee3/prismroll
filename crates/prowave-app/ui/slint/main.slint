@@ -873,9 +873,10 @@ export component MainWindow inherits Window {
     in property <bool> metronome;
     callback toggle-metronome();
     in-out property <length> dock-h: 460px;
+    in property <length> side-w: 0px;
     // The mixer docks under the tracks like the editors and resizes from its top edge (drag it up
     // to fill the window, down to leave room for the tracks).
-    property <bool> mixer-full: false;
+    in-out property <bool> mixer-full: false;
     in property <[string]> lib-categories;
     in property <[string]> lib-patches;
     in property <int> lib-cat: -1;
@@ -1026,11 +1027,15 @@ export component MainWindow inherits Window {
         // own (embed.rs draws them here, with all their editing).
         if !root.mixer-full: Rectangle { vertical-stretch: 1; }
         // ------------------------------------------------ dock (resizable from its top edge)
-        if root.show-mixer: Rectangle {
-            // The mixer takes the whole body (round-3 Mixer board); editors dock under the tracks.
+        // The Library and Inspector run down the left beside the dock, as in Logic (the egui
+        // side columns are `side-w` wide; 0 while they are hidden or the mixer fills the body).
+        if root.show-mixer: HorizontalLayout {
             vertical-stretch: 1;
             min-height: root.mixer-full ? 200px : root.dock-h;
             max-height: root.mixer-full ? 10000px : root.dock-h;
+            Rectangle { width: root.side-w; }
+        Rectangle {
+            // The mixer takes the whole body (round-3 Mixer board); editors dock under the tracks.
             border-radius: Theme.radius; background: Theme.panel;
             border-width: 1px; border-color: Theme.line;
             clip: true;
@@ -1216,7 +1221,7 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-        }
+        } }
         // ------------------------------------------------ bottom bar: dock tabs + status
         Rectangle { height: 36px; border-radius: Theme.radius; background: Theme.panel; border-width: 1px; border-color: Theme.line;
             HorizontalLayout { padding-left: 8px; padding-right: 14px; spacing: 2px;

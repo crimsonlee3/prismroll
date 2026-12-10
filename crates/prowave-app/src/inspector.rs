@@ -604,7 +604,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let panel = ui.available_rect_before_wrap();
     ui.allocate_rect(panel, Sense::hover());
     let g = ui.painter_at(panel);
-    g.rect_filled(panel, 0.0, panel_bg());
+    // Under the Slint front end the ground stops where the channel strips start (filled in
+    // below, once that is known): the egui layer is drawn over Slint's, and the strips are
+    // Slint's own, so painting there would hide them.
+    let slint_strips = SLINT_STRIPS.load(std::sync::atomic::Ordering::Relaxed);
+    let ground = if slint_strips {
+        g.add(egui::Shape::Noop)
+    } else {
+        g.add(egui::Shape::rect_filled(panel, 0.0, panel_bg()))
+    };
     let left = panel.left();
     let w = panel.width();
 
@@ -1403,9 +1411,17 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let strips_h = (panel.bottom() - y - 4.0).max(STRIPS_MIN_H);
     // In the Slint window the two strips are the R3 Strip (the Mixer's own), drawn by Slint
     // over this spot: the egui strips stay out of the way and say where the spot is.
-    if SLINT_STRIPS.load(std::sync::atomic::Ordering::Relaxed) {
+    if slint_strips {
         let top = y;
         let visible_h = (panel.bottom() - top - 4.0).max(0.0);
+        g.set(
+            ground,
+            egui::Shape::rect_filled(
+                Rect::from_min_max(panel.min, pos2(panel.right(), top.min(panel.bottom()))),
+                0.0,
+                panel_bg(),
+            ),
+        );
         *STRIPS_RECT.lock().unwrap_or_else(|e| e.into_inner()) =
             (!p.tracks.is_empty() && visible_h > 40.0).then_some([left + 4.0, top, w - 8.0, visible_h]);
     } else if !p.tracks.is_empty() {

@@ -5692,7 +5692,7 @@ fn slot_menu(
 // rectangles go to `egui-rects`, and their TouchAreas forward the input here.
 
 /// Where the Slint layout leaves room for egui (window points); mirrors main.slint's layout.
-fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
+fn overlay_layout(ui: &MainWindow, library: bool, inspector: bool) -> crate::embed::Layout {
     let w = ui.window().size().to_logical(ui.window().scale_factor());
     let (ww, wh) = (w.width, w.height);
     let g = 10.0f32; // Theme.gutter
@@ -5702,8 +5702,17 @@ fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
     let dock = ui.get_dock();
     let dock_bottom = wh - g - 36.0 - g;
     let dock_top = dock_bottom - dock_h;
-    let editor = egui::Rect::from_min_max(egui::pos2(g, dock_top + 46.0), egui::pos2(ww - g, dock_bottom - 1.0));
     let top = g + mb + 58.0 + g;
+    // The Library and the Inspector are columns down the whole left side while the dock is
+    // open, as in Logic: the mixer starts to their right, so the Inspector keeps the room for
+    // its channel strips. (The mixer filling the body leaves them out.)
+    let cols = if library { crate::embed::LIBRARY_WIDTH } else { 0.0 }
+        + if inspector { crate::inspector::WIDTH } else { 0.0 };
+    let side = (!(show && ui.get_mixer_full()) && cols > 0.0 && dock_bottom > top + 20.0)
+        .then(|| egui::Rect::from_min_max(egui::pos2(g, top), egui::pos2(g + cols, dock_bottom)));
+    ui.set_side_w(if show { side.map_or(0.0, |_| cols + g) } else { 0.0 });
+    let left = side.map_or(g, |r| r.right() + g);
+    let editor = egui::Rect::from_min_max(egui::pos2(left, dock_top + 46.0), egui::pos2(ww - g, dock_bottom - 1.0));
     let bottom = if show { dock_top - g } else { dock_bottom };
     let lcd = Some(egui::Rect::from_min_size(
         egui::pos2(ui.get_lcd_x(), ui.get_lcd_y()),
@@ -5712,8 +5721,10 @@ fn overlay_layout(ui: &MainWindow) -> crate::embed::Layout {
     crate::embed::Layout {
         lcd,
         editor: (show && dock != 0).then_some(editor),
-        body: (bottom > top + 20.0)
-            .then(|| egui::Rect::from_min_max(egui::pos2(g, top), egui::pos2(ww - g, bottom))),
+        body: (bottom > top + 20.0).then(|| {
+            egui::Rect::from_min_max(egui::pos2(side.map_or(g, |r| r.right()), top), egui::pos2(ww - g, bottom))
+        }),
+        side,
     }
 }
 
@@ -5734,8 +5745,8 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
         s.overlay = Some(host);
         s.app = Some(Box::new(app));
     }
-    let lay = overlay_layout(ui);
     let (Some(app), Some(host)) = (s.app.as_mut(), s.overlay.as_mut()) else { return false };
+    let lay = overlay_layout(ui, app.ui.show_library, app.ui.show_inspector);
     let ppp = ui.window().scale_factor().max(1.0);
     let size = ui.window().size().to_logical(ppp);
     host.ppp = ppp;
