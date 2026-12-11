@@ -204,7 +204,11 @@ fn k_push(project: &mut Project, strip: i32, slot: usize, face: &str, key: &str,
 }
 
 fn k_controls_model(k: &KOpen, gr: f32) -> Vec<KCtl> {
-    let st = k.st.borrow();
+    // The animated angle: continuous knobs glide with a ~30 ms lag, notched controls spring to
+    // their notch (the same numbers as tools/faceplate-kit/engine.html, ported so the faces
+    // feel the same as the standalone pages).
+    const DT: f32 = 1.0 / 60.0;
+    let mut st = k.st.borrow_mut();
     let power = ["power", "in", "inSw"].iter().all(|id| st.values.get(*id).map_or(true, |v| *v > 0.5));
     k.ctls
         .iter()
@@ -212,7 +216,33 @@ fn k_controls_model(k: &KOpen, gr: f32) -> Vec<KCtl> {
             let img = |n: &str| k.imgs.get(n).cloned().unwrap_or_default();
             match c.kind.as_str() {
                 "knob" | "step" => {
-                    let (cx, cy, rest) = crate::kardeaa::frame(crate::kardeaa::angle(c, k_value(&st, c)));
+                    let target = crate::kardeaa::angle(c, k_value(&st, c));
+                    let id = c.id.clone();
+                    let mut shown = *st.shown.get(&id).unwrap_or(&target);
+                    let shown = if c.kind == "step" {
+                        let want = target + *st.tension.get(&id).unwrap_or(&0.0);
+                        let mut vel = *st.vel.get(&id).unwrap_or(&0.0);
+                        for _ in 0..4 {
+                            let h = DT / 4.0;
+                            vel += (1900.0 * (want - shown) - 2.0 * 43.6 * 0.62 * vel) * h;
+                            shown += vel * h;
+                        }
+                        if (want - shown).abs() < 0.005 && vel.abs() < 0.05 {
+                            shown = want;
+                            vel = 0.0;
+                        }
+                        st.vel.insert(id.clone(), vel);
+                        shown
+                    } else {
+                        let shown = shown + (target - shown) * (1.0 - (-DT / 0.03).exp());
+                        if (target - shown).abs() < 0.005 {
+                            target
+                        } else {
+                            shown
+                        }
+                    };
+                    st.shown.insert(id, shown);
+                    let (cx, cy, rest) = crate::kardeaa::frame(shown);
                     KCtl { kind: 0, x: c.x, y: c.y, w: c.d, h: c.d, img: img(&format!("strip_{}", c.sprite)), img2: Default::default(), on: false, cx, cy, rest }
                 }
                 kind => {
@@ -344,7 +374,11 @@ fn open_kardeaa(st: &Rc<RefCell<State>>, s: &mut State, strip: i32, slot: usize,
                 if dy.abs() > 3.0 { f.moved = true; }
                 if !f.moved { return; }
                 let v = if c.kind == "step" {
-                    (f.drag_start + dy / 50.0).round().clamp(0.0, (c.positions.len().max(1) - 1) as f32)
+                    let raw = f.drag_start + dy / 50.0;
+                    let n = raw.round();
+                    let v = n.clamp(0.0, (c.positions.len().max(1) - 1) as f32);
+                    f.tension.insert(c.id.clone(), ((raw - n) * 5.0).clamp(-2.5, 2.5));
+                    v
                 } else {
                     (f.drag_start + dy * 0.385 * (c.max - c.min) / 100.0).clamp(c.min, c.max)
                 };
@@ -360,6 +394,7 @@ fn open_kardeaa(st: &Rc<RefCell<State>>, s: &mut State, strip: i32, slot: usize,
             let Some(c) = ctls_rc.get(i.max(0) as usize) else { return };
             let (key, v) = {
                 let mut f = fst.borrow_mut();
+                f.tension.insert(c.id.clone(), 0.0);
                 if f.moved { return; }
                 let key = c.group.clone().unwrap_or_else(|| c.id.clone());
                 let v = match c.kind.as_str() {

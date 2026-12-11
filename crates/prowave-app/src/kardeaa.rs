@@ -225,6 +225,12 @@ pub struct FaceState {
     pub drag_start: f32,
     pub moved: bool,
     pub auto_gain: f32,
+    /// The animated angle each knob/notched control shows (approaches the value's angle).
+    pub shown: HashMap<String, f32>,
+    /// The spring velocity of each notched control (the knobs glide, the notches spring).
+    pub vel: HashMap<String, f32>,
+    /// A notched control's lean toward the next notch while dragged, in degrees.
+    pub tension: HashMap<String, f32>,
 }
 
 #[cfg(test)]
