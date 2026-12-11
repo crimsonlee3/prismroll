@@ -190,3 +190,22 @@ Left for DeepSeek:
    stereo LINK / M-S for the dual units; then the five new engine units.
 5. Fonts in the print layers are the Linux fallback (rendered in the cloud); re-export with
    `tools/faceplate-kit/export_layers.js` on the Mac to get Futura/Avenir.
+
+## 7. 0.5.28 on the Mac: the faces do NOT open yet (Traven, first test) — fix this first
+Built and installed (`~/Downloads/Pro Wave 0.5.28.app`, `eabeb3c`), but opening an Opto 2A /
+FET 76 / Bus VCA / Classic VCA / Tube EQ still shows the old egui window. The Kardeaa hook is
+only in `on_open_plug` (`slint_ui.rs` ~3044, before the egui branch), so the window Traven
+sees is opened by another path. Suspects, check in this order:
+1. The egui mixer state: `mixer.rs` `open_or_insert` / `apply_insert` set
+   `v.fx_window = Some((track, slot))` when an effect is added or changed, and the embedded
+   egui app (`fx_ui::show`, run every frame in `run_overlay`) opens its window from that —
+   it never goes through `on_open_plug`. Fix: in Slint mode, where the egui frame runs
+   (`run_overlay` after `app.frame_ui`), take `app.ui.mixer.fx_window`; if that insert's kind
+   has `kardeaa::default_face`, clear it and open the Kardeaa window instead (same code as the
+   `on_open_plug` branch; move it into a helper both call).
+2. Detached egui windows (`open_egui_window` with `EguiKind::Fx`, ~5648/5739) — same check.
+3. The Slint strip's slot click may raise `insert-menu` rather than `open-plug`; confirm with a
+   log line in both callbacks.
+Add a test that adding each analog kind and opening it yields a `KardeaaWindow`
+(not `mixer.fx_window`). Also: the build warns that `rotation-angle` is deprecated in Slint
+1.19 — use `transform-rotation` in `ui/slint/fx/kardeaa.slint`.
