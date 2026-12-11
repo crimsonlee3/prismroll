@@ -441,3 +441,26 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
 3. **Who signs the macOS build**, so the perf claims can be checked independently? Recommend documenting the signing step.
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
+
+## 2026-12-11T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits in 40 hours** — fifth idle day. `origin/delivery/main` still `8cd591c` (0.5.13); nothing unpushed; no build since 0.5.11.
+- **This office root-caused yesterday's dropped-command flood by reading the engine, not guessing.** Mechanism, with references into `pw-delivery`:
+  1. Command ring holds **1024** entries (`crates/prowave-engine/src/output.rs:475`, `:587`); the UI pushes transport/state commands into it.
+  2. The audio thread drains it in `drain_commands` (`crates/prowave-engine/src/core.rs:2535`) — but it **breaks out of the loop entirely** when a *state-retiring* command cannot be freed because the garbage ring is full.
+  3. That ring is **32 entries** (`GARBAGE_CAPACITY`, `output.rs:21`), reclaimed only at the UI's pace.
+  4. So with many state-retiring commands in flight (exactly what an imported project generates — `SetSong`, `SetNotes` with the whole song), the drain stalls, the 1024-slot queue fills, and every further push logs `queue full; command dropped` — **1,976–1,504 times per benchmark run on the .logicx project, 0 times on the stock demo**.
+- **Correction to yesterday's framing**: the app does retry (the sync keeps a `retry` flag), so this is a **stall/backpressure symptom, not silent data loss** — but while it lasts the engine is running behind the model, and in the imported-project case it never catches up during playback.
+
+**ISSUES**
+- **`GARBAGE_CAPACITY = 32` is the bottleneck**, and `drain_commands` stopping on the first un-freeable command is the amplifier. Suggested fix for the owning session: skip non-retiring commands instead of breaking, and/or grow the garbage ring, and/or have bench mode run the reclaimer. **Not patched by this office** — `pw-delivery` belongs to the delivery session.
+- **Perf numbers in `docs/engine/BLOCK-STRIPS.md` remain unreproducible here** (unsigned build, no AU hosting): this office measures 71–78 % mean load, p99 206 %, ~130 xruns.
+- **Ownership gap, day eleven** (238 commits); delivery's `DAILY.md`/`QC-AUDIT.md` frozen at 23 Nov / build 45; **eighteen ungated builds**.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Hand this diagnosis to the delivery session as the next fix** (garbage-ring/drain stall), ahead of new features? Recommend yes — it is specific, cheap and it affects every imported project.
+2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
+3. **Who signs the macOS build** so perf claims can be checked independently?
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
