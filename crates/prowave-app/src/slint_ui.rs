@@ -3092,6 +3092,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             }
             // The Kardeaa analog faces (Traven's faceplates) for the units that have one.
             if let Some(def) = crate::kardeaa::default_face(fx.kind) {
+                // The KA-EQP-1AM has no EQ-off position (its IN switch is the bypass): an insert
+                // left in Mode Off from the old window would leave every EQ knob dead.
+                if fx.kind == prowave_engine::FxKind::PultEq && fx.params[prowave_engine::pult_eq::idx::MODE] < 0.5 {
+                    fx.params[prowave_engine::pult_eq::idx::MODE] = 1.0;
+                }
                 if let Some(k) = s.k_windows.iter().find(|k| k.strip == strip && k.slot == slot) {
                     let _ = k.window.show();
                     return;

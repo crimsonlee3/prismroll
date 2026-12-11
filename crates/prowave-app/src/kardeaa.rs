@@ -161,7 +161,10 @@ pub fn link(face: &str, id: &str) -> Option<Link> {
         ("08", "bw") => l(prowave_engine::pult_eq::idx::BANDWIDTH, |v| v, |v| v),
         ("08", "hfa") => l(prowave_engine::pult_eq::idx::HIGH_ATTEN, |v| v, |v| v),
         ("08", "asel") => l(prowave_engine::pult_eq::idx::ATTEN_FREQ, |v| v, |v| v),
-        ("08", "tube") => l(prowave_engine::pult_eq::idx::MODE, |v| if v < 0.5 { 0.0 } else { 1.0 }, |e| if e < 0.5 { 0.0 } else { 1.0 }),
+        // OFF / TUBE / SS is the valve stage, not the EQ: it was wired to Mode, so OFF switched
+        // the whole EQ out and left only Input and Output working (Traven, 2026-12-12). It now
+        // sets Drive: OFF clean, SS a light colour, TUBE the full valve.
+        ("08", "tube") => l(prowave_engine::pult_eq::idx::DRIVE, |v| [0.0, 5.0, 2.0][(v.round().max(0.0) as usize).min(2)], |e| if e < 1.0 { 0.0 } else if e >= 3.5 { 1.0 } else { 2.0 }),
         _ => None,
     }
 }
@@ -247,6 +250,24 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn every_eqp_knob_reaches_a_tube_eq_parameter_and_none_is_mode() {
+        use prowave_engine::pult_eq::idx;
+        let mut seen = Vec::new();
+        for id in ["lfb", "lfa", "hfb", "hfa", "bw", "lf", "hf", "asel", "tube", "in_", "out"] {
+            let l = link("08", id).expect(id);
+            assert_ne!(l.param, idx::MODE, "{id} must not switch the EQ off");
+            seen.push(l.param);
+        }
+        for p in [idx::LOW_BOOST, idx::LOW_ATTEN, idx::HIGH_BOOST, idx::HIGH_ATTEN, idx::DRIVE] {
+            assert!(seen.contains(&p));
+        }
+        // The valve switch round-trips through Drive.
+        let t = link("08", "tube").unwrap();
+        for v in [0.0, 1.0, 2.0] {
+            assert_eq!((t.to_face)((t.to_engine)(v)), v);
         }
     }
     #[test]
