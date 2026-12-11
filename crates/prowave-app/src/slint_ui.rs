@@ -74,6 +74,9 @@ struct State {
     plate_windows: Vec<PlateOpen>,
     /// Open Kardeaa analog faces, and the face each insert last wore (alternates).
     k_windows: Vec<KOpen>,
+    /// A face the embedded egui side asked to open (see `run_overlay`): opened after the
+    /// tick's state borrow is released, through `on_open_plug`.
+    pending_face: Option<(i32, usize)>,
     k_faces: std::collections::HashMap<(i32, usize), String>,
     /// Where the project came from (Save writes here; Save As asks), and its undo history.
     path: Option<PathBuf>,
@@ -259,6 +262,16 @@ fn k_needles_model(k: &KOpen, gr: f32, level_vu: f32) -> Vec<KNeedle> {
         });
     }
     out
+}
+
+/// The Kardeaa face a plug-in window for (strip, slot) should be: the stock analog units with a
+/// face, and only when the insert is not a hosted plug-in (a hosted editor is its own window).
+fn kardeaa_face(project: &Project, strip: i32, slot: usize) -> Option<&'static str> {
+    let fx = insert_ref(project, strip, slot)?;
+    if fx.hosted != 0 {
+        return None;
+    }
+    crate::kardeaa::default_face(fx.kind)
 }
 
 fn open_kardeaa(st: &Rc<RefCell<State>>, s: &mut State, strip: i32, slot: usize, face: &str, track_name: &str) -> Option<KOpen> {
@@ -2401,6 +2414,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         route_target: None,
         plate_windows: Vec::new(),
         k_windows: Vec::new(),
+        pending_face: None,
         k_faces: std::collections::HashMap::new(),
         path: open_path,
         history,
@@ -4677,7 +4691,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     s.picker_strip = None;
                     drop(guard);
                     if let Some(ui) = weak2.upgrade() {
-                        ui.invoke_open_plug(strip, slot);
+                        ui.invoke_open_plug(strip, slot as i32);
                     }
                 });
                 s.picker = Some(w);
@@ -5385,6 +5399,12 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
                 s.tracks_dirty = false;
             }
+            let pending_face = s.pending_face.take();
+            drop(guard);
+            if let Some((strip, slot)) = pending_face {
+                // Through on_open_plug, so the Kardeaa branch is the one place that opens faces.
+                ui.invoke_open_plug(strip, slot as i32);
+            }
         });
     }
     // `--slint-shot <png>`: one frame, saved, then quit. Used to compare a screen against the
@@ -5472,7 +5492,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let mut parts = spec.split(':');
         let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         let slot: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-        ui.invoke_open_plug(strip, slot);
+        ui.invoke_open_plug(strip, slot as i32);
     }
     if let Ok(dock) = std::env::var("PROWAVE_SLINT_DOCK") {
         if let Ok(n) = dock.trim().parse::<i32>() {
@@ -6059,6 +6079,17 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
         }
     });
     crate::embed::set_layout(None);
+    // A stock analog insert opened from the embedded egui side (the Inspector channel strips,
+    // or an insert just added there) must still open the Kardeaa face: the egui mixer's
+    // `fx_window` is what would paint the old window, so take it before it shows again.
+    let mut face_open = None;
+    if let Some((ti, slot)) = app.ui.mixer.fx_window {
+        let strip = if ti == crate::mixer::MASTER_STRIP { -1 } else { ti as i32 };
+        if kardeaa_face(&app.project, strip, slot).is_some() {
+            app.ui.mixer.fx_window = None;
+            face_open = Some((strip, slot));
+        }
+    }
     if (app.ui.bottom, app.ui.show_mixer) != bottom_before {
         match app.ui.bottom {
             crate::Bottom::PianoRoll if app.ui.bottom != bottom_before.0 || !app.ui.show_mixer => {
@@ -6098,6 +6129,9 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     std::mem::swap(&mut s.sync, &mut app.sync);
     std::mem::swap(&mut s.history, &mut app.history);
     std::mem::swap(&mut s.path, &mut app.path);
+    if let Some((strip, slot)) = face_open {
+        s.pending_face = Some((strip, slot));
+    }
     if out.close {
         let _ = slint::quit_event_loop();
     }
@@ -6307,4 +6341,45 @@ struct GlOverlay {
     prims: Vec<egui::ClippedPrimitive>,
     textures: egui::TexturesDelta,
     ppp: f32,
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    fn project_with(kind: prowave_engine::FxKind) -> Project {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let mut t = crate::model::Track::new("Analog", crate::model::TrackKind::Instrument);
+        t.inserts.push(crate::model::Insert::new(kind));
+        p.tracks.push(t);
+        p
+    }
+
+    /// The window an analog insert opens is the Kardeaa face, not the old egui window: the
+    /// stock analog kinds say so here, and the embedded egui path checks the same function
+    /// before it would show `mixer.fx_window` (the 0.5.28 regression).
+    #[test]
+    fn the_analog_kinds_route_to_the_kardeaa_face() {
+        use prowave_engine::FxKind;
+        for kind in [
+            FxKind::Opto2a,
+            FxKind::Fet76,
+            FxKind::BusVca,
+            FxKind::ClassicVca,
+            FxKind::PultEq,
+        ] {
+            let p = project_with(kind);
+            assert_eq!(
+                kardeaa_face(&p, 0, 0),
+                crate::kardeaa::default_face(kind),
+                "{kind:?} has a Kardeaa face"
+            );
+        }
+        let eq = project_with(FxKind::Compressor);
+        assert_eq!(kardeaa_face(&eq, 0, 0), None, "the Compressor stays egui");
+        let mut hosted = project_with(FxKind::Opto2a);
+        hosted.tracks[0].inserts[0].hosted = 3;
+        assert_eq!(kardeaa_face(&hosted, 0, 0), None, "a hosted editor is its own window");
+    }
 }

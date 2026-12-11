@@ -52,8 +52,8 @@ export component KardeaaWindow inherits Window {
             if c.kind == 0: Image {
                 width: 100%; height: 100%; source: c.img; image-fit: fill;
                 source-clip-x: c.cx; source-clip-y: c.cy; source-clip-width: 320; source-clip-height: 320;
-                rotation-angle: c.rest * 1deg;
-                rotation-origin-x: self.width / 2; rotation-origin-y: self.height / 2;
+                transform-rotation: c.rest * 1deg;
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
             }
             if c.kind != 0: Image { width: 100%; height: 100%; source: c.on ? c.img2 : c.img; image-fit: fill; }
             if c.kind != 2: TouchArea {
@@ -76,8 +76,8 @@ export component KardeaaWindow inherits Window {
                 x: n.nx * root.s * 1px; y: n.ny * root.s * 1px;
                 width: n.nsize * root.s * 1px; height: n.nsize * root.s * 1px;
                 source: n.img; image-fit: fill;
-                rotation-angle: n.angle * 1deg;
-                rotation-origin-x: n.ox * root.s * 1px; rotation-origin-y: n.oy * root.s * 1px;
+                transform-rotation: n.angle * 1deg;
+                transform-origin: { x: n.ox * root.s * 1px, y: n.oy * root.s * 1px };
             }
         }
         Image { width: 100%; height: 100%; source: root.glass; image-fit: fill; }
