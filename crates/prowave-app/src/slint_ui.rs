@@ -72,6 +72,9 @@ struct State {
     route_target: Option<(i32, RouteKind)>,
     /// Open shared plate faces (Team D) for the stock effects without a bespoke face.
     plate_windows: Vec<PlateOpen>,
+    /// Open Kardeaa analog faces, and the face each insert last wore (alternates).
+    k_windows: Vec<KOpen>,
+    k_faces: std::collections::HashMap<(i32, usize), String>,
     /// Where the project came from (Save writes here; Save As asks), and its undo history.
     path: Option<PathBuf>,
     history: crate::undo::History,
@@ -168,6 +171,210 @@ struct EqOpen {
 }
 
 /// One open shared plate face.
+/// One open Kardeaa face (crate::kardeaa).
+struct KOpen {
+    strip: i32,
+    slot: usize,
+    face: String,
+    unit: serde_json::Value,
+    ctls: Vec<crate::kardeaa::Ctl>,
+    st: Rc<RefCell<crate::kardeaa::FaceState>>,
+    imgs: Rc<std::collections::HashMap<String, slint::Image>>,
+    window: KardeaaWindow,
+}
+
+/// The value a face control has: its own, or its group's (radio buttons).
+fn k_value(st: &crate::kardeaa::FaceState, c: &crate::kardeaa::Ctl) -> f32 {
+    let key = c.group.as_deref().unwrap_or(&c.id);
+    st.values.get(key).copied().unwrap_or(c.def)
+}
+
+/// A face control's new value goes to the engine (when the engine has that control).
+fn k_push(project: &mut Project, strip: i32, slot: usize, face: &str, key: &str, v: f32) {
+    let Some(fx) = insert_mut(project, strip, slot) else { return };
+    if crate::kardeaa::bypass_switch(face) == Some(key) {
+        fx.bypass = v < 0.5;
+    }
+    if let Some(l) = crate::kardeaa::link(face, key) {
+        fx.params[l.param] = (l.to_engine)(v);
+    }
+}
+
+fn k_controls_model(k: &KOpen, gr: f32) -> Vec<KCtl> {
+    let st = k.st.borrow();
+    let power = ["power", "in", "inSw"].iter().all(|id| st.values.get(*id).map_or(true, |v| *v > 0.5));
+    k.ctls
+        .iter()
+        .map(|c| {
+            let img = |n: &str| k.imgs.get(n).cloned().unwrap_or_default();
+            match c.kind.as_str() {
+                "knob" | "step" => {
+                    let (cx, cy, rest) = crate::kardeaa::frame(crate::kardeaa::angle(c, k_value(&st, c)));
+                    KCtl { kind: 0, x: c.x, y: c.y, w: c.d, h: c.d, img: img(&format!("strip_{}", c.sprite)), img2: Default::default(), on: false, cx, cy, rest }
+                }
+                kind => {
+                    let on = match kind {
+                        "led" => match c.id.as_str() {
+                            id if id.starts_with("below") => power && gr < 0.5,
+                            id if id.starts_with("above") => power && gr >= 0.5,
+                            _ => power,
+                        },
+                        _ if c.group.is_some() => (k_value(&st, c) - c.v).abs() < 1e-3,
+                        _ => k_value(&st, c) > 0.5,
+                    };
+                    KCtl { kind: if kind == "led" { 2 } else { 1 }, x: c.x, y: c.y, w: c.d, h: c.d, img: img(&c.off), img2: img(&c.on), on, cx: 0, cy: 0, rest: 0.0 }
+                }
+            }
+        })
+        .collect()
+}
+
+fn k_needles_model(k: &KOpen, gr: f32, level_vu: f32) -> Vec<KNeedle> {
+    let st = k.st.borrow();
+    let mut out = Vec::new();
+    for m in k.unit["meters"].as_array().into_iter().flatten() {
+        let source = match &m["source"] {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Object(o) => {
+                let ctl = o.get("ctl").and_then(|v| v.as_str()).unwrap_or("");
+                let i = st.values.get(ctl).copied().unwrap_or(0.0) as usize;
+                o.get("map").and_then(|m| m.get(i)).and_then(|v| v.as_str()).unwrap_or("gr").to_string()
+            }
+            _ => "gr".into(),
+        };
+        let f = |key: &str| m[key].as_f64().unwrap_or(0.0) as f32;
+        let w = m["win"].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect::<Vec<_>>()).unwrap_or_default();
+        if w.len() < 4 { continue; }
+        let needle = m["needle"].as_str().unwrap_or("needle_black");
+        let (npx, npy, nlen) = if needle == "needle_white" { (520.0, 831.0, 731.0) } else { (519.5, 840.0, 741.0) };
+        let sc = f("len") / nlen;
+        let round = m["round"].as_bool() == Some(true);
+        out.push(KNeedle {
+            x: w[0], y: w[1], w: w[2] - w[0], h: w[3] - w[1],
+            radius: if round { (w[2] - w[0]) / 2.0 } else { f("radius").max(2.0) },
+            nx: f("px") - w[0] - npx * sc, ny: f("py") - w[1] - npy * sc,
+            nsize: 1040.0 * sc, ox: npx * sc, oy: npy * sc,
+            angle: crate::kardeaa::needle_angle(m, &source, gr, level_vu),
+            img: k.imgs.get(needle).cloned().unwrap_or_default(),
+        });
+    }
+    out
+}
+
+fn open_kardeaa(st: &Rc<RefCell<State>>, s: &mut State, strip: i32, slot: usize, face: &str, track_name: &str) -> Option<KOpen> {
+    let unit = crate::kardeaa::unit(face)?;
+    let ctls = crate::kardeaa::controls(&unit);
+    let w = KardeaaWindow::new().ok()?;
+    let mut imgs = std::collections::HashMap::new();
+    let mut want: Vec<String> = Vec::new();
+    for c in &ctls {
+        if !c.sprite.is_empty() { want.push(format!("strip_{}", c.sprite)); }
+        if !c.on.is_empty() { want.push(c.on.clone()); want.push(c.off.clone()); }
+    }
+    for m in unit["meters"].as_array().into_iter().flatten() {
+        want.push(m["needle"].as_str().unwrap_or("needle_black").to_string());
+    }
+    for n in want {
+        if !imgs.contains_key(&n) {
+            if let Some(i) = crate::kardeaa::image(&n) { imgs.insert(n, i); }
+        }
+    }
+    let plate = crate::kardeaa::image(&format!("{face}_plate"))?;
+    let size = plate.size();
+    w.set_plate(plate);
+    if let Some(i) = crate::kardeaa::image(&format!("{face}_print")) { w.set_print(i); }
+    if let Some(i) = crate::kardeaa::image(&format!("{face}_glass")) { w.set_glass(i); }
+    w.set_pw(size.width as f32);
+    w.set_ph(size.height as f32);
+    let title = unit["title"].as_str().unwrap_or("Kardeaa").replace("Kardeaa ", "");
+    w.set_name(format!("{title} · {track_name}").into());
+    // The face starts from the insert's engine settings.
+    let mut fs = crate::kardeaa::FaceState::default();
+    for c in &ctls {
+        let key = c.group.clone().unwrap_or_else(|| c.id.clone());
+        if c.group.is_some() {
+            if c.def > 0.5 { fs.values.insert(key, c.v); }
+        } else {
+            fs.values.insert(key, c.def);
+        }
+    }
+    if let Some(fx) = insert_ref(&s.project, strip, slot) {
+        let keys: Vec<String> = fs.values.keys().cloned().collect();
+        for key in keys {
+            if let Some(l) = crate::kardeaa::link(face, &key) {
+                fs.values.insert(key.clone(), (l.to_face)(fx.params[l.param]));
+            }
+            if crate::kardeaa::bypass_switch(face) == Some(key.as_str()) {
+                fs.values.insert(key, if fx.bypass { 0.0 } else { 1.0 });
+            }
+        }
+    }
+    let k = KOpen { strip, slot, face: face.to_string(), unit, ctls, st: Rc::new(RefCell::new(fs)), imgs: Rc::new(imgs), window: w };
+    // Interaction: press records where a drag starts; a release without a drag clicks.
+    let (fst, ctls_rc, face_s) = (k.st.clone(), Rc::new(k.ctls.clone()), k.face.clone());
+    {
+        let (fst, ctls_rc) = (fst.clone(), ctls_rc.clone());
+        k.window.on_press(move |i| {
+            let Some(c) = ctls_rc.get(i.max(0) as usize) else { return };
+            let mut f = fst.borrow_mut();
+            f.drag_start = k_value(&f, c);
+            f.moved = false;
+        });
+    }
+    {
+        let (fst, ctls_rc, st2, face) = (fst.clone(), ctls_rc.clone(), st.clone(), face_s.clone());
+        k.window.on_drag(move |i, dy, _shift| {
+            let Some(c) = ctls_rc.get(i.max(0) as usize) else { return };
+            if c.kind != "knob" && c.kind != "step" { return; }
+            let v = {
+                let mut f = fst.borrow_mut();
+                if dy.abs() > 3.0 { f.moved = true; }
+                if !f.moved { return; }
+                let v = if c.kind == "step" {
+                    (f.drag_start + dy / 50.0).round().clamp(0.0, (c.positions.len().max(1) - 1) as f32)
+                } else {
+                    (f.drag_start + dy * 0.385 * (c.max - c.min) / 100.0).clamp(c.min, c.max)
+                };
+                f.values.insert(c.id.clone(), v);
+                v
+            };
+            if let Ok(mut s) = st2.try_borrow_mut() { k_push(&mut s.project, strip, slot, &face, &c.id, v); }
+        });
+    }
+    {
+        let (fst, ctls_rc, st2, face) = (fst.clone(), ctls_rc.clone(), st.clone(), face_s.clone());
+        k.window.on_release(move |i| {
+            let Some(c) = ctls_rc.get(i.max(0) as usize) else { return };
+            let (key, v) = {
+                let mut f = fst.borrow_mut();
+                if f.moved { return; }
+                let key = c.group.clone().unwrap_or_else(|| c.id.clone());
+                let v = match c.kind.as_str() {
+                    "step" => ((k_value(&f, c) as usize + 1) % c.positions.len().max(1)) as f32,
+                    "knob" => return,
+                    _ if c.group.is_some() => c.v,
+                    _ => if k_value(&f, c) > 0.5 { 0.0 } else { 1.0 },
+                };
+                f.values.insert(key.clone(), v);
+                (key, v)
+            };
+            if let Ok(mut s) = st2.try_borrow_mut() { k_push(&mut s.project, strip, slot, &face, &key, v); }
+        });
+    }
+    {
+        let (fst, ctls_rc, st2, face) = (fst, ctls_rc, st.clone(), face_s);
+        k.window.on_reset(move |i| {
+            let Some(c) = ctls_rc.get(i.max(0) as usize) else { return };
+            if c.kind != "knob" && c.kind != "step" { return; }
+            fst.borrow_mut().values.insert(c.id.clone(), c.def);
+            if let Ok(mut s) = st2.try_borrow_mut() { k_push(&mut s.project, strip, slot, &face, &c.id, c.def); }
+        });
+    }
+    k.window.set_ctls(ModelRc::new(VecModel::from(k_controls_model(&k, 0.0))));
+    k.window.set_needles(ModelRc::new(VecModel::from(k_needles_model(&k, 0.0, -20.0))));
+    Some(k)
+}
+
 struct PlateOpen {
     strip: i32,
     slot: usize,
@@ -2193,6 +2400,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         route_picker: None,
         route_target: None,
         plate_windows: Vec::new(),
+        k_windows: Vec::new(),
+        k_faces: std::collections::HashMap::new(),
         path: open_path,
         history,
         region_drag: None,
@@ -2830,6 +3039,19 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             if fx.hosted != 0 {
                 let title = format!("{} · {track_name}", crate::hosted_plugins::name(fx.hosted));
                 crate::hosted_plugins::open_editor(fx.hosted, &title, fx.bypass);
+                return;
+            }
+            // The Kardeaa analog faces (Traven's faceplates) for the units that have one.
+            if let Some(def) = crate::kardeaa::default_face(fx.kind) {
+                if let Some(k) = s.k_windows.iter().find(|k| k.strip == strip && k.slot == slot) {
+                    let _ = k.window.show();
+                    return;
+                }
+                let face = s.k_faces.get(&(strip, slot)).cloned().unwrap_or_else(|| def.to_string());
+                if let Some(k) = open_kardeaa(&st, s, strip, slot, &face, &track_name) {
+                    let _ = k.window.show();
+                    s.k_windows.push(k);
+                }
                 return;
             }
             // Every effect opens its egui window, the one Pro Wave had before the facelift
@@ -5050,6 +5272,30 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     _ => {
                         s.fx_windows.remove(i);
                     }
+                }
+            }
+            // Kardeaa faces: knobs follow their values, needles the engine's gain reduction.
+            {
+                let mut i = 0;
+                while i < s.k_windows.len() {
+                    if !s.k_windows[i].window.window().is_visible() || insert_ref(&s.project, s.k_windows[i].strip, s.k_windows[i].slot).is_none() {
+                        s.k_windows.remove(i);
+                        continue;
+                    }
+                    let k = &s.k_windows[i];
+                    let t = k.strip.max(0) as usize;
+                    let gr = if k.strip < 0 { 0.0 } else { lv.gr.get(t).copied().unwrap_or(0.0) };
+                    let (l, r) = if k.strip < 0 { (lv.master.0, lv.master.1) } else { lv.rms.get(t).copied().unwrap_or((0.0, 0.0)) };
+                    let level_vu = 20.0 * l.max(r).max(1e-6).log10() + 18.0;
+                    let ctl = k.window.get_ctls();
+                    for (n, row) in k_controls_model(k, gr).into_iter().enumerate() {
+                        if n < ctl.row_count() { ctl.set_row_data(n, row); }
+                    }
+                    let nd = k.window.get_needles();
+                    for (n, row) in k_needles_model(k, gr, level_vu).into_iter().enumerate() {
+                        if n < nd.row_count() { nd.set_row_data(n, row); }
+                    }
+                    i += 1;
                 }
             }
             let rows = strips_model(s, &lv);

@@ -62,6 +62,8 @@ mod slint_fx;
 #[cfg(feature = "slint-ui")]
 mod slint_ui;
 #[cfg(feature = "slint-ui")]
+mod kardeaa;
+#[cfg(feature = "slint-ui")]
 mod egui_host;
 mod embed;
 mod model;

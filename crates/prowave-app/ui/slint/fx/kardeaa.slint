@@ -1,0 +1,85 @@
+// The Kardeaa analog faces: Traven's Gemini faceplates made to work (see tools/faceplate-kit).
+// Everything is laid out in the faceplate's own pixels and scaled as one piece with the window.
+export struct KCtl {
+    kind: int,          // 0 knob (filmstrip frame + remainder rotation), 1 two-state part, 2 lamp
+    x: float, y: float, w: float, h: float,   // centre and size, plate pixels
+    img: image, img2: image, on: bool,
+    cx: int, cy: int,   // the knob frame's place in its strip (320 px frames)
+    rest: float,        // the knob's rotation past its frame, degrees
+}
+export struct KNeedle {
+    x: float, y: float, w: float, h: float, radius: float,   // meter window, plate pixels
+    nx: float, ny: float, nsize: float, ox: float, oy: float,  // needle picture and pivot, window pixels
+    angle: float, img: image,
+}
+export component KardeaaWindow inherits Window {
+    in property <string> name;
+    in property <image> plate;
+    in property <image> print;
+    in property <image> glass;
+    in property <float> pw: 1000;
+    in property <float> ph: 400;
+    in property <[KCtl]> ctls;
+    in property <[KNeedle]> needles;
+    callback press(int);
+    callback drag(int, float, bool);
+    callback release(int);
+    callback reset(int);
+    title: root.name;
+    background: #141619;
+    preferred-width: root.pw * 0.85 * 1px;
+    preferred-height: root.ph * 0.85 * 1px;
+    min-width: root.pw * 0.35 * 1px;
+    min-height: root.ph * 0.35 * 1px;
+    property <float> s: min(root.width / 1px / root.pw, root.height / 1px / root.ph);
+    Rectangle {
+        x: (parent.width - root.pw * root.s * 1px) / 2;
+        y: (parent.height - root.ph * root.s * 1px) / 2;
+        width: root.pw * root.s * 1px;
+        height: root.ph * root.s * 1px;
+        Image { width: 100%; height: 100%; source: root.plate; image-fit: fill; }
+        Image { width: 100%; height: 100%; source: root.print; image-fit: fill; }
+        for c[i] in root.ctls: Rectangle {
+            x: (c.x - c.w / 2) * root.s * 1px;
+            y: (c.y - c.h / 2) * root.s * 1px;
+            width: c.w * root.s * 1px;
+            height: c.h * root.s * 1px;
+            if c.kind == 0: Rectangle {
+                // the contact shadow under the knob
+                x: parent.width * 0.12; y: parent.height * 0.15; width: parent.width * 0.76; height: parent.height * 0.76;
+                border-radius: self.width / 2; background: #00000055;
+            }
+            if c.kind == 0: Image {
+                width: 100%; height: 100%; source: c.img; image-fit: fill;
+                source-clip-x: c.cx; source-clip-y: c.cy; source-clip-width: 320; source-clip-height: 320;
+                rotation-angle: c.rest * 1deg;
+                rotation-origin-x: self.width / 2; rotation-origin-y: self.height / 2;
+            }
+            if c.kind != 0: Image { width: 100%; height: 100%; source: c.on ? c.img2 : c.img; image-fit: fill; }
+            if c.kind != 2: TouchArea {
+                mouse-cursor: c.kind == 0 ? ns-resize : pointer;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.press(i); }
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { root.release(i); }
+                }
+                moved => { root.drag(i, (self.pressed-y - self.mouse-y) / 1px / root.s, false); }
+                double-clicked => { root.reset(i); }
+                scroll-event(e) => { root.press(i); root.drag(i, e.delta-y / 1px / root.s * 0.6, false); root.release(i); accept }
+            }
+        }
+        for n in root.needles: Rectangle {
+            x: n.x * root.s * 1px; y: n.y * root.s * 1px;
+            width: n.w * root.s * 1px; height: n.h * root.s * 1px;
+            border-radius: n.radius * root.s * 1px;
+            clip: true;
+            Image {
+                x: n.nx * root.s * 1px; y: n.ny * root.s * 1px;
+                width: n.nsize * root.s * 1px; height: n.nsize * root.s * 1px;
+                source: n.img; image-fit: fill;
+                rotation-angle: n.angle * 1deg;
+                rotation-origin-x: n.ox * root.s * 1px; rotation-origin-y: n.oy * root.s * 1px;
+            }
+        }
+        Image { width: 100%; height: 100%; source: root.glass; image-fit: fill; }
+    }
+}
