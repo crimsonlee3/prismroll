@@ -209,3 +209,45 @@ sees is opened by another path. Suspects, check in this order:
 Add a test that adding each analog kind and opening it yields a `KardeaaWindow`
 (not `mixer.fx_window`). Also: the build warns that `rotation-angle` is deprecated in Slint
 1.19 — use `transform-rotation` in `ui/slint/fx/kardeaa.slint`.
+
+## 8. Traven's notes after mixing in 0.5.29 (2026-12-12) — task list for DeepSeek
+Claude's last change (uncommitted build-check needed): `slint_ui.rs` face update loop now writes
+only changed rows (needles quantised to 0.25°). Before, every open face rewrote every control
+and needle each frame → full-rate repaints → the CPU spike Traven hit. **Build and verify first.**
+
+P1 — do now
+1. **CPU with faces open**: verify the fix above (Activity Monitor / `--bench` with 3 faces open).
+   Then: decode face images once and cache them app-wide (today each open decodes again);
+   make sure the glide/spring timer (0.5.29) only runs while something is moving.
+2. **KA-EQP-1AM: only INPUT/OUTPUT seem to do anything.** Check the face→param path for
+   `lfb lfa hfb hfa bw lf hf asel tube` (`kardeaa::link("08", …)`) reaches the insert and
+   `sync_effects`; check Mode is not Off; then render the Tube EQ with LOW BOOST 10 @ 60 Hz
+   and HIGH BOOST 10 @ 10 kHz and measure the response (expect several dB). Also audit the
+   other EQs (Console EQ, Graphic EQ) the same way — Traven hears little change.
+3. **AUTO GAIN on every face**: click → 3-second countdown shown on the face (label/lamp blinks
+   3-2-1) → measure input RMS and output RMS over those 3 s → set output gain so output =
+   input (clamp ±24 dB) → hold. Needs per-insert in/out level taps in the engine (like
+   `fx_input` for Space Designer). An automatic output-gain mode can come later.
+4. **Faces as their own plug-ins**: in the plug-in picker, Dynamics lists every Kardeaa
+   compressor (KA-2A+, KA-76LN, KA-76+, K-G Comp, KA-Bus Comp, KA-4000+, KA-160, KA-260 VU) and
+   EQ lists KA-EQP-1AM, each its own entry; the Compressor module's model drop-down offers them
+   too. Save the face with the insert (`InsertDoc.face`), so alternates survive reload.
+   Importer default for bus comps: K-G Comp; two FET units (76LN, 76+) with different sounds later.
+
+P2 — usability
+5. Plug-in windows get lost behind the main window: keep them above it (owner/parent window or
+   always-on-top while the app is active) and bring an already-open one to front on click.
+6. Inspector: Region/Track sections collapsible; the channel strips must fit the height
+   (pan/stereo field always visible) — shrink or collapse sections instead of scrolling.
+7. File import: multi-select in the open dialog (rfd `pick_files`); use the R3 import look.
+8. Menus QC: Recording and Project settings move into Pro Wave ▸ Settings; review every menu.
+
+P3 — sound (pull schematics; tune by measurement, then by ear)
+9. Gain staging for all analog units: 0 VU = −18 dBFS (+4 dBu nominal). Traven gets
+   distortion early on FET 76 and Opto 2A — check each unit's drive at −18 dBFS input.
+10. KA-160 / Classic VCA: at ∞ the snare transient must choke; GR must climb fast as
+    COMPRESSION goes up (dbx 160 feed-forward RMS detector, true ∞:1 and beyond).
+11. FET 76: faster and grabbier on transients (attack 20–800 µs), cleaner at sane levels.
+12. Opto 2A: hold the waveform; program-dependent T4 release — fast first stage (~60 ms) then a
+    slow tail (1–15 s) that gets longer with more/longer reduction.
+Bus comps sound right to Traven — leave them.

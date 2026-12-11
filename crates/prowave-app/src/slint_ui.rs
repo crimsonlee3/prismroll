@@ -5336,13 +5336,18 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     let gr = if k.strip < 0 { 0.0 } else { lv.gr.get(t).copied().unwrap_or(0.0) };
                     let (l, r) = if k.strip < 0 { (lv.master.0, lv.master.1) } else { lv.rms.get(t).copied().unwrap_or((0.0, 0.0)) };
                     let level_vu = 20.0 * l.max(r).max(1e-6).log10() + 18.0;
+                    // Only rows that changed are written: every write repaints the face, and
+                    // writing all of them each frame kept every open face redrawing at full rate
+                    // (the CPU spike Traven heard with the faces open).
                     let ctl = k.window.get_ctls();
                     for (n, row) in k_controls_model(k, gr).into_iter().enumerate() {
-                        if n < ctl.row_count() { ctl.set_row_data(n, row); }
+                        if n < ctl.row_count() && ctl.row_data(n).as_ref() != Some(&row) { ctl.set_row_data(n, row); }
                     }
                     let nd = k.window.get_needles();
-                    for (n, row) in k_needles_model(k, gr, level_vu).into_iter().enumerate() {
-                        if n < nd.row_count() { nd.set_row_data(n, row); }
+                    for (n, mut row) in k_needles_model(k, gr, level_vu).into_iter().enumerate() {
+                        // A needle moves in steps of 0.25 degrees: finer is invisible.
+                        row.angle = (row.angle * 4.0).round() / 4.0;
+                        if n < nd.row_count() && nd.row_data(n).map_or(true, |o| (o.angle - row.angle).abs() > 0.01) { nd.set_row_data(n, row); }
                     }
                     i += 1;
                 }
