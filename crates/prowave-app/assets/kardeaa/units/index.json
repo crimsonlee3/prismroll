@@ -1,0 +1,114 @@
+[
+ {
+  "id": "01",
+  "title": "Kardeaa KA-2A+ Leveling Amplifier",
+  "w": 1439,
+  "h": 571,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "03",
+  "title": "Kardeaa KA-76LN Limiting Amplifier",
+  "w": 1387,
+  "h": 324,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "14",
+  "title": "Kardeaa KA-76+ Limiting Amplifier",
+  "w": 1421,
+  "h": 274,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "07",
+  "title": "Kardeaa KA-Bus Comp",
+  "w": 1232,
+  "h": 500,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "02",
+  "title": "Kardeaa K-G Comp",
+  "w": 538,
+  "h": 1064,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "10",
+  "title": "Kardeaa KA-4000+ Stereo Buss Compressor",
+  "w": 1260,
+  "h": 452,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "05",
+  "title": "Kardeaa KA-160 Compressor/Limiter",
+  "w": 1401,
+  "h": 611,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "06",
+  "title": "Kardeaa KA-260 VU Dual Compressor/Limiter",
+  "w": 1441,
+  "h": 310,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "08",
+  "title": "Kardeaa KA-EQP-1AM Program Equalizer",
+  "w": 1441,
+  "h": 403,
+  "glass": false,
+  "print": true
+ },
+ {
+  "id": "04",
+  "title": "Kardeaa KA-Red 3 Dual Compressor Limiter",
+  "w": 1397,
+  "h": 567,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "09",
+  "title": "Kardeaa KA-670 Dual Limiter",
+  "w": 1381,
+  "h": 515,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "11",
+  "title": "Kardeaa KA-3A+ Dual Audio Leveler",
+  "w": 1403,
+  "h": 377,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "12",
+  "title": "Kardeaa KA-1B Optical Compressor",
+  "w": 1493,
+  "h": 588,
+  "glass": true,
+  "print": true
+ },
+ {
+  "id": "13",
+  "title": "Kardeaa KA-1A Optical Compressor",
+  "w": 1443,
+  "h": 398,
+  "glass": true,
+  "print": true
+ }
+]

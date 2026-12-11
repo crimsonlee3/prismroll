@@ -1,0 +1,361 @@
+{
+ "title": "Kardeaa KA-4000+ Stereo Buss Compressor",
+ "plate": {
+  "src": "../plates/10_KA-4000+.png"
+ },
+ "notes": "Stereo bus compressor (Pro Wave: Bus VCA + new SERIES, WIDTH and BLEND). THRESHOLD, WIDTH, BLEND and MAKE UP are continuous; SERIES (E / D / M), RATIO, ATTACK, RELEASE and HPF are notched; COMPRESSOR and TRANSFORMERS latch; the rocker is power. Note: Gemini printed duplicates here \u2014 ATTACK (1 and 3 twice), RELEASE (0.3 and 1.8 twice), HPF (60 twice). AUTO GAIN (added in code) raises the output by the average gain reduction, so switching the compressor in keeps the level steady.",
+ "controls": [
+  {
+   "id": "series",
+   "label": "SERIES",
+   "type": "step",
+   "x": 521,
+   "y": 320,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 90,
+   "positions": [
+    {
+     "n": "E",
+     "a": -30.5
+    },
+    {
+     "n": "D",
+     "a": 0
+    },
+    {
+     "n": "M",
+     "a": 30
+    }
+   ],
+   "def": 1
+  },
+  {
+   "id": "thr",
+   "label": "THRESHOLD",
+   "type": "knob",
+   "x": 669,
+   "y": 319.6,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "sweep": [
+    -149.9,
+    149.9
+   ],
+   "min": -20,
+   "max": 20,
+   "def": 0,
+   "fmt": "v.toFixed(1)+' dB'"
+  },
+  {
+   "id": "ratio",
+   "label": "RATIO",
+   "type": "step",
+   "x": 819.7,
+   "y": 319.9,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "positions": [
+    {
+     "n": "1.5:1",
+     "a": -78
+    },
+    {
+     "n": "2:1",
+     "a": -47
+    },
+    {
+     "n": "3:1",
+     "a": -16
+    },
+    {
+     "n": "4:1",
+     "a": 16
+    },
+    {
+     "n": "5:1",
+     "a": 47
+    },
+    {
+     "n": "10:1",
+     "a": 76
+    }
+   ],
+   "def": 3
+  },
+  {
+   "id": "att",
+   "label": "ATTACK",
+   "type": "step",
+   "x": 970.9,
+   "y": 320.4,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "positions": [
+    {
+     "n": "0.1 ms",
+     "a": -104
+    },
+    {
+     "n": "0.3 ms",
+     "a": -76
+    },
+    {
+     "n": "1 ms",
+     "a": -46
+    },
+    {
+     "n": "1 ms (dup)",
+     "a": -16
+    },
+    {
+     "n": "3 ms",
+     "a": 16
+    },
+    {
+     "n": "3 ms (dup)",
+     "a": 46
+    },
+    {
+     "n": "10 ms",
+     "a": 76
+    },
+    {
+     "n": "30 ms",
+     "a": 104
+    }
+   ],
+   "def": 2
+  },
+  {
+   "id": "rel",
+   "label": "RELEASE",
+   "type": "step",
+   "x": 1120.7,
+   "y": 320,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "positions": [
+    {
+     "n": "0.1 s",
+     "a": -104
+    },
+    {
+     "n": "0.3 s",
+     "a": -76
+    },
+    {
+     "n": "0.3 s (dup)",
+     "a": -46
+    },
+    {
+     "n": "0.6 s",
+     "a": -16
+    },
+    {
+     "n": "1.2 s",
+     "a": 16
+    },
+    {
+     "n": "1.8 s",
+     "a": 46
+    },
+    {
+     "n": "1.8 s (dup)",
+     "a": 76
+    },
+    {
+     "n": "AUTO",
+     "a": 104
+    }
+   ],
+   "def": 7
+  },
+  {
+   "id": "hpf",
+   "label": "HPF",
+   "type": "step",
+   "x": 223.4,
+   "y": 529.9,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "positions": [
+    {
+     "n": "30 Hz",
+     "a": -74
+    },
+    {
+     "n": "60 Hz",
+     "a": -42.5
+    },
+    {
+     "n": "60 Hz (dup)",
+     "a": -16
+    },
+    {
+     "n": "105 Hz",
+     "a": 16
+    },
+    {
+     "n": "125 Hz",
+     "a": 43
+    },
+    {
+     "n": "185 Hz",
+     "a": 73
+    }
+   ],
+   "def": 0
+  },
+  {
+   "id": "width",
+   "label": "WIDTH",
+   "type": "knob",
+   "x": 371.4,
+   "y": 532.3,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "sweep": [
+    -149.4,
+    149.5
+   ],
+   "min": 0,
+   "max": 200,
+   "def": 100,
+   "fmt": "v.toFixed(0)+' %'"
+  },
+  {
+   "id": "blend",
+   "label": "BLEND",
+   "type": "knob",
+   "x": 520.6,
+   "y": 532.3,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "sweep": [
+    -149.9,
+    149.3
+   ],
+   "min": 0,
+   "max": 100,
+   "def": 100,
+   "fmt": "v.toFixed(0)+' %'"
+  },
+  {
+   "id": "mk",
+   "label": "MAKE UP",
+   "type": "knob",
+   "x": 669.5,
+   "y": 532.4,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 96,
+   "sweep": [
+    -149.4,
+    149.4
+   ],
+   "min": 0,
+   "max": 24,
+   "def": 4,
+   "fmt": "'+'+v.toFixed(1)+' dB'"
+  },
+  {
+   "id": "comp",
+   "label": "COMPRESSOR",
+   "type": "button",
+   "x": 820,
+   "y": 528,
+   "on": "btn_white_square_on",
+   "off": "btn_white_square_off",
+   "d": 96,
+   "def": true
+  },
+  {
+   "id": "xf",
+   "label": "TRANSFORMERS",
+   "type": "button",
+   "x": 951,
+   "y": 528,
+   "on": "btn_white_square_on",
+   "off": "btn_white_square_off",
+   "d": 96
+  },
+  {
+   "id": "power",
+   "label": "POWER",
+   "type": "toggle",
+   "x": 1090,
+   "y": 528,
+   "d": 100,
+   "on": "rocker_power_on",
+   "off": "rocker_power_off",
+   "def": true
+  },
+  {
+   "type": "button",
+   "x": 1232,
+   "y": 300,
+   "d": 80,
+   "on": "btn_white_square_on",
+   "off": "btn_white_square_off",
+   "id": "ag",
+   "label": "AUTO GAIN",
+   "def": false
+  }
+ ],
+ "meters": [
+  {
+   "win": [
+    237,
+    230,
+    428,
+    310
+   ],
+   "px": 332,
+   "py": 326,
+   "r": 70,
+   "len": 80,
+   "k": 0.72,
+   "needle": "needle_white",
+   "scale": "gr",
+   "zeroLeft": true,
+   "marks": [
+    0,
+    2,
+    4,
+    8,
+    12,
+    16,
+    20
+   ],
+   "ink": "#e9e4d6",
+   "dark": true,
+   "sweep": [
+    -48,
+    48
+   ],
+   "source": "gr",
+   "tau": 0.08
+  }
+ ],
+ "model": "{on:V.power, bypass:!V.comp, thr:V.thr-20, ratio:[1.5,2,3,4,5,10][V.ratio], knee:2, att:[0.1,0.3,1,1,3,3,10,30][V.att]+0.5, rel:[100,300,300,600,1200,1800,1800,450][V.rel], makeup:V.mk*V.blend/100}",
+ "print": [
+  {
+   "text": "AUTO GAIN",
+   "x": 1232,
+   "y": 256,
+   "ink": "#e8ecf0",
+   "size": 12
+  }
+ ],
+ "autoGain": {
+  "ctl": "ag"
+ }
+}

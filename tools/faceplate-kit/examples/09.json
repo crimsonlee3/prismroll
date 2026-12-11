@@ -1,0 +1,460 @@
+{
+ "title": "Kardeaa KA-670 Dual Limiter",
+ "plate": {
+  "src": "../plates/09_KA-670.png"
+ },
+ "notes": "Vari-mu dual limiter (new to Pro Wave). INPUT GAIN, THRESHOLD, DRY/WET and OUTPUT are continuous; TIME CONSTANT (1-6), METERING (BAL / ZERO / BAL), AGC (LEFT-RIGHT / LAT-VERT) and AGC FILTER are notched; ON and BY PASS are toggles; the jewel is the pilot lamp. On ZERO the meters show gain reduction (0 VU = none). AGC LAT/VERT means mid/side. AUTO GAIN (added in code) raises the output by the average gain reduction, so switching the compressor in keeps the level steady. LINK (added in code, bottom right) ties the left and right controls: move either side and the other follows; switching it on copies the left side to the right.",
+ "controls": [
+  {
+   "id": "gL",
+   "label": "LEFT INPUT GAIN",
+   "type": "knob",
+   "x": 649.9,
+   "y": 141.2,
+   "d": 160,
+   "sweep": [
+    -150,
+    150
+   ],
+   "min": 0,
+   "max": 20,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 10
+  },
+  {
+   "id": "gR",
+   "label": "RIGHT INPUT GAIN",
+   "type": "knob",
+   "x": 649.9,
+   "y": 398.4,
+   "d": 160,
+   "sweep": [
+    -150,
+    150
+   ],
+   "min": 0,
+   "max": 20,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 10
+  },
+  {
+   "id": "tL",
+   "label": "LEFT THRESHOLD",
+   "type": "knob",
+   "x": 851.4,
+   "y": 141.3,
+   "d": 132,
+   "sweep": [
+    -150,
+    150
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 5
+  },
+  {
+   "id": "tR",
+   "label": "RIGHT THRESHOLD",
+   "type": "knob",
+   "x": 851.3,
+   "y": 397.7,
+   "d": 132,
+   "sweep": [
+    -150,
+    150
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 5
+  },
+  {
+   "id": "tcL",
+   "label": "LEFT TIME CONSTANT",
+   "type": "step",
+   "x": 1048.3,
+   "y": 110.2,
+   "d": 96,
+   "positions": [
+    {
+     "n": "1",
+     "a": -74
+    },
+    {
+     "n": "2",
+     "a": -45.4
+    },
+    {
+     "n": "3",
+     "a": -15.4
+    },
+    {
+     "n": "4",
+     "a": 14
+    },
+    {
+     "n": "5",
+     "a": 43.2
+    },
+    {
+     "n": "6",
+     "a": 72.7
+    }
+   ],
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 1
+  },
+  {
+   "id": "tcR",
+   "label": "RIGHT TIME CONSTANT",
+   "type": "step",
+   "x": 1047.1,
+   "y": 429.1,
+   "d": 96,
+   "positions": [
+    {
+     "n": "1",
+     "a": -74
+    },
+    {
+     "n": "2",
+     "a": -45.4
+    },
+    {
+     "n": "3",
+     "a": -15.4
+    },
+    {
+     "n": "4",
+     "a": 14
+    },
+    {
+     "n": "5",
+     "a": 43.2
+    },
+    {
+     "n": "6",
+     "a": 72.7
+    }
+   ],
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 1
+  },
+  {
+   "id": "dw",
+   "label": "DRY/WET",
+   "type": "knob",
+   "x": 1191.4,
+   "y": 108.9,
+   "d": 96,
+   "sweep": [
+    -150,
+    150
+   ],
+   "min": 0,
+   "max": 100,
+   "fmt": "v.toFixed(0)+' %'",
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 100
+  },
+  {
+   "id": "out",
+   "label": "OUTPUT",
+   "type": "knob",
+   "x": 1190.2,
+   "y": 427.9,
+   "d": 96,
+   "sweep": [
+    -150,
+    150
+   ],
+   "min": -10,
+   "max": 10,
+   "fmt": "v.toFixed(1)+' dB'",
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 0
+  },
+  {
+   "id": "mL",
+   "label": "LEFT METERING",
+   "type": "step",
+   "x": 470,
+   "y": 151,
+   "d": 150,
+   "positions": [
+    {
+     "n": "BAL",
+     "a": -27
+    },
+    {
+     "n": "ZERO (GR)",
+     "a": 0
+    },
+    {
+     "n": "BAL",
+     "a": 26
+    }
+   ],
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 1
+  },
+  {
+   "id": "mR",
+   "label": "RIGHT METERING",
+   "type": "step",
+   "x": 470,
+   "y": 406.7,
+   "d": 150,
+   "positions": [
+    {
+     "n": "BAL",
+     "a": -27
+    },
+    {
+     "n": "ZERO (GR)",
+     "a": 0
+    },
+    {
+     "n": "BAL",
+     "a": 26
+    }
+   ],
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 1
+  },
+  {
+   "id": "agc",
+   "label": "AGC",
+   "type": "step",
+   "x": 1047.8,
+   "y": 256.7,
+   "d": 96,
+   "positions": [
+    {
+     "n": "LEFT / RIGHT",
+     "a": -40
+    },
+    {
+     "n": "LAT / VERT",
+     "a": 40
+    }
+   ],
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 0
+  },
+  {
+   "id": "agcf",
+   "label": "AGC FILTER",
+   "type": "step",
+   "x": 1190,
+   "y": 256.7,
+   "d": 96,
+   "positions": [
+    {
+     "n": "MID RANGE",
+     "a": 48
+    },
+    {
+     "n": "180 Hz",
+     "a": 83
+    },
+    {
+     "n": "90 Hz",
+     "a": 109
+    },
+    {
+     "n": "OFF",
+     "a": 130
+    }
+   ],
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 3
+  },
+  {
+   "id": "on",
+   "label": "POWER",
+   "type": "toggle",
+   "x": 118.9,
+   "y": 123.3,
+   "d": 72,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "onText": "ON",
+   "offText": "OFF",
+   "def": true
+  },
+  {
+   "id": "byp",
+   "label": "BY PASS",
+   "type": "toggle",
+   "x": 118.9,
+   "y": 398.9,
+   "d": 72,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "onText": "BYPASSED",
+   "offText": "ACTIVE",
+   "def": false
+  },
+  {
+   "id": "lamp",
+   "label": "PILOT",
+   "type": "led",
+   "x": 118.9,
+   "y": 260,
+   "d": 74,
+   "on": "led_jewel_red_on",
+   "off": "led_jewel_red_off"
+  },
+  {
+   "type": "toggle",
+   "x": 119,
+   "y": 486,
+   "d": 60,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "onText": "ON",
+   "offText": "OFF",
+   "id": "ag",
+   "label": "AUTO GAIN",
+   "def": false
+  },
+  {
+   "id": "link",
+   "label": "STEREO LINK",
+   "type": "toggle",
+   "x": 1298,
+   "y": 466,
+   "d": 54,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false,
+   "onText": "LINK",
+   "offText": "OFF"
+  }
+ ],
+ "meters": [
+  {
+   "ch": 0,
+   "win": [
+    186,
+    42,
+    354,
+    162
+   ],
+   "radius": 24,
+   "px": 270,
+   "py": 192,
+   "r": 90,
+   "len": 102,
+   "k": 0.7,
+   "needle": "needle_black",
+   "vuText": false,
+   "scale": "vu",
+   "sweep": [
+    -44,
+    44
+   ],
+   "source": {
+    "ctl": "mL",
+    "map": [
+     "out",
+     "gr",
+     "out"
+    ]
+   }
+  },
+  {
+   "ch": 1,
+   "win": [
+    186,
+    297,
+    354,
+    417
+   ],
+   "radius": 24,
+   "px": 270,
+   "py": 447,
+   "r": 90,
+   "len": 102,
+   "k": 0.7,
+   "needle": "needle_black",
+   "vuText": false,
+   "scale": "vu",
+   "sweep": [
+    -44,
+    44
+   ],
+   "source": {
+    "ctl": "mR",
+    "map": [
+     "out",
+     "gr",
+     "out"
+    ]
+   }
+  }
+ ],
+ "leds": "{lamp:V.on}",
+ "model": [
+  "{on:V.on, bypass:V.byp, input:(V.gL-10)*1.2, thr:-8-2.6*V.tL, ratio:6, knee:14, att:[0.2,0.2,0.4,0.4,2,0.3][V.tcL]+0.2, rel:[300,800,2000,5000,2000,10000][V.tcL], makeup:V.out+(V.gL-10)*0.3}",
+  "{on:V.on, bypass:V.byp, input:(V.gR-10)*1.2, thr:-8-2.6*V.tR, ratio:6, knee:14, att:[0.2,0.2,0.4,0.4,2,0.3][V.tcR]+0.2, rel:[300,800,2000,5000,2000,10000][V.tcR], makeup:V.out+(V.gR-10)*0.3}"
+ ],
+ "print": [
+  {
+   "text": "AUTO GAIN",
+   "x": 119,
+   "y": 450,
+   "ink": "#e9e6df",
+   "size": 12.5
+  },
+  {
+   "text": "LINK",
+   "x": 1298,
+   "y": 433,
+   "ink": "#e9e6df",
+   "size": 12.5
+  }
+ ],
+ "autoGain": {
+  "ctl": "ag"
+ },
+ "link": {
+  "ctl": "link",
+  "pairs": [
+   [
+    "gL",
+    "gR"
+   ],
+   [
+    "tL",
+    "tR"
+   ],
+   [
+    "tcL",
+    "tcR"
+   ],
+   [
+    "mL",
+    "mR"
+   ]
+  ]
+ }
+}

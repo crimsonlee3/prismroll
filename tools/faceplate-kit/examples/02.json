@@ -1,0 +1,289 @@
+{
+ "title": "Kardeaa K-G Comp",
+ "plate": {
+  "src": "../plates/02_K-G_Comp.png"
+ },
+ "notes": "500-series bus compressor (Pro Wave: Bus VCA). THRESHOLD and MAKE UP are continuous; ATTACK, RELEASE, RATIO and HPF are notched; IN switches the compressor in. Note: Gemini printed duplicates on this plate \u2014 RATIO shows 2 twice and RELEASE shows .2 twice. AUTO GAIN (added in code) raises the output by the average gain reduction, so switching the compressor in keeps the level steady.",
+ "controls": [
+  {
+   "id": "thr",
+   "label": "THRESHOLD",
+   "type": "knob",
+   "x": 324.9,
+   "y": 614.8,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 112,
+   "sweep": [
+    -147.7,
+    147.8
+   ],
+   "min": -20,
+   "max": 20,
+   "def": 0,
+   "fmt": "v.toFixed(1)+' dB'"
+  },
+  {
+   "id": "mk",
+   "label": "MAKE UP",
+   "type": "knob",
+   "x": 536.1,
+   "y": 614.9,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 112,
+   "sweep": [
+    -147.7,
+    148.1
+   ],
+   "min": 0,
+   "max": 20,
+   "def": 4,
+   "fmt": "'+'+v.toFixed(1)+' dB'"
+  },
+  {
+   "id": "att",
+   "label": "ATTACK",
+   "type": "step",
+   "x": 325.5,
+   "y": 806.9,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 112,
+   "positions": [
+    {
+     "n": ".1 ms",
+     "a": -73.1
+    },
+    {
+     "n": ".3 ms",
+     "a": -44
+    },
+    {
+     "n": "1 ms",
+     "a": -15.3
+    },
+    {
+     "n": "3 ms",
+     "a": 14.3
+    },
+    {
+     "n": "10 ms",
+     "a": 44
+    },
+    {
+     "n": "30 ms",
+     "a": 73.2
+    }
+   ],
+   "def": 3
+  },
+  {
+   "id": "rel",
+   "label": "RELEASE",
+   "type": "step",
+   "x": 536.5,
+   "y": 806.9,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 112,
+   "positions": [
+    {
+     "n": ".2 s",
+     "a": -73.1
+    },
+    {
+     "n": ".2 s (dup)",
+     "a": -44
+    },
+    {
+     "n": ".4 s",
+     "a": -15.3
+    },
+    {
+     "n": ".8 s",
+     "a": 14.3
+    },
+    {
+     "n": "1.6 s",
+     "a": 44
+    },
+    {
+     "n": "AUTO",
+     "a": 73.2
+    }
+   ],
+   "def": 5
+  },
+  {
+   "id": "ratio",
+   "label": "RATIO",
+   "type": "step",
+   "x": 325.5,
+   "y": 995.9,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 112,
+   "positions": [
+    {
+     "n": "2:1",
+     "a": -73.1
+    },
+    {
+     "n": "2:1 (dup)",
+     "a": -44
+    },
+    {
+     "n": "3:1",
+     "a": -15.3
+    },
+    {
+     "n": "4:1",
+     "a": 14.3
+    },
+    {
+     "n": "5:1",
+     "a": 44
+    },
+    {
+     "n": "10:1",
+     "a": 73.2
+    }
+   ],
+   "def": 3
+  },
+  {
+   "id": "hpf",
+   "label": "HPF",
+   "type": "step",
+   "x": 536.5,
+   "y": 995.9,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "d": 112,
+   "positions": [
+    {
+     "n": "OFF",
+     "a": -73.1
+    },
+    {
+     "n": "30 Hz",
+     "a": -44
+    },
+    {
+     "n": "60 Hz",
+     "a": -15.3
+    },
+    {
+     "n": "105 Hz",
+     "a": 14.3
+    },
+    {
+     "n": "125 Hz",
+     "a": 44
+    },
+    {
+     "n": "185 Hz",
+     "a": 73.2
+    }
+   ],
+   "def": 0
+  },
+  {
+   "id": "in",
+   "label": "IN",
+   "type": "button",
+   "x": 700,
+   "y": 527,
+   "d": 120,
+   "on": "btn_gcomp_in_on",
+   "off": "btn_gcomp_in_off",
+   "def": true
+  },
+  {
+   "type": "step",
+   "x": 430,
+   "y": 880,
+   "d": 70,
+   "sprite": "knob_blue_cap",
+   "body": 0.81,
+   "positions": [
+    {
+     "n": "OFF",
+     "a": -40
+    },
+    {
+     "n": "ON",
+     "a": 40
+    }
+   ],
+   "id": "ag",
+   "label": "AUTO GAIN",
+   "def": 0
+  }
+ ],
+ "meters": [
+  {
+   "win": [
+    247,
+    175,
+    617,
+    325
+   ],
+   "px": 432,
+   "py": 362,
+   "r": 120,
+   "len": 134,
+   "k": 1.05,
+   "needle": "needle_white",
+   "scale": "gr",
+   "zeroLeft": true,
+   "marks": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    14,
+    20
+   ],
+   "ink": "#e9e4d6",
+   "dark": true,
+   "sweep": [
+    -45,
+    45
+   ],
+   "source": "gr",
+   "tau": 0.08
+  }
+ ],
+ "fitMax": 600,
+ "model": "{bypass:!V.in, thr:V.thr-20, ratio:[2,2,3,4,5,10][V.ratio], knee:2, att:[0.1,0.3,1,3,10,30][V.att]+0.5, rel:[200,200,400,800,1600,450][V.rel], makeup:V.mk}",
+ "print": [
+  {
+   "text": "AUTO GAIN",
+   "x": 430,
+   "y": 930,
+   "ink": "#e6e6e6",
+   "size": 13
+  },
+  {
+   "text": "OFF",
+   "x": 392,
+   "y": 848,
+   "ink": "#d8d8d8",
+   "size": 10.5
+  },
+  {
+   "text": "ON",
+   "x": 468,
+   "y": 848,
+   "ink": "#d8d8d8",
+   "size": 10.5
+  }
+ ],
+ "autoGain": {
+  "ctl": "ag"
+ }
+}

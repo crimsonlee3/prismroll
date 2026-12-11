@@ -1,0 +1,286 @@
+{
+ "title": "Kardeaa KA-1A Optical Compressor",
+ "plate": {
+  "src": "../plates/13_KA-1A.png"
+ },
+ "notes": "Tube opto compressor, the compact sibling of the KA-1B (same controls). Note: Gemini printed duplicates on GAIN (-25 twice) and THRESHOLD (-15 twice). LINK is for a stereo pair. AUTO GAIN (added in code) raises the output by the average gain reduction, so switching the compressor in keeps the level steady.",
+ "controls": [
+  {
+   "id": "gain",
+   "label": "GAIN",
+   "type": "knob",
+   "x": 302.8,
+   "y": 110.2,
+   "d": 108,
+   "sweep": [
+    -135.0,
+    135.4
+   ],
+   "min": 0,
+   "max": 30,
+   "fmt": "v<0.3?'off':'+'+v.toFixed(1)+' dB'",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 10
+  },
+  {
+   "id": "ratio",
+   "label": "RATIO",
+   "type": "knob",
+   "x": 484.1,
+   "y": 110.8,
+   "d": 108,
+   "sweep": [
+    -134.4,
+    134.5
+   ],
+   "min": 2,
+   "max": 10,
+   "fmt": "v.toFixed(1)+':1'",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 4
+  },
+  {
+   "id": "thr",
+   "label": "THRESHOLD",
+   "type": "knob",
+   "x": 668.3,
+   "y": 111.0,
+   "d": 108,
+   "sweep": [
+    -135.5,
+    133.7
+   ],
+   "min": 0,
+   "max": 40,
+   "fmt": "v<0.3?'off':'-'+v.toFixed(1)+' dB'",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 20
+  },
+  {
+   "id": "dw",
+   "label": "DRY/WET",
+   "type": "knob",
+   "x": 848.3,
+   "y": 109.8,
+   "d": 102,
+   "sweep": [
+    -135.8,
+    135.4
+   ],
+   "min": 10,
+   "max": 100,
+   "fmt": "v.toFixed(0)+' %'",
+   "sprite": "knob_bakelite_pointer",
+   "body": 0.6,
+   "def": 100
+  },
+  {
+   "id": "att",
+   "label": "ATTACK",
+   "type": "knob",
+   "x": 300.2,
+   "y": 300.5,
+   "d": 108,
+   "sweep": [
+    -135.2,
+    132.7
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 4
+  },
+  {
+   "id": "rel",
+   "label": "RELEASE",
+   "type": "knob",
+   "x": 483.8,
+   "y": 300.7,
+   "d": 108,
+   "sweep": [
+    -134.6,
+    133.7
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 5
+  },
+  {
+   "id": "ars",
+   "label": "ATTACK/RELEASE SELECT",
+   "type": "step",
+   "x": 668,
+   "y": 300,
+   "d": 92,
+   "positions": [
+    {
+     "n": "FIXED",
+     "a": -50
+    },
+    {
+     "n": "FIX./MAN.",
+     "a": 0
+    },
+    {
+     "n": "MANUAL",
+     "a": 50
+    }
+   ],
+   "sprite": "knob_bar_selector",
+   "body": 0.3,
+   "def": 2
+  },
+  {
+   "id": "sc",
+   "label": "SIDECHAIN BUS SELECT",
+   "type": "step",
+   "x": 849.3,
+   "y": 293.9,
+   "d": 100,
+   "positions": [
+    {
+     "n": "off",
+     "a": -106.5
+    },
+    {
+     "n": "60 Hz",
+     "a": -71.7
+    },
+    {
+     "n": "120 Hz",
+     "a": -35.3
+    },
+    {
+     "n": "180 Hz",
+     "a": 0.7
+    },
+    {
+     "n": "250 Hz",
+     "a": 33.2
+    },
+    {
+     "n": "500 Hz",
+     "a": 71.9
+    }
+   ],
+   "sprite": "knob_bar_selector",
+   "body": 0.3,
+   "def": 0
+  },
+  {
+   "id": "inSw",
+   "label": "IN",
+   "type": "toggle",
+   "x": 161,
+   "y": 322,
+   "d": 46,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "onText": "IN",
+   "offText": "OUT",
+   "def": true
+  },
+  {
+   "id": "link",
+   "label": "LINK",
+   "type": "toggle",
+   "x": 1043,
+   "y": 294,
+   "d": 46,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "onText": "LINK",
+   "offText": "OFF",
+   "def": false
+  },
+  {
+   "id": "power",
+   "label": "POWER",
+   "type": "step",
+   "x": 1172,
+   "y": 300,
+   "d": 72,
+   "positions": [
+    {
+     "n": "OFF",
+     "a": -16
+    },
+    {
+     "n": "ON",
+     "a": 31
+    }
+   ],
+   "sprite": "knob_fluted_bakelite",
+   "body": 0.81,
+   "def": 1
+  },
+  {
+   "id": "lamp",
+   "label": "PILOT",
+   "type": "led",
+   "x": 1290,
+   "y": 297,
+   "d": 66,
+   "on": "led_jewel_red_on",
+   "off": "led_jewel_red_off"
+  },
+  {
+   "type": "toggle",
+   "x": 1290,
+   "y": 222,
+   "d": 46,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "onText": "ON",
+   "offText": "OFF",
+   "id": "ag",
+   "label": "AUTO GAIN",
+   "def": false
+  }
+ ],
+ "meters": [
+  {
+   "win": [
+    980,
+    42,
+    1207,
+    150
+   ],
+   "px": 1093,
+   "py": 165,
+   "r": 82,
+   "len": 94,
+   "k": 0.66,
+   "needle": "needle_black",
+   "vuText": false,
+   "scale": "vu",
+   "sweep": [
+    -44,
+    44
+   ],
+   "source": "gr"
+  }
+ ],
+ "leds": "{lamp:V.power===1}",
+ "model": "{on:V.power===1, bypass:!V.inSw, thr:V.thr<0.3?99:-V.thr*0.8, ratio:V.ratio, knee:10, att:V.ars===0?10:2+V.att*8, rel:V.ars===0?400:100+V.rel*250, makeup:V.gain*0.6}",
+ "print": [
+  {
+   "text": "AUTO GAIN",
+   "x": 1290,
+   "y": 192,
+   "ink": "#e8eef8",
+   "size": 11
+  }
+ ],
+ "autoGain": {
+  "ctl": "ag"
+ }
+}

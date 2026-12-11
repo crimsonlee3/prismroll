@@ -1,0 +1,345 @@
+{
+ "title": "Kardeaa KA-3A+ Dual Audio Leveler",
+ "plate": {
+  "src": "../plates/11_KA-3A+.png"
+ },
+ "notes": "Dual opto leveler (new to Pro Wave). GAIN and PEAK REDUCTION are continuous; each side has LA4 / 3A (model), LOW / HIGH, BYP / IN, HF / FLAT and LIMIT / COMP toggles. LINK ties the two sides (as printed on the plate); ON / OFF is power. AUTO GAIN (added in code) raises the output by the average gain reduction, so switching the compressor in keeps the level steady.",
+ "controls": [
+  {
+   "id": "gL",
+   "label": "GAIN L",
+   "type": "knob",
+   "x": 222.5,
+   "y": 280.5,
+   "d": 124,
+   "sweep": [
+    -152,
+    152.5
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_silver_1176",
+   "body": 0.81,
+   "def": 5
+  },
+  {
+   "id": "pL",
+   "label": "PEAK REDUCTION L",
+   "type": "knob",
+   "x": 650.9,
+   "y": 279.5,
+   "d": 124,
+   "sweep": [
+    -152,
+    152.5
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_silver_1176",
+   "body": 0.81,
+   "def": 4
+  },
+  {
+   "id": "modelL",
+   "label": "MODEL",
+   "x": 167,
+   "y": 429,
+   "onText": "LA4",
+   "offText": "3A",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "rangeL",
+   "label": "RANGE",
+   "x": 222,
+   "y": 429,
+   "onText": "LOW",
+   "offText": "HIGH",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "bypL",
+   "label": "BYPASS",
+   "x": 278,
+   "y": 429,
+   "onText": "BYPASSED",
+   "offText": "IN",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "hfL",
+   "label": "SIDECHAIN",
+   "x": 594,
+   "y": 429,
+   "onText": "HF",
+   "offText": "FLAT",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "limL",
+   "label": "MODE",
+   "x": 649,
+   "y": 429,
+   "onText": "LIMIT",
+   "offText": "COMP",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "gR",
+   "label": "GAIN R",
+   "type": "knob",
+   "x": 839.2,
+   "y": 280.5,
+   "d": 124,
+   "sweep": [
+    -152,
+    152.5
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_silver_1176",
+   "body": 0.81,
+   "def": 5
+  },
+  {
+   "id": "pR",
+   "label": "PEAK REDUCTION R",
+   "type": "knob",
+   "x": 1267.4,
+   "y": 279.5,
+   "d": 124,
+   "sweep": [
+    -152,
+    152.5
+   ],
+   "min": 0,
+   "max": 10,
+   "fmt": "v.toFixed(1)",
+   "sprite": "knob_silver_1176",
+   "body": 0.81,
+   "def": 4
+  },
+  {
+   "id": "modelR",
+   "label": "MODEL",
+   "x": 783,
+   "y": 429,
+   "onText": "LA4",
+   "offText": "3A",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "rangeR",
+   "label": "RANGE",
+   "x": 838,
+   "y": 429,
+   "onText": "LOW",
+   "offText": "HIGH",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "bypR",
+   "label": "BYPASS",
+   "x": 894,
+   "y": 429,
+   "onText": "BYPASSED",
+   "offText": "IN",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "hfR",
+   "label": "SIDECHAIN",
+   "x": 1210,
+   "y": 429,
+   "onText": "HF",
+   "offText": "FLAT",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "limR",
+   "label": "MODE",
+   "x": 1265,
+   "y": 429,
+   "onText": "LIMIT",
+   "offText": "COMP",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "def": false
+  },
+  {
+   "id": "link",
+   "label": "STEREO LINK",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "x": 705,
+   "y": 429,
+   "onText": "LINK",
+   "offText": "OFF",
+   "def": false
+  },
+  {
+   "id": "power",
+   "label": "POWER",
+   "type": "toggle",
+   "d": 52,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "x": 1322,
+   "y": 429,
+   "onText": "ON",
+   "offText": "OFF",
+   "def": true
+  },
+  {
+   "type": "toggle",
+   "x": 92,
+   "y": 300,
+   "d": 46,
+   "on": "toggle_up",
+   "off": "toggle_down",
+   "onText": "ON",
+   "offText": "OFF",
+   "id": "ag",
+   "label": "AUTO GAIN",
+   "def": false
+  }
+ ],
+ "meters": [
+  {
+   "ch": 0,
+   "win": [
+    325,
+    222,
+    547,
+    336
+   ],
+   "px": 436,
+   "py": 376,
+   "r": 108,
+   "len": 120,
+   "k": 0.8,
+   "needle": "needle_black",
+   "vuText": false,
+   "scale": "vu",
+   "sweep": [
+    -44,
+    44
+   ],
+   "source": "gr"
+  },
+  {
+   "ch": 1,
+   "win": [
+    941,
+    222,
+    1164,
+    336
+   ],
+   "px": 1052,
+   "py": 376,
+   "r": 108,
+   "len": 120,
+   "k": 0.8,
+   "needle": "needle_black",
+   "vuText": false,
+   "scale": "vu",
+   "sweep": [
+    -44,
+    44
+   ],
+   "source": "gr"
+  }
+ ],
+ "link": {
+  "ctl": "link",
+  "pairs": [
+   [
+    "gL",
+    "gR"
+   ],
+   [
+    "pL",
+    "pR"
+   ],
+   [
+    "modelL",
+    "modelR"
+   ],
+   [
+    "rangeL",
+    "rangeR"
+   ],
+   [
+    "bypL",
+    "bypR"
+   ],
+   [
+    "hfL",
+    "hfR"
+   ],
+   [
+    "limL",
+    "limR"
+   ]
+  ]
+ },
+ "model": [
+  "{on:V.power, bypass:V.bypL, thr:-6-2.4*V.pL, ratio:V.limL?12:(V.modelL?5:3), knee:V.modelL?10:6, att:V.modelL?10:2, rel:V.modelL?400:250, makeup:(V.gL-5)*2.4+6}",
+  "{on:V.power, bypass:V.bypR, thr:-6-2.4*V.pR, ratio:V.limR?12:(V.modelR?5:3), knee:V.modelR?10:6, att:V.modelR?10:2, rel:V.modelR?400:250, makeup:(V.gR-5)*2.4+6}"
+ ],
+ "print": [
+  {
+   "text": "AUTO GAIN",
+   "x": 92,
+   "y": 268,
+   "ink": "#e9e6df",
+   "size": 10.5
+  }
+ ],
+ "autoGain": {
+  "ctl": "ag"
+ }
+}
