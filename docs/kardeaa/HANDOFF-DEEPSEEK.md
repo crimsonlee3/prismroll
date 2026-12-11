@@ -172,3 +172,21 @@ Lessons that cost time:
 - KA-160/Classic VCA: compression to ∞ (engine 20:1), threshold printed in volts, meter buttons, lamps, power; engine extra OverEasy, Stereo, Input.
 - KA-260 VU: dual channels, link, RMS, meters, power; engine extra OverEasy.
 - KA-EQP-1AM/Tube EQ: HF 7 steps incl. 4 kHz (engine 6), I/O ±5 (engine ±12), Off/Tube/SS vs engine Off/Stereo/Mid/Side, whole mid band, IN; engine extra Drive, Stereo/Mid/Side.
+
+## 6. Update — 0.5.28 (`50d9379`): the faces are wired in (first pass)
+Done (Claude): `src/kardeaa.rs` (face per unit, param bridge `link()`, bypass switch, angles,
+filmstrip frames, needle angles), `src/kardeaa_assets.rs` (embedded pack: nine faces),
+`ui/slint/fx/kardeaa.slint` (`KardeaaWindow`), and the open/update hooks in `slint_ui.rs`
+(`open_kardeaa`, `k_controls_model`, `k_needles_model`, the timer block). Opto 2A → KA-2A+,
+FET 76 → KA-76LN, Bus VCA → K-G Comp, Classic VCA → KA-160, Tube EQ → KA-EQP-1AM.
+Built in the cloud (profiling, slint-ui); not yet tried on the Mac — first thing to check.
+Left for DeepSeek:
+1. Try each face in 0.5.28 on the Mac: knobs land on the printed min/max, engine values move,
+   needles read GR. Fix any offset in `units/NN.json` (same numbers as the standalone pages).
+2. Smoothing/notch spring (currently values jump straight to the angle) — port from engine.html.
+3. Face choice per insert (alternates KA-76+, KA-Bus Comp, KA-4000+, KA-260) and save it with
+   the insert; Shift-drag fine control; tooltips with values.
+4. Face-only controls → engine parameters (see §5), Advanced drawer, AUTO GAIN in the engine,
+   stereo LINK / M-S for the dual units; then the five new engine units.
+5. Fonts in the print layers are the Linux fallback (rendered in the cloud); re-export with
+   `tools/faceplate-kit/export_layers.js` on the Mac to get Futura/Avenir.
