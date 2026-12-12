@@ -26,7 +26,13 @@ impl AudioPrefs {
         let text = file()
             .and_then(|f| std::fs::read_to_string(f).ok())
             .unwrap_or_default();
-        Self::parse(&text)
+        let mut prefs = Self::parse(&text);
+        // `PROWAVE_BUFFER=128` overrides the saved buffer for one run (the song bench measures
+        // the same session at several sizes without touching the user's choice).
+        if let Some(n) = std::env::var("PROWAVE_BUFFER").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+            prefs.buffer = Some(n.clamp(MIN_BUFFER, MAX_BUFFER));
+        }
+        prefs
     }
 
     /// Best effort: a choice that cannot be saved is not worth interrupting the user for.

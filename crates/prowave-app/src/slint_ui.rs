@@ -20,6 +20,78 @@ use std::rc::Rc;
 
 slint::include_modules!();
 
+/// Once a second, what the audio callbacks did, in the run log (`claude-logs/slint-run.txt`
+/// when launched by the build script): a warning for every second with an overload, a device
+/// xrun or a streaming gap, and a summary every ten seconds while playing. So a pop Traven
+/// hears in the new UI is a line with its cause (CPU, device, disk) instead of a guess.
+#[derive(Default)]
+struct HealthLog {
+    last: Option<std::time::Instant>,
+    seconds: u32,
+    xruns: u32,
+    starve: u32,
+    gaps: u32,
+    busy: u64,
+    budget: u64,
+    worst_ns: u64,
+    over: u32,
+    callbacks: u64,
+}
+
+impl HealthLog {
+    fn tick(&mut self, sync: &EngineSync, playing: bool) {
+        let now = std::time::Instant::now();
+        let Some(last) = self.last else {
+            self.last = Some(now);
+            self.xruns = sync.xruns();
+            self.starve = sync.starve_callbacks();
+            self.gaps = sync.mid_stream_gaps();
+            let _ = sync.take_callback_stats();
+            return;
+        };
+        if now.duration_since(last).as_secs_f32() < 1.0 {
+            return;
+        }
+        self.last = Some(now);
+        let st = sync.take_callback_stats();
+        let (xruns, starve, gaps) = (sync.xruns(), sync.starve_callbacks(), sync.mid_stream_gaps());
+        let (dx, ds, dg) = (
+            xruns.saturating_sub(self.xruns),
+            starve.saturating_sub(self.starve),
+            gaps.saturating_sub(self.gaps),
+        );
+        (self.xruns, self.starve, self.gaps) = (xruns, starve, gaps);
+        let budget_ms = if st.callbacks > 0 { st.budget_nanos as f64 / st.callbacks as f64 / 1e6 } else { 0.0 };
+        if st.over_budget > 0 || dx > 0 || ds > 0 || dg > 0 {
+            tracing::warn!(
+                "audio: over budget {} of {} callbacks, worst {:.2} ms of {:.2} ms, device xruns {dx}, starved {ds}, disk gaps {dg}",
+                st.over_budget, st.callbacks, st.max_nanos as f64 / 1e6, budget_ms
+            );
+        }
+        self.busy += st.busy_nanos;
+        self.budget += st.budget_nanos;
+        self.worst_ns = self.worst_ns.max(st.max_nanos);
+        self.over += st.over_budget;
+        self.callbacks += st.callbacks;
+        if playing {
+            self.seconds += 1;
+        }
+        if self.seconds >= 10 {
+            let load = if self.budget > 0 { self.busy as f64 / self.budget as f64 } else { 0.0 };
+            tracing::info!(
+                "audio: 10 s playing: load {:.1}%, worst callback {:.2} ms of {:.2} ms, over budget {} of {}, buffer {:?}",
+                load * 100.0,
+                self.worst_ns as f64 / 1e6,
+                budget_ms,
+                self.over,
+                self.callbacks,
+                sync.buffer_asked()
+            );
+            (self.seconds, self.busy, self.budget, self.worst_ns, self.over, self.callbacks) = (0, 0, 0, 0, 0, 0);
+        }
+    }
+}
+
 struct State {
     project: Project,
     sync: Option<EngineSync>,
@@ -78,6 +150,8 @@ struct State {
     /// tick's state borrow is released, through `on_open_plug`.
     pending_face: Option<(i32, usize)>,
     k_faces: std::collections::HashMap<(i32, usize), String>,
+    /// The audio-health log: when the last line went out, and the engine's running totals then.
+    health: HealthLog,
     /// Where the project came from (Save writes here; Save As asks), and its undo history.
     path: Option<PathBuf>,
     history: crate::undo::History,
@@ -2455,6 +2529,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         k_windows: Vec::new(),
         pending_face: None,
         k_faces: std::collections::HashMap::new(),
+        health: HealthLog::default(),
         path: open_path,
         history,
         region_drag: None,
@@ -5087,6 +5162,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 if let Ok(mut r) = crate::inspector::STRIPS_RECT.lock() {
                     *r = insp_before;
                 }
+            }
+            if let Some(sync) = s.sync.as_ref() {
+                s.health.tick(sync, s.project.playing);
             }
             let n = s.project.tracks.len();
             let lv = match s.sync.as_mut() {
