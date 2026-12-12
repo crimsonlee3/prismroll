@@ -38,6 +38,22 @@ struct HealthLog {
     callbacks: u64,
 }
 
+/// Dev builds only: the health lines also go to Traven's workspace log folder when it exists, so
+/// a session opened from the Dock or Finder (no run log) still leaves the numbers. Remove before
+/// a release build.
+fn health_file_line(line: &str) {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let dir = std::path::Path::new(&home).join("Documents/deepseek-harness/default-workspace/claude-logs");
+    if !dir.is_dir() {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("audio-health.log")) {
+        use std::io::Write;
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = writeln!(f, "{t} {line}");
+    }
+}
+
 impl HealthLog {
     fn tick(&mut self, sync: &EngineSync, playing: bool) {
         let now = std::time::Instant::now();
@@ -63,10 +79,13 @@ impl HealthLog {
         (self.xruns, self.starve, self.gaps) = (xruns, starve, gaps);
         let budget_ms = if st.callbacks > 0 { st.budget_nanos as f64 / st.callbacks as f64 / 1e6 } else { 0.0 };
         if st.over_budget > 0 || dx > 0 || ds > 0 || dg > 0 {
-            tracing::warn!(
-                "audio: over budget {} of {} callbacks, worst {:.2} ms of {:.2} ms, device xruns {dx}, starved {ds}, disk gaps {dg}",
-                st.over_budget, st.callbacks, st.max_nanos as f64 / 1e6, budget_ms
+            let line = format!(
+                "audio: over budget {} of {} callbacks, worst {:.2} ms of {:.2} ms, device xruns {dx}, starved {ds}, disk gaps {dg}, load {:.1}%",
+                st.over_budget, st.callbacks, st.max_nanos as f64 / 1e6, budget_ms,
+                if st.budget_nanos > 0 { st.busy_nanos as f64 / st.budget_nanos as f64 * 100.0 } else { 0.0 }
             );
+            tracing::warn!("{line}");
+            health_file_line(&line);
         }
         self.busy += st.busy_nanos;
         self.budget += st.budget_nanos;
@@ -78,7 +97,7 @@ impl HealthLog {
         }
         if self.seconds >= 10 {
             let load = if self.budget > 0 { self.busy as f64 / self.budget as f64 } else { 0.0 };
-            tracing::info!(
+            let line = format!(
                 "audio: 10 s playing: load {:.1}%, worst callback {:.2} ms of {:.2} ms, over budget {} of {}, buffer {:?}",
                 load * 100.0,
                 self.worst_ns as f64 / 1e6,
@@ -87,6 +106,8 @@ impl HealthLog {
                 self.callbacks,
                 sync.buffer_asked()
             );
+            tracing::info!("{line}");
+            health_file_line(&line);
             (self.seconds, self.busy, self.budget, self.worst_ns, self.over, self.callbacks) = (0, 0, 0, 0, 0, 0);
         }
     }
