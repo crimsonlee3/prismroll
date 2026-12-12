@@ -464,3 +464,28 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
 3. **Who signs the macOS build** so perf claims can be checked independently?
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?** Still blocking that programme.
+
+## 2026-12-12T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits in 30 hours** — sixth idle day. `origin/delivery/main` still `8cd591c` (0.5.13), local in sync, nothing unpushed, no build since 0.5.11.
+- **This office completed the scale test for the dropped-command defect**, on the same release binary, three projects of very different weight:
+  | project | mean load | over budget | device xruns | "queue full" drops |
+  |---|---|---|---|---|
+  empty `Untitled 1.logicx` | **1.0 %** | 0 | 0 | **0** |
+  stock demo song | — | 0 | 0 | **0** |
+  `Phases Mix` (22 tracks, 26 AUs) | 71–78 % | 113–125 | ~130 | **976–1,504** |
+- That pins it: the flood is **scale-dependent**, not project-specific — it appears only once the project is large and the engine is under load, which is exactly the imported-project case. Combined with yesterday's code reading (garbage ring of 32, `drain_commands` breaking when it is full), the diagnosis is now: **under load, state-retiring commands cannot be reclaimed fast enough, the drain stalls, the 1,024-slot queue fills, and pushes are rejected**.
+- Disk steady at 97 GB free.
+
+**ISSUES**
+- **The defect is diagnosed but unfixed, and the owning session has been idle six days.** The fix is small and specific (do not break the drain on the first un-freeable command; grow `GARBAGE_CAPACITY`; run the reclaimer in bench mode) — but `pw-delivery` is not this office's branch.
+- **Perf numbers in `BLOCK-STRIPS.md` still unreproducible here**: 71–78 % mean load on `Phases Mix` versus the branch's `0.41–0.59`, with ~130 xruns. Unsigned build, so not a like-for-like comparison — but it is the only measurement this office can make.
+- **Ownership gap, day twelve** (238 commits); delivery's `DAILY.md`/`QC-AUDIT.md` frozen at 23 Nov / build 45; **eighteen ungated builds**.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN** (unchanged for five days — these are the only things blocking further PMO work)
+1. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes. Until then this office can diagnose and measure but not fix.
+2. **Authorise this office to fix the garbage-ring/drain stall directly on `delivery/main`** (small patch + bench evidence)? Recommend yes — it is the one defect with a diagnosis and no owner working.
+3. **Who signs the macOS build**, so the perf claims can be independently checked?
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
