@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>S1 Share Packager</string>
+<key>CFBundleDisplayName</key><string>S1 Share Packager</string>
+<key>CFBundleIdentifier</key><string>com.travenaudio.s1sharepackager</string>
+<key>CFBundleVersion</key><string>1.0</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleExecutable</key><string>S1 Share Packager</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>10.13</string>
+<key>NSAppleEventsUsageDescription</key><string>Shows the file chooser and the result message.</string>
+</dict></plist>
