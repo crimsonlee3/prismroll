@@ -346,6 +346,7 @@ fn insert_doc(track: usize, slot: usize, s: &crate::model::Insert) -> prowave_pr
             .map(|params| params.map_or_else(Vec::new, |params| params[..used].to_vec()))
             .collect(),
         snapshot: state.active.min(crate::fx_presets::SNAPSHOT_COUNT - 1) as u8,
+        face: if s.face == 0 { String::new() } else { format!("{:02}", s.face) },
     }
 }
 
@@ -420,6 +421,7 @@ fn inserts_from_fx_docs(
                     .and_then(crate::ir_files::from_doc),
                 plugin,
                 hosted: 0,
+                face: d.face.parse::<u8>().ok().filter(|f| (1..=14).contains(f)).unwrap_or(0),
             })
         })
         .take(prowave_engine::MAX_INSERTS)

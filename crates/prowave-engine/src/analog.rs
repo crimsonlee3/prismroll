@@ -437,6 +437,45 @@ const FET_DETECTOR_TAU: f32 = 8.0e-6;
 /// `mean(|sin|) → peak`: makes a full-scale sine read 0 dB at the detector.
 const FET_SINE_CALIBRATION: f32 = std::f32::consts::FRAC_PI_2;
 
+
+/// `log10(x)` for `x > 0` to about 1e-6 (2e-5 dB): the detectors run it on every sample at the
+/// 4× rate, where the library call was most of the FET's cost (CPU, Traven 2026-12-12).
+#[inline]
+pub(crate) fn fast_log10(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let e = ((bits >> 23) & 0xff) as i32 - 127;
+    let m = f32::from_bits((bits & 0x007f_ffff) | 0x3f80_0000); // [1, 2)
+    // log2(m) = 2/ln 2 · atanh(t), t = (m - 1)/(m + 1) ≤ 1/3.
+    let t = (m - 1.0) / (m + 1.0);
+    let t2 = t * t;
+    let series = t * (1.0 + t2 * (1.0 / 3.0 + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0 + t2 * (1.0 / 9.0)))));
+    let log2 = e as f32 + series * 2.885_390_1;
+    log2 * 0.301_029_99
+}
+
+/// `1 - exp(-x)` for a one-pole's coefficient: the series for the small `x` a per-sample time
+/// constant gives (more exact than subtracting a library `exp` from 1), the library past 0.01.
+#[inline]
+pub(crate) fn one_minus_exp_neg(x: f32) -> f32 {
+    if x < 0.01 {
+        x * (1.0 - x * (0.5 - x * (1.0 / 6.0 - x * (1.0 / 24.0))))
+    } else {
+        1.0 - (-x).exp()
+    }
+}
+
+/// `exp(x)` for the detectors' range (|x| < 80) to about 2e-7 relative.
+#[inline]
+pub(crate) fn fast_exp(x: f32) -> f32 {
+    let y = (x * std::f32::consts::LOG2_E).clamp(-126.0, 126.0);
+    let i = y.floor();
+    let f = y - i;
+    // 2^f on [0, 1): Taylor series of e^(f ln 2) to the 7th power (error < 2e-7).
+    let z = f * std::f32::consts::LN_2;
+    let p = 1.0 + z * (1.0 + z * (0.5 + z * (1.0 / 6.0 + z * (1.0 / 24.0 + z * (1.0 / 120.0 + z * (1.0 / 720.0 + z * (1.0 / 5040.0)))))));
+    p * f32::from_bits(((i as i32 + 127) as u32) << 23)
+}
+
 impl Fet {
     fn new(sr: f32, pr: &[f32; MAX_FX_PARAMS]) -> Self {
         let mut os = crate::oversample::Oversampler::new(sr);
@@ -545,7 +584,9 @@ impl Fet {
     #[inline]
     fn class_a(x: f32) -> f32 {
         let c = FET_STAGE_DRIVE * FET_STAGE_BIAS;
-        let t = c.tanh();
+        // tanh(c), a constant: it was a library call on every sample at the 4× rate.
+        const T: f32 = 0.07386521995067596;
+        let t = T;
         ((FET_STAGE_DRIVE * x + c).tanh() - t) / (FET_STAGE_DRIVE * (1.0 - t * t))
     }
 
@@ -583,7 +624,7 @@ impl Fet {
             // The detector: a one-pole that follows the waveform continuously, so the loop
             // converges inside a cycle instead of stepping once per peak.
             *envelope += du * (peak - *envelope);
-            let level_db = 20.0 * ((*envelope).max(1.0e-9) * FET_SINE_CALIBRATION).log10();
+            let level_db = 20.0 * fast_log10((*envelope).max(1.0e-9) * FET_SINE_CALIBRATION);
             let excess = level_db - FET_THRESHOLD_DB;
             let target = if excess > 0.0 {
                 slope * excess * (1.0 + cu * excess)
@@ -593,7 +634,12 @@ impl Fet {
             let k = if target > *gr_db { au } else { ru };
             *gr_db = (*gr_db + k * (target - *gr_db)).clamp(0.0, *max_gr_db);
             // Invert `gain = 1/(1 + k·u)` for the gate drive.
-            *u_drive = (((*gr_db * 0.115_129_25).exp() - 1.0) / FET_RS_OVER_RON).clamp(0.0, 0.999);
+            // Nothing to invert while the loop is open (no reduction): skips the exp.
+            *u_drive = if *gr_db > 0.0 {
+                ((fast_exp(*gr_db * 0.115_129_25) - 1.0) / FET_RS_OVER_RON).clamp(0.0, 0.999)
+            } else {
+                0.0
+            };
             let _ = stage_drive;
             (y0, y1)
         });
@@ -687,8 +733,9 @@ fn opto_tube(x: f32) -> f32 {
     const DRIVE: f32 = 0.75;
     const BIAS: f32 = 0.16;
     let u = DRIVE * (x + BIAS);
-    let u0 = DRIVE * BIAS;
-    let y0 = u0.tanh();
+    // tanh(DRIVE · BIAS), a constant (was computed on every sample at the 4× rate).
+    const Y0: f32 = 0.11942729353904724;
+    let y0 = Y0;
     let m = DRIVE * (1.0 - y0 * y0);
     (u.tanh() - y0) / m
 }
@@ -809,7 +856,7 @@ impl Opto {
         let yr = r * cell_gain;
         let power = 0.5 * (yl * yl + yr * yr);
         self.power += (power - self.power) * self.rms_coeff;
-        let level_db = 10.0 * (self.power + 1.0e-20).log10() + OPTO_SINE_CALIBRATION_DB;
+        let level_db = 10.0 * fast_log10(self.power + 1.0e-20) + OPTO_SINE_CALIBRATION_DB;
         let (target_db, local_slope) = Self::gain_law(level_db + self.drive, slope, knee);
 
         // Program dependence and the two reservoirs.
@@ -835,7 +882,7 @@ impl Opto {
             let level_dependence = 1.0 - 0.20 * light_norm;
             let tau = OPTO_SPEC_ATTACK_MS * 0.001 * (1.0 + local_slope) * level_dependence
                 * OPTO_ATTACK_TRIM;
-            let coeff = 1.0 - (-1.0 / (tau * self.sr.max(1.0))).exp();
+            let coeff = one_minus_exp_neg(1.0 / (tau * self.sr.max(1.0)));
             let new_total = total + (target_db - total) * coeff;
             self.env_slow = new_total * self.slow_share;
             self.env_fast = new_total - self.env_slow;
@@ -844,7 +891,7 @@ impl Opto {
             let fast_target = target_db * (1.0 - self.slow_share);
             let slow_target = target_db * self.slow_share;
             self.env_fast += (fast_target - self.env_fast) * self.fast_release;
-            let slow_coeff = 1.0 - (-1.0 / (self.slow_release_s * self.sr.max(1.0))).exp();
+            let slow_coeff = one_minus_exp_neg(1.0 / (self.slow_release_s * self.sr.max(1.0)));
             self.env_slow += (slow_target - self.env_slow) * slow_coeff;
         }
 
@@ -2322,5 +2369,39 @@ mod tests {
             let d = kind.defaults();
             assert_eq!(kind.clamp_params(d), d);
         }
+    }
+}
+
+#[cfg(test)]
+mod fast_math_tests {
+    use super::{fast_exp, fast_log10};
+    #[test]
+    fn the_stage_constants_are_the_tanh_they_replace() {
+        let c = super::FET_STAGE_DRIVE * super::FET_STAGE_BIAS;
+        let x: f32 = 0.3;
+        let full = ((super::FET_STAGE_DRIVE * x + c).tanh() - c.tanh())
+            / (super::FET_STAGE_DRIVE * (1.0 - c.tanh() * c.tanh()));
+        assert!((super::Fet::class_a(x) - full).abs() < 1e-6);
+        let u = 0.75f32 * (x + 0.16);
+        let y0 = (0.75f32 * 0.16).tanh();
+        let full = (u.tanh() - y0) / (0.75 * (1.0 - y0 * y0));
+        assert!((super::opto_tube(x) - full).abs() < 1e-6);
+    }
+    #[test]
+    fn the_fast_log_and_exp_match_the_library_to_a_hair() {
+        let mut worst_log = 0.0f32;
+        let mut x = 1.0e-9f32;
+        while x < 1.0e4 {
+            worst_log = worst_log.max((fast_log10(x) - x.log10()).abs());
+            x *= 1.0137;
+        }
+        assert!(worst_log < 2.0e-6, "log10 off by {worst_log}");
+        let mut worst_exp = 0.0f32;
+        let mut y = -20.0f32;
+        while y < 6.0 {
+            worst_exp = worst_exp.max(((fast_exp(y) - y.exp()) / y.exp()).abs());
+            y += 0.0137;
+        }
+        assert!(worst_exp < 2.0e-6, "exp off by {worst_exp}");
     }
 }

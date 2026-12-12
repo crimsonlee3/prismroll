@@ -405,6 +405,11 @@ pub struct InsertDoc {
     /// The active snapshot, 0 = A, 1 = B, 2 = C, 3 = D. Files from before snapshots have A.
     #[serde(default)]
     pub snapshot: u8,
+    /// The Kardeaa face the insert's window wears ("01".."14"), when the user picked one other
+    /// than the unit's default (a KA-Bus Comp or a KA-4000+ on the Bus VCA, say). Missing in
+    /// older files and for every other insert.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub face: String,
 }
 
 /// A hosted plug-in in an effect slot: which one, and for most formats its own state.

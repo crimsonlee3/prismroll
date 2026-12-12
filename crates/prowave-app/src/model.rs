@@ -241,6 +241,8 @@ pub struct Insert {
     /// A hosted CLAP, VST3 or Audio Unit plug-in: its number in `crate::hosted_plugins`, or 0 for
     /// anything else. The plug-in keeps its own settings; `params` is unused.
     pub hosted: u32,
+    /// The Kardeaa face its window wears (1..=14, see `kardeaa.rs`); 0 = the unit's default.
+    pub face: u8,
 }
 
 impl Insert {
@@ -254,6 +256,7 @@ impl Insert {
             ir_file: None,
             plugin: None,
             hosted: 0,
+            face: 0,
         }
     }
 
@@ -267,6 +270,7 @@ impl Insert {
             ir_file: None,
             plugin: Some(plugin),
             hosted: 0,
+            face: 0,
         }
     }
 
@@ -275,6 +279,7 @@ impl Insert {
     pub fn new_hosted(hosted: u32) -> Self {
         Self {
             hosted,
+            face: 0,
             ..Self::new(prowave_engine::FxKind::Plugin)
         }
     }

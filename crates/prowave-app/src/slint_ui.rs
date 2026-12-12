@@ -1473,6 +1473,8 @@ struct Levels {
     width: Vec<f32>,
     gr: Vec<f32>,
     master: (f32, f32),
+    /// The Stereo Out effects' gain reduction in dB (its strip's GR meter and the faces on it).
+    master_gr: f32,
 }
 
 fn strip_row(
@@ -1721,7 +1723,9 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         false,
         lv.master,
         (0.0, 0.0),
-        0.0,
+        // The Stereo Out's reduction was never passed on: its GR meter, and every face on
+        // its inserts, sat at 0 (Traven, 2026-12-12: the KA-76 needle on Stereo Out).
+        lv.master_gr,
         s.holds[m],
         menu_for(s, -1),
         "Stereo Out".to_string(),
@@ -3101,7 +3105,13 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     let _ = k.window.show();
                     return;
                 }
-                let face = s.k_faces.get(&(strip, slot)).cloned().unwrap_or_else(|| def.to_string());
+                let face = s
+                    .k_faces
+                    .get(&(strip, slot))
+                    .cloned()
+                    .or_else(|| (fx.face > 0).then(|| format!("{:02}", fx.face)))
+                    .filter(|f| *f == def || crate::kardeaa::alternates(fx.kind).contains(&f.as_str()))
+                    .unwrap_or_else(|| def.to_string());
                 if let Some(k) = open_kardeaa(&st, s, strip, slot, &face, &track_name) {
                     let _ = k.window.show();
                     s.k_windows.push(k);
@@ -4566,23 +4576,53 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // ---- insert rows: a vertical drag on a faceplate moves the insert up or down
     {
         let st = state.clone();
-        ui.on_insert_move(move |strip, slot, dir| {
+        ui.on_insert_move(move |strip, slot, steps| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
-                let moved = s
-                    .project
-                    .tracks
-                    .get_mut(strip.max(0) as usize)
-                    .is_some_and(|t| {
-                        let k = slot.max(0) as usize;
-                        let to = (k as i32 + dir).max(0) as usize;
-                        let ok = k < t.inserts.len() && to < t.inserts.len() && k != to;
-                        if ok {
-                            t.inserts.swap(k, to);
+                // The Stereo Out is strip -1 (it used to move track 1's inserts instead).
+                let i = if strip < 0 { crate::mixer::MASTER_STRIP } else { strip as usize };
+                let k = slot.max(0) as usize;
+                let count = if strip < 0 {
+                    s.project.master_inserts.len()
+                } else {
+                    s.project.tracks.get(i).map_or(0, |t| t.inserts.len())
+                };
+                if k >= count || steps == 0 {
+                    return;
+                }
+                // `move_insert` takes the slot it goes in *before*: one past the target going down.
+                let target = (k as i32 + steps).clamp(0, count as i32 - 1) as usize;
+                let before = if target > k { target + 1 } else { target };
+                let mut spare = crate::mixer::MixerView::default();
+                let view = match s.app.as_mut() {
+                    Some(app) => &mut app.ui.mixer,
+                    None => &mut spare,
+                };
+                // Its automation lanes go with it (the swap left them on the old slot).
+                let Some((_, dest)) = crate::mixer::move_insert(&mut s.project, view, (i, k), (i, before), false) else {
+                    return;
+                };
+                if dest != k {
+                    // The faces open on the slots that moved are closed (their knobs are wired to
+                    // a slot number); they reopen on the right insert with their face kept.
+                    let (lo, hi) = (k.min(dest), k.max(dest));
+                    s.k_windows.retain(|w| {
+                        let keep = w.strip != strip || w.slot < lo || w.slot > hi;
+                        if !keep {
+                            let _ = w.window.hide();
                         }
-                        ok
+                        keep
                     });
-                if moved {
+                    let faces: Vec<_> = s.k_faces.keys().filter(|(t, _)| *t == strip).copied().collect();
+                    let moved_face = s.k_faces.remove(&(strip, k));
+                    for key in faces {
+                        if key.1 >= lo && key.1 <= hi && key.1 != k {
+                            s.k_faces.remove(&key);
+                        }
+                    }
+                    if let Some(f) = moved_face {
+                        s.k_faces.insert((strip, dest), f);
+                    }
                     s.tracks_dirty = true;
                     s.history.record(&s.project);
                 }
@@ -5062,6 +5102,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         width: sync.track_width(n),
                         gr: sync.gain_reduction(n),
                         master: sync.master_peaks(),
+                        master_gr: sync.master_fx_meters().0,
                     }
                 }
                 None => {
@@ -5069,7 +5110,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         let map = s.project.tempo_map();
                         s.project.position_beats = map.advance(s.project.position_beats, dt);
                     }
-                    Levels { peaks: vec![], rms: vec![], width: vec![], gr: vec![], master: (0.0, 0.0) }
+                    Levels { peaks: vec![], rms: vec![], width: vec![], gr: vec![], master: (0.0, 0.0), master_gr: 0.0 }
                 }
             };
             // Auto Gain's measurement, as the egui mixer keeps it (mixer.rs).
@@ -5338,7 +5379,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                     let k = &s.k_windows[i];
                     let t = k.strip.max(0) as usize;
-                    let gr = if k.strip < 0 { 0.0 } else { lv.gr.get(t).copied().unwrap_or(0.0) };
+                    let gr = if k.strip < 0 { lv.master_gr } else { lv.gr.get(t).copied().unwrap_or(0.0) };
                     let (l, r) = if k.strip < 0 { (lv.master.0, lv.master.1) } else { lv.rms.get(t).copied().unwrap_or((0.0, 0.0)) };
                     let level_vu = 20.0 * l.max(r).max(1e-6).log10() + 18.0;
                     // Only rows that changed are written: every write repaints the face, and
@@ -5783,7 +5824,7 @@ fn pump_egui(s: &mut State, lv: &Levels, main: &MainWindow) {
         track_rms: lv.rms.clone(),
         reduction: lv.gr.clone(),
         fx_input: Vec::new(),
-        master_reduction: 0.0,
+        master_reduction: lv.master_gr,
         master_fx_input: 0.0,
         master: lv.master,
     };
@@ -5894,6 +5935,7 @@ fn pump_egui(s: &mut State, lv: &Levels, main: &MainWindow) {
             SlotAct::Pick(pick) => {
                 let insert = match pick {
                     crate::plugin_picker::Pick::Effect(kind) => crate::model::Insert::new(kind),
+                    crate::plugin_picker::Pick::Face(kind, face) => crate::model::Insert { face, ..crate::model::Insert::new(kind) },
                     crate::plugin_picker::Pick::Plugin(id) => crate::model::Insert::new_plugin(id),
                     crate::plugin_picker::Pick::Hosted(info) => {
                         crate::model::Insert::new_hosted(crate::hosted_plugins::add(&info, None))
@@ -6285,6 +6327,7 @@ fn apply_slot_act(s: &mut State, main: &MainWindow, a: (i32, Option<usize>, Slot
         SlotAct::Pick(pick) => {
             let insert = match pick {
                 crate::plugin_picker::Pick::Effect(kind) => crate::model::Insert::new(kind),
+                    crate::plugin_picker::Pick::Face(kind, face) => crate::model::Insert { face, ..crate::model::Insert::new(kind) },
                 crate::plugin_picker::Pick::Plugin(id) => crate::model::Insert::new_plugin(id),
                 crate::plugin_picker::Pick::Hosted(info) => {
                     crate::model::Insert::new_hosted(crate::hosted_plugins::add(&info, None))

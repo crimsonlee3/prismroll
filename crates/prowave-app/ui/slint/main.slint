@@ -319,11 +319,14 @@ component Faceplate inherits Rectangle {
     }
     if p.disabled: Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 30;
         commands: "M4 26 L96 4"; stroke: #ff5c6c; stroke-width: 1px; }
-    // A click opens the face; a vertical drag moves the insert in its slot list instead, and
-    // then the release does not open anything.
-    TouchArea {
-        mouse-cursor: pointer;
+    // A click opens the face; a vertical drag picks the insert up and the release drops it that
+    // many slots up or down (Logic: drag a plug-in to reorder). It used to swap one step at a
+    // time while the mouse moved, and the slot under the mouse changed under it, so a drag
+    // jumped back and forth (Traven, 2026-12-12: "no way to rearrange the order").
+    drag-ta := TouchArea {
+        mouse-cursor: dragged ? MouseCursor.grabbing : MouseCursor.pointer;
         property <length> start-y: 0px;
+        property <length> dy: 0px;
         property <bool> dragged: false;
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) {
@@ -331,22 +334,35 @@ component Faceplate inherits Rectangle {
                     root.menu();
                 } else {
                     start-y = self.mouse-y;
+                    dy = 0px;
                     dragged = false;
                 }
             }
-            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && !dragged) {
-                root.open();
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                if (dragged) {
+                    let steps = round(dy / max(root.height, 1px));
+                    dragged = false;
+                    dy = 0px;
+                    if (steps != 0) { root.move-by(steps); }
+                } else {
+                    root.open();
+                }
             }
         }
         moved => {
             if (self.pressed) {
-                let dy = self.mouse-y - start-y;
-                if (abs(dy) > 22px) {
-                    dragged = true;
-                    root.move-by(dy > 0 ? 1 : -1);
-                    start-y = self.mouse-y;
-                }
+                dy = self.mouse-y - start-y;
+                if (abs(dy) > 6px) { dragged = true; }
             }
+        }
+    }
+    // While it is held: the plate is outlined and an arrow says how far it will go.
+    if drag-ta.dragged: Rectangle {
+        border-radius: 5px; border-width: 1.5px; border-color: #6ea8ff; background: #6ea8ff22;
+        Text {
+            text: (drag-ta.dy > 0 ? "▼ " : "▲ ") + abs(round(drag-ta.dy / max(root.height, 1px)));
+            color: #dfe4ec; font-size: 9px; font-weight: 700;
+            horizontal-alignment: center; vertical-alignment: center;
         }
     }
     // Power: one click bypasses the insert (lit green when it plays), as on the original strip.

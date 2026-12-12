@@ -31,6 +31,24 @@ pub fn alternates(kind: FxKind) -> &'static [&'static str] {
     }
 }
 
+/// The Kardeaa units the insert menu lists by name: (engine unit, face number, "KA-76LN …").
+/// Only faces with an engine unit under them; the rest arrive with their engines.
+pub fn picker_faces() -> Vec<(FxKind, u8, String)> {
+    let mut out = Vec::new();
+    for kind in [FxKind::Opto2a, FxKind::Fet76, FxKind::BusVca, FxKind::ClassicVca, FxKind::PultEq] {
+        let mut ids: Vec<&str> = default_face(kind).into_iter().collect();
+        ids.extend(alternates(kind).iter().copied().filter(|f| Some(*f) != default_face(kind)));
+        for id in ids {
+            let title = unit(id)
+                .and_then(|u| u["title"].as_str().map(str::to_string))
+                .unwrap_or_else(|| format!("Kardeaa {id}"));
+            let name = title.strip_prefix("Kardeaa ").unwrap_or(&title).to_string();
+            out.push((kind, id.parse().unwrap_or(0), name));
+        }
+    }
+    out
+}
+
 pub fn image(name: &str) -> Option<slint::Image> {
     let bytes = assets::IMAGES.iter().find(|(n, _)| *n == name)?.1;
     let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();

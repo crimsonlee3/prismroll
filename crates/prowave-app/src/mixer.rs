@@ -2685,6 +2685,7 @@ pub(crate) fn move_insert(
 fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
     match pick {
         crate::plugin_picker::Pick::Effect(kind) => Insert::new(kind),
+        crate::plugin_picker::Pick::Face(kind, face) => Insert { face, ..Insert::new(kind) },
         crate::plugin_picker::Pick::Plugin(id) => Insert::new_plugin(id),
         crate::plugin_picker::Pick::Hosted(info) => {
             Insert::new_hosted(crate::hosted_plugins::add(&info, None))

@@ -6517,6 +6517,24 @@ mod tests {
     }
 
     #[test]
+    fn the_analog_compressors_report_their_reduction_to_the_meters() {
+        use crate::fx::FxKind;
+        for kind in [FxKind::Fet76, FxKind::Opto2a] {
+            let (mut e, mut tx, mut s) = rig();
+            assert!(tx
+                .push(Command::SetSong(two_tracks_song(vec![strip_note(0, 4.0)])))
+                .is_ok());
+            let chain = effect(kind, &[]);
+            assert!(tx.push(Command::SetInserts { track: 0, chain }).is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            render(&mut e, 0.5);
+            let gr = s.read().gain_reduction(0);
+            eprintln!("GRPROBE {kind:?} {gr}");
+            assert!(gr > 0.3, "{kind:?}: {gr}");
+        }
+    }
+
+    #[test]
     fn effects_sends_and_automation_do_not_allocate_and_survive_bad_commands() {
         use crate::fx::FxKind;
         let (mut e, mut tx, _s) = rig();

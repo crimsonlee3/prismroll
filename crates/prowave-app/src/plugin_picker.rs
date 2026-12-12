@@ -40,6 +40,8 @@ pub const CATEGORIES: [&str; 14] = [
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Pick {
     Effect(FxKind),
+    /// A Kardeaa unit: the engine unit it runs on and its face number (`kardeaa.rs`).
+    Face(FxKind, u8),
     /// A LADSPA plug-in found on this computer.
     Plugin(crate::plugins::PluginId),
     /// An installed CLAP, VST3 or Audio Unit plug-in.
@@ -243,11 +245,25 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
                     .copied()
                     .filter(|kind| offered(*kind) && category(*kind) == name)
                     .collect();
-                ui.add_enabled_ui(!kinds.is_empty(), |ui| {
+                let faces: Vec<(FxKind, u8, String)> = crate::kardeaa::picker_faces()
+                    .into_iter()
+                    .filter(|(kind, _, _)| category(*kind) == name)
+                    .collect();
+                ui.add_enabled_ui(!kinds.is_empty() || !faces.is_empty(), |ui| {
                     submenu_row(ui, tr(name), |ui| {
                         for kind in kinds {
                             if row(ui, kind.name()).clicked() {
                                 picked = Some(Pick::Effect(kind));
+                            }
+                        }
+                        // Traven's analog units, each by its own name (2026-12-12: they were
+                        // only reachable as models inside the Compressor).
+                        if !faces.is_empty() {
+                            ui.separator();
+                            for (kind, face, label) in faces {
+                                if row(ui, label).clicked() {
+                                    picked = Some(Pick::Face(kind, face));
+                                }
                             }
                         }
                     });
@@ -273,6 +289,14 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
                     any = true;
                     if row(ui, kind.name()).clicked() {
                         picked = Some(Pick::Effect(kind));
+                    }
+                }
+            }
+            for (kind, face, label) in crate::kardeaa::picker_faces() {
+                if label.to_lowercase().contains(&query) || "kardeaa".contains(&query) {
+                    any = true;
+                    if row(ui, label).clicked() {
+                        picked = Some(Pick::Face(kind, face));
                     }
                 }
             }
