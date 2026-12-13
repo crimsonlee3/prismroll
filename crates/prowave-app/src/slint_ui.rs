@@ -1088,16 +1088,23 @@ fn kind_glyph(k: TrackKind) -> &'static str {
 /// The Kardeaa face an insert wears, as the number of its mini faceplate in the Black Mode
 /// pack (`ui/slint/img/blackmode/mini_faceplates/NN_*_mini.png`, 1..=19), or 0 for an insert
 /// with no Kardeaa face (it is drawn as a text plate).
+///
+/// A stock effect with no Kardeaa face wears its own Pro Wave mini (the pack's
+/// `mini_stock/NN_*_mini.png`, NN = its place in `FxKind::ALL`): 100 + NN.
 fn plug_face(fx: &crate::model::Insert) -> i32 {
-    if fx.hosted != 0 {
+    if fx.hosted != 0 || fx.plugin.is_some() {
         return 0;
     }
     if fx.face > 0 {
         return i32::from(fx.face);
     }
-    crate::kardeaa::default_face(fx.kind)
-        .and_then(|f| f.parse::<i32>().ok())
-        .unwrap_or(0)
+    if let Some(k) = crate::kardeaa::default_face(fx.kind).and_then(|f| f.parse::<i32>().ok()) {
+        return k;
+    }
+    prowave_engine::FxKind::ALL
+        .iter()
+        .position(|k| *k == fx.kind)
+        .map_or(0, |n| 100 + n as i32)
 }
 
 fn plug_kind(name: &str) -> i32 {

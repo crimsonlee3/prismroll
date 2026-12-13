@@ -299,7 +299,34 @@ component Faceplate inherits Rectangle {
         @image-url("img/blackmode/mini_faceplates/18_ka-1084_mini.png"),
         @image-url("img/blackmode/mini_faceplates/19_ka-1066_mini.png"),
     ];
-    property <bool> pic: p.face > 0 && p.face < 20;
+    // The stock effects' Pro Wave minis (Gemini, 2026-12-13), by place in FxKind::ALL (face 100 + n).
+    property <[image]> stock: [
+        @image-url("img/blackmode/mini_stock/00_channel_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/01_compressor_mini.png"),
+        @image-url("img/blackmode/mini_stock/02_multi_band_compressor_mini.png"),
+        @image-url("img/blackmode/mini_stock/03_space_d_mini.png"),
+        @image-url("img/blackmode/mini_stock/04_tape_delay_mini.png"),
+        @image-url("img/blackmode/mini_stock/05_chorus_mini.png"),
+        @image-url("img/blackmode/mini_stock/06_phaser_mini.png"),
+        @image-url("img/blackmode/mini_stock/07_overdrive_mini.png"),
+        @image-url("img/blackmode/mini_stock/08_filter_mini.png"),
+        @image-url("img/blackmode/mini_stock/09_noise_gate_mini.png"),
+        @image-url("img/blackmode/mini_stock/10_limiter_mini.png"),
+        @image-url("img/blackmode/mini_stock/11_multi_band_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/12_amp_designer_mini.png"),
+        @image-url("img/blackmode/mini_stock/00_channel_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/00_channel_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/00_channel_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/00_channel_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/00_channel_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/18_console_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/19_graphic_eq_mini.png"),
+        @image-url("img/blackmode/mini_stock/20_colour_verb_mini.png"),
+        @image-url("img/blackmode/mini_stock/21_silk_verb_mini.png"),
+        @image-url("img/blackmode/mini_stock/22_flanger_mini.png"),
+        @image-url("img/blackmode/mini_stock/23_pitch_correction_mini.png"),
+    ];
+    property <bool> pic: (p.face > 0 && p.face < 20) || (p.face >= 100 && p.face < 124);
     property <color> plate: p.kind == 0 ? #1b2230 : p.kind == 1 ? #22201c : p.kind == 2 ? #161c2a : p.kind == 3 ? #16242a : #1e1f24;
     property <color> art: p.kind == 0 ? #6ea8ff : p.kind == 1 ? #ffc15e : p.kind == 2 ? #8fb3ff : p.kind == 3 ? #4fd1e0 : #a18bff;
     background: pic ? #000000 : p.third ? @linear-gradient(135deg, #3a4150 0%, #1a1e26 100%) : @linear-gradient(180deg, plate 0%, #0b0c0f 100%);
@@ -307,7 +334,7 @@ component Faceplate inherits Rectangle {
     clip: true;
     property <bool> big: self.height >= 26px;
     // The pack's 1088 x 240 minis (Gemini, 2026-12-13): the face only, edge to edge.
-    if pic: Image { width: parent.width; height: parent.height; source: root.minis[p.face];
+    if pic: Image { width: parent.width; height: parent.height; source: p.face >= 100 ? root.stock[p.face - 100] : root.minis[p.face];
         // A strip narrower than the plate (the inspector's) shows its left part, not a squashed one.
         image-fit: ImageFit.cover;
         horizontal-alignment: left; }
