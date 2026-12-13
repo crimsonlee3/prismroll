@@ -651,7 +651,7 @@ component Strip inherits Rectangle {
         return 0.0;
     }
 
-    border-radius: 6px;
+    border-radius: 8px;
     background: Theme.panel;
     border-width: 1px;
     border-color: selected ? Theme.accent.with-alpha(0.8) : Theme.line-strong;
@@ -673,12 +673,12 @@ component Strip inherits Rectangle {
         padding: 9px; padding-bottom: 0; spacing: 6px;
         // Input (or the instrument): a click picks it, as in Logic's Input slot; a right-click
         // opens the strip's Setting menu. AUTO (right) is Auto Gain.
-        in-r := Rectangle { height: 22px; border-radius: 5px;
+        in-r := Rectangle { height: 24px; border-radius: 5px;
             background: in-ta.has-hover ? Theme.control-hi : Theme.control;
             border-width: 1px; border-color: Theme.line-strong;
             Text { width: parent.width - 40px; horizontal-alignment: center; overflow: elide;
                 text: d.master ? "Master" : d.input-kind > 0 ? (d.input-name == "" ? (d.input-kind == 1 ? "Instrument" : "Input") : d.input-name) : d.name;
-                color: Theme.text; font-size: 11.5px; font-weight: 500; }
+                color: Theme.text; font-size: 13px; font-weight: 500; }
             in-ta := TouchArea {
                 pointer-event(e) => {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !d.master) {
@@ -693,17 +693,17 @@ component Strip inherits Rectangle {
                 ag-ta := TouchArea { clicked => { root.auto-gain(); } mouse-cursor: pointer; } }
         }
         // COMP | EQ: lit dots when the strip has one; a click opens it (inserting one if needed).
-        HorizontalLayout { height: 20px; spacing: 4px;
+        HorizontalLayout { height: 24px; spacing: 6px;
             for k in [0, 1]: ce := Rectangle {
                 property <bool> has: k == 0 ? d.comp-name != "" : d.eq-path != "";
                 border-radius: 5px;
                 background: ce-ta.has-hover ? Theme.control-hi : Theme.control;
                 border-width: 1px; border-color: Theme.line-strong;
                 HorizontalLayout { padding-left: 7px; spacing: 6px; alignment: center;
-                    Rectangle { width: 7px; height: 7px; y: 6.5px; border-radius: 3.5px;
+                    Rectangle { width: 8px; height: 8px; y: 8px; border-radius: 4px;
                         background: ce.has ? #34d399 : #2c3340;
                         drop-shadow-color: ce.has ? #34d39990 : transparent; drop-shadow-blur: 4px; }
-                    Text { text: k == 0 ? "COMP" : "EQ"; color: Theme.text; font-size: 10.5px; font-weight: 500; vertical-alignment: center; }
+                    Text { text: k == 0 ? "COMP" : "EQ"; color: Theme.text; font-size: 12.5px; font-weight: 500; vertical-alignment: center; }
                 }
                 ce-ta := TouchArea { clicked => { if (k == 0) { root.comp-clicked(); } else { root.eq-clicked(); } } mouse-cursor: pointer; }
             }
@@ -747,7 +747,7 @@ component Strip inherits Rectangle {
         // Sends, and where the strip goes (its output) on the same line.
         // Sends (the + appears under the pointer). The output is on the name plate (right-click).
         if !d.master: sh := Rectangle { height: 16px;
-            Text { x: 0; text: "Sends"; color: Theme.text; font-size: 12px; vertical-alignment: center; height: parent.height; }
+            Text { x: 0; text: "Sends"; color: Theme.text; font-size: 13px; vertical-alignment: center; height: parent.height; }
             Rectangle { x: parent.width - 16px; width: 16px; border-radius: 3px; background: sadd-ta.has-hover ? Theme.control-hi : transparent;
                 Text { text: "+"; color: sadd-ta.has-hover ? Theme.text : Theme.muted.with-alpha(0.35); font-size: 12px; }
                 sadd-ta := TouchArea { clicked => { root.add-send(); } mouse-cursor: pointer; } }
@@ -758,9 +758,9 @@ component Strip inherits Rectangle {
                     Text { x: 8px; text: "No sends"; color: Theme.faint; font-size: 10px; vertical-alignment: center; height: parent.height; }
                     TouchArea { clicked => { root.add-send(); } mouse-cursor: pointer; } }
                 for sv[k] in d.sends: HorizontalLayout { height: 26px; spacing: 8px;
-                    Rectangle { horizontal-stretch: 1; height: 22px; y: 1px; border-radius: 5px; background: Theme.control; border-width: 1px; border-color: Theme.line-strong;
+                    Rectangle { horizontal-stretch: 1; height: 24px; y: 1px; border-radius: 5px; background: Theme.control; border-width: 1px; border-color: Theme.line-strong;
                         property <length> press-y;
-                        Text { x: 8px; width: parent.width - 26px; height: parent.height; text: sv.name; color: Theme.text; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                        Text { x: 8px; width: parent.width - 26px; height: parent.height; text: sv.name; color: Theme.text; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
                         Rectangle { x: parent.width - 17px; y: 4.5px; width: 13px; height: 13px; border-radius: 3px; background: sv.pre ? Theme.accent : transparent; border-width: 1px; border-color: sv.pre ? transparent : Theme.line;
                             Text { text: "P"; color: sv.pre ? #ffffff : Theme.faint; font-size: 7px; font-weight: 700; } }
                         TouchArea { mouse-cursor: ns-resize;
@@ -777,22 +777,22 @@ component Strip inherits Rectangle {
             }
         }
         // Automation mode | Group.
-        HorizontalLayout { height: 22px; spacing: 6px;
+        HorizontalLayout { height: 24px; spacing: 8px;
             au-r := Rectangle { horizontal-stretch: 1; border-radius: 5px;
-                property <color> tint: d.auto-mode == 0 ? Theme.muted : d.auto-mode == 1 ? #34d399 : d.auto-mode == 2 ? #f59e0b : d.auto-mode == 3 ? #ef4444 : #60a5fa;
-                background: d.auto-mode == 0 ? Theme.control : tint.with-alpha(0.22);
+                property <color> tint: d.auto-mode == 0 ? Theme.muted : d.auto-mode == 1 ? #6ee7a8 : d.auto-mode == 2 ? #f59e0b : d.auto-mode == 3 ? #ef4444 : #60a5fa;
+                background: d.auto-mode == 0 ? Theme.control : d.auto-mode == 1 ? #2f5a45 : tint.with-alpha(0.22);
                 border-width: 1px; border-color: d.auto-mode == 0 ? Theme.line-strong : tint.with-alpha(0.35);
-                Text { text: ["Off", "Read", "Touch", "Latch", "Write"][d.auto-mode]; font-size: 11px; color: d.auto-mode == 0 ? Theme.muted : tint; }
+                Text { text: ["Off", "Read", "Touch", "Latch", "Write"][d.auto-mode]; font-size: 12.5px; color: d.auto-mode == 0 ? Theme.muted : tint; }
                 TouchArea { clicked => { root.slot-clicked(4, au-r.absolute-position.x, au-r.absolute-position.y, au-r.width, au-r.height); } mouse-cursor: pointer; } }
             grp-r := Rectangle { horizontal-stretch: 1; border-radius: 5px; background: grp-ta.has-hover ? Theme.control-hi : Theme.control;
                 border-width: 1px; border-color: Theme.line-strong;
-                Text { width: parent.width - 8px; horizontal-alignment: center; text: d.group-name == "" || d.group-name == "—" ? "Group" : d.group-name; color: d.group-name == "" || d.group-name == "—" ? Theme.muted : Theme.text; font-size: 11px; overflow: elide; }
+                Text { width: parent.width - 8px; horizontal-alignment: center; text: d.group-name == "" || d.group-name == "—" ? "Group" : d.group-name; color: d.group-name == "" || d.group-name == "—" ? Theme.text : Theme.text; font-size: 12.5px; overflow: elide; }
                 grp-ta := TouchArea { clicked => { root.slot-clicked(3, grp-r.absolute-position.x, grp-r.absolute-position.y, grp-r.width, grp-r.height); } mouse-cursor: pointer; } }
         }
         PanScope { d: d; mix: root.mix; moved(v) => { root.pan-moved(v); } released => { root.pan-released(); } }
         // Level | peak, as the board's "-3.2 | 0.0".
         Rectangle { height: 22px; border-radius: 4px; background: #0e1014; border-width: 1px; border-color: Theme.line;
-            Text { text: d.vol-text + "  |  " + (d.pk-text == "" ? "—" : d.pk-text); color: Theme.text; font-size: 12px; }
+            Text { text: d.vol-text + "  |  " + (d.pk-text == "" ? "0.0" : d.pk-text); color: Theme.text; font-size: 13px; }
         }
         fader-area := Rectangle {
             vertical-stretch: 1;
@@ -808,7 +808,7 @@ component Strip inherits Rectangle {
             property <float> u: root.f2u(d.fader);     // 0 at +6 (top) .. 1 at -inf
             for m[k] in ["+6", "+3", "0", "-3", "-6", "-10", "-15", "-20", "-30", "-40", "-50", "-∞"]: Text {
                 visible: !fader-area.narrow;
-                x: sx; y: top + travel * k / 11 - 6px; width: 24px; text: m; font-size: 10px;
+                x: sx; y: top + travel * k / 11 - 6px; width: 24px; text: m; font-size: 10.5px;
                 color: Theme.muted; horizontal-alignment: right; }
             Rectangle { x: fx + 9px; y: top - 4px; width: 4px; height: travel + 8px; border-radius: 2px; background: #050608; border-width: 1px; border-color: Theme.line-strong; }
             for k in 12: Rectangle { x: fx + 3px; y: top + travel * k / 11; width: 16px; height: 1px; background: #ffffff12; }
@@ -856,7 +856,7 @@ component Strip inherits Rectangle {
             property <length> drag-dx;
             // Full bleed to the strip's edges.
             Rectangle { x: -9px; width: parent.width + 18px; height: parent.height;
-                border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; background: d.colour;
+                border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; background: d.colour;
                 Rectangle { y: parent.height - 1px; height: 1px; background: #00000040; } }
             np-ta := TouchArea { enabled: !name-plate.editing;
                 mouse-cursor: name-plate.drag-dx != 0 ? MouseCursor.grabbing : MouseCursor.default;
@@ -878,7 +878,7 @@ component Strip inherits Rectangle {
             if name-plate.drag-dx != 0: Rectangle { x: name-plate.drag-dx; y: -2px; width: parent.width; height: parent.height + 4px;
                 border-radius: 6px; border-width: 2px; border-color: Theme.accent; background: Theme.accent.with-alpha(0.12); }
             HorizontalLayout { padding-left: 2px; padding-right: 0; spacing: 6px; alignment: center;
-                if !name-plate.editing: Text { text: d.name; color: #ffffff; font-size: d.name.character-count > 15 ? 10.5px : 12.5px; font-weight: 500; vertical-alignment: center; overflow: elide; max-width: name-plate.width - 26px; }
+                if !name-plate.editing: Text { text: d.name; color: #ffffff; font-size: d.name.character-count > 17 ? 11.5px : 13.5px; font-weight: 500; vertical-alignment: center; overflow: elide; max-width: name-plate.width - 26px; }
                 if name-plate.editing: Rectangle { width: name-plate.width - 8px; background: #00000060; border-radius: 4px;
                     rn := TextInput { x: 3px; width: parent.width - 6px; height: parent.height; text: d.name; color: #ffffff; font-size: 12px; vertical-alignment: center; single-line: true;
                         init => { self.focus(); self.select-all(); }

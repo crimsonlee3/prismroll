@@ -226,44 +226,44 @@ pub const LIGHT: Palette = Palette {
 /// token where the pack names one. Logic's dark chrome with FL's coloured regions: solid track
 /// colours on the regions, the name plates and the region headers, everything else charcoal.
 pub const BLACK: Palette = Palette {
-    // bg_obsidian
-    app: rgb(0x0c, 0x0d, 0x10),
-    // bg_surface (the transport and the bars)
-    bar: rgb(0x12, 0x14, 0x19),
-    // bg_panel
-    panel: rgb(0x18, 0x1b, 0x22),
-    raise_: rgb(0x1d, 0x21, 0x29),
-    // bg_control / bg_control_hover
-    ctrl: rgb(0x21, 0x25, 0x2e),
-    ctrl_hi: rgb(0x2a, 0x2f, 0x3b),
-    well: rgb(0x0a, 0x0b, 0x0e),
-    // border_hairline / border_subtle
-    hair: rgb(0x25, 0x29, 0x33),
-    hair2: rgb(0x31, 0x36, 0x44),
-    // text_primary / text_secondary / text_muted
-    text: rgb(0xf1, 0xf5, 0xf9),
-    label: rgb(0x94, 0xa3, 0xb8),
-    dim: rgb(0x64, 0x74, 0x8b),
+    // Measured from the approved boards (reference_mockups/*.png, 2026-12-13): a lifted
+    // charcoal with lighter controls, for more contrast than the pack's token table.
+    // Window behind the panels.
+    app: rgb(0x11, 0x14, 0x19),
+    // The bars (transport, status).
+    bar: rgb(0x1d, 0x20, 0x26),
+    // Panels and strip bodies.
+    panel: rgb(0x21, 0x24, 0x2b),
+    raise_: rgb(0x2a, 0x2e, 0x36),
+    // Controls (pills, buttons) and their hover.
+    ctrl: rgb(0x33, 0x37, 0x41),
+    ctrl_hi: rgb(0x40, 0x45, 0x4f),
+    well: rgb(0x11, 0x14, 0x1b),
+    hair: rgb(0x2e, 0x32, 0x3b),
+    hair2: rgb(0x3e, 0x43, 0x4d),
+    text: rgb(0xf5, 0xf7, 0xfa),
+    label: rgb(0xa9, 0xb2, 0xc0),
+    dim: rgb(0x76, 0x7f, 0x8d),
     // accent_play_blue
     accent: rgb(0x25, 0x63, 0xeb),
     accent_text: rgb(0xbf, 0xd4, 0xff),
     sel: rgba(37, 99, 235, 46),
-    hover: rgba(255, 255, 255, 9),
-    lane: rgb(0x13, 0x15, 0x1a),
-    lane_alt: rgb(0x16, 0x18, 0x1e),
-    lcd_top: rgb(0x0e, 0x10, 0x14),
-    lcd_bottom: rgb(0x12, 0x14, 0x19),
-    // Solid regions, as the pack's arrange board: the body is most of the track colour and
-    // the header all of it, with white names.
+    hover: rgba(255, 255, 255, 10),
+    lane: rgb(0x15, 0x19, 0x1c),
+    lane_alt: rgb(0x18, 0x1c, 0x20),
+    lcd_top: rgb(0x14, 0x17, 0x1d),
+    lcd_bottom: rgb(0x16, 0x19, 0x1e),
+    // Solid regions, as the arrange board: the body is most of the track colour and the
+    // header all of it, with white names.
     region_a: 0.62,
     region_h: 0.96,
     region_txt: rgb(0xff, 0xff, 0xff),
     slot: rgba(37, 99, 235, 46),
     slot_bd: rgba(37, 99, 235, 110),
     slot_e: rgba(255, 255, 255, 9),
-    read_text: rgb(0x34, 0xd3, 0x99),
+    read_text: rgb(0x6e, 0xe7, 0xa8),
     monitor_text: rgb(0xf5, 0x9e, 0x0b),
-    shadow: rgba(255, 255, 255, 10),
+    shadow: rgba(255, 255, 255, 12),
 };
 
 /// **Pro Wave Classic**: the app's own look from before the design pass, recovered from git at
@@ -827,7 +827,7 @@ mod tests {
         // Black is now Black Mode: the pack's bg_obsidian, text_primary and accent_play_blue.
         assert_eq!(
             (BLACK.app, BLACK.text, BLACK.accent),
-            (rgb(0x0c, 0x0d, 0x10), rgb(0xf1, 0xf5, 0xf9), rgb(0x25, 0x63, 0xeb))
+            (rgb(0x11, 0x14, 0x19), rgb(0xf5, 0xf7, 0xfa), rgb(0x25, 0x63, 0xeb))
         );
         assert_eq!(
             (DARK.region_a, LIGHT.region_a, BLACK.region_a),

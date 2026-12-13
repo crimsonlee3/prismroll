@@ -1135,8 +1135,14 @@ thread_local! {
 
 fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String) {
     LAST_REPORT.with(|r| *r.borrow_mut() = None);
+    // A plain launch opens an empty project, not the demo (Traven, 2026-12-13: "it just needs
+    // to load as an open, regular, empty project"). `PROWAVE_DEMO=1` still opens the demo, for
+    // the layout pictures.
     let Some(path) = path else {
-        return (Project::demo(), "Demo project".into(), String::new());
+        if std::env::var_os("PROWAVE_DEMO").is_some() {
+            return (Project::demo(), "Demo project".into(), String::new());
+        }
+        return (Project::empty(), "Untitled".into(), String::new());
     };
     let name = path
         .file_stem()
@@ -1154,7 +1160,7 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
                 }
                 (p, name, format!("imported {}", done.headline()))
             }
-            Err(e) => (Project::demo(), "Demo project".into(), format!("cannot open {}: {e}", path.display())),
+            Err(e) => (Project::empty(), "Untitled".into(), format!("cannot open {}: {e}", path.display())),
         };
     }
     match crate::project_io::open_project(&path, ctx) {
@@ -1166,7 +1172,7 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
             };
             (p, name, status)
         }
-        Err(e) => (Project::demo(), "Demo project".into(), format!("cannot open {}: {e}", path.display())),
+        Err(e) => (Project::empty(), "Untitled".into(), format!("cannot open {}: {e}", path.display())),
     }
 }
 
@@ -5689,19 +5695,6 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         }
     }
     // `PROWAVE_SLINT_FX=<strip>:<slot>`: open that insert's face for the shot (Team D's QA).
-    let fx_shot = std::env::var("PROWAVE_SLINT_FX").ok();
-    let add_shot_for_face = std::env::var_os("PROWAVE_SLINT_ADDKIND").is_some();
-    if let Some(spec) = fx_shot.as_deref() {
-        let mut parts = spec.split(':');
-        let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-        let slot: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-        ui.invoke_open_plug(strip, slot as i32);
-    }
-    if let Ok(dock) = std::env::var("PROWAVE_SLINT_DOCK") {
-        if let Ok(n) = dock.trim().parse::<i32>() {
-            ui.set_dock(n);
-        }
-    }
     // `PROWAVE_SLINT_KARDEAA=1` (pictures): every track gets three Kardeaa units, each a
     // different face, so the mixer shows the mini faceplates the way the Black Mode board does.
     if std::env::var_os("PROWAVE_SLINT_KARDEAA").is_some() {
@@ -5717,6 +5710,37 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     t.inserts.push(fx);
                 }
             }
+        }
+    }
+    // `PROWAVE_SLINT_INSERT=<n>` (pictures): track 1's first insert becomes effect `n` of
+    // `FxKind::ALL`, so `PROWAVE_SLINT_FX=0:0` opens that effect's window for its picture.
+    if let Some(n) = std::env::var("PROWAVE_SLINT_INSERT").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        if let Some(kind) = prowave_engine::FxKind::ALL.get(n) {
+            let mut s = state.borrow_mut();
+            if let Some(t) = s.project.tracks.first_mut() {
+                t.inserts.insert(0, crate::model::Insert::new(*kind));
+            }
+        }
+    }
+    let fx_shot = std::env::var("PROWAVE_SLINT_FX").ok();
+    let add_shot_for_face = std::env::var_os("PROWAVE_SLINT_ADDKIND").is_some();
+    if let Some(spec) = fx_shot.as_deref() {
+        let mut parts = spec.split(':');
+        let strip: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let slot: i32 = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        ui.invoke_open_plug(strip, slot as i32);
+        // Again once the egui layer is up (the stock faces are drawn in it): at start-up the
+        // first call can come before it exists.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_open_plug(strip, slot);
+            }
+        });
+    }
+    if let Ok(dock) = std::env::var("PROWAVE_SLINT_DOCK") {
+        if let Ok(n) = dock.trim().parse::<i32>() {
+            ui.set_dock(n);
         }
     }
     // `PROWAVE_SLINT_MIXER_FULL=1`: the mixer over the whole body, for the mixer board picture.
