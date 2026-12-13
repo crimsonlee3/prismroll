@@ -1524,3 +1524,5 @@ Came across = Terbawa
 Hide/Show Selected Tracks = Sembunyikan/Tampilkan Trek Terpilih
 Unhide All Tracks = Tampilkan Semua Trek
 Show Hidden Tracks = Tampilkan Trek Tersembunyi
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

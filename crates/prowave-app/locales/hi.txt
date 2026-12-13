@@ -1524,3 +1524,5 @@ Came across = स्थानांतरित
 Hide/Show Selected Tracks = चयनित ट्रैक छिपाएँ/दिखाएँ
 Unhide All Tracks = सभी ट्रैक दिखाएँ
 Show Hidden Tracks = छिपे ट्रैक दिखाएँ
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

@@ -1524,3 +1524,5 @@ Came across = Transféré
 Hide/Show Selected Tracks = Masquer/afficher les pistes sélectionnées
 Unhide All Tracks = Afficher toutes les pistes
 Show Hidden Tracks = Afficher les pistes masquées
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

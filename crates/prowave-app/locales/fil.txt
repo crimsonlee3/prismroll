@@ -1524,3 +1524,5 @@ Came across = Nailipat
 Hide/Show Selected Tracks = Itago/Ipakita ang mga piniling track
 Unhide All Tracks = Ipakita ang lahat ng track
 Show Hidden Tracks = Ipakita ang mga nakatagong track
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

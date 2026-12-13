@@ -1524,3 +1524,5 @@ Came across = Übernommen
 Hide/Show Selected Tracks = Ausgewählte Spuren aus-/einblenden
 Unhide All Tracks = Alle Spuren einblenden
 Show Hidden Tracks = Ausgeblendete Spuren zeigen
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

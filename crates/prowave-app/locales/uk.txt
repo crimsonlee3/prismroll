@@ -1524,3 +1524,5 @@ Came across = Перенесено
 Hide/Show Selected Tracks = Сховати/показати вибрані доріжки
 Unhide All Tracks = Показати всі доріжки
 Show Hidden Tracks = Показати приховані доріжки
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

@@ -63,6 +63,14 @@ mod slint_fx;
 mod slint_ui;
 #[cfg(feature = "slint-ui")]
 mod kardeaa;
+/// The picker lists Traven's analog faces by name; without the Slint feature there is no
+/// face module, so the picker falls back to the plain effect names.
+#[cfg(not(feature = "slint-ui"))]
+mod kardeaa {
+    pub(crate) fn picker_faces() -> Vec<(prowave_engine::FxKind, u8, String)> {
+        Vec::new()
+    }
+}
 #[cfg(feature = "slint-ui")]
 mod egui_host;
 mod embed;

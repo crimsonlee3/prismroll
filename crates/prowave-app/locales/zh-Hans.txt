@@ -1524,3 +1524,5 @@ Came across = 已转入
 Hide/Show Selected Tracks = 隐藏/显示所选轨道
 Unhide All Tracks = 取消隐藏所有轨道
 Show Hidden Tracks = 显示隐藏的轨道
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.
