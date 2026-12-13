@@ -47,6 +47,7 @@ Rules:
 | Q8 | **Look:** COMP \| EQ is one split pill. The power dot is on the plate's left. Inspector strips are compact (EQ / AUDIO FX / SENDS). The fader scale is 9 px and thins out when the fader is short. Light look has no pure white. | Q8 ×4 |
 | Q10 | **Moving plug-ins:** the held plate follows the mouse (lifted, outlined, shadow), the others slide aside to show where it will land, and the list scrolls by itself near the top or bottom edge, as in Logic or LUNA. The drag is measured in window coordinates, because the plate moves under the mouse. | Q10 ×2, U10 ×2 |
 | Q10 | **Finder / Explorer drops:** files dragged in from the system reach the Tracks area (winit `HoveredFile`/`DroppedFile` → egui). The drop ghost glides, lights the target row and marks the bar with a line and a tag. | Q10 ×2 |
+| Q11 | **Scopes:** each strip's green wedge is the sound through that strip: its measured pan and width (engine `track_width` = 1 - L/R correlation), drawn as a goniometer angle, atan(side/mid). An ordinary stereo mix opens wide, and mono is a line. The old linear map drew real mixes almost mono. The faint grey wedges are every other sounding track, so you see where this one sits in the mix. The Stereo Out shows the whole mix, from the leftmost to the rightmost edge of the louder tracks, until the engine measures the master's own correlation (section D). | Q11 ×3 |
 | Q9 | Our own art only: no original product names on panels or minis. | Q9 |
 
 ## C. Still open from Traven's list (2026-12-13 20:00)
@@ -66,6 +67,7 @@ Rules:
 
 | UI control | UI state | Engine needs |
 |------------|----------|--------------|
+| Stereo Out scope, measured | estimated from the tracks' pans and widths | the engine should measure the master's L/R correlation the way it does per track (`track_lr` in `core.rs`) and publish `master_width`. Then use it in place of the estimate in `strips_model`. |
 | Master (Stereo Out) pan | not drawn yet | a `master_pan` in the model and engine, then the scope on the master strip drives it |
 | Send on/off dot | not drawn yet | `SendSlot.enabled` (or `mute`), sent to the engine so a disabled send passes no signal |
 | Bus on/off (disable an Aux) | right-click menu Disable exists for inserts only | a track/Aux "disabled" flag the engine skips |

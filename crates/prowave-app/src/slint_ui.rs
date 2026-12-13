@@ -1915,6 +1915,28 @@ fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
         0,
         "—".to_string(),
     ));
+    // The Stereo Out's scope: the whole mix's image, from every sounding track's measured pan
+    // and width (the engine measures width per track, not on the master yet - see the QC
+    // checklist's wiring list): from the leftmost to the rightmost edge of the louder tracks.
+    let loud = rows.iter().filter(|r| !r.master).map(|r| r.energy).fold(0.0f32, f32::max);
+    if loud > 0.01 {
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for r in rows.iter().filter(|r| !r.master && r.energy > loud * 0.35) {
+            let w = r.width.clamp(0.0, 1.6);
+            let half = (w / (2.0 - w).max(0.05)).sqrt().atan().to_degrees() * 1.25;
+            let dir = (r.pan * 80.0).clamp(-80.0, 80.0);
+            lo = lo.min(dir - half);
+            hi = hi.max(dir + half);
+        }
+        if let Some(master) = rows.iter_mut().find(|r| r.master) {
+            if lo <= hi {
+                let half = ((hi - lo) / 2.0).min(88.0);
+                let t = (half / 1.25).to_radians().tan();
+                master.width = (2.0 * t * t / (1.0 + t * t)).clamp(0.0, 1.6);
+                master.pan = ((hi + lo) / 2.0 / 80.0).clamp(-1.0, 1.0);
+            }
+        }
+    }
     rows
 }
 

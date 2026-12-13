@@ -491,7 +491,12 @@ component Wedge inherits Path {
     in property <color> tint;
     in property <bool> ghost;
     property <angle> dir: max(-80deg, min(80deg, root.pan * 80deg));
-    property <angle> half: max(1.5deg, min(root.spread * 50deg, 88deg - abs(self.dir / 1deg) * 1deg));
+    // The engine gives width = 1 - L/R correlation. A goniometer shows a sound's spread as the
+    // angle of side against mid, atan(S/M) = atan(sqrt(w / (2 - w))): mono is a line, an
+    // ordinary stereo mix (correlation 0.5..0.8) opens to 35..60 degrees, uncorrelated is the
+    // whole half (the old linear map drew real mixes nearly mono).
+    property <float> w: max(0, min(1.6, root.spread));
+    property <angle> half: max(1.5deg, min(atan(sqrt(self.w / max(0.05, 2 - self.w))) * 1.25, 88deg - abs(self.dir / 1deg) * 1deg));
     property <float> len: 8 + 30 * max(0, min(1, root.level));
     property <angle> a0: self.dir - self.half;
     property <angle> a1: self.dir + self.half;
@@ -530,7 +535,7 @@ component PanScope inherits Rectangle {
         if d.energy > 0.01: Wedge { width: parent.width; height: parent.height; pan: d.pan; spread: d.width; level: d.energy; tint: #34d399; }
         for k in 9: Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
             visible: d.energy > 0.01;
-            property <angle> half: max(1.5deg, min(d.width * 50deg, 88deg - abs(root.dir / 1deg) * 1deg));
+            property <angle> half: max(1.5deg, min(atan(sqrt(max(0, min(1.6, d.width)) / max(0.05, 2 - max(0, min(1.6, d.width))))) * 1.25, 88deg - abs(root.dir / 1deg) * 1deg));
             property <angle> a: root.dir - self.half + self.half * 2 * k / 8;
             property <float> len: (8 + 30 * max(0, min(1, d.energy))) * (0.55 + 0.45 * Math.abs(Math.sin((k * 37 + 11) * 1deg)));
             commands: "M46 52 L" + (46 + self.len * Math.sin(self.a)) + " " + (52 - self.len * Math.cos(self.a));

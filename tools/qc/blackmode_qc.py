@@ -80,6 +80,10 @@ def code_checks():
     check("Q10 Finder / Explorer drops reach the egui layer", "E::DroppedFile(p)" in ui and "host.dropped_files.extend" in ui)
     tracks = read(os.path.join(APP, "src/tracks_area.rs"))
     check("Q10 file drop ghost glides and marks the bar", "drop_ghost_x" in tracks)
+    # Q11 the scopes.
+    check("Q11 scope width is a goniometer angle (atan side/mid), not linear", "atan(sqrt(self.w / max(0.05, 2 - self.w)))" in sl)
+    check("Q11 the rest of the mix in grey on every scope", "o.index != d.index && o.energy > 0.01" in sl)
+    check("Q11 Stereo Out scope shows the whole mix", "The Stereo Out's scope: the whole mix's image" in ui)
     # Own art only: no original brand names in the minis' file names.
     minis = os.listdir(os.path.join(APP, "ui/slint/img/blackmode/mini_faceplates"))
     check("Q9 no original product names on minis", not any("1176" in m or "la-2a" in m.lower() for m in minis))
