@@ -1,0 +1,289 @@
+// Pro Wave — Universal & Stock Analog Plugin Header Bar (Slint 1.x)
+// Drop into slint/ alongside prowave_theme.slint
+import { ProWaveTheme } from "prowave_theme.slint";
+
+component HeaderBtn inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> active: false;
+    in property <color> active_accent: ProWaveTheme.accent_mute_amber;
+    in property <bool> show_dot: false;
+    in property <length> btn_width: 56px;
+    callback clicked();
+
+    width: btn_width;
+    height: 28px;
+    border-radius: ProWaveTheme.corner_radius_sm;
+    background: active ? #1F1B14 : (ta.has-hover ? ProWaveTheme.bg_control_hover : ProWaveTheme.bg_panel);
+    border-width: 1px;
+    border-color: active ? active_accent : ProWaveTheme.border_subtle;
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 5px;
+        alignment: center;
+
+        if show_dot : Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            y: (parent.height - self.height) / 2;
+            background: active ? active_accent : ProWaveTheme.text_muted;
+        }
+
+        Text {
+            text: root.label;
+            color: active ? ProWaveTheme.text_primary : ProWaveTheme.text_secondary;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component MicroKnobReadout inherits Rectangle {
+    in property <string> label: "MIX";
+    in property <string> value_text: "100";
+    in property <float> value_norm: 1.0; // 0.0 .. 1.0
+    callback changed(float);
+
+    width: 82px;
+    height: 28px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+
+        // Crisp vector rotary arc indicator (Skia-friendly)
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: value_norm > 0.01 ? #D6DBE3 : #4B505A;
+            background: ProWaveTheme.bg_surface;
+
+            // Center dot / pointer
+            Rectangle {
+                width: 4px;
+                height: 4px;
+                border-radius: 2px;
+                x: 8px + 6px * cos((135deg + 270deg * value_norm));
+                y: 8px + 6px * sin((135deg + 270deg * value_norm));
+                background: ProWaveTheme.text_primary;
+            }
+        }
+
+        Text {
+            text: root.label + " " + root.value_text;
+            color: ProWaveTheme.text_secondary;
+            font-size: 10.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component PluginHeaderBar inherits Rectangle {
+    // Mode: true = Pro Wave Analog / Stock Plugin (includes DSP strip); false = Universal AU / VST3 Wrapper
+    in property <bool> is_stock_analog: true;
+    in property <string> plugin_title: "Master Bus · KA-Bus Comp";
+    in property <string> preset_name: "Default *";
+    in-out property <bool> power_on: true;
+    in-out property <bool> compare_b: false; // false = A, true = B
+    in-out property <bool> locked: false;
+    in-out property <bool> bypass_on: false;
+    in-out property <bool> delta_on: false;
+    in-out property <bool> auto_gain_on: true;
+    in-out property <bool> sidechain_on: false;
+    in property <string> sc_hpf_label: "HPF OFF";
+    in property <string> oversampling_label: "2x";
+    in property <string> channel_mode_label: "STEREO";
+    in property <string> zoom_label: "100%";
+    in-out property <bool> link_on: false;
+    in-out property <bool> pin_on: true;
+
+    // Micro-knob state (0.0 .. 1.0 + formatted value)
+    in property <float> hp_norm: 0.0;
+    in property <string> hp_text: "OFF";
+    in property <float> lp_norm: 0.0;
+    in property <string> lp_text: "OFF";
+    in property <float> mix_norm: 1.0;
+    in property <string> mix_text: "100";
+    in property <float> harm_norm: 0.5;
+    in property <string> harm_text: "100";
+    in property <float> out_norm: 0.5;
+    in property <string> out_text: "0.0";
+
+    callback toggle_power();
+    callback prev_preset();
+    callback next_preset();
+    callback open_preset_menu();
+    callback toggle_ab(bool);
+    callback toggle_lock();
+    callback undo_clicked();
+    callback redo_clicked();
+    callback copy_clicked();
+    callback paste_clicked();
+    callback toggle_bypass();
+    callback toggle_delta();
+    callback toggle_auto_gain();
+    callback toggle_sc();
+    callback cycle_sc_hpf();
+    callback cycle_oversampling();
+    callback cycle_channel_mode();
+    callback cycle_zoom();
+    callback toggle_link();
+    callback toggle_pin();
+    callback open_more_menu();
+
+    height: ProWaveTheme.top_bar_height; // 44px
+    background: #111317;
+    border-width: 1px;
+    border-color: ProWaveTheme.border_hairline;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: space-between;
+
+        // LEFT GROUP: Power + Preset < > + A/B + Lock + Undo/Redo + Copy/Paste
+        HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+
+            // Power On/Off
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: ProWaveTheme.corner_radius_sm;
+                background: power_on ? #182A44 : ProWaveTheme.bg_panel;
+                border-width: 1px;
+                border-color: power_on ? ProWaveTheme.accent_play_blue : ProWaveTheme.border_subtle;
+                Text {
+                    text: "⏻";
+                    color: power_on ? #60A5FA : ProWaveTheme.text_muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea { clicked => { root.power_on = !root.power_on; root.toggle_power(); } }
+            }
+
+            if !is_stock_analog : Text {
+                text: root.plugin_title;
+                color: ProWaveTheme.text_primary;
+                font-size: 11.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            // Preset selector: < [ Default * v ] >
+            Rectangle {
+                width: is_stock_analog ? 156px : 190px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: ProWaveTheme.corner_radius_sm;
+                background: ProWaveTheme.bg_panel;
+                border-width: 1px;
+                border-color: ProWaveTheme.border_subtle;
+
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text {
+                        width: 16px; text: "‹"; color: ProWaveTheme.text_secondary;
+                        font-size: 14px; vertical-alignment: center; horizontal-alignment: center;
+                        TouchArea { clicked => { root.prev_preset(); } }
+                    }
+                    Text {
+                        horizontal-stretch: 1; text: root.preset_name + " ▾"; color: ProWaveTheme.text_primary;
+                        font-size: 11px; vertical-alignment: center; horizontal-alignment: center;
+                        TouchArea { clicked => { root.open_preset_menu(); } }
+                    }
+                    Text {
+                        width: 16px; text: "›"; color: ProWaveTheme.text_secondary;
+                        font-size: 14px; vertical-alignment: center; horizontal-alignment: center;
+                        TouchArea { clicked => { root.next_preset(); } }
+                    }
+                }
+            }
+
+            // A / B Compare
+            Rectangle {
+                width: 52px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: ProWaveTheme.corner_radius_sm;
+                background: ProWaveTheme.bg_panel;
+                border-width: 1px;
+                border-color: ProWaveTheme.border_subtle;
+
+                HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 3px;
+                        background: !compare_b ? ProWaveTheme.accent_mute_amber : transparent;
+                        Text { text: "A"; font-size: 11px; font-weight: 700; color: !compare_b ? #14161A : ProWaveTheme.text_secondary; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { clicked => { root.compare_b = false; root.toggle_ab(false); } }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 3px;
+                        background: compare_b ? ProWaveTheme.accent_mute_amber : transparent;
+                        Text { text: "B"; font-size: 11px; font-weight: 700; color: compare_b ? #14161A : ProWaveTheme.text_secondary; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { clicked => { root.compare_b = true; root.toggle_ab(true); } }
+                    }
+                }
+            }
+
+            // Undo / Redo
+            HeaderBtn { label: "↶"; btn_width: 26px; y: (parent.height - self.height) / 2; clicked => { root.undo_clicked(); } }
+            HeaderBtn { label: "↷"; btn_width: 26px; y: (parent.height - self.height) / 2; clicked => { root.redo_clicked(); } }
+
+            // Copy / Paste
+            HeaderBtn { label: "Copy"; btn_width: 42px; y: (parent.height - self.height) / 2; clicked => { root.copy_clicked(); } }
+            HeaderBtn { label: "Paste"; btn_width: 44px; y: (parent.height - self.height) / 2; clicked => { root.paste_clicked(); } }
+        }
+
+        // CENTER GROUP (Stock Analog Only): 5 Micro-Knobs (HP, LP, MIX, HARM, OUT)
+        if is_stock_analog : HorizontalLayout {
+            spacing: 4px;
+            alignment: center;
+            Rectangle { width: 1px; height: 18px; y: (parent.height - self.height) / 2; background: ProWaveTheme.border_hairline; }
+            MicroKnobReadout { label: "HP"; value_text: root.hp_text; value_norm: root.hp_norm; y: (parent.height - self.height) / 2; }
+            MicroKnobReadout { label: "LP"; value_text: root.lp_text; value_norm: root.lp_norm; y: (parent.height - self.height) / 2; }
+            MicroKnobReadout { label: "MIX"; value_text: root.mix_text; value_norm: root.mix_norm; y: (parent.height - self.height) / 2; }
+            MicroKnobReadout { label: "HARM"; value_text: root.harm_text; value_norm: root.harm_norm; y: (parent.height - self.height) / 2; }
+            MicroKnobReadout { label: "OUT"; value_text: root.out_text; value_norm: root.out_norm; y: (parent.height - self.height) / 2; }
+            Rectangle { width: 1px; height: 18px; y: (parent.height - self.height) / 2; background: ProWaveTheme.border_hairline; }
+        }
+
+        // RIGHT GROUP: DSP Toggles (Stock) + View Size + Link + Pin + More
+        HorizontalLayout {
+            spacing: 5px;
+            alignment: end;
+
+            if is_stock_analog : HeaderBtn { label: "BYPASS"; show_dot: true; active: bypass_on; btn_width: 66px; y: (parent.height - self.height) / 2; clicked => { root.bypass_on = !root.bypass_on; root.toggle_bypass(); } }
+            if is_stock_analog : HeaderBtn { label: "DELTA"; show_dot: true; active: delta_on; btn_width: 60px; y: (parent.height - self.height) / 2; clicked => { root.delta_on = !root.delta_on; root.toggle_delta(); } }
+            if is_stock_analog : HeaderBtn { label: "AUTO"; show_dot: true; active: auto_gain_on; btn_width: 58px; y: (parent.height - self.height) / 2; clicked => { root.auto_gain_on = !root.auto_gain_on; root.toggle_auto_gain(); } }
+            if is_stock_analog : HeaderBtn { label: "SC"; show_dot: true; active: sidechain_on; btn_width: 42px; y: (parent.height - self.height) / 2; clicked => { root.sidechain_on = !root.sidechain_on; root.toggle_sc(); } }
+            if is_stock_analog : HeaderBtn { label: root.oversampling_label + " ▾"; btn_width: 38px; y: (parent.height - self.height) / 2; clicked => { root.cycle_oversampling(); } }
+            if is_stock_analog : HeaderBtn { label: root.channel_mode_label + " ▾"; btn_width: 62px; y: (parent.height - self.height) / 2; clicked => { root.cycle_channel_mode(); } }
+
+            HeaderBtn { label: root.zoom_label + " ▾"; btn_width: 52px; y: (parent.height - self.height) / 2; clicked => { root.cycle_zoom(); } }
+            HeaderBtn { label: "Link"; active: link_on; active_accent: ProWaveTheme.accent_play_blue; btn_width: 40px; y: (parent.height - self.height) / 2; clicked => { root.link_on = !root.link_on; root.toggle_link(); } }
+            HeaderBtn { label: "Pin"; active: pin_on; btn_width: 36px; y: (parent.height - self.height) / 2; clicked => { root.pin_on = !root.pin_on; root.toggle_pin(); } }
+            HeaderBtn { label: "•••"; btn_width: 28px; y: (parent.height - self.height) / 2; clicked => { root.open_more_menu(); } }
+        }
+    }
+}

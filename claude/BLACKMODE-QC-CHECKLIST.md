@@ -58,7 +58,15 @@ Rules:
 - [ ] Playlist track rename: make the double-click area the whole name row.
 - [ ] Inspector right strip should follow the send you click (show that bus's Aux), as Logic does.
 - [ ] "Create Track" for a bus, so it shows in the playlist.
-- [ ] Plug-in headers from Gemini. The `ProWave_Plugin_Header_Pack.zip` in the Pro Wave rack folder (uploaded 2026-12-13 19:22) held the old Black Mode UI pack, not headers. Traven reports Gemini says `16_ProWave_rack › ProWave_plugin_header_pack.zip` has them; look there first. Apply to every stock face and to third-party plug-in windows.
+- [ ] **Plug-in header bar (Gemini, 2026-12-13).** It's in the repo at `crates/prowave-app/ui/slint/plugin_header/`: `slint/PluginHeaderBar.slint` (one 44 px row drawn in code, no image assets), its theme, and two mockups (`ProWave_1Row_Stock_Plugin_Header_Aligned.png` for stock/analog, `ProWave_AU_Default_Wrapper_Mockup.png` for third-party). Traven's copy is in `Downloads/ProWave_Plugin_Header_Pack`. Note: the Drive file Claude downloaded through the connector held the old UI pack; use the repo copy. To do:
+  1. Import it into `fx/kardeaa.slint`, at the top of `KardeaaWindow`. The window height becomes plate + 44 px, and `place_face` and the aspect lock must count the header.
+  2. Give it to every stock face, and to the third-party plug-in window with `is_stock_analog: false`.
+  3. **Wire before showing.** Nothing may look like it works if it doesn't. Hide any control whose engine part isn't there yet. Already available: Power (insert bypass), Undo/Redo (project history), Auto Gain (`strip-auto-gain`). Needs work:
+     - Preset `< >` and the menu (app side)
+     - A/B compare and Copy/Paste (app side, store the insert's params)
+     - Link and Pin (app side)
+     - View size (scale the face: `place_face` with a factor)
+     - HP / LP / MIX / HARM / OUT micro-knobs, DELTA, SC, oversampling, STEREO mode: these need engine parameters on every analog unit. They go on DeepSeek's list in section D.
 - [ ] On the Mac, winit sends no pointer moves during a system file drag, so a Finder drop lands where the pointer entered. If that's a problem, track the position from `HoveredFile` and the next `CursorMoved`.
 - [ ] Arrange and piano roll rebuilt in Slint (see `BLACKMODE-V3-HANDOFF.md` §3).
 - [ ] Gemini mini fixes: Noise Gate "RELEAS", Colour Verb "W".
@@ -68,6 +76,8 @@ Rules:
 | UI control | UI state | Engine needs |
 |------------|----------|--------------|
 | Stereo Out scope, measured | estimated from the tracks' pans and widths | the engine should measure the master's L/R correlation the way it does per track (`track_lr` in `core.rs`) and publish `master_width`. Then use it in place of the estimate in `strips_model`. |
+| Track format follows the audio (mono vocal file = mono track; stereo file = stereo) | the strip's stereo/mono button | import should set the track's channel format from the file. A mono track with a stereo plug-in (a reverb) turns stereo from that insert on, as in Logic (mono→stereo plug-in), so the scope shows the width the reverb adds. Traven, 2026-12-13: a mono vocal with reverb showed no width. |
+| Header micro-knobs (HP, LP, MIX, HARM, OUT), DELTA, SC, oversampling, stereo mode | header drawn, not wired | per-unit engine parameters for every analog unit |
 | Master (Stereo Out) pan | not drawn yet | a `master_pan` in the model and engine, then the scope on the master strip drives it |
 | Send on/off dot | not drawn yet | `SendSlot.enabled` (or `mute`), sent to the engine so a disabled send passes no signal |
 | Bus on/off (disable an Aux) | right-click menu Disable exists for inserts only | a track/Aux "disabled" flag the engine skips |
