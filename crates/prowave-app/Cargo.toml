@@ -80,7 +80,7 @@ fontique-linux-fix = { package = "fontique", version = "0.12", optional = true, 
 # text, hairlines and gradients, and still an OpenGL context, so the egui layer (egui_glow in
 # slint_ui.rs) keeps drawing until every screen is in Slint. Note: `window.take_snapshot()`
 # (`--slint-shot`) does not include the egui layer under Skia; capture the screen instead.
-slint = { version = "=1.19.1", optional = true, default-features = false, features = ["std", "compat-1-2", "backend-default", "renderer-skia", "renderer-skia-opengl", "renderer-femtovg"] }
+slint = { version = "=1.19.1", optional = true, default-features = false, features = ["std", "compat-1-2", "backend-default", "renderer-skia", "renderer-skia-opengl", "renderer-femtovg", "unstable-winit-030"] }
 
 # The menus in the macOS system menu bar (see src/native_menu.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

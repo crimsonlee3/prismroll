@@ -895,7 +895,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let on_name = track_resp
         .interact_pointer_pos()
         .is_some_and(|pt| track_name_r.contains(pt));
-    if track_resp.clicked() && !on_name {
+    // A click anywhere on the bar opens or closes it (a double-click on the name renames: its
+    // two clicks toggle twice, so the section stays as it was).
+    if track_resp.clicked() {
         s.inspector.track_open = !s.inspector.track_open;
     }
     let same_name = s

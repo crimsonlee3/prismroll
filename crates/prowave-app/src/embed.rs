@@ -168,5 +168,24 @@ pub fn hit_rects(ctx: &egui::Context, lay: &Layout, _s: &UiState) -> Vec<Rect> {
     out.extend(lay.editor);
     out.extend(lay.lcd);
     out.extend(lay.body);
+    // The Library and the Inspector take the pointer too (their section arrows, fields and
+    // lists), all but the Inspector's channel strips, which are Slint's own.
+    if let Some(side) = lay.side {
+        let strips = crate::inspector::STRIPS_RECT.lock().ok().and_then(|r| *r);
+        match strips {
+            Some([x, y, w, h]) if w > 0.0 && h > 0.0 => {
+                let sr = Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+                // Above, left of, right of and below the strips.
+                let parts = [
+                    Rect::from_min_max(side.min, egui::pos2(side.max.x, sr.min.y)),
+                    Rect::from_min_max(egui::pos2(side.min.x, sr.min.y), egui::pos2(sr.min.x, side.max.y)),
+                    Rect::from_min_max(egui::pos2(sr.max.x, sr.min.y), egui::pos2(side.max.x, side.max.y)),
+                    Rect::from_min_max(egui::pos2(sr.min.x, sr.max.y), egui::pos2(sr.max.x, side.max.y)),
+                ];
+                out.extend(parts.into_iter().filter(|r| r.width() > 1.0 && r.height() > 1.0));
+            }
+            _ => out.push(side),
+        }
+    }
     out
 }

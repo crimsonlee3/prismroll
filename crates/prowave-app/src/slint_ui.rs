@@ -1736,6 +1736,30 @@ fn menu_for(s: &State, strip: i32) -> i32 {
     }
 }
 
+/// The same rows in two models (Slint compares a struct's array fields by their model, not
+/// their rows).
+fn same_rows<T: Clone + PartialEq + 'static>(a: &ModelRc<T>, b: &ModelRc<T>) -> bool {
+    a.row_count() == b.row_count() && (0..a.row_count()).all(|i| a.row_data(i) == b.row_data(i))
+}
+
+/// The row to write for a strip, or None when nothing on it changed. Unchanged inserts and
+/// sends keep the old models, so the strip's plates and knobs are not rebuilt.
+fn strip_update(old: Option<&StripData>, mut new: StripData) -> Option<StripData> {
+    let Some(old) = old else { return Some(new) };
+    if same_rows(&old.plugs, &new.plugs) {
+        new.plugs = old.plugs.clone();
+    }
+    if same_rows(&old.sends, &new.sends) {
+        new.sends = old.sends.clone();
+    }
+    (*old != new).then_some(new)
+}
+
+/// A strip index as a track index: the master (negative) matches no track.
+fn ti(i: i32) -> usize {
+    if i < 0 { usize::MAX } else { i as usize }
+}
+
 fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
     let p = &s.project;
     if s.holds.len() != p.tracks.len() + 1 {
@@ -2446,7 +2470,7 @@ fn open_route(
                 } else {
                     label.trim_start_matches("Bus ").parse().unwrap_or(0)
                 };
-                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                if let Some(t) = s.project.tracks.get_mut(ti(strip)) {
                     match kind {
                         RouteKind::Output => t.output = bus,
                         RouteKind::Send => {
@@ -2526,10 +2550,71 @@ fn start_log(line: &str) {
 /// or stops the window ("flush failed"). That is what closed the 2026-12-13 Black Mode test
 /// build on Traven's Mac. Skia is still built in: `PROWAVE_RENDERER=skia` picks it, and it
 /// becomes the default once the arrange and the editors are Slint and no egui is drawn.
+thread_local! {
+    /// The main window's OS handle once it is up: every window opened after it (plug-in
+    /// faces, dialogs) is made its child, so on the Mac it floats over Pro Wave, moves with it,
+    /// stays in its full-screen space and never hides behind it (Traven: faces opened as
+    /// separate windows he had to drag into the DAW).
+    static PARENT: std::cell::Cell<Option<slint::winit_030::winit::raw_window_handle::RawWindowHandle>> =
+        const { std::cell::Cell::new(None) };
+    /// The main window's place and size (physical pixels) and scale, for placing faces over it.
+    static MAIN_GEOM: std::cell::Cell<(i32, i32, u32, u32, f32)> = const { std::cell::Cell::new((0, 0, 1440, 900, 1.0)) };
+}
+
+fn child_hook(
+    a: slint::winit_030::winit::window::WindowAttributes,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    match PARENT.with(|p| p.get()) {
+        // SAFETY: the main window lives until the app quits, and every child closes with it.
+        Some(h) => unsafe { a.with_parent_window(Some(h)) },
+        None => a,
+    }
+}
+
+/// Remember the main window's handle (once) and where it is (every frame).
+fn note_main(ui: &MainWindow) {
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit::raw_window_handle::HasWindowHandle;
+    let w = ui.window();
+    if PARENT.with(|p| p.get()).is_none() && std::env::var_os("PROWAVE_NO_CHILD_WINDOWS").is_none() {
+        if let Some(Some(h)) = w.with_winit_window(|ww| ww.window_handle().ok().map(|h| h.as_raw())) {
+            PARENT.with(|p| p.set(Some(h)));
+        }
+    }
+    let (pos, size) = (w.position(), w.size());
+    MAIN_GEOM.with(|g| g.set((pos.x, pos.y, size.width, size.height, w.scale_factor())));
+}
+
+/// Size a face window and put it over the middle of the main window. `pw` x `ph` is the
+/// picture's own size: the face opens at one picture pixel per screen pixel (sharp), smaller
+/// only when that would not fit in three quarters of the main window.
+fn place_face(win: &slint::Window, pw: f32, ph: f32) -> (f32, f32) {
+    let (mx, my, mw, mh, sf) = MAIN_GEOM.with(|g| g.get());
+    let sf = sf.max(1.0);
+    let (lw, lh) = (mw as f32 / sf, mh as f32 / sf);
+    let s = (1.0 / sf).min(lw * 0.75 / pw).min(lh * 0.75 / ph);
+    let (w, h) = ((pw * s).round(), (ph * s).round());
+    win.set_size(slint::LogicalSize::new(w, h));
+    // A child on the Mac is placed in screen points; elsewhere inside its parent.
+    let (ox, oy) = if cfg!(target_os = "macos") { (mx as f32 / sf, my as f32 / sf) } else { (0.0, 0.0) };
+    win.set_position(slint::LogicalPosition::new(ox + (lw - w) / 2.0, oy + ((lh - h) / 2.0).max(60.0)));
+    (w, h)
+}
+
 fn select_renderer() {
     let tries: [(&str, fn() -> Result<(), slint::PlatformError>); 2] = [
-        ("femtovg", || slint::BackendSelector::new().renderer_name("femtovg".into()).select()),
-        ("skia", || slint::BackendSelector::new().renderer_name("skia".into()).select()),
+        ("femtovg", || {
+            slint::BackendSelector::new()
+                .renderer_name("femtovg".into())
+                .with_winit_window_attributes_hook(child_hook)
+                .select()
+        }),
+        ("skia", || {
+            slint::BackendSelector::new()
+                .renderer_name("skia".into())
+                .with_winit_window_attributes_hook(child_hook)
+                .select()
+        }),
     ];
     for (name, pick) in tries {
         match pick() {
@@ -3291,6 +3376,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     .filter(|f| *f == def || crate::kardeaa::alternates(fx.kind).contains(&f.as_str()))
                     .unwrap_or_else(|| def.to_string());
                 if let Some(k) = open_kardeaa(&st, s, strip, slot, &face, &track_name) {
+                    place_face(k.window.window(), k.window.get_pw(), k.window.get_ph());
                     let _ = k.window.show();
                     s.k_windows.push(k);
                 }
@@ -4099,7 +4185,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let st = state.clone();
         ui.on_send_moved(move |strip, slot, level| {
             if let Ok(mut s) = st.try_borrow_mut() {
-                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                if let Some(t) = s.project.tracks.get_mut(ti(strip)) {
                     if let Some(send) = t.sends.get_mut(slot.max(0) as usize) {
                         send.level = level.clamp(0.0, 1.0);
                     }
@@ -4110,7 +4196,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_send_pre(move |strip, slot| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
-                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                if let Some(t) = s.project.tracks.get_mut(ti(strip)) {
                     if let Some(send) = t.sends.get_mut(slot.max(0) as usize) {
                         send.pre = !send.pre;
                     }
@@ -4177,7 +4263,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_auto_mode(move |strip| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
-                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                if let Some(t) = s.project.tracks.get_mut(ti(strip)) {
                     use crate::model::AutoMode;
                     let index = AutoMode::ALL
                         .iter()
@@ -4294,7 +4380,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_toggle_rec(move |track| {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
-                if let Some(t) = s.project.tracks.get_mut(track.max(0) as usize) {
+                if let Some(t) = s.project.tracks.get_mut(ti(track)) {
                     t.rec = !t.rec;
                 }
                 s.tracks_dirty = true;
@@ -4666,7 +4752,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     s.project.groups.push(crate::model::MixGroup::new(name));
                 }
                 let count = s.project.groups.len();
-                if let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) {
+                if let Some(t) = s.project.tracks.get_mut(ti(strip)) {
                     let current = t.group.map_or(-1, |g| g as i32);
                     let next = (current + 1) % (count as i32 + 1);
                     t.group = if next == 0 {
@@ -4841,7 +4927,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             let slot = {
                 let Ok(mut guard) = st.try_borrow_mut() else { return };
                 let s = &mut *guard;
-                let Some(t) = s.project.tracks.get_mut(strip.max(0) as usize) else { return };
+                let Some(t) = s.project.tracks.get_mut(ti(strip)) else { return };
                 let same = |k: prowave_engine::FxKind| {
                     k == kind
                         || (kind == prowave_engine::FxKind::ChannelEq && k == prowave_engine::FxKind::MultiEq)
@@ -5018,7 +5104,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             if let Ok(mut guard) = st.try_borrow_mut() {
                 let s = &mut *guard;
                 let name = name.trim();
-                if let (Some(t), false) = (s.project.tracks.get_mut(strip.max(0) as usize), name.is_empty()) {
+                if let (Some(t), false) = (s.project.tracks.get_mut(ti(strip)), name.is_empty()) {
                     t.name = name.to_string();
                     s.history.record(&s.project);
                     s.tracks_dirty = true;
@@ -5215,6 +5301,8 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
     // ---- the frame loop: push to the engine, pull the playhead and the meters back
     let strips = Rc::new(VecModel::<StripData>::default());
     ui.set_strips(ModelRc::from(strips.clone()));
+    let insp = Rc::new(VecModel::<StripData>::default());
+    ui.set_insp_strips(ModelRc::from(insp.clone()));
     // The inspector's channel strips are the R3 Strip in this window (drawn over the egui
     // inspector's spot for them).
     crate::inspector::SLINT_STRIPS.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -5226,6 +5314,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let mut last_selected = 0;
         timer.start(TimerMode::Repeated, std::time::Duration::from_millis(16), move || {
             let Some(ui) = weak.upgrade() else { return };
+            note_main(&ui);
             let now = std::time::Instant::now();
             let dt = now.duration_since(last).as_secs_f64();
             last = now;
@@ -5559,6 +5648,17 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         continue;
                     }
                     let k = &s.k_windows[i];
+                    // The face keeps the picture's shape: a window stretched one way (by the
+                    // user or the system) is brought back, so no dark bars show beside it.
+                    {
+                        let win = k.window.window();
+                        let (sz, sf) = (win.size(), win.scale_factor().max(1.0));
+                        let (w, h) = (sz.width as f32 / sf, sz.height as f32 / sf);
+                        let want = h * k.window.get_pw() / k.window.get_ph().max(1.0);
+                        if h > 40.0 && (want - w).abs() > 2.0 {
+                            win.set_size(slint::LogicalSize::new(want.round(), h));
+                        }
+                    }
                     let t = k.strip.max(0) as usize;
                     let gr = if k.strip < 0 { lv.master_gr } else { lv.gr.get(t).copied().unwrap_or(0.0) };
                     let (l, r) = if k.strip < 0 { (lv.master.0, lv.master.1) } else { lv.rms.get(t).copied().unwrap_or((0.0, 0.0)) };
@@ -5603,7 +5703,17 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                             .into_iter()
                             .flatten()
                             .collect();
-                        ui.set_insp_strips(ModelRc::new(VecModel::from(pair)));
+                        // The same: the inspector's two strips keep their model and their
+                        // plates; only what changed is written.
+                        if insp.row_count() != pair.len() {
+                            insp.set_vec(pair);
+                        } else {
+                            for (k, row) in pair.into_iter().enumerate() {
+                                if let Some(row) = strip_update(insp.row_data(k).as_ref(), row) {
+                                    insp.set_row_data(k, row);
+                                }
+                            }
+                        }
                         ui.set_insp_x(x);
                         ui.set_insp_y(y);
                         ui.set_insp_w(w);
@@ -5612,11 +5722,16 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     None => ui.set_insp_h(0.0),
                 }
             }
+            // Only strips that changed are written, and a strip's inserts and sends keep their
+            // models when they are unchanged: a new model for a `for` makes Slint rebuild every
+            // plate and knob in it, which dropped drags half-way and made the strips stutter.
             if strips.row_count() != rows.len() {
                 strips.set_vec(rows);
             } else {
                 for (k, row) in rows.into_iter().enumerate() {
-                    strips.set_row_data(k, row);
+                    if let Some(row) = strip_update(strips.row_data(k).as_ref(), row) {
+                        strips.set_row_data(k, row);
+                    }
                 }
             }
             let (num, den) = s.project.sig;
@@ -5777,6 +5892,17 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             let mut s = state.borrow_mut();
             if let Some(t) = s.project.tracks.first_mut() {
                 t.inserts.insert(0, crate::model::Insert::new(*kind));
+            }
+        }
+    }
+    // `PROWAVE_SLINT_MANY=<n>`: the first track gets n stock inserts (the 50-insert list's test).
+    if let Some(n) = std::env::var("PROWAVE_SLINT_MANY").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        let mut s = state.borrow_mut();
+        if let Some(t) = s.project.tracks.first_mut() {
+            t.inserts.clear();
+            for k in 0..n.min(prowave_engine::MAX_INSERTS) {
+                let all = prowave_engine::FxKind::ALL;
+                t.inserts.push(crate::model::Insert::new(all[k % all.len()]));
             }
         }
     }
