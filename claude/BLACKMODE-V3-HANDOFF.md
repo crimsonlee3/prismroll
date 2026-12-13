@@ -1,6 +1,6 @@
 # Black Mode v3: UI handoff (Claude → DeepSeek / next session)
 
-Updated 2026-12-13 16:05 KST. Branch: **`team/blackmode-v3`** (pushed to GitHub; separate from `pro-wave`). Latest commit: "Fix the start-up crash…" (8115d7c).
+Updated 2026-12-13 19:25 KST. Branch: **`team/blackmode-v3`**. Latest commit: "Black Mode fixes from Traven's 18:44 list…" (7727cd4).
 
 ## 0. Status at a glance
 - 🟡 **The test build is on Traven's Mac** at `~/Downloads/ProWave-BlackMode-v3/Pro Wave.app`, but nobody has seen it running there yet.
@@ -9,6 +9,47 @@ Updated 2026-12-13 16:05 KST. Branch: **`team/blackmode-v3`** (pushed to GitHub;
 - 🟢 **CI builds it for him automatically.** Every push to `team/blackmode-v3` runs `.github/workflows/blackmode-v3-mac.yml`, which builds with `--features slint-ui` and publishes `ProWave-BlackMode-v3-macOS-arm64.zip` to the `builds/blackmode-v3` branch. That takes about 6 minutes.
 - 🟡 **Mixer:** it now looks very close to Gemini's mixer board. Only checked in Linux/Xvfb pictures so far.
 - 🔴 **The arrange window and piano roll are still egui.** They've only been recoloured. Traven wants them **rebuilt fully in Slint, 1:1 with the mockups**. That's the next job.
+
+## 0b. Round 2: Traven's 18:44 list (2026-12-13)
+Each item is checked in Xvfb pictures or by driving it with xdotool. None of it is seen on his Mac yet, so it's 🟡 until he has.
+
+- **Smoothness / drags dropping / knobs jumping**
+  - Cause: the 16 ms timer handed Slint a **new model** for every strip's inserts and sends, every frame, and a brand-new model for the inspector strips. Slint rebuilt the plates and knobs each tick, which cut drags off half-way.
+  - Fix: `strip_update()` / `same_rows()` in `slint_ui.rs` keep the old inner models when the rows are unchanged, and only write a strip that changed. `insp` is now one persistent `VecModel`.
+  - Verified: a fader drag tracks (-3.2 → -26.5) and the send knob moves.
+- **Engine:** cherry-picked DeepSeek's garbage-ring fix (`e56edbc`, 32 → 512) so a busy project stops rejecting commands.
+- **"Knobs move other knobs"**
+  - The master strip's index (-1) went through `max(0)` and hit **track 0**. Now `ti()` maps a negative index to no track.
+  - Verified: a Kardeaa face's GAIN drag moved only GAIN.
+- **Inserts up to 50, Studio One style**
+  - 3 slots show and the rest scroll: wheel or trackpad, plus a thin drag bar on the right and a "+N" count of what's below.
+  - The "+" slot follows the last insert, and adding one scrolls to it.
+  - Test switch: `PROWAVE_SLINT_MANY=50`.
+- **COMP | EQ:** one segmented pill split down the middle, with each half's dot and label centred, as on the board.
+- **Stereo/mono button:** two rings (stereo) or one ring (mono), centred, the same size as M and S.
+- **Pan**
+  - It worked: drag the goniometer sideways, use the wheel, or double-click to centre. But there was no visible feedback.
+  - Hovering or dragging the scope now turns the readout into "Pan C / L32 / R32", in green.
+- **Inspector**
+  - The Library and Inspector never received the pointer: `embed::hit_rects` left out `lay.side`. Added, minus the Slint strip rectangle.
+  - Region and Track now collapse, and Library categories open. A click anywhere on the Track bar toggles it.
+- **Inspector strips:** a new `compact` mode of `Strip`, after Gemini's arrange board:
+  - small-caps EQ / AUDIO FX / SENDS labels
+  - an EQ thumbnail
+  - plates with their names under them
+  - small send knobs
+  - M | S only
+  - no input, COMP | EQ, or Read | Group rows
+- **Plug-in windows**
+  - Every window opened after the main one is its **child**: `child_hook` sets `with_parent_window` (feature `unstable-winit-030`). On the Mac that means it floats over Pro Wave, moves with it, stays in its full-screen Space, and never hides behind it.
+  - Kardeaa faces open **centred over the main window**, at **one picture pixel per screen pixel** (sharp on Retina: about 700 pt for a 1400 px plate), capped at 75% of the window.
+  - The **shape is locked** in the timer, so no dark side bars.
+  - Stock (egui) effect windows were already drawn inside the main window. Verified that the mixer still works while one is open.
+  - Escape hatch: `PROWAVE_NO_CHILD_WINDOWS=1`.
+- **Still open**
+  - the fader scale in the narrow inspector strips (the board has one)
+  - the send knob's cyan ring at level 0 (the board always shows it)
+  - arrange and piano roll still egui (see §3)
 
 ## 1. What Traven wants (his words, 2026-12-13)
 - The UI has to look **"95% like Gemini's"** mockups. It can differ only where our wiring needs something extra.
