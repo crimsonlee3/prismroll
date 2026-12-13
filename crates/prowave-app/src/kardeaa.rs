@@ -17,6 +17,7 @@ pub fn default_face(kind: FxKind) -> Option<&'static str> {
         FxKind::BusVca => Some("02"),
         FxKind::ClassicVca => Some("05"),
         FxKind::PultEq => Some("08"),
+        FxKind::ConsoleEq => Some("15"),
         _ => None,
     }
 }
@@ -183,6 +184,19 @@ pub fn link(face: &str, id: &str) -> Option<Link> {
         // the whole EQ out and left only Input and Output working (Traven, 2026-12-12). It now
         // sets Drive: OFF clean, SS a light colour, TUBE the full valve.
         ("08", "tube") => l(prowave_engine::pult_eq::idx::DRIVE, |v| [0.0, 5.0, 2.0][(v.round().max(0.0) as usize).min(2)], |e| if e < 1.0 { 0.0 } else if e >= 3.5 { 1.0 } else { 2.0 }),
+        // KA-1073 -> Console EQ. The stepped controls pass their index through; the LOW band's
+        // face has no OFF position (the hardware prints 35/60/110/220), so the face skips the
+        // engine's index-0 off. The gains pass dB through; INPUT is -20..+80 dB on both sides.
+        ("15", "eq") => l(idx::console::EQ_IN, |v| v, |v| v),
+        ("15", "phase") => l(idx::console::PHASE, |v| v, |v| v),
+        ("15", "gain") => l(idx::console::INPUT, |v| -20.0 + v * 5.0, |e| ((e + 20.0) / 5.0).round().clamp(0.0, 20.0)),
+        ("15", "high") => l(idx::console::HIGH_GAIN, |v| v, |v| v),
+        ("15", "midf") => l(idx::console::MID_FREQ, |v| v, |v| v),
+        ("15", "midg") => l(idx::console::MID_GAIN, |v| v, |v| v),
+        ("15", "lowf") => l(idx::console::LOW_FREQ, |v| v + 1.0, |e| (e - 1.0).max(0.0)),
+        ("15", "lowg") => l(idx::console::LOW_GAIN, |v| v, |v| v),
+        ("15", "hp") => l(idx::console::HIGH_PASS, |v| v, |v| v),
+        ("15", "out") => l(idx::console::OUTPUT, |v| v, |v| v),
         _ => None,
     }
 }
@@ -190,7 +204,7 @@ pub fn link(face: &str, id: &str) -> Option<Link> {
 /// The control whose off state bypasses the insert (an IN / POWER / COMPRESSOR switch).
 pub fn bypass_switch(face: &str) -> Option<&'static str> {
     match face {
-        "01" | "05" | "06" | "07" | "10" => Some("power"),
+        "01" | "05" | "06" | "07" | "10" | "15" => Some("power"),
         "02" => Some("in"),
         "08" => Some("inSw"),
         _ => None,
