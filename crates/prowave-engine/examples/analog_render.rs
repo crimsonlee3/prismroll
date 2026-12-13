@@ -25,8 +25,9 @@ fn main() {
         "bus" => FxKind::BusVca,
         "dbx" => FxKind::ClassicVca,
         "console" => FxKind::ConsoleEq,
+        "pult" => FxKind::PultEq,
         other => {
-            eprintln!("unit {other}: one of fet | opto | bus | dbx | console");
+            eprintln!("unit {other}: one of fet | opto | bus | dbx | console | pult");
             std::process::exit(2);
         }
     };
