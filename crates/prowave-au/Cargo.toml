@@ -1,0 +1,16 @@
+[package]
+name = "prowave-au"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave analog compressors as a minimal AUv2 (Audio Unit) effect for Logic Pro"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+prowave-engine = { path = "../prowave-engine" }
+# The Kardeaa faces ship as webp filmstrips/plates embedded in the bundle; the view decodes
+# them once per face (mirrors prowave-app's image setup).
+image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
+serde_json = "1.0.154"
