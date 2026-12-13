@@ -509,8 +509,11 @@ component PanScope inherits Rectangle {
     in property <[StripData]> mix;
     callback moved(float);
     callback released;
-    // Hovered or dragged: the read-out under it shows the pan.
-    out property <bool> active: pta.has-hover || pta.pressed;
+    // While panning (a drag, or the wheel and a moment after it), the read-out under it shows
+    // the pan; when the pan stops it goes back to the levels.
+    property <bool> wheeling;
+    out property <bool> active: pta.pressed || self.wheeling;
+    wheel-hold := Timer { interval: 900ms; running: false; triggered => { root.wheeling = false; self.running = false; } }
     // The board's goniometer: the pack's housing (152 x 88 at 2x), centred in the strip.
     height: root.gw * 52 / 90;
     in property <length> gw: 90px;
@@ -549,6 +552,7 @@ component PanScope inherits Rectangle {
             }
         }
         scroll-event(e) => {
+            root.wheeling = true; wheel-hold.running = false; wheel-hold.running = true;
             root.moved(max(-1.0, min(1.0, d.pan + (e.delta-y > 0 ? 0.02 : -0.02))));
             root.released();
             accept
@@ -885,7 +889,7 @@ component Strip inherits Rectangle {
         ps := PanScope { d: d; mix: root.mix; gw: min(90px, root.width - 16px); moved(v) => { root.pan-moved(v); } released => { root.pan-released(); } }
         // Level | peak, as the board's "-3.2 | 0.0"; the pan while the scope is under the mouse.
         Rectangle { height: compact ? 18px : 22px; border-radius: 4px; background: #0e1014; border-width: 1px; border-color: ps.active ? #2f8f6f : Theme.line;
-            Text { text: ps.active ? "Pan  " + d.pan-text : d.vol-text + (compact ? " | " : "  |  ") + (d.pk-text == "" ? "0.0" : d.pk-text); color: ps.active ? #a7f3d0 : Theme.text; font-size: compact ? 11px : 13px; }
+            Text { text: ps.active ? (abs(d.pan) < 0.005 ? "C" : (d.pan < 0 ? "L  " : "R  ") + round(abs(d.pan) * 100) + "%") : d.vol-text + (compact ? " | " : "  |  ") + (d.pk-text == "" ? "0.0" : d.pk-text); color: ps.active ? #a7f3d0 : Theme.text; font-size: compact ? 11px : 13px; }
         }
         fader-area := Rectangle {
             vertical-stretch: 1;
