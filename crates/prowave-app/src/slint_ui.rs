@@ -3112,6 +3112,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         let st = state.clone();
         ui.on_play(move || {
             let mut s = st.borrow_mut();
+            // With the cycle on, play starts at the cycle's left edge (Traven: "start from the
+            // beginning of that loop").
+            if s.project.cycle && !s.project.playing && s.project.cycle_end > s.project.cycle_start {
+                s.project.position_beats = s.project.cycle_start;
+            }
             s.project.playing = true;
             s.holds.iter_mut().for_each(|h| *h = 0.0);
         });

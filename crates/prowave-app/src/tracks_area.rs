@@ -5943,20 +5943,36 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let upper = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.center().y));
     let lower = Rect::from_min_max(pos2(ruler.left(), ruler.center().y), ruler.max);
     let up = ui.interact(upper, id("ruler_cycle"), Sense::click_and_drag());
+    // The cycle covers whole bars: the bar pressed in, through the bar the mouse is in now
+    // (Traven: hard to grab the right number of bars). The press point's bar is the anchor.
+    let bar_floor = |b: f64| p.bar_to_beats(p.beats_to_bar(b.max(0.0) + 1e-9).floor());
     if up.drag_started() {
-        v.cycle_anchor = up
-            .interact_pointer_pos()
-            .map(|pt| p.sigs().nearest_bar_line(beat_of(pt.x)));
+        v.cycle_anchor = ui.input(|i| i.pointer.press_origin()).map(|pt| bar_floor(beat_of(pt.x)));
     }
     if let (Some(anchor), true, Some(pt)) =
         (v.cycle_anchor, up.dragged(), up.interact_pointer_pos())
     {
-        let other = p.sigs().nearest_bar_line(beat_of(pt.x));
-        if (other - anchor).abs() >= p.bar_len_at(anchor.min(other)) - 1e-9 {
-            p.cycle_start = anchor.min(other);
-            p.cycle_end = anchor.max(other);
-            p.cycle = true;
-        }
+        let here = bar_floor(beat_of(pt.x));
+        let (start, end) = if here >= anchor {
+            (anchor, p.bar_to_beats(p.beats_to_bar(here + 1e-9).floor() + 1.0))
+        } else {
+            (here, p.bar_to_beats(p.beats_to_bar(anchor + 1e-9).floor() + 1.0))
+        };
+        p.cycle_start = start;
+        p.cycle_end = end;
+        p.cycle = true;
+        // How many bars, at the pointer, while dragging.
+        let bars = (p.beats_to_bar(end - 1e-9) - p.beats_to_bar(start + 1e-9)).round() as i64 + 0;
+        let bars = bars.max(1);
+        let tag = Rect::from_min_size(pos2(pt.x + 10.0, ruler.top() + 1.0), vec2(62.0, 15.0));
+        gr.rect_filled(tag, 4.0, Color32::from_rgb(0xf5, 0xb0, 0x2e));
+        gr.text(
+            tag.center(),
+            Align2::CENTER_CENTER,
+            format!("{bars} {}", if bars == 1 { tr("bar") } else { tr("bars") }),
+            FontId::proportional(10.5),
+            Color32::from_rgb(0x1a, 0x12, 0x00),
+        );
     }
     if up.drag_stopped() {
         v.cycle_anchor = None;
@@ -8578,8 +8594,8 @@ mod drop_preview {
         let ctx = g.ctx();
         let x0_snap = x_of(target.beat);
         let w = x_of(target.beat + len_beats).max(x0_snap + 2.0) - x0_snap;
-        let x0 = ctx.animate_value_with_time(egui::Id::new("drop_ghost_x"), x0_snap, 0.07);
-        let y = ctx.animate_value_with_time(egui::Id::new("drop_ghost_y"), y, 0.07);
+        let x0 = ctx.animate_value_with_time(egui::Id::unique("drop_ghost_x"), x0_snap, 0.07);
+        let y = ctx.animate_value_with_time(egui::Id::unique("drop_ghost_y"), y, 0.07);
         let x1 = x0 + w;
         let accent = Color32::from_rgb(0x7e, 0xf0, 0xc0);
         // The whole target row lit faintly, and a line down the lanes at the bar it lands on,

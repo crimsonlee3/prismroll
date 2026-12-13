@@ -724,10 +724,15 @@ component Strip inherits Rectangle {
         // opens the strip's Setting menu. AUTO (right) is Auto Gain.
         if !compact: in-r := Rectangle { height: 24px; border-radius: 5px;
             background: in-ta.has-hover ? Theme.control-hi : Theme.control;
-            border-width: 1px; border-color: Theme.line-strong;
-            Text { width: parent.width - 40px; horizontal-alignment: center; overflow: elide;
-                text: d.master ? "Master" : d.input-kind > 0 ? (d.input-name == "" ? (d.input-kind == 1 ? "Instrument" : "Input") : d.input-name) : d.name;
-                color: Theme.text; font-size: 13px; font-weight: 500; }
+            border-width: 1px; border-color: d.input-kind == 1 && in-ta.has-hover ? #7dd3fc : Theme.line-strong;
+            // What feeds the strip, labelled so it reads as a slot (Traven: "I don't see where to
+            // load the software instrument"): INST (click to load or change the instrument) or IN.
+            if d.input-kind > 0 && !d.master: Text { x: 6px; width: 26px; height: parent.height; vertical-alignment: center;
+                text: d.input-kind == 1 ? "INST" : "IN"; color: d.input-kind == 1 ? #7dd3fc : Theme.faint; font-size: 8.5px; font-weight: 700; }
+            Text { x: d.input-kind > 0 ? 30px : 20px; width: parent.width - (d.input-kind > 0 ? 50px : 40px); horizontal-alignment: center; overflow: elide;
+                height: parent.height; vertical-alignment: center;
+                text: d.master ? "Master" : d.input-kind > 0 ? (d.input-name == "" ? (d.input-kind == 1 ? "+ Load Instrument" : "Input") : d.input-name) : d.name;
+                color: d.input-kind == 1 && d.input-name == "" ? #7dd3fc : Theme.text; font-size: 13px; font-weight: 500; }
             in-ta := TouchArea {
                 pointer-event(e) => {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !d.master) {

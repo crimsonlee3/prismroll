@@ -6,6 +6,12 @@ This file has two jobs:
 1. List every UI fix made on `team/blackmode-v3`, so none of them regresses.
 2. List what the UI still needs from the engine, so the merge is a checklist rather than a guess.
 
+**Where this UI lives:**
+- Repo `crimsonlee3/prismroll`, branch **`team/blackmode-v3`** (it grew from `team/slint`).
+- Every push builds `ProWave-BlackMode-v3-macOS-arm64.zip` on branch `builds/blackmode-v3`.
+- `pro-wave` / `builds/pro-wave` is the other line: the egui app that runs in parallel. Don't push UI work there.
+- DeepSeek: push UI and engine work for this UI to `team/blackmode-v3`. Merging into `pro-wave` only with Traven's OK.
+
 **Rule for every agent (DeepSeek, Codex, Claude):** before any build goes to Traven, run
 
 ```sh
@@ -48,6 +54,11 @@ Rules:
 | Q10 | **Moving plug-ins:** the held plate follows the mouse (lifted, outlined, shadow), the others slide aside to show where it will land, and the list scrolls by itself near the top or bottom edge, as in Logic or LUNA. The drag is measured in window coordinates, because the plate moves under the mouse. | Q10 ×2, U10 ×2 |
 | Q10 | **Finder / Explorer drops:** files dragged in from the system reach the Tracks area (winit `HoveredFile`/`DroppedFile` → egui). The drop ghost glides, lights the target row and marks the bar with a line and a tag. | Q10 ×2 |
 | Q11 | **Scopes:** each strip's green wedge is the sound through that strip: its measured pan and width (engine `track_width` = 1 - L/R correlation), drawn as a goniometer angle, atan(side/mid). An ordinary stereo mix opens wide, and mono is a line. The old linear map drew real mixes almost mono. The faint grey wedges are every other sounding track, so you see where this one sits in the mix. The Stereo Out shows the whole mix, from the leftmost to the rightmost edge of the louder tracks, until the engine measures the master's own correlation (section D). | Q11 ×3 |
+| Q12 | **Last build of 2026-12-13:**
+- File › Import › Audio File takes several files at once.
+- With Cycle on, Play/Space starts at the cycle's left edge.
+- Dragging a cycle area covers whole bars (from the bar pressed in to the bar under the mouse), with an amber "N bars" tag.
+- Instrument strips show an **INST** slot ("+ Load Instrument" when empty); click it to load or change the instrument. | code |
 | Q9 | Our own art only: no original product names on panels or minis. | Q9 |
 
 ## C. Still open from Traven's list (2026-12-13 20:00)

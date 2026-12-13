@@ -807,7 +807,9 @@ impl App {
 
     /// File > Import > Audio File…: the same import as dropping a file on the window.
     fn import_audio_file(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
+        // Several files at once (Traven: "I can only import one file at a time"): each goes on
+        // its own track, and the whole import is one undo step.
+        let Some(paths) = rfd::FileDialog::new()
             .add_filter(
                 i18n::tr("Audio File…"),
                 &[
@@ -815,23 +817,25 @@ impl App {
                     "m4a", "mp4",
                 ],
             )
-            .pick_file()
+            .pick_files()
         else {
             return;
         };
-        match import::import_audio(&mut self.project, &path, ctx) {
-            Ok(()) => {
-                // The whole import is one undo step.
-                self.history.record(&self.project);
-                self.ui.status = Some(i18n::trf(
-                    "imported {} tracks from {}",
-                    &[&1, &path.display()],
-                ));
-            }
-            Err(e) => {
-                self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]))
+        let (mut ok, mut failed) = (0usize, Vec::new());
+        for path in &paths {
+            match import::import_audio(&mut self.project, path, ctx) {
+                Ok(()) => ok += 1,
+                Err(e) => failed.push(format!("{}: {e}", path.display())),
             }
         }
+        if ok > 0 {
+            self.history.record(&self.project);
+        }
+        self.ui.status = Some(if failed.is_empty() {
+            i18n::trf("imported {} tracks from {}", &[&ok, &paths.first().map_or(String::new(), |p| p.display().to_string())])
+        } else {
+            i18n::trf("cannot import {}: {}", &[&failed.len(), &failed.join("; ")])
+        });
     }
 
     /// Runs Freeze or Thaw for a track: the Track menu's entries and a strip's own button both
