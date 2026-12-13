@@ -306,9 +306,8 @@ component Faceplate inherits Rectangle {
     opacity: (p.off || p.disabled) ? 0.45 : 1.0;
     clip: true;
     property <bool> big: self.height >= 26px;
-    // The board shows the unit's face without its rack ears: the middle of the picture.
+    // The pack's 1088 x 240 minis (Gemini, 2026-12-13): the face only, edge to edge.
     if pic: Image { width: parent.width; height: parent.height; source: root.minis[p.face];
-        source-clip-x: 14; source-clip-y: 3; source-clip-width: 244; source-clip-height: 50;
         // A strip narrower than the plate (the inspector's) shows its left part, not a squashed one.
         image-fit: ImageFit.cover;
         horizontal-alignment: left; }
@@ -434,7 +433,7 @@ component Readout inherits Rectangle {
 component MeterBar inherits Rectangle {
     in property <float> level;
     in property <bool> gr;
-    border-radius: 2px; background: #ffffff0a; clip: true;
+    border-radius: 2px; background: transparent; clip: true;
     // Black Mode meter colours: green, yellow at the top fifth, red at the top.
     if !gr: Rectangle {
         y: parent.height * (1 - level); height: parent.height * level; width: parent.width;
@@ -830,14 +829,19 @@ component Strip inherits Rectangle {
                 }
                 double-clicked => { root.fader-moved(0.78); root.fader-released(); }
             }
-            // GR, then L | R, as the board: separate amber GR column, the stereo pair beside it.
-            Text { x: mx - 2px; y: 0; width: mw + 4px; horizontal-alignment: center; text: "GR"; font-size: narrow ? 7.5px : 10px; color: Theme.muted; }
-            Text { x: mx + mw + 6px; y: 0; width: (d.mono ? mw * 2 + 4px : mw * 2 + 4px); horizontal-alignment: center; text: d.mono ? "M" : "L | R"; font-size: narrow ? 7.5px : 10px; color: Theme.muted; }
-            Rectangle { x: mx; y: top - 2px; width: mw; height: travel + 4px; border-radius: 2px; background: #08090c; border-width: 1px; border-color: Theme.line; }
-            Rectangle { x: mx + mw + 6px; y: top - 2px; width: mw * 2 + 4px; height: travel + 4px; border-radius: 2px; background: #08090c; border-width: 1px; border-color: Theme.line; }
-            MeterBar { x: mx + 1px; y: top; width: mw - 2px; height: travel; level: d.grv; gr: true; }
-            MeterBar { x: mx + mw + 7px; y: top; width: d.mono ? mw * 2 + 2px : mw - 1px; height: travel; level: d.l; }
-            if !d.mono: MeterBar { x: mx + mw * 2 + 10px; y: top; width: mw - 1px; height: travel; level: d.r; }
+            // GR, then L | R, as the board: three slim bars, each in its own dark track,
+            // GR a step apart from the stereo pair.
+            property <length> bw: narrow ? 6px : 9px;     // one bar
+            property <length> gx: mx + (narrow ? 2px : 4px);             // GR
+            property <length> lx: gx + bw + (narrow ? 6px : 12px);       // L
+            property <length> rx: lx + bw + (narrow ? 3px : 5px);        // R
+            Text { x: gx - 6px; y: 0; width: bw + 12px; horizontal-alignment: center; text: "GR"; font-size: narrow ? 7.5px : 10.5px; color: Theme.muted; }
+            Text { x: lx - 6px; y: 0; width: rx + bw + 6px - lx; horizontal-alignment: center; text: d.mono ? "M" : "L | R"; font-size: narrow ? 7.5px : 10.5px; color: Theme.muted; }
+            for bx[i] in [gx, lx, rx]: Rectangle { visible: i < 2 || !d.mono;
+                x: bx; y: top; width: bw; height: travel; border-radius: 2px; background: #2a2e36; }
+            MeterBar { x: gx; y: top; width: bw; height: travel; level: d.grv; gr: true; }
+            MeterBar { x: lx; y: top; width: d.mono ? rx + bw - lx : bw; height: travel; level: d.l; }
+            if !d.mono: MeterBar { x: rx; y: top; width: bw; height: travel; level: d.r; }
         }
         // Stereo/mono (the link button), Mute, Solo (Bounce on the master).
         HorizontalLayout { height: 24px; spacing: 6px;
