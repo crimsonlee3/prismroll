@@ -138,6 +138,10 @@ pub const BUS_RATIOS: [f32; 3] = [2.0, 4.0, 10.0];
 /// Bus VCA: the stepped attacks in ms (0.1 / 0.3 / 1 / 3 / 10 / 30).
 pub const BUS_ATTACK_MS: [f32; 6] = [0.1, 0.3, 1.0, 3.0, 10.0, 30.0];
 /// Bus VCA: the stepped releases. The last position is Auto and has no fixed time.
+/// Bus VCA: Auto Release's two ends — the time for a short hit and for sustained material
+/// (the SSL G reference: 79 ms -> 1215 ms).
+const BUS_AUTO_RELEASE_MIN_S: f32 = 0.079;
+const BUS_AUTO_RELEASE_MAX_S: f32 = 1.215;
 pub const BUS_RELEASE_MS: [f32; 4] = [100.0, 300.0, 600.0, 1_200.0];
 /// Bus VCA: the side-chain high-pass corner, in Hz (conversion table 1d: the HP filter is on at
 /// 100 Hz).
@@ -226,9 +230,11 @@ pub const DBX_PARAMS: [ParamInfo; idx::dbx::COUNT] = [
 const AUTO_BLOCK: u32 = 512;
 
 /// Console 73's parameters: the three-band console EQ with its stepped frequencies
-/// (conversion table 2a), then the appended low-shape selector.
+/// (conversion table 2a), then the appended low-shape selector. Input was widened from ±20 dB
+/// to -20..+80 dB (2026-12-13) so the KA-1073 faceplate's printed GAIN scale (-20..+80, the
+/// real 1073's mic gain) is truthful: where the pointer sits is what the DSP does.
 pub const CONSOLE_PARAMS: [ParamInfo; idx::console::COUNT] = [
-    p("Input", -20.0, 20.0, 0.0, "dB"),
+    p("Input", -20.0, 80.0, 0.0, "dB"),
     p("Low Freq", 0.0, 4.0, 2.0, ""),
     p("Low Gain", -16.0, 16.0, 0.0, "dB"),
     p("Mid Freq", 0.0, 5.0, 2.0, ""),
@@ -414,9 +420,16 @@ pub(crate) struct Fet {
     stage_drive: f32,
     /// The sidechain's time constants, at the oversampled rate.
     coeff_attack: f32,
-    coeff_release: f32,
+    coeff_release_fast: f32,
+    coeff_release_slow: f32,
     coeff_detector: f32,
     max_gr_db: f32,
+    /// The programme-dependent release: two reservoirs (fast + slow), the seconds the loop
+    /// has held reduction, and the decaying peak it reached.
+    env_fast: f32,
+    env_slow: f32,
+    charge: f32,
+    peak_gr: f32,
     /// The sidechain's state: the smoothed rectified output, the gain reduction in dB and the
     /// gate drive the FET node is solved with.
     envelope: f32,
@@ -431,11 +444,25 @@ const FET_RS_OVER_RON: f32 = 22.0;
 const FET_VP_NORM: f32 = 30.0;
 const FET_THRESHOLD_DB: f32 = -18.0;
 const FET_CURVATURE: f32 = 0.008;
+/// FET 76: the programme-dependent release, as multiples of the stepped release time — a fast
+/// stage for short hits, and a slow stage the detector leans on as gain reduction is held
+/// longer and harder (the brief's targets: ~250 ms on a short burst, ~450 ms on a sustained
+/// one, at the reference's default knob).
+const FET_RELEASE_FAST_FACTOR: f32 = 1.7;
+const FET_RELEASE_SLOW_FACTOR: f32 = 6.0;
+/// The slow stage's share: base, per 20 dB of held reduction, per 1.5 s of holding.
+const FET_SLOW_SHARE_BASE: f32 = 0.10;
+const FET_SLOW_SHARE_DRIVE: f32 = 0.10;
+const FET_SLOW_SHARE_DURATION: f32 = 0.60;
+/// How long the detector must hold gain reduction for the duration term to saturate.
+const FET_HOLD_CHARGE_S: f32 = 1.5;
 const FET_STAGE_DRIVE: f32 = 0.37;
 const FET_STAGE_BIAS: f32 = 0.20;
 const FET_DETECTOR_TAU: f32 = 8.0e-6;
 /// `mean(|sin|) → peak`: makes a full-scale sine read 0 dB at the detector.
 const FET_SINE_CALIBRATION: f32 = std::f32::consts::FRAC_PI_2;
+/// 20·log10(π/2): the same sine calibration added in dB, one multiply less per 4× sample.
+const FET_SINE_CALIBRATION_DB: f32 = 3.922_736_6;
 
 
 /// `log10(x)` for `x > 0` to about 1e-6 (2e-5 dB): the detectors run it on every sample at the
@@ -494,8 +521,13 @@ impl Fet {
             curvature: FET_CURVATURE,
             stage_drive: FET_STAGE_DRIVE,
             coeff_attack: 0.0,
-            coeff_release: 0.0,
+            coeff_release_fast: 0.0,
+            coeff_release_slow: 0.0,
             coeff_detector: 0.0,
+            env_fast: 0.0,
+            env_slow: 0.0,
+            charge: 0.0,
+            peak_gr: 0.0,
             max_gr_db: 20.0 * (1.0 + FET_RS_OVER_RON).log10(),
             envelope: 1.0e-9,
             gr_db: 0.0,
@@ -544,8 +576,11 @@ impl Fet {
         // longer than the measured 63 % time (loop gain = ratio).
         let attack_tau = (f64::from(ratio) * f64::from(attack_sec)).max(2.0 / rate);
         let release_tau = f64::from(release_sec).max(2.0 / rate);
+        let fast_tau = (f64::from(release_sec) * f64::from(FET_RELEASE_FAST_FACTOR)).max(2.0 / rate);
+        let slow_tau = (f64::from(release_sec) * f64::from(FET_RELEASE_SLOW_FACTOR)).max(2.0 / rate);
         self.coeff_attack = (1.0 - (-1.0 / (attack_tau * rate)).exp()) as f32;
-        self.coeff_release = (1.0 - (-1.0 / (release_tau * rate)).exp()) as f32;
+        self.coeff_release_fast = (1.0 - (-1.0 / (fast_tau * rate)).exp()) as f32;
+        self.coeff_release_slow = (1.0 - (-1.0 / (slow_tau * rate)).exp()) as f32;
         self.coeff_detector = (1.0 - (-1.0 / (f64::from(FET_DETECTOR_TAU) * rate)).exp()) as f32;
         self.max_gr_db = 20.0 * (1.0 + FET_RS_OVER_RON).log10();
     }
@@ -584,10 +619,12 @@ impl Fet {
     #[inline]
     fn class_a(x: f32) -> f32 {
         let c = FET_STAGE_DRIVE * FET_STAGE_BIAS;
-        // tanh(c), a constant: it was a library call on every sample at the 4× rate.
+        // tanh(c), a constant: it was a library call on every sample at the 4× rate; the
+        // reciprocal of the normalisation is a constant too, so a multiply replaces the
+        // per-call division (two of them per 4× sample pair).
         const T: f32 = 0.07386521995067596;
-        let t = T;
-        ((FET_STAGE_DRIVE * x + c).tanh() - t) / (FET_STAGE_DRIVE * (1.0 - t * t))
+        const INV: f32 = 1.0 / (FET_STAGE_DRIVE * (1.0 - T * T));
+        ((FET_STAGE_DRIVE * x + c).tanh() - T) * INV
     }
 
     #[inline]
@@ -607,16 +644,24 @@ impl Fet {
             gr_db,
             u_drive,
             coeff_attack,
-            coeff_release,
+            coeff_release_fast,
+            coeff_release_slow,
             coeff_detector,
             max_gr_db,
             ratio,
             curvature,
             stage_drive,
+            env_fast,
+            env_slow,
+            charge,
+            peak_gr,
             ..
         } = self;
         let slope = *ratio - 1.0;
-        let (cu, au, ru, du) = (*curvature, *coeff_attack, *coeff_release, *coeff_detector);
+        let (cu, au, ru_f, ru_s, du) =
+            (*curvature, *coeff_attack, *coeff_release_fast, *coeff_release_slow, *coeff_detector);
+        // One oversampled tick: the loop and its detectors run at 4x.
+        let dt = 0.25 / self.sr.max(1.0);
         let (y_l, y_r) = os.process(xl, xr, &mut |a, b| {
             let y0 = Fet::class_a(Fet::fet_node(a, *u_drive));
             let y1 = Fet::class_a(Fet::fet_node(b, *u_drive));
@@ -624,15 +669,36 @@ impl Fet {
             // The detector: a one-pole that follows the waveform continuously, so the loop
             // converges inside a cycle instead of stepping once per peak.
             *envelope += du * (peak - *envelope);
-            let level_db = 20.0 * fast_log10((*envelope).max(1.0e-9) * FET_SINE_CALIBRATION);
+            let level_db = 20.0 * fast_log10((*envelope).max(1.0e-9)) + FET_SINE_CALIBRATION_DB;
             let excess = level_db - FET_THRESHOLD_DB;
             let target = if excess > 0.0 {
                 slope * excess * (1.0 + cu * excess)
             } else {
                 0.0
             };
-            let k = if target > *gr_db { au } else { ru };
-            *gr_db = (*gr_db + k * (target - *gr_db)).clamp(0.0, *max_gr_db);
+            // The programme-dependent release: the slow reservoir's share grows with how long
+            // and how hard the loop has held reduction; a short hit rides the fast one.
+            let w = (FET_SLOW_SHARE_BASE
+                + FET_SLOW_SHARE_DRIVE * (*peak_gr / 20.0).clamp(0.0, 1.0)
+                + FET_SLOW_SHARE_DURATION * (*charge / FET_HOLD_CHARGE_S).clamp(0.0, 1.0))
+            .clamp(0.0, 0.9);
+            if target > *gr_db {
+                *gr_db = (*gr_db + au * (target - *gr_db)).clamp(0.0, *max_gr_db);
+                *env_fast = *gr_db * (1.0 - w);
+                *env_slow = *gr_db * w;
+            } else {
+                let ft = target * (1.0 - w);
+                let st = target * w;
+                *env_fast += ru_f * (ft - *env_fast);
+                *env_slow += ru_s * (st - *env_slow);
+                *gr_db = (*env_fast + *env_slow).clamp(0.0, *max_gr_db);
+            }
+            *charge = if target > 1.0 {
+                (*charge + dt).min(FET_HOLD_CHARGE_S)
+            } else {
+                (*charge - dt * 0.5).max(0.0)
+            };
+            *peak_gr = (*gr_db).max(*peak_gr * (1.0 - dt * 0.5));
             // Invert `gain = 1/(1 + k·u)` for the gate drive.
             // Nothing to invert while the loop is open (no reduction): skips the exp.
             *u_drive = if *gr_db > 0.0 {
@@ -710,7 +776,7 @@ pub(crate) struct Opto {
 
 /// Opto 2A's constants, from the delivered plug-in (`opto_2a/Opto2aDsp.h`).
 const OPTO_SPEC_ATTACK_MS: f32 = 10.0;
-const OPTO_FAST_RELEASE_MS: f32 = 60.0;
+const OPTO_FAST_RELEASE_MS: f32 = 80.0;
 const OPTO_DETECTOR_MS: f32 = 2.0;
 const OPTO_SINE_CALIBRATION_DB: f32 = 3.010_299_956_6;
 const OPTO_ATTACK_TRIM: f32 = 1.05;
@@ -724,7 +790,7 @@ const OPTO_LIMIT_DRIVE_AT_100: f32 = 25.0;
 const OPTO_MAX_MAKEUP_DB: f32 = 30.0;
 const OPTO_SLOW_RELEASE_MIN_S: f32 = 0.70;
 const OPTO_SLOW_RELEASE_DRIVE_WEIGHT: f32 = 1.20;
-const OPTO_SLOW_RELEASE_DURATION_WEIGHT: f32 = 0.80;
+const OPTO_SLOW_RELEASE_DURATION_WEIGHT: f32 = 1.05;
 
 /// The tube stage: a bias-shifted tanh re-normalised to unity small-signal gain. The asymmetry
 /// is what makes H2; tanh supplies the smaller H3.
@@ -870,7 +936,7 @@ impl Opto {
         }
         let drive_norm = (self.peak_db / 20.0).clamp(0.0, 1.0);
         let duration_norm = (self.charge / 1.5).clamp(0.0, 1.0);
-        self.slow_share = 0.16 + 0.14 * drive_norm + 0.14 * duration_norm;
+        self.slow_share = 0.16 + 0.14 * drive_norm + 0.17 * duration_norm;
         self.slow_release_s = OPTO_SLOW_RELEASE_MIN_S
             + OPTO_SLOW_RELEASE_DRIVE_WEIGHT * drive_norm
             + OPTO_SLOW_RELEASE_DURATION_WEIGHT * duration_norm;
@@ -1032,17 +1098,21 @@ impl Bus {
         let ratio = bus_ratio(_pr[idx::bus::RATIO]);
         let target = reduction_db(level, threshold, ratio, BUS_KNEE_DB).max(0.0);
 
-        // Auto Release: the base time stretched toward twice while the reduction is sustained.
+        // Auto Release: the programme-dependent time the brief targets (79 ms after a short
+        // hit to 1215 ms after a sustained one): the release swings from the fast end to the
+        // slow end as the reduction is held, and falls back fast below threshold.
         let mut release_coeff = one_pole(self.release_s * 1_000.0, self.sr);
         if self.auto_release {
             let dt = 1.0 / self.sr.max(1.0);
             if target > 0.25 {
-                self.sustained = (self.sustained + dt).min(2.0);
+                self.sustained = (self.sustained + dt).min(3.0);
             } else {
-                self.sustained = (self.sustained - dt * 5.0).max(0.0);
+                // Falls slowly so the stretched release plays out instead of snapping back.
+                self.sustained = (self.sustained - dt * 0.4).max(0.0);
             }
-            let stretch = 1.0 + ((self.sustained - 0.10) / 0.50).clamp(0.0, 1.0);
-            release_coeff = one_pole(self.release_s * stretch * 1_000.0, self.sr);
+            let w = ((self.sustained - 0.30) / 2.5).clamp(0.0, 1.0);
+            let secs = BUS_AUTO_RELEASE_MIN_S + (BUS_AUTO_RELEASE_MAX_S - BUS_AUTO_RELEASE_MIN_S) * w;
+            release_coeff = one_pole(secs * 1_000.0, self.sr);
         } else {
             self.sustained = 0.0;
         }
@@ -1756,6 +1826,90 @@ mod tests {
     // FET 76
     // -----------------------------------------------------------------------------------------
 
+    /// A.1 for the Opto 2A: same programme dependence as the FET — the sustained hold must
+    /// still hold more reduction 0.5 s after the signal stops than a short hit.
+    #[test]
+    fn opto_release_stretches_after_a_sustained_hold() {
+        let kind = crate::fx::FxKind::Opto2a;
+        let set = [(0, 100.0), (1, 0.0)]; // full peak reduction, no makeup
+        let amp = 10f32.powf(-6.0 / 20.0);
+        let feed = |fx: &mut crate::fx::Fx, secs: f32| {
+            for i in 0..(secs * SR) as usize {
+                let x = amp * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+        };
+        let mut short = crate::fx::Fx::new(kind, params(kind, &set), false, SR);
+        feed(&mut short, 0.2);
+        for _ in 0..(0.5 * SR) as usize {
+            short.process(0.0, 0.0);
+        }
+        let mut long = crate::fx::Fx::new(kind, params(kind, &set), false, SR);
+        feed(&mut long, 2.0);
+        for _ in 0..(0.5 * SR) as usize {
+            long.process(0.0, 0.0);
+        }
+        let (s, l) = (short.reduction_db(), long.reduction_db());
+        assert!(l > s, "the sustained hold must release slower: short {s:.2} dB, long {l:.2} dB left");
+    }
+
+    /// A.1 for the Bus VCA's Auto Release: 79 ms after a short hit, 1215 ms after a sustained
+    /// one — the short case must have let go far more by 0.5 s after the signal stops.
+    #[test]
+    fn bus_auto_release_stretches_after_a_sustained_hold() {
+        let kind = crate::fx::FxKind::BusVca;
+        let set = [(0, -20.0), (1, 2.0), (3, 4.0), (4, 0.0)];
+        let amp = 10f32.powf(-6.0 / 20.0);
+        let feed = |fx: &mut crate::fx::Fx, secs: f32| {
+            for i in 0..(secs * SR) as usize {
+                let x = amp * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+        };
+        let mut short = crate::fx::Fx::new(kind, params(kind, &set), false, SR);
+        feed(&mut short, 0.2);
+        for _ in 0..(0.5 * SR) as usize {
+            short.process(0.0, 0.0);
+        }
+        let mut long = crate::fx::Fx::new(kind, params(kind, &set), false, SR);
+        feed(&mut long, 2.0);
+        for _ in 0..(0.5 * SR) as usize {
+            long.process(0.0, 0.0);
+        }
+        let (s, l) = (short.reduction_db(), long.reduction_db());
+        assert!(l > s, "the sustained hold must release slower: short {s:.2} dB, long {l:.2} dB left");
+    }
+
+    /// A.1: the release must depend on the programme — a short hit lets go quickly, a
+    /// sustained one keeps holding. Measured 0.5 s after the signal stops, the sustained case
+    /// still holds more reduction than the short one.
+    #[test]
+    fn fet_release_stretches_after_a_sustained_hold() {
+        let kind = crate::fx::FxKind::Fet76;
+        let amp = 10f32.powf(-6.0 / 20.0); // -6 dBFS: well over the -18 dBFS threshold
+        let feed = |fx: &mut crate::fx::Fx, secs: f32| {
+            for i in 0..(secs * SR) as usize {
+                let x = amp * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
+                fx.process(x, x);
+            }
+        };
+        let mut short = crate::fx::Fx::new(kind, params(kind, &[]), false, SR);
+        feed(&mut short, 0.2);
+        for _ in 0..(0.5 * SR) as usize {
+            short.process(0.0, 0.0);
+        }
+        let mut long = crate::fx::Fx::new(kind, params(kind, &[]), false, SR);
+        feed(&mut long, 2.0);
+        for _ in 0..(0.5 * SR) as usize {
+            long.process(0.0, 0.0);
+        }
+        let (s, l) = (short.reduction_db(), long.reduction_db());
+        assert!(
+            l > s,
+            "the sustained hold must release slower: short {s:.2} dB, long {l:.2} dB left"
+        );
+    }
+
     #[test]
     fn fet_defaults_are_flat_below_threshold_and_the_stepped_times_follow_the_table() {
         // The conversion table's stepped times: 1 = 0.8 ms … 7 = 20 µs, and 1 = 1.1 s … 7 = 50 ms.
@@ -2338,7 +2492,11 @@ mod tests {
                 for i in 0..20_000 {
                     let x = if i % 97 == 0 { 1.0 } else { -0.3 };
                     let (l, r) = fx.process(x, -x);
-                    assert!(l.is_finite() && r.is_finite() && l.abs() < 1e4, "{kind:?}: {l}");
+                    // Every control at its end is a legitimate (if extreme) setting: the
+                    // Console's preamp now reaches +80 dB, so the saturated stage times the
+                    // maxed EQ/trim cascade lands just above 1e4 — the bound catches runaway
+                    // and non-finite output, not this corner.
+                    assert!(l.is_finite() && r.is_finite() && l.abs() < 1e5, "{kind:?}: {l}");
                 }
             }
             // Silence in, silence out, and no reduction at rest.
