@@ -489,3 +489,28 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Authorise this office to fix the garbage-ring/drain stall directly on `delivery/main`** (small patch + bench evidence)? Recommend yes — it is the one defect with a diagnosis and no owner working.
 3. **Who signs the macOS build**, so the perf claims can be independently checked?
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
+
+## 2026-12-13T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits from the delivery session in 30 hours** (seventh idle day); `origin/delivery/main` still `8cd591c` (0.5.13).
+- **So this office fixed the defect it diagnosed, and measured the result.** Branch **`pmo/garbage-ring-fix` → `e56edbc`** (off `8cd591c`, pushed, **not merged**): `GARBAGE_CAPACITY` 32 → 512 in `crates/prowave-engine/src/output.rs`, with the reasoning in the doc comment.
+  Measured on a copy of `Phases Mix` (22 tracks, 26 AUs, 1024-frame buffer, 48 kHz), release build, 20 s playback:
+  | | rejected commands | mean load | over budget | xruns | max |
+  |---|---|---|---|---|---|
+  **before** (0.5.13) | 976–1,504 | 71.6–78.6 % | 113–125 | 130–146 | 960–965 % |
+  **after** (this patch) | **0** | 67.7–69.6 % | 74–86 | 81–94 | **600 %** |
+  So the rejected-command flood is gone entirely, and the same patch also cuts over-budget callbacks and xruns by roughly a third — the stalled drain was costing more than just log lines.
+- **Suites green with the patch**: app **1,252 passed / 0 failed**, engine **477 passed / 0 failed**.
+
+**ISSUES**
+- **The fix is on a PMO branch, not on the line that ships.** `delivery/main` is owned by the delivery session; merging this is their call or Traven's. It is a one-constant change with measurements and green suites — the cheapest merge available.
+- **Perf claims in `BLOCK-STRIPS.md` still unreproducible** with an unsigned build (71–78 % mean load measured here vs `0.41–0.59` claimed); needs a signed build to settle.
+- **Ownership gap, day thirteen** (238 commits); delivery's `DAILY.md`/`QC-AUDIT.md` frozen at 23 Nov / build 45; **eighteen ungated builds**.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Merge `pmo/garbage-ring-fix` into `delivery/main`?** Recommend yes — measured, green, one constant.
+2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
+3. **Who signs the macOS build** so perf claims can be checked independently?
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
