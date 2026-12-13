@@ -2050,7 +2050,7 @@ mod tests {
     }
 
     /// Stereo link: linked, a loud left ducks both channels; free (link off), the quiet
-    /// right passes untouched — true dual-mono.
+    /// right passes at its own level — true dual-mono.
     #[test]
     fn fet_link_ducks_both_channels_and_free_stereo_does_not() {
         let run = |link: f32| {
@@ -2062,6 +2062,7 @@ mod tests {
             );
             let n = SR as usize;
             let (mut el, mut er) = (0f64, 0f64);
+            let mut count = 0;
             for i in 0..n {
                 let l = 10f32.powf(-6.0 / 20.0) * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
                 let r = 10f32.powf(-40.0 / 20.0) * (std::f32::consts::TAU * 1_000.0 * i as f32 / SR).sin();
@@ -2069,16 +2070,29 @@ mod tests {
                 if i > n / 2 {
                     el += f64::from(yl * yl);
                     er += f64::from(yr * yr);
+                    count += 1;
                 }
             }
-            (10.0 * el.log10(), 10.0 * er.log10())
+            (
+                10.0 * (el / count as f64).log10(),
+                10.0 * (er / count as f64).log10(),
+            )
         };
-        let (ll, lr) = run(1.0);
-        let (fl, fr) = run(0.0);
-        // Linked: both channels reduced by the loud left (right comes down with it).
-        assert!(lr < ll + 3.0, "linked: the quiet right must duck too ({lr:.1} vs {ll:.1})");
-        // Free: the quiet right is barely touched (its own detector is below threshold).
-        assert!(fr - fl > 12.0, "free: only the loud left compresses ({fr:.1} vs {fl:.1})");
+        let (ll_on, lr_on) = run(1.0);
+        let (ll_off, lr_off) = run(0.0);
+        // Linked: the quiet right ducks with the loud left (far below its own -40 dBFS).
+        assert!(
+            lr_on < lr_off - 10.0,
+            "linked: the quiet right must duck too (on {lr_on:.1} vs off {lr_off:.1} dBFS)"
+        );
+        // Free: the quiet right stays at its own input level (a -40 dBFS peak sine reads
+        // -43 dBFS RMS); no reduction on that side.
+        assert!(
+            (lr_off - (-43.0)).abs() < 2.0,
+            "free: the quiet right passes untouched, got {lr_off:.1} dBFS"
+        );
+        // The loud left is reduced in both modes.
+        assert!(ll_on < -20.0 && ll_off < -20.0, "the loud left must compress ({ll_on:.1}/{ll_off:.1})");
     }
 
     /// A.5: Auto Gain reads for a moment, then level-matches the compressed output to the
