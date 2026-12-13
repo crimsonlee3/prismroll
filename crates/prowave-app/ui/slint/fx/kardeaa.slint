@@ -1,5 +1,8 @@
 // The Kardeaa analog faces: Traven's Gemini faceplates made to work (see tools/faceplate-kit).
 // Everything is laid out in the faceplate's own pixels and scaled as one piece with the window.
+// The 44 px plug-in header bar (Gemini's pack) sits above the plate; only the controls with a
+// wired engine part show (minimal mode: power, undo/redo, AUTO GAIN).
+import { PluginHeaderBar } from "../plugin_header/slint/PluginHeaderBar.slint";
 export struct KCtl {
     kind: int,          // 0 knob (filmstrip frame + remainder rotation), 1 two-state part, 2 lamp
     x: float, y: float, w: float, h: float,   // centre and size, plate pixels
@@ -25,16 +28,39 @@ export component KardeaaWindow inherits Window {
     callback drag(int, float, bool);
     callback release(int);
     callback reset(int);
+    // The header bar's wired controls (minimal mode: power, undo/redo, AUTO GAIN).
+    in-out property <bool> power_on: true;
+    in-out property <bool> auto_gain_on: false;
+    callback toggle_power();
+    callback toggle_auto_gain();
+    callback undo_clicked();
+    callback redo_clicked();
     title: root.name;
     background: #141619;
     preferred-width: root.pw * 0.85 * 1px;
-    preferred-height: root.ph * 0.85 * 1px;
+    preferred-height: (root.ph * 1px + 44px) * 0.85;
     min-width: root.pw * 0.35 * 1px;
-    min-height: root.ph * 0.35 * 1px;
-    property <float> s: min(root.width / 1px / root.pw, root.height / 1px / root.ph);
+    min-height: (root.ph * 1px + 44px) * 0.35;
+    // The plate scales into the window below the fixed 44 px header.
+    property <float> s: min(root.width / 1px / root.pw, (root.height / 1px - 44.0) / root.ph);
+    PluginHeaderBar {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: 44px;
+        is_stock_analog: true;
+        minimal: true;
+        plugin_title: root.name;
+        power_on: root.power_on;
+        auto_gain_on: root.auto_gain_on;
+        toggle_power => { root.toggle_power(); }
+        toggle_auto_gain => { root.toggle_auto_gain(); }
+        undo_clicked => { root.undo_clicked(); }
+        redo_clicked => { root.redo_clicked(); }
+    }
     Rectangle {
         x: (parent.width - root.pw * root.s * 1px) / 2;
-        y: (parent.height - root.ph * root.s * 1px) / 2;
+        y: 44px + (parent.height - 44px - root.ph * root.s * 1px) / 2;
         width: root.pw * root.s * 1px;
         height: root.ph * root.s * 1px;
         Image { width: 100%; height: 100%; source: root.plate; image-fit: fill; }

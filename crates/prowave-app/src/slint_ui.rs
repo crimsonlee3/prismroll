@@ -301,6 +301,19 @@ fn k_value(st: &crate::kardeaa::FaceState, c: &crate::kardeaa::Ctl) -> f32 {
 }
 
 /// A face control's new value goes to the engine (when the engine has that control).
+/// The Auto Gain parameter index on the four analog compressors, or None for units that
+/// have no Auto Gain stage (the header bar's AUTO button hides then).
+fn auto_gain_param(kind: prowave_engine::FxKind) -> Option<usize> {
+    use prowave_engine::FxKind;
+    Some(match kind {
+        FxKind::Fet76 => prowave_engine::analog::idx::fet::AUTO_GAIN,
+        FxKind::Opto2a => prowave_engine::analog::idx::opto::AUTO_GAIN,
+        FxKind::BusVca => prowave_engine::analog::idx::bus::AUTO_GAIN,
+        FxKind::ClassicVca => prowave_engine::analog::idx::dbx::AUTO_GAIN,
+        _ => return None,
+    })
+}
+
 fn k_push(project: &mut Project, strip: i32, slot: usize, face: &str, key: &str, v: f32) {
     let Some(fx) = insert_mut(project, strip, slot) else { return };
     if crate::kardeaa::bypass_switch(face) == Some(key) {
@@ -524,6 +537,55 @@ fn open_kardeaa(st: &Rc<RefCell<State>>, s: &mut State, strip: i32, slot: usize,
             if c.kind != "knob" && c.kind != "step" { return; }
             fst.borrow_mut().values.insert(c.id.clone(), c.def);
             if let Ok(mut s) = st2.try_borrow_mut() { k_push(&mut s.project, strip, slot, &face, &c.id, c.def); }
+        });
+    }
+    // The header bar's initial state and its wired controls (minimal mode).
+    if let Some(fx) = insert_ref(&s.project, strip, slot) {
+        k.window.set_power_on(!fx.bypass);
+        k.window.set_auto_gain_on(auto_gain_param(fx.kind).map_or(false, |i| fx.params[i] >= 0.5));
+    }
+    {
+        let st2 = st.clone();
+        k.window.on_toggle_power(move || {
+            if let Ok(mut s) = st2.try_borrow_mut() {
+                if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                    fx.bypass = !fx.bypass;
+                    s.tracks_dirty = true;
+                }
+            }
+        });
+    }
+    {
+        let st2 = st.clone();
+        k.window.on_toggle_auto_gain(move || {
+            if let Ok(mut s) = st2.try_borrow_mut() {
+                if let Some(fx) = insert_mut(&mut s.project, strip, slot) {
+                    if let Some(i) = auto_gain_param(fx.kind) {
+                        fx.params[i] = if fx.params[i] >= 0.5 { 0.0 } else { 1.0 };
+                        s.tracks_dirty = true;
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st2 = st.clone();
+        k.window.on_undo_clicked(move || {
+            if let Ok(mut g) = st2.try_borrow_mut() {
+                let s = &mut *g;
+                s.history.undo(&mut s.project);
+                s.tracks_dirty = true;
+            }
+        });
+    }
+    {
+        let st2 = st.clone();
+        k.window.on_redo_clicked(move || {
+            if let Ok(mut g) = st2.try_borrow_mut() {
+                let s = &mut *g;
+                s.history.redo(&mut s.project);
+                s.tracks_dirty = true;
+            }
         });
     }
     k.window.set_ctls(ModelRc::new(VecModel::from(k_controls_model(&k, 0.0))));
@@ -5802,10 +5864,20 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                         let win = k.window.window();
                         let (sz, sf) = (win.size(), win.scale_factor().max(1.0));
                         let (w, h) = (sz.width as f32 / sf, sz.height as f32 / sf);
-                        let want = h * k.window.get_pw() / k.window.get_ph().max(1.0);
-                        if h > 40.0 && (want - w).abs() > 2.0 {
+                        // The plate area is the window minus the 44 px header bar.
+                        let want = (h - 44.0).max(1.0) * k.window.get_pw() / k.window.get_ph().max(1.0);
+                        if h > 60.0 && (want - w).abs() > 2.0 {
                             win.set_size(slint::LogicalSize::new(want.round(), h));
                         }
+                    }
+                    // The header bar follows the insert: the face's power switch and the bar's
+                    // both write the same bypass, so whichever was clicked wins here.
+                    if let Some(fx) = insert_ref(&s.project, s.k_windows[i].strip, s.k_windows[i].slot) {
+                        let kk = &s.k_windows[i];
+                        let on = !fx.bypass;
+                        if kk.window.get_power_on() != on { kk.window.set_power_on(on); }
+                        let ag = auto_gain_param(fx.kind).map_or(false, |i| fx.params[i] >= 0.5);
+                        if kk.window.get_auto_gain_on() != ag { kk.window.set_auto_gain_on(ag); }
                     }
                     let t = k.strip.max(0) as usize;
                     let gr = if k.strip < 0 { lv.master_gr } else { lv.gr.get(t).copied().unwrap_or(0.0) };

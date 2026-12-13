@@ -25,3 +25,4 @@ Thumbs.db
 # A target dir made inside crates/ by a relative CARGO_TARGET_DIR
 /crates/target
 qc-out/
+crates/prowave-au/ProWaveAnalog.component/Contents/MacOS/ProWaveAnalog

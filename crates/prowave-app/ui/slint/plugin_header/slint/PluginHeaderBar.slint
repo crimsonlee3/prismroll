@@ -92,6 +92,9 @@ component MicroKnobReadout inherits Rectangle {
 export component PluginHeaderBar inherits Rectangle {
     // Mode: true = Pro Wave Analog / Stock Plugin (includes DSP strip); false = Universal AU / VST3 Wrapper
     in property <bool> is_stock_analog: true;
+    // True hides every control whose engine part is not wired yet: only power, undo/redo and
+    // AUTO GAIN stay (the checklist rule: nothing may look like it works if it doesn't).
+    in property <bool> minimal: false;
     in property <string> plugin_title: "Master Bus · KA-Bus Comp";
     in property <string> preset_name: "Default *";
     in-out property <bool> power_on: true;
@@ -186,7 +189,7 @@ export component PluginHeaderBar inherits Rectangle {
             }
 
             // Preset selector: < [ Default * v ] >
-            Rectangle {
+            if !root.minimal : Rectangle {
                 width: is_stock_analog ? 156px : 190px;
                 height: 28px;
                 y: (parent.height - self.height) / 2;
@@ -217,7 +220,7 @@ export component PluginHeaderBar inherits Rectangle {
             }
 
             // A / B Compare
-            Rectangle {
+            if !root.minimal : Rectangle {
                 width: 52px;
                 height: 28px;
                 y: (parent.height - self.height) / 2;
@@ -251,8 +254,8 @@ export component PluginHeaderBar inherits Rectangle {
             HeaderBtn { label: "↷"; btn_width: 26px; y: (parent.height - self.height) / 2; clicked => { root.redo_clicked(); } }
 
             // Copy / Paste
-            HeaderBtn { label: "Copy"; btn_width: 42px; y: (parent.height - self.height) / 2; clicked => { root.copy_clicked(); } }
-            HeaderBtn { label: "Paste"; btn_width: 44px; y: (parent.height - self.height) / 2; clicked => { root.paste_clicked(); } }
+            if !root.minimal : HeaderBtn { label: "Copy"; btn_width: 42px; y: (parent.height - self.height) / 2; clicked => { root.copy_clicked(); } }
+            if !root.minimal : HeaderBtn { label: "Paste"; btn_width: 44px; y: (parent.height - self.height) / 2; clicked => { root.paste_clicked(); } }
         }
 
         // CENTER GROUP (Stock Analog Only): 5 Micro-Knobs (HP, LP, MIX, HARM, OUT)
@@ -260,11 +263,11 @@ export component PluginHeaderBar inherits Rectangle {
             spacing: 4px;
             alignment: center;
             Rectangle { width: 1px; height: 18px; y: (parent.height - self.height) / 2; background: ProWaveTheme.border_hairline; }
-            MicroKnobReadout { label: "HP"; value_text: root.hp_text; value_norm: root.hp_norm; y: (parent.height - self.height) / 2; }
-            MicroKnobReadout { label: "LP"; value_text: root.lp_text; value_norm: root.lp_norm; y: (parent.height - self.height) / 2; }
-            MicroKnobReadout { label: "MIX"; value_text: root.mix_text; value_norm: root.mix_norm; y: (parent.height - self.height) / 2; }
-            MicroKnobReadout { label: "HARM"; value_text: root.harm_text; value_norm: root.harm_norm; y: (parent.height - self.height) / 2; }
-            MicroKnobReadout { label: "OUT"; value_text: root.out_text; value_norm: root.out_norm; y: (parent.height - self.height) / 2; }
+            if !root.minimal : MicroKnobReadout { label: "HP"; value_text: root.hp_text; value_norm: root.hp_norm; y: (parent.height - self.height) / 2; }
+            if !root.minimal : MicroKnobReadout { label: "LP"; value_text: root.lp_text; value_norm: root.lp_norm; y: (parent.height - self.height) / 2; }
+            if !root.minimal : MicroKnobReadout { label: "MIX"; value_text: root.mix_text; value_norm: root.mix_norm; y: (parent.height - self.height) / 2; }
+            if !root.minimal : MicroKnobReadout { label: "HARM"; value_text: root.harm_text; value_norm: root.harm_norm; y: (parent.height - self.height) / 2; }
+            if !root.minimal : MicroKnobReadout { label: "OUT"; value_text: root.out_text; value_norm: root.out_norm; y: (parent.height - self.height) / 2; }
             Rectangle { width: 1px; height: 18px; y: (parent.height - self.height) / 2; background: ProWaveTheme.border_hairline; }
         }
 
@@ -273,17 +276,17 @@ export component PluginHeaderBar inherits Rectangle {
             spacing: 5px;
             alignment: end;
 
-            if is_stock_analog : HeaderBtn { label: "BYPASS"; show_dot: true; active: bypass_on; btn_width: 66px; y: (parent.height - self.height) / 2; clicked => { root.bypass_on = !root.bypass_on; root.toggle_bypass(); } }
-            if is_stock_analog : HeaderBtn { label: "DELTA"; show_dot: true; active: delta_on; btn_width: 60px; y: (parent.height - self.height) / 2; clicked => { root.delta_on = !root.delta_on; root.toggle_delta(); } }
+            if is_stock_analog && !root.minimal : HeaderBtn { label: "BYPASS"; show_dot: true; active: bypass_on; btn_width: 66px; y: (parent.height - self.height) / 2; clicked => { root.bypass_on = !root.bypass_on; root.toggle_bypass(); } }
+            if is_stock_analog && !root.minimal : HeaderBtn { label: "DELTA"; show_dot: true; active: delta_on; btn_width: 60px; y: (parent.height - self.height) / 2; clicked => { root.delta_on = !root.delta_on; root.toggle_delta(); } }
             if is_stock_analog : HeaderBtn { label: "AUTO"; show_dot: true; active: auto_gain_on; btn_width: 58px; y: (parent.height - self.height) / 2; clicked => { root.auto_gain_on = !root.auto_gain_on; root.toggle_auto_gain(); } }
-            if is_stock_analog : HeaderBtn { label: "SC"; show_dot: true; active: sidechain_on; btn_width: 42px; y: (parent.height - self.height) / 2; clicked => { root.sidechain_on = !root.sidechain_on; root.toggle_sc(); } }
-            if is_stock_analog : HeaderBtn { label: root.oversampling_label + " ▾"; btn_width: 38px; y: (parent.height - self.height) / 2; clicked => { root.cycle_oversampling(); } }
-            if is_stock_analog : HeaderBtn { label: root.channel_mode_label + " ▾"; btn_width: 62px; y: (parent.height - self.height) / 2; clicked => { root.cycle_channel_mode(); } }
+            if is_stock_analog && !root.minimal : HeaderBtn { label: "SC"; show_dot: true; active: sidechain_on; btn_width: 42px; y: (parent.height - self.height) / 2; clicked => { root.sidechain_on = !root.sidechain_on; root.toggle_sc(); } }
+            if is_stock_analog && !root.minimal : HeaderBtn { label: root.oversampling_label + " ▾"; btn_width: 38px; y: (parent.height - self.height) / 2; clicked => { root.cycle_oversampling(); } }
+            if is_stock_analog && !root.minimal : HeaderBtn { label: root.channel_mode_label + " ▾"; btn_width: 62px; y: (parent.height - self.height) / 2; clicked => { root.cycle_channel_mode(); } }
 
-            HeaderBtn { label: root.zoom_label + " ▾"; btn_width: 52px; y: (parent.height - self.height) / 2; clicked => { root.cycle_zoom(); } }
-            HeaderBtn { label: "Link"; active: link_on; active_accent: ProWaveTheme.accent_play_blue; btn_width: 40px; y: (parent.height - self.height) / 2; clicked => { root.link_on = !root.link_on; root.toggle_link(); } }
-            HeaderBtn { label: "Pin"; active: pin_on; btn_width: 36px; y: (parent.height - self.height) / 2; clicked => { root.pin_on = !root.pin_on; root.toggle_pin(); } }
-            HeaderBtn { label: "•••"; btn_width: 28px; y: (parent.height - self.height) / 2; clicked => { root.open_more_menu(); } }
+            if !root.minimal : HeaderBtn { label: root.zoom_label + " ▾"; btn_width: 52px; y: (parent.height - self.height) / 2; clicked => { root.cycle_zoom(); } }
+            if !root.minimal : HeaderBtn { label: "Link"; active: link_on; active_accent: ProWaveTheme.accent_play_blue; btn_width: 40px; y: (parent.height - self.height) / 2; clicked => { root.link_on = !root.link_on; root.toggle_link(); } }
+            if !root.minimal : HeaderBtn { label: "Pin"; active: pin_on; btn_width: 36px; y: (parent.height - self.height) / 2; clicked => { root.pin_on = !root.pin_on; root.toggle_pin(); } }
+            if !root.minimal : HeaderBtn { label: "•••"; btn_width: 28px; y: (parent.height - self.height) / 2; clicked => { root.open_more_menu(); } }
         }
     }
 }
