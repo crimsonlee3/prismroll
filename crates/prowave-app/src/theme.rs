@@ -25,14 +25,16 @@ pub fn apply(ctx: &egui::Context) {
     v.extreme_bg_color = p.well;
     v.faint_bg_color = if light { p.lane_alt } else { p.lane };
     v.override_text_color = Some(p.text);
-    v.window_stroke = Stroke::new(1.0, p.hair2);
+    // Popups and tooltips stand off the page with a visible edge (Traven: the Undo / Redo
+    // helper got lost over the playlist).
+    v.window_stroke = Stroke::new(1.0, p.dim.gamma_multiply(0.8));
     v.menu_corner_radius = CornerRadius::same(8);
     v.window_corner_radius = CornerRadius::same(10);
     v.popup_shadow = egui::epaint::Shadow {
         offset: [0, 4],
         blur: 14,
         spread: 0,
-        color: Color32::from_black_alpha(if light { 40 } else { 150 }),
+        color: Color32::from_black_alpha(if light { 70 } else { 190 }),
     };
     v.window_shadow = v.popup_shadow;
     v.selection.bg_fill = p.accent;

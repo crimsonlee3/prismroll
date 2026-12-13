@@ -1370,11 +1370,11 @@ pub fn menu_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState) -> f
         let l = look(light);
         // The design's menu bar: 12 px items, 18 px apart, the project title centred in `dim`.
         ui.spacing_mut().item_spacing.x = 18.0;
-        ui.label(
-            egui::RichText::new("Pro Wave")
-                .size(12.0)
-                .strong()
-                .color(l.bar_text),
+        // The app menu, as on the Mac: Pro Wave › Settings (Traven: "just hit Pro Wave and get
+        // to my settings").
+        ui.menu_button(
+            egui::RichText::new("Pro Wave").size(12.0).strong().color(l.bar_text),
+            |ui| entries(ui, &["Settings…"], p, s),
         );
         for (title, items) in MENUS {
             menu(ui, title, items, p, s);

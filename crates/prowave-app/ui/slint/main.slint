@@ -429,7 +429,8 @@ component Faceplate inherits Rectangle {
     // The power dot: shown while the plate is under the pointer or the insert is bypassed
     // (the board's plates carry no dot of their own).
     pw := Rectangle { visible: !root.pic || p.off || drag-ta.has-hover || pw-ta.has-hover;
-        x: parent.width - 15px; y: big ? 2px : (parent.height - 12px) / 2; width: 12px; height: 12px; border-radius: 6px;
+        // On the left, where Traven reaches for it.
+        x: 3px; y: big ? 2px : (parent.height - 12px) / 2; width: 12px; height: 12px; border-radius: 6px;
         background: pw-ta.has-hover ? #ffffff22 : transparent;
         Rectangle { width: 6px; height: 6px; border-radius: 3px; background: p.off ? #5a6172 : #5ee3a8;
             border-width: 1px; border-color: p.off ? #ffffff30 : #5ee3a880; }
@@ -499,8 +500,8 @@ component Wedge inherits Path {
     viewbox-width: 92; viewbox-height: 56;
     commands: "M46 52 L " + (46 + self.len * Math.sin(self.a0)) + " " + (52 - self.len * Math.cos(self.a0))
         + " A " + self.len + " " + self.len + " 0 0 1 " + (46 + self.len * Math.sin(self.a1)) + " " + (52 - self.len * Math.cos(self.a1)) + " Z";
-    fill: root.ghost ? #ffffff10 : root.tint.with-alpha(0.38);
-    stroke: root.ghost ? #ffffff22 : root.tint.with-alpha(0.9);
+    fill: root.ghost ? #c8d0dc24 : root.tint.with-alpha(0.38);
+    stroke: root.ghost ? #c8d0dc55 : root.tint.with-alpha(0.9);
     stroke-width: 1px;
 }
 
@@ -524,6 +525,10 @@ component PanScope inherits Rectangle {
     // the meters measure: a fan of rays pointing where the track sits (its pan), as wide as its
     // measured stereo width and as long as its level. Silence draws no fan, just the pan line.
     scope := Rectangle { x: housing.x + root.gw * 0.04; width: root.gw * 0.92; y: 0; height: parent.height * 0.82 * 56 / 52;
+        // The rest of the mix, faint grey under it: where every other sounding track sits in the
+        // stereo field, so this one is seen against the whole (on the master, all of them).
+        for o in root.mix: Wedge { visible: !o.master && o.index != d.index && o.energy > 0.01;
+            width: parent.width; height: parent.height; pan: o.pan; spread: o.width; level: o.energy; tint: #9aa3b2; ghost: true; }
         if d.energy > 0.01: Wedge { width: parent.width; height: parent.height; pan: d.pan; spread: d.width; level: d.energy; tint: #34d399; }
         for k in 9: Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
             visible: d.energy > 0.01;
@@ -631,6 +636,7 @@ component Strip inherits Rectangle {
     callback send-released(int);
     callback send-remove(int);
     callback send-reorder(int, int);
+    callback send-pick(int);
     callback group-cycle();
     callback auto-mode();
     callback pick-output();
@@ -699,6 +705,10 @@ component Strip inherits Rectangle {
         clicked => { if (abs(root.strip-dx) < 4px) { root.select(); } }
         moved => { if (self.pressed && !d.master) { root.strip-dx = self.mouse-x - self.pressed-x; } }
         pointer-event(e) => {
+            // Right-click the strip: make a bus and route it there, as in Studio One.
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !d.master) {
+                root.slot-clicked(6, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, 1px, 1px);
+            }
             if (e.kind == PointerEventKind.up) {
                 if (abs(root.strip-dx) > 40px) { root.reorder(round(root.strip-dx / root.pitch)); }
                 root.strip-dx = 0;
@@ -860,9 +870,14 @@ component Strip inherits Rectangle {
                         Text { x: compact ? 5px : 8px; width: parent.width - (compact ? 8px : 26px); height: parent.height; text: sv.name; color: Theme.text; font-size: compact ? 10px : 12.5px; vertical-alignment: center; overflow: elide; }
                         if !compact: Rectangle { x: parent.width - 17px; y: 4.5px; width: 13px; height: 13px; border-radius: 3px; background: sv.pre ? Theme.accent : transparent; border-width: 1px; border-color: sv.pre ? transparent : Theme.line;
                             Text { text: "P"; color: sv.pre ? #ffffff : Theme.faint; font-size: 7px; font-weight: 700; } }
-                        TouchArea { mouse-cursor: ns-resize;
-                            pointer-event(e) => { if (e.kind == PointerEventKind.down) { parent.press-y = self.mouse-y; } }
+                        TouchArea { mouse-cursor: pointer;
+                            // A click picks the bus (or removes the send); a drag up or down
+                            // reorders it.
+                            property <bool> dragged;
+                            clicked => { if (!self.dragged) { root.send-pick(k); } }
+                            pointer-event(e) => { if (e.kind == PointerEventKind.down) { parent.press-y = self.mouse-y; self.dragged = false; } }
                             moved => { if (self.pressed && abs(self.mouse-y - parent.press-y) > 12px) {
+                                self.dragged = true;
                                 root.send-reorder(k, self.mouse-y > parent.press-y ? 1 : -1); parent.press-y = self.mouse-y; } } }
                         if !compact: TouchArea { x: parent.width - 18px; width: 16px; clicked => { root.send-pre(k); } mouse-cursor: pointer; }
                     }
@@ -873,6 +888,13 @@ component Strip inherits Rectangle {
                 }
             }
         }
+        // The Output slot: where the strip plays (Stereo Out, a bus); a click picks it.
+        if !d.master: out-r := Rectangle { height: compact ? 18px : 22px; border-radius: 5px;
+            background: out-ta.has-hover ? Theme.control-hi : #15181e; border-width: 1px; border-color: Theme.line-strong;
+            Text { x: 6px; width: 22px; height: parent.height; text: "OUT"; color: Theme.faint; font-size: compact ? 7.5px : 8.5px; font-weight: 600; vertical-alignment: center; }
+            Text { x: compact ? 24px : 30px; width: parent.width - (compact ? 28px : 36px); height: parent.height; text: d.out-name; color: Theme.text;
+                font-size: compact ? 10px : 12px; vertical-alignment: center; overflow: elide; }
+            out-ta := TouchArea { clicked => { root.slot-clicked(2, out-r.absolute-position.x, out-r.absolute-position.y, out-r.width, out-r.height); } mouse-cursor: pointer; } }
         // Automation mode | Group.
         if !compact: HorizontalLayout { height: 24px; spacing: 8px;
             au-r := Rectangle { horizontal-stretch: 1; border-radius: 5px;
@@ -899,14 +921,18 @@ component Strip inherits Rectangle {
             // A narrow strip (the inspector's pair) drops the scale and slims the meters.
             property <bool> narrow: self.width < 110px;
             property <length> sx: 2px;            // the scale
-            property <length> fx: narrow ? 6px : 34px;           // the fader track's x
+            property <length> fx: narrow ? 14px : 30px;           // the fader track's x
             property <length> mx: self.width - (narrow ? 38px : 54px);  // the meters' x
             property <length> mw: narrow ? 7px : 10px;
             property <float> u: root.f2u(d.fader);     // 0 at +6 (top) .. 1 at -inf
             for m[k] in ["+6", "+3", "0", "-3", "-6", "-10", "-15", "-20", "-30", "-40", "-50", "-∞"]: Text {
-                visible: !fader-area.narrow;
-                x: sx; y: top + travel * k / 11 - 6px; width: 24px; text: m; font-size: 10.5px;
-                color: Theme.muted; horizontal-alignment: right; }
+                // Smaller figures with room between them; when the fader is short (or in the
+                // inspector) every other one, so they never crowd.
+                property <bool> sparse: fader-area.narrow || fader-area.travel / 11 < 15px;
+                visible: !self.sparse || mod(k, 2) == 0 || k == 11;
+                x: fader-area.narrow ? 0px : sx; y: top + travel * k / 11 - 5px; height: 10px; width: fader-area.narrow ? 14px : 22px; text: m;
+                font-size: fader-area.narrow ? 7px : 9px; vertical-alignment: center;
+                color: Theme.muted.with-alpha(0.85); horizontal-alignment: right; }
             Rectangle { x: fx + 9px; y: top - 4px; width: 4px; height: travel + 8px; border-radius: 2px; background: #050608; border-width: 1px; border-color: Theme.line-strong; }
             for k in 12: Rectangle { x: fx + 3px; y: top + travel * k / 11; width: 16px; height: 1px; background: #ffffff12; }
             // The cap, as the mixer board draws it: upright (taller than wide), slate grey with
@@ -989,7 +1015,8 @@ component Strip inherits Rectangle {
                     }
                 }
             }
-            if name-plate.drag-dx != 0: Rectangle { x: name-plate.drag-dx; y: -2px; width: parent.width; height: parent.height + 4px;
+            if name-plate.drag-dx != 0: Rectangle { x: round(name-plate.drag-dx / root.pitch) * root.pitch; y: -2px;
+                animate x { duration: 90ms; easing: ease-out; } width: parent.width; height: parent.height + 4px;
                 border-radius: 6px; border-width: 2px; border-color: Theme.accent; background: Theme.accent.with-alpha(0.12); }
             HorizontalLayout { padding-left: 2px; padding-right: 0; spacing: 6px; alignment: center;
                 if !name-plate.editing: Text { text: d.name; color: #ffffff; font-size: compact ? 11px : d.name.character-count > 17 ? 11.5px : 13.5px; font-weight: 500; vertical-alignment: center; overflow: elide; max-width: name-plate.width - 26px; }
@@ -1029,7 +1056,9 @@ component Strip inherits Rectangle {
         }
     }
     // While dragging: where the strip is going.
-    if root.strip-dx != 0: Rectangle { x: root.strip-dx; y: -2px; width: root.width; height: root.height + 4px;
+    // It clicks from slot to slot (Traven: "feel like a click in place"), animated.
+    if root.strip-dx != 0: Rectangle { x: round(root.strip-dx / root.pitch) * root.pitch; y: -2px;
+        animate x { duration: 90ms; easing: ease-out; } width: root.width; height: root.height + 4px;
         border-radius: 6px; border-width: 2px; border-color: Theme.accent; background: Theme.accent.with-alpha(0.10); }
 }
 
@@ -1216,6 +1245,7 @@ export component MainWindow inherits Window {
     callback send-pre(int, int);
     callback send-released(int, int);
     callback send-remove(int, int);
+    callback send-pick(int, int);
     callback send-reorder(int, int, int);
     callback group-cycle(int);
     callback insert-move(int, int, int);
@@ -1294,6 +1324,11 @@ export component MainWindow inherits Window {
     in property <string> loading-detail;
     in property <float> loading-frac: -1;
     in property <bool> egui-modal;
+    // An egui text field has the keyboard (a name, the tempo, a search): Space and Return type.
+    in property <bool> egui-typing;
+    // Give the keyboard back to the window (and so to the egui layer): called when an egui menu
+    // opens, so its search field can be typed in (Traven: "couldn't type in the plug-in search").
+    public function grab-keys() { keys.focus(); }
     in property <length> menubar-h: 0px;
     in-out property <length> click-x: 200px;
     in-out property <length> click-y: 200px;
@@ -1323,7 +1358,17 @@ export component MainWindow inherits Window {
             reject
         }
         key-pressed(e) => {
-            // Every shortcut is the egui app's own (menus::handle_keys), as before.
+            // Space plays and pauses where the playhead is; Return plays from the start (Logic).
+            // Handled here first, so they work wherever the keyboard focus is in the window.
+            if (!root.egui-typing && e.text == " " && !e.modifiers.control && !e.modifiers.meta && !e.modifiers.alt) {
+                if (root.playing) { root.stop(); } else { root.play(); }
+                return accept;
+            }
+            if (!root.egui-typing && e.text == Key.Return && !e.modifiers.control && !e.modifiers.meta) {
+                root.rewind(); root.play();
+                return accept;
+            }
+            // Every other shortcut is the egui app's own (menus::handle_keys), as before.
             if (root.egui-key(e.text, true, e.modifiers.shift, e.modifiers.control, e.modifiers.meta, e.modifiers.alt)) { return accept; }
             if (e.text == " ") { if (root.playing) { root.stop(); } else { root.play(); } return accept; }
             if (e.text == "x" || e.text == "X") { root.show-mixer = !root.show-mixer; return accept; }
@@ -1490,7 +1535,7 @@ export component MainWindow inherits Window {
                         pan-released => { root.pan-released(s.index); }
                         mute => { root.toggle-mute(s.index); }
                         solo => { root.toggle-solo(s.index); }
-                        select => { if (s.index >= 0) { root.selected = s.index; } }
+                        select => { if (s.index >= 0) { root.selected = s.index; } keys.focus(); }
                         open-plug(k) => { root.open-plug(s.index, k); }
                         insert-menu(k) => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 120px + k * 20px; root.insert-menu(s.index, k); }
                         insert-action(k, a) => { root.insert-action(k, a); }
@@ -1500,6 +1545,7 @@ export component MainWindow inherits Window {
                         send-released(k) => { root.send-released(s.index, k); }
                         send-remove(k) => { root.send-remove(s.index, k); }
                         send-reorder(k, dd) => { root.send-reorder(s.index, k, dd); }
+                        send-pick(k) => { root.click-x = self.absolute-position.x + 9px; root.click-y = self.absolute-position.y + 330px; root.send-pick(s.index, k); }
                         group-cycle => { root.group-cycle(s.index); }
                         insert-move(k, dd) => { root.insert-move(s.index, k, dd); }
                         insert-bypass(k) => { root.insert-bypass(s.index, k); }
@@ -1675,6 +1721,49 @@ export component MainWindow inherits Window {
         }
     }
 
+    // The inspector's strips sit under the egui layer, so an egui menu (a right-click on a
+    // track, the Input list) opens over them and they stay put instead of vanishing.
+    if root.insp-h > 40: Rectangle {
+        x: root.insp-x * 1px; y: root.insp-y * 1px; width: root.insp-w * 1px; height: root.insp-h * 1px;
+        clip: true; background: Theme.ground;
+        for s[i] in root.insp-strips: Strip {
+            x: i * (parent.width + 4px) / 2; y: 0; width: (parent.width - 4px) / 2; height: parent.height;
+            d: s; selected: s.index == root.selected; mix: root.insp-strips; compact: true;
+            fader-moved(v) => { root.fader-moved(s.index, v); }
+            fader-released => { root.fader-released(s.index); }
+            pan-moved(v) => { root.pan-moved(s.index, v); }
+            pan-released => { root.pan-released(s.index); }
+            mute => { root.toggle-mute(s.index); }
+            solo => { root.toggle-solo(s.index); }
+            // Clicking the right strip (the bus or Aux the track plays into) selects it, as in
+            // Logic: it moves to the left and its own output shows on the right.
+            select => { if (s.index >= 0) { root.selected = s.index; } keys.focus(); }
+            open-plug(k) => { root.open-plug(s.index, k); }
+            insert-menu(k) => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 120px + k * 20px; root.insert-menu(s.index, k); }
+            insert-action(k, a) => { root.insert-action(k, a); }
+            add-insert => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 150px; root.add-insert(s.index); }
+            send-moved(k, v) => { root.send-moved(s.index, k, v); }
+            send-pre(k) => { root.send-pre(s.index, k); }
+            send-released(k) => { root.send-released(s.index, k); }
+            send-remove(k) => { root.send-remove(s.index, k); }
+            send-reorder(k, dd) => { root.send-reorder(s.index, k, dd); }
+            send-pick(k) => { root.click-x = self.absolute-position.x + 9px; root.click-y = self.absolute-position.y + 300px; root.send-pick(s.index, k); }
+            group-cycle => { root.group-cycle(s.index); }
+            insert-move(k, dd) => { root.insert-move(s.index, k, dd); }
+            insert-bypass(k) => { root.insert-bypass(s.index, k); }
+            auto-mode => { root.auto-mode(s.index); }
+            pick-output => { root.pick-output(s.index); }
+            add-send => { root.click-x = self.absolute-position.x + 9px; root.click-y = self.absolute-position.y + 330px; root.add-send(s.index); }
+            eq-clicked => { root.open-or-insert(s.index, 0); }
+            comp-clicked => { root.open-or-insert(s.index, 1); }
+            slot-clicked(w, x, y, ww, hh) => { root.strip-slot(s.index, w, x, y, ww, hh); }
+            auto-gain => { root.strip-auto-gain(s.index); }
+            freeze => { root.strip-freeze(s.index); }
+            toggle-format => { root.strip-format(s.index); }
+            bounce => { root.strip-bounce(); }
+            rename(n) => { root.strip-rename(s.index, n); }
+        }
+    }
     // ------------------------------------------------ the egui layer (embed.rs)
     Image { x: 0; y: 0; width: root.width; height: root.height; source: root.overlay; image-fit: fill; }
     if root.egui-modal: TouchArea {
@@ -1691,52 +1780,15 @@ export component MainWindow inherits Window {
         x: r.x * 1px; y: r.y * 1px; width: r.w * 1px; height: r.h * 1px;
         mouse-cursor: root.cursor-for(root.egui-cursor);
         pointer-event(e) => {
+            // A click on the egui layer gives the keyboard back to the window (a rename field
+            // or a plug-in window may have had it), so Space, Return and the shortcuts work.
+            if (e.kind == PointerEventKind.down) { keys.focus(); }
             root.egui-pointer(e.kind == PointerEventKind.move ? 0 : e.kind == PointerEventKind.down ? 1 : e.kind == PointerEventKind.up ? 2 : 3,
                 self.mouse-x + self.x, self.mouse-y + self.y, e.button == PointerEventButton.right ? 1 : e.button == PointerEventButton.middle ? 2 : 0,
                 e.modifiers.shift, e.modifiers.control, e.modifiers.meta, e.modifiers.alt);
         }
         scroll-event(e) => { root.egui-wheel(e.delta-x, e.delta-y, e.modifiers.shift, e.modifiers.control, e.modifiers.meta, e.modifiers.alt); accept }
         changed has-hover => { if (!self.has-hover && !root.egui-modal) { root.egui-pointer(3, 0, 0, 0, false, false, false, false); } }
-    }
-    if root.insp-h > 40 && !root.egui-modal: Rectangle {
-        x: root.insp-x * 1px; y: root.insp-y * 1px; width: root.insp-w * 1px; height: root.insp-h * 1px;
-        clip: true; background: Theme.ground;
-        for s[i] in root.insp-strips: Strip {
-            x: i * (parent.width + 4px) / 2; y: 0; width: (parent.width - 4px) / 2; height: parent.height;
-            d: s; selected: s.index == root.selected; mix: root.insp-strips; compact: true;
-            fader-moved(v) => { root.fader-moved(s.index, v); }
-            fader-released => { root.fader-released(s.index); }
-            pan-moved(v) => { root.pan-moved(s.index, v); }
-            pan-released => { root.pan-released(s.index); }
-            mute => { root.toggle-mute(s.index); }
-            solo => { root.toggle-solo(s.index); }
-            // Clicking the right strip (the bus or Aux the track plays into) selects it, as in
-            // Logic: it moves to the left and its own output shows on the right.
-            select => { if (s.index >= 0) { root.selected = s.index; } }
-            open-plug(k) => { root.open-plug(s.index, k); }
-            insert-menu(k) => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 120px + k * 20px; root.insert-menu(s.index, k); }
-            insert-action(k, a) => { root.insert-action(k, a); }
-            add-insert => { root.click-x = self.absolute-position.x + 8px; root.click-y = self.absolute-position.y + 150px; root.add-insert(s.index); }
-            send-moved(k, v) => { root.send-moved(s.index, k, v); }
-            send-pre(k) => { root.send-pre(s.index, k); }
-            send-released(k) => { root.send-released(s.index, k); }
-            send-remove(k) => { root.send-remove(s.index, k); }
-            send-reorder(k, dd) => { root.send-reorder(s.index, k, dd); }
-            group-cycle => { root.group-cycle(s.index); }
-            insert-move(k, dd) => { root.insert-move(s.index, k, dd); }
-            insert-bypass(k) => { root.insert-bypass(s.index, k); }
-            auto-mode => { root.auto-mode(s.index); }
-            pick-output => { root.pick-output(s.index); }
-            add-send => { root.click-x = self.absolute-position.x + 9px; root.click-y = self.absolute-position.y + 330px; root.add-send(s.index); }
-            eq-clicked => { root.open-or-insert(s.index, 0); }
-            comp-clicked => { root.open-or-insert(s.index, 1); }
-            slot-clicked(w, x, y, ww, hh) => { root.strip-slot(s.index, w, x, y, ww, hh); }
-            auto-gain => { root.strip-auto-gain(s.index); }
-            freeze => { root.strip-freeze(s.index); }
-            toggle-format => { root.strip-format(s.index); }
-            bounce => { root.strip-bounce(); }
-            rename(n) => { root.strip-rename(s.index, n); }
-        }
     }
     if root.loading-on: Rectangle {
         x: 0; y: 0; width: root.width; height: root.height; background: #00000066;

@@ -1736,28 +1736,61 @@ fn menu_for(s: &State, strip: i32) -> i32 {
     }
 }
 
-/// The same rows in two models (Slint compares a struct's array fields by their model, not
-/// their rows).
-fn same_rows<T: Clone + PartialEq + 'static>(a: &ModelRc<T>, b: &ModelRc<T>) -> bool {
-    a.row_count() == b.row_count() && (0..a.row_count()).all(|i| a.row_data(i) == b.row_data(i))
+/// Keep `old`'s model when `new` has as many rows, writing only the rows that changed into it:
+/// a new model for a `for` makes Slint rebuild every plate and knob in it, which cut a send
+/// knob's drag off after its first step (Traven: send knobs only moved with the wheel).
+fn reuse_rows<T: Clone + PartialEq + 'static>(old: &ModelRc<T>, new: &mut ModelRc<T>) {
+    if old.row_count() != new.row_count() {
+        return;
+    }
+    for i in 0..new.row_count() {
+        if let Some(r) = new.row_data(i) {
+            if old.row_data(i).as_ref() != Some(&r) {
+                old.set_row_data(i, r);
+            }
+        }
+    }
+    *new = old.clone();
 }
 
-/// The row to write for a strip, or None when nothing on it changed. Unchanged inserts and
-/// sends keep the old models, so the strip's plates and knobs are not rebuilt.
+/// The row to write for a strip, or None when nothing on it changed. Its inserts and sends
+/// keep their models (changed rows are written into them), so the strip's plates and knobs are
+/// not rebuilt.
 fn strip_update(old: Option<&StripData>, mut new: StripData) -> Option<StripData> {
     let Some(old) = old else { return Some(new) };
-    if same_rows(&old.plugs, &new.plugs) {
-        new.plugs = old.plugs.clone();
-    }
-    if same_rows(&old.sends, &new.sends) {
-        new.sends = old.sends.clone();
-    }
+    reuse_rows(&old.plugs, &mut new.plugs);
+    reuse_rows(&old.sends, &mut new.sends);
     (*old != new).then_some(new)
 }
 
 /// A strip index as a track index: the master (negative) matches no track.
 fn ti(i: i32) -> usize {
     if i < 0 { usize::MAX } else { i as usize }
+}
+
+/// Every bus something plays into (an output or a send) gets an Aux strip that listens to it,
+/// as Logic makes one: without it the bus is not in the mixer (Traven: "I don't see Bus 6").
+/// Returns true when it added one.
+fn ensure_aux_strips(p: &mut Project) -> bool {
+    let mut used: Vec<u16> = Vec::new();
+    for t in &p.tracks {
+        if t.output > 0 { used.push(t.output); }
+        for sd in &t.sends { if let Some(b) = sd.bus { used.push(b); } }
+    }
+    used.sort_unstable();
+    used.dedup();
+    let heard: Vec<u16> = (0..p.tracks.len()).map(|i| p.aux_bus_of(i)).filter(|b| *b > 0).collect();
+    let sel = p.selected_track;
+    let mut added = false;
+    for b in used {
+        if b as usize > prowave_engine::MAX_BUSES || heard.contains(&b) { continue; }
+        let i = p.add_track(TrackKind::Aux);
+        p.tracks[i].aux_bus = b;
+        p.tracks[i].name = format!("Bus {b}");
+        added = true;
+    }
+    if added { p.selected_track = sel; }
+    added
 }
 
 fn strips_model(s: &mut State, lv: &Levels) -> Vec<StripData> {
@@ -4283,6 +4316,20 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.on_pick_output(move |strip| open_route(&st, &weak, strip, RouteKind::Output));
         let st = state.clone();
         let weak = ui.as_weak();
+        {
+            let st = state.clone();
+            let weak = ui.as_weak();
+            // A send's bus pill: its menu picks the bus or removes the send (Traven: "how do I
+            // change the bus?").
+            ui.on_send_pick(move |strip, slot| {
+                let at = weak.upgrade().map_or((200.0, 200.0), |u| (u.get_click_x(), u.get_click_y()));
+                if let Ok(mut s) = st.try_borrow_mut() {
+                    if strip >= 0 {
+                        s.strip_widget = Some(StripWidget { strip: strip as usize, which: 100 + slot, rect: egui::Rect::from_min_size(egui::pos2(at.0, at.1), egui::vec2(96.0, 16.0)), frames: 0, opened: false });
+                    }
+                }
+            });
+        }
         ui.on_add_send(move |strip| { let _ = RouteKind::Send; let at = weak.upgrade().map_or((200.0, 200.0), |u| (u.get_click_x(), u.get_click_y())); if let Ok(mut s) = st.try_borrow_mut() { if strip >= 0 { s.strip_widget = Some(StripWidget { strip: strip as usize, which: 5, rect: egui::Rect::from_min_size(egui::pos2(at.0, at.1), egui::vec2(96.0, 16.0)), frames: 0, opened: false }); } } });
     }
 
@@ -5272,6 +5319,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         ui.set_lcd_w(crate::transport::LCD_WIDTH);
         let st = state.clone();
         ui.on_egui_pointer(move |kind, x, y, button, sh, c, m, a| {
+            if kind != 0 && std::env::var_os("PROWAVE_KEYLOG").is_some() { eprintln!("PTRLOG {kind} {x} {y} {button} busy={}", st.try_borrow_mut().is_err()); }
             if let Ok(mut s) = st.try_borrow_mut() {
                 if let Some(h) = s.overlay.as_mut() {
                     h.pointer(kind, x, y, button, egui_mods(sh, c, m, a));
@@ -5288,6 +5336,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         });
         let st = state.clone();
         ui.on_egui_key(move |text, pressed, sh, c, m, a| {
+            if std::env::var_os("PROWAVE_KEYLOG").is_some() { eprintln!("KEYLOG {:?} {pressed}", text.as_str()); }
             if let Ok(mut s) = st.try_borrow_mut() {
                 if let Some(h) = s.overlay.as_mut() {
                     h.key(text.as_str(), pressed, egui_mods(sh, c, m, a));
@@ -5678,6 +5727,9 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                     }
                     i += 1;
                 }
+            }
+            if ensure_aux_strips(&mut s.project) {
+                s.tracks_dirty = true;
             }
             let rows = strips_model(s, &lv);
             // The inspector's pair: the selected track, and what it plays into (the Aux on its
@@ -6575,6 +6627,13 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
         }
     }
     let popup_open = egui::Popup::is_any_open(&host.ctx) || s.slot_popup.is_some();
+    if popup_open && !s.overlay_popup_open {
+        ui.invoke_grab_keys();
+    }
+    let typing = host.ctx.egui_wants_keyboard_input();
+    if ui.get_egui_typing() != typing {
+        ui.set_egui_typing(typing);
+    }
     std::mem::swap(&mut s.project, &mut app.project);
     std::mem::swap(&mut s.sync, &mut app.sync);
     std::mem::swap(&mut s.history, &mut app.history);
@@ -6620,7 +6679,23 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
             .iter()
             .map(|r| EguiRect { x: r.min.x, y: r.min.y, w: r.width(), h: r.height() })
             .collect();
-        ui.set_egui_rects(ModelRc::new(VecModel::from(model)));
+        // One model for the window's life, rows written in place: a new model would rebuild
+        // the touch areas, and a press whose release lands on a rebuilt one never clicks (menu
+        // items, the key list, the bus menus did nothing).
+        let cur = ui.get_egui_rects();
+        match cur.as_any().downcast_ref::<VecModel<EguiRect>>() {
+            Some(vm) => {
+                for (k, r) in model.iter().enumerate() {
+                    if k < vm.row_count() {
+                        if vm.row_data(k).as_ref() != Some(r) { vm.set_row_data(k, r.clone()); }
+                    } else {
+                        vm.push(r.clone());
+                    }
+                }
+                while vm.row_count() > model.len() { vm.remove(vm.row_count() - 1); }
+            }
+            None => ui.set_egui_rects(ModelRc::new(VecModel::from(model))),
+        }
         ui.set_egui_modal(popup_open);
     }
     s.overlay_rects = rects;
@@ -6780,6 +6855,70 @@ fn draw_strip_widget(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState,
                     let top = rect.top() - used as f32 * 17.0;
                     let area = egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(rect.width(), (used + 1) as f32 * 17.0));
                     crate::mixer::send_slots(ui, &g, area, top, used + 1, &mut p.tracks[i].sends, i, v, id, false, &aux_buses, &mut nav);
+                }
+                6 => {
+                    // The strip's own menu: a new bus, with this strip playing into it (its
+                    // output) or sending to it. The Aux for the bus appears by itself.
+                    let resp = ui.interact(rect, id, egui::Sense::click());
+                    let used: Vec<u16> = p
+                        .tracks
+                        .iter()
+                        .flat_map(|t| std::iter::once(t.output).chain(t.sends.iter().filter_map(|x| x.bus)).chain(std::iter::once(t.aux_bus)))
+                        .chain((0..p.tracks.len()).map(|j| p.aux_bus_of(j)))
+                        .collect();
+                    let free = (1..=prowave_engine::MAX_BUSES as u16).find(|b| !used.contains(b));
+                    egui::Popup::menu(&resp).show(|ui| {
+                        ui.set_min_width(190.0);
+                        let Some(b) = free else {
+                            ui.label(crate::i18n::tr("Every bus is in use"));
+                            return;
+                        };
+                        if ui.button(format!("Route to New Bus (Bus {b})")).clicked() {
+                            p.tracks[i].output = b;
+                            ui.close();
+                        }
+                        let room = p.tracks[i].sends.len() < crate::model::MAX_SENDS;
+                        if ui.add_enabled(room, egui::Button::new(format!("Send to New Bus (Bus {b})"))).clicked() {
+                            p.tracks[i].sends.push(crate::model::SendSlot { bus: Some(b), level: 0.75, pre: false });
+                            ui.close();
+                        }
+                    });
+                }
+                k if k >= 100 => {
+                    let k = (k - 100) as usize;
+                    let resp = ui.interact(rect, id, egui::Sense::click());
+                    let cur = p.tracks[i].sends.get(k).and_then(|x| x.bus);
+                    let names: Vec<(u16, String)> = (1..=prowave_engine::MAX_BUSES.min(32) as u16)
+                        .map(|b| {
+                            let aux = (0..p.tracks.len()).find(|&j| p.aux_bus_of(j) == b);
+                            (b, aux.filter(|&j| p.tracks[j].name != format!("Bus {b}")).map_or(format!("Bus {b}"), |j| format!("Bus {b} · {}", p.tracks[j].name)))
+                        })
+                        .collect();
+                    let mut pick = None;
+                    let mut remove = false;
+                    egui::Popup::menu(&resp).show(|ui| {
+                        ui.set_min_width(150.0);
+                        ui.set_max_width(220.0);
+                        egui::ScrollArea::vertical().max_height(320.0).auto_shrink([true, true]).show(ui, |ui| {
+                            for (b, name) in &names {
+                                if ui.selectable_label(cur == Some(*b), name).clicked() {
+                                    pick = Some(*b);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.separator();
+                        if ui.button(crate::i18n::tr("Remove Send")).clicked() {
+                            remove = true;
+                            ui.close();
+                        }
+                    });
+                    if let Some(b) = pick {
+                        if let Some(sd) = p.tracks[i].sends.get_mut(k) { sd.bus = Some(b); }
+                    }
+                    if remove && k < p.tracks[i].sends.len() {
+                        p.tracks[i].sends.remove(k);
+                    }
                 }
                 _ => crate::mixer::automation_slot(ui, &g, rect, p, v, i, id),
             }

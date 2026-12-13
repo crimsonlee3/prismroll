@@ -1,0 +1,77 @@
+# Pro Wave Black Mode: QC checklist and wiring list
+
+Owner: Traven. Written by Claude, 2026-12-13.
+
+This file has two jobs:
+1. List every UI fix made on `team/blackmode-v3`, so none of them regresses.
+2. List what the UI still needs from the engine, so the merge is a checklist rather than a guess.
+
+**Rule for every agent (DeepSeek, Codex, Claude):** before any build goes to Traven, run
+
+```sh
+python3 tools/qc/blackmode_qc.py          # code checks, a few seconds
+python3 tools/qc/blackmode_qc.py --ui     # plus driven UI checks (Linux, Xvfb, debug build), about 3 minutes
+```
+
+Rules:
+- Ship only when it prints `N/N passed`.
+- A failure means a fix below came undone. Fix it, don't delete the check.
+- Add a check for every new fix.
+- Pictures from the UI run land in `qc-out/`. Look at them.
+- Report to Traven with 🟢 (he has seen it working), 🟡 (built and checked here only), 🔴 (blocked) and 🙋 (waiting on him).
+
+## A. Why it's smooth now (never undo these)
+
+| # | Rule | Where | Check |
+|---|------|-------|-------|
+| Q1 | **Never hand Slint a new model in the 16 ms loop.** Write changed rows into the existing model. A new model rebuilds every plate, knob and touch area in that `for`, which cuts off drags (faders, send knobs, insert reorder) and makes everything stutter. This covers the mixer strips (`strip_update`/`reuse_rows`), the inspector strips (`insp`, one `VecModel`) and the egui hit areas (`egui-rects`, one `VecModel`). | `slint_ui.rs` | Q1 ×3, U1, U2 |
+| Q2 | The master strip is index -1. It must never become track 0 (`ti()`). That bug made one knob move another. | `slint_ui.rs` | Q2 |
+| Q3 | `embed::hit_rects` must include the Library and Inspector (`lay.side`) minus the Slint strip area. Without it, the Region/Track arrows, fields and Library get no clicks. | `embed.rs` | Q3, U8 |
+| Q4 | Every window opened after the main one is its **child** (`child_hook`, feature `unstable-winit-030`). Kardeaa faces are placed with `place_face`: centred over Pro Wave, one picture pixel per screen pixel (sharp on Retina), at most 75% of the window. Their shape is locked, so there are no black side bars. | `slint_ui.rs`, `Cargo.toml` | Q4 ×3, U9 |
+| Q5 | **FemtoVG stays the default** while egui draws into Slint's GL context. Skia plus egui_glow corrupts frames ("flush failed"), and that was the start-up crash. Pro Wave starts with an empty project; `PROWAVE_DEMO=1` gives the demo. | `select_renderer()` | Q5 ×2 |
+
+## B. Features that must keep working
+
+| # | What Traven asked for | Check |
+|---|----------------------|-------|
+| Q6 | Up to **50 inserts** a strip, Studio One style. Three show; scroll with the wheel or the bar, with a "+N" count; adding one scrolls to it. | Q6, U7 |
+| Q6 | **Pan:** drag the scope (or use the wheel). The read-out shows C / L n% / R n% while panning, then the levels. The scope's grey wedges show the rest of the mix; green is this track. | Q6, U3 |
+| Q6 | **Output slot** on every strip ("OUT Stereo Out"). Click it to pick the output. | Q6 |
+| Q6 | **Sends:** click the bus pill for a bus menu (or Remove Send). The knob turns with a left drag, the wheel, or a double-click (default). | Q6, U2 |
+| Q6 | **Buses:** every bus something plays into gets an Aux strip automatically (Logic does this). Right-click a strip for Route to New Bus / Send to New Bus. | Q6 ×2 |
+| Q7 | **Space** plays and pauses. **Return** plays from the start. Both work unless a text field is being typed in. Clicking the egui layer, or opening a menu, gives the keyboard back to the window. | Q7, U5 |
+| Q7 | **Plug-in search:** typing goes straight into the insert menu's Search. | Q7, U6 |
+| Q7 | **Tempo:** double-click, type, Backspace, Return. The old value is a hint, not drawn underneath. | Q7 |
+| Q7 | **Key:** click the KEY cell to pick from 24 keys. | Q7, U4 |
+| Q7 | **Pro Wave menu › Settings…** | Q7 |
+| Q8 | **Look:** COMP \| EQ is one split pill. The power dot is on the plate's left. Inspector strips are compact (EQ / AUDIO FX / SENDS). The fader scale is 9 px and thins out when the fader is short. Light look has no pure white. | Q8 ×4 |
+| Q9 | Our own art only: no original product names on panels or minis. | Q9 |
+
+## C. Still open from Traven's list (2026-12-13 20:00)
+
+- [ ] Playlist (tracks area) pan knob drawn like the send knob, and the track volume thumb drawn as a small mixer fader cap (`tracks_area.rs`: `pan_knob`, `volume_slider`).
+- [ ] Inspector width can be dragged.
+- [ ] Rename the Stereo Out / master. Needs a name field in the model.
+- [ ] Playlist track rename: make the double-click area the whole name row.
+- [ ] Inspector right strip should follow the send you click (show that bus's Aux), as Logic does.
+- [ ] "Create Track" for a bus, so it shows in the playlist.
+- [ ] Plug-in headers from Gemini: Google Drive › `ProWave_plugin_header_pack.zip`. Apply to every stock face and to third-party plug-in windows.
+- [ ] Arrange and piano roll rebuilt in Slint (see `BLACKMODE-V3-HANDOFF.md` §3).
+- [ ] Gemini mini fixes: Noise Gate "RELEAS", Colour Verb "W".
+
+## D. Wiring list: UI ready, engine needed
+
+| UI control | UI state | Engine needs |
+|------------|----------|--------------|
+| Master (Stereo Out) pan | not drawn yet | a `master_pan` in the model and engine, then the scope on the master strip drives it |
+| Send on/off dot | not drawn yet | `SendSlot.enabled` (or `mute`), sent to the engine so a disabled send passes no signal |
+| Bus on/off (disable an Aux) | right-click menu Disable exists for inserts only | a track/Aux "disabled" flag the engine skips |
+| Ghost wedges / green wedge | drawn from `track_width`, `track_rms`, pan | already wired (`EngineSync::track_width/track_rms`). Keep them per track. |
+| Gain reduction meter | drawn | `gain_reduction(n)`, wired |
+| Auto Gain (-18 dBFS) | button wired | `auto_gain_feed`, wired |
+| Engine command ring | n/a | `GARBAGE_CAPACITY` 512 (DeepSeek's `e56edbc`). Keep it, or the busy project rejects commands and knobs seem dead. |
+
+When DeepSeek's engine branch is merged:
+1. Run the QC script.
+2. Play the demo and watch the meters and scopes move.
+3. Then work through section D.

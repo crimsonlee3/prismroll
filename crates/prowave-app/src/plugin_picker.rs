@@ -229,12 +229,17 @@ pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
     // (unless the switch below is off, when every format is listed).
     let catalog = crate::plugin_products::menu_entries(&installed);
     ui.set_min_width(200.0);
-    ui.add(
+    let field = ui.add(
         egui::TextEdit::singleline(search)
             .id(ui.make_persistent_id(SEARCH_ID))
             .hint_text(tr("Search"))
             .desired_width(f32::INFINITY),
     );
+    // Typing goes straight into the search, as in Logic's plug-in menu (Traven: "I couldn't
+    // type in there").
+    if ui.ctx().memory(|m| m.focused().is_none()) {
+        field.request_focus();
+    }
     let mut picked = None;
     tight_rows(ui);
     scrollable_list(ui, "picker", |ui| {

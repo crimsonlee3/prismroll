@@ -645,6 +645,11 @@ pub(crate) fn lcd(
             edit,
             egui::TextEdit::singleline(&mut text)
                 .id(egui::Id::unique(("control_bar", "tempo_edit")))
+                // The field starts empty (type the new tempo); the old one is the dim hint, and
+                // the value is not drawn under it, so typing never mixes with it (Traven: "the
+                // numbers still stay there").
+                .hint_text(format!("{:.2}", p.tempo_at(p.position_beats)))
+                .background_color(pal.bg)
                 .align(egui::Align2::CENTER_CENTER)
                 .font(egui::TextStyle::Body)
                 .desired_width(66.0),
@@ -686,7 +691,7 @@ pub(crate) fn lcd(
     if steps != 0 {
         p.set_tempo_at(p.position_beats, stepped_tempo(tempo_now, steps));
     }
-    let tempo = format!("{:.2}", tempo_now);
+    let tempo = if s.tempo_edit.is_some() { String::new() } else { format!("{:.2}", tempo_now) };
     g.text(
         pos2(tempo_cell.center().x, top),
         Align2::CENTER_TOP,
@@ -752,8 +757,31 @@ pub(crate) fn lcd(
         pal.dim,
     );
 
-    // Column 5: the project key.
+    // Column 5: the project key. A click lists the 24 keys (Traven: "can't change the key").
     let key_cell = mids(4);
+    let key_resp = ui
+        .interact(key_cell, egui::Id::unique(("control_bar", "key")), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    egui::Popup::menu(&key_resp).show(|ui| {
+        ui.set_min_width(150.0);
+        const KEYS: [&str; 24] = [
+            "Cmaj", "C#maj", "Dmaj", "Ebmaj", "Emaj", "Fmaj", "F#maj", "Gmaj", "Abmaj", "Amaj", "Bbmaj", "Bmaj",
+            "Cmin", "C#min", "Dmin", "Ebmin", "Emin", "Fmin", "F#min", "Gmin", "G#min", "Amin", "Bbmin", "Bmin",
+        ];
+        ui.horizontal_top(|ui| {
+            for half in KEYS.chunks(12) {
+                ui.vertical(|ui| {
+                    for name in half {
+                        if ui.selectable_label(p.key == *name, key_text(name)).clicked() {
+                            p.key = name;
+                            p.song_rev += 1;
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    });
     let key = key_text(p.key);
     g.text(
         pos2(key_cell.center().x, top),
