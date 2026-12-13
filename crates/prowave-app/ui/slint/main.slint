@@ -475,24 +475,27 @@ component Wedge inherits Path {
 
 component PanScope inherits Rectangle {
     in property <StripData> d;
+    in property <[StripData]> mix;
     callback moved(float);
     callback released;
-    // The Black Mode goniometer housing (assets_master/mixer/goniometer_bg.png, 1.64 : 1).
-    height: self.width / 1.64;
-    clip: true;
-    Image { width: parent.width; height: parent.height; source: @image-url("img/blackmode/master/goniometer_bg.png"); image-fit: fill; }
-    in property <[StripData]> mix;
+    // The board's goniometer: the pack's housing (152 x 88 at 2x), centred in the strip.
+    height: 52px;
+    property <length> gw: 90px;
     property <angle> dir: max(-80deg, min(80deg, d.pan * 80deg));
-    // The wedges share the housing's arc: centre at 50 % across, 82 % down; radius 44 % of the
-    // width. The Wedge viewbox (92 x 56, centre 46,52, radius 40) is fitted to that.
-    scope := Rectangle { x: parent.width * 0.04; width: parent.width * 0.92; y: 0; height: parent.height * 0.82 * 56 / 52;
-        // The rest of the mix, faint, behind this track: where it sits among the others.
-        for o in root.mix: Wedge { width: parent.width; height: parent.height; visible: o.index != d.index && !o.master;
-            pan: o.pan; spread: o.width; level: o.energy; ghost: true; }
-        // The board's glow fan, pointing where the track is panned, then the measured image.
-        Wedge { width: parent.width; height: parent.height; pan: d.pan; spread: 0.55; level: 0.9; tint: #34d399; opacity: 0.30; }
-        Wedge { width: parent.width; height: parent.height; pan: d.pan; spread: 0.22; level: 0.8; tint: #6ee7b7; opacity: 0.45; }
-        Wedge { width: parent.width; height: parent.height; pan: d.pan; spread: d.width; level: d.energy; tint: #22d3ee; }
+    housing := Image { x: (parent.width - root.gw) / 2; y: 0; width: root.gw; height: parent.height;
+        source: @image-url("img/blackmode/mixer/goniometer_bg.png"); image-fit: fill; }
+    // Inside the arc (centre at 50 % across and 82 % down, radius 44 % of the width), only what
+    // the meters measure: a fan of rays pointing where the track sits (its pan), as wide as its
+    // measured stereo width and as long as its level. Silence draws no fan, just the pan line.
+    scope := Rectangle { x: housing.x + root.gw * 0.04; width: root.gw * 0.92; y: 0; height: parent.height * 0.82 * 56 / 52;
+        if d.energy > 0.01: Wedge { width: parent.width; height: parent.height; pan: d.pan; spread: d.width; level: d.energy; tint: #34d399; }
+        for k in 9: Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
+            visible: d.energy > 0.01;
+            property <angle> half: max(1.5deg, min(d.width * 50deg, 88deg - abs(root.dir / 1deg) * 1deg));
+            property <angle> a: root.dir - self.half + self.half * 2 * k / 8;
+            property <float> len: (8 + 30 * max(0, min(1, d.energy))) * (0.55 + 0.45 * Math.abs(Math.sin((k * 37 + 11) * 1deg)));
+            commands: "M46 52 L" + (46 + self.len * Math.sin(self.a)) + " " + (52 - self.len * Math.cos(self.a));
+            stroke: #6ee7b7; stroke-width: 0.8px; }
         Path { width: parent.width; height: parent.height; viewbox-width: 92; viewbox-height: 56;
             commands: "M46 52 L" + (46 + 40 * Math.sin(root.dir)) + " " + (52 - 40 * Math.cos(root.dir));
             stroke: #a7f3d0; stroke-width: 1.2px; }
@@ -528,9 +531,16 @@ component SendKnob inherits Rectangle {
     callback changed(float);
     callback released();
     callback right-clicked();
-    width: 26px; height: 26px;
-    // The pack's brushed knob (pointer at 12 o'clock), turned -135 .. +135 degrees.
-    Image { width: parent.width; height: parent.height; source: @image-url("img/blackmode/master/knob_send.png");
+    width: 30px; height: 30px;
+    property <float> now: 135 + 270 * max(0, min(1, value));
+    // The value ring (the board's cyan arc), then the pack's brushed knob, turned -135 .. +135.
+    Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: #ffffff14; stroke-width: 2px;
+        commands: "M " + (50 + 46 * cos(135deg)) + " " + (50 + 46 * sin(135deg)) + " A 46 46 0 1 1 " + (50 + 46 * cos(45deg)) + " " + (50 + 46 * sin(45deg)); }
+    if root.value > 0.005: Path { width: parent.width; height: parent.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: #22d3ee; stroke-width: 2px;
+        commands: "M " + (50 + 46 * cos(135deg)) + " " + (50 + 46 * sin(135deg)) + " A 46 46 0 " + (root.now - 135 > 180 ? 1 : 0) + " 1 " + (50 + 46 * cos(root.now * 1deg)) + " " + (50 + 46 * sin(root.now * 1deg)); }
+    Image { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; source: @image-url("img/blackmode/master/knob_send.png");
         rotation-angle: (-135 + 270 * max(0, min(1, root.value))) * 1deg; }
     TouchArea {
         mouse-cursor: ns-resize;
@@ -604,6 +614,38 @@ component Strip inherits Rectangle {
     // The distance from one strip to the next (the mixer's pitch), for drag-to-reorder.
     in property <length> pitch: 166px;
     width: 156px;
+    // The board's fader scale is evenly spaced by label; the fader's own 0..1 is not. These map
+    // between them through the labels' positions (+6 .. -inf, 12 marks).
+    pure function f2u(f: float) -> float {
+        if (f >= 0.89) { return (0 + (1.0 - min(f, 1.0)) / 0.11) / 11; }
+        if (f >= 0.78) { return (1 + (0.89 - min(f, 0.89)) / 0.11) / 11; }
+        if (f >= 0.72) { return (2 + (0.78 - min(f, 0.78)) / 0.06) / 11; }
+        if (f >= 0.66) { return (3 + (0.72 - min(f, 0.72)) / 0.06) / 11; }
+        if (f >= 0.59) { return (4 + (0.66 - min(f, 0.66)) / 0.07) / 11; }
+        if (f >= 0.51) { return (5 + (0.59 - min(f, 0.59)) / 0.08) / 11; }
+        if (f >= 0.44) { return (6 + (0.51 - min(f, 0.51)) / 0.07) / 11; }
+        if (f >= 0.31) { return (7 + (0.44 - min(f, 0.44)) / 0.13) / 11; }
+        if (f >= 0.2) { return (8 + (0.31 - min(f, 0.31)) / 0.11) / 11; }
+        if (f >= 0.12) { return (9 + (0.2 - min(f, 0.2)) / 0.08) / 11; }
+        if (f >= 0.0) { return (10 + (0.12 - min(f, 0.12)) / 0.12) / 11; }
+        return 1.0;
+    }
+    pure function u2f(u: float) -> float {
+        let x = max(0, min(1, u)) * 11;
+        if (x <= 1) { return 1.0 - (x - 0) * 0.11; }
+        if (x <= 2) { return 0.89 - (x - 1) * 0.11; }
+        if (x <= 3) { return 0.78 - (x - 2) * 0.06; }
+        if (x <= 4) { return 0.72 - (x - 3) * 0.06; }
+        if (x <= 5) { return 0.66 - (x - 4) * 0.07; }
+        if (x <= 6) { return 0.59 - (x - 5) * 0.08; }
+        if (x <= 7) { return 0.51 - (x - 6) * 0.07; }
+        if (x <= 8) { return 0.44 - (x - 7) * 0.13; }
+        if (x <= 9) { return 0.31 - (x - 8) * 0.11; }
+        if (x <= 10) { return 0.2 - (x - 9) * 0.08; }
+        if (x <= 11) { return 0.12 - (x - 10) * 0.12; }
+        return 0.0;
+    }
+
     border-radius: 6px;
     background: Theme.panel;
     border-width: 1px;
@@ -661,47 +703,59 @@ component Strip inherits Rectangle {
                 ce-ta := TouchArea { clicked => { if (k == 0) { root.comp-clicked(); } else { root.eq-clicked(); } } mouse-cursor: pointer; }
             }
         }
-        // The inserts: the Kardeaa units as their mini faceplates, the rest as text plates.
-        Rectangle { height: 3 * 31px + 14px; clip: true;
-            VerticalLayout { spacing: 3px; alignment: start;
-                for pl[k] in d.plugs: Faceplate { p: pl; height: d.plug-h; open => { root.open-plug(k); } menu => { root.insert-menu(k); } move-by(dd) => { root.insert-move(k, dd); } bypass => { root.insert-bypass(k); } }
-                Rectangle { height: 12px; border-radius: 3px; border-width: 1px; border-color: add-ta.has-hover ? Theme.line-strong : Theme.line;
-                    Text { text: "+"; color: Theme.faint; font-size: 10px; }
-                    add-ta := TouchArea { clicked => { root.add-insert(); } mouse-cursor: pointer; } }
-            }
+        // The inserts: three slots the size of the board's faceplates (136 x 28 art, scaled to
+        // the strip). More than three share the same room. An empty slot is a dark recess; the
+        // first one adds an insert.
+        ins := Rectangle {
+            property <length> slot-h: (self.width) / 4.6;
+            property <int> n: d.plugs.length;
+            property <length> each: n <= 3 ? slot-h : (3 * slot-h + 6px - (n - 1) * 3px) / n;
+            height: 3 * slot-h + 6px; clip: true;
+            for pl[k] in d.plugs: Faceplate { x: 0; y: k * (ins.each + 3px); width: parent.width; height: ins.each; p: pl;
+                open => { root.open-plug(k); } menu => { root.insert-menu(k); } move-by(dd) => { root.insert-move(k, dd); } bypass => { root.insert-bypass(k); } }
+            for e in max(0, 3 - ins.n): Rectangle { x: 0; y: (ins.n + e) * (ins.slot-h + 3px); width: parent.width; height: ins.slot-h;
+                border-radius: 4px; background: #0e1014; border-width: 1px; border-color: e == 0 && add-ta.has-hover ? Theme.line-strong : Theme.line;
+                if e == 0: Text { text: "+"; color: add-ta.has-hover ? Theme.text : Theme.faint; font-size: 14px; }
+                add-ta := TouchArea { enabled: e == 0; clicked => { root.add-insert(); } mouse-cursor: pointer; } }
+            if ins.n >= 3: TouchArea { x: parent.width - 14px; y: parent.height - 12px; width: 14px; height: 12px;
+                clicked => { root.add-insert(); } mouse-cursor: pointer;
+                Text { text: "+"; color: Theme.faint; font-size: 10px; } }
         }
         // Channel EQ: the strip's EQ curve over a frequency grid; a click opens it.
-        if !d.master: eq-r := Rectangle { height: 34px; border-radius: 5px;
-            background: #0f1d2e; border-width: 1px; border-color: eq-ta.has-hover ? #3b82f6 : #1e3a5f;
+        if !d.master: eq-r := Rectangle { height: ins.slot-h + 2px; border-radius: 4px;
+            background: @linear-gradient(180deg, #1c2f4a 0%, #142238 100%);
+            border-width: 1px; border-color: eq-ta.has-hover ? #3b82f6 : #2b4a72;
             clip: true;
-            for gx in [0.2, 0.4, 0.6, 0.8]: Rectangle { x: parent.width * gx; width: 1px; background: #ffffff0c; }
-            Rectangle { y: parent.height / 2; height: 1px; background: #ffffff12; }
-            if d.eq-path != "": Path { x: 54px; width: parent.width - 58px; height: parent.height; viewbox-width: 1000; viewbox-height: 250;
-                commands: d.eq-path; stroke: #60a5fa; stroke-width: 1.4px; }
-            Rectangle { x: 5px; y: 4px; width: 18px; height: 4px; border-radius: 2px; background: d.eq-path != "" ? #3b82f6 : #334155; }
-            Text { x: 5px; y: 12px; text: "Channel EQ"; color: Theme.text; font-size: 9.5px; }
+            // The graph: a darker well on the right with a grid, the curve filled under it.
+            gw := Rectangle { x: parent.width * 0.38; y: 3px; width: parent.width * 0.62 - 3px; height: parent.height - 6px;
+                border-radius: 2px; background: #0d1a2c; clip: true;
+                for gx in [0.25, 0.5, 0.75]: Rectangle { x: parent.width * gx; width: 1px; background: #ffffff10; }
+                for gy in [0.33, 0.66]: Rectangle { y: parent.height * gy; height: 1px; background: #ffffff10; }
+                if d.eq-path != "": Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: 250;
+                    commands: d.eq-path + " L 1000 250 L 0 250 Z"; fill: #3b82f640; }
+                if d.eq-path != "": Path { width: parent.width; height: parent.height; viewbox-width: 1000; viewbox-height: 250;
+                    commands: d.eq-path; stroke: #7cb4ff; stroke-width: 1.3px; }
+            }
+            Rectangle { x: 6px; y: 4px; width: 16px; height: 4px; border-radius: 2px; background: d.eq-path != "" ? #3b82f6 : #334155; }
+            Text { x: 6px; y: parent.height - self.preferred-height - 4px; text: "Channel EQ"; color: Theme.text; font-size: 10px; }
             eq-ta := TouchArea { clicked => { root.eq-clicked(); } mouse-cursor: pointer; }
         }
         // Sends: the bus name and its level dial. Right-click a dial removes the send; drag
         // the name up or down to reorder; P toggles pre-fader.
         // Sends, and where the strip goes (its output) on the same line.
-        if !d.master: HorizontalLayout { height: 16px; spacing: 4px;
-            Text { text: "Sends"; color: Theme.text; font-size: 11px; vertical-alignment: center; }
-            Rectangle { width: 16px; border-radius: 3px; background: sadd-ta.has-hover ? Theme.control-hi : transparent;
-                Text { text: "+"; color: Theme.muted; font-size: 11px; }
+        // Sends (the + appears under the pointer). The output is on the name plate (right-click).
+        if !d.master: sh := Rectangle { height: 16px;
+            Text { x: 0; text: "Sends"; color: Theme.text; font-size: 12px; vertical-alignment: center; height: parent.height; }
+            Rectangle { x: parent.width - 16px; width: 16px; border-radius: 3px; background: sadd-ta.has-hover ? Theme.control-hi : transparent;
+                Text { text: "+"; color: sadd-ta.has-hover ? Theme.text : Theme.muted.with-alpha(0.35); font-size: 12px; }
                 sadd-ta := TouchArea { clicked => { root.add-send(); } mouse-cursor: pointer; } }
-            Rectangle { horizontal-stretch: 1; }
-            out-r := Rectangle { width: min(out-t.preferred-width + 18px, 76px); border-radius: 3px; background: out-ta.has-hover ? Theme.control-hi : transparent;
-                out-t := Text { x: 3px; width: parent.width - 14px; text: d.out-name; color: Theme.muted; font-size: 9.5px; overflow: elide; vertical-alignment: center; height: parent.height; }
-                Icon { x: parent.width - 11px; name: "chev-down"; width: 9px; height: 9px; y: 4px; }
-                out-ta := TouchArea { clicked => { root.slot-clicked(2, out-r.absolute-position.x, out-r.absolute-position.y, out-r.width, out-r.height); } mouse-cursor: pointer; } }
         }
-        if !d.master: Rectangle { height: d.sends.length > 1 ? 2 * 24px + 2px : 24px; clip: true;
+        if !d.master: Rectangle { height: d.sends.length > 1 ? 2 * 26px + 2px : 26px; clip: true;
             VerticalLayout { spacing: 2px; alignment: start;
                 if d.sends.length == 0: Rectangle { height: 22px; border-radius: 5px; border-width: 1px; border-color: Theme.line;
                     Text { x: 8px; text: "No sends"; color: Theme.faint; font-size: 10px; vertical-alignment: center; height: parent.height; }
                     TouchArea { clicked => { root.add-send(); } mouse-cursor: pointer; } }
-                for sv[k] in d.sends: HorizontalLayout { height: 24px; spacing: 5px;
+                for sv[k] in d.sends: HorizontalLayout { height: 26px; spacing: 8px;
                     Rectangle { horizontal-stretch: 1; height: 22px; y: 1px; border-radius: 5px; background: Theme.control; border-width: 1px; border-color: Theme.line-strong;
                         property <length> press-y;
                         Text { x: 8px; width: parent.width - 26px; height: parent.height; text: sv.name; color: Theme.text; font-size: 11px; vertical-alignment: center; overflow: elide; }
@@ -713,7 +767,7 @@ component Strip inherits Rectangle {
                                 root.send-reorder(k, self.mouse-y > parent.press-y ? 1 : -1); parent.press-y = self.mouse-y; } } }
                         TouchArea { x: parent.width - 18px; width: 16px; clicked => { root.send-pre(k); } mouse-cursor: pointer; }
                     }
-                    SendKnob { value: sv.level; y: 1px;
+                    SendKnob { value: sv.level; y: -2px;
                         changed(v) => { root.send-moved(k, v); }
                         released => { root.send-released(k); }
                         right-clicked => { root.send-remove(k); } }
@@ -734,12 +788,9 @@ component Strip inherits Rectangle {
                 grp-ta := TouchArea { clicked => { root.slot-clicked(3, grp-r.absolute-position.x, grp-r.absolute-position.y, grp-r.width, grp-r.height); } mouse-cursor: pointer; } }
         }
         PanScope { d: d; mix: root.mix; moved(v) => { root.pan-moved(v); } released => { root.pan-released(); } }
-        // Level | peak (or pan while panning), as the board's "-3.2 | 0.0".
-        Rectangle { height: 22px; border-radius: 5px; background: Theme.ground; border-width: 1px; border-color: Theme.line;
-            Rectangle { x: parent.width / 2; y: 4px; width: 1px; height: parent.height - 8px; background: Theme.line-strong; }
-            Text { x: 0; width: parent.width / 2; horizontal-alignment: center; text: d.vol-text; color: Theme.text; font-size: 11.5px; font-family: Theme.mono; }
-            Text { x: parent.width / 2; width: parent.width / 2; horizontal-alignment: center; text: d.pk-text;
-                color: d.pk-text == "" ? Theme.faint : Theme.text; font-size: 11.5px; font-family: Theme.mono; }
+        // Level | peak, as the board's "-3.2 | 0.0".
+        Rectangle { height: 22px; border-radius: 4px; background: #0e1014; border-width: 1px; border-color: Theme.line;
+            Text { text: d.vol-text + "  |  " + (d.pk-text == "" ? "—" : d.pk-text); color: Theme.text; font-size: 12px; }
         }
         fader-area := Rectangle {
             vertical-stretch: 1;
@@ -748,45 +799,43 @@ component Strip inherits Rectangle {
             property <length> travel: self.height - 30px;
             // A narrow strip (the inspector's pair) drops the scale and slims the meters.
             property <bool> narrow: self.width < 110px;
-            property <length> sx: 4px;            // the scale
-            property <length> fx: narrow ? 6px : 30px;           // the fader track's x
-            property <length> mx: self.width - (narrow ? 38px : 52px);  // the meters' x
+            property <length> sx: 2px;            // the scale
+            property <length> fx: narrow ? 6px : 34px;           // the fader track's x
+            property <length> mx: self.width - (narrow ? 38px : 54px);  // the meters' x
             property <length> mw: narrow ? 7px : 10px;
-            for m in [{t:"+6", f:1.0}, {t:"+3", f:0.89}, {t:"0", f:0.78}, {t:"-6", f:0.66}, {t:"-10", f:0.59}, {t:"-15", f:0.51}, {t:"-20", f:0.44}, {t:"-30", f:0.31}, {t:"-40", f:0.2}, {t:"-50", f:0.12}, {t:"-∞", f:0.0}]: Text {
+            property <float> u: root.f2u(d.fader);     // 0 at +6 (top) .. 1 at -inf
+            for m[k] in ["+6", "+3", "0", "-3", "-6", "-10", "-15", "-20", "-30", "-40", "-50", "-∞"]: Text {
                 visible: !fader-area.narrow;
-                x: sx; y: top + travel * (1 - m.f) - 6px; width: 20px; text: m.t; font-size: 9px;
-                color: m.t == "0" ? Theme.text : Theme.muted; horizontal-alignment: right; }
-            // The track: a slot with tick marks either side.
+                x: sx; y: top + travel * k / 11 - 6px; width: 24px; text: m; font-size: 10px;
+                color: Theme.muted; horizontal-alignment: right; }
             Rectangle { x: fx + 9px; y: top - 4px; width: 4px; height: travel + 8px; border-radius: 2px; background: #050608; border-width: 1px; border-color: Theme.line-strong; }
-            for m in [1.0, 0.89, 0.78, 0.72, 0.66, 0.59, 0.51, 0.44, 0.31, 0.2, 0.12, 0.0]: Rectangle {
-                x: fx; y: top + travel * (1 - m); width: 22px; height: 1px; background: #ffffff10; }
-            Rectangle { x: fx + 10px; y: top + travel * (1 - d.fader); width: 2px; height: travel * d.fader; background: d.colour.with-alpha(0.55); }
+            for k in 12: Rectangle { x: fx + 3px; y: top + travel * k / 11; width: 16px; height: 1px; background: #ffffff12; }
             // The cap: the pack's sculpted fader cap with its lit line.
-            Image { x: fx - 5px; y: top + travel * (1 - d.fader) - 10px; width: 32px; height: 20px;
+            Image { x: fx - 5px; y: top + travel * fader-area.u - 10px; width: 32px; height: 20px;
                 source: @image-url("img/blackmode/master/fader_cap.png"); image-fit: fill; }
             TouchArea {
                 x: fx - 8px; width: 40px;
                 mouse-cursor: ns-resize;
                 property <float> start;
                 pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) { self.start = d.fader; }
+                    if (e.kind == PointerEventKind.down) { self.start = fader-area.u; }
                     if (e.kind == PointerEventKind.up) { root.fader-released(); }
                 }
                 moved => {
                     if (self.pressed) {
-                        root.fader-moved(max(0.0, min(1.0, self.start - (self.mouse-y - self.pressed-y) / travel)));
+                        root.fader-moved(root.u2f(self.start + (self.mouse-y - self.pressed-y) / travel));
                     }
                 }
                 double-clicked => { root.fader-moved(0.78); root.fader-released(); }
             }
-            // GR | L | R, in the pack's dark meter well.
-            Rectangle { x: mx - 4px; y: top - 6px; width: narrow ? 36px : 48px; height: travel + 12px; border-radius: 4px; background: #08090c; border-width: 1px; border-color: Theme.line; }
-            Text { x: mx - 2px; y: 0; width: mw + 4px; horizontal-alignment: center; text: "GR"; font-size: narrow ? 7.5px : 9px; color: Theme.muted; }
-            Text { x: mx + mw + 4px; y: 0; width: mw; horizontal-alignment: center; text: d.mono ? "M" : "L"; font-size: 9px; color: Theme.muted; }
-            if !d.mono: Text { x: mx + mw * 2 + 8px; y: 0; width: mw; horizontal-alignment: center; text: "R"; font-size: 9px; color: Theme.muted; }
+            // GR, then L | R, as the board: separate amber GR column, the stereo pair beside it.
+            Text { x: mx - 2px; y: 0; width: mw + 4px; horizontal-alignment: center; text: "GR"; font-size: narrow ? 7.5px : 10px; color: Theme.muted; }
+            Text { x: mx + mw + 6px; y: 0; width: (d.mono ? mw * 2 + 4px : mw * 2 + 4px); horizontal-alignment: center; text: d.mono ? "M" : "L | R"; font-size: narrow ? 7.5px : 10px; color: Theme.muted; }
+            Rectangle { x: mx; y: top - 2px; width: mw; height: travel + 4px; border-radius: 2px; background: #08090c; border-width: 1px; border-color: Theme.line; }
+            Rectangle { x: mx + mw + 6px; y: top - 2px; width: mw * 2 + 4px; height: travel + 4px; border-radius: 2px; background: #08090c; border-width: 1px; border-color: Theme.line; }
             MeterBar { x: mx + 1px; y: top; width: mw - 2px; height: travel; level: d.grv; gr: true; }
-            MeterBar { x: mx + mw + 4px; y: top; width: d.mono ? mw * 2 + 4px : mw; height: travel; level: d.l; }
-            if !d.mono: MeterBar { x: mx + mw * 2 + 8px; y: top; width: mw; height: travel; level: d.r; }
+            MeterBar { x: mx + mw + 7px; y: top; width: d.mono ? mw * 2 + 2px : mw - 1px; height: travel; level: d.l; }
+            if !d.mono: MeterBar { x: mx + mw * 2 + 10px; y: top; width: mw - 1px; height: travel; level: d.r; }
         }
         // Stereo/mono (the link button), Mute, Solo (Bounce on the master).
         HorizontalLayout { height: 24px; spacing: 6px;
@@ -814,6 +863,10 @@ component Strip inherits Rectangle {
                 // Drag the plate sideways to move the strip, as in the egui mixer (Q35).
                 moved => { if (self.pressed && !d.master) { name-plate.drag-dx = self.mouse-x - self.pressed-x; } }
                 pointer-event(e) => {
+                    // Right-click: where the strip goes (its output), as Logic's Output slot.
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !d.master) {
+                        root.slot-clicked(2, name-plate.absolute-position.x, name-plate.absolute-position.y, name-plate.width, name-plate.height);
+                    }
                     if (e.kind == PointerEventKind.up) {
                         if (abs(name-plate.drag-dx) > 40px) { root.reorder(round(name-plate.drag-dx / root.pitch)); }
                         name-plate.drag-dx = 0;
@@ -843,7 +896,7 @@ component Strip inherits Rectangle {
     if np-ta.has-hover: Rectangle {
         x: 2px; y: name-plate.y - 24px; width: parent.width - 4px; height: 20px; border-radius: 5px;
         background: Theme.raised; border-width: 1px; border-color: Theme.line-strong;
-        Text { width: parent.width - 8px; text: d.kind-text != "" ? d.full-name + " · " + d.kind-text : d.full-name; color: Theme.text; font-size: 10px; horizontal-alignment: center; overflow: elide; }
+        Text { width: parent.width - 8px; text: d.full-name + " → " + d.out-name; color: Theme.text; font-size: 10px; horizontal-alignment: center; overflow: elide; }
     }
     // Insert menu: an overlay over the strip, so opening it never shifts the fader.
     if d.menu-slot >= 0: TouchArea { clicked => { root.insert-action(d.menu-slot, -1); } }
@@ -1082,6 +1135,8 @@ export component MainWindow inherits Window {
     // The mixer docks under the tracks like the editors and resizes from its top edge (drag it up
     // to fill the window, down to leave room for the tracks).
     in-out property <bool> mixer-full: false;
+    // The mixer's strip pitch: the board's 184 px strips when they fit, never under 166 px.
+    property <length> strip-pitch: max(166px, min(194px, (root.width - 40px) / max(1, root.strips.length)));
     in property <[string]> lib-categories;
     in property <[string]> lib-patches;
     in property <int> lib-cat: -1;
@@ -1214,7 +1269,19 @@ export component MainWindow inherits Window {
                     // The LCD is the egui one (embed.rs draws it here, editable as before).
                     lcd-slot := Rectangle { y: 5px; width: root.lcd-w; height: 44px; }
                 }
-                HorizontalLayout { spacing: 8px; alignment: end; horizontal-stretch: 1;
+                // The full mixer's bar carries the mixer's global pills (the Black Mode mixer board).
+                if root.mixer-full && root.show-mixer && root.dock == 0: HorizontalLayout { spacing: 6px; alignment: end; horizontal-stretch: 1;
+                    GPill { y: 13px; label: "Mute All"; on: root.mute-all-on; lit: #d97706; clicked => { root.mute-all(); } }
+                    GPill { y: 13px; label: "Solo All"; on: root.solo-all-on; lit: #ca8a04; clicked => { root.solo-all(); } }
+                    GPill { y: 13px; label: "Bypass"; on: root.bypass-all-on; lit: #2563eb; clicked => { root.bypass-all(); } }
+                    GPill { y: 13px; label: "Disable"; on: root.disable-all-on; lit: #dc2626; clicked => { root.disable-all(); } }
+                    GPill { y: 13px; label: "Stereo Field"; on: root.show-field; lit: #0891b2; clicked => { root.show-field = !root.show-field; } }
+                    GPill { y: 13px; label: "Groups"; lit: #7c3aed; clicked => { root.open-groups(); } }
+                    Pod { y: 11px;
+                        TBtn { icon: "close"; tip: "Back to the tracks"; clicked => { root.mixer-full = false; } }
+                    }
+                }
+                if !(root.mixer-full && root.show-mixer && root.dock == 0): HorizontalLayout { spacing: 8px; alignment: end; horizontal-stretch: 1;
                     if root.has-import-report: Pill { label: "Import Report"; y: 12px; tint: Theme.warn; on: true; clicked => { root.open-import-report(); } }
                     // The look, compact (the full list is in Settings > Appearance).
                     look-pill := Rectangle { width: root.compact ? 70px : 86px; height: 28px; y: 13px; border-radius: 6px; background: lk-ta.has-hover ? Theme.control-hi : Theme.control; border-width: 1px; border-color: Theme.line-strong;
@@ -1253,7 +1320,8 @@ export component MainWindow inherits Window {
             border-width: 1px; border-color: Theme.line;
             clip: true;
             VerticalLayout {
-                Rectangle { height: 46px;
+                // The full mixer (the Black Mode board) has no title row: its pills are on the top bar.
+                if !(root.mixer-full && root.dock == 0): Rectangle { height: 46px;
                     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
                     HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 6px;
                         Text { text: ["Mixer", "Editors"][min(root.dock, 1)];
@@ -1294,11 +1362,11 @@ export component MainWindow inherits Window {
                 mix-flick := Flickable {
                     interactive: false;
                     x: 0; y: 0; width: parent.width; height: parent.height - 16px;
-                    viewport-width: root.strips.length * 166px + 20px;
+                    viewport-width: root.strips.length * root.strip-pitch + 20px;
                     // A short window scrolls the strips instead of cutting their faders off.
                     viewport-height: max(self.height, 600px);
                     for s[i] in root.strips: Strip {
-                        x: 10px + i * 166px; y: 10px; height: mix-flick.content-height - 20px; pitch: 166px;
+                        x: 10px + i * root.strip-pitch; y: 10px; height: mix-flick.content-height - 20px; pitch: root.strip-pitch; width: root.strip-pitch - 10px;
                         d: s; selected: s.index == root.selected; mix: root.strips;
                         fader-moved(v) => { root.fader-moved(s.index, v); }
                         fader-released => { root.fader-released(s.index); }
