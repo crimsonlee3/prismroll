@@ -8573,14 +8573,33 @@ mod drop_preview {
         // The length is in bars; the timeline is in quarter notes, and bars can change length.
         let bar0 = (target.bar.saturating_sub(1)) as f64;
         let len_beats = p.bar_to_beats(bar0 + len_bars) - p.bar_to_beats(bar0);
-        let x0 = x_of(target.beat);
-        let x1 = x_of(target.beat + len_beats).max(x0 + 2.0);
+        // The ghost glides to the slot under the mouse (Traven: a smoother drop that shows
+        // where the file lines up), rather than jumping row to row.
+        let ctx = g.ctx();
+        let x0_snap = x_of(target.beat);
+        let w = x_of(target.beat + len_beats).max(x0_snap + 2.0) - x0_snap;
+        let x0 = ctx.animate_value_with_time(egui::Id::new("drop_ghost_x"), x0_snap, 0.07);
+        let y = ctx.animate_value_with_time(egui::Id::new("drop_ghost_y"), y, 0.07);
+        let x1 = x0 + w;
+        let accent = Color32::from_rgb(0x7e, 0xf0, 0xc0);
+        // The whole target row lit faintly, and a line down the lanes at the bar it lands on,
+        // with the bar number at the top.
+        let band = Rect::from_min_size(pos2(lanes.left(), y), vec2(lanes.width(), base_h)).intersect(lanes);
+        g.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(0x7e, 0xf0, 0xc0, 14));
+        if (lanes.left()..=lanes.right()).contains(&x0_snap) {
+            g.line_segment(
+                [pos2(x0_snap, lanes.top()), pos2(x0_snap, lanes.bottom())],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7e, 0xf0, 0xc0, 150)),
+            );
+            let tag = Rect::from_min_size(pos2(x0_snap + 2.0, lanes.top() + 2.0), vec2(44.0, 16.0));
+            g.rect_filled(tag, 3.0, accent);
+            g.text(tag.center(), Align2::CENTER_CENTER, format!("{} {}", tr("Bar"), target.bar), FontId::proportional(10.0), Color32::from_rgb(0x06, 0x24, 0x18));
+        }
         let rect =
             Rect::from_min_max(pos2(x0, y + 1.0), pos2(x1, y + base_h - 1.0)).intersect(lanes);
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
-        let accent = Color32::from_rgb(0x7e, 0xf0, 0xc0);
         g.rect_filled(
             rect,
             3.0,

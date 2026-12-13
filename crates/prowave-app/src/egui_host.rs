@@ -36,7 +36,23 @@ pub struct PassOut {
     pub close: bool,
 }
 
+/// A file dropped on the window from Finder / Explorer (egui reads only its path).
+#[derive(Debug)]
+struct DroppedPath(std::path::PathBuf);
+
+impl egui::DroppedFile for DroppedPath {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
 pub struct EguiHost {
+    /// Files being dragged over the window from the system, and files just dropped on it.
+    pub hovered_files: Vec<std::path::PathBuf>,
+    pub dropped_files: Vec<std::path::PathBuf>,
     pub ctx: egui::Context,
     textures: HashMap<TextureId, Tex>,
     events: Vec<Event>,
@@ -63,6 +79,8 @@ impl EguiHost {
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
         Self {
+            hovered_files: Vec::new(),
+            dropped_files: Vec::new(),
             ctx,
             textures: HashMap::new(),
             events: Vec::new(),
@@ -237,6 +255,15 @@ impl EguiHost {
             time: Some(self.start.elapsed().as_secs_f64()),
             focused: true,
             events: std::mem::take(&mut self.events),
+            hovered_files: self
+                .hovered_files
+                .iter()
+                .map(|p| egui::HoveredFile { path: Some(p.clone()), mime: String::new() })
+                .collect(),
+            dropped_files: std::mem::take(&mut self.dropped_files)
+                .into_iter()
+                .map(|p| std::sync::Arc::new(DroppedPath(p)) as egui::DroppedFileHandle)
+                .collect(),
             max_texture_side: Some(8192),
             ..Default::default()
         };

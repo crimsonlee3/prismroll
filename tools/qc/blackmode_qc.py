@@ -74,6 +74,12 @@ def code_checks():
     check("Q8 COMP | EQ one segmented pill", "ce-row := Rectangle" in sl)
     check("Q8 power dot on the plate's left", "x: 3px; y: big ? 2px" in sl)
     check("Q8 inspector compact strips", "compact: true;" in sl)
+    # Q10 moving things in.
+    check("Q10 plug-ins move under the mouse while dragged (live gap, edge scroll)", "ins.drag-k" in sl and "fn edge-nudge" in sl.replace("function edge-nudge", "fn edge-nudge"))
+    check("Q10 plug-in drag measured in window coordinates", "start-y = self.absolute-position.y + self.mouse-y" in sl)
+    check("Q10 Finder / Explorer drops reach the egui layer", "E::DroppedFile(p)" in ui and "host.dropped_files.extend" in ui)
+    tracks = read(os.path.join(APP, "src/tracks_area.rs"))
+    check("Q10 file drop ghost glides and marks the bar", "drop_ghost_x" in tracks)
     # Own art only: no original brand names in the minis' file names.
     minis = os.listdir(os.path.join(APP, "ui/slint/img/blackmode/mini_faceplates"))
     check("Q9 no original product names on minis", not any("1176" in m or "la-2a" in m.lower() for m in minis))
@@ -98,7 +104,7 @@ def ui_checks():
 
     def differs(a, b, box, min_px=40):
         d = ImageChops.difference(a.crop(box), b.crop(box)).convert("L").point(lambda v: 255 if v > 24 else 0)
-        return sum(1 for v in d.getdata() if v) >= min_px
+        return sum(1 for v in d.tobytes() if v) >= min_px
 
     def click(px, py, button=1):
         x("mousemove", px, py); time.sleep(0.4); x("mousemove", px + 1, py); time.sleep(0.3); x("click", button)
@@ -151,6 +157,13 @@ def ui_checks():
         time.sleep(1); b = shot("inserts-50-scrolled")
         check("U7 50 inserts scroll", differs(a, b, (25, 170, 190, 290)))
     session({**full, "PROWAVE_SLINT_MANY": "50"}, many)
+
+    def reorder():
+        a = shot("reorder-before")
+        up = drag(107, 189, 107, 235, 6); time.sleep(0.4); b = shot("reorder-mid-drag"); up(); time.sleep(1.2); c = shot("reorder-after")
+        check("U10 a held plug-in moves with the mouse", differs(a, b, (25, 170, 190, 290)))
+        check("U10 the drop reorders the inserts", differs(a, c, (25, 170, 190, 210)))
+    session({**full, "PROWAVE_SLINT_MANY": "12"}, reorder)
 
     def inspector():
         a = shot("inspector")

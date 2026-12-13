@@ -45,6 +45,8 @@ Rules:
 | Q7 | **Key:** click the KEY cell to pick from 24 keys. | Q7, U4 |
 | Q7 | **Pro Wave menu › Settings…** | Q7 |
 | Q8 | **Look:** COMP \| EQ is one split pill. The power dot is on the plate's left. Inspector strips are compact (EQ / AUDIO FX / SENDS). The fader scale is 9 px and thins out when the fader is short. Light look has no pure white. | Q8 ×4 |
+| Q10 | **Moving plug-ins:** the held plate follows the mouse (lifted, outlined, shadow), the others slide aside to show where it will land, and the list scrolls by itself near the top or bottom edge, as in Logic or LUNA. The drag is measured in window coordinates, because the plate moves under the mouse. | Q10 ×2, U10 ×2 |
+| Q10 | **Finder / Explorer drops:** files dragged in from the system reach the Tracks area (winit `HoveredFile`/`DroppedFile` → egui). The drop ghost glides, lights the target row and marks the bar with a line and a tag. | Q10 ×2 |
 | Q9 | Our own art only: no original product names on panels or minis. | Q9 |
 
 ## C. Still open from Traven's list (2026-12-13 20:00)
@@ -55,7 +57,8 @@ Rules:
 - [ ] Playlist track rename: make the double-click area the whole name row.
 - [ ] Inspector right strip should follow the send you click (show that bus's Aux), as Logic does.
 - [ ] "Create Track" for a bus, so it shows in the playlist.
-- [ ] Plug-in headers from Gemini: Google Drive › `ProWave_plugin_header_pack.zip`. Apply to every stock face and to third-party plug-in windows.
+- [ ] Plug-in headers from Gemini. The `ProWave_Plugin_Header_Pack.zip` in the Pro Wave rack folder (uploaded 2026-12-13 19:22) held the old Black Mode UI pack, not headers. Traven reports Gemini says `16_ProWave_rack › ProWave_plugin_header_pack.zip` has them; look there first. Apply to every stock face and to third-party plug-in windows.
+- [ ] On the Mac, winit sends no pointer moves during a system file drag, so a Finder drop lands where the pointer entered. If that's a problem, track the position from `HoveredFile` and the next `CursorMoved`.
 - [ ] Arrange and piano roll rebuilt in Slint (see `BLACKMODE-V3-HANDOFF.md` §3).
 - [ ] Gemini mini fixes: Noise Gate "RELEAS", Colour Verb "W".
 

@@ -270,6 +270,10 @@ component Faceplate inherits Rectangle {
     callback menu();
     callback bypass();
     callback move-by(int);
+    // While the plate is held and moved: how far from where it was pressed (the strip moves it
+    // under the mouse, as Logic and LUNA do), and when it is let go.
+    callback drag-to(length);
+    callback drag-end();
     in property <color> tint;
     callback open;
     height: 30px;
@@ -393,17 +397,17 @@ component Faceplate inherits Rectangle {
                 if (e.button == PointerEventButton.right) {
                     root.menu();
                 } else {
-                    start-y = self.mouse-y;
+                    // In window coordinates: the plate itself moves under the mouse while held.
+                    start-y = self.absolute-position.y + self.mouse-y;
                     dy = 0px;
                     dragged = false;
                 }
             }
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
                 if (dragged) {
-                    let steps = round(dy / max(root.height, 1px));
                     dragged = false;
                     dy = 0px;
-                    if (steps != 0) { root.move-by(steps); }
+                    root.drag-end();
                 } else {
                     root.open();
                 }
@@ -411,20 +415,14 @@ component Faceplate inherits Rectangle {
         }
         moved => {
             if (self.pressed) {
-                dy = self.mouse-y - start-y;
+                dy = self.absolute-position.y + self.mouse-y - start-y;
                 if (abs(dy) > 6px) { dragged = true; }
+                if (dragged) { root.drag-to(dy); }
             }
         }
     }
-    // While it is held: the plate is outlined and an arrow says how far it will go.
-    if drag-ta.dragged: Rectangle {
-        border-radius: 5px; border-width: 1.5px; border-color: #6ea8ff; background: #6ea8ff22;
-        Text {
-            text: (drag-ta.dy > 0 ? "▼ " : "▲ ") + abs(round(drag-ta.dy / max(root.height, 1px)));
-            color: #dfe4ec; font-size: 9px; font-weight: 700;
-            horizontal-alignment: center; vertical-alignment: center;
-        }
-    }
+    // While it is held: lifted, with an outline (the strip moves it with the mouse).
+    if drag-ta.dragged: Rectangle { border-radius: 5px; border-width: 1.5px; border-color: #6ea8ff; background: #6ea8ff18; }
     // Power: one click bypasses the insert (lit green when it plays), as on the original strip.
     // The power dot: shown while the plate is under the pointer or the insert is bypassed
     // (the board's plates carry no dot of their own).
@@ -787,7 +785,24 @@ component Strip inherits Rectangle {
             property <length> view: max(0px, min(self.over, self.off));
             property <bool> scrolls: self.over > 0.5px;
             property <int> last-n: 0;
+            // A plate being moved: which one, where it is (content pixels), and the slot it
+            // would land in. The others slide aside to show the gap; near the top or bottom
+            // edge the list scrolls by itself.
+            property <int> drag-k: -1;
+            property <length> drag-dy;
+            property <length> drag-view0;
+            property <length> drag-at: self.drag-k * self.pitch + self.drag-dy + (self.view - self.drag-view0);
+            property <int> drag-to: max(0, min(self.n - 1, round(self.drag-at / self.pitch)));
             height: 3 * self.pitch - 3px; clip: true;
+            function edge-nudge() {
+                if (!self.scrolls || self.drag-k < 0) { return; }
+                let y = self.drag-at - self.view;
+                if (y < self.pitch * 0.4) { self.off = max(0px, self.view - 6px); }
+                else if (y > self.height - self.slot-h - self.pitch * 0.4) { self.off = min(self.over, self.view + 6px); }
+            }
+            // Held still near an edge, it keeps scrolling.
+            edge-scroll := Timer { interval: 30ms; running: ins.drag-k >= 0;
+                triggered => { ins.edge-nudge(); } }
             changed n => {
                 // A new insert: show it (and the add slot under it).
                 if (self.n > self.last-n) { self.off = self.over; }
@@ -803,10 +818,29 @@ component Strip inherits Rectangle {
                     accept
                 }
             }
-            for pl[k] in d.plugs: Faceplate { x: 0; y: k * ins.pitch - ins.view; width: parent.width - (ins.scrolls ? 6px : 0px); height: ins.slot-h; p: pl;
+            for pl[k] in d.plugs: Faceplate { x: 0; width: parent.width - (ins.scrolls ? 6px : 0px); height: ins.slot-h; p: pl;
+                // Its slot, or (while another is moved) one up or down to open the gap.
+                property <int> slot: ins.drag-k < 0 || k == ins.drag-k ? k
+                    : (ins.drag-k < k && k <= ins.drag-to) ? k - 1
+                    : (ins.drag-to <= k && k < ins.drag-k) ? k + 1 : k;
+                // The held plate stays inside the list (the list scrolls under it at the edges).
+                y: k == ins.drag-k ? max(0px, min(ins.height - ins.slot-h, ins.drag-at - ins.view)) : self.slot * ins.pitch - ins.view;
+                animate y { duration: ins.drag-k >= 0 && k != ins.drag-k ? 120ms : 0ms; easing: ease-out; }
+                z: k == ins.drag-k ? 10 : 0;
+                drop-shadow-color: k == ins.drag-k ? #000000c0 : transparent; drop-shadow-blur: 10px; drop-shadow-offset-y: 3px;
                 visible: self.y + self.height > 0 && self.y < ins.height;
-                open => { root.open-plug(k); } menu => { root.insert-menu(k); } move-by(dd) => { root.insert-move(k, dd); } bypass => { root.insert-bypass(k); } }
-            for pl[k] in d.plugs: Text { visible: compact && self.y + self.height > 0 && self.y < ins.height; x: 0; y: k * ins.pitch - ins.view + ins.slot-h + 1px; width: parent.width - (ins.scrolls ? 6px : 0px); height: ins.name-h - 1px;
+                open => { root.open-plug(k); } menu => { root.insert-menu(k); } move-by(dd) => { root.insert-move(k, dd); } bypass => { root.insert-bypass(k); }
+                drag-to(dy) => {
+                    if (ins.drag-k != k) { ins.drag-k = k; ins.drag-view0 = ins.view; }
+                    ins.drag-dy = dy;
+                    ins.edge-nudge();
+                }
+                drag-end => {
+                    let to = ins.drag-to;
+                    ins.drag-k = -1; ins.drag-dy = 0;
+                    if (to != k) { root.insert-move(k, to - k); }
+                } }
+            for pl[k] in d.plugs: Text { visible: compact && ins.drag-k < 0 && self.y + self.height > 0 && self.y < ins.height; x: 0; y: k * ins.pitch - ins.view + ins.slot-h + 1px; width: parent.width - (ins.scrolls ? 6px : 0px); height: ins.name-h - 1px;
                 text: pl.name; color: pl.off ? Theme.faint : Theme.text; font-size: 9.5px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
             for e in max(0, ins.rows - ins.n): Rectangle { x: 0; y: (ins.n + e) * ins.pitch - ins.view; width: parent.width - (ins.scrolls ? 6px : 0px); height: ins.slot-h + ins.name-h;
                 visible: self.y + self.height > 0 && self.y < ins.height;

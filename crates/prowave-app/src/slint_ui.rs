@@ -2591,6 +2591,9 @@ thread_local! {
     static PARENT: std::cell::Cell<Option<slint::winit_030::winit::raw_window_handle::RawWindowHandle>> =
         const { std::cell::Cell::new(None) };
     /// The main window's place and size (physical pixels) and scale, for placing faces over it.
+    static DROP_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// (being dragged over the window, dropped) files from the system.
+    static FILE_DRAG: RefCell<(Vec<PathBuf>, Vec<PathBuf>)> = const { RefCell::new((Vec::new(), Vec::new())) };
     static MAIN_GEOM: std::cell::Cell<(i32, i32, u32, u32, f32)> = const { std::cell::Cell::new((0, 0, 1440, 900, 1.0)) };
 }
 
@@ -2613,6 +2616,24 @@ fn note_main(ui: &MainWindow) {
         if let Some(Some(h)) = w.with_winit_window(|ww| ww.window_handle().ok().map(|h| h.as_raw())) {
             PARENT.with(|p| p.set(Some(h)));
         }
+    }
+    // Files dragged in from Finder / Explorer: winit reports them on the window; they go to
+    // the egui layer (the Tracks area places them where they are dropped).
+    if !DROP_HOOK.with(|d| d.replace(true)) {
+        w.on_winit_window_event(|_, ev| {
+            use slint::winit_030::winit::event::WindowEvent as E;
+            match ev {
+                E::HoveredFile(p) => FILE_DRAG.with(|f| f.borrow_mut().0.push(p.clone())),
+                E::HoveredFileCancelled => FILE_DRAG.with(|f| f.borrow_mut().0.clear()),
+                E::DroppedFile(p) => FILE_DRAG.with(|f| {
+                    let mut f = f.borrow_mut();
+                    f.0.clear();
+                    f.1.push(p.clone());
+                }),
+                _ => {}
+            }
+            slint::winit_030::EventResult::Propagate
+        });
     }
     let (pos, size) = (w.position(), w.size());
     MAIN_GEOM.with(|g| g.set((pos.x, pos.y, size.width, size.height, w.scale_factor())));
@@ -6546,6 +6567,14 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
     let popup = &mut s.slot_popup;
     let widget = s.strip_widget.as_ref().map(|w| (w.strip, w.which, w.rect));
     let rects_before = s.overlay_rects.len();
+    FILE_DRAG.with(|f| {
+        let mut f = f.borrow_mut();
+        if !f.0.is_empty() || !f.1.is_empty() || !host.hovered_files.is_empty() {
+            host.mark_dirty();
+        }
+        host.hovered_files = f.0.clone();
+        host.dropped_files.extend(f.1.drain(..));
+    });
     let out = host.pass(|ui| {
         app.frame_ui(ui);
         if let Some(pop) = popup.as_mut() {
