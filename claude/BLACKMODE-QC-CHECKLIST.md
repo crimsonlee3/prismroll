@@ -68,6 +68,13 @@ Rules:
      - View size (scale the face: `place_face` with a factor)
      - HP / LP / MIX / HARM / OUT micro-knobs, DELTA, SC, oversampling, STEREO mode: these need engine parameters on every analog unit. They go on DeepSeek's list in section D.
 - [ ] On the Mac, winit sends no pointer moves during a system file drag, so a Finder drop lands where the pointer entered. If that's a problem, track the position from `HoveredFile` and the next `CursorMoved`.
+- [ ] **The rack (not built yet).** Gemini's art is in Drive › Kardeaa plug-in suite › `16_ProWave_Rack`:
+  - the target picture `reference_mockup_19_empty_FIXED.png` (Claude's fix of the stray square)
+  - `rack_header_blank_1x.png`
+  - the rack controls folder (`btn_rack_add_slot`, `btn_rack_bypass_on/off`, `btn_rack_autogain_on/off`, `toggle_rack_left/right`, `knob_rack_trim`)
+  - the 500-series reference mockups (`17_KA-1081-500`, `18_KA-1084-500`, `19_KA-1066-500`)
+
+  Build it in Slint as its own window or dock panel. Show a strip's Kardeaa inserts stacked as rack units, each with bypass, Auto Gain and trim, plus the "add slot" button. Every control must be wired (rack bypass = insert bypass, trim = the insert's in/out gain).
 - [ ] Arrange and piano roll rebuilt in Slint (see `BLACKMODE-V3-HANDOFF.md` §3).
 - [ ] Gemini mini fixes: Noise Gate "RELEAS", Colour Verb "W".
 
