@@ -18,7 +18,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 const MAX_BLOCK_FRAMES: usize = 8192;
-const GARBAGE_CAPACITY: usize = 32;
+/// How many retired state allocations can wait for the UI thread to free them.
+///
+/// The audio thread stops draining the command queue when this ring is full (it cannot free
+/// the state itself), so a small ring turns a busy project — many `SetSong`/`SetNotes`
+/// commands per second — into a stalled queue and rejected pushes. 32 was measured to be far
+/// too small on an imported 22-track project: 976–1,504 rejected commands per 20 s of playback,
+/// dropping to zero at 512 on the same material.
+const GARBAGE_CAPACITY: usize = 512;
 
 /// UI-side queue accounting: each accepted state replacement reserves one return slot.
 struct CommandQueue {
