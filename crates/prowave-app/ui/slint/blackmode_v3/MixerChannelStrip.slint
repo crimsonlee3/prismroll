@@ -1,0 +1,238 @@
+import { ProWaveTheme } from "prowave_theme.slint";
+
+export component MixerChannelStrip inherits Rectangle {
+    in property <string> channel_name: "Classic Electric";
+    in property <color> track_color: #22C55E;
+    in property <bool> is_selected: false;
+    in property <string> input_label: "E-Piano";
+    in property <string> send_label: "Bus 1";
+    in property <string> readout_text: "-3.2 | 0.0";
+
+    // Mini faceplates (pass any mini_faceplates/*_mini.png from assets_2x)
+    in property <image> fx_slot_1: @image-url("../assets_2x/mini_faceplates/15_ka-1073_mini.png");
+    in property <image> fx_slot_2: @image-url("../assets_2x/mini_faceplates/01_ka-2aplus_mini.png");
+    in property <bool> has_fx_1: true;
+    in property <bool> has_fx_2: true;
+
+    // Live telemetry (0.0 .. 1.0)
+    in-out property <float> fader_norm: 0.72;
+    in property <float> meter_gr: 0.18;
+    in property <float> meter_l: 0.68;
+    in property <float> meter_r: 0.64;
+
+    in-out property <bool> is_muted: false;
+    in-out property <bool> is_solo: false;
+    in-out property <bool> is_stereo: true;
+
+    width: 176px;
+    height: 676px;
+    background: ProWaveTheme.bg_panel;
+    border-width: root.is_selected ? 1.5px : 1px;
+    border-color: root.is_selected ? ProWaveTheme.accent_play_blue : ProWaveTheme.border_hairline;
+    border-radius: 4px;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        // Top color accent bar
+        Rectangle {
+            height: 3px;
+            background: root.track_color;
+            border-radius: 1.5px;
+        }
+
+        // Input / COMP / EQ status
+        Rectangle {
+            height: 22px;
+            background: ProWaveTheme.bg_control;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: ProWaveTheme.border_subtle;
+            Text { text: root.input_label; color: ProWaveTheme.text_primary; font-size: 11px; font-weight: 600; }
+        }
+
+        // Audio FX Mini Faceplate Slots
+        Text { text: "AUDIO FX"; color: ProWaveTheme.text_muted; font-size: 9px; font-weight: 700; }
+        Rectangle {
+            height: 28px;
+            background: ProWaveTheme.bg_obsidian;
+            border-radius: 3px;
+            clip: true;
+            if root.has_fx_1 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.fx_slot_1;
+                image-fit: cover;
+            }
+        }
+        Rectangle {
+            height: 28px;
+            background: ProWaveTheme.bg_obsidian;
+            border-radius: 3px;
+            clip: true;
+            if root.has_fx_2 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.fx_slot_2;
+                image-fit: cover;
+            }
+        }
+
+        // Sends row with brushed Send Knob
+        Text { text: "SENDS"; color: ProWaveTheme.text_muted; font-size: 9px; font-weight: 700; }
+        HorizontalLayout {
+            height: 28px;
+            spacing: 6px;
+            alignment: start;
+            Image {
+                width: 26px;
+                height: 26px;
+                source: @image-url("../assets_2x/mixer/knob_send.png");
+                image-fit: contain;
+            }
+            Rectangle {
+                height: 22px;
+                horizontal-stretch: 1;
+                background: ProWaveTheme.bg_control;
+                border-radius: 4px;
+                Text { text: root.send_label; color: ProWaveTheme.text_secondary; font-size: 10px; }
+            }
+        }
+
+        // Stereo Panning Oscilloscope / Goniometer
+        // Note: Bind live L/R vectorscope Path or RenderingNotifier buffer inside this box
+        Rectangle {
+            height: 92px;
+            background: transparent;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: @image-url("../assets_2x/mixer/goniometer_bg.png");
+                image-fit: contain;
+            }
+        }
+
+        // Numeric peak/LUFS readout
+        Rectangle {
+            height: 20px;
+            background: ProWaveTheme.bg_obsidian;
+            border-radius: 3px;
+            border-width: 1px;
+            border-color: ProWaveTheme.border_hairline;
+            Text {
+                text: root.readout_text;
+                color: ProWaveTheme.text_primary;
+                font-size: 11px;
+                font-weight: 700;
+            }
+        }
+
+        // Fader + 3-column GR | L | R Meter
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 8px;
+            alignment: center;
+
+            // Fader Track + Draggable Fader Cap
+            Rectangle {
+                width: 44px;
+                height: 220px;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: @image-url("../assets_2x/mixer/fader_track.png");
+                    image-fit: contain;
+                }
+                Image {
+                    x: (parent.width - 36px) / 2 + 6px;
+                    y: (parent.height - 24px) * (1.0 - root.fader_norm);
+                    width: 36px;
+                    height: 22px;
+                    source: @image-url("../assets_2x/mixer/fader_cap.png");
+                    image-fit: contain;
+                }
+                TouchArea {
+                    moved => {
+                        root.fader_norm = Math.clamp(1.0 - (self.mouse-y / parent.height), 0.0, 1.0);
+                    }
+                    clicked => {
+                        root.fader_norm = Math.clamp(1.0 - (self.mouse-y / parent.height), 0.0, 1.0);
+                    }
+                }
+            }
+
+            // GR | L | R Meter Housing
+            Rectangle {
+                width: 38px;
+                height: 220px;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: @image-url("../assets_2x/mixer/meter_gr_lr_bg.png");
+                    image-fit: fill;
+                }
+                // GR bar (top-down amber)
+                Rectangle {
+                    x: 6px; y: 16px; width: 6px;
+                    height: (parent.height - 24px) * root.meter_gr;
+                    background: ProWaveTheme.meter_amber;
+                    border-radius: 1px;
+                }
+                // L bar (bottom-up green)
+                Rectangle {
+                    x: 19px;
+                    y: parent.height - 8px - ((parent.height - 24px) * root.meter_l);
+                    width: 6px;
+                    height: (parent.height - 24px) * root.meter_l;
+                    background: ProWaveTheme.meter_green;
+                    border-radius: 1px;
+                }
+                // R bar (bottom-up green)
+                Rectangle {
+                    x: 28px;
+                    y: parent.height - 8px - ((parent.height - 24px) * root.meter_r);
+                    width: 6px;
+                    height: (parent.height - 24px) * root.meter_r;
+                    background: ProWaveTheme.meter_green;
+                    border-radius: 1px;
+                }
+            }
+        }
+
+        // Bottom OO | M | S
+        HorizontalLayout {
+            height: 22px;
+            spacing: 6px;
+            alignment: center;
+            Image {
+                width: 24px; height: 22px;
+                source: root.is_stereo ? @image-url("../assets_2x/mixer/btn_stereo_dual.png") : @image-url("../assets_2x/mixer/btn_stereo_mono.png");
+                TouchArea { clicked => { root.is_stereo = !root.is_stereo; } }
+            }
+            Image {
+                width: 24px; height: 22px;
+                source: root.is_muted ? @image-url("../assets_2x/mixer/btn_mute_on.png") : @image-url("../assets_2x/mixer/btn_mute_off.png");
+                TouchArea { clicked => { root.is_muted = !root.is_muted; } }
+            }
+            Image {
+                width: 24px; height: 22px;
+                source: root.is_solo ? @image-url("../assets_2x/mixer/btn_solo_on.png") : @image-url("../assets_2x/mixer/btn_solo_off.png");
+                TouchArea { clicked => { root.is_solo = !root.is_solo; } }
+            }
+        }
+
+        // Channel Name Badge
+        Rectangle {
+            height: 26px;
+            background: root.track_color;
+            border-radius: 4px;
+            Text {
+                text: root.channel_name;
+                color: #090A0D;
+                font-size: 11px;
+                font-weight: 700;
+            }
+        }
+    }
+}

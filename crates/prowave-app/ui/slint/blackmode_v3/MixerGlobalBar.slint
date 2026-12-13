@@ -1,0 +1,60 @@
+import { ProWaveTheme } from "prowave_theme.slint";
+
+component GlobalPill inherits Rectangle {
+    in property <image> off_img;
+    in property <image> on_img;
+    in-out property <bool> active: false;
+    callback toggled(bool);
+
+    width: 78px;
+    height: 24px;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.active ? root.on_img : root.off_img;
+        image-fit: contain;
+    }
+    TouchArea {
+        clicked => {
+            root.active = !root.active;
+            root.toggled(root.active);
+        }
+    }
+}
+
+export component MixerGlobalBar inherits Rectangle {
+    in-out property <bool> mute_all: false;
+    in-out property <bool> solo_all: false;
+    in-out property <bool> bypass_all: false;
+    in-out property <bool> disable_all: false;
+    in-out property <bool> stereo_field: false;
+    in-out property <bool> groups_open: false;
+
+    height: 36px;
+    background: ProWaveTheme.bg_surface;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: space-between;
+
+        Text {
+            text: "Mixer";
+            color: ProWaveTheme.text_primary;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: center;
+            GlobalPill { active <=> root.mute_all; off_img: @image-url("../assets_2x/mixer_global/pill_mute_all_off.png"); on_img: @image-url("../assets_2x/mixer_global/pill_mute_all_on.png"); }
+            GlobalPill { active <=> root.solo_all; off_img: @image-url("../assets_2x/mixer_global/pill_solo_all_off.png"); on_img: @image-url("../assets_2x/mixer_global/pill_solo_all_on.png"); }
+            GlobalPill { active <=> root.bypass_all; off_img: @image-url("../assets_2x/mixer_global/pill_bypass_all_off.png"); on_img: @image-url("../assets_2x/mixer_global/pill_bypass_all_on.png"); }
+            GlobalPill { active <=> root.disable_all; off_img: @image-url("../assets_2x/mixer_global/pill_disable_all_off.png"); on_img: @image-url("../assets_2x/mixer_global/pill_disable_all_on.png"); }
+            GlobalPill { active <=> root.stereo_field; off_img: @image-url("../assets_2x/mixer_global/pill_stereo_field_off.png"); on_img: @image-url("../assets_2x/mixer_global/pill_stereo_field_on.png"); }
+            GlobalPill { active <=> root.groups_open; off_img: @image-url("../assets_2x/mixer_global/pill_groups_off.png"); on_img: @image-url("../assets_2x/mixer_global/pill_groups_on.png"); }
+        }
+    }
+}

@@ -49,7 +49,7 @@ impl PaletteId {
         match self {
             Self::Dark => "Dark",
             Self::Light => "Light",
-            Self::Black => "Black",
+            Self::Black => "Black Mode",
             Self::Classic => "Pro Wave Classic",
             Self::Horizon => "Horizon",
         }
@@ -221,38 +221,49 @@ pub const LIGHT: Palette = Palette {
     shadow: rgba(255, 255, 255, 204),
 };
 
-/// The Black (night) palette: true black behind everything, so a tinted strip is all the colour
-/// there is. This is the palette the coloured mixer was drawn for.
+/// The Black (night) palette — "Black Mode": the flat, matte charcoal of Traven's Black Mode
+/// pack (`ProWave_BlackMode_Slint_UI_Pack/layout.json`, `theme_colors`, 2026-12-13), token for
+/// token where the pack names one. Logic's dark chrome with FL's coloured regions: solid track
+/// colours on the regions, the name plates and the region headers, everything else charcoal.
 pub const BLACK: Palette = Palette {
-    app: rgb(0x00, 0x00, 0x00),
-    bar: rgb(0x04, 0x04, 0x05),
-    panel: rgb(0x06, 0x06, 0x07),
-    raise_: rgb(0x0a, 0x0a, 0x0b),
-    ctrl: rgb(0x14, 0x14, 0x16),
-    ctrl_hi: rgb(0x1c, 0x1c, 0x20),
-    well: rgb(0x00, 0x00, 0x00),
-    hair: rgba(255, 255, 255, 15),
-    hair2: rgba(255, 255, 255, 26),
-    text: rgb(0xf2, 0xf4, 0xf8),
-    label: rgb(0x9a, 0xa2, 0xae),
-    dim: rgb(0x5c, 0x64, 0x70),
-    accent: rgb(0x5b, 0x9b, 0xff),
-    accent_text: rgb(0xcf, 0xe0, 0xff),
-    sel: rgba(91, 155, 255, 33),
+    // bg_obsidian
+    app: rgb(0x0c, 0x0d, 0x10),
+    // bg_surface (the transport and the bars)
+    bar: rgb(0x12, 0x14, 0x19),
+    // bg_panel
+    panel: rgb(0x18, 0x1b, 0x22),
+    raise_: rgb(0x1d, 0x21, 0x29),
+    // bg_control / bg_control_hover
+    ctrl: rgb(0x21, 0x25, 0x2e),
+    ctrl_hi: rgb(0x2a, 0x2f, 0x3b),
+    well: rgb(0x0a, 0x0b, 0x0e),
+    // border_hairline / border_subtle
+    hair: rgb(0x25, 0x29, 0x33),
+    hair2: rgb(0x31, 0x36, 0x44),
+    // text_primary / text_secondary / text_muted
+    text: rgb(0xf1, 0xf5, 0xf9),
+    label: rgb(0x94, 0xa3, 0xb8),
+    dim: rgb(0x64, 0x74, 0x8b),
+    // accent_play_blue
+    accent: rgb(0x25, 0x63, 0xeb),
+    accent_text: rgb(0xbf, 0xd4, 0xff),
+    sel: rgba(37, 99, 235, 46),
     hover: rgba(255, 255, 255, 9),
-    lane: rgb(0x03, 0x03, 0x04),
-    lane_alt: rgb(0x06, 0x06, 0x07),
-    lcd_top: rgb(0x00, 0x00, 0x00),
-    lcd_bottom: rgb(0x05, 0x05, 0x06),
-    region_a: 0.28,
-    region_h: 0.66,
-    region_txt: rgb(0x00, 0x00, 0x00),
-    slot: rgba(91, 155, 255, 41),
-    slot_bd: rgba(91, 155, 255, 87),
+    lane: rgb(0x13, 0x15, 0x1a),
+    lane_alt: rgb(0x16, 0x18, 0x1e),
+    lcd_top: rgb(0x0e, 0x10, 0x14),
+    lcd_bottom: rgb(0x12, 0x14, 0x19),
+    // Solid regions, as the pack's arrange board: the body is most of the track colour and
+    // the header all of it, with white names.
+    region_a: 0.62,
+    region_h: 0.96,
+    region_txt: rgb(0xff, 0xff, 0xff),
+    slot: rgba(37, 99, 235, 46),
+    slot_bd: rgba(37, 99, 235, 110),
     slot_e: rgba(255, 255, 255, 9),
-    read_text: rgb(0x5e, 0xe3, 0x9a),
-    monitor_text: rgb(0xff, 0xb5, 0x47),
-    shadow: rgba(255, 255, 255, 8),
+    read_text: rgb(0x34, 0xd3, 0x99),
+    monitor_text: rgb(0xf5, 0x9e, 0x0b),
+    shadow: rgba(255, 255, 255, 10),
 };
 
 /// **Pro Wave Classic**: the app's own look from before the design pass, recovered from git at
@@ -813,13 +824,14 @@ mod tests {
                 rgb(0x2f, 0x6f, 0xd8)
             )
         );
+        // Black is now Black Mode: the pack's bg_obsidian, text_primary and accent_play_blue.
         assert_eq!(
             (BLACK.app, BLACK.text, BLACK.accent),
-            (rgb(0, 0, 0), rgb(0xf2, 0xf4, 0xf8), rgb(0x5b, 0x9b, 0xff))
+            (rgb(0x0c, 0x0d, 0x10), rgb(0xf1, 0xf5, 0xf9), rgb(0x25, 0x63, 0xeb))
         );
         assert_eq!(
             (DARK.region_a, LIGHT.region_a, BLACK.region_a),
-            (0.30, 0.26, 0.28)
+            (0.30, 0.26, 0.62)
         );
         // Fixed colours are the same in every palette.
         assert_eq!(

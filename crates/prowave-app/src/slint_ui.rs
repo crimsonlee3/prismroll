@@ -1085,6 +1085,21 @@ fn kind_glyph(k: TrackKind) -> &'static str {
 }
 
 /// Which mini faceplate an insert gets: 0 EQ, 1 dynamics, 2 space, 3 modulation, 4 other.
+/// The Kardeaa face an insert wears, as the number of its mini faceplate in the Black Mode
+/// pack (`ui/slint/img/blackmode/mini_faceplates/NN_*_mini.png`, 1..=19), or 0 for an insert
+/// with no Kardeaa face (it is drawn as a text plate).
+fn plug_face(fx: &crate::model::Insert) -> i32 {
+    if fx.hosted != 0 {
+        return 0;
+    }
+    if fx.face > 0 {
+        return i32::from(fx.face);
+    }
+    crate::kardeaa::default_face(fx.kind)
+        .and_then(|f| f.parse::<i32>().ok())
+        .unwrap_or(0)
+}
+
 fn plug_kind(name: &str) -> i32 {
     let n = name.to_lowercase();
     if n.contains("eq") || n.contains("filter") || n.contains("pro-q") {
@@ -1547,6 +1562,7 @@ fn plugs_of(inserts: &[crate::model::Insert], hosted_name: impl Fn(u32) -> Optio
             };
             PlugData {
                 kind: plug_kind(&name),
+                face: plug_face(fx),
                 name: name.into(),
                 third,
                 off: fx.bypass,
@@ -1926,6 +1942,8 @@ macro_rules! apply_look_to {
     let (radius, gutter) = match id {
         crate::palette::PaletteId::Horizon => (14.0, 10.0),
         crate::palette::PaletteId::Classic => (4.0, 4.0),
+        // Black Mode: flat panels with small corners, close together (the pack's boards).
+        crate::palette::PaletteId::Black => (6.0, 6.0),
         _ => (12.0, 10.0),
     };
     th.set_radius(radius);
@@ -5684,6 +5702,12 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             ui.set_dock(n);
         }
     }
+    // `PROWAVE_SLINT_MIXER_FULL=1`: the mixer over the whole body, for the mixer board picture.
+    if std::env::var_os("PROWAVE_SLINT_MIXER_FULL").is_some() {
+        ui.set_dock(0);
+        ui.set_show_mixer(true);
+        ui.set_mixer_full(true);
+    }
     if std::env::var_os("PROWAVE_SLINT_NO_DOCK").is_some() {
         ui.set_show_mixer(false);
     }
@@ -6147,14 +6171,17 @@ fn slot_menu(
 fn overlay_layout(ui: &MainWindow, library: bool, inspector: bool) -> crate::embed::Layout {
     let w = ui.window().size().to_logical(ui.window().scale_factor());
     let (ww, wh) = (w.width, w.height);
-    let g = 10.0f32; // Theme.gutter
+    let g = ui.global::<Theme>().get_gutter(); // Theme.gutter (6 in Black Mode, 10 elsewhere)
     let mb = crate::embed::menubar_height();
-    let dock_h = ui.get_dock_h();
     let show = ui.get_show_mixer();
     let dock = ui.get_dock();
+    // The mixer over the whole body ("Full"): no tracks area under it.
+    let full = show && dock == 0 && ui.get_mixer_full();
     let dock_bottom = wh - g - 36.0 - g;
+    // main.slint's top bar is 54 px tall (the Black Mode bar).
+    let top = g + mb + 54.0 + g;
+    let dock_h = if full { dock_bottom - top } else { ui.get_dock_h() };
     let dock_top = dock_bottom - dock_h;
-    let top = g + mb + 58.0 + g;
     // The Library and the Inspector are columns down the whole left side while the dock is
     // open, as in Logic: the mixer starts to their right, so the Inspector keeps the room for
     // its channel strips. (The mixer filling the body leaves them out.)
@@ -6173,7 +6200,7 @@ fn overlay_layout(ui: &MainWindow, library: bool, inspector: bool) -> crate::emb
     crate::embed::Layout {
         lcd,
         editor: (show && dock != 0).then_some(editor),
-        body: (bottom > top + 20.0).then(|| {
+        body: (!full && bottom > top + 20.0).then(|| {
             egui::Rect::from_min_max(egui::pos2(side.map_or(g, |r| r.right()), top), egui::pos2(ww - g, bottom))
         }),
         side,

@@ -20,7 +20,7 @@ accessibility = ["eframe/accesskit"]
 # Round 3 test front end in Slint (`prowave --slint [project]`): the same project model and
 # engine sync as the egui window, drawn by Slint. Off by default so the usual offline build is
 # unchanged; build it with `--features slint-ui` (needs the network once for the crates).
-slint-ui = ["dep:slint", "dep:slint-build", "dep:egui_glow", "dep:glow"]
+slint-ui = ["dep:fontique-linux-fix", "dep:slint", "dep:slint-build", "dep:egui_glow", "dep:glow"]
 
 [dependencies]
 prowave-fl-tools = { path = "../prowave-fl-tools" }
@@ -73,7 +73,14 @@ rhai = { version = "1", features = ["no_module"] }
 # The egui layer over the Slint window is drawn on the GPU in Slint's own OpenGL context.
 egui_glow = { version = "0.37", optional = true }
 glow = { version = "0.17", optional = true }
-slint = { version = "=1.19.1", optional = true, default-features = false, features = ["std", "compat-1-2", "backend-default", "renderer-femtovg"] }
+# Linux builds: eframe turns on fontconfig's dlopen mode for fontique 0.11, which breaks Slint's fontique 0.12 unless it
+# asks for the same mode (one shared fontconfig-sys). No effect on macOS.
+fontique-linux-fix = { package = "fontique", version = "0.12", optional = true, features = ["fontconfig-dlopen"] }
+# Skia over OpenGL (Black Mode v3 pack, Traven 2026-12-13: "switch to Skia now"): Skia's crisp
+# text, hairlines and gradients, and still an OpenGL context, so the egui layer (egui_glow in
+# slint_ui.rs) keeps drawing until every screen is in Slint. Note: `window.take_snapshot()`
+# (`--slint-shot`) does not include the egui layer under Skia; capture the screen instead.
+slint = { version = "=1.19.1", optional = true, default-features = false, features = ["std", "compat-1-2", "backend-default", "renderer-skia-opengl"] }
 
 # The menus in the macOS system menu bar (see src/native_menu.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -1,0 +1,28 @@
+import { ProWaveTheme } from "prowave_theme.slint";
+import { TopTransportBar } from "TopTransportBar.slint";
+import { MixerGlobalBar } from "MixerGlobalBar.slint";
+import { MixerChannelStrip } from "MixerChannelStrip.slint";
+
+export component ProWaveMainWindow inherits Window {
+    title: "Pro Wave — Flat Modern Matte Black Mode";
+    preferred-width: 1344px;
+    preferred-height: 756px;
+    background: ProWaveTheme.bg_obsidian;
+
+    VerticalLayout {
+        TopTransportBar { }
+        MixerGlobalBar { }
+        HorizontalLayout {
+            padding: 10px;
+            spacing: 8px;
+            vertical-stretch: 1;
+            MixerChannelStrip { channel_name: "Classic Electric"; track_color: #22C55E; is_selected: true; }
+            MixerChannelStrip { channel_name: "Steinway Grand"; track_color: #34D399; input_label: "Sampler"; send_label: "Bus 3"; readout_text: "-2.7 | 0.0"; }
+            MixerChannelStrip { channel_name: "Analog Pad"; track_color: #10B981; input_label: "Alchemy"; send_label: "Bus 3"; readout_text: "-5.6 | 0.0"; }
+            MixerChannelStrip { channel_name: "Drummer"; track_color: #EAB308; input_label: "Drum Kit"; send_label: "Bus 3"; readout_text: "-4.0 | 0.0"; }
+            MixerChannelStrip { channel_name: "Electric Bass"; track_color: #2563EB; input_label: "Input 1"; send_label: "--"; readout_text: "-8.2 | 0.0"; }
+            MixerChannelStrip { channel_name: "Lead Vocal"; track_color: #7C3AED; input_label: "Input 1"; send_label: "--"; readout_text: "-7.8 | 0.0"; }
+            MixerChannelStrip { channel_name: "Stereo Out"; track_color: #6366F1; input_label: "Out 1-2"; send_label: "--"; readout_text: "-1.9 | 0.0"; }
+        }
+    }
+}

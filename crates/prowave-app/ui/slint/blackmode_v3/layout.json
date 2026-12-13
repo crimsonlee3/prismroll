@@ -1,0 +1,1505 @@
+{
+  "daw_name": "Pro Wave",
+  "theme_mode": "Flat Modern Matte Black Mode (Logic Pro + FL Studio Hybrid)",
+  "target_stack": "Rust + Slint UI",
+  "base_resolution_1x": [
+    1344,
+    756
+  ],
+  "hidpi_resolution_2x": [
+    2688,
+    1512
+  ],
+  "theme_colors": {
+    "bg_obsidian": "#0C0D10",
+    "bg_surface": "#121419",
+    "bg_panel": "#181B22",
+    "bg_control": "#21252E",
+    "bg_control_hover": "#2A2F3B",
+    "border_hairline": "#252933",
+    "border_subtle": "#313644",
+    "text_primary": "#F1F5F9",
+    "text_secondary": "#94A3B8",
+    "text_muted": "#64748B",
+    "accent_play_blue": "#2563EB",
+    "accent_record_red": "#E53935",
+    "accent_cycle_cyan": "#06B6D4",
+    "accent_cycle_purple": "#7C3AED",
+    "accent_mute_amber": "#F59E0B",
+    "accent_solo_yellow": "#EAB308",
+    "accent_meter_green": "#22C55E",
+    "accent_meter_yellow": "#FACC15",
+    "accent_meter_amber": "#F59E0B",
+    "accent_meter_red": "#EF4444",
+    "accent_fl_mint": "#34D399",
+    "accent_fl_cyan": "#22D3EE"
+  },
+  "screens": {
+    "top_transport_bar": {
+      "bounds_1x": [
+        0,
+        0,
+        1344,
+        44
+      ],
+      "workspace_toggles": {
+        "x": 16,
+        "y": 8,
+        "gap": 6,
+        "size": [
+          28,
+          28
+        ]
+      },
+      "transport_cluster": {
+        "x": 258,
+        "y": 8,
+        "gap": 6,
+        "buttons": [
+          "rewind",
+          "forward",
+          "stop",
+          "play",
+          "record",
+          "countin",
+          "metronome"
+        ]
+      },
+      "lcd_display": {
+        "bounds": [
+          488,
+          4,
+          460,
+          36
+        ],
+        "fields": [
+          "bar_beat_tick",
+          "timecode",
+          "bpm_keep_tempo",
+          "time_sig_quantize",
+          "key_sig",
+          "cpu_disk_bars"
+        ]
+      }
+    },
+    "arrange_and_inspector": {
+      "reference_mockup": "reference_mockups/ProWave_BlackMode_Arrange_Inspector.png",
+      "secondary_action_bar": {
+        "bounds": [
+          180,
+          44,
+          1164,
+          32
+        ],
+        "actions": [
+          "Undo",
+          "Redo",
+          "New",
+          "Create Marker",
+          "Capture Recording",
+          "Zoom In",
+          "Zoom Out",
+          "Zoom to Fit",
+          "Snap: Smart"
+        ]
+      },
+      "left_inspector": {
+        "bounds": [
+          0,
+          44,
+          180,
+          712
+        ],
+        "region_midi_defaults": {
+          "bounds": [
+            0,
+            44,
+            180,
+            150
+          ],
+          "fields": [
+            "Quantize",
+            "Transpose",
+            "Velocity",
+            "Gain",
+            "Fade In/Out",
+            "Curve"
+          ]
+        },
+        "dual_channel_strip": {
+          "selected_strip_bounds": [
+            0,
+            194,
+            90,
+            562
+          ],
+          "stereo_out_strip_bounds": [
+            90,
+            194,
+            90,
+            562
+          ],
+          "components_top_to_bottom": [
+            "eq_thumbnail",
+            "audio_fx_mini_faceplates",
+            "sends",
+            "goniometer_oscilloscope",
+            "peak_lufs_readout",
+            "fader_and_gr_lr_meter",
+            "mute_solo_stereo"
+          ]
+        }
+      },
+      "track_headers": {
+        "bounds": [
+          180,
+          76,
+          260,
+          680
+        ],
+        "row_height": 86,
+        "controls": [
+          "icon",
+          "track_name",
+          "M",
+          "S",
+          "R",
+          "I",
+          "mini_fader",
+          "mini_meter"
+        ]
+      },
+      "timeline_grid": {
+        "bounds": [
+          440,
+          76,
+          904,
+          680
+        ],
+        "bg_color": "#0C0D10"
+      }
+    },
+    "console_mixer": {
+      "reference_mockup": "reference_mockups/ProWave_BlackMode_Mixer.png",
+      "global_top_right_bar": {
+        "bounds": [
+          848,
+          8,
+          488,
+          28
+        ],
+        "buttons": [
+          "pill_mute_all",
+          "pill_solo_all",
+          "pill_bypass_all",
+          "pill_disable_all",
+          "pill_stereo_field",
+          "pill_groups"
+        ]
+      },
+      "channel_strip": {
+        "width": 176,
+        "height": 680,
+        "slots": [
+          {
+            "id": "input_and_comp_eq_status",
+            "y_offset": 8,
+            "height": 54
+          },
+          {
+            "id": "audio_fx_mini_faceplates",
+            "y_offset": 66,
+            "height": 148,
+            "slot_size_1x": [
+              136,
+              28
+            ],
+            "note": "Render miniature plugin faceplate PNGs from assets_1x/mini_faceplates/"
+          },
+          {
+            "id": "eq_curve_preview",
+            "y_offset": 218,
+            "height": 44
+          },
+          {
+            "id": "sends_and_automation",
+            "y_offset": 268,
+            "height": 74
+          },
+          {
+            "id": "stereo_goniometer_oscilloscope",
+            "y_offset": 346,
+            "height": 60,
+            "sprite": "mixer/goniometer_bg.png",
+            "overlay": "Real-time L/R Lissajous/vectorscope rendered in Slint Path"
+          },
+          {
+            "id": "numeric_readout",
+            "y_offset": 410,
+            "height": 22,
+            "format": "-3.2 | 0.0"
+          },
+          {
+            "id": "fader_and_gr_lr_meter",
+            "y_offset": 436,
+            "height": 184,
+            "fader_track": "mixer/fader_track.png",
+            "fader_cap": "mixer/fader_cap.png",
+            "meter_bg": "mixer/meter_gr_lr_bg.png"
+          },
+          {
+            "id": "bottom_routing_and_badge",
+            "y_offset": 624,
+            "height": 52,
+            "buttons": [
+              "OO",
+              "M",
+              "S"
+            ]
+          }
+        ]
+      }
+    },
+    "fl_logic_piano_roll": {
+      "reference_mockup": "reference_mockups/ProWave_BlackMode_FL_Logic_PianoRoll.png",
+      "editor_sub_header": {
+        "bounds": [
+          0,
+          44,
+          1344,
+          30
+        ],
+        "menus": [
+          "Edit",
+          "Functions",
+          "FL Tools",
+          "View"
+        ],
+        "mode_tabs": [
+          "Piano Roll",
+          "Score",
+          "Step Sequencer",
+          "Drummer Editor",
+          "Smart Tempo"
+        ],
+        "right": "Snap: Smart"
+      },
+      "left_quantize_inspector": {
+        "bounds": [
+          0,
+          74,
+          170,
+          682
+        ],
+        "controls": [
+          "Time Quantize (classic)",
+          "Strength (0-100)",
+          "Swing (0-100)",
+          "Scale Quantize (Root/Scale)",
+          "Velocity",
+          "Automation/MIDI: Region | Note Velocity"
+        ]
+      },
+      "fl_tool_strip": {
+        "bounds": [
+          170,
+          74,
+          1174,
+          34
+        ],
+        "tools": [
+          "magnet",
+          "stamp",
+          "pencil",
+          "brush",
+          "slice",
+          "mute",
+          "select",
+          "zoom",
+          "slide"
+        ]
+      },
+      "piano_keys_column": {
+        "bounds": [
+          170,
+          108,
+          62,
+          520
+        ]
+      },
+      "note_grid": {
+        "bounds": [
+          232,
+          108,
+          1112,
+          520
+        ],
+        "note_style": "Rounded pill with note name label (e.g. C4, E4, G4) + faint ghost notes from inactive channels"
+      },
+      "velocity_lane": {
+        "bounds": [
+          170,
+          628,
+          1174,
+          128
+        ],
+        "label": "Control: Velocity",
+        "style": "Lollipop stems aligned to note start_x"
+      }
+    }
+  },
+  "assets": {
+    "transport/btn_rewind_off.png": {
+      "1x_path": "assets_1x/transport/btn_rewind_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_rewind_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_rewind_on.png": {
+      "1x_path": "assets_1x/transport/btn_rewind_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_rewind_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_forward_off.png": {
+      "1x_path": "assets_1x/transport/btn_forward_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_forward_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_forward_on.png": {
+      "1x_path": "assets_1x/transport/btn_forward_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_forward_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_stop_off.png": {
+      "1x_path": "assets_1x/transport/btn_stop_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_stop_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_stop_on.png": {
+      "1x_path": "assets_1x/transport/btn_stop_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_stop_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_play_off.png": {
+      "1x_path": "assets_1x/transport/btn_play_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_play_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_play_on.png": {
+      "1x_path": "assets_1x/transport/btn_play_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_play_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_record_off.png": {
+      "1x_path": "assets_1x/transport/btn_record_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_record_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_record_on.png": {
+      "1x_path": "assets_1x/transport/btn_record_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_record_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_cycle_off.png": {
+      "1x_path": "assets_1x/transport/btn_cycle_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_cycle_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_cycle_on.png": {
+      "1x_path": "assets_1x/transport/btn_cycle_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_cycle_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_countin_off.png": {
+      "1x_path": "assets_1x/transport/btn_countin_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_countin_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_countin_on.png": {
+      "1x_path": "assets_1x/transport/btn_countin_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_countin_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_metronome_off.png": {
+      "1x_path": "assets_1x/transport/btn_metronome_off.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_metronome_off.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/btn_metronome_on.png": {
+      "1x_path": "assets_1x/transport/btn_metronome_on.png",
+      "1x_size": [
+        34,
+        28
+      ],
+      "2x_path": "assets_2x/transport/btn_metronome_on.png",
+      "2x_size": [
+        68,
+        56
+      ]
+    },
+    "transport/lcd_frame.png": {
+      "1x_path": "assets_1x/transport/lcd_frame.png",
+      "1x_size": [
+        340,
+        36
+      ],
+      "2x_path": "assets_2x/transport/lcd_frame.png",
+      "2x_size": [
+        680,
+        72
+      ]
+    },
+    "workspace/icon_library_off.png": {
+      "1x_path": "assets_1x/workspace/icon_library_off.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_library_off.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_library_on.png": {
+      "1x_path": "assets_1x/workspace/icon_library_on.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_library_on.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_inspector_off.png": {
+      "1x_path": "assets_1x/workspace/icon_inspector_off.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_inspector_off.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_inspector_on.png": {
+      "1x_path": "assets_1x/workspace/icon_inspector_on.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_inspector_on.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_help_off.png": {
+      "1x_path": "assets_1x/workspace/icon_help_off.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_help_off.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_help_on.png": {
+      "1x_path": "assets_1x/workspace/icon_help_on.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_help_on.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_smart_controls_off.png": {
+      "1x_path": "assets_1x/workspace/icon_smart_controls_off.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_smart_controls_off.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_smart_controls_on.png": {
+      "1x_path": "assets_1x/workspace/icon_smart_controls_on.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_smart_controls_on.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_mixer_off.png": {
+      "1x_path": "assets_1x/workspace/icon_mixer_off.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_mixer_off.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_mixer_on.png": {
+      "1x_path": "assets_1x/workspace/icon_mixer_on.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_mixer_on.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_editors_off.png": {
+      "1x_path": "assets_1x/workspace/icon_editors_off.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_editors_off.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "workspace/icon_editors_on.png": {
+      "1x_path": "assets_1x/workspace/icon_editors_on.png",
+      "1x_size": [
+        28,
+        28
+      ],
+      "2x_path": "assets_2x/workspace/icon_editors_on.png",
+      "2x_size": [
+        56,
+        56
+      ]
+    },
+    "mixer/fader_track.png": {
+      "1x_path": "assets_1x/mixer/fader_track.png",
+      "1x_size": [
+        29,
+        180
+      ],
+      "2x_path": "assets_2x/mixer/fader_track.png",
+      "2x_size": [
+        58,
+        360
+      ]
+    },
+    "mixer/fader_cap.png": {
+      "1x_path": "assets_1x/mixer/fader_cap.png",
+      "1x_size": [
+        32,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/fader_cap.png",
+      "2x_size": [
+        64,
+        40
+      ]
+    },
+    "mixer/mini_fader_track.png": {
+      "1x_path": "assets_1x/mixer/mini_fader_track.png",
+      "1x_size": [
+        56,
+        14
+      ],
+      "2x_path": "assets_2x/mixer/mini_fader_track.png",
+      "2x_size": [
+        112,
+        28
+      ]
+    },
+    "mixer/mini_fader_cap.png": {
+      "1x_path": "assets_1x/mixer/mini_fader_cap.png",
+      "1x_size": [
+        18,
+        12
+      ],
+      "2x_path": "assets_2x/mixer/mini_fader_cap.png",
+      "2x_size": [
+        36,
+        24
+      ]
+    },
+    "mixer/knob_pan.png": {
+      "1x_path": "assets_1x/mixer/knob_pan.png",
+      "1x_size": [
+        34,
+        34
+      ],
+      "2x_path": "assets_2x/mixer/knob_pan.png",
+      "2x_size": [
+        68,
+        68
+      ]
+    },
+    "mixer/knob_send.png": {
+      "1x_path": "assets_1x/mixer/knob_send.png",
+      "1x_size": [
+        26,
+        26
+      ],
+      "2x_path": "assets_2x/mixer/knob_send.png",
+      "2x_size": [
+        52,
+        52
+      ]
+    },
+    "mixer/btn_mute_off.png": {
+      "1x_path": "assets_1x/mixer/btn_mute_off.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_mute_off.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_mute_on.png": {
+      "1x_path": "assets_1x/mixer/btn_mute_on.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_mute_on.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_solo_off.png": {
+      "1x_path": "assets_1x/mixer/btn_solo_off.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_solo_off.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_solo_on.png": {
+      "1x_path": "assets_1x/mixer/btn_solo_on.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_solo_on.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_rec_off.png": {
+      "1x_path": "assets_1x/mixer/btn_rec_off.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_rec_off.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_rec_on.png": {
+      "1x_path": "assets_1x/mixer/btn_rec_on.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_rec_on.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_input_mon_off.png": {
+      "1x_path": "assets_1x/mixer/btn_input_mon_off.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_input_mon_off.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_input_mon_on.png": {
+      "1x_path": "assets_1x/mixer/btn_input_mon_on.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_input_mon_on.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_stereo_mono.png": {
+      "1x_path": "assets_1x/mixer/btn_stereo_mono.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_stereo_mono.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/btn_stereo_dual.png": {
+      "1x_path": "assets_1x/mixer/btn_stereo_dual.png",
+      "1x_size": [
+        22,
+        20
+      ],
+      "2x_path": "assets_2x/mixer/btn_stereo_dual.png",
+      "2x_size": [
+        44,
+        40
+      ]
+    },
+    "mixer/goniometer_bg.png": {
+      "1x_path": "assets_1x/mixer/goniometer_bg.png",
+      "1x_size": [
+        88,
+        53
+      ],
+      "2x_path": "assets_2x/mixer/goniometer_bg.png",
+      "2x_size": [
+        176,
+        107
+      ]
+    },
+    "mixer/goniometer_preview.png": {
+      "1x_path": "assets_1x/mixer/goniometer_preview.png",
+      "1x_size": [
+        88,
+        53
+      ],
+      "2x_path": "assets_2x/mixer/goniometer_preview.png",
+      "2x_size": [
+        176,
+        107
+      ]
+    },
+    "mixer/meter_gr_lr_bg.png": {
+      "1x_path": "assets_1x/mixer/meter_gr_lr_bg.png",
+      "1x_size": [
+        36,
+        180
+      ],
+      "2x_path": "assets_2x/mixer/meter_gr_lr_bg.png",
+      "2x_size": [
+        72,
+        360
+      ]
+    },
+    "mixer_global/pill_mute_all_off.png": {
+      "1x_path": "assets_1x/mixer_global/pill_mute_all_off.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_mute_all_off.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_mute_all_on.png": {
+      "1x_path": "assets_1x/mixer_global/pill_mute_all_on.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_mute_all_on.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_solo_all_off.png": {
+      "1x_path": "assets_1x/mixer_global/pill_solo_all_off.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_solo_all_off.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_solo_all_on.png": {
+      "1x_path": "assets_1x/mixer_global/pill_solo_all_on.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_solo_all_on.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_bypass_all_off.png": {
+      "1x_path": "assets_1x/mixer_global/pill_bypass_all_off.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_bypass_all_off.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_bypass_all_on.png": {
+      "1x_path": "assets_1x/mixer_global/pill_bypass_all_on.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_bypass_all_on.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_disable_all_off.png": {
+      "1x_path": "assets_1x/mixer_global/pill_disable_all_off.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_disable_all_off.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_disable_all_on.png": {
+      "1x_path": "assets_1x/mixer_global/pill_disable_all_on.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_disable_all_on.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_stereo_field_off.png": {
+      "1x_path": "assets_1x/mixer_global/pill_stereo_field_off.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_stereo_field_off.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_stereo_field_on.png": {
+      "1x_path": "assets_1x/mixer_global/pill_stereo_field_on.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_stereo_field_on.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_groups_off.png": {
+      "1x_path": "assets_1x/mixer_global/pill_groups_off.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_groups_off.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "mixer_global/pill_groups_on.png": {
+      "1x_path": "assets_1x/mixer_global/pill_groups_on.png",
+      "1x_size": [
+        78,
+        24
+      ],
+      "2x_path": "assets_2x/mixer_global/pill_groups_on.png",
+      "2x_size": [
+        156,
+        48
+      ]
+    },
+    "piano_roll/tool_magnet_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_magnet_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_magnet_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_magnet_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_magnet_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_magnet_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_stamp_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_stamp_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_stamp_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_stamp_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_stamp_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_stamp_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_pencil_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_pencil_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_pencil_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_pencil_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_pencil_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_pencil_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_brush_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_brush_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_brush_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_brush_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_brush_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_brush_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_slice_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_slice_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_slice_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_slice_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_slice_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_slice_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_mute_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_mute_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_mute_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_mute_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_mute_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_mute_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_select_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_select_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_select_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_select_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_select_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_select_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_zoom_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_zoom_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_zoom_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_zoom_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_zoom_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_zoom_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_slide_off.png": {
+      "1x_path": "assets_1x/piano_roll/tool_slide_off.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_slide_off.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "piano_roll/tool_slide_on.png": {
+      "1x_path": "assets_1x/piano_roll/tool_slide_on.png",
+      "1x_size": [
+        26,
+        24
+      ],
+      "2x_path": "assets_2x/piano_roll/tool_slide_on.png",
+      "2x_size": [
+        52,
+        48
+      ]
+    },
+    "mini_faceplates/01_ka-2aplus_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/01_ka-2aplus_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/01_ka-2aplus_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/02_k-g_comp_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/02_k-g_comp_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/02_k-g_comp_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/03_ka-76ln_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/03_ka-76ln_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/03_ka-76ln_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/04_ka-red_3_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/04_ka-red_3_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/04_ka-red_3_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/05_ka-160_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/05_ka-160_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/05_ka-160_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/06_ka-260_vu_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/06_ka-260_vu_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/06_ka-260_vu_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/07_ka-bus_comp_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/07_ka-bus_comp_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/07_ka-bus_comp_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/08_ka-eqp-1am_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/08_ka-eqp-1am_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/08_ka-eqp-1am_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/09_ka-670_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/09_ka-670_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/09_ka-670_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/10_ka-4000plus_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/10_ka-4000plus_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/10_ka-4000plus_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/11_ka-3aplus_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/11_ka-3aplus_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/11_ka-3aplus_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/12_ka-1b_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/12_ka-1b_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/12_ka-1b_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/13_ka-1a_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/13_ka-1a_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/13_ka-1a_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/14_ka-76plus_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/14_ka-76plus_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/14_ka-76plus_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/15_ka-1073_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/15_ka-1073_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/15_ka-1073_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/17_ka-1081_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/17_ka-1081_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/17_ka-1081_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/18_ka-1084_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/18_ka-1084_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/18_ka-1084_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    },
+    "mini_faceplates/19_ka-1066_mini.png": {
+      "1x_path": "assets_1x/mini_faceplates/19_ka-1066_mini.png",
+      "1x_size": [
+        136,
+        28
+      ],
+      "2x_path": "assets_2x/mini_faceplates/19_ka-1066_mini.png",
+      "2x_size": [
+        272,
+        56
+      ]
+    }
+  }
+}

@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(target_os = "macos")]
 pub mod arch;
+#[cfg(target_os = "macos")]
 mod au;
 mod clap;
 #[cfg(target_os = "macos")]

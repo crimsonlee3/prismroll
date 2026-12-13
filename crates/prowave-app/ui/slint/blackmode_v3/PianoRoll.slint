@@ -1,0 +1,125 @@
+import { ProWaveTheme } from "prowave_theme.slint";
+
+component ToolIcon inherits Rectangle {
+    in property <image> off_img;
+    in property <image> on_img;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 26px;
+    height: 24px;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.active ? root.on_img : root.off_img;
+        image-fit: contain;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component PianoRollView inherits Rectangle {
+    in-out property <int> active_tool: 2; // 0=magnet,1=stamp,2=pencil,3=brush,4=slice,5=mute,6=select,7=zoom,8=slide
+    in-out property <float> quantize_strength: 1.0;
+    in-out property <float> quantize_swing: 0.0;
+
+    background: ProWaveTheme.bg_obsidian;
+
+    VerticalLayout {
+        // Editor Sub-Header
+        Rectangle {
+            height: 30px;
+            background: ProWaveTheme.bg_surface;
+            HorizontalLayout {
+                padding-left: 12px; padding-right: 12px;
+                alignment: space-between;
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: center;
+                    Text { text: "Edit"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+                    Text { text: "Functions"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+                    Text { text: "FL Tools"; color: ProWaveTheme.accent_fl_cyan; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "View"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    Rectangle {
+                        width: 78px; height: 22px; border-radius: 4px; background: ProWaveTheme.accent_play_blue;
+                        Text { text: "Piano Roll"; color: #FFFFFF; font-size: 11px; font-weight: 700; }
+                    }
+                    Text { text: "Score"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+                    Text { text: "Step Sequencer"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+                    Text { text: "Drummer Editor"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+                    Text { text: "Smart Tempo"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+                }
+                Text { text: "Snap: Smart"; color: ProWaveTheme.text_secondary; font-size: 11px; vertical-alignment: center; }
+            }
+        }
+
+        // Main Split: Left Logic Quantize Inspector + Right FL Piano Roll Grid
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Left Logic Quantize Panel
+            Rectangle {
+                width: 170px;
+                background: ProWaveTheme.bg_panel;
+                border-width: 1px;
+                border-color: ProWaveTheme.border_hairline;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 10px;
+                    Text { text: "Time Quantize (classic)"; color: ProWaveTheme.text_secondary; font-size: 10px; font-weight: 700; }
+                    Rectangle {
+                        height: 24px; background: ProWaveTheme.bg_control; border-radius: 4px; border-width: 1px; border-color: ProWaveTheme.border_subtle;
+                        Text { text: "1/16 Note"; color: ProWaveTheme.text_primary; font-size: 11px; }
+                    }
+                    Text { text: "Strength: 100"; color: ProWaveTheme.text_secondary; font-size: 10px; }
+                    Rectangle { height: 4px; background: ProWaveTheme.bg_control; border-radius: 2px; Rectangle { x: 0; width: parent.width * root.quantize_strength; height: 4px; background: ProWaveTheme.accent_play_blue; border-radius: 2px; } }
+                    Text { text: "Swing: 0"; color: ProWaveTheme.text_secondary; font-size: 10px; }
+                    Rectangle { height: 4px; background: ProWaveTheme.bg_control; border-radius: 2px; }
+                    Text { text: "Scale Quantize"; color: ProWaveTheme.text_secondary; font-size: 10px; font-weight: 700; }
+                    Rectangle {
+                        height: 24px; background: ProWaveTheme.bg_control; border-radius: 4px; border-width: 1px; border-color: ProWaveTheme.border_subtle;
+                        Text { text: "Off  |  Major"; color: ProWaveTheme.text_primary; font-size: 11px; }
+                    }
+                }
+            }
+
+            // Right FL Tool Strip + Grid + Velocity Lane
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                // FL Tool Strip
+                Rectangle {
+                    height: 32px;
+                    background: ProWaveTheme.bg_surface;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        spacing: 4px;
+                        alignment: start;
+                        ToolIcon { active: root.active_tool == 0; off_img: @image-url("../assets_2x/piano_roll/tool_magnet_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_magnet_on.png"); clicked => { root.active_tool = 0; } }
+                        ToolIcon { active: root.active_tool == 1; off_img: @image-url("../assets_2x/piano_roll/tool_stamp_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_stamp_on.png"); clicked => { root.active_tool = 1; } }
+                        ToolIcon { active: root.active_tool == 2; off_img: @image-url("../assets_2x/piano_roll/tool_pencil_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_pencil_on.png"); clicked => { root.active_tool = 2; } }
+                        ToolIcon { active: root.active_tool == 3; off_img: @image-url("../assets_2x/piano_roll/tool_brush_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_brush_on.png"); clicked => { root.active_tool = 3; } }
+                        ToolIcon { active: root.active_tool == 4; off_img: @image-url("../assets_2x/piano_roll/tool_slice_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_slice_on.png"); clicked => { root.active_tool = 4; } }
+                        ToolIcon { active: root.active_tool == 5; off_img: @image-url("../assets_2x/piano_roll/tool_mute_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_mute_on.png"); clicked => { root.active_tool = 5; } }
+                        ToolIcon { active: root.active_tool == 6; off_img: @image-url("../assets_2x/piano_roll/tool_select_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_select_on.png"); clicked => { root.active_tool = 6; } }
+                        ToolIcon { active: root.active_tool == 7; off_img: @image-url("../assets_2x/piano_roll/tool_zoom_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_zoom_on.png"); clicked => { root.active_tool = 7; } }
+                        ToolIcon { active: root.active_tool == 8; off_img: @image-url("../assets_2x/piano_roll/tool_slide_off.png"); on_img: @image-url("../assets_2x/piano_roll/tool_slide_on.png"); clicked => { root.active_tool = 8; } }
+                    }
+                }
+
+                // Sample Note Grid Area (Bind dynamic Rust MIDI note model here)
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: ProWaveTheme.bg_obsidian;
+                    // Sample FL-style Note Pills
+                    Rectangle { x: 80px; y: 60px; width: 96px; height: 18px; background: ProWaveTheme.fl_note_mint; border-radius: 4px; Text { text: "C4"; color: #090A0D; font-size: 10px; font-weight: 700; } }
+                    Rectangle { x: 200px; y: 40px; width: 120px; height: 18px; background: ProWaveTheme.fl_note_cyan; border-radius: 4px; Text { text: "E4"; color: #090A0D; font-size: 10px; font-weight: 700; } }
+                    Rectangle { x: 340px; y: 80px; width: 84px; height: 18px; background: ProWaveTheme.fl_ghost_note; border-radius: 4px; Text { text: "G3"; color: ProWaveTheme.text_muted; font-size: 10px; } }
+                }
+            }
+        }
+    }
+}

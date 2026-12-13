@@ -252,6 +252,9 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 /// still stands off white paper. Velocity is carried by the hue *and* by the note's height and
 /// brightness (see the note drawing).
 fn note_color(vel: u8, light: bool) -> Color32 {
+    if crate::palette::black() {
+        return black_mode_note(vel);
+    }
     let c = velocity_color(vel);
     if light {
         // On white paper the Logic hues are too pale at mid velocities; deepen them so a note
@@ -261,6 +264,20 @@ fn note_color(vel: u8, light: bool) -> Color32 {
         c
     }
 }
+/// Black Mode's note colours (the pack's piano-roll board): mint when soft, cyan in the
+/// middle, amber when hard — FL's palette on Logic's velocity scale.
+fn black_mode_note(vel: u8) -> Color32 {
+    let t = (vel as f32 / 127.0).clamp(0.0, 1.0);
+    let mint = Color32::from_rgb(0x4a, 0xde, 0x80);
+    let cyan = Color32::from_rgb(0x22, 0xd3, 0xee);
+    let amber = Color32::from_rgb(0xfb, 0xa9, 0x24);
+    if t < 0.55 {
+        mint.lerp_to_gamma(cyan, (t / 0.55).powf(0.6))
+    } else {
+        cyan.lerp_to_gamma(amber, ((t - 0.55) / 0.3).min(1.0))
+    }
+}
+
 /// Logic's velocity colours for a note: green when soft, yellow, then red when hard.
 pub(crate) fn velocity_color(vel: u8) -> Color32 {
     let t = (vel as f32 / 127.0).clamp(0.0, 1.0);
@@ -2854,6 +2871,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         let h = (key_h - 2.0).max(1.0);
         let body_h = if n.muted {
             h * 0.62
+        } else if crate::palette::black() {
+            // Black Mode: every note the full row, as the board's pills (velocity is the hue).
+            h.max(2.0)
         } else {
             (h * (0.62 + 0.38 * t)).max(2.0)
         };
@@ -2870,7 +2890,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             continue;
         }
         let selected = v.selected.contains(&i);
-        let radius = 2.5_f32.min(body_h / 2.0);
+        // Black Mode draws notes as pills (the board); the others keep Logic's small corners.
+        let radius = if crate::palette::black() { (body_h / 2.0).min(5.0) } else { 2.5_f32.min(body_h / 2.0) };
         let color = note_color(n.vel, lk.light);
         if n.muted {
             // Muted notes (the Mute tool) stay visible but grey and quiet.
@@ -3013,13 +3034,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         } else {
             note_color(n.vel, lk.light)
         };
-        // Logic shows each note's velocity as a dot with a line along the note.
-        let end = x_of(n.start + n.len);
-        gv.line_segment(
-            [pos2(x, top), pos2(end.max(x + 2.0), top)],
-            Stroke::new(1.5, col),
-        );
-        gv.circle_filled(pos2(x, top), 2.5, col);
+        if crate::palette::black() {
+            // Black Mode: FL's lollipops — a teal stem from the floor with a dot on top.
+            let teal = if n.muted { col } else { Color32::from_rgb(0x2d, 0xd4, 0xbf) };
+            gv.line_segment([pos2(x, vel_rect.bottom()), pos2(x, top)], Stroke::new(2.0, teal.gamma_multiply(0.8)));
+            gv.circle_filled(pos2(x, top), 3.5, teal);
+        } else {
+            // Logic shows each note's velocity as a dot with a line along the note.
+            let end = x_of(n.start + n.len);
+            gv.line_segment(
+                [pos2(x, top), pos2(end.max(x + 2.0), top)],
+                Stroke::new(1.5, col),
+            );
+            gv.circle_filled(pos2(x, top), 2.5, col);
+        }
         if v.selected.contains(&i) {
             gv.circle_stroke(pos2(x, top), 4.0, Stroke::new(1.5, lk.note_sel_edge));
         }

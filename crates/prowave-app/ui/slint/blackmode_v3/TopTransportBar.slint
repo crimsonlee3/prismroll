@@ -1,0 +1,157 @@
+import { ProWaveTheme } from "prowave_theme.slint";
+
+component SpriteToggle inherits Rectangle {
+    in property <image> off_img;
+    in property <image> on_img;
+    in-out property <bool> active: false;
+    callback toggled(bool);
+
+    width: 34px;
+    height: 28px;
+    background: transparent;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.active ? root.on_img : root.off_img;
+        image-fit: contain;
+    }
+
+    TouchArea {
+        clicked => {
+            root.active = !root.active;
+            root.toggled(root.active);
+        }
+    }
+}
+
+export component TopTransportBar inherits Rectangle {
+    in-out property <bool> show_library: false;
+    in-out property <bool> show_inspector: true;
+    in-out property <bool> show_help: false;
+    in-out property <bool> show_smart_controls: false;
+    in-out property <bool> show_mixer: true;
+    in-out property <bool> show_editors: false;
+
+    in-out property <bool> is_playing: false;
+    in-out property <bool> is_recording: false;
+    in-out property <bool> is_cycle: false;
+    in-out property <bool> is_countin: true;
+    in-out property <bool> is_metronome: false;
+
+    in property <string> bar_beat: "5 . 1 . 1 . 001";
+    in property <string> timecode: "01:00:08.00";
+    in property <string> tempo_str: "120.00";
+    in property <string> time_sig: "4/4";
+    in property <string> key_sig: "C maj";
+    in property <float> cpu_load: 0.28;
+    in property <float> disk_load: 0.14;
+
+    callback play_clicked();
+    callback stop_clicked();
+    callback record_clicked();
+    callback rewind_clicked();
+    callback forward_clicked();
+
+    height: ProWaveTheme.top_bar_height;
+    background: ProWaveTheme.bg_surface;
+
+    // Bottom hairline
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        width: 100%;
+        background: ProWaveTheme.border_hairline;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        alignment: space-between;
+
+        // Left: Workspace Toggles
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: center;
+            SpriteToggle { width: 28px; height: 28px; active <=> root.show_library; off_img: @image-url("../assets_2x/workspace/icon_library_off.png"); on_img: @image-url("../assets_2x/workspace/icon_library_on.png"); }
+            SpriteToggle { width: 28px; height: 28px; active <=> root.show_inspector; off_img: @image-url("../assets_2x/workspace/icon_inspector_off.png"); on_img: @image-url("../assets_2x/workspace/icon_inspector_on.png"); }
+            SpriteToggle { width: 28px; height: 28px; active <=> root.show_help; off_img: @image-url("../assets_2x/workspace/icon_help_off.png"); on_img: @image-url("../assets_2x/workspace/icon_help_on.png"); }
+            SpriteToggle { width: 28px; height: 28px; active <=> root.show_smart_controls; off_img: @image-url("../assets_2x/workspace/icon_smart_controls_off.png"); on_img: @image-url("../assets_2x/workspace/icon_smart_controls_on.png"); }
+            SpriteToggle { width: 28px; height: 28px; active <=> root.show_mixer; off_img: @image-url("../assets_2x/workspace/icon_mixer_off.png"); on_img: @image-url("../assets_2x/workspace/icon_mixer_on.png"); }
+            SpriteToggle { width: 28px; height: 28px; active <=> root.show_editors; off_img: @image-url("../assets_2x/workspace/icon_editors_off.png"); on_img: @image-url("../assets_2x/workspace/icon_editors_on.png"); }
+        }
+
+        // Center: Transport Cluster + LCD
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: center;
+                SpriteToggle { off_img: @image-url("../assets_2x/transport/btn_rewind_off.png"); on_img: @image-url("../assets_2x/transport/btn_rewind_on.png"); toggled => { root.rewind_clicked(); } }
+                SpriteToggle { off_img: @image-url("../assets_2x/transport/btn_forward_off.png"); on_img: @image-url("../assets_2x/transport/btn_forward_on.png"); toggled => { root.forward_clicked(); } }
+                SpriteToggle { off_img: @image-url("../assets_2x/transport/btn_stop_off.png"); on_img: @image-url("../assets_2x/transport/btn_stop_on.png"); toggled => { root.stop_clicked(); } }
+                SpriteToggle { active <=> root.is_playing; off_img: @image-url("../assets_2x/transport/btn_play_off.png"); on_img: @image-url("../assets_2x/transport/btn_play_on.png"); toggled => { root.play_clicked(); } }
+                SpriteToggle { active <=> root.is_recording; off_img: @image-url("../assets_2x/transport/btn_record_off.png"); on_img: @image-url("../assets_2x/transport/btn_record_on.png"); toggled => { root.record_clicked(); } }
+                SpriteToggle { active <=> root.is_cycle; off_img: @image-url("../assets_2x/transport/btn_cycle_off.png"); on_img: @image-url("../assets_2x/transport/btn_cycle_on.png"); }
+                SpriteToggle { active <=> root.is_countin; off_img: @image-url("../assets_2x/transport/btn_countin_off.png"); on_img: @image-url("../assets_2x/transport/btn_countin_on.png"); }
+                SpriteToggle { active <=> root.is_metronome; off_img: @image-url("../assets_2x/transport/btn_metronome_off.png"); on_img: @image-url("../assets_2x/transport/btn_metronome_on.png"); }
+            }
+
+            // LCD Readout
+            Rectangle {
+                width: 440px;
+                height: 36px;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: @image-url("../assets_2x/transport/lcd_frame.png");
+                    image-fit: fill;
+                }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 16px;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.bar_beat; color: ProWaveTheme.text_primary; font-size: 13px; font-weight: 700; }
+                        Text { text: root.timecode; color: ProWaveTheme.text_secondary; font-size: 10px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.tempo_str; color: ProWaveTheme.text_primary; font-size: 13px; font-weight: 700; }
+                        Text { text: "KEEP TEMPO"; color: ProWaveTheme.text_muted; font-size: 9px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.time_sig; color: ProWaveTheme.text_primary; font-size: 13px; font-weight: 700; }
+                        Text { text: "1/16"; color: ProWaveTheme.text_muted; font-size: 9px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.key_sig; color: ProWaveTheme.text_primary; font-size: 13px; font-weight: 700; }
+                        Text { text: "KEY"; color: ProWaveTheme.text_muted; font-size: 9px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        width: 48px;
+                        Text { text: "CPU/DSK"; color: ProWaveTheme.text_muted; font-size: 8px; }
+                        Rectangle {
+                            height: 4px; background: #1E293B; border-radius: 2px;
+                            Rectangle { x: 0; width: parent.width * root.cpu_load; height: 4px; background: ProWaveTheme.accent_fl_cyan; border-radius: 2px; }
+                        }
+                        Rectangle {
+                            height: 4px; background: #1E293B; border-radius: 2px;
+                            Rectangle { x: 0; width: parent.width * root.disk_load; height: 4px; background: ProWaveTheme.meter_green; border-radius: 2px; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

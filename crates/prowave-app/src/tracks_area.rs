@@ -1073,6 +1073,10 @@ fn header_button(
             header_button_bg(selected_row)
         },
     );
+    if !on && palette::black() {
+        // Black Mode: the board's buttons carry a hairline.
+        g.rect_stroke(rect, 3.0, Stroke::new(1.0, palette::palette().hair2), StrokeKind::Inside);
+    }
     let txt = if on && on_col == palette::SOLO {
         palette::SOLO_TEXT
     } else if on {
@@ -2784,6 +2788,9 @@ fn draw_region(
     } else if palette::light() {
         // Light palette: the content is ink-dark over the pale tint.
         palette::mix_over(base, 0.9, Color32::BLACK)
+    } else if palette::black() {
+        // Black Mode: the waveform and notes in a light tint of the track colour (the board).
+        base.lerp_to_gamma(Color32::WHITE, 0.45)
     } else {
         // Dark palettes: the content is pale (handoff: the waveform at 62 %).
         palette::palette().text.gamma_multiply(0.72)
@@ -3203,7 +3210,9 @@ fn volume_slider(
     g.rect_filled(
         Rect::from_min_max(track_r.min, pos2(cap_x, track_r.max.y)),
         2.0,
-        pal.accent.gamma_multiply(if t.mute || silenced { 0.35 } else { 0.85 }),
+        // Black Mode: the board's green level fill; elsewhere the accent.
+        if palette::black() { Color32::from_rgb(0x22, 0xc5, 0x5e) } else { pal.accent }
+            .gamma_multiply(if t.mute || silenced { 0.35 } else { 0.85 }),
     );
     // Level meter inside the pill, as in Logic: two thin bars (L over R) that follow the
     // slider's own scale, green, yellow from -6 dB and red above 0 dB.
@@ -3781,7 +3790,10 @@ fn header(
         ),
         vec2(icon_size, icon_size),
     );
-    if show_icon {
+    if show_icon && palette::black() {
+        // Black Mode: the icon alone, in the track colour, no tile (the arrange board).
+        draw_icon(g, icon.expand(2.0), track_icon(&p.tracks[i]));
+    } else if show_icon {
         // 30 × 30 tile, radius 8, the track colour at 22 % with a 45 % ring (handoff §1).
         let col = p.tracks[i].color;
         let tile = Rect::from_center_size(icon.center(), vec2(icon_size, icon_size));
