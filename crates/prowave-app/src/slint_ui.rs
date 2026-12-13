@@ -2502,7 +2502,57 @@ fn save_window_png(window: &slint::Window, out: &std::path::Path) {
     }
 }
 
+/// The start-up log of the Slint window (`~/Library/Logs/ProWave/slint-start.log` on macOS,
+/// `$HOME/.cache/prowave/slint-start.log` elsewhere): which renderer opened, and any error or
+/// panic before the window is up, so a launch that closes at once leaves its reason behind.
+fn start_log(line: &str) {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let dir = if cfg!(target_os = "macos") {
+        std::path::Path::new(&home).join("Library/Logs/ProWave")
+    } else {
+        std::path::Path::new(&home).join(".cache/prowave")
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("slint-start.log")) {
+        use std::io::Write;
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = writeln!(f, "{t} {line}");
+    }
+}
+
+/// Picks the renderer. While the egui layer still draws part of the main window (egui_glow in
+/// the renderer's OpenGL context), FemtoVG is the default: Skia keeps its own cached OpenGL
+/// state, and egui drawing into the same context between Skia's frames corrupts the next frame
+/// or stops the window ("flush failed"). That is what closed the 2026-12-13 Black Mode test
+/// build on Traven's Mac. Skia is still built in: `PROWAVE_RENDERER=skia` picks it, and it
+/// becomes the default once the arrange and the editors are Slint and no egui is drawn.
+fn select_renderer() {
+    let tries: [(&str, fn() -> Result<(), slint::PlatformError>); 2] = [
+        ("femtovg", || slint::BackendSelector::new().renderer_name("femtovg".into()).select()),
+        ("skia", || slint::BackendSelector::new().renderer_name("skia".into()).select()),
+    ];
+    for (name, pick) in tries {
+        match pick() {
+            Ok(()) => {
+                start_log(&format!("renderer: {name}"));
+                return;
+            }
+            Err(e) => start_log(&format!("renderer {name} unavailable: {e}")),
+        }
+    }
+}
+
 pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
+    {
+        // Panics before or during start-up go to the start log too (human-panic keeps its own).
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            start_log(&format!("panic: {info}"));
+            prev(info);
+        }));
+    }
+    start_log(&format!("start, version {}", env!("CARGO_PKG_VERSION")));
+    select_renderer();
     crate::hosted_plugins::scan(false);
     let ctx = egui::Context::default();
     let open_path = path.clone();
@@ -2530,6 +2580,7 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         Ok(ui) => ui,
         Err(e) => {
             eprintln!("the Slint window could not open: {e}");
+            start_log(&format!("the Slint window could not open: {e}"));
             return 1;
         }
     };
@@ -5888,10 +5939,22 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         // The timer lives in this scope; leaking it keeps it firing after the event loop starts.
         std::mem::forget(timer);
     }
+    let started = std::time::Instant::now();
     match ui.run() {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("the Slint window stopped: {e}");
+            start_log(&format!("the Slint window stopped after {:.1} s: {e}", started.elapsed().as_secs_f32()));
+            // A renderer that fails at once: start again once on the other one.
+            if started.elapsed().as_secs() < 20 && std::env::var_os("PROWAVE_RENDERER").is_none() {
+                if let Ok(exe) = std::env::current_exe() {
+                    start_log("starting again with renderer skia");
+                    let args: Vec<_> = std::env::args_os().skip(1).collect();
+                    if let Ok(status) = std::process::Command::new(exe).args(args).env("PROWAVE_RENDERER", "skia").status() {
+                        return status.code().unwrap_or(1);
+                    }
+                }
+            }
             1
         }
     }
