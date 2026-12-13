@@ -1,89 +1,118 @@
 # Black Mode v3: UI handoff (Claude → DeepSeek / next session)
 
-Updated 2026-12-13 14:40 KST. Branch: `team/blackmode-v3`.
+Updated 2026-12-13 16:05 KST. Branch: **`team/blackmode-v3`** (pushed to GitHub; separate from `pro-wave`). Latest commit: "Fix the start-up crash…" (8115d7c).
 
-## What Traven decided (2026-12-13)
-- **The source of truth for the whole UI is the v3 pack:** Google Drive › `ProWave_BlackMode_Slint_UI_Pack_v3.zip`.
-  - It's copied into the repo at `crates/prowave-app/ui/slint/blackmode_v3/`: the pack's `.slint` files, README and layout.json.
-  - Its images are in `crates/prowave-app/ui/slint/img/blackmode/`: the 2x assets, plus `master/`, which holds the full-resolution masters downscaled for the app.
-  - The three reference mockups (Arrange_Inspector, Mixer, FL_Logic_PianoRoll) are the visual target. Match them 1:1.
-- **Renderer: Skia now.** `slint` is built with `renderer-skia-opengl`.
-  - Skia runs over OpenGL, so the egui layer (`egui_glow` in `slint_ui.rs`) still draws while screens are being moved to Slint. This is verified live under Xvfb.
-  - Caveat: `--slint-shot`, which uses `take_snapshot`, no longer includes the egui layer. To get a full picture, take a screen capture instead (see "How to look at it" below).
-- **The arrange window and piano roll get rebuilt fully in Slint from the v3 components.** Restyling the egui versions is only a stop-gap.
-- **Mixer strip: v3 look, keep every feature.** No control loses its wiring.
+## 0. Status at a glance
+- 🟡 **The test build is on Traven's Mac** at `~/Downloads/ProWave-BlackMode-v3/Pro Wave.app`, but nobody has seen it running there yet.
+  - The first build closed straight away. That's fixed (see §4), but the fix hasn't been confirmed on his Mac yet.
+  - **Ask Traven if it opens.** If it doesn't, read `~/Library/Logs/ProWave/slint-start.log` (needs his folder grant) or `~/Library/Logs/DiagnosticReports/prowave-*.ips` (read access already granted).
+- 🟢 **CI builds it for him automatically.** Every push to `team/blackmode-v3` runs `.github/workflows/blackmode-v3-mac.yml`, which builds with `--features slint-ui` and publishes `ProWave-BlackMode-v3-macOS-arm64.zip` to the `builds/blackmode-v3` branch. That takes about 6 minutes.
+- 🟡 **Mixer:** it now looks very close to Gemini's mixer board. Only checked in Linux/Xvfb pictures so far.
+- 🔴 **The arrange window and piano roll are still egui.** They've only been recoloured. Traven wants them **rebuilt fully in Slint, 1:1 with the mockups**. That's the next job.
 
-## Done on this branch (🟡 = built and seen in Linux/Xvfb pictures, but Traven hasn't seen it on his Mac yet)
-- 🟡 **The `Black` palette is now "Black Mode"** (`palette.rs`), using the pack's tokens. Slint uses radius 6 and gutter 6 for it.
-  - Pick it from the look pill on the top bar.
-  - The palette test was updated to match.
-- 🟡 **Top bar** (`main.slint`, `TBtn` / `Pod` / `MasterLevel`):
+## 1. What Traven wants (his words, 2026-12-13)
+- The UI has to look **"95% like Gemini's"** mockups. It can differ only where our wiring needs something extra.
+- Use the **highest-quality renderer**: Skia, once it can run (see §4).
+- Every control must actually work. Nothing faked: the goniometer shows only measured data.
+- **Pro Wave starts with an empty project.** No demo, nothing playing.
+- Plug-in inserts show **picture faceplates**, not text.
+- The source of truth is Google Drive › the Pro Wave rack folder (id `1AkphF9M5w5g-Hackoi0BXysbMKNSe_pr`). The files that matter:
+  - `ProWave_BlackMode_Slint_UI_Pack_v3.zip`: the pack. Its `.slint` files, README and layout.json are copied into the repo at `crates/prowave-app/ui/slint/blackmode_v3/`.
+  - `reference_mockups/ProWave_BlackMode_{Arrange_Inspector,Mixer,FL_Logic_PianoRoll}.png`, all 1344×756. These are the targets.
+  - `Mini_Faceplates_4x/`: Gemini's 1104×240 minis for 18 Kardeaa units plus 19 stock effects.
+  - `Stock_Plugin_Screenshots_for_Minis/`: our stock plug-in windows, plus `GEMINI-MINI-FACEPLATE-SPEC.txt`, the size spec for Gemini.
+
+## 2. What's done on the branch
+- **Palette:** `Black` is now **"Black Mode"** (`palette.rs`), with colours **measured off the mockups** for higher contrast:
+  - app #111419, panel #21242B, ctrl #333741, text #F5F7FA, accent #2563EB.
+  - Slint uses radius 6 and gutter 6 for it.
+  - `overlay_layout()` reads the gutter from Theme and assumes a top bar 54 px tall.
+- **Top bar** (`main.slint`: `TBtn`, `Pod`, `MasterLevel`, `GPill`):
   - workspace pods
-  - transport pod: blue Play, red Record, purple Cycle, 1234, metronome
+  - transport: blue Play, red Rec, purple Cycle, 1234, metronome
   - the egui LCD slot
-  - look pill, light/undo/redo/settings
-  - master level slider and stereo meter, bound to the Stereo Out strip
-  - All buttons run the same `ui-cmd` as before.
-- 🟡 **Mixer strip** (`Strip` in `main.slint`), from top to bottom:
-  - Input header: click picks the input, right-click opens Setting, the "A" is Auto Gain.
-  - COMP | EQ with lit dots.
-  - Inserts: Kardeaa units show their **mini faceplate**. `PlugData.face` is set in Rust by `plug_face()`, which uses `Insert.face` or else `kardeaa::default_face`.
-  - Channel EQ preview.
-  - Sends with the pack's knob, plus output on the Sends line.
-  - Read | Group.
-  - Goniometer: the pack's housing, with the live wedges over it.
-  - Level | peak read-out.
-  - Fader: the pack's cap, the scale, and the GR | L | R meters.
-  - Link / M / S.
-  - Full-colour name plate: double-click to rename, drag to reorder, F to freeze.
-  - Inspector strips use a narrow mode.
-- 🟡 **Mixer header:** global pills (Mute All, Solo All, Bypass, Disable, Stereo Field, Groups) and a **Full** button that puts the mixer over the whole body.
-  - `overlay_layout` hides the egui tracks area while Full is on.
-  - Dev env var: `PROWAVE_SLINT_MIXER_FULL=1`.
-- 🟡 **egui stop-gap restyle (Black Mode only):**
-  - solid regions with white names and a light-tint waveform
-  - track icons without a tile
-  - hairlined M/S/R/I buttons
-  - green level fill
-  - piano-roll pill notes in mint → cyan → amber
+  - the master slider bound to the Stereo Out strip
+  - in Full mixer view, the mixer's global pills (Mute All, Solo All, Bypass, Disable, Stereo Field, Groups) move onto this bar
+- **Mixer strip** (`Strip` in `main.slint`). Every callback is unchanged.
+  - **Input header:** a click picks the input; a right-click opens Setting; the "A" is Auto Gain.
+  - **COMP | EQ** pills, each with a lit dot.
+  - **Inserts:** 3 slots in a 4.6:1 shape. Pictures come from `img/blackmode/mini_faceplates/` (Kardeaa, face 1..19) and `img/blackmode/mini_stock/` (stock effects, face 100+n where n is the effect's place in `FxKind::ALL`). `plug_face()` in `slint_ui.rs` picks the face. An empty slot shows a recess with "+". Right-click a slot for: Bypass, Disable, Remove, Move up, Move down, Add insert.
+  - **Channel EQ** plate.
+  - **Sends:** the bus pill plus the pack's knob with a cyan value ring.
+  - **Read | Group.**
+  - **Goniometer:** the pack's housing, drawn from data only (pan, measured width, energy). It shows nothing when the track is silent.
+  - **Readout** "-3.2 | 0.0".
+  - **Fader:** the scale is evenly spaced like the mockup (`f2u`/`u2f` map between scale and fader value), with an upright slate cap and a cyan line.
+  - **Meters:** GR | L | R as three slim bars.
+  - **Buttons:** link (stereo/mono), M, S.
+  - **Name plate:** full colour. Double-click renames, drag reorders, F freezes, right-click picks the **output**.
+  - The strip pitch widens to fit, between 166 and 194 px. A narrow mode is used for the inspector's pair of strips.
+- **Full** button on the mixer header: the mixer covers the whole body and the egui tracks area is hidden.
+- **Startup:** an empty project. `PROWAVE_DEMO=1` opens the demo, which is what the pictures use.
+- **egui stop-gap restyle**, Black Mode only:
+  - solid regions with white names
+  - track icons with no tile
+  - green level fill on the track volume sliders
+  - pill notes in mint → cyan → amber
   - teal velocity lollipops
-- 🟢 **Build fixes:**
-  - `prowave-plugin-host`: `mod au` is now macOS-only, so Linux builds again.
-  - Linux-only `fontique` feature fix.
+- **Build fixes:**
+  - `prowave-plugin-host`: `mod au` is macOS-only.
+  - Linux `fontique` dlopen feature.
   - `Cargo.lock`: bindgen 0.73.2 is pinned to syn 2, which the Skia build needs.
 
-## Still to do, in order
-1. **Traven checks the branch on his Mac:** build it, pick Black Mode, and open the mixer and Full.
-2. **Arrange in Slint**, to match `ProWave_BlackMode_Arrange_Inspector.png`.
-   - Start from the round-3 `TrackHeader` and `Lane` components in `main.slint`. Their region callbacks (select, move, trim, fade) are already wired in `slint_ui.rs`.
-   - Track rows are 86 px tall. Each row has the icon, the name, M S R I, a green mini fader and a meter.
-   - The secondary action bar has: Undo, Redo, New, Create Marker, Capture Recording | Zoom In / Out / Fit | Snap.
-   - Then the left inspector: Region (MIDI Defaults) and Track sections, with the two strips.
-   - Port the logic from `tracks_area.rs` piece by piece. Keep the egui version until the Slint one does everything.
-3. **Piano roll in Slint**, from `blackmode_v3/PianoRoll.slint` and `ProWave_BlackMode_FL_Logic_PianoRoll.png`:
-   - Logic's quantize inspector on the left.
-   - FL's tool strip, using the `piano_roll/tool_*` sprites.
-   - Pill notes with names, ghost notes, and the velocity lollipop lane.
-   - The logic comes from `piano_roll.rs`, and the existing `dock/piano_roll.slint` is a start.
-4. **LCD in Slint** (still egui): bar.beat, timecode, tempo, signature, key, CPU/DSK.
-5. Once no egui is drawn in the main window: drop the egui layer, then consider `renderer-skia`, which on macOS means Metal.
-6. Polish:
-   - track icons on the mixer name plates
-   - the goniometer as a real L/R vectorscope (the pack's `goniometer_preview.png` shows the look)
-   - the v3 sprite buttons for M/S/link
+## 3. Next, in order
+1. **Confirm the build opens on Traven's Mac.** Then fix whatever he reports.
+2. **Rebuild the arrange window in Slint**, 1:1 with `ProWave_BlackMode_Arrange_Inspector.png`:
+   - 86 px track rows: icon, name, M S R I, a green mini fader, a meter.
+   - Solid colour regions with a bright header and a light-tint waveform.
+   - The action bar: Undo, Redo, New, Create Marker, Capture Recording | Zoom In / Out / Fit | Snap.
+   - The inspector on the left: Region, then Track, then the two strips.
+   - Start from the round-3 `TrackHeader`/`Lane` in `main.slint`. Their region callbacks (select, move, trim, fade) are already wired in `slint_ui.rs`.
+   - Port the logic from `tracks_area.rs`. Keep the egui version until the Slint one does everything.
+3. **Rebuild the piano roll in Slint** from `blackmode_v3/PianoRoll.slint` and the piano-roll mockup:
+   - Logic's quantize panel on the left.
+   - FL's tool strip, using the sprites in `img/blackmode/piano_roll/`.
+   - Pill notes with their names, ghost notes, and the lollipop velocity lane.
+   - The logic is in `piano_roll.rs`.
+4. **Rebuild the LCD in Slint.**
+5. Once no egui is drawn in the main window: make **Skia the default** (`select_renderer()` in `slint_ui.rs`). Also put `--slint-shot` back for full-window pictures.
+6. **Polish:**
+   - track icons on the mixer name plates (the mockup has them)
+   - a real L/R vectorscope inside the goniometer (sample data; `goniometer_preview.png` shows the look)
+   - a bottom status bar like the mixer mockup's: "7 Tracks | Stereo | Latency | 48 kHz | Mixer View"
+   - two Gemini minis to redo: Noise Gate's "RELEAS" label is cut off, and Colour Verb's last label reads just "W"
 
-## How to look at it (no Mac needed)
-- Build: `cargo build -p prowave-app --features slint-ui`. On Linux this needs `libfontconfig1-dev`, `libxkbcommon-dev`, `libudev-dev` and `libasound2-dev`.
-- Picture, run under Xvfb:
+## 4. The renderer: important
+- `slint` is built with `renderer-skia`, `renderer-skia-opengl` and `renderer-femtovg`.
+- **The default is FemtoVG** (`select_renderer()`).
+  - Reason: the egui layer draws into the renderer's OpenGL context (`egui_glow`, rendering notifier).
+  - With Skia, that corrupts the next frame or stops the window with "flush failed". That's what closed Traven's first build.
+- `PROWAVE_RENDERER=skia` (or `femtovg`) forces one for testing.
+- If the window stops within 20 s, the app re-launches itself once on Skia.
+- Every launch writes the chosen renderer and any error or panic to `~/Library/Logs/ProWave/slint-start.log` (on Linux: `~/.cache/prowave/slint-start.log`).
+
+## 5. How to look at it (no Mac needed)
+- Linux build: `cargo build -p prowave-app --features slint-ui`.
+  - Needs `libfontconfig1-dev`, `libxkbcommon-dev`, `libudev-dev` and `libasound2-dev`.
+  - Skia's prebuilt binaries download from GitHub during the build.
+- Take a picture with Xvfb plus `import`:
   ```sh
-  Xvfb :77 -screen 0 1440x900x24 &
-  PROWAVE_PALETTE=black DISPLAY=:77 target/debug/prowave --slint &
-  sleep 12
+  Xvfb :77 -screen 0 1344x782x24 &
+  PROWAVE_DEMO=1 PROWAVE_PALETTE=black DISPLAY=:77 target/debug/prowave --slint &
+  sleep 25
   DISPLAY=:77 import -window root out.png
   ```
-  Add `PROWAVE_SLINT_MIXER_FULL=1` for the mixer board, or `PROWAVE_SLINT_DOCK=1` for the editors.
+  The debug build is slow to start, so give it 20–30 s.
+- Picture switches:
+  - `PROWAVE_SLINT_MIXER_FULL=1`: the mixer board.
+  - `PROWAVE_SLINT_KARDEAA=1`: every track gets 3 Kardeaa units.
+  - `PROWAVE_SLINT_INSERT=<n>` plus `PROWAVE_SLINT_FX=0:0`: opens stock effect n's window.
+  - `PROWAVE_SLINT_DOCK=1`: the editors.
+- **Always compare against the mockup at 1344×756, side by side.** Crop the same region from both and check them against each other. That's how the mixer got close.
 
-## Rules
+## 6. Rules
 - Don't claim Traven has seen or heard anything he hasn't.
-- Never push or merge without his OK.
-- Use our own art only: no original brand names on panels.
+- Push or merge only when he says so. He OK'd pushes to `team/blackmode-v3`. Never touch `pro-wave` or `builds/pro-wave`.
+- Our own art only. **No original product names on panels.** The KA-76LN mini said "1176LN", and we fixed it to "KA-76LN". Gemini's 4x folder copy still says "1176LN"; keep the repo's fixed copy.
+- Don't delete files without his OK.
+- Report status with 🟢 done, 🟡 built but unverified, 🔴 blocked, 🙋 waiting on Traven.
