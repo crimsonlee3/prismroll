@@ -1,5 +1,5 @@
 # Black Mode v3 test build: the Slint UI (`--features slint-ui`, Skia renderer) for Traven's M1,
-# ad-hoc signed, zipped onto the builds/blackmode-v3 branch. Separate from builds/blackmode-v3.
+# ad-hoc signed, zipped onto the builds/blackmode-v3 branch. Separate from builds/pro-wave.
 name: Pro Wave Black Mode v3 (Slint test build)
 on:
   push:
