@@ -5702,6 +5702,23 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             ui.set_dock(n);
         }
     }
+    // `PROWAVE_SLINT_KARDEAA=1` (pictures): every track gets three Kardeaa units, each a
+    // different face, so the mixer shows the mini faceplates the way the Black Mode board does.
+    if std::env::var_os("PROWAVE_SLINT_KARDEAA").is_some() {
+        let faces = crate::kardeaa::picker_faces();
+        if !faces.is_empty() {
+            let mut s = state.borrow_mut();
+            for (i, t) in s.project.tracks.iter_mut().enumerate() {
+                t.inserts.clear();
+                for k in 0..3 {
+                    let (kind, face, _) = &faces[(i * 3 + k) % faces.len()];
+                    let mut fx = crate::model::Insert::new(*kind);
+                    fx.face = *face;
+                    t.inserts.push(fx);
+                }
+            }
+        }
+    }
     // `PROWAVE_SLINT_MIXER_FULL=1`: the mixer over the whole body, for the mixer board picture.
     if std::env::var_os("PROWAVE_SLINT_MIXER_FULL").is_some() {
         ui.set_dock(0);

@@ -306,9 +306,11 @@ component Faceplate inherits Rectangle {
     opacity: (p.off || p.disabled) ? 0.45 : 1.0;
     clip: true;
     property <bool> big: self.height >= 26px;
+    // The board shows the unit's face without its rack ears: the middle of the picture.
     if pic: Image { width: parent.width; height: parent.height; source: root.minis[p.face];
+        source-clip-x: 14; source-clip-y: 3; source-clip-width: 244; source-clip-height: 50;
         // A strip narrower than the plate (the inspector's) shows its left part, not a squashed one.
-        image-fit: parent.width / parent.height < 3.8 ? ImageFit.cover : ImageFit.fill;
+        image-fit: ImageFit.cover;
         horizontal-alignment: left; }
     if !pic: Text { x: 6px; y: big ? 3px : (parent.height - self.preferred-height) / 2; text: p.name; color: #dfe4ec; font-size: 8px; font-weight: 600; overflow: elide; width: parent.width - 26px; }
     if p.third: Text { x: parent.width - 22px; y: big ? parent.height - 12px : (parent.height - self.preferred-height) / 2; text: "3P"; font-size: 7px; font-weight: 700; color: #e6eaf0; }
@@ -398,7 +400,10 @@ component Faceplate inherits Rectangle {
         }
     }
     // Power: one click bypasses the insert (lit green when it plays), as on the original strip.
-    pw := Rectangle { x: parent.width - 15px; y: big ? 2px : (parent.height - 12px) / 2; width: 12px; height: 12px; border-radius: 6px;
+    // The power dot: shown while the plate is under the pointer or the insert is bypassed
+    // (the board's plates carry no dot of their own).
+    pw := Rectangle { visible: !root.pic || p.off || drag-ta.has-hover || pw-ta.has-hover;
+        x: parent.width - 15px; y: big ? 2px : (parent.height - 12px) / 2; width: 12px; height: 12px; border-radius: 6px;
         background: pw-ta.has-hover ? #ffffff22 : transparent;
         Rectangle { width: 6px; height: 6px; border-radius: 3px; background: p.off ? #5a6172 : #5ee3a8;
             border-width: 1px; border-color: p.off ? #ffffff30 : #5ee3a880; }
@@ -717,9 +722,6 @@ component Strip inherits Rectangle {
                 border-radius: 4px; background: #0e1014; border-width: 1px; border-color: e == 0 && add-ta.has-hover ? Theme.line-strong : Theme.line;
                 if e == 0: Text { text: "+"; color: add-ta.has-hover ? Theme.text : Theme.faint; font-size: 14px; }
                 add-ta := TouchArea { enabled: e == 0; clicked => { root.add-insert(); } mouse-cursor: pointer; } }
-            if ins.n >= 3: TouchArea { x: parent.width - 14px; y: parent.height - 12px; width: 14px; height: 12px;
-                clicked => { root.add-insert(); } mouse-cursor: pointer;
-                Text { text: "+"; color: Theme.faint; font-size: 10px; } }
         }
         // Channel EQ: the strip's EQ curve over a frequency grid; a click opens it.
         if !d.master: eq-r := Rectangle { height: ins.slot-h + 2px; border-radius: 4px;
@@ -901,14 +903,14 @@ component Strip inherits Rectangle {
     // Insert menu: an overlay over the strip, so opening it never shifts the fader.
     if d.menu-slot >= 0: TouchArea { clicked => { root.insert-action(d.menu-slot, -1); } }
     if d.menu-slot >= 0: Rectangle {
-        x: 6px; y: 120px; width: parent.width - 12px; height: 5 * 21px + 8px;
+        x: 6px; y: 120px; width: parent.width - 12px; height: 6 * 21px + 8px;
         border-radius: 8px; background: Theme.raised; border-width: 1px; border-color: Theme.line-strong;
         drop-shadow-color: #000000b0; drop-shadow-blur: 14px; drop-shadow-offset-y: 4px;
         VerticalLayout { padding: 4px; spacing: 1px;
-            for it in [{t: "Bypass", a: 0}, {t: "Disable", a: 1}, {t: "Remove", a: 2}, {t: "Move up", a: 3}, {t: "Move down", a: 4}]: Rectangle {
+            for it in [{t: "Bypass", a: 0}, {t: "Disable", a: 1}, {t: "Remove", a: 2}, {t: "Move up", a: 3}, {t: "Move down", a: 4}, {t: "Add insert", a: 5}]: Rectangle {
                 height: 20px; border-radius: 5px; background: mi.has-hover ? Theme.control-hi : transparent;
                 Text { x: 8px; text: it.t; color: it.a == 2 ? Theme.rec : Theme.text; font-size: 10.5px; vertical-alignment: center; height: parent.height; }
-                mi := TouchArea { clicked => { root.insert-action(d.menu-slot, it.a); } mouse-cursor: pointer; }
+                mi := TouchArea { clicked => { if (it.a == 5) { root.insert-action(d.menu-slot, -1); root.add-insert(); } else { root.insert-action(d.menu-slot, it.a); } } mouse-cursor: pointer; }
             }
         }
     }
