@@ -28,6 +28,7 @@ pub fn alternates(kind: FxKind) -> &'static [&'static str] {
         FxKind::Fet76 => &["03", "14"],
         FxKind::BusVca => &["02", "07", "10"],
         FxKind::ClassicVca => &["05", "06"],
+        FxKind::ConsoleEq => &["17", "18", "19"],
         _ => &[],
     }
 }
@@ -197,6 +198,23 @@ pub fn link(face: &str, id: &str) -> Option<Link> {
         ("15", "lowg") => l(idx::console::LOW_GAIN, |v| v, |v| v),
         ("15", "hp") => l(idx::console::HIGH_PASS, |v| v, |v| v),
         ("15", "out") => l(idx::console::OUTPUT, |v| v, |v| v),
+        // KA-1081 / KA-1084 / KA-1066 -> the same Console EQ. What the engine does not have
+        // (the 1081's HIGH frequency selector, HI-MID and LO-MID bands, BELL/HI-Q, the 1084's
+        // LOW PASS and HIGH frequency selector) keeps its state in the open window only. The
+        // 1081's HPF/LPF knob drives the high-pass for its HPF positions; its LPF positions
+        // (5k/8k/10k/14k) clamp to the last high-pass step until the engine grows a low-pass.
+        ("17" | "18" | "19", "eq") => l(idx::console::EQ_IN, |v| v, |v| v),
+        ("17" | "18" | "19", "phase") => l(idx::console::PHASE, |v| v, |v| v),
+        ("17" | "18" | "19", "gain") => l(idx::console::INPUT, |v| -20.0 + v * 5.0, |e| ((e + 20.0) / 5.0).round().clamp(0.0, 20.0)),
+        ("17" | "18" | "19", "out") => l(idx::console::OUTPUT, |v| v, |v| v),
+        ("17" | "18" | "19", "lowf") => l(idx::console::LOW_FREQ, |v| v + 1.0, |e| (e - 1.0).max(0.0)),
+        ("17" | "18" | "19", "lowg") => l(idx::console::LOW_GAIN, |v| v, |v| v),
+        ("18" | "19", "midf") => l(idx::console::MID_FREQ, |v| v, |v| v),
+        ("18" | "19", "midg") => l(idx::console::MID_GAIN, |v| v, |v| v),
+        ("18" | "19", "hp") => l(idx::console::HIGH_PASS, |v| v, |v| v),
+        ("17", "hplp") => l(idx::console::HIGH_PASS, |v| v.min(4.0), |e| e.min(4.0)),
+        ("17", "highg") => l(idx::console::HIGH_GAIN, |v| v, |v| v),
+        ("19", "highshelf") => l(idx::console::HIGH_GAIN, |v| v, |v| v),
         _ => None,
     }
 }
@@ -204,7 +222,7 @@ pub fn link(face: &str, id: &str) -> Option<Link> {
 /// The control whose off state bypasses the insert (an IN / POWER / COMPRESSOR switch).
 pub fn bypass_switch(face: &str) -> Option<&'static str> {
     match face {
-        "01" | "05" | "06" | "07" | "10" | "15" => Some("power"),
+        "01" | "05" | "06" | "07" | "10" | "15" | "17" | "18" | "19" => Some("power"),
         "02" => Some("in"),
         "08" => Some("inSw"),
         _ => None,
