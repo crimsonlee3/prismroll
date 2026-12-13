@@ -1524,3 +1524,5 @@ Came across = Perkelta
 Hide/Show Selected Tracks = Slėpti/rodyti pasirinktus takelius
 Unhide All Tracks = Rodyti visus takelius
 Show Hidden Tracks = Rodyti paslėptus takelius
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

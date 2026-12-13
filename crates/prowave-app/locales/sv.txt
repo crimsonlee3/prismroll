@@ -1524,3 +1524,5 @@ Came across = Överfört
 Hide/Show Selected Tracks = Dölj/visa markerade spår
 Unhide All Tracks = Visa alla spår
 Show Hidden Tracks = Visa dolda spår
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

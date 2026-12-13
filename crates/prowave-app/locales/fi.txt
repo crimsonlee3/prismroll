@@ -1524,3 +1524,5 @@ Came across = Siirtyi
 Hide/Show Selected Tracks = Piilota/näytä valitut raidat
 Unhide All Tracks = Näytä kaikki raidat
 Show Hidden Tracks = Näytä piilotetut raidat
+Suggested Track Names = Suggested Track Names
+From the regions, files and instruments each track holds. = From the regions, files and instruments each track holds.

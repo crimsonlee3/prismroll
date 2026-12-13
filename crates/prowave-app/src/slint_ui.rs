@@ -205,6 +205,19 @@ struct State {
     egui_next_id: u64,
     /// The egui app itself (embed.rs), drawing into the transparent layer over the window.
     app: Option<Box<crate::App>>,
+    /// `--bench <file>` / `--bench-song <project>`: the probes live in the embedded egui app,
+    /// but the Slint overlay never wired them (only the egui path in `main` did), so the
+    /// shipped app's benchmarks silently did nothing. Parsed once in the tick, attached to
+    /// the embedded app when it is created.
+    bench_wired: bool,
+    bench_out: Option<String>,
+    bench_song: bool,
+    /// The play probe was attached (once): a second attachment would measure the project
+    /// again, overwrite the report, and race the quit the first one triggered.
+    bench_started: bool,
+    /// The project the import finished opening (set by `open_project_file`): the play probe
+    /// attaches only then, or it would measure the demo project the overlay was created with.
+    opened_name: Option<String>,
     overlay: Option<crate::egui_host::EguiHost>,
     /// The GPU painter's frame (set up by Slint's rendering notifier); none: the CPU picture.
     gl: Rc<RefCell<GlOverlay>>,
@@ -469,13 +482,13 @@ fn open_kardeaa(st: &Rc<RefCell<State>>, s: &mut State, strip: i32, slot: usize,
                 if dy.abs() > 3.0 { f.moved = true; }
                 if !f.moved { return; }
                 let v = if c.kind == "step" {
-                    let raw = f.drag_start + dy / 50.0;
+                    let raw = f.drag_start + dy / 85.0; // heavier again: one notch per 85 px
                     let n = raw.round();
                     let v = n.clamp(0.0, (c.positions.len().max(1) - 1) as f32);
                     f.tension.insert(c.id.clone(), ((raw - n) * 5.0).clamp(-2.5, 2.5));
                     v
                 } else {
-                    (f.drag_start + dy * 0.385 * (c.max - c.min) / 100.0).clamp(c.min, c.max)
+                    (f.drag_start + dy * 0.18 * (c.max - c.min) / 100.0).clamp(c.min, c.max) // firmer, more analog resistance per pixel
                 };
                 f.values.insert(c.id.clone(), v);
                 v
@@ -1137,6 +1150,14 @@ fn load(path: Option<PathBuf>, ctx: &egui::Context) -> (Project, String, String)
                     sections.extend(done.sections());
                     LAST_REPORT.with(|r| *r.borrow_mut() = Some((done.headline(), sections)));
                 }
+                // A benchmark run has no report window: log the same lines so an import
+                // problem is visible in claude-logs instead of only in the UI.
+                let mut lines: Vec<String> = Vec::new();
+                lines.extend(done.came_across().iter().cloned());
+                for (_, group) in done.sections() {
+                    lines.extend(group);
+                }
+                tracing::info!("import report: {}", lines.join(" | "));
                 (p, name, format!("imported {}", done.headline()))
             }
             Err(e) => (Project::demo(), "Demo project".into(), format!("cannot open {}: {e}", path.display())),
@@ -2094,6 +2115,7 @@ fn open_project_file(st: &Rc<RefCell<State>>, ui: &MainWindow, path: PathBuf) {
     };
     let (project, name, status) = load(Some(path.clone()), &ctx);
     let mut s = st.borrow_mut();
+    s.opened_name = Some(name.clone());
     // Close the faces of the old project.
     for (_, _, w) in s.fx_windows.drain(..) {
         let _ = w.hide();
@@ -2532,6 +2554,11 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
         egui_wins: Vec::new(),
         egui_next_id: 1,
         app: None,
+        bench_wired: false,
+        bench_out: None,
+        bench_song: false,
+        bench_started: false,
+        opened_name: None,
         overlay: None,
         gl: Rc::new(RefCell::new(GlOverlay::default())),
         overlay_wait: 0,
@@ -5149,6 +5176,25 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
             last = now;
             let mut guard = st.borrow_mut();
             let s = &mut *guard;
+            // `--bench` / `--bench-song`: wire them once (the overlay attaches them to the
+            // embedded egui app later); the play probe opens its project here, through the
+            // same path a double-clicked project takes.
+            if !s.bench_wired {
+                s.bench_wired = true;
+                let args: Vec<String> = std::env::args().collect();
+                if let Some(i) = args.iter().position(|a| a == "--bench") {
+                    s.bench_out = args.get(i + 1).cloned();
+                }
+                if let Some(i) = args.iter().position(|a| a == "--bench-song") {
+                    if let Some(path) = args.get(i + 1).cloned() {
+                        s.bench_song = true;
+                        // The import runs from a one-shot timer; hold the loading panel up
+                        // from this tick on so the probe is not attached to the demo project.
+                        s.loading_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(90));
+                        begin_open(&st, &ui, std::path::PathBuf::from(path));
+                    }
+                }
+            }
             // The loading panel: the project's plug-ins starting, one by one.
             if let Some(until) = s.loading_until {
                 let (done, total, now) = crate::hosted_plugins::load_progress();
@@ -5185,7 +5231,12 @@ pub fn run(path: Option<PathBuf>, shot: Option<PathBuf>) -> i32 {
                 }
             }
             if let Some(sync) = s.sync.as_ref() {
-                s.health.tick(sync, s.project.playing);
+                // `take_callback_stats` reads AND resets: the benchmark's probe owns the
+                // counters while a run measures, so the health logger must not drain them
+                // (it was reading half the run and reporting different maxima than the bench).
+                if !s.bench_song {
+                    s.health.tick(sync, s.project.playing);
+                }
             }
             let n = s.project.tracks.len();
             let lv = match s.sync.as_mut() {
@@ -6193,11 +6244,38 @@ fn run_overlay(s: &mut State, ui: &MainWindow) -> bool {
         let ppp = ui.window().scale_factor();
         let size = ui.window().size().to_logical(ppp);
         let host = crate::egui_host::EguiHost::new(size.width, size.height, ppp);
-        let app = crate::App::new_embedded(&host.ctx, s.project.clone());
+        let mut app = crate::App::new_embedded(&host.ctx, s.project.clone());
+        // The benchmarks, as the egui path in `main` attaches them (the overlay never did).
+        // The play probe waits for the import (see the per-frame attach above): attaching it
+        // here would measure the demo project the overlay was created with.
+        app.bench = if s.bench_song {
+            None
+        } else {
+            s.bench_out.clone().map(|o| crate::bench::Probe::new(std::path::PathBuf::from(o)))
+        };
         s.overlay = Some(host);
         s.app = Some(Box::new(app));
     }
     let (Some(app), Some(host)) = (s.app.as_mut(), s.overlay.as_mut()) else { return false };
+    // The import must be done AND every hosted plug-in loaded: measuring while the
+    // plug-ins are still starting skews the numbers (and the loading panel is the gate
+    // the interactive path uses).
+    if s.bench_song
+        && !s.bench_started
+        && s.opened_name.as_deref().is_some_and(|n| n != "Demo project")
+        && s.loading_until.is_none()
+        && app.play_bench.is_none()
+    {
+        s.bench_started = true;
+        tracing::info!(
+            "bench: attaching the play probe, project has {} tracks (opened {:?})",
+            s.project.tracks.len(),
+            s.opened_name
+        );
+        app.play_bench = Some(crate::bench::PlayProbe::new(std::path::PathBuf::from(
+            s.bench_out.clone().unwrap_or_default(),
+        )));
+    }
     let lay = overlay_layout(ui, app.ui.show_library, app.ui.show_inspector);
     let ppp = ui.window().scale_factor().max(1.0);
     let size = ui.window().size().to_logical(ppp);

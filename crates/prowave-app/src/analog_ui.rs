@@ -2302,10 +2302,20 @@ const FET_ROW: &[DrawerCtl] = &[
         param: prowave_engine::analog::idx::fet::OUTPUT,
         positions: None,
     },
-    DrawerCtl::AbsentChoice {
+    // A.5: Auto Gain now lives on every analog compressor (default off; saved projects
+    // keep their stored value).
+    DrawerCtl::Choice {
         label: "AUTO GAIN",
-        options: &["OFF", "0", "−12"],
-        reason: why::NO_AUTO_GAIN,
+        options: &[("OFF", 0.0), ("ON", 1.0)],
+        param: Some(prowave_engine::analog::idx::fet::AUTO_GAIN),
+        off: 0.0,
+    },
+    // A.2: the oversampling quality (Eco 2x / Normal 4x / HQ 8x) lives in the drawer.
+    DrawerCtl::Choice {
+        label: "QUALITY",
+        options: &[("ECO", 0.0), ("NORMAL", 1.0), ("HQ", 2.0)],
+        param: Some(prowave_engine::analog::idx::fet::QUALITY),
+        off: 1.0,
     },
 ];
 
@@ -2375,10 +2385,13 @@ const OPTO_ROW: &[DrawerCtl] = &[
         param: prowave_engine::analog::idx::opto::GAIN,
         positions: None,
     },
-    DrawerCtl::AbsentChoice {
+    // A.5: Auto Gain now lives on every analog compressor (default off; saved projects
+    // keep their stored value).
+    DrawerCtl::Choice {
         label: "AUTO GAIN",
-        options: &["OFF", "0", "−12"],
-        reason: why::NO_AUTO_GAIN,
+        options: &[("OFF", 0.0), ("ON", 1.0)],
+        param: Some(prowave_engine::analog::idx::opto::AUTO_GAIN),
+        off: 0.0,
     },
     DrawerCtl::Sep("OUTPUT"),
     DrawerCtl::AbsentChoice {
@@ -2403,6 +2416,13 @@ const OPTO_ROW: &[DrawerCtl] = &[
         label: "OUTPUT",
         param: prowave_engine::analog::idx::opto::GAIN,
         positions: None,
+    },
+    // A.2: the oversampling quality (Eco 2x / Normal 4x / HQ 8x) lives in the drawer.
+    DrawerCtl::Choice {
+        label: "QUALITY",
+        options: &[("ECO", 0.0), ("NORMAL", 1.0), ("HQ", 2.0)],
+        param: Some(prowave_engine::analog::idx::opto::QUALITY),
+        off: 1.0,
     },
 ];
 
@@ -2449,10 +2469,13 @@ const BUS_ROW: &[DrawerCtl] = &[
         param: prowave_engine::analog::idx::bus::MAKEUP,
         positions: None,
     },
-    DrawerCtl::AbsentChoice {
+    // A.5: Auto Gain now lives on every analog compressor (default off; saved projects
+    // keep their stored value).
+    DrawerCtl::Choice {
         label: "AUTO GAIN",
-        options: &["OFF", "0", "−12"],
-        reason: why::NO_AUTO_GAIN,
+        options: &[("OFF", 0.0), ("ON", 1.0)],
+        param: Some(prowave_engine::analog::idx::bus::AUTO_GAIN),
+        off: 0.0,
     },
     DrawerCtl::Sep("OUTPUT"),
     DrawerCtl::AbsentChoice {
@@ -2520,10 +2543,13 @@ const DBX_ROW: &[DrawerCtl] = &[
         param: prowave_engine::analog::idx::dbx::OUTPUT,
         positions: None,
     },
-    DrawerCtl::AbsentChoice {
+    // A.5: Auto Gain now lives on every analog compressor (default off; saved projects
+    // keep their stored value).
+    DrawerCtl::Choice {
         label: "AUTO GAIN",
-        options: &["OFF", "0", "−12"],
-        reason: why::NO_AUTO_GAIN,
+        options: &[("OFF", 0.0), ("ON", 1.0)],
+        param: Some(prowave_engine::analog::idx::dbx::AUTO_GAIN),
+        off: 0.0,
     },
     DrawerCtl::Sep("OUTPUT"),
     DrawerCtl::AbsentChoice {
