@@ -514,3 +514,31 @@ it is unverified applies to the *absence of a QC pass*, not to the absence of nu
 2. **Adopt `delivery/main` as programme state and let this office rebase governance onto it?** Recommend yes.
 3. **Who signs the macOS build** so perf claims can be checked independently?
 4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
+
+## 2026-12-14T00:00Z — PMO & Special Projects Office — daily update
+
+**PROGRESS**
+- **No new commits from the delivery session in 30 hours** — eighth idle day; `origin/delivery/main` still `8cd591c` (0.5.13). My fix branch `pmo/garbage-ring-fix` (`e56edbc`) is still unmerged.
+- **This office used the idle day to measure his actual projects**, which nobody had done: six of Traven's Logic projects benchmarked on **copies** (originals untouched, copies deleted) with the release binary:
+  | project | mean load | over budget | xruns |
+  |---|---|---|---|
+  All Angels C#min | **30.3 %** | **0** | **0** |
+  BADDER | 25.7 % | 27 | — (worst clip gap 320 ms) |
+  2 Imported 126 Emin | 70.4 % | 96 | — |
+  Thru the Rain 120 D min | 86.7 % | 86 | — |
+  4Krisp 140 Fminor | 87.2 % | 104 | — |
+  Neon Revre 136 | **110.4 %** | **229** | — |
+- **Two concrete findings no one had reported**: (1) his projects span a 4× range of engine load — most exceed budget, one is over 100 % mean load and cannot play cleanly on this build; (2) **`BADDER` shows a 320 ms clip gap**, i.e. audio actually breaks up, which the aggregate numbers alone would not have shown.
+- Disk steady at 97 GB free; no copies left behind.
+
+**ISSUES**
+- **Several of his real projects do not play cleanly on 0.5.13** — `Neon Revre 136` at 110 % mean load / 229 over-budget callbacks, `BADDER` with a 320 ms gap. These are the projects the programme exists to serve, and this is the first measurement of them.
+- **The fix that addresses the same engine stall is unmerged** (`pmo/garbage-ring-fix`), and the delivery session has been idle eight days.
+- **Ownership gap, day fourteen**; delivery's `DAILY.md`/`QC-AUDIT.md` frozen at 23 Nov / build 45; eighteen ungated builds.
+- Carried: import report clipped at 1024×700; ~20 s blind AU-load stall; release-profile tests don't compile; one wall-clock flake; five DSP units unheard.
+
+**DECISIONS NEEDED FROM TRAVEN**
+1. **Merge `pmo/garbage-ring-fix` into `delivery/main`?** Recommend yes — it removes the rejected-command flood and cut over-budget callbacks ~30 % in measurement.
+2. **Tell me which two or three of your projects matter most**, so I benchmark and fix against those rather than a sample.
+3. **Who signs the macOS build**, so the perf work can be measured like-for-like?
+4. **Where does KARDEAA run, and what should KARDEAA 73 sound like?**
